@@ -102,9 +102,7 @@ test("the unused count on Home opens only the unused skill after the recorded sk
     { ...removedUsage.history, skills },
   );
 
-  await home
-    .getByRole("button", { name: `${removedUsage.unused.length} unused`, exact: true })
-    .click();
+  await home.getByRole("button", { name: "1 unused skill", exact: true }).click();
   expect(await skillsListed(page)).toBe(removedUsage.unused.length);
   for (const name of removedUsage.unused) {
     await expect(page.getByRole("gridcell", { name, exact: true })).toBeVisible();
@@ -172,7 +170,7 @@ test("an agent on Home opens What it sees for that agent", async ({ page }) => {
 test("with no readable history Home says so, and calls nothing unused", async ({ page }) => {
   const home = await openHome(page, "no-history");
   await expect(home.getByRole("region", { name: "This week" }).getByRole("button")).toHaveCount(0);
-  await expect(home.getByRole("button", { name: /unused$/ })).toHaveCount(0);
+  await expect(home.getByRole("button", { name: /unused skills?$/ })).toHaveCount(0);
   await expect(home.getByRole("button", { name: /^Uses this week/ })).toHaveCount(0);
 });
 
@@ -236,7 +234,7 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   // Cursor kept: its history makes its one skill unused, ten to park.
   let home = await openHome(page, "claude-history-cursor-skill");
   const cursorOnly = await addCursorHistory(page);
-  await expect(home.getByRole("button", { name: /^10 unused$/ })).toBeVisible();
+  await expect(home.getByRole("button", { name: /^10 unused skills$/ })).toBeVisible();
 
   // The other nine skills are shared with Claude. A gap in its history
   // leaves only the skill that Cursor reads on its own.
@@ -247,7 +245,7 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
       history_status: { "claude-code": "unreadable" },
     });
   });
-  await home.getByRole("button", { name: "1 unused", exact: true }).click();
+  await home.getByRole("button", { name: "1 unused skill", exact: true }).click();
   expect(await skillsListed(page)).toBe(1);
   await expect(page.getByRole("gridcell", { name: cursorOnly, exact: true })).toBeVisible();
 
@@ -261,14 +259,16 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
     return harness.publish({ ...harness.snapshot(), history_status: { cursor: "disabled" } });
   });
 
-  const unused = home.getByRole("button", { name: /^9 unused$/ });
+  const unused = home.getByRole("button", { name: /^9 unused skills$/ });
   await expect(unused).toBeVisible();
-  await home.getByRole("button", { name: "Show the prompt" }).click();
+  await home.getByRole("button", { name: "Agent options" }).click();
+  await page.getByRole("menuitem", { name: "Show the prompt" }).click();
   const lines = home.getByRole("list", { name: "Prompt lines" });
   await expect(lines).toContainText(/9 skills/);
   await expect(lines).not.toContainText(cursorOnly);
-  await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
-  await expect(home.getByRole("button", { name: "Prompt copied" })).toBeVisible();
+  await home.getByRole("button", { name: "Agent options" }).click();
+  await page.getByRole("menuitem", { name: "Copy prompt" }).click();
+  await expect.poll(() => copiedText(page)).toContain("9 skills");
   expect(await copiedText(page)).not.toContain(cursorOnly);
 
   await unused.click();
@@ -351,7 +351,7 @@ test("Home shows activity as it arrives and waits for history before offering un
   await page.evaluate((snapshot) => window.__harness!.publish(snapshot), pending);
   await expect(home.getByRole("region", { name: "Most used this week" })).toBeVisible();
   await expect(progress).toBeVisible();
-  await expect(home.getByRole("button", { name: /unused$/ })).toHaveCount(0);
+  await expect(home.getByRole("button", { name: /unused skills?$/ })).toHaveCount(0);
   const sidebar = page.getByRole("navigation");
   const indexing = sidebar.getByRole("status", { name: "Reading history" });
   await sidebar.getByRole("button", { name: /^Skills/ }).click();
@@ -360,7 +360,7 @@ test("Home shows activity as it arrives and waits for history before offering un
   await expect(indexing).toHaveCount(0);
   await sidebar.getByRole("button", { name: "Home" }).click();
   await expect(progress).toHaveCount(0);
-  await expect(home.getByRole("button", { name: /unused$/ })).toBeVisible();
+  await expect(home.getByRole("button", { name: /unused skills?$/ })).toBeVisible();
 });
 
 test("a returning user sees progress until the first scan arrives", async ({ page }) => {
@@ -453,8 +453,18 @@ test("Review keeps the unused selection separate from parking advice and opens t
   page,
 }) => {
   const home = await openHome(page, "unused-pile");
-  await home.getByRole("button", { name: /^Review \d+ skills$/ }).click();
+  await home.getByRole("button", { name: /1 description to check/ }).click();
   const grid = page.getByRole("grid", { name: "Skills" });
+  await expect(grid.getByRole("gridcell", { name: "schema-migration-check" })).toBeVisible();
+  await expect(grid.getByRole("gridcell", { name: "changelog-draft" })).toHaveCount(0);
+  await grid.getByRole("button", { name: "Compare" }).click();
+  await expect(page.getByRole("dialog")).toContainText("schema-migration-check");
+  await page.keyboard.press("Escape");
+  await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
+  await home.getByRole("button", { name: "Review 2 skills" }).click();
+  await expect(grid.getByRole("gridcell", { name: "changelog-draft" })).toBeVisible();
+  await expect(grid.getByRole("gridcell", { name: "dependency-upgrade-plan" })).toHaveCount(0);
+  await page.getByRole("button", { name: /All 5 unused/ }).click();
   const linked = grid
     .getByRole("rowgroup", { name: "Keep" })
     .getByRole("row")
@@ -543,4 +553,18 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
   await skillRow(page, name).click();
   await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   await expect(page.getByText(`${script} unpacks hidden text`)).toBeVisible();
+});
+
+test("parking from a review requires confirmation and updates Home", async ({ page }) => {
+  const home = await openHome(page, "unused-pile");
+  await home.getByRole("button", { name: /1 worth parking/ }).click();
+  const park = page.getByRole("button", { name: "Park…", exact: true });
+  await park.click();
+  await page.getByRole("button", { name: "Cancel", exact: true }).click();
+  await park.click();
+  await page.getByRole("button", { name: "Park skill", exact: true }).click();
+  await expect(park).toHaveCount(0);
+  await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
+  await expect(home.getByRole("button", { name: "Review 1 skill", exact: true })).toBeVisible();
+  await expect(home.getByRole("button", { name: "4 unused skills" })).toBeVisible();
 });

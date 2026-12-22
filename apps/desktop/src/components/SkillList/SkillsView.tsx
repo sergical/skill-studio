@@ -6,6 +6,7 @@ import { FirstScanState, type FirstScanStateProps } from "../SkillList/FirstScan
 // ============================================================================
 
 import { useState } from "react";
+import type { ReviewGroup } from "../../hooks/useUsageReview";
 import { PageShell } from "../Shell/PageShell";
 import { SkillCoverageMatrix } from "../Coverage/SkillCoverageMatrix";
 import { ScanPartialBanner } from "./ScanPartialBanner";
@@ -52,11 +53,16 @@ export function SkillsView({
   const showCoverage = useAppStore((state) => state.showCoverage);
   const setShowCoverage = useAppStore((state) => state.setShowCoverage);
   const [sort, setSort] = useState<SortMode>("name");
+  const [group, setGroup] = useState<ReviewGroup>(() => {
+    const view = useAppStore.getState().activeView;
+    return view.kind === "skills" ? (view.review ?? "all") : "all";
+  });
   const [reviewing, setReviewing] = useState(true);
   const review =
     filter.usage === "unused-30d" && filter.scope !== "parked"
       ? { active: reviewing, select: setReviewing }
       : undefined;
+  if (!review && group !== "all") setGroup("all");
   const selectedSkillName = useAppStore((state) =>
     state.activeView.kind === "skill" ? state.activeView.name : null,
   );
@@ -106,7 +112,8 @@ export function SkillsView({
     if (added) setSkillListFilter({ scope: { project: added } });
   };
 
-  const title = filter.scope === "parked" ? "Parked" : "Skills";
+  const scoped = group !== "all" && review?.active && !showCoverage;
+  const title = scoped ? "Usage review" : filter.scope === "parked" ? "Parked" : "Skills";
 
   if (!snapshot) {
     return (
@@ -119,30 +126,35 @@ export function SkillsView({
   return (
     <PageShell
       title={title}
-      subtitle={SKILLS_SCOPE}
+      subtitle={scoped ? undefined : SKILLS_SCOPE}
+      parent={scoped ? { label: "Skills", onClick: resetSkillListFilter } : undefined}
       toolbar={
-        <SkillListFilterBar
-          filter={filter}
-          onChange={setSkillListFilter}
-          projects={projects}
-          onAddProject={handleAddProject}
-          onRemoveProject={stopTracking}
-          review={review}
-          showCoverage={showCoverage}
-          onToggleCoverage={setShowCoverage}
-          resultCount={matches.length}
-          attentionCounts={attentionTotals}
-          sort={sort}
-          onSortChange={setSort}
-          snapshot={snapshot}
-        />
+        !scoped && (
+          <SkillListFilterBar
+            filter={filter}
+            onChange={setSkillListFilter}
+            projects={projects}
+            onAddProject={handleAddProject}
+            onRemoveProject={stopTracking}
+            review={review}
+            showCoverage={showCoverage}
+            onToggleCoverage={setShowCoverage}
+            resultCount={matches.length}
+            attentionCounts={attentionTotals}
+            sort={sort}
+            onSortChange={setSort}
+            snapshot={snapshot}
+          />
+        )
       }
     >
-      <SkillListActiveFilters
-        filter={filter}
-        onChange={setSkillListFilter}
-        onReset={resetSkillListFilter}
-      />
+      {!scoped && (
+        <SkillListActiveFilters
+          filter={filter}
+          onChange={setSkillListFilter}
+          onReset={resetSkillListFilter}
+        />
+      )}
       {snapshot?.scan_partial && (
         <ScanPartialBanner
           observations={snapshot.scan_observations}
@@ -157,6 +169,13 @@ export function SkillsView({
         />
       ) : review?.active && listedSkills.length > 0 ? (
         <UsageReview
+          key={JSON.stringify([group, sort, filter])}
+          group={group}
+          onAll={() => setGroup("all")}
+          onList={() => {
+            setGroup("all");
+            setReviewing(false);
+          }}
           skills={matches}
           snapshot={snapshot}
           agents={kept}

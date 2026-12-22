@@ -236,7 +236,7 @@ export function homeAsks(counts: Omit<HomeCounts, "why">, agents: HomeAgent[]) {
   if (unused.length) {
     addTask(
       "unused",
-      `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). ${REVIEW}`,
+      `Review the ${plural(unused.length, "skill")} with no recorded use by my selected agents in 30 days (${names(unused)}). Compare usage across all agents in Skill Studio. Explain which skills to keep, which settings or descriptions to check and where evidence is missing. Only suggest parking skills marked Park. Wait for my approval before making changes.`,
       unused,
     );
     chips.push({

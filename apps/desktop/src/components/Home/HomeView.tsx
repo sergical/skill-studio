@@ -16,7 +16,6 @@ import {
 } from "@skill-studio/lib";
 import type { BackgroundTaskStatus, SkillSnapshot } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
-import { requestUsageComparison } from "../../hooks/useStoreReports";
 import { useClientIds } from "../../hooks/useClientRows";
 import { useMcpConnections } from "../../hooks/useMcpConnections";
 import { useAppStore } from "../../store/appStore";
@@ -181,7 +180,13 @@ export function HomeView({
     ? "Usage history is incomplete"
     : reading.length
       ? "Checking for unused skills…"
-      : null;
+      : !hasHistory
+        ? agentIds.some((id) => snapshot.history_status?.[id] === "disabled")
+          ? "Usage history is turned off"
+          : agentIds.some((id) => snapshot.history_status?.[id] === "no_files")
+            ? "No local history found"
+            : "Usage review starts after the first recorded use"
+        : null;
   const counts = homeCounts(snapshot, agentIds);
   const { tasks, chips } = homeAsks(counts, agents);
   const needs = homeNeeds(counts);
@@ -202,6 +207,7 @@ export function HomeView({
         <div className={GRID}>
           <div className={LEAD}>
             <HomeNeeds
+              usage={{ snapshot, names: counts.unused, agents: agentIds, active }}
               needs={needs}
               tasks={tasks}
               counts={chips}
@@ -209,13 +215,12 @@ export function HomeView({
               noServer={noServer}
               updateCheck={updateCheck}
               returnTo={returnTo("needs")}
-              openCount={(count) => {
+              openCount={(count, review) => {
                 if (count.id === "unused") {
                   useAppStore.getState().setShowCoverage(false);
-                  requestUsageComparison();
                 }
                 replaceFilter(count.filter);
-                navigate({ kind: "skills" });
+                navigate({ kind: "skills", review });
               }}
               openSkill={openFrom("needs")}
               openNeeds={() => {
@@ -235,7 +240,6 @@ export function HomeView({
             reading={reading}
             days={hasHistory ? days : null}
             used={used}
-            agentLabels={setUp.map((row) => agentDisplayName(row.id))}
             returnTo={returnTo("used")}
             openActivity={() => navigate({ kind: "activity" })}
             openSkill={openFrom("used")}

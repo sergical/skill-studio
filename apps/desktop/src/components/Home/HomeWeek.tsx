@@ -95,17 +95,11 @@ function UsedRow({
   );
 }
 
-const orList = (items: string[]) =>
-  items.length > 1
-    ? `${items.slice(0, -1).join(", ")} or ${items[items.length - 1]}`
-    : items.join("");
-
 interface HomeWeekProps {
   /** Null when no kept agent has readable history. */
   days: Days | null;
   /** The skills used most in `days`, most used first. */
   used: { name: string; uses: number }[];
-  agentLabels: string[];
   reading: string[];
   /** The skill whose page was just closed, when this list opened it; its row takes focus back. */
   returnTo: string | null;
@@ -116,7 +110,6 @@ interface HomeWeekProps {
 export function HomeWeek({
   days,
   used,
-  agentLabels,
   reading,
   returnTo,
   openActivity,
@@ -127,16 +120,7 @@ export function HomeWeek({
       {days ? "Updating…" : `Reading ${joinNames(reading)} history…`}
     </span>
   );
-  if (!days && progress) return <PageSection title="This week">{progress}</PageSection>;
-  if (!days)
-    return (
-      <PageSection title="This week">
-        <p className="pt-1.5 text-body">No recorded skill activity yet</p>
-        <p className="mt-1 text-small text-pretty text-text-secondary">
-          Uses show here once {orList(agentLabels) || "an agent"} runs a skill.
-        </p>
-      </PageSection>
-    );
+  if (!days) return progress ? <PageSection title="This week">{progress}</PageSection> : null;
   const total = days.total.reduce((a, b) => a + b, 0);
   const most = used[0]?.uses ?? 1;
   return (

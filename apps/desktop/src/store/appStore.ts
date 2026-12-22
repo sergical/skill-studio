@@ -3,6 +3,7 @@
 // Toasts, the shell's route state, and the user-added project list
 // ============================================================================
 
+import type { ReviewGroup } from "../hooks/useUsageReview";
 import { create } from "zustand";
 import {
   defaultSharedInstallAgents,
@@ -84,7 +85,7 @@ import type { SkillCommands } from "./skillCommands";
  */
 export type ActiveView =
   | { kind: "home" }
-  | { kind: "skills" }
+  | { kind: "skills"; review?: ReviewGroup }
   | { kind: "plugins" }
   | { kind: "packs" }
   | { kind: "listing"; harness?: string; scope?: string }

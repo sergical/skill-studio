@@ -1,9 +1,15 @@
-import { ChevronRight } from "lucide-react";
+import { useState } from "react";
+import { ChevronRight, ChevronDown, List } from "lucide-react";
 import { agentDisplayName, formatCount, usesIn30DaysBySkill } from "@skill-studio/lib";
 import type { InstalledSkill, SkillCompare, SkillSnapshot } from "@skill-studio/lib";
-import { Button } from "@skill-studio/ui";
+import { Button, Input, Popover, PopoverTrigger, PopoverContent } from "@skill-studio/ui";
 import { useRowCursor, useRowCursorWindowEntry } from "../../hooks/useRowCursor";
-import { requestUsageComparison, useUsageCompare } from "../../hooks/useStoreReports";
+import { inReview, useUsageReview } from "../../hooks/useUsageReview";
+import type { ReviewGroup } from "../../hooks/useUsageReview";
+import { parkEveryAgentPlan } from "../../lib/skill-lifecycle-target";
+import { addToast } from "../../lib/toast";
+import { parkForEveryAgent } from "../SkillDetail/skill-page-actions";
+import { requestUsageComparison } from "../../hooks/useStoreReports";
 import { adviceLabel } from "../../lib/skill-advice";
 import type { SortMode } from "../../lib/skill-list-sort";
 
@@ -11,6 +17,9 @@ import { SkillListEmptyState } from "./SkillListEmptyState";
 import { sortRows } from "./skill-row-format";
 
 interface UsageReviewProps {
+  group: ReviewGroup;
+  onAll: () => void;
+  onList: () => void;
   skills: InstalledSkill[];
   snapshot: SkillSnapshot;
   agents?: string[];
@@ -21,20 +30,16 @@ interface UsageReviewProps {
   onClearFilters: () => void;
 }
 
-// Recheck on new usage, changes to readers or edits to linked skills. Typing
-// in the filter and background update checks don't change this evidence.
-function evidenceKey(snapshot: SkillSnapshot) {
-  return JSON.stringify([
-    snapshot.history_status,
-    snapshot.scan_partial,
-    snapshot.skills.map((s) => [
-      s.name,
-      s.parked,
-      s.deployments.map((d) => [d.path, d.content_hash]),
-    ]),
-    snapshot.invocations.map((stat) => [stat.skill, stat.by_harness_30_days]),
-  ]);
-}
+const PAGE_SIZE = 10;
+const headings = {
+  action: "to review",
+  park: "worth parking",
+  description: "with descriptions to check",
+  settings: "with settings to check",
+  keep: "to keep",
+  wait: "with limited evidence",
+  all: "in this review",
+};
 
 const priority = {
   park: 0,
@@ -59,6 +64,9 @@ function usedBy(compare: SkillCompare) {
 
 /** Home's filter picks the rows. Only the all-agent comparison supplies the advice. */
 export function UsageReview({
+  group,
+  onAll,
+  onList,
   skills,
   snapshot,
   agents,
@@ -68,13 +76,18 @@ export function UsageReview({
   onOpen,
   onClearFilters,
 }: UsageReviewProps) {
-  const report = useUsageCompare(evidenceKey(snapshot));
-
-  const data = report?.data;
-  const loading = !report || report.refreshing;
-
-  const byName = new Map(data?.rows.map((row) => [row.skill, row.compare]));
-  const sorted = sortRows(skills, sort, usesIn30DaysBySkill(snapshot.invocations, agents));
+  const { answers: byName, pending: loading, warning } = useUsageReview(snapshot, active);
+  const [page, setPage] = useState(0);
+  const [search, setSearch] = useState("");
+  const [working, setWorking] = useState(false);
+  const scoped = group !== "all";
+  const matching = skills.filter((s) => inReview(group, byName.get(s.name)));
+  const filtered = scoped
+    ? matching.filter((s) => s.name.toLowerCase().includes(search.trim().toLowerCase()))
+    : matching;
+  const last = Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1);
+  const start = Math.min(page, last) * PAGE_SIZE;
+  const sorted = sortRows(filtered, sort, usesIn30DaysBySkill(snapshot.invocations, agents));
   // Stable sort keeps the selected sort within each recommendation.
   const rank = (skill: InstalledSkill) => {
     const advice = byName.get(skill.name)?.advice;
@@ -82,17 +95,16 @@ export function UsageReview({
   };
   sorted.sort((a, b) => rank(a) - rank(b));
   const groups = new Map<string, InstalledSkill[]>();
-  for (const skill of sorted) {
+  for (const skill of sorted.slice(start, start + PAGE_SIZE)) {
     const compare = byName.get(skill.name);
-    const label =
-      loading && !data
-        ? "Checking all agents…"
-        : compare
-          ? adviceLabel(compare)
-          : "Advice unavailable";
-    const group = groups.get(label) ?? [];
-    group.push(skill);
-    groups.set(label, group);
+    const label = loading
+      ? "Checking all agents…"
+      : compare
+        ? adviceLabel(compare)
+        : "Advice unavailable";
+    const members = groups.get(label) ?? [];
+    members.push(skill);
+    groups.set(label, members);
   }
   const rows = [...groups.values()].flat();
   const open = (key: string) => {
@@ -102,24 +114,127 @@ export function UsageReview({
   const { rowRef, containerRef, tabIndexFor, onGridKeyDown, followRow, focusCursor, statusText } =
     useRowCursor({ keys: rows.map((s) => s.name), onOpen: open, initialKey, active });
   useRowCursorWindowEntry(active, focusCursor);
-  if (!rows.length) return <SkillListEmptyState hasAnySkills onClearFilters={onClearFilters} />;
+  if (!scoped && !skills.length)
+    return <SkillListEmptyState hasAnySkills onClearFilters={onClearFilters} />;
+  const incomplete = Object.values(snapshot.history_status ?? {}).some(
+    (v) => v && v !== "no_files",
+  );
+  const missing = skills.some((s) => !byName.has(s.name));
+  const paused = warning || missing || (!skills.length && incomplete);
+  const count = matching.length;
+  async function park(s: InstalledSkill) {
+    if (loading || working || byName.get(s.name)?.advice !== "park") return;
+    setWorking(true);
+    try {
+      const toast = await parkForEveryAgent(s);
+      if (toast) addToast(toast);
+    } catch (e) {
+      addToast({ type: "error", title: "Couldn’t park this skill", message: String(e) });
+    } finally {
+      setWorking(false);
+    }
+  }
   const selected = agents?.length === 1 ? agentDisplayName(agents[0]) : "your selected agents";
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center justify-between gap-3 text-small text-text-secondary">
+      {scoped && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-heading font-semibold">
+            {loading
+              ? "Checking usage…"
+              : count
+                ? formatCount(count) + (count === 1 ? " skill " : " skills ") + headings[group]
+                : paused
+                  ? "Usage review paused"
+                  : "Review complete"}
+          </h2>
+          <Button size="sm" variant="ghost" onClick={onList}>
+            <List />
+            List all unused skills
+          </Button>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-small text-text-secondary">
         <p>No recorded use by {selected} in 30 days. Advice considers all agents.</p>
-        <Button size="xs" variant="ghost" disabled={loading} onClick={requestUsageComparison}>
-          {loading ? "Checking…" : report?.error ? "Try again" : "Refresh advice"}
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={loading || working}
+          onClick={requestUsageComparison}
+        >
+          {loading ? "Checking…" : paused ? "Try again" : "Refresh advice"}
         </Button>
       </div>
-      {report?.error && (
-        <p role="alert" className="text-small text-warning">
-          Couldn’t compare usage. {report.error}
+      {!loading && paused && (
+        <p role="status" className="text-small text-warning">
+          {warning ||
+            (missing
+              ? "Some skills are missing from the comparison."
+              : "There isn’t enough history to suggest changes.")}
         </p>
       )}
-      {data?.partial && (
-        <p role="status" className="text-small text-warning">
-          {data.notes?.join(" ") || "Some history or skill folders could not be read."}
+      {scoped && (
+        <details className="text-small text-text-secondary">
+          <summary>How it works</summary>
+          Skill Studio checks recorded uses, links and what each agent can see. Parking requires at
+          least 30 days here, complete evidence, no recorded use and no links from another skill. A
+          missing description can make a skill harder to find. Opening a review changes nothing.
+        </details>
+      )}
+      {(scoped || last > 0) && (
+        <div className="flex flex-wrap items-center gap-2 text-small text-text-secondary">
+          {scoped && (
+            <>
+              <Input
+                className="max-w-60"
+                aria-label="Filter skills"
+                placeholder="Find a skill…"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(0);
+                }}
+              />
+              <Button variant="ghost" size="sm" onClick={onAll}>
+                All {formatCount(skills.length)} unused
+              </Button>
+            </>
+          )}
+          {filtered.length > 0 && (
+            <span aria-live="polite" className="ml-auto tabular-nums">
+              {formatCount(start + 1)}–{formatCount(start + rows.length)} of{" "}
+              {formatCount(filtered.length)}
+            </span>
+          )}
+          {last > 0 && (
+            <>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setPage(Math.min(page, last) - 1)}
+                disabled={!start}
+              >
+                Previous
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setPage(page + 1)}
+                disabled={page >= last}
+              >
+                Next
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {scoped && !loading && !rows.length && (
+        <p className="text-small text-text-secondary">
+          {search
+            ? "No skills match this search."
+            : !paused
+              ? "No more skills in this group."
+              : null}
         </p>
       )}
       <div
@@ -128,7 +243,9 @@ export function UsageReview({
         aria-label="Skills"
         aria-busy={loading}
         className="flex flex-col gap-5"
-        onKeyDown={onGridKeyDown}
+        onKeyDown={(e) => {
+          if (!(e.target instanceof Element && e.target.closest("button"))) onGridKeyDown(e);
+        }}
         onFocus={followRow}
         onPointerDown={followRow}
       >
@@ -151,8 +268,15 @@ export function UsageReview({
                   role="row"
                   ref={rowRef(skill.name)}
                   tabIndex={tabIndexFor(skill.name)}
-                  onClick={() => onOpen(skill)}
-                  className="grid min-h-14 [content-visibility:auto] [contain-intrinsic-block-size:auto_40px] cursor-pointer grid-cols-[minmax(0,2fr)_minmax(0,3fr)_16px] items-center gap-4 rounded-sm border-b border-border-subtle px-3 py-2 text-body last:border-b-0 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2"
+                  onClick={(e) => {
+                    if (
+                      e.target instanceof Element &&
+                      e.currentTarget.contains(e.target) &&
+                      !e.target.closest("button")
+                    )
+                      onOpen(skill);
+                  }}
+                  className="grid min-h-14 [content-visibility:auto] [contain-intrinsic-block-size:auto_40px] cursor-pointer grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-center gap-4 rounded-sm border-b border-border-subtle px-3 py-2 text-body last:border-b-0 hover:bg-bg-secondary focus-visible:outline-2 focus-visible:outline-accent -outline-offset-2"
                 >
                   <div
                     role="gridcell"
@@ -169,7 +293,31 @@ export function UsageReview({
                     {activity && <p className="font-medium text-text-primary">{activity}</p>}
                     {compare?.why ?? (loading ? "" : "Open the skill to inspect its history.")}
                   </div>
-                  <ChevronRight size={14} className="text-text-tertiary" aria-hidden />
+                  <div role="gridcell">
+                    {compare &&
+                    active &&
+                    ((compare.advice === "park" && parkEveryAgentPlan(skill).targets.length > 0) ||
+                      (compare.advice === "make_visible" &&
+                        compare.advice_agent &&
+                        compare.agents[compare.advice_agent]?.listed_as === "name_only")) ? (
+                      <ReviewAction
+                        skill={skill}
+                        compare={compare}
+                        busy={working}
+                        onPark={() => park(skill)}
+                        onOpen={() => onOpen(skill)}
+                      />
+                    ) : (
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={"Open " + skill.name}
+                        onClick={() => onOpen(skill)}
+                      >
+                        <ChevronRight />
+                      </Button>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -180,5 +328,66 @@ export function UsageReview({
         {statusText}
       </div>
     </div>
+  );
+}
+
+interface ReviewActionProps {
+  skill: InstalledSkill;
+  compare: SkillCompare;
+  busy: boolean;
+  onPark: () => Promise<void>;
+  onOpen: () => void;
+}
+function ReviewAction({ skill, compare, busy, onPark, onOpen }: ReviewActionProps) {
+  const [open, setOpen] = useState(false);
+  const parking = compare.advice === "park";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger render={<Button size="sm" variant="outline" disabled={busy} />}>
+        {parking ? "Park…" : "Compare"}
+        {!parking && <ChevronDown />}
+      </PopoverTrigger>
+      <PopoverContent
+        align="end"
+        className="w-96 space-y-3 text-body break-words"
+        aria-label={parking ? "Confirm park" : "Compare descriptions"}
+      >
+        {parking ? (
+          <>
+            <p className="font-semibold">Park {skill.name} for every agent?</p>
+            <p>Parking moves the skill out of your agents’ folders. Restore it from Parked.</p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => {
+                  setOpen(false);
+                  void onPark();
+                }}
+              >
+                Park skill
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="font-semibold">Saved skill</p>
+            <p>{skill.name}</p>
+            <p className="max-h-40 overflow-y-auto text-text-secondary">{skill.description}</p>
+            <p className="border-t border-border-subtle pt-3 font-semibold">
+              {agentDisplayName(compare.advice_agent ?? "")} preview
+            </p>
+            <p>{skill.name}</p>
+            <Button size="sm" variant="outline" onClick={onOpen}>
+              Open skill
+              <ChevronRight />
+            </Button>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }

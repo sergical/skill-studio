@@ -47,6 +47,7 @@ export function useListingReport(projectPath: string | null, contentHash = "", e
 /** The comparison reads every skill's text, so opening page after page shares one read. */
 const USAGE_COMPARE_FRESH_MS = 5 * 60_000;
 let usageCompareReadAt = 0;
+let reviewEvidence: string | null = null;
 
 /** A review is an explicit request for current advice. Share it with any skill opened from it. */
 export function requestUsageComparison() {
@@ -56,19 +57,22 @@ export function requestUsageComparison() {
 
 /** The cached comparison of how agents use skills. A new `skillState` while the caller is on
  * screen, as after a switch, reads it again. */
-export function useUsageCompare(skillState: string) {
+export function useUsageCompare(skillState: string | null, review = false) {
   const lastState = useRef(skillState);
 
   useEffect(() => {
-    const changed = lastState.current !== skillState;
+    if (skillState === null) return;
+    const changed = review ? reviewEvidence !== skillState : lastState.current !== skillState;
+    if (review) reviewEvidence = skillState;
     lastState.current = skillState;
     const { usageCompare } = useAppStore.getState();
     const fresh = usageCompare?.data && Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
     if (!changed && (fresh || usageCompare?.refreshing)) return;
     requestUsageComparison();
-  }, [skillState]);
+  }, [skillState, review]);
 
-  return useAppStore((state) => state.usageCompare);
+  const report = useAppStore((state) => state.usageCompare);
+  return review && skillState !== null && reviewEvidence !== skillState ? undefined : report;
 }
 
 /** The cached report on the last `sessions` sessions of the home (`null`) or one project. */
