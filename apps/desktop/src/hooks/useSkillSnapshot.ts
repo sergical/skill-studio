@@ -227,5 +227,17 @@ export function useSkillSnapshot(): UseSkillSnapshotResult {
     });
   }
 
-  return { snapshot, backgroundStatus, emittedSnapshotRevision, isLoading, error, requestRescan };
+  // A successful read can return null while the first scan is still building the list.
+  // Its result arrives on the subscription. A failed scan instead exposes the retry path.
+  const scan = backgroundStatus?.tasks.find((task) => task.worker === "scan");
+  const firstScanError = !snapshot && !scan?.running ? scan?.last_error : null;
+  const waiting = !snapshot && !error && !firstScanError;
+  return {
+    snapshot,
+    backgroundStatus,
+    emittedSnapshotRevision,
+    isLoading: isLoading || waiting,
+    error: error ?? firstScanError ?? null,
+    requestRescan,
+  };
 }

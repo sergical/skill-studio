@@ -4,7 +4,7 @@
 // it. It covers a "Copied" label that resets, a hover delay and a debounce.
 // ============================================================================
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface DelayedCall {
   /** Runs `call` after `delayMs`, in place of any call still waiting. */
@@ -24,4 +24,15 @@ export function useDelayedCall(): DelayedCall {
   useEffect(() => () => clearTimeout(timer.current), []);
 
   return { schedule, cancel };
+}
+
+/** Hide short-lived work. Unmounting the indicator cancels its pending reveal. */
+export function useDelayElapsed(delayMs: number): boolean {
+  const [elapsed, setElapsed] = useState(false);
+  useEffect(() => {
+    if (!delayMs) return;
+    const timer = setTimeout(() => setElapsed(true), delayMs);
+    return () => clearTimeout(timer);
+  }, [delayMs]);
+  return delayMs === 0 || elapsed;
 }

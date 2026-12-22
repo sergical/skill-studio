@@ -175,7 +175,14 @@ function App() {
     const isShown = skillView === null;
     let list: React.ReactNode;
     if (kind === "home") {
-      list = <HomeView snapshot={snapshot} isLoading={isLoading} active={isShown} />;
+      list = (
+        <HomeView
+          snapshot={snapshot}
+          isLoading={isLoading}
+          updateTask={backgroundStatus?.tasks.find((task) => task.worker === "update_check")}
+          active={isShown}
+        />
+      );
     } else if (kind === "skills") {
       list = (
         <SkillsView

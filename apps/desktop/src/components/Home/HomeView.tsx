@@ -14,7 +14,7 @@ import {
   historyNote,
   joinNames,
 } from "@skill-studio/lib";
-import type { SkillSnapshot } from "@skill-studio/lib";
+import type { BackgroundTaskStatus, SkillSnapshot } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { useClientIds } from "../../hooks/useClientRows";
 import { useMcpConnections } from "../../hooks/useMcpConnections";
@@ -39,6 +39,7 @@ const NO_UPDATE_CHECK: SkillSnapshot["update_check"] = {
 interface HomeViewProps {
   snapshot: SkillSnapshot | undefined;
   isLoading: boolean;
+  updateTask?: BackgroundTaskStatus;
   /** Whether Home is the view on screen right now - `false` while it's kept mounted but hidden
    * behind an open skill's page, so it reads agents' skill lists only while shown. */
   active: boolean;
@@ -65,8 +66,15 @@ function HomeSkeleton() {
   );
   return (
     <PageShell title="Home">
-      <div className={PAGE} aria-hidden="true">
-        <div className={GRID}>
+      <div className={PAGE}>
+        <p
+          role="status"
+          aria-label="Scanning installed skills"
+          className="mb-3 text-body text-text-secondary"
+        >
+          Scanning installed skills…
+        </p>
+        <div className={GRID} aria-hidden="true">
           <div className={LEAD}>
             <div className="flex flex-col gap-4 rounded-lg border border-border-subtle bg-bg-secondary p-4">
               <div className={`h-8 w-64 ${bar}`} />
@@ -79,15 +87,12 @@ function HomeSkeleton() {
           {section}
         </div>
       </div>
-      <span className="sr-only" role="status">
-        Scanning installed skills…
-      </span>
     </PageShell>
   );
 }
 
-export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
-  const updateCheck = useUpdateCheck(snapshot?.update_check ?? NO_UPDATE_CHECK);
+export function HomeView({ snapshot, isLoading, updateTask, active }: HomeViewProps) {
+  const updateCheck = useUpdateCheck(snapshot?.update_check ?? NO_UPDATE_CHECK, updateTask);
   const navigate = useAppStore((s) => s.setActiveView);
   const replaceFilter = useAppStore((s) => s.replaceSkillListFilter);
   const openAddSkillSheet = useAppStore((s) => s.openAddSkillSheet);
@@ -115,7 +120,7 @@ export function HomeView({ snapshot, isLoading, active }: HomeViewProps) {
     return (
       <PageShell title="Home">
         <p className="flex h-full items-center justify-center text-pretty text-text-tertiary">
-          No skill snapshot yet.
+          Couldn’t load your skills. Try syncing again.
         </p>
       </PageShell>
     );

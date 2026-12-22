@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { ATTENTION_ANY_LABEL, ATTENTION_ROW_LABEL, formatCount } from "@skill-studio/lib";
 import type { AttentionCategory } from "@skill-studio/lib";
-import { Button, cn } from "@skill-studio/ui";
+import { Button, cn, Popover, PopoverContent, PopoverTrigger } from "@skill-studio/ui";
 import { useDelayedCall } from "../../hooks/useDelayedCall";
 import { addToast } from "../../lib/toast";
 import { TooltipControl } from "../ui/TooltipControl";
@@ -145,9 +145,32 @@ export function HomeNeeds({
   const footer = prompt !== "" || named.length > 0;
   const check = (
     <span className="flex min-w-0 items-center gap-1 text-caption text-text-tertiary">
-      <span className={cn("min-w-0", updateCheck.failed && "text-error")}>
-        {updateCheck.caption}
-      </span>
+      {updateCheck.checkError ? (
+        <Popover>
+          <PopoverTrigger render={<Button variant="ghost" size="xs" className="text-warning" />}>
+            <TriangleAlert aria-hidden />
+            Update check incomplete
+          </PopoverTrigger>
+          <PopoverContent
+            side="top"
+            align="end"
+            aria-label="Update check incomplete"
+            className="w-80 gap-2 bg-bg-elevated text-small text-text-primary ring-border"
+          >
+            <p className="font-medium">Some updates may be missing</p>
+            <div
+              role="region"
+              aria-label="Error details"
+              tabIndex={0}
+              className="max-h-40 select-text overflow-y-auto break-words text-text-secondary focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {updateCheck.checkError}
+            </div>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <span className="min-w-0">{updateCheck.caption}</span>
+      )}
       <Button
         variant="ghost"
         size="xs"
@@ -159,7 +182,11 @@ export function HomeNeeds({
           aria-hidden
           className={updateCheck.pending ? "motion-safe:animate-spin" : undefined}
         />
-        {updateCheck.pending ? "Checking…" : "Check for updates"}
+        {updateCheck.pending
+          ? "Checking…"
+          : updateCheck.checkError
+            ? "Try again"
+            : "Check for updates"}
       </Button>
     </span>
   );
@@ -324,11 +351,9 @@ export function HomeNeeds({
       <span role="status" className="sr-only">
         {copied ? "Prompt copied" : ""}
       </span>
-      {updateCheck.checkError && (
-        <span role="alert" className="sr-only">
-          {updateCheck.checkError}
-        </span>
-      )}
+      <span role="status" className="sr-only">
+        {updateCheck.checkError ? "Update check incomplete. Some updates may be missing." : ""}
+      </span>
     </section>
   );
 }
