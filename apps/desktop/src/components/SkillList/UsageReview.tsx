@@ -46,13 +46,15 @@ const priority = {
 } satisfies Record<SkillCompare["advice"], number>;
 
 function usedBy(compare: SkillCompare) {
-  return Object.entries(compare.agents)
-    .filter(([, side]) => side.uses > 0)
-    .map(
-      ([id, side]) =>
-        `${agentDisplayName(id)} · ${formatCount(side.uses)} ${side.uses === 1 ? "use" : "uses"}`,
-    )
-    .join(" · ");
+  const activity = [];
+  for (const [id, { uses }] of Object.entries(compare.agents)) {
+    if (uses > 0) {
+      activity.push(
+        `${agentDisplayName(id)} · ${formatCount(uses)} ${uses === 1 ? "use" : "uses"}`,
+      );
+    }
+  }
+  return activity.join(" · ");
 }
 
 /** Home's filter picks the rows. Only the all-agent comparison supplies the advice. */

@@ -436,46 +436,60 @@ export function SkillListFilterBar({
           triggerPrefix="Sort:"
         />
 
-        <ToggleGroup
-          variant="segmented"
-          className="h-(--control-height)"
-          aria-label="View"
-          value={[showCoverage ? "coverage" : review?.active ? "review" : "list"]}
-          onValueChange={(next) =>
-            singleSelectToggleValue<"list" | "coverage" | "review">(next, (selected) => {
-              onToggleCoverage(selected === "coverage");
-              review?.select(selected === "review");
-            })
-          }
-        >
-          {review && (
-            <TooltipControl content="Review unused skills">
-              <ToggleGroupItem
-                value="review"
-                className="h-full px-2.5"
-                aria-label="Review unused skills"
-              >
-                <ClipboardList size={14} />
-              </ToggleGroupItem>
-            </TooltipControl>
-          )}
-          <TooltipControl content="List">
-            <ToggleGroupItem value="list" className="h-full px-2.5" aria-label="List view">
-              <List size={14} />
-            </ToggleGroupItem>
-          </TooltipControl>
-          <TooltipControl content="Coverage matrix">
-            <ToggleGroupItem
-              value="coverage"
-              className="h-full px-2.5"
-              aria-label="Coverage matrix view"
-            >
-              <LayoutGrid size={14} />
-            </ToggleGroupItem>
-          </TooltipControl>
-        </ToggleGroup>
+        <SkillViewToggle
+          review={review}
+          showCoverage={showCoverage}
+          onToggleCoverage={onToggleCoverage}
+        />
       </div>
     </div>
+  );
+}
+
+function SkillViewToggle({
+  review,
+  showCoverage,
+  onToggleCoverage,
+}: Pick<SkillListFilterBarProps, "review" | "showCoverage" | "onToggleCoverage">) {
+  return (
+    <ToggleGroup
+      variant="segmented"
+      className="h-(--control-height)"
+      aria-label="View"
+      value={[showCoverage ? "coverage" : review?.active ? "review" : "list"]}
+      onValueChange={(next) =>
+        singleSelectToggleValue<"list" | "coverage" | "review">(next, (selected) => {
+          onToggleCoverage(selected === "coverage");
+          review?.select(selected === "review");
+        })
+      }
+    >
+      {review && (
+        <TooltipControl content="Review unused skills">
+          <ToggleGroupItem
+            value="review"
+            className="h-full px-2.5"
+            aria-label="Review unused skills"
+          >
+            <ClipboardList size={14} />
+          </ToggleGroupItem>
+        </TooltipControl>
+      )}
+      <TooltipControl content="List">
+        <ToggleGroupItem value="list" className="h-full px-2.5" aria-label="List view">
+          <List size={14} />
+        </ToggleGroupItem>
+      </TooltipControl>
+      <TooltipControl content="Coverage matrix">
+        <ToggleGroupItem
+          value="coverage"
+          className="h-full px-2.5"
+          aria-label="Coverage matrix view"
+        >
+          <LayoutGrid size={14} />
+        </ToggleGroupItem>
+      </TooltipControl>
+    </ToggleGroup>
   );
 }
 
