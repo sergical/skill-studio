@@ -77,6 +77,10 @@ the CLI and desktop app. A write that cannot acquire its lease in time returns
 `scope_busy`. A schema 2 read waits the same 2 s, then reads anyway and answers
 `partial: true` with a note that a change was running.
 
+A tool that gets an argument it does not take runs nothing and answers
+`invalid_request` with the arguments it takes. A missing argument or one of
+the wrong type is named the same way.
+
 ## Schema 2 reads
 
 `overview`, `skills`, `skill`, `skill_lists`, `extras`, `usage`, `history`,
@@ -154,8 +158,7 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
   the copies `agent` loads. An exact skill
   name wins over a ref. A skill with more than one copy that the call could
   change is refused with a `fix` that reads `skill`, so the agent can pass
-  one copy's `ref`. An argument the tool does not take is refused with a
-  `fix` that drops it.
+  one copy's `ref`.
 - `fix {skills}` or `fix {all: true}` repairs each skill's SKILL.md
   header on every copy, or every Broken and Warning skill (up to 100).
   Each `changed` row names the copy and what was `fixed`; `left` rows name

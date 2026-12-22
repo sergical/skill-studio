@@ -36,11 +36,15 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   `apply_frontmatter_repair` and the schema 1 `fix`; `split` replaced the
   schema 1 `split`. `fix` also answers `left`: what it could not fix and
   why. They take `skills`
-  (names, refs or full ids, up to 100) or an undo `handle`, refuse an
-  argument they do not take with a `fix` that drops it, and answer
+  (names, refs or full ids, up to 100) or an undo `handle`, and answer
   `changed`, `unchanged`, `failed`, `not_tried` and one `undo` handle for
   the whole call (rules 5 and 6). `undo` also takes any `history` handle.
   A call that changed nothing and failed answers as an error.
+- **Wrong arguments:** every tool, schema 1 too, refuses an argument it does
+  not take before it runs (`apps/mcp/src/arguments.rs`). The error names the
+  arguments it takes. It has a `fix` only when the call named its skill
+  under another tool's name for it (`skill`, `name`, `skills`); a call that
+  would lose an argument could change more than the agent asked for.
 - **Everything else is the schema 1 surface.** The server still publishes its
   35 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
   below (`remove`, `update`), but they

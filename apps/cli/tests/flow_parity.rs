@@ -228,7 +228,7 @@ cp "$HOME/owner-lock" skills-lock.json
         ],
         "restore_event",
         "restore_event",
-        &json!({"event_id":event,"project_path":project}),
+        &json!({"event_id":event}),
         &env,
     );
     assert_eq!(undo["status"], "ok", "{undo}");
@@ -319,7 +319,7 @@ ln -s ../../.agents/skills/team-onboarding .claude/skills/team-onboarding
         ],
         "restore_event",
         "restore_event",
-        &json!({"event_id":event,"project_path":project}),
+        &json!({"event_id":event}),
         &env,
     );
     assert_eq!(restored["status"], "ok", "{restored}");
