@@ -272,6 +272,10 @@ pub struct SkillSessionsReport {
     pub agents: Vec<AgentSessions>,
     /// Days of history read.
     pub history_days: u32,
+    /// Whether the scan read every skill folder. The sessions are compared
+    /// with the skills it found. The envelope's status says it on the wire.
+    #[serde(skip)]
+    pub completeness: crate::dto::Completeness,
 }
 
 /// The agent's own skills documentation.
@@ -411,6 +415,7 @@ pub fn skill_sessions_filtered(
             sessions: all_sessions,
             agents,
             history_days: crate::skill_uses::HISTORY_DAYS,
+            completeness: report.completeness,
         })
     })
 }

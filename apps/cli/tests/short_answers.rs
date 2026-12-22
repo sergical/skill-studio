@@ -792,8 +792,73 @@ fn conflicts_text_groups_the_copies_of_a_skill_by_version() {
     );
 }
 
-/// Flow: `conflicts`, `outdated` and `links` when the scan cannot read every
-/// folder.
+/// Flow: `events` on a home with 12 changes, `usage` for two dates, and
+/// `pack list` with a second pack, then the command each one prints.
+/// Expectation: the ten newest changes and then the other two, a comparison
+/// of the unused skill, and one source with both of its pins.
+/// Failure means a short answer hides rows that its own command cannot show.
+#[test]
+fn the_command_under_a_short_answer_prints_what_the_answer_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    write_skill(&home.join(".claude/skills"), "idle", "Body.");
+    let transcripts = home.join(".claude/projects/-work");
+    std::fs::create_dir_all(&transcripts).unwrap();
+    std::fs::write(
+        transcripts.join("session.jsonl"),
+        format!("{}\n", claude_skill_line("other", &noon_ago(3))),
+    )
+    .unwrap();
+    for (project, pin) in [("one", "v1.0"), ("two", "v2.0")] {
+        write_skill(&home.join(project).join(".agents/skills"), "pinned", pin);
+        std::fs::write(
+            home.join(project).join("skills-lock.json"),
+            json!({"version": 1, "skills": {"pinned": {
+                "source": "owner/pinned", "sourceType": "github", "ref": pin,
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+    }
+    for day in 10..22 {
+        text(&home, &["review", "set", "idle", &format!("2099-01-{day}")]);
+    }
+    let printed = |text: &str, part: &str| {
+        let line = text.lines().find(|line| line.contains(part));
+        run_printed(&home, line.unwrap_or_else(|| panic!("no {part}: {text}")))
+    };
+    let changes = |text: &str| text.matches("  Review date changed").count();
+
+    let newest = text(&home, &["events"]);
+    assert_eq!(changes(&newest), 10, "{newest}");
+    let older = printed(&newest, "events --after");
+    assert_eq!(changes(&older), 2, "{older}");
+
+    let dated = text(
+        &home,
+        &["usage", "--since", &day_ago(9), "--until", &day_ago(1)],
+    );
+    let compared = printed(&dated, "usage --compare");
+    assert!(compared.contains("idle"), "{dated}{compared}");
+
+    let projects = ["one", "two"].map(|name| home.join(name).to_str().unwrap().to_owned());
+    let packs = text(
+        &home,
+        &[
+            "pack",
+            "list",
+            "--project",
+            &projects[0],
+            "--project",
+            &projects[1],
+        ],
+    );
+    let pack = printed(&packs, "pack show");
+    assert!(pack.contains("v1.0") && pack.contains("v2.0"), "{pack}");
+}
+
+/// Flow: a command that says whether all is well, when the scan cannot read
+/// every folder.
 /// Expectation: exit 4, the status `diagnose` and `scan` give a partial answer.
 /// Failure means "nothing found" passes for a clean result.
 #[test]
@@ -801,7 +866,14 @@ fn a_partial_scan_is_not_a_clean_answer() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path().canonicalize().unwrap();
     write_skill(&home.join(".claude/skills"), "solo", "Body.");
-    for command in ["conflicts", "outdated", "links"] {
+    for command in [
+        "conflicts",
+        "outdated",
+        "links",
+        "invocation",
+        "listing",
+        "sessions",
+    ] {
         let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args([command, "--scan-budget-ms", "0", "--home"])
             .arg(&home)
@@ -809,6 +881,9 @@ fn a_partial_scan_is_not_a_clean_answer() {
             .unwrap();
         assert_eq!(output.status.code(), Some(4), "{command}");
         let verdict = String::from_utf8(output.stdout).unwrap();
-        assert!(verdict.contains(" read"), "{command}: {verdict}");
+        let says_so = ["not be read", "not read"]
+            .iter()
+            .any(|part| verdict.contains(part));
+        assert!(says_so, "{command}: {verdict}");
     }
 }

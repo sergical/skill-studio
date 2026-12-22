@@ -11,6 +11,10 @@ use skill_studio_core::harness::CatalogAgent;
 /// Rows a list prints when the user gives no `--limit`.
 const DEFAULT_ROWS: usize = 10;
 
+/// Under a count that may be too low.
+pub(crate) const MAY_MISS: &str =
+    "Some folders could not be read, so skills may be missing here.\n";
+
 /// How a command prints: rows per list, the home folder that becomes `~`,
 /// and color.
 pub(crate) struct View<'a> {
@@ -32,6 +36,25 @@ impl View<'_> {
             "Nothing found, but some folders could not be read."
         } else {
             verdict
+        }
+    }
+
+    /// `verdict` after a full read, `so_far` when there are rows to show but
+    /// some folders could not be read.
+    pub(crate) fn verdict<'v>(&self, verdict: &'v str, so_far: &'v str) -> &'v str {
+        if self.partial {
+            so_far
+        } else {
+            verdict
+        }
+    }
+
+    /// The line under a count that may be too low.
+    pub(crate) fn may_miss(&self) -> &'static str {
+        if self.partial {
+            MAY_MISS
+        } else {
+            ""
         }
     }
 
@@ -138,8 +161,12 @@ pub(crate) fn fold_home(text: &str, home: &Path) -> String {
 }
 
 /// Rows in aligned columns, indented two spaces. The first row is the
-/// header. The last column is never padded.
+/// header, and a header without rows prints nothing. The last column is
+/// never padded.
 pub(crate) fn table<const N: usize>(style: Style, rows: &[[String; N]]) -> String {
+    if rows.len() < 2 {
+        return String::new();
+    }
     let widths: Vec<usize> = (0..N)
         .map(|column| {
             rows.iter()
@@ -174,24 +201,25 @@ pub(crate) fn more(style: Style, shown: usize, total: usize) -> String {
     if shown >= total {
         return String::new();
     }
-    format!(
-        "  {}\n",
-        style.dim(&format!(
-            "and {} more: {}",
-            grouped((total - shown) as u64),
-            with_limit(std::env::args().skip(1), total)
-        ))
-    )
+    let left = format!("and {} more", grouped((total - shown) as u64));
+    format!("  {}\n", style.dim(&all_rows(&left, total)))
+}
+
+/// `what: <the command the user ran, with room for total rows>`.
+pub(crate) fn all_rows(what: &str, total: usize) -> String {
+    format!("{what}: {}", with_limit(std::env::args().skip(1), total))
 }
 
 /// The command the user ran, with `--limit total` in place of its own limit.
+/// `invocation --manual` and `--auto` change skills, so the command that only
+/// prints the rest leaves them out.
 fn with_limit(args: impl Iterator<Item = String>, total: usize) -> String {
     let mut words = Vec::new();
     let mut args = args;
     while let Some(arg) = args.next() {
         if arg == "--limit" {
             args.next();
-        } else if !arg.starts_with("--limit=") {
+        } else if !arg.starts_with("--limit=") && arg != "--manual" && arg != "--auto" {
             words.push(shell_word(&arg));
         }
     }
@@ -201,12 +229,19 @@ fn with_limit(args: impl Iterator<Item = String>, total: usize) -> String {
 /// A command the user can copy. It reads the same home and projects as the
 /// command they ran.
 pub(crate) fn command(args: &str) -> String {
-    let scope = scope_flags(std::env::args().skip(1));
-    format!("{} {args}{scope}", program())
+    command_keeping(args, &[])
 }
 
-/// The flags of `ScopeArgs` that choose what is read, as the user gave them.
-fn scope_flags(args: impl Iterator<Item = String>) -> String {
+/// [`command`] that also keeps each of `flags` the user gave, such as the
+/// days they asked about.
+pub(crate) fn command_keeping(args: &str, flags: &[&str]) -> String {
+    let kept = given_flags(std::env::args().skip(1), flags);
+    format!("{} {args}{kept}", program())
+}
+
+/// The flags of `ScopeArgs` that choose what is read, and `also`, as the
+/// user gave them. Every one takes a value.
+fn given_flags(args: impl Iterator<Item = String>, also: &[&str]) -> String {
     let mut flags = String::new();
     let mut args = args;
     while let Some(arg) = args.next() {
@@ -214,7 +249,9 @@ fn scope_flags(args: impl Iterator<Item = String>) -> String {
             Some((flag, value)) => (flag.to_owned(), Some(value.to_owned())),
             None => (arg, None),
         };
-        if matches!(flag.as_str(), "--home" | "--project" | "--fixture") {
+        if ["--home", "--project", "--fixture"].contains(&flag.as_str())
+            || also.contains(&flag.as_str())
+        {
             if let Some(value) = value.or_else(|| args.next()) {
                 let _ = write!(flags, " {flag} {}", shell_word(&value));
             }

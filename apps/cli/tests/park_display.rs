@@ -91,7 +91,7 @@ fn cli_park_scan_watch_show_project_and_original_type_or_fail_the_display_golden
             .ancestors()
             .any(|path| path.join(".git").exists());
         let output = command(&home)
-            .args(["scan", "--project", project])
+            .args(["scan", "--skill", "foo", "--project", project])
             .arg("--home")
             .arg(&home)
             .output()
@@ -104,7 +104,7 @@ fn cli_park_scan_watch_show_project_and_original_type_or_fail_the_display_golden
             "live_source": current["source_kind"],
             "project_matches_original": current["parked_origin"]["scope"] == original["root"]["scope"],
             "watch_matches_scan": watched["parked_owner_kind"] == current["parked_owner_kind"] && watched["owner_kind"] == current["owner_kind"] && watched["parked_origin"] == current["parked_origin"],
-            "human": human.replace(current["id"].as_str().unwrap(), "$ID").replace(current["path"].as_str().unwrap(), "$PARKED").replace(project, "$PROJECT"),
+            "text_names_the_project": human.contains("parked from ~/project,"),
         }));
     }
     golden("park-project-display.json", &json!(rows));

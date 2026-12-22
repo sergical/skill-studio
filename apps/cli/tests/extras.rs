@@ -76,7 +76,7 @@ fn extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity
     let mcp_text = serde_json::to_string(&mcp).unwrap();
     let mcp = &mcp["result"]["structuredContent"];
     assert_eq!(cli["operation"], "extras");
-    assert_eq!(cli["status"], "ok");
+    assert_eq!(cli["status"], "partial", "one settings file is broken");
     assert!(
         mcp.get("error").is_none() && mcp.get("page").is_none(),
         "{mcp}"
@@ -193,7 +193,6 @@ fn extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity
     assert_eq!(local["scope"], "project");
     assert_eq!(local["project"], project.to_str().unwrap());
     assert!(rows.iter().any(|r| r["kind"] == "instruction"));
-    assert_eq!(cli["status"], Value::String("ok".into()));
 }
 
 #[test]

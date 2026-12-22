@@ -294,11 +294,23 @@ impl Outcome for crate::extras::ExtrasReport {
         "/entries",
         &["/harness", "/path", "/scope", "/project", "/kind", "/name"],
     )];
+
+    fn status(&self) -> OpStatus {
+        if self.entries.iter().any(|entry| entry.status != "found") {
+            OpStatus::Partial
+        } else {
+            OpStatus::Ok
+        }
+    }
 }
 impl Outcome for crate::listing_visibility::ListingReport {
     const LISTS: &'static [ViewList<'static>] =
         &[ViewList::new("/listings", &["/harness", "/scope"])
             .with_nested("/entries", &["/name", "/path"])];
+
+    fn status(&self) -> OpStatus {
+        self.completeness.into()
+    }
 }
 impl Outcome for crate::skill_sessions::SkillSessionsReport {
     const LISTS: &'static [ViewList<'static>] = &[
@@ -307,6 +319,10 @@ impl Outcome for crate::skill_sessions::SkillSessionsReport {
             .with_nested("/entries", &["/skill", "/locator"]),
         ViewList::new("/agents/*/captured_descriptions", &[]),
     ];
+
+    fn status(&self) -> OpStatus {
+        self.completeness.into()
+    }
 }
 impl Outcome for Capabilities {}
 impl Outcome for HarnessReport {}
