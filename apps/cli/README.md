@@ -141,7 +141,8 @@ its rows. The outer cursor, when present, continues with the next row. A
 text too long for the answer is cut, and its note names the field to ask
 for. `--fields <name>` with that field alone starts paging the text the same
 way: `total` and `returned` count its characters, and the parts in order are
-the whole text. `sessions` pages each agent's
+the whole text. A text further inside a row, such as one skill's description in
+`listing`, gives a longer part and says how long the whole is. `sessions` pages each agent's
 recorded descriptions at `/agents/<n>/captured_descriptions`.
 
 These flags need `--json`. The MCP read tools take the same names

@@ -33,7 +33,7 @@ pub const FULL_ANSWER_BYTES: usize = 32 * 1024;
 
 /// The note an answer carries when a row alone was over the size limit.
 pub const SHORTENED_ROW_NOTE: &str =
-    "Some rows were over the size limit and show only what identifies them. Call again with detail: \"full\" to see them.";
+    "Some rows were over the size limit and show only what identifies them. Call again with detail: \"full\", or with one of its `fields` alone to read a long one in parts.";
 
 /// How much an answer holds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -617,6 +617,37 @@ mod tests {
             page["untrusted"],
             serde_json::json!(["skills[].name", "notes"])
         );
+
+        // Asked for alone, the description comes in parts of at most 4 KB.
+        let (mut text, mut cursor) = (String::new(), None);
+        loop {
+            let view = ViewRequest {
+                cursor: cursor.take(),
+                fields: vec!["description".into()],
+                ..ViewRequest::default()
+            };
+            let built = agent_answer(
+                Ok(rows(1, 10_000)),
+                &view,
+                AnswerDetail::Default,
+                &"skills",
+                &meta(),
+            );
+            let part = built.structured;
+            assert!(!built.is_error, "{part}");
+            assert!(part.to_string().len() <= DEFAULT_ANSWER_BYTES);
+            let row = part["skills"][0].as_object().unwrap();
+            assert_eq!(row.keys().collect::<Vec<_>>(), ["description"]);
+            text.push_str(row["description"].as_str().unwrap());
+            let next = part["page"]["also"][0]["next"]
+                .as_str()
+                .or(part["page"]["next"].as_str());
+            match next {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        assert_eq!(text, rows(1, 10_000).skills[0].description);
     }
 
     /// Flow: folder warnings alone exceed the 4 KB error budget. Expectation:

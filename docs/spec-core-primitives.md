@@ -421,8 +421,10 @@ list, as packs, listings and sessions do; otherwise its cursor covers the
 whole content of the nested rows. The nested cursor also uses the keys of the
 outer list. It resumes into the first returned row, so the page pointer
 addresses the returned data. Long texts in such a row are cut with a note
-that names the row field to ask for. Only an answer for one field can exceed
-the budget. A row that still does not fit returns `invalid_request`.
+that names the row field to ask for. Asked for alone, a text field of the row
+pages like a list: `total` and `returned` count its characters. A text deeper
+in the row only gets longer. A row that still does not fit returns
+`invalid_request`.
 
 ### 8.2 MCP tools
 

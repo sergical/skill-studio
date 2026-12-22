@@ -134,6 +134,7 @@ proptest! {
             let paged = data.pointer(target).unwrap().as_array().unwrap();
             if let Some((row, field)) = paged.first().and_then(|row| Some((row, cut_field(row)?))) {
                 let mut alone = read(&cursor, vec![field.clone()]);
+                prop_assert!(alone.to_string().len() <= ANSWER_BYTES);
                 let original = rows.iter().chain(&more)
                     .flat_map(|row| std::iter::once(row).chain(row["parts"].as_array().unwrap()))
                     .find(|original| original["id"] == row["id"])
@@ -152,11 +153,12 @@ proptest! {
                         prop_assert!(text.len() < whole.len(), "the text never ends");
                         alone = read(&Some(next), vec![field.clone()]);
                         prop_assert!(alone.to_string().len() <= ANSWER_BYTES);
-                        text.push_str(row_at(&alone)["text"].as_str().unwrap());
+                        let row = row_at(&alone);
+                        prop_assert_eq!(row.as_object().unwrap().len(), 1, "only the field asked for");
+                        text.push_str(row["text"].as_str().unwrap());
                     }
                     prop_assert_eq!(text, whole);
                 } else {
-                    prop_assert!(alone.to_string().len() <= ANSWER_BYTES);
                     let length = |note: &Value| note["text"].as_str().unwrap().len();
                     prop_assert!(length(&part) > length(&row["note"]));
                 }

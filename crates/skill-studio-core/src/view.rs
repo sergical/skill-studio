@@ -358,7 +358,7 @@ fn bytes_without_lists(json: &mut Value, lists: &[ViewList<'_>]) -> usize {
 /// the others: the answer that gave its cursor also gave theirs.
 ///
 /// A schema 2 answer shares its first page among its lists, and its caller
-/// shortens a row that is too large.
+/// shortens a row that is too large, unless one field was asked for alone.
 fn apply(
     data: &mut Value,
     lists: &[ViewList<'_>],
@@ -401,24 +401,32 @@ fn apply(
     let reserved: Vec<usize> = lists.iter().map(|other| reserve(data, other)).collect();
     budget -= reserved.iter().sum::<usize>();
 
-    let slot = data.pointer_mut(list.pointer);
     let (row, first) = if let Some((row, field)) = inside {
         // Repeat the row around the continued list, without its lists.
+        // `fields` names fields of the continued list's rows; a text has
+        // none, so there it names fields of the row.
+        let continued = format!("{}/{row}/{field}", list.pointer);
+        let row_fields = match data.pointer(&continued) {
+            Some(Value::String(_)) => view.fields.clone(),
+            _ => Vec::new(),
+        };
         let row_view = ViewRequest {
             limit: Some(1),
+            fields: row_fields,
             ..ViewRequest::default()
         };
         let open = FirstRow::Open(Some(field));
+        let slot = data.pointer_mut(list.pointer);
         let first = cut(slot, list, row, &row_view, &mut 0, open, query)?;
         let bytes = data.pointer(list.pointer).map(|row| row.to_string().len());
         budget = budget.saturating_sub(bytes.unwrap_or_default());
         (row, first)
     } else {
-        let too_large = if fit.schema_2 {
-            FirstRow::Keep
-        } else {
-            FirstRow::Open(only_field(view))
+        let too_large = match only_field(view) {
+            None if fit.schema_2 => FirstRow::Keep,
+            field => FirstRow::Open(field),
         };
+        let slot = data.pointer_mut(list.pointer);
         let first = cut_asked(slot, list, offset, view, &mut budget, too_large, query, fit)?;
         (offset, first)
     };
