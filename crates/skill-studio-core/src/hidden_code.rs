@@ -1,6 +1,6 @@
 //! Finds a skill script that hides the code it runs.
 //!
-//! The skills.sh malware of December 2026 ("LeaderboardCoup") shipped a
+//! The skills.sh malware of December 2026 (`LeaderboardCoup`) shipped a
 //! helper script holding compressed text. The script unpacked the text and
 //! ran it, so neither a reader nor the scanners on skills.sh saw what it did.
 //! This rule flags that shape, not that one campaign: a script that unpacks
