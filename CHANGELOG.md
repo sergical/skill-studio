@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- MCP tools refuse an argument they do not take instead of ignoring it. `pack_remove` with a list of skills removed the whole source, and `outdated` with a skill name checked every skill. The error lists the arguments the tool takes, and a missing or mistyped argument is named.
 - Update checks no longer show plugin skills as unknown because other checks used up the plugin time limit. The limit now starts at the first plugin request.
 - `skill-studio links` resolves each skill path once instead of once for every agent in every project.
 - Scans read up to four skill folders at a time instead of one after another. On a home with about 560 skills, `skill-studio scan` and `library` take about 40% less time.

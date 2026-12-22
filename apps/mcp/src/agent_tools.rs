@@ -12,8 +12,7 @@
 //!
 //! The writes that apply at once (`park`, `unpark`) and `undo` answer with
 //! the shared [`WriteAnswer`]: what changed, and one `undo` handle for the
-//! whole call. They parse their own arguments, so an unknown argument is a
-//! schema 2 error whose `fix` is the same call without it (B53).
+//! whole call.
 
 use std::sync::Arc;
 
@@ -41,12 +40,11 @@ use skill_studio_core::agent::writes::{
 };
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
 use skill_studio_core::dry_run::run_write;
-use skill_studio_core::error::FixCall;
 use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::ops::Operation;
 use skill_studio_core::ports::{CancelToken, NeverCancel, OpContext, Runtime};
 use skill_studio_core::view::ViewRequest;
-use skill_studio_core::{CoreError, ErrorCode};
+use skill_studio_core::{CoreError, RuntimeScope};
 
 use skill_studio_host::read_through_lease::{DryRunLeases, ReadThroughLeases, BUSY_READ_NOTE};
 
@@ -216,22 +214,36 @@ fn run_agent_call<T: AnswerPayload>(
                 &correlation_id,
                 error.code,
             );
-            let error = fold_error_path(error, &runtime_scope);
-            let meta = AnswerMeta {
-                correlation_id: correlation_id.0,
-                scope: AnswerScope {
-                    id: skill_studio_core::ScopeId::for_canonical_home(&runtime_scope.home_root),
-                    kind: runtime_scope.kind,
-                    home: runtime_scope.home_root,
-                },
-            };
-            skill_studio_core::agent::AgentAnswer {
-                structured: agent_error_payload(&error, detail, &meta.correlation_id),
-                meta: meta.to_json(),
-                is_error: true,
-            }
+            return refuse(error, detail, correlation_id, runtime_scope);
         }
     };
+    tool_result(answer)
+}
+
+/// The answer of a call refused before its operation started.
+pub(crate) fn refuse(
+    error: CoreError,
+    detail: AnswerDetail,
+    correlation_id: CorrelationId,
+    runtime_scope: RuntimeScope,
+) -> CallToolResult {
+    let error = fold_error_path(error, &runtime_scope);
+    let meta = AnswerMeta {
+        correlation_id: correlation_id.0,
+        scope: AnswerScope {
+            id: skill_studio_core::ScopeId::for_canonical_home(&runtime_scope.home_root),
+            kind: runtime_scope.kind,
+            home: runtime_scope.home_root,
+        },
+    };
+    tool_result(skill_studio_core::agent::AgentAnswer {
+        structured: agent_error_payload(&error, detail, &meta.correlation_id),
+        meta: meta.to_json(),
+        is_error: true,
+    })
+}
+
+fn tool_result(answer: skill_studio_core::agent::AgentAnswer) -> CallToolResult {
     let meta = match answer.meta {
         serde_json::Value::Object(meta) => Some(MetaObject(meta)),
         _ => None,
@@ -244,8 +256,8 @@ fn run_agent_call<T: AnswerPayload>(
     result.with_meta(meta)
 }
 
-/// The published input schema of a tool that parses its own arguments,
-/// without the struct's name and doc: the tool's own description says it.
+/// The published input schema of a write, without the struct's name and
+/// doc: the tool's own description says it.
 fn input_schema<T: schemars::JsonSchema + std::any::Any>() -> Arc<JsonObject> {
     let mut schema = (*rmcp::handler::server::common::schema_for_type::<T>()).clone();
     schema.remove("title");
@@ -255,94 +267,31 @@ fn input_schema<T: schemars::JsonSchema + std::any::Any>() -> Arc<JsonObject> {
 
 type JsonObject = serde_json::Map<String, serde_json::Value>;
 
-/// Parses a write's arguments. An unknown argument is refused with the
-/// valid ones named and a `fix`: the same call without the unknown ones.
-fn parse_args<T: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::Any>(
-    tool: &str,
-    args: &JsonObject,
-) -> Result<T, CoreError> {
-    serde_json::from_value(serde_json::Value::Object(args.clone())).map_err(|error| {
-        let schema = input_schema::<T>();
-        let known: Vec<&String> = schema
-            .get("properties")
-            .and_then(serde_json::Value::as_object)
-            .map(|properties| properties.keys().collect())
-            .unwrap_or_default();
-        let unknown: Vec<&String> = args.keys().filter(|key| !known.contains(key)).collect();
-        if unknown.is_empty() {
-            return CoreError::new(ErrorCode::InvalidRequest, error.to_string());
-        }
-        let names = |keys: &[&String]| {
-            keys.iter()
-                .map(|key| format!("`{key}`"))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        let mut kept: JsonObject = args
-            .iter()
-            .filter(|(key, _)| known.contains(key))
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
-        // A schema 1 call named its target in `deployment_id` or `skill`;
-        // the fix moves it into `skills`, so the suggested call runs.
-        for old in ["deployment_id", "skill"] {
-            if let (Some(id), true) = (
-                args.get(old).filter(|id| id.is_string()),
-                known.iter().any(|key| *key == "skills") && !known.iter().any(|key| *key == old),
-            ) {
-                let skills = kept
-                    .entry("skills")
-                    .or_insert_with(|| serde_json::Value::Array(Vec::new()));
-                if let Some(list) = skills.as_array_mut() {
-                    if !list.contains(id) {
-                        list.push(id.clone());
-                    }
-                }
-            }
-        }
-        CoreError::new(
-            ErrorCode::InvalidRequest,
-            format!(
-                "{tool} does not take {}. It takes {}.",
-                names(&unknown),
-                names(&known)
-            ),
-        )
-        .with_fix(FixCall::new(tool, serde_json::Value::Object(kept)))
-    })
-}
-
-/// Parses a write's arguments, then runs it, or its dry run when asked.
-fn parsed_write<R>(
+/// Runs a write, or its dry run when asked.
+fn run_write_tool<R: WriteOptions>(
     tool: &'static str,
     operation: Operation,
-    args: &JsonObject,
+    request: &R,
     write: impl FnOnce(&Runtime, &OpContext, &R) -> Result<WriteAnswer, CoreError>,
-) -> CallToolResult
-where
-    R: serde::de::DeserializeOwned + schemars::JsonSchema + std::any::Any + WriteOptions,
-{
-    match parse_args::<R>(tool, args) {
-        Ok(request) => run_agent_write(tool, operation, request.detail(), |rt, ctx| {
-            // Only a dry-run preview needs the process umask. A failed probe
-            // must not block a real write to a writable destination.
-            let umask = if request.dry_run() {
-                skill_studio_host::process_umask()
-                    .map_err(|error| CoreError::io(std::env::temp_dir(), error))?
-            } else {
-                0
-            };
-            run_write(
-                rt,
-                ctx,
-                &request,
-                umask,
-                || Arc::new(DryRunLeases::new(scope::resolve().1)),
-                write,
-            )
-        }),
-        Err(error) => run_agent_write(tool, operation, AnswerDetail::Default, |_, _| Err(error)),
-    }
+) -> CallToolResult {
+    run_agent_write(tool, operation, request.detail(), |rt, ctx| {
+        // Only a dry-run preview needs the process umask. A failed probe
+        // must not block a real write to a writable destination.
+        let umask = if request.dry_run() {
+            skill_studio_host::process_umask()
+                .map_err(|error| CoreError::io(std::env::temp_dir(), error))?
+        } else {
+            0
+        };
+        run_write(
+            rt,
+            ctx,
+            request,
+            umask,
+            || Arc::new(DryRunLeases::new(scope::resolve().1)),
+            write,
+        )
+    })
 }
 
 #[tool_router(router = agent_tool_router, vis = "pub(crate)")]
@@ -633,14 +582,14 @@ impl SkillStudioServer {
     )]
     async fn park(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<SkillsWriteRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "park",
                 Operation::Park,
-                &args,
+                &req,
                 skill_studio_core::agent::writes::park,
             )
         })
@@ -656,14 +605,14 @@ impl SkillStudioServer {
     )]
     async fn turn_off(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<AgentWriteRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "turn_off",
                 Operation::TurnOffForAgent,
-                &args,
+                &req,
                 skill_studio_core::agent::agent_writes::turn_off,
             )
         })
@@ -679,14 +628,14 @@ impl SkillStudioServer {
     )]
     async fn turn_on(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<AgentWriteRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "turn_on",
                 Operation::Unpark,
-                &args,
+                &req,
                 skill_studio_core::agent::agent_writes::turn_on,
             )
         })
@@ -702,14 +651,14 @@ impl SkillStudioServer {
     )]
     async fn set_mode(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<SetModeRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "set_mode",
                 Operation::Invocation,
-                &args,
+                &req,
                 skill_studio_core::agent::agent_writes::set_mode,
             )
         })
@@ -725,14 +674,14 @@ impl SkillStudioServer {
     )]
     async fn fix(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<FixRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "fix",
                 Operation::FixSkill,
-                &args,
+                &req,
                 skill_studio_core::agent::skill_writes::fix,
             )
         })
@@ -748,14 +697,14 @@ impl SkillStudioServer {
     )]
     async fn split(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<SplitSkillsRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "split",
                 Operation::Split,
-                &args,
+                &req,
                 skill_studio_core::agent::skill_writes::split,
             )
         })
@@ -771,14 +720,14 @@ impl SkillStudioServer {
     )]
     async fn set_review(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<SetReviewRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "set_review",
                 Operation::Review,
-                &args,
+                &req,
                 skill_studio_core::agent::skill_writes::set_review,
             )
         })
@@ -794,14 +743,14 @@ impl SkillStudioServer {
     )]
     async fn unpark(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<SkillsWriteRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "unpark",
                 Operation::Unpark,
-                &args,
+                &req,
                 skill_studio_core::agent::writes::unpark,
             )
         })
@@ -817,14 +766,14 @@ impl SkillStudioServer {
     )]
     async fn undo(
         &self,
-        Parameters(args): Parameters<JsonObject>,
+        Parameters(req): Parameters<UndoRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            parsed_write(
+            run_write_tool(
                 "undo",
                 Operation::RestoreEvent,
-                &args,
+                &req,
                 skill_studio_core::agent::writes::undo,
             )
         })
