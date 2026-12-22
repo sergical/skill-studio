@@ -1144,7 +1144,12 @@ fn main() -> ExitCode {
         return dispatch(cli);
     };
     let status = timing.span.enter(|| dispatch(cli));
-    timing.finish("cli.command", &command_name, status == ExitCode::SUCCESS);
+    timing.finish(
+        "cli.command",
+        &command_name,
+        status == ExitCode::SUCCESS,
+        None,
+    );
     status
 }
 
