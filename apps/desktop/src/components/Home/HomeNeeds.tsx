@@ -137,6 +137,7 @@ export function HomeNeeds({
   const many = tasks.length > 1;
   const named = needs.slice(0, ROWS);
   const more = needs.length - named.length;
+  const review = counts.length === 1 && counts[0].id === "unused" ? counts[0] : null;
   // Not "no updates": a check that came back can still have failed to resolve one skill.
   const nothingBroken = "Nothing broken, no warnings";
 
@@ -225,9 +226,15 @@ export function HomeNeeds({
         {!footer && check}
         {prompt && (
           <div className="flex flex-wrap items-center gap-2">
+            {review && (
+              <Button size="sm" onClick={() => openCount(review)}>
+                Review {formatCount(review.count)} {review.count === 1 ? "skill" : "skills"}
+              </Button>
+            )}
             <span className="flex">
               <Button
                 size="sm"
+                variant={review ? "outline" : "default"}
                 className="rounded-r-none"
                 onClick={() => copy("all", prompt)}
                 aria-label={copied === "all" ? "Prompt copied" : "Copy prompt for your agent"}
@@ -245,6 +252,7 @@ export function HomeNeeds({
               </Button>
               <Button
                 size="icon-sm"
+                variant={review ? "outline" : "default"}
                 className="rounded-l-none border-l border-l-black/20"
                 aria-label="Show the prompt"
                 aria-expanded={open}
@@ -338,10 +346,12 @@ export function HomeNeeds({
               <ChevronRight aria-hidden className="opacity-60" />
             </Button>
           ) : (
-            // Something to copy and no skill to name: unused skills, or a skill list that cuts.
-            // Say once that nothing is broken.
             <span className="text-small text-text-secondary">
-              {named.length === 0 ? `${nothingBroken}.` : ""}
+              {review
+                ? "No recorded use by your selected agents in 30 days."
+                : named.length === 0
+                  ? `${nothingBroken}.`
+                  : ""}
             </span>
           )}
           {check}

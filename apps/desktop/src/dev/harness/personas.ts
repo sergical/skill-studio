@@ -303,7 +303,13 @@ export const PERSONAS = {
     agents: ["claude-code"],
     claudeFraction: 0.05,
     expectTop: "not used in 30 days",
-    build: () => withUses(estate(60, same), 5),
+    build: () => {
+      const base = withUses(estate(60, same), 5);
+      // Claude's filter has no use for this skill. The all-agent review does.
+      const skills = base.skills.filter((skill) => skill.name === "test-flake-hunt");
+      const other = withUses({ ...base, skills }, 1, 1, "codex");
+      return { ...base, invocations: [...base.invocations, ...other.invocations] };
+    },
   },
   "claude-history-cursor-skill": {
     label: "Claude Code history, one skill only Cursor reads",

@@ -6,7 +6,7 @@
 
 import { useEffect, useRef } from "react";
 import type { KeyboardEvent } from "react";
-import { ChevronDown, LayoutGrid, List, ListFilter, Search, X } from "lucide-react";
+import { ClipboardList, ChevronDown, LayoutGrid, List, ListFilter, Search, X } from "lucide-react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { Button, Input, ToggleGroup, ToggleGroupItem } from "@skill-studio/ui";
 import {
@@ -78,6 +78,7 @@ interface SkillListFilterBarProps {
   onAddProject: () => void;
   /** Stops tracking `path` - "Stop tracking" on the project menu's row for the selected project. */
   onRemoveProject: (path: string) => void | Promise<void>;
+  review?: { active: boolean; select: (active: boolean) => void };
   showCoverage: boolean;
   onToggleCoverage: (show: boolean) => void;
   resultCount: number;
@@ -179,6 +180,7 @@ export function SkillListFilterBar({
   projects,
   onAddProject,
   onRemoveProject,
+  review,
   showCoverage,
   onToggleCoverage,
   resultCount,
@@ -231,7 +233,7 @@ export function SkillListFilterBar({
             value={filter.query}
             onChange={(e) => onChange({ ...filter, query: e.target.value })}
             onKeyDown={handleSearchKeyDown}
-            placeholder="Filter skills…"
+            placeholder={review ? "Filter…" : "Filter skills…"}
             aria-label="Filter skills"
           />
         </div>
@@ -304,6 +306,8 @@ export function SkillListFilterBar({
         <MenuControl
           triggerClassName="inline-flex h-(--control-height) cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-transparent px-2.5 text-body text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary"
           triggerAriaLabel={`Filter, ${filterMenuCount(filter)} active`}
+          // Scaling this tall menu moves the last two agent filters under the pointer.
+          popupClassName="animate-none!"
           trigger={
             <>
               <ListFilter size={13} />
@@ -434,34 +438,60 @@ export function SkillListFilterBar({
           triggerPrefix="Sort:"
         />
 
-        <ToggleGroup
-          variant="segmented"
-          className="h-(--control-height)"
-          aria-label="View"
-          value={[showCoverage ? "coverage" : "list"]}
-          onValueChange={(next) =>
-            singleSelectToggleValue<"list" | "coverage">(next, (selected) =>
-              onToggleCoverage(selected === "coverage"),
-            )
-          }
-        >
-          <TooltipControl content="List">
-            <ToggleGroupItem value="list" className="h-full px-2.5" aria-label="List view">
-              <List size={14} />
-            </ToggleGroupItem>
-          </TooltipControl>
-          <TooltipControl content="Coverage matrix">
-            <ToggleGroupItem
-              value="coverage"
-              className="h-full px-2.5"
-              aria-label="Coverage matrix view"
-            >
-              <LayoutGrid size={14} />
-            </ToggleGroupItem>
-          </TooltipControl>
-        </ToggleGroup>
+        <SkillViewToggle
+          review={review}
+          showCoverage={showCoverage}
+          onToggleCoverage={onToggleCoverage}
+        />
       </div>
     </div>
+  );
+}
+
+function SkillViewToggle({
+  review,
+  showCoverage,
+  onToggleCoverage,
+}: Pick<SkillListFilterBarProps, "review" | "showCoverage" | "onToggleCoverage">) {
+  return (
+    <ToggleGroup
+      variant="segmented"
+      className="h-(--control-height)"
+      aria-label="View"
+      value={[showCoverage ? "coverage" : review?.active ? "review" : "list"]}
+      onValueChange={(next) =>
+        singleSelectToggleValue<"list" | "coverage" | "review">(next, (selected) => {
+          onToggleCoverage(selected === "coverage");
+          review?.select(selected === "review");
+        })
+      }
+    >
+      {review && (
+        <TooltipControl content="Review unused skills">
+          <ToggleGroupItem
+            value="review"
+            className="h-full px-2.5"
+            aria-label="Review unused skills"
+          >
+            <ClipboardList size={14} />
+          </ToggleGroupItem>
+        </TooltipControl>
+      )}
+      <TooltipControl content="List">
+        <ToggleGroupItem value="list" className="h-full px-2.5" aria-label="List view">
+          <List size={14} />
+        </ToggleGroupItem>
+      </TooltipControl>
+      <TooltipControl content="Coverage matrix">
+        <ToggleGroupItem
+          value="coverage"
+          className="h-full px-2.5"
+          aria-label="Coverage matrix view"
+        >
+          <LayoutGrid size={14} />
+        </ToggleGroupItem>
+      </TooltipControl>
+    </ToggleGroup>
   );
 }
 

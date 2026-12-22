@@ -701,7 +701,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       "usage-compare",
       get().usageCompare,
       () => withCommandMessage(skillUsageCompare()),
-      (entry) => set({ usageCompare: entry }),
+      // A failed comparison invalidates the advice, including during a retry.
+      (entry) => set({ usageCompare: entry.error ? { ...entry, data: undefined } : entry }),
       () => get().refreshUsageCompare(),
     ),
   sessionsReports: {},
