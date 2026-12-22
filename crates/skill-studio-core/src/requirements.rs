@@ -94,7 +94,7 @@ pub fn check(rt: &Runtime, ctx: &OpContext) -> Vec<RequirementCheck> {
     vec![node.check, git, gh.check, network]
 }
 
-fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
+pub(crate) fn join<T>(handle: std::thread::ScopedJoinHandle<'_, T>) -> T {
     handle
         .join()
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
