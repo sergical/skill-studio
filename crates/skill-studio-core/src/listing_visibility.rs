@@ -15,7 +15,8 @@ use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, ProjectRef, RootScope};
 use crate::listing_cost::{
     claude_budget, claude_settings, codex_budget, codex_listing_settings, listed_skills,
-    ClaudeBudget, ClaudeListingSettings, CodexLimit, ListedSkill,
+    listed_skills_reusing, ClaudeBudget, ClaudeListingSettings, CodexLimit, DeploymentReads,
+    ListedSkill,
 };
 use crate::ops::Operation;
 use crate::ports::{OpContext, Runtime};
@@ -939,14 +940,13 @@ fn unclassified_note(count: usize) -> String {
 fn claude_entries(
     rt: &Runtime,
     inventory: &crate::dto::Inventory,
-    facts: &crate::harness::HarnessFacts,
+    skills: BTreeMap<String, ListedSkill>,
     scope: &RootScope,
     settings: &ClaudeListingSettings,
     history: &[Arc<RecordedListing>],
     scores: &BTreeMap<String, f64>,
-) -> Result<ClaudeEntries, CoreError> {
+) -> ClaudeEntries {
     let recorded = history.first();
-    let skills = listed_skills(rt, inventory, facts, scope, Some(settings))?;
     let mut hidden = Vec::new();
     // Claude Code lists one entry per name (`fi(..., "name")`): the first wins.
     let mut by_name: BTreeMap<String, ListedSkill> = BTreeMap::new();
@@ -987,7 +987,9 @@ fn claude_entries(
         .iter()
         .flat_map(|skill| skill.deployments.iter().map(move |d| (skill, d)))
         .filter(|(_, d)| {
-            d.harness.as_ref() == Some(&facts.id)
+            d.harness
+                .as_ref()
+                .is_some_and(|h| h.as_str() == AgentId::CLAUDE_CODE)
                 && &d.root.scope != scope
                 && Some(&d.root.scope) == recording_scope.as_ref()
         })
@@ -1140,13 +1142,13 @@ fn claude_entries(
             });
         }
     }
-    Ok(ClaudeEntries {
+    ClaudeEntries {
         lines,
         listed: entries,
         hidden,
         unscanned_count: unscanned.len(),
         unclassified_count,
-    })
+    }
 }
 
 pub(crate) struct ClaudeListingCost {
@@ -1163,20 +1165,22 @@ pub(crate) fn claude_listing_cost(
     facts: &crate::harness::HarnessFacts,
     scope: &RootScope,
     recordings: &mut ClaudeRecordings,
+    reads: &mut DeploymentReads,
 ) -> Result<ClaudeListingCost, CoreError> {
     let history = recordings.newest(rt, scope);
     let settings = claude_settings(rt, scope)?;
     let observed_model = history.first().and_then(|r| r.session.model.as_deref());
     let budget = claude_budget(rt, &settings, observed_model, None, None);
+    let skills = listed_skills_reusing(reads, rt, inventory, facts, scope, Some(&settings))?;
     let plan = claude_entries(
         rt,
         inventory,
-        facts,
+        skills,
         scope,
         &settings,
         &history,
         &BTreeMap::new(),
-    )?;
+    );
     let coverage_note = if history.is_empty() {
         Some("No recorded Claude Code listing was found. This count omits synced and bundled entries.".into())
     } else if plan.unclassified_count > 0 {
@@ -1220,6 +1224,7 @@ fn claude_listing(
         req.claude_budget_fraction,
         req.claude_context_window_tokens,
     );
+    let skills = listed_skills(rt, inventory, facts, scope, Some(&settings))?;
     let ClaudeEntries {
         lines,
         listed: mut entries,
@@ -1229,12 +1234,12 @@ fn claude_listing(
     } = claude_entries(
         rt,
         inventory,
-        facts,
+        skills,
         scope,
         &settings,
         history,
         &claude_scores(rt),
-    )?;
+    );
     let kept = claude_allocate(&lines, budget.chars);
     for ((entry, kept), line) in entries.iter_mut().zip(&kept).zip(&lines) {
         if !kept || line.full_width == line.name_width {

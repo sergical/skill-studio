@@ -11,6 +11,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Update checks no longer show plugin skills as unknown because other checks used up the plugin time limit. The limit now starts at the first plugin request.
 - `skill-studio links` resolves each skill path once instead of once for every agent in every project.
 - Scans read up to four skill folders at a time instead of one after another. On a home with about 560 skills, `skill-studio scan` and `library` take about 40% less time.
+- `skill-studio doctor` and MCP `doctor` read the global skills once for their list estimates, not once for every project. On a home with 60 projects they finish about 30% sooner.
 - Remote pack checks (`skill-studio pack list --remote`, MCP `check_updates`) read four git sources at a time instead of one after another.
 - Update checks (`skill-studio outdated`, MCP `check_updates` and `overview`) ask GitHub about up to 30 skills of one repo at a time. They used to start `gh` once for each skill.
 - Undo works after you park or unpark skills from a row or the selection bar. It failed with "The scan found no copy with ID…". It now reverses exactly that change, for every skill it moved.

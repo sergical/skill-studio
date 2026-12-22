@@ -15,10 +15,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::bench_estate::estate;
-use skill_studio_core::dto::{Completeness, ScanRequest};
+use skill_studio_core::dto::{Completeness, DoctorRequest, ScanRequest};
 use skill_studio_core::harness::{HarnessCatalog, RootRole, ScopeLevel};
 use skill_studio_core::identity::{MOVE_ASIDE_DIR_NAME, PARKED_ROOT_RELATIVE};
-use skill_studio_core::ops::{scan, scan_for_usage};
+use skill_studio_core::ops::{doctor, scan, scan_for_usage};
 use skill_studio_core::ops_skill_links::{skill_links, SkillLinksRequest};
 use skill_studio_core::ports::{
     DirEntryFacts, ExclusiveGuard, FileFacts, Ports, Runtime, ScopeFs, ScopedPath,
@@ -558,6 +558,42 @@ fn link_path_lookups_do_not_grow_with_the_number_of_projects() {
         counted(true) - counted(false)
     };
     assert_eq!(lookups(&projects[..1]), lookups(&projects));
+}
+
+/// Given a global skill, when `doctor` estimates what each agent lists with 1
+/// tracked project and with 6, then it reads each `SKILL.md` the same number
+/// of times. Fails if a global skill is read again for each project.
+#[test]
+fn doctor_reads_of_a_global_skill_do_not_grow_with_the_number_of_projects() {
+    let home = two_skill_home("doctor-global-reads");
+    let shared = home.join(".agents/skills");
+    std::fs::create_dir_all(&shared).expect("create the shared folder");
+    std::fs::rename(home.join(".claude/skills/notes"), shared.join("notes"))
+        .expect("share a skill");
+    let projects: Vec<PathBuf> = (0..6).map(|n| PathBuf::from(format!("p{n}"))).collect();
+    for project in &projects {
+        std::fs::create_dir_all(home.join(project)).expect("create project");
+    }
+    let reads = |projects: &[PathBuf]| {
+        let fs = Arc::new(CountingFs::wrap(Arc::new(RealFs::new())));
+        let lease = Arc::new(FileLease::new(home.join(".leases")));
+        let ports = materialized_ports(fs.clone(), lease);
+        let rt = Runtime::new(&scope_for(&home, projects), ports).expect("runtime");
+        let request = DoctorRequest {
+            skip_requirements: true,
+        };
+        let report = doctor(&rt, &ctx(), &request).expect("doctor");
+        let codex: Vec<_> = report
+            .listing_cost
+            .iter()
+            .filter(|row| row.harness.as_str() == "codex")
+            .map(|row| row.listed_skills)
+            .collect();
+        assert_eq!(codex, vec![1; projects.len() + 1], "{report:?}");
+        CountingFs::get(&fs.skill_md_reads)
+    };
+    assert_eq!(reads(&projects[..1]), reads(&projects));
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Given a skill folder where one filesystem call fails once during a scan
