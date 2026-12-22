@@ -17,6 +17,7 @@ export interface HomeAgent {
   /** True when the listing is read and has no budget estimate, so nothing can be called cut. */
   noEstimate: boolean;
   /** Null when this agent has no budget estimate. */
+  shortened: string[] | null;
   nameOnly: string[] | null;
   notListed: string[] | null;
   /** Uses this week; null when no history record names this agent. */
@@ -54,6 +55,7 @@ export function homeAgent(
     sees,
     seesUnit: estimated ? "in skill list" : "in its folders",
     noEstimate: listing !== undefined && !estimated,
+    shortened: estimated ? namesIn(offered, "truncated") : null,
     nameOnly: estimated ? namesIn(offered, "name_only") : null,
     notListed: estimated ? namesIn(offered, "omitted") : null,
     historyNote,
