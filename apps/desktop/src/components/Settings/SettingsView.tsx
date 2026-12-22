@@ -9,6 +9,7 @@ import { PageShell } from "../Shell/PageShell";
 import { AgentsSection } from "./AgentsSection";
 import { AppVersionCard } from "./AppVersionCard";
 import { EditorCard } from "./EditorCard";
+import { FeedbackSection } from "./FeedbackSection";
 import { ProjectFoldersCard, useDiscoverySources } from "./ProjectFoldersCard";
 import { ServedSkillsSection } from "./ServedSkillsSection";
 import { TelemetryCard } from "./TelemetryCard";
@@ -27,6 +28,7 @@ export function SettingsView({ snapshot }: SettingsViewProps) {
         <ServedSkillsSection />
         <EditorCard />
         <TelemetryCard />
+        <FeedbackSection />
         <AppVersionCard />
       </div>
     </PageShell>

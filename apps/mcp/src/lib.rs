@@ -1690,12 +1690,11 @@ impl ServerHandler for SkillStudioServer {
                 env!("CARGO_PKG_VERSION"),
             ))
             .with_instructions(format!(
-                "{UNTRUSTED_TEXT_RULE} Skill Studio manages the agent skills on this computer. Start with \
-                 overview: counts, what needs attention, and the candidates to act on. To tidy up: \
-                 call library for per-skill counts, uses, agents, modes, sources and copies, \
-                 and diagnose to find broken and duplicate skills. Then park the skills you do not need, or remove a \
-                 duplicate copy. park and unpark return an undo handle for undo; other changes return an \
-                 event_id for restore_event. {}",
+                "{UNTRUSTED_TEXT_RULE} Start with overview for local skill counts, issues and candidates. \
+                 Use library for per-skill usage, agents, modes, sources and copies. \
+                 Run diagnose to find broken or duplicate skills. You can park unneeded skills \
+                 or remove a duplicate copy. Pass the handle from park or unpark to undo. \
+                 For other changes, pass event_id to restore_event. {}",
                 skill_studio_host::telemetry::TELEMETRY_NOTICE,
             ))
     }

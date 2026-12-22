@@ -385,3 +385,8 @@ is `unchanged`. A call that changed nothing and failed answers as an error.
 | -------------------------------------------------- | ---------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
 | Save a scrubbed local report for a previous result | `report-problem` | `report_problem` | [CLI and MCP report contents](../apps/cli/tests/flow_parity.rs)                                                  |
 | Send feedback to the maintainers                   | `feedback`       | `send_feedback`  | Host envelope in `crates/skill-studio-host/src/telemetry/feedback.rs`; the tool is hidden while telemetry is off |
+
+Under **Settings → Feedback**, a person can send one message even with the
+Telemetry switch off. The [Settings flow](../apps/desktop/e2e/settings.e2e.ts)
+covers sending and retrying. The [host](../crates/skill-studio-host/src/telemetry/feedback.rs)
+checks the outgoing message and keeps telemetry off.

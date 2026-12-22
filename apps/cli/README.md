@@ -82,6 +82,9 @@ DTO schemas.
   projects use `HostProjectDiscovery`.
 
 When no choice is saved, the CLI sends crash reports and anonymized traces.
+With telemetry on, agents can also send written feedback to the Skill Studio team
+through Sentry using `skill-studio feedback` or the MCP tool `send_feedback`, without
+a separate confirmation from Skill Studio.
 A choice saved in the app, or with `skill-studio telemetry off`, stays off.
 `skill-studio telemetry on` turns it back on, and `skill-studio telemetry status`
 prints the live answer. Set `SKILL_STUDIO_TELEMETRY` to `0` or `false`,

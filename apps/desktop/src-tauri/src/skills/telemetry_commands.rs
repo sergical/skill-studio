@@ -148,8 +148,7 @@ fn set_telemetry_enabled_at_with(
     Ok(())
 }
 
-/// Whether Settings should offer the feedback form: telemetry is on and this
-/// build has a process Sentry client that can deliver.
+/// Whether Settings can deliver a message, independent of the saved telemetry switch.
 #[tauri::command(async)]
 pub fn feedback_available() -> bool {
     skill_studio_host::telemetry::feedback_offered()
@@ -161,24 +160,13 @@ pub fn feedback_available() -> bool {
 #[tauri::command]
 pub async fn send_feedback(
     trace: crate::timing_log::IpcTrace,
-    task: String,
-    kind: String,
-    impact: String,
-    description: String,
-    tool: Option<String>,
+    message: String,
     app: tauri::AppHandle,
 ) -> Result<String, String> {
     let timing_app = app.clone();
     crate::timing_log::time_command_blocking(&timing_app, trace, "send_feedback", move || {
-        let feedback = skill_studio_host::telemetry::Feedback::try_new(
-            &task,
-            &kind,
-            &impact,
-            &description,
-            tool.as_deref(),
-            skill_studio_host::telemetry::FeedbackSource::Desktop,
-        )
-        .map_err(|error| error.message().to_owned())?;
+        let feedback = skill_studio_host::telemetry::Feedback::desktop(&message)
+            .map_err(|error| error.message().to_owned())?;
         skill_studio_host::telemetry::send_feedback(&feedback)
             .map_err(|error| error.message().to_owned())
     })

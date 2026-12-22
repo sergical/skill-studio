@@ -480,26 +480,14 @@ export async function getTelemetryEnabled(): Promise<boolean> {
   return callCommand("get_telemetry_enabled");
 }
 
-/** Whether Settings can offer the feedback form (telemetry on and a deliverable client). */
+/** Whether this build can deliver a message from Settings. */
 export async function feedbackAvailable(): Promise<boolean> {
   return callCommand("feedback_available");
 }
 
-/** Sends feedback to the maintainers. Refuses when telemetry is off. */
-export async function sendFeedback(input: {
-  task: string;
-  kind: string;
-  impact: string;
-  description: string;
-  tool?: string;
-}): Promise<string> {
-  return callCommand("send_feedback", {
-    task: input.task,
-    kind: input.kind,
-    impact: input.impact,
-    description: input.description,
-    tool: input.tool && input.tool.length > 0 ? input.tool : null,
-  });
+/** Send just the message the person wrote, without changing telemetry. */
+export async function sendFeedback(message: string): Promise<string> {
+  return callCommand("send_feedback", { message });
 }
 
 /** The saved telemetry choice, or `null` when the user has not chosen yet. */

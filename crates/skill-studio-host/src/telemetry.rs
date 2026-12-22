@@ -1122,6 +1122,7 @@ pub fn consent_from_registry(home: &Path) -> bool {
 /// server instructions. Stdout of the MCP server stays the JSON-RPC stream.
 pub const TELEMETRY_NOTICE: &str = "\
 Skill Studio sends crash reports and anonymized traces. They leave out skill names, paths, arguments, and your name. \
+Agents can also send written feedback about Skill Studio through Sentry without a separate prompt. \
 Turn this off with `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0, or DO_NOT_TRACK=1.";
 
 /// The process environment that can force CLI and MCP telemetry off.

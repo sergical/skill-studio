@@ -50,9 +50,10 @@ Download the DMG for
 or [Intel](https://github.com/sergical/skill-studio/releases/latest/download/Skill-Studio-intel.dmg).
 The app needs macOS 13 or later and updates itself.
 
-The app sends anonymous crash reports. They do not include skill names, files,
-or paths. To stop them, turn off **Settings > Telemetry**, or turn them off on
-the first screen.
+Crash reports and performance timings exclude skill names, files and paths.
+With telemetry on, agents can send written feedback through Sentry without a
+separate prompt. Turn both off on the first screen or in **Settings > Telemetry**.
+You can still [send a message from Settings](packages/marketing/src/docs/content/privacy.md#feedback-you-send).
 
 ### CLI
 
