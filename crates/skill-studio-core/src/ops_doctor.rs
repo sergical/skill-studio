@@ -45,7 +45,17 @@ fn doctor_body(
     req: &DoctorRequest,
 ) -> Result<DoctorReport, CoreError> {
     ctx.checkpoint()?;
-    let diagnosis = crate::ops::diagnose_inspect(rt, ctx, &ScanRequest::default())?;
+    // A fixture scope is test data, not this Mac: it probes no tools.
+    let probes_tools = rt.scope.raw.kind == crate::scope::ScopeKind::Live && !req.skip_requirements;
+    // The tool checks wait on other programs, so they run beside the scan.
+    let (diagnosis, requirements) = std::thread::scope(|threads| {
+        let requirements =
+            probes_tools.then(|| threads.spawn(|| crate::requirements::check(rt, ctx)));
+        let diagnosis = crate::ops::diagnose_inspect(rt, ctx, &ScanRequest::default());
+        (diagnosis, requirements.map(crate::requirements::join))
+    });
+    let diagnosis = diagnosis?;
+    let requirements = requirements.unwrap_or_default();
 
     let fs = rt.ports.fs.as_ref();
     let home = &rt.scope.home.lexical;
@@ -93,13 +103,6 @@ fn doctor_body(
         &diagnosis.inventory,
     ));
     ctx.take_timing();
-    // A fixture scope is test data, not this Mac: it probes no tools.
-    let requirements =
-        if rt.scope.raw.kind == crate::scope::ScopeKind::Live && !req.skip_requirements {
-            crate::requirements::check(rt, ctx)
-        } else {
-            Vec::new()
-        };
     Ok(DoctorReport {
         requirements,
         listing_cost: crate::listing_cost::listing_cost(rt, &diagnosis.inventory)?,
