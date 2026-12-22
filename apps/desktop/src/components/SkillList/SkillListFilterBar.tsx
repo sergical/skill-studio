@@ -306,6 +306,8 @@ export function SkillListFilterBar({
         <MenuControl
           triggerClassName="inline-flex h-(--control-height) cursor-pointer items-center gap-1.5 rounded-sm border border-border bg-transparent px-2.5 text-body text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary"
           triggerAriaLabel={`Filter, ${filterMenuCount(filter)} active`}
+          // Scaling this tall menu moves the last two agent filters under the pointer.
+          popupClassName="animate-none!"
           trigger={
             <>
               <ListFilter size={13} />
