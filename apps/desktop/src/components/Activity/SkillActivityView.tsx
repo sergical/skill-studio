@@ -153,24 +153,26 @@ export function SkillActivityView({
   );
 }
 
-/** What Activity reads, beside every result, so a user who has used only
- * skills an MCP server serves knows why they are missing. */
 interface ActivityScopeProps {
   reading: boolean;
 }
 
+/** Keep the calendar in place even when the scope note wraps on narrow windows. */
 function ActivityScope({ reading }: ActivityScopeProps) {
-  if (reading) {
-    return (
-      <p role="status" className="m-0 text-small text-text-secondary">
-        Reading skill history from agent sessions on this Mac…
-      </p>
-    );
-  }
   return (
-    <p className="m-0 text-small text-text-tertiary">
-      From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the skills
-      they serve.
+    <p className="m-0 grid text-small">
+      <span
+        aria-hidden={reading}
+        className={`col-start-1 row-start-1 text-text-tertiary ${reading ? "invisible" : ""}`}
+      >
+        From agent sessions recorded on this Mac. Skill Studio does not ask MCP servers for the
+        skills they serve.
+      </span>
+      {reading && (
+        <span role="status" className="col-start-1 row-start-1 text-text-secondary">
+          Reading skill history from agent sessions on this Mac…
+        </span>
+      )}
     </p>
   );
 }
