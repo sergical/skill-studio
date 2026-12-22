@@ -229,7 +229,7 @@ pub async fn park_skills(
         let results = run_batch("Park", &targets, |rt, ctx, deployment_id| {
             let result = ops::park(rt, ctx, &ParkRequest { deployment_id });
             super::core_runtime::finish_core_command(Operation::Park, rt, ctx, result)
-                .map(|_| ())
+                .map(|outcome| outcome.event_id.map(|id| id.0))
                 .map_err(String::from)
         })?;
         emit_snapshot_for_names(&state_app, "park_skills", written_names(&targets, &results));
@@ -249,7 +249,7 @@ pub async fn unpark_skills(
         let results = run_batch("Unpark", &targets, |rt, ctx, deployment_id| {
             let result = ops::unpark(rt, ctx, &UnparkRequest { deployment_id });
             super::core_runtime::finish_core_command(Operation::Unpark, rt, ctx, result)
-                .map(|_| ())
+                .map(|outcome| Some(outcome.event_id.0))
                 .map_err(String::from)
         })?;
         emit_snapshot_for_names(
@@ -277,7 +277,11 @@ fn written_names(targets: &[LifecycleTarget], results: &[BulkTargetResult]) -> V
 fn run_batch(
     action: &'static str,
     targets: &[LifecycleTarget],
-    op: impl Fn(&skill_studio_core::ports::Runtime, &OpContext, DeploymentId) -> Result<(), String>,
+    op: impl Fn(
+        &skill_studio_core::ports::Runtime,
+        &OpContext,
+        DeploymentId,
+    ) -> Result<Option<String>, String>,
 ) -> Result<Vec<BulkTargetResult>, String> {
     let start = std::time::Instant::now();
     let rt = super::core_runtime::build_runtime_write()?;
@@ -332,9 +336,13 @@ mod tests {
         let refusal =
             CommandError::with_code(ErrorCode::Unsupported, "The second copy is read-only");
         let results = [
-            BulkTargetResult { error: None },
+            BulkTargetResult {
+                error: None,
+                event_id: None,
+            },
             BulkTargetResult {
                 error: Some(refusal.into()),
+                event_id: None,
             },
         ];
         assert_eq!(

@@ -3703,6 +3703,10 @@ export interface BulkTargetResult {
    * `None` when the target was written; otherwise why it was not.
    */
   error: string | null;
+  /**
+   * The Activity event a park or unpark wrote, which an Undo reverses.
+   */
+  event_id: string | null;
 }
 /**
  * Whether one update target's installed folder differs from what the

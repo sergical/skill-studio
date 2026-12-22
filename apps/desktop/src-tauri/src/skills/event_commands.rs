@@ -14,7 +14,7 @@ use std::sync::Mutex;
 
 use super::agents::AgentId;
 use super::event_store::EventStore;
-use super::skill_dto::{Deployment, LifecycleTarget, SkillEventDto};
+use super::skill_dto::{BulkTargetResult, Deployment, LifecycleTarget, SkillEventDto};
 use super::skill_path_validation::validate_skill_dir_name;
 use super::skill_refresh::{self, SkillRefreshState, SkillSnapshot};
 use skill_studio_core::dto::RestoreCapability;
@@ -339,11 +339,20 @@ fn core_restore_event_at(
         data_root,
         app_data,
     );
+    core_restore_event_in(&rt, event_id, force)
+}
+
+/// [`core_restore_event_at`] with a runtime the caller already built.
+fn core_restore_event_in(
+    rt: &Runtime,
+    event_id: &str,
+    force: bool,
+) -> Result<bool, crate::timing_log::CommandError> {
     let ctx = skill_studio_core::ports::OpContext::uncancellable(
         skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
     );
     let result = skill_studio_core::ops::restore_event(
-        &rt,
+        rt,
         &ctx,
         &skill_studio_core::dto::RestoreRequest {
             event_id: EventId(event_id.to_string()),
@@ -352,7 +361,7 @@ fn core_restore_event_at(
     );
     super::core_runtime::finish_core_command(
         skill_studio_core::ops::Operation::RestoreEvent,
-        &rt,
+        rt,
         &ctx,
         result,
     )
@@ -396,6 +405,67 @@ pub async fn restore_skill_event(
                 skill_refresh::request_snapshot_rebuild(&app);
             }
             Ok(changed)
+        },
+    )
+    .await
+}
+
+/// Undoes each event a park or unpark toast names, with one runtime and one
+/// targeted list refresh. An event that cannot be undone is reported on its
+/// own result and does not stop the rest.
+pub fn restore_events_with_runtime(
+    home: &Path,
+    data_root: &Path,
+    app_data: &Path,
+    event_ids: &[String],
+) -> Result<(Vec<BulkTargetResult>, Vec<String>), String> {
+    let rt = with_desktop_backups(
+        super::core_runtime::build_runtime_write_at(home, data_root)?,
+        data_root,
+        app_data,
+    );
+    let results = BulkTargetResult::collect(event_ids, |event_id| {
+        core_restore_event_in(&rt, event_id, false)
+            .map(|_| None)
+            .map_err(String::from)
+    });
+    let store = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)
+        .map_err(|e| e.message)?;
+    let mut names: Vec<String> = event_ids
+        .iter()
+        .zip(&results)
+        .filter(|(_, result)| result.error.is_none())
+        .filter_map(|(id, _)| store.as_ref()?.get(&EventId(id.clone())).ok()?)
+        .map(|row| row.skill.0)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    Ok((results, names))
+}
+
+/// See [`restore_events_with_runtime`].
+#[tauri::command]
+pub async fn restore_skill_events(
+    trace: crate::timing_log::IpcTrace,
+    event_ids: Vec<String>,
+    app: tauri::AppHandle,
+) -> Result<Vec<BulkTargetResult>, String> {
+    let timing_app = app.clone();
+    crate::timing_log::time_command_blocking(
+        &timing_app,
+        trace,
+        "restore_skill_events",
+        move || {
+            let app_data = app_data_after_recovery(&app.state::<EventStoreState>())?;
+            let home = dirs::home_dir().ok_or("Could not find home directory")?;
+            let data_root = super::core_runtime::data_root();
+            let (results, names) =
+                restore_events_with_runtime(&home, &data_root, &app_data, &event_ids)?;
+            super::skill_park::emit_snapshot_for_names(&app, "restore_skill_events", names);
+            Ok(results)
         },
     )
     .await

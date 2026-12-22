@@ -119,6 +119,8 @@ export type {
   DoctorReport,
   DoctorViolation,
   BulkTargetResult,
+  ParkOutcome,
+  UnparkOutcome,
   LocalEditsDto,
   ExpectedFolder,
   ParkCheck,

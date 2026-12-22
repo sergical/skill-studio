@@ -597,16 +597,29 @@ pub struct LocalEditsDto {
 pub struct BulkTargetResult {
     /// `None` when the target was written; otherwise why it was not.
     pub error: Option<String>,
+    /// The Activity event a park or unpark wrote, which an Undo reverses.
+    pub event_id: Option<String>,
 }
 
 impl BulkTargetResult {
     /// Runs `apply` on every target in order. A failure is recorded on its own
-    /// target and never stops the rest.
-    pub fn collect<T>(targets: &[T], mut apply: impl FnMut(&T) -> Result<(), String>) -> Vec<Self> {
+    /// target and never stops the rest. `apply` answers with the event it
+    /// wrote, if it reports one.
+    pub fn collect<T>(
+        targets: &[T],
+        mut apply: impl FnMut(&T) -> Result<Option<String>, String>,
+    ) -> Vec<Self> {
         targets
             .iter()
-            .map(|target| Self {
-                error: apply(target).err(),
+            .map(|target| match apply(target) {
+                Ok(event_id) => Self {
+                    error: None,
+                    event_id,
+                },
+                Err(error) => Self {
+                    error: Some(error),
+                    event_id: None,
+                },
             })
             .collect()
     }

@@ -1,5 +1,5 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { openApp, setLatency } from "./app-harness";
+import { expect, test, type Locator } from "@playwright/test";
+import { openApp, openSkillPage, openSkillsPage, setLatency } from "./app-harness";
 
 /** A skill row, not a group header: only skill rows carry `aria-selected`. */
 const SKILL_ROW = '[role="row"][aria-selected]';
@@ -9,14 +9,6 @@ test.beforeEach(async ({ page }) => {
   await openApp(page);
   await setLatency(page, 400);
 });
-
-async function openSkillsPage(page: Page) {
-  await page
-    .getByRole("button", { name: /^Skills/ })
-    .first()
-    .click();
-  await expect(page.getByRole("grid", { name: "Skills" })).toBeVisible();
-}
 
 function rowNamed(grid: Locator, name: string): Locator {
   return grid.locator(SKILL_ROW).filter({
@@ -28,24 +20,52 @@ async function nameOf(row: Locator): Promise<string> {
   return (await row.getByRole("gridcell").nth(1).locator("span.truncate").textContent())!;
 }
 
-test("Park from the selection bar parks the row, and Undo unparks it", async ({ page }) => {
+test("Park from the selection bar parks each skill, and Undo turns each one back on", async ({
+  page,
+}) => {
   await openSkillsPage(page);
   const grid = page.getByRole("grid", { name: "Skills" });
   const live = grid
     .locator(SKILL_ROW)
-    .filter({ hasNot: page.getByText("Parked", { exact: true }) })
-    .first();
-  const name = await nameOf(live);
-  const target = rowNamed(grid, name);
+    .filter({ hasNot: page.getByText("Parked", { exact: true }) });
+  const names = [await nameOf(live.nth(0)), await nameOf(live.nth(1))];
 
-  await target.focus();
-  await page.keyboard.press("x");
-  await page.getByRole("button", { name: "Park", exact: true }).click();
-
-  await expect(target.getByText("Parked", { exact: true })).toBeVisible();
+  for (const name of names) {
+    await rowNamed(grid, name).focus();
+    await page.keyboard.press("x");
+  }
+  await page.getByRole("button", { name: "Park 2" }).click();
+  for (const name of names) {
+    await expect(rowNamed(grid, name).getByText("Parked", { exact: true })).toBeVisible();
+  }
 
   await page.getByRole("button", { name: "Undo" }).click();
-  await expect(target.getByText("Parked", { exact: true })).toHaveCount(0);
+  for (const name of names) {
+    await expect(rowNamed(grid, name).getByText("Parked", { exact: true })).toHaveCount(0);
+  }
+  // A row keeps its place after an action, whatever it did; the skill page shows what is on.
+  for (const name of names) {
+    await openSkillPage(page, name);
+    await expect(page.getByRole("main").getByRole("switch").first()).toBeChecked();
+  }
+});
+
+test("Undo after a row's Unpark parks the skill again", async ({ page }) => {
+  await openSkillsPage(page, "Parked");
+  const row = page
+    .getByRole("grid", { name: "Skills" })
+    .locator(SKILL_ROW)
+    .filter({ has: page.getByRole("button", { name: "Unpark", exact: true }) })
+    .first();
+  const name = await nameOf(row);
+  await row.getByRole("button", { name: "Unpark", exact: true }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+
+  await expect(page.getByText("Unparked", { exact: true })).toHaveCount(0);
+  await openSkillPage(page, name, "Parked");
+  const copies = page.getByRole("main").getByRole("switch");
+  await expect(copies).toHaveCount(1);
+  await expect(copies).not.toBeChecked();
 });
 
 test("a selection-bar Park leaves a row that is still updating to its Update, and parks the rest", async ({

@@ -44,7 +44,9 @@ use skill_studio_lib::open_event_store_at;
 use skill_studio_lib::skills::core_runtime::{
     build_runtime_write_at_with_search_dirs, history_db_path, process_path_search_dirs,
 };
-use skill_studio_lib::skills::event_commands::{activity_at, restore_event_with_runtime};
+use skill_studio_lib::skills::event_commands::{
+    activity_at, restore_event_with_runtime, restore_events_with_runtime,
+};
 use skill_studio_lib::skills::event_store::{
     allocate_id, fingerprint_path, EventDraft, EventStatus, EventStore, InverseOp,
 };
@@ -431,6 +433,44 @@ fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_ski
             "{label}'s event {id} must be visible through the desktop's EventStore"
         );
     }
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Given three parked skills, one with a new folder in its old place, when
+/// the bulk Undo runs, expect the other two back, the new folder untouched,
+/// and only the restored names in the list refresh.
+#[test]
+fn a_bulk_undo_of_a_park_restores_each_skill_it_can_and_reports_the_one_it_cannot() {
+    let home = unique_temp_dir("undo_bulk_park");
+    std::fs::create_dir_all(&home).unwrap();
+    let data_root = data_root_for(&home);
+    let rt = build_runtime_write_at_with_search_dirs(&home, &data_root, Vec::new()).unwrap();
+    let skills = ["alpha", "beta", "gamma"];
+    let folder = |skill: &str| home.join(UNIVERSAL_ROOT_RELATIVE).join(skill);
+    let events: Vec<String> = skills
+        .iter()
+        .map(|skill| {
+            parkable_skill(&home, skill);
+            let id = resolve_universal_deployment_id(&rt, skill);
+            let outcome = park_with_runtime(&home, &data_root, id).unwrap();
+            outcome.event_id.unwrap().0
+        })
+        .collect();
+    std::fs::create_dir(folder("beta")).unwrap();
+    std::fs::write(folder("beta").join("SKILL.md"), "new").unwrap();
+
+    let (results, names) =
+        restore_events_with_runtime(&home, &data_root, &home.join("app_data"), &events).unwrap();
+
+    let failed: Vec<bool> = results.iter().map(|r| r.error.is_some()).collect();
+    assert_eq!(failed, [false, true, false], "{results:?}");
+    assert_eq!(names, ["alpha", "gamma"]);
+    assert!(folder("alpha").exists() && folder("gamma").exists());
+    assert_eq!(
+        std::fs::read_to_string(folder("beta").join("SKILL.md")).unwrap(),
+        "new"
+    );
 
     std::fs::remove_dir_all(&home).ok();
 }

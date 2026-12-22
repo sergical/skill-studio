@@ -190,7 +190,7 @@ describe("parkForEveryAgent", () => {
       (kind: "park" | "unpark") =>
       async (targets: { deployment_id?: string | null }[]): Promise<BulkTargetResult[]> => {
         calls.push({ kind, ids: targets.map((target) => target.deployment_id ?? "") });
-        return targets.map((_, i) => ({ error: errors[i] ?? null }));
+        return targets.map((_, i) => ({ error: errors[i] ?? null, event_id: null }));
       };
     const api = {
       parkSkills: respond("park"),

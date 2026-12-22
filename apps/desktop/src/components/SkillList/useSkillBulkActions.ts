@@ -31,7 +31,8 @@ import {
   withoutRunningRows,
 } from "./skill-bulk-actions";
 import type { BulkAction, BulkPlan, BulkRunResult } from "./skill-bulk-actions";
-import { runBatchAction } from "./skill-bulk-run";
+import { runBatchAction, undoMoves } from "./skill-bulk-run";
+import type { UndoableMove } from "./skill-bulk-run";
 
 async function runRemoval(skill: InstalledSkill): Promise<void> {
   const targets = bulkRemovalTargets(skill);
@@ -73,13 +74,14 @@ export function useSkillBulkActions(
 
   const [running, setRunning] = useState<BulkAction["kind"] | null>(null);
 
-  const undoPark = (action: ParkAction, skills: InstalledSkill[]) => {
+  const undoPark = (action: ParkAction, moves: UndoableMove[]) => {
     const reverse: ParkAction = { kind: action.kind === "park" ? "unpark" : "park" };
     const store = useAppStore.getState();
-    const held = new Set(store.holdSkills(skills.map((skill) => skill.name)));
-    const free = skills.filter((skill) => held.has(skill.name));
+    const held = new Set(store.holdSkills(moves.map(({ skill }) => skill.name)));
+    const freeMoves = moves.filter(({ skill }) => held.has(skill.name));
+    const free = freeMoves.map(({ skill }) => skill);
     if (free.length === 0) return;
-    void runBatchAction(reverse, free)
+    void undoMoves(freeMoves)
       .catch((error) => ({
         succeeded: [],
         failed: free.map((skill) => ({
@@ -116,6 +118,7 @@ export function useSkillBulkActions(
     setRunning(action.kind);
     setProgress(bulkProgressLabel(action, 1, plan.applicable.length));
     let result: BulkRunResult;
+    let undoable: UndoableMove[] = [];
     try {
       if (action.kind === "update")
         result = await runListUpdate(plan.applicable, checkedFolders, forkNames, (done, total) =>
@@ -125,7 +128,11 @@ export function useSkillBulkActions(
         result = await runBulkSequentially(plan.applicable, runRemoval, (current, total) =>
           setProgress(bulkProgressLabel(action, current, total)),
         );
-      else result = await runBatchAction(action, plan.applicable);
+      else {
+        const batch = await runBatchAction(action, plan.applicable);
+        undoable = batch.undoable;
+        result = batch;
+      }
     } catch (error) {
       // A batched call can reject as a whole; every skill in it failed.
       const message = error instanceof Error ? error.message : "Unknown error";
@@ -146,7 +153,6 @@ export function useSkillBulkActions(
     setRunning(null);
     setProgress(null);
     const toast = bulkActionToast(action, plan, result);
-    const undoable = result.succeeded;
     addToast(
       (action.kind === "park" || action.kind === "unpark") && undoable.length > 0
         ? { ...toast, action: { label: "Undo", onClick: () => undoPark(action, undoable) } }
