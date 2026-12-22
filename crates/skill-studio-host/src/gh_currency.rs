@@ -153,7 +153,7 @@ struct GhUpdateLookup<'a> {
     ctx: &'a OpContext,
     /// When plugin release checks stop. The first one sets it, so other
     /// lookups that run before it do not use up its time.
-    plugin_deadline: std::sync::OnceLock<std::time::Instant>,
+    plugin_deadline: std::sync::OnceLock<std::time::Duration>,
     /// The first "not logged in" answer. Later lookups return it without running `gh`.
     signed_out: std::sync::OnceLock<String>,
 }
@@ -170,10 +170,11 @@ impl<'a> GhUpdateLookup<'a> {
     }
 
     fn plugin_query(&self, path: &str, field: &str) -> Result<String, String> {
+        let now = self.rt.ports.clock.monotonic();
         let left = self
             .plugin_deadline
-            .get_or_init(|| std::time::Instant::now() + std::time::Duration::from_secs(30))
-            .saturating_duration_since(std::time::Instant::now());
+            .get_or_init(|| now + std::time::Duration::from_secs(30))
+            .saturating_sub(now);
         if left.is_zero() {
             return Err("GitHub check timed out".into());
         }
@@ -557,6 +558,48 @@ mod tests {
             stdout: stdout.as_bytes().to_vec(),
             stderr: stderr.as_bytes().to_vec(),
         }
+    }
+
+    /// Flow: skills from many repos take 31 seconds to look up, and only
+    /// then does the same check ask for its first plugin release.
+    /// Expectation: the plugin check still gets its own 30 seconds, and only
+    /// a plugin check that starts after those stops without an answer.
+    /// A failure here means a slow run reports every plugin as unknown.
+    #[test]
+    fn plugin_checks_get_their_full_time_after_slow_skill_lookups() {
+        use skill_studio_core::ports::{CancelToken, ProcessOutput, ProcessSpawner, ProcessSpec};
+        use skill_studio_core::testing::{golden, FakeClock, FakeLease};
+        struct SlowGh(Arc<FakeClock>);
+        impl ProcessSpawner for SlowGh {
+            fn run(
+                &self,
+                _: &ProcessSpec,
+                _: &dyn CancelToken,
+            ) -> Result<ProcessOutput, CoreError> {
+                self.0.advance(std::time::Duration::from_secs(31));
+                Ok(ProcessOutput {
+                    status: Some(0),
+                    stdout: "abc123".into(),
+                    stderr: String::new(),
+                    timed_out: false,
+                })
+            }
+        }
+        let home = tempfile::tempdir().unwrap();
+        let clock = Arc::new(FakeClock::at(0));
+        let mut ports =
+            golden::materialized_ports(Arc::new(crate::RealFs), Arc::new(FakeLease::default()));
+        ports.clock = clock.clone();
+        ports.spawner = Some(Arc::new(SlowGh(clock)));
+        let rt = Runtime::new(&golden::scope_for("home", home.path()), ports).unwrap();
+        let ctx = golden::ctx();
+        let lookup = GhUpdateLookup::new(std::path::Path::new("gh"), &rt, &ctx);
+        let release = || lookup.plugin_query("repos/o/r/commits/main", ".sha");
+
+        lookup.latest_commit("o/skills", "a", None).unwrap();
+
+        assert_eq!(release().as_deref(), Ok("abc123"));
+        assert_eq!(release().unwrap_err(), "GitHub check timed out");
     }
 
     /// Scripted `GhRunner`: one queued `Output` per call, in order, and a

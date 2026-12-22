@@ -379,77 +379,45 @@ pub(crate) fn currency_per_target(
             }
         }
     });
-    let pending = Mutex::new(targets.iter().enumerate());
-    let records = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..LOOKUP_POOL_SIZE.min(targets.len()))
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut records = Vec::new();
-                    while !cancel.is_cancelled() {
-                        let next = pending
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .next();
-                        let Some((index, target)) = next else { break };
-                        let lookup_failed = std::cell::Cell::new(false);
-                        let note = |result: Result<OutdatedRecord, String>| {
-                            lookup_failed.set(lookup_failed.get() || result.is_err());
-                            result
-                        };
-                        let trees = |repo: &str, path: &str, installed: &str| {
-                            note(trees(repo, path, installed))
-                        };
-                        let commits =
-                            |repo: &str, path: &str, at: Option<&str>, installed: &str| {
-                                note(commits(repo, path, at, installed))
-                            };
-                        let record = match target.source_kind {
-                            SourceKind::SkillsSh => skills_sh_currency(
-                                fs,
-                                &target.name,
-                                &locks[&target.project_path],
-                                target.project_path.as_deref(),
-                                &trees,
-                            ),
-                            SourceKind::Dotagents => dotagents_currency(
-                                &target.name,
-                                &dotagents_ledgers[&target.project_path],
-                                &commits,
-                            ),
-                            SourceKind::Plugin => plugin_currency(target, &plugins),
-                            SourceKind::Fork => {
-                                fork_currency(&target.name, &home_registry, &commits)
-                            }
-                            SourceKind::InRepo | SourceKind::Manual => {
-                                OutdatedRecord::bare(Currency::NotTracked)
-                            }
-                        };
-                        records.push((
-                            index,
-                            TargetCurrency {
-                                record,
-                                lookup_failed: lookup_failed.get(),
-                            },
-                        ));
-                    }
-                    records
-                })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| {
-                worker
-                    .join()
-                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-            })
-            .collect::<Vec<_>>()
-    });
-    let mut result: Vec<Option<TargetCurrency>> = targets.iter().map(|_| None).collect();
-    for (index, record) in records {
-        result[index] = Some(record);
-    }
-    result
+    run_pooled(
+        targets.iter().collect(),
+        cancel,
+        |target: &OutdatedTarget| {
+            let lookup_failed = std::cell::Cell::new(false);
+            let note = |result: Result<OutdatedRecord, String>| {
+                lookup_failed.set(lookup_failed.get() || result.is_err());
+                result
+            };
+            let trees =
+                |repo: &str, path: &str, installed: &str| note(trees(repo, path, installed));
+            let commits = |repo: &str, path: &str, at: Option<&str>, installed: &str| {
+                note(commits(repo, path, at, installed))
+            };
+            let record = match target.source_kind {
+                SourceKind::SkillsSh => skills_sh_currency(
+                    fs,
+                    &target.name,
+                    &locks[&target.project_path],
+                    target.project_path.as_deref(),
+                    &trees,
+                ),
+                SourceKind::Dotagents => dotagents_currency(
+                    &target.name,
+                    &dotagents_ledgers[&target.project_path],
+                    &commits,
+                ),
+                SourceKind::Plugin => plugin_currency(target, &plugins),
+                SourceKind::Fork => fork_currency(&target.name, &home_registry, &commits),
+                SourceKind::InRepo | SourceKind::Manual => {
+                    OutdatedRecord::bare(Currency::NotTracked)
+                }
+            };
+            TargetCurrency {
+                record,
+                lookup_failed: lookup_failed.get(),
+            }
+        },
+    )
 }
 
 const LOOKUP_POOL_SIZE: usize = 4;
@@ -485,10 +453,7 @@ fn seed_commits(
             batches.push((source.clone(), batch.to_vec()));
         }
     }
-    run_pooled(batches, |((repo, at), paths)| {
-        if cancel.is_cancelled() {
-            return;
-        }
+    run_pooled(batches, cancel, |((repo, at), paths)| {
         for (path, latest) in commit_lookup.latest_commits(&repo, &paths, at.as_deref()) {
             let key = (repo.clone(), path, at.clone());
             let _ = repositories.commits.get(key, || Ok(Some(latest)));
@@ -497,25 +462,30 @@ fn seed_commits(
 }
 
 /// Runs `work` on every item, at most [`LOOKUP_POOL_SIZE`] at a time, and
-/// returns the results in item order.
-pub(crate) fn run_pooled<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+/// returns the results in item order. `None` marks an item that a cancel
+/// kept from starting.
+pub(crate) fn run_pooled<T: Send, R: Send>(
+    items: Vec<T>,
+    cancel: &dyn crate::ports::CancelToken,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<Option<R>> {
+    let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
     let workers = LOOKUP_POOL_SIZE.min(items.len());
     let pending = Mutex::new(items.into_iter().enumerate());
-    let mut done: Vec<(usize, R)> = std::thread::scope(|scope| {
+    let done = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..workers)
             .map(|_| {
                 scope.spawn(|| {
                     let mut done = Vec::new();
-                    loop {
+                    while !cancel.is_cancelled() {
                         let next = pending
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .next();
-                        let Some((index, item)) = next else {
-                            return done;
-                        };
+                        let Some((index, item)) = next else { break };
                         done.push((index, work(item)));
                     }
+                    done
                 })
             })
             .collect();
@@ -526,10 +496,12 @@ pub(crate) fn run_pooled<T: Send, R: Send>(items: Vec<T>, work: impl Fn(T) -> R 
                     .join()
                     .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
             })
-            .collect()
+            .collect::<Vec<_>>()
     });
-    done.sort_unstable_by_key(|(index, _)| *index);
-    done.into_iter().map(|(_, result)| result).collect()
+    for (index, result) in done {
+        results[index] = Some(result);
+    }
+    results
 }
 
 pub(crate) struct LookupCache<K, V> {

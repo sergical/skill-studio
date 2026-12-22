@@ -4,12 +4,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skill_studio_core::harness::HarnessCatalog;
+use skill_studio_core::identity::CorrelationId;
 use skill_studio_core::pack::{
     skills_cli_folder_hash, Pack, PackKind, PackListRequest, PackRemote, PackReport,
     PackShowRequest, RemoteError, RemotePack, RemoteState, SKILLS_CLI_STATE_ROOT,
 };
 use skill_studio_core::pack_action::PackRemoveRequest;
-use skill_studio_core::ports::{CancelToken, Ports, Runtime};
+use skill_studio_core::ports::{CancelToken, OpContext, Ports, Runtime};
 use skill_studio_core::scope::ProjectSelection;
 use skill_studio_core::testing::golden::{ctx, scope_for};
 use skill_studio_core::testing::{
@@ -253,6 +254,33 @@ fn a_remote_check_asks_several_sources_at_once_and_keeps_each_answer_with_its_pa
             RemoteState::Failed { reason }
         );
     }
+}
+
+/// Given a remote check that the user stops while git runs, expect the
+/// cancel as the answer, not a list that says every pack failed.
+#[test]
+fn a_stopped_remote_check_answers_cancelled() {
+    #[derive(Default)]
+    struct StopsDuringFetch(Arc<std::sync::atomic::AtomicBool>);
+    impl PackRemote for StopsDuringFetch {
+        fn fetch(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: &dyn CancelToken,
+        ) -> Result<RemotePack, RemoteError> {
+            self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            Err(RemoteError::Failed("git was stopped".into()))
+        }
+    }
+    let remote = StopsDuringFetch::default();
+    let ctx = OpContext::with_cancel(CorrelationId("stop".into()), remote.0.clone());
+    let request = PackListRequest {
+        project_path: None,
+        remote: true,
+    };
+    let error = ops::pack_list(&runtime(), &ctx, &request, Some(&remote)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Cancelled);
 }
 
 #[test]

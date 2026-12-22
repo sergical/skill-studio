@@ -558,8 +558,8 @@ pub(crate) fn build(
     // With `remote`, each pack is a git fetch and a clone: most of the check.
     let packs = crate::skill_update_check::run_pooled(
         grouped.into_values().collect(),
+        ctx.cancel.as_ref(),
         |(key, entries): (PackKey, Vec<Entry>)| {
-            ctx.checkpoint()?;
             let install_command = if include_commands {
                 install_command(
                     &fs,
@@ -570,7 +570,7 @@ pub(crate) fn build(
             } else {
                 None
             };
-            Ok(pack(
+            pack(
                 &fs,
                 key,
                 entries,
@@ -578,11 +578,12 @@ pub(crate) fn build(
                 &records,
                 remote,
                 ctx.cancel.as_ref(),
-            ))
+            )
         },
-    )
-    .into_iter()
-    .collect::<Result<Vec<_>, CoreError>>()?;
+    );
+    // A cancel leaves packs unchecked or half checked: report the cancel.
+    ctx.checkpoint()?;
+    let packs: Vec<_> = packs.into_iter().flatten().collect();
     let summary = report_summary(&packs, remote.is_some());
     let completeness = inventory.completeness;
     Ok((
