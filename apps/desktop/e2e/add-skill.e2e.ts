@@ -92,8 +92,7 @@ test("clicking the Universal row switches to a Copy for each agent's own folder"
 test("Add skill on a Grok Build-only machine offers Grok Build and never Claude Code", async ({
   page,
 }) => {
-  await page.goto("/?persona=grok-only");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await openApp(page, "/?persona=grok-only");
   await page.getByRole("navigation").getByRole("button", { name: "Add skill" }).click();
   const sheet = page.getByRole("dialog", { name: "Add skill" });
   await sheet.getByRole("textbox", { name: "Source" }).fill(`${REPO}/${SKILL}`);

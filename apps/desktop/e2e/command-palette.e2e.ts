@@ -68,8 +68,7 @@ test("typing a query highlights the first row drawn, and ArrowDown moves to the 
 test("the sidebar's Search button opens the palette with the broken skill first, and Enter opens it", async ({
   page,
 }) => {
-  await page.goto("/?persona=single-broken");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await openApp(page, "/?persona=single-broken");
   await page.getByRole("navigation").getByRole("button", { name: "Search" }).click();
   await expect(paletteInput(page)).toBeFocused();
 

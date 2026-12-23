@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openApp } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
@@ -19,8 +20,7 @@ async function updatesOnHome(page: Page): Promise<number> {
 
 /** Opens Skills from Home's updates count and returns that count. */
 async function openUpdatesFromHome(page: Page): Promise<number> {
-  await page.goto("/?persona=everything-wrong");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await openApp(page, "/?persona=everything-wrong");
   const shown = await updatesOnHome(page);
   expect(shown).toBeGreaterThan(2);
   await home(page).getByRole("button", { name: UPDATES_COUNT }).click();
@@ -248,8 +248,7 @@ test("Update on one row leaves the skill alone when it is edited again while the
 test("Update all reports each copy and the reason when one of two owners fails", async ({
   page,
 }) => {
-  await page.goto("/?persona=everything-wrong");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await openApp(page, "/?persona=everything-wrong");
   await expect(home(page)).toBeVisible();
   const { skills } = await page.evaluate(() => window.__harness!.snapshot());
   const managed = skills.find(

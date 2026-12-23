@@ -7,11 +7,24 @@ import type { Locator, Page } from "@playwright/test";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { deployment, HARNESS_HOME } from "../src/dev/harness/skill-fixture";
 
-/** Loads the app, passes the first-run screen, and waits for Home. */
-export async function openApp(page: Page): Promise<void> {
-  await page.goto("/");
+/** Opens the first-run screen at `path` with its art still. A CI runner has no GPU, so each frame
+ * of the moving art takes the CPU that every test on the runner shares. */
+export async function openFirstRun(page: Page, path = "/"): Promise<void> {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(path);
+}
+
+/** Leaves the first-run screen for Home, where the app moves as it does for users. */
+export async function continueToHome(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Home", level: 1 })).toBeVisible();
+  await page.emulateMedia({ reducedMotion: null });
+}
+
+/** Loads the app at `path`, passes the first-run screen, and waits for Home. */
+export async function openApp(page: Page, path = "/"): Promise<void> {
+  await openFirstRun(page, path);
+  await continueToHome(page);
 }
 
 type SkillList = "Skills" | "Parked";
