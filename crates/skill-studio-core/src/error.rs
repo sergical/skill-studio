@@ -239,6 +239,13 @@ impl CoreError {
         self
     }
 
+    /// The changes written before this error, oldest first.
+    pub(crate) fn completed_events(&self) -> &[crate::identity::EventId] {
+        self.batch
+            .as_deref()
+            .map_or(&[], |details| &details.completed_event_ids)
+    }
+
     /// A requested Activity entry no longer exists in this scope.
     pub fn missing_event(id: &str) -> Self {
         Self::new(

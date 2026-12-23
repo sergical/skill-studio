@@ -2967,60 +2967,80 @@ fn undo_removes_a_created_folder_after_it_becomes_readable_or_silently_leaves_an
     std::fs::remove_dir_all(home).unwrap();
 }
 
-struct FinalReadFailureSpawner {
+/// Updates the files, and then the update fails.
+struct LateFailureSpawner {
     delegate: FakeNpxUpdateSpawner,
     fs: Arc<FailingFs>,
+    /// `npx` itself fails, or the read that checks its work.
+    npx_fails: bool,
 }
 
-impl ProcessSpawner for FinalReadFailureSpawner {
+impl ProcessSpawner for LateFailureSpawner {
     fn run(
         &self,
         spec: &ProcessSpec,
         cancel: &dyn CancelToken,
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
-        let output = self.delegate.run(spec, cancel)?;
-        self.fs.fail_next_read_capped();
+        let mut output = self.delegate.run(spec, cancel)?;
+        if self.npx_fails {
+            output.status = Some(1);
+            return Ok(output);
+        }
+        // The first read notes for the rest of the batch what the tool wrote;
+        // the second checks this update.
+        self.fs.fail_nth_read_capped(2);
         Ok(output)
     }
 }
 
 #[test]
-fn update_with_a_failed_final_read_keeps_a_failed_undoable_row_or_leaves_a_pending_write() {
-    let home = unique_temp_dir("update_final_read_failure");
-    seed_installed_skill(&home, "alpha", "v1");
-    let before = std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap();
-    let fs = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
-    let rt = runtime_with(
-        &home,
-        fs.clone(),
-        Some(Arc::new(FinalReadFailureSpawner {
-            delegate: FakeNpxUpdateSpawner::new(home.clone(), "v2"),
-            fs,
-        })),
-    );
-    let error =
-        ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap_err();
-    assert!(
-        error.message.contains("updated") && error.message.contains("verification"),
-        "{error}"
-    );
-    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    assert_eq!(events.len(), 1);
-    assert_eq!(events[0].status, "failed");
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: events[0].id.clone(),
-            force: false,
-        },
+fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strands_the_new_files() {
+    for (npx_fails, code) in [
+        (false, ErrorCode::Incomplete),
+        (true, ErrorCode::ExecutionFailed),
+    ] {
+        let home = unique_temp_dir("update_final_read_failure");
+        seed_installed_skill(&home, "alpha", "v1");
+        let before = std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap();
+        let fs = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+        let rt = runtime_with(
+            &home,
+            fs.clone(),
+            Some(Arc::new(LateFailureSpawner {
+                npx_fails,
+                delegate: FakeNpxUpdateSpawner::new(home.clone(), "v2")
+                    .linking_into(&[".claude/skills"]),
+                fs,
+            })),
+        );
+        std::fs::write(
+        home.join(".agents/.skill-lock.json"),
+        r#"{"version":3,"skills":{"alpha":{"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"fixture","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#,
     )
     .unwrap();
-    assert_eq!(
-        std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap(),
-        before
-    );
-    std::fs::remove_dir_all(home).unwrap();
+        let request = serde_json::from_value(serde_json::json!({"skills": ["alpha"]})).unwrap();
+        let answer =
+            skill_studio_core::agent::update_skills::update(&rt, &ctx(), &request).unwrap();
+        let failed = answer
+            .failed
+            .clone()
+            .unwrap_or_else(|| panic!("no failure: {answer:?}"));
+        assert_eq!(failed.code, code, "{failed:?}");
+        assert!(answer.warnings.iter().any(|text| text.contains("alpha")));
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].status, "failed");
+        let handle = answer.undo.expect("an undo handle for the files it wrote");
+        let undo = serde_json::from_value(serde_json::json!({"handle": handle})).unwrap();
+        skill_studio_core::agent::writes::undo(&rt, &ctx(), &undo).unwrap();
+        assert_eq!(
+            std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap(),
+            before
+        );
+        let link = home.join(".claude/skills/alpha");
+        assert!(link.symlink_metadata().is_err(), "left on for Claude Code");
+        std::fs::remove_dir_all(home).unwrap();
+    }
 }
 
 #[test]

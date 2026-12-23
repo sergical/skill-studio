@@ -83,7 +83,7 @@ esac
                 ("cli", "add") => cli_with_env(home.path(), &["add", "owner/repo", "--name", "gamma", "--method", "skills-sh"], &env),
                 ("cli", "update") => cli_with_env(home.path(), &["update", "--skill", "gamma", "--method", "skills-sh", "--source", "owner/repo"], &env),
                 ("mcp", "add") => envelope(&mcp_with_env(home.path(), "add", &json!({"skill":"gamma","method":"skills_sh","scope":{"scope":"global"},"source":"owner/repo"}), &env)).clone(),
-                ("mcp", "update") => envelope(&mcp_with_env(home.path(), "update", &json!({"skill":"gamma","method":"skills_sh","scope":{"scope":"global"},"source":"owner/repo"}), &env)).clone(),
+                ("mcp", "update") => envelope(&mcp_with_env(home.path(), "update", &json!({"skills":["gamma"]}), &env)).clone(),
                 (_, "remove") => {
                     let scan = if surface == "cli" { cli(home.path(), &["scan"]) } else { envelope(&mcp(home.path(), "scan", &json!({}))).clone() };
                     let id = scan["data"]["skills"][0]["deployments"][0]["id"].as_str().unwrap();
@@ -113,11 +113,14 @@ esac
                     );
                 }
             }
-            assert_eq!(result["status"], "ok", "{surface} {operation}: {result}");
-            assert_eq!(
-                result["data"]["skill"], "gamma",
-                "{surface} {operation}: {result}"
-            );
+            // MCP's `update` answers in schema 2.
+            let done = if (surface, operation) == ("mcp", "update") {
+                &result["changed"][0]["skill"]
+            } else {
+                assert_eq!(result["status"], "ok", "{surface} {operation}: {result}");
+                &result["data"]["skill"]
+            };
+            assert_eq!(*done, "gamma", "{surface} {operation}: {result}");
             if operation == "add" {
                 assert_eq!(
                     result["data"]["harness_results"][0]["harness"], "universal",

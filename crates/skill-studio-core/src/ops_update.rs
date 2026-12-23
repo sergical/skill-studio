@@ -797,18 +797,19 @@ fn update_write(
                 }
             }
             let held_before = harness_dirs_holding(rt, &req.scope, &req.skill);
-            let refreshed = update_via_cli(rt, ctx, req, from_source, destination).and_then(|()| {
-                if req.method == InstallMethod::SkillsSh {
-                    remove_links_the_cli_added(
-                        rt,
-                        &session.guard,
-                        &req.scope,
-                        &req.skill,
-                        &held_before,
-                    )?;
-                }
-                Ok(())
-            });
+            let refreshed = update_via_cli(rt, ctx, req, from_source, destination);
+            // Also after a failed run: it can add links before it fails.
+            let refreshed = if req.method == InstallMethod::SkillsSh {
+                refreshed.and(remove_links_the_cli_added(
+                    rt,
+                    &session.guard,
+                    &req.scope,
+                    &req.skill,
+                    &held_before,
+                ))
+            } else {
+                refreshed
+            };
             // Install can recreate a folder even when a later dependency fails.
             let refreshed = if let Some(plan) = dotagents {
                 remove_recreated_shared_folders(rt, session, &plan.folders_to_keep_absent)
@@ -1369,9 +1370,10 @@ fn prepare_update(
     })
 }
 
-/// Marks `prepared`'s row `Failed` when `written` failed; otherwise records
-/// what only a finished update knows (lock row, fingerprints, tree hash)
-/// and marks the row `Done`.
+/// Records what only a finished update knows (lock row, fingerprints, tree
+/// hash) and marks `prepared`'s row `Done`. When `written` failed the row is
+/// `Failed`; if the tool had replaced files by then, undo gets the same facts
+/// and the error names the row.
 fn finish_update(
     rt: &Runtime,
     session: &mut MutationSession,
@@ -1393,13 +1395,21 @@ fn finish_update(
         backed_up,
         ..
     } = prepared;
-    let registry_undo = match written {
-        Ok(undo) => undo,
+    let (registry_undo, failed) = match written {
+        Ok(undo) => (undo, None),
         Err(e) => {
-            let _ = session
-                .store
-                .finish(&session.guard, &id, EventStatus::Failed, None);
-            return Err(e);
+            // A stale proposal stops before the write: the change is the user's.
+            let replaced = e.code != ErrorCode::StaleProposal
+                && backed_up.iter().any(|(path, before)| {
+                    fingerprint_path(fs, path).is_ok_and(|now| now != *before)
+                });
+            if !replaced {
+                let _ = session
+                    .store
+                    .finish(&session.guard, &id, EventStatus::Failed, None);
+                return Err(e);
+            }
+            (None, Some(e))
         }
     };
     if let Some(entry) = registry_undo {
@@ -1451,14 +1461,20 @@ fn finish_update(
             session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, None)?;
-            return Err(update_verification_error(&error, &destination));
+            return Err(update_verification_error(&error, &destination, id));
         }
     };
     if let Err(error) = lock_result {
         session
             .store
             .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
-        return Err(update_verification_error(&error, &destination));
+        return Err(update_verification_error(&error, &destination, id));
+    }
+    if let Some(error) = failed {
+        session
+            .store
+            .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
+        return Err(error.with_completed_events(vec![id]));
     }
     let tree_hash_after = match tree_hash_after {
         Ok(hash) => hash,
@@ -1466,7 +1482,7 @@ fn finish_update(
             session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
-            return Err(update_verification_error(&error, &destination));
+            return Err(update_verification_error(&error, &destination, id));
         }
     };
     session
@@ -1481,10 +1497,10 @@ fn finish_update(
     })
 }
 
-fn update_verification_error(error: &CoreError, destination: &Path) -> CoreError {
+fn update_verification_error(error: &CoreError, destination: &Path, event: EventId) -> CoreError {
     CoreError::new(ErrorCode::Incomplete,
         format!("Skill updated, but verification failed: {error}. The failed event keeps its Undo backup.")
-    ).at(destination)
+    ).at(destination).with_completed_events(vec![event])
 }
 
 /// What [`update_split_copies`] needs: the skill and scope its copies were
@@ -2122,20 +2138,21 @@ fn update_skills_sh_group(
         }
         for (index, ready, held_before) in prepared {
             let req = batch[index];
+            // Also after a failed run: it can add links before it fails.
+            let cleaned = remove_links_the_cli_added(
+                rt,
+                &session.guard,
+                &req.scope,
+                &req.skill,
+                &held_before,
+            );
             let written = match &called {
                 Err(e) => Err(e.for_each_item()),
                 Ok(()) if rt.ports.fs.symlink_metadata(&ready.destination).is_err() => Err(
                     CoreError::new(ErrorCode::Io, "the CLI removed the expected destination")
                         .at(&ready.destination),
                 ),
-                Ok(()) => remove_links_the_cli_added(
-                    rt,
-                    &session.guard,
-                    &req.scope,
-                    &req.skill,
-                    &held_before,
-                )
-                .map(|()| None),
+                Ok(()) => cleaned.map(|()| None),
             };
             results[index] = Some(finish_update(rt, &mut session, req, ready, written));
         }

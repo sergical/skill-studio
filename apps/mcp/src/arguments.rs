@@ -17,8 +17,8 @@ use crate::scope;
 type Args = Map<String, Value>;
 
 /// The refusal of a call that passes `tool` an argument it does not take, at
-/// the top or inside another argument (`update_all` with `dry_run` in one of
-/// its `requests`). `fix` is the same call with the skill under this tool's
+/// the top or inside another argument (`add` with `note` in one of its
+/// `files`). `fix` is the same call with the skill under this tool's
 /// name for it. It is absent when an argument would be lost, because the
 /// call without that argument can change more than the agent asked for.
 pub(crate) fn unknown_argument(tool: &Tool, args: &Args) -> Option<CallToolResult> {

@@ -172,6 +172,9 @@ pub struct PackStep {
     /// One `dotagents install` can still have changed other skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchanged_by: Option<EventId>,
+    /// The change that a failed update wrote before it failed.
+    #[serde(skip)]
+    pub failed_after: Option<EventId>,
 }
 
 /// Result of `pack_add`, `pack_update`, and `pack_remove`.
@@ -184,6 +187,9 @@ pub struct PackActionReport {
     /// Skills left out of `steps` because their source has nothing newer.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub up_to_date: usize,
+    /// Skills that no step names and that dotagents rewrites with them.
+    #[serde(skip)]
+    pub others_refreshed: usize,
     /// One line for a person or agent.
     pub summary: String,
 }
@@ -258,6 +264,7 @@ pub fn pack_add(
                 });
                 PackStep {
                     unchanged_by: None,
+                    failed_after: None,
                     conflicts: Vec::new(),
                     source: req.source.clone(),
                     state: planned_or_skipped(
@@ -496,6 +503,7 @@ fn pack_update_with_limit(
             let _ = write!(report.summary, " {count} {are} up to date.");
         }
         if (req.dry_run || installed) && !refreshed.is_empty() {
+            report.others_refreshed = refreshed.len();
             let count = pack::plural(refreshed.len(), "other skill");
             let can = if req.dry_run {
                 "can change"
@@ -855,7 +863,7 @@ fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
             match pull.event_id {
                 Some(event_id) => PackStepState::Done { event_id },
                 None => PackStepState::Skipped {
-                    reason: "the fork already has the latest upstream".into(),
+                    reason: FORK_UP_TO_DATE.into(),
                 },
             }
         }
@@ -1173,6 +1181,7 @@ fn step(pack: &Pack, skill: &PackSkill, action: PackStepAction, skip: Option<Str
     PackStep {
         conflicts: Vec::new(),
         unchanged_by: None,
+        failed_after: None,
         source: pack.source.clone(),
         skill: skill.name.clone(),
         scope: skill.scope.clone(),
@@ -1270,6 +1279,11 @@ fn cancelled_or_failed(err: &CoreError) -> PackStepState {
 /// Runs one update batch per scope, keeping results tied to their requested
 /// step when two owner tools claim the same skill name. `owners` holds
 /// what each step runs with.
+/// Why an update that ran left a skill as it was.
+pub(crate) const ALREADY_UP_TO_DATE: &str = "already up to date";
+/// The same for a local fork.
+pub(crate) const FORK_UP_TO_DATE: &str = "the fork already has the latest upstream";
+
 fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners: &[StepOwner]) {
     let mut by_scope: BTreeMap<RootScope, Vec<usize>> = BTreeMap::new();
     for (index, step) in steps.iter().enumerate() {
@@ -1308,17 +1322,20 @@ fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners
                                 } => format!(
                                     "already at {pin}, which agents.toml pins; change ref there to get a newer version"
                                 ),
-                                _ => "already up to date".to_string(),
+                                _ => ALREADY_UP_TO_DATE.to_string(),
                             },
                         }
                     }
                     Ok(done) => PackStepState::Done {
                         event_id: done.event_id.clone(),
                     },
-                    Err(err) => PackStepState::Failed {
-                        code: err.code,
-                        reason: err.text(),
-                    },
+                    Err(err) => {
+                        step.failed_after = err.completed_events().last().cloned();
+                        PackStepState::Failed {
+                            code: err.code,
+                            reason: err.text(),
+                        }
+                    }
                 };
             },
         );
@@ -1369,6 +1386,7 @@ pub(crate) fn action_report(
         dry_run,
         steps,
         up_to_date: 0,
+        others_refreshed: 0,
         summary,
     }
 }

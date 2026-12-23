@@ -239,6 +239,15 @@ const MCP_TOOLS: &[SurfaceName] = &[
         op: "restore_event_and_batch",
         surface: "undo",
     },
+    // MCP `update` takes skills, a pack or `all`.
+    SurfaceName {
+        op: "update_all",
+        surface: "update",
+    },
+    SurfaceName {
+        op: "pack_update",
+        surface: "update",
+    },
     SurfaceName {
         op: "review",
         surface: "review_set",

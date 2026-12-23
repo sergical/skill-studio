@@ -2857,7 +2857,6 @@ const WRITE_TOOLS: &[&str] = &[
     "restore_event",
     "fix",
     "update",
-    "update_all",
     "remove",
     "add",
     "park",
@@ -2872,7 +2871,6 @@ const WRITE_TOOLS: &[&str] = &[
     "set_review",
     "report_problem",
     "pack_add",
-    "pack_update",
     "pack_remove",
     "pack_switch_source",
     "pack_restore",
@@ -2967,6 +2965,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
                         | "set_mode"
                         | "fix"
                         | "split"
+                        | "update"
                         | "set_review"
                         | "undo"
                 )),
@@ -3453,31 +3452,6 @@ async fn mcp_turn_on_claude_copy_names_the_restored_id_or_names_the_parked_id() 
 }
 
 #[tokio::test]
-async fn mcp_copy_update_after_split_points_to_update_on_the_skill_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().canonicalize().unwrap();
-    park_display::skill(&home.join(".claude/skills/foo"));
-    let (client, _) = connect(&[
-        ("HOME", home.to_str().unwrap()),
-        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
-    ])
-    .await;
-    let result = call_tool(
-        &client,
-        "update",
-        serde_json::json!({"skill":"foo", "method":"copy", "scope":{"scope":"global"}, "files":[]}),
-    )
-    .await;
-    client.cancel().await.ok();
-    let expected: serde_json::Value = serde_json::from_str(include_str!(
-        "../../cli/tests/golden/update-split-display.json"
-    ))
-    .unwrap();
-    assert_ne!(result["status"], "ok");
-    assert_eq!(result["errors"][0]["message"], expected["message"]);
-}
-
-#[tokio::test]
 async fn doctor_listing_cost_matches_cli_and_warns_or_loses_the_budget_in_one_adapter() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join(".claude/skills/large");
@@ -3872,15 +3846,17 @@ async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
         );
         assert!(error["error"].get("fix").is_none(), "{error}");
     }
-    // The same inside a batch: this one would have updated for real.
-    let request = serde_json::json!(
-        {"skill": "gamma", "method": "copy", "scope": {"scope": "global"}, "dry_run": true}
-    );
-    let nested = serde_json::json!({"requests": [request]});
-    let error = schema_2_answer(&call_tool_result(&client, "update_all", nested).await);
+    // The same inside another argument: this one would have installed for real.
+    let nested = serde_json::json!({
+        "skill": "delta",
+        "method": "copy",
+        "scope": {"scope": "global"},
+        "files": [{"relative_path": "SKILL.md", "contents": [], "note": "new"}],
+    });
+    let error = schema_2_answer(&call_tool_result(&client, "add", nested).await);
     let message = error["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("does not take `dry_run` in `requests`"),
+        message.contains("does not take `note` in `files`"),
         "{error}"
     );
     assert!(complete_folder_tree(&home) == before, "a refused call ran");
@@ -3898,14 +3874,14 @@ async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
             "`limit`",
         ),
         (
-            "update_all",
-            serde_json::json!({"requests": [{
-                "skill": "gamma",
+            "add",
+            serde_json::json!({
+                "skill": "delta",
                 "method": "copy",
                 "scope": {"scope": "global"},
                 "files": [{"relative_path": "SKILL.md", "contents": "text"}],
-            }]}),
-            "`requests[0].files[0].contents`",
+            }),
+            "`files[0].contents`",
         ),
         ("remove", serde_json::json!({}), "`deployment_id`"),
         ("skill", serde_json::json!({}), "`name`"),
