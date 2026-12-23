@@ -17,6 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `update <skill>` finds the source itself: no `--method` needed. `update --all` updates every skill that has a source, `--dry-run` prints the plan, and `outdated` ends with the command that updates what it lists. MCP `pack_update` takes `skills` to update only those. An update no longer replaces local edits, a different copy in an agent's own folder, or, for dotagents, an edited skill beside it: it skips and says why. dotagents records no hash of a skill's files, so Skill Studio compares them with the source at the installed commit. `--overwrite-edits` (MCP `overwrite_edits`) updates them too, and undo puts the edits back. The CLI's `update --all` and `pack update --all` have no 100-skill limit now, like Update all in the app; MCP keeps it. When every update fails, the exit status is the first failure's.
 - Errors start with `error:` and no longer print a correlation ID, except for an internal error.
 - `turn-off --check` answers in words and prints the command that does it. Use `--json` for the old output.
+- `links` and the MCP tools `skill` and `overview` answer sooner: they read the text of up to four skills at a time. On a computer with 563 skills, `skill` went from 6.1 s to 3.5 s.
 
 ### Fixed
 

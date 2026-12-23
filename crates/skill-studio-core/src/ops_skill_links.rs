@@ -19,6 +19,7 @@ use crate::ops::Operation;
 use crate::pack::LinkRecords;
 use crate::ports::{FileKind, OpContext, Runtime, ScopeFs, ScopedReads};
 use crate::skill_links::{LinkEvidence, LinkStrength, LinkVocabulary, SkillLink, SkillText};
+use crate::skill_update_check::run_pooled;
 
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// Published skills hold over 200 Markdown files (`sentry-instrument`) and
@@ -150,42 +151,51 @@ fn detect_links_in_inventory(
     names.extend(inventory.skills.iter().map(|s| s.name.0.clone()));
     names.extend(inventory.lock_only.iter().map(|s| s.name.0.clone()));
     let mut not_known = BTreeSet::new();
-    let mut texts = BTreeMap::new();
+    let mut seen = BTreeSet::new();
+    let mut folders = Vec::new();
     for skill in &inventory.skills {
         ctx.checkpoint()?;
         for copy in skill.deployments.iter().filter(|d| readable(d)) {
             let real = fs
                 .canonicalize(&copy.path)
                 .unwrap_or_else(|_| copy.path.clone());
-            let key = (skill.name.0.clone(), real.clone());
-            if texts.contains_key(&key) {
-                continue;
-            }
             if !rt.scope.contains(&real) {
                 not_known.insert(skill.name.0.clone());
-                continue;
+            } else if seen.insert((&skill.name.0, real.clone())) {
+                folders.push((skill, copy, real));
             }
-            let Some((files, complete)) = read_markdown(fs, &real) else {
-                not_known.insert(skill.name.0.clone());
-                continue;
-            };
-            if !complete {
-                not_known.insert(skill.name.0.clone());
-            }
+        }
+    }
+    let cancel = ctx.cancel.as_ref();
+    let reads = run_pooled(folders, cancel, |(skill, copy, real)| {
+        let read = read_markdown(fs, &real);
+        (skill, copy, real, read)
+    });
+    ctx.checkpoint()?;
+    let mut texts = BTreeMap::new();
+    for (skill, copy, real, read) in reads.into_iter().flatten() {
+        let name = &skill.name.0;
+        if !matches!(read, Some((_, true))) {
+            not_known.insert(name.clone());
+        }
+        if let Some((files, _)) = read {
             let text = SkillText {
-                name: skill.name.0.clone(),
+                name: name.clone(),
                 folder: folder_name(&copy.path),
                 pack: pack_of(skill),
                 files,
             };
-            texts.insert(key, text);
+            texts.insert((name.clone(), real), text);
         }
     }
     let vocabulary = LinkVocabulary::new(texts.values(), &names);
+    let found = run_pooled(texts.iter().collect(), cancel, |(path, text)| {
+        (path.clone(), vocabulary.detect(text))
+    });
+    ctx.checkpoint()?;
     let mut indexes = BTreeSet::new();
     let mut by_copy = BTreeMap::new();
-    for (path, text) in &texts {
-        let detected = vocabulary.detect(text);
+    for (path, detected) in found.into_iter().flatten() {
         indexes.extend(detected.indexes);
         let refs = detected
             .links
@@ -193,7 +203,7 @@ fn detect_links_in_inventory(
             .map(|l| (false, l))
             .chain(detected.unverified.into_iter().map(|l| (true, l)))
             .collect::<Vec<_>>();
-        by_copy.insert(path.clone(), refs);
+        by_copy.insert(path, refs);
     }
     Ok(DetectedLinks {
         records,
