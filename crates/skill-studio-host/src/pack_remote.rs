@@ -47,18 +47,39 @@ impl GitPackRemote {
             }
         })?;
         if output.timed_out {
-            return Err(RemoteError::Failed(format!("git {} timed out", args[0])));
+            let command = subcommand(args);
+            return Err(RemoteError::Failed(format!("git {command} timed out")));
         }
         if output.status != Some(0) {
             return Err(
                 RemoteError::from_git_stderr(&output.stderr).unwrap_or_else(|| {
-                    let reason = output.stderr.trim().lines().last().unwrap_or("no message");
-                    RemoteError::Failed(format!("git {} failed: {reason}", args[0]))
+                    // A checkout that loses the network says why, then ends
+                    // with the file it could not fetch.
+                    let lines = output.stderr.trim().lines().rev();
+                    let mut lines = lines.filter(|line| !line.contains("from promisor remote"));
+                    let reason = lines.next().unwrap_or("no message");
+                    let command = subcommand(args);
+                    RemoteError::Failed(format!("git {command} failed: {reason}"))
                 }),
             );
         }
         Ok(output.stdout)
     }
+}
+
+/// The git command in `args`, after the options that come before it.
+fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match *arg {
+            "-C" | "-c" => {
+                args.next();
+            }
+            option if option.starts_with('-') => {}
+            command => return command,
+        }
+    }
+    ""
 }
 
 impl PackRemote for GitPackRemote {
@@ -99,7 +120,11 @@ impl PackRemote for GitPackRemote {
             let folders = tree.skill_folders();
             // One request for all files. `git restore` with paths would
             // download each file on its own.
-            let patterns: String = folders.iter().map(|folder| only_folder(folder)).collect();
+            let patterns: String = if tree.links_a_skill_file {
+                only_folder("")
+            } else {
+                folders.iter().map(|folder| only_folder(folder)).collect()
+            };
             let info = dir.join(".git/info");
             std::fs::create_dir_all(&info)
                 .and_then(|()| std::fs::write(info.join("sparse-checkout"), patterns))
@@ -145,24 +170,34 @@ struct PackTree {
     /// `skillFolderHash`, committed junk files included.
     folders: BTreeMap<String, String>,
     files: Vec<String>,
+    /// Some `SKILL.md` is a link, so its text can be anywhere in the commit.
+    links_a_skill_file: bool,
 }
 
 impl PackTree {
-    /// Reads `git ls-tree -r -t -z`. Links count as files only by name.
+    /// Reads `git ls-tree -r -t -z`.
     fn parse(listing: &str, root: &str) -> Self {
+        let mut links_a_skill_file = false;
         let mut folders = BTreeMap::from([(String::new(), root.to_string())]);
         let mut files = Vec::new();
         for (meta, path) in listing.split('\0').filter_map(|row| row.split_once('\t')) {
-            let mut meta = meta.split_whitespace().skip(1);
-            match (meta.next(), meta.next()) {
-                (Some("tree"), Some(hash)) => {
+            let meta: Vec<&str> = meta.split_whitespace().collect();
+            match meta[..] {
+                [_, "tree", hash] => {
                     folders.insert(path.to_string(), hash.to_string());
                 }
-                (Some("blob"), _) => files.push(path.to_string()),
+                [mode, "blob", _] => {
+                    links_a_skill_file |= mode == "120000" && path.ends_with("SKILL.md");
+                    files.push(path.to_string());
+                }
                 _ => {}
             }
         }
-        Self { folders, files }
+        Self {
+            folders,
+            files,
+            links_a_skill_file,
+        }
     }
 
     /// Every folder with a `SKILL.md`, in path order. One inside another
