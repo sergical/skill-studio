@@ -732,6 +732,83 @@ fn diagnose_text_leads_with_the_verdict_and_its_command_prints_the_rest() {
     assert!(one.contains("~/.claude/skills/unsafe/run.js"), "{one}");
 }
 
+/// Flow: `skill-studio` with no command, on a home with a broken skill, one
+/// used in a project and one used elsewhere, then the commands it prints.
+/// Expectation: it names the broken skill, and its counts are the ones that
+/// `diagnose` and `usage` give.
+/// Failure means the first thing a person types answers with an error, or
+/// with numbers that the next command contradicts.
+#[test]
+fn skill_studio_alone_counts_like_the_commands_it_points_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let skills = home.join(".claude/skills");
+    write_skill(&skills, "used", "Body.");
+    write_skill(&skills, "here", "Body.");
+    std::fs::create_dir_all(skills.join("mute")).unwrap();
+    std::fs::write(skills.join("mute/SKILL.md"), "---\nname: mute\n---\n").unwrap();
+    let history = home.join(".claude/projects/app");
+    std::fs::create_dir_all(&history).unwrap();
+    std::fs::write(
+        history.join("session.jsonl"),
+        format!("{}\n", claude_skill_line("used", &noon_ago(1))),
+    )
+    .unwrap();
+    let project = home.join("app");
+    std::fs::create_dir_all(&project).unwrap();
+    let line = claude_skill_line("here", &noon_ago(2));
+    let line = line.replace("/work", project.to_str().unwrap());
+    std::fs::write(history.join("here.jsonl"), format!("{line}\n")).unwrap();
+
+    let first = text(&home, &[]);
+    assert!(first.contains("Broken: mute\n"), "{first}");
+    // `used` ran in another folder, so `--project` must not count that use.
+    for (scope, used) in [
+        (vec![], 2),
+        (vec!["--project", project.to_str().unwrap()], 1),
+    ] {
+        let status = headless::cli(&home, &[&["status"], &scope[..]].concat());
+        let usage = headless::cli(&home, &[&["usage"], &scope[..]].concat());
+        assert_eq!(status["data"]["used"], used, "{status}");
+        assert_eq!(
+            status["data"]["unused"],
+            usage["data"]["unused"].as_array().unwrap().len(),
+            "{status}\n{usage}"
+        );
+    }
+    let here = text(&home, &["--project", project.to_str().unwrap()]);
+    let next = here.lines().find(|line| line.contains(" usage")).unwrap();
+    let usage = run_printed(&home, next);
+    assert!(usage.contains("1 of 3 skills used"), "{here}\n{usage}");
+    let next = first
+        .lines()
+        .find(|line| line.contains(" diagnose"))
+        .unwrap();
+    let diagnosis = run_printed(&home, next);
+    assert!(diagnosis.starts_with("1 skill broken"), "{diagnosis}");
+
+    // More broken skills than one list shows, and a session log with a
+    // record that was cut off.
+    for n in 1..=11 {
+        let name = format!("mute-{n}");
+        std::fs::create_dir_all(skills.join(&name)).unwrap();
+        let header = format!("---\nname: {name}\n---\n");
+        std::fs::write(skills.join(&name).join("SKILL.md"), header).unwrap();
+    }
+    std::fs::write(history.join("cut.jsonl"), "{\"type\": \"assist\n").unwrap();
+    let many = text(&home, &[]);
+    let printed = |args: &str| {
+        let next = many.lines().find(|line| line.contains(args)).unwrap();
+        run_printed(&home, next)
+    };
+    let diagnosis = printed(" diagnose");
+    for n in 1..=11 {
+        assert!(diagnosis.contains(&format!("mute-{n} ")), "{diagnosis}");
+    }
+    let unread = printed("Which history could not be read");
+    assert!(unread.contains("cut.jsonl"), "{many}\n{unread}");
+}
+
 /// Flow: `conflicts` on a home where one skill has four copies in two
 /// versions, then `conflicts <skill>`.
 /// Expectation: one row with 2 versions and 4 copies, then every copy under

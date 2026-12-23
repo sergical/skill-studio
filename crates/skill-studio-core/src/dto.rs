@@ -4,6 +4,7 @@
 //! tool schemas are generated from these definitions; nothing is hand-written
 //! on the other side.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
@@ -379,6 +380,77 @@ pub struct Diagnosis {
     pub inventory: Inventory,
     /// Issues sorted by severity, then skill, then kind.
     pub issues: Vec<Issue>,
+}
+
+/// One skill and what is wrong with it.
+pub type SkillIssues<'a> = (&'a str, Vec<&'a Issue>);
+
+/// The skills with problems, each in one group, those with the most
+/// problems first.
+#[derive(Debug, Default)]
+pub struct SkillsByProblem<'a> {
+    /// A script hides the code it runs.
+    pub malicious: Vec<SkillIssues<'a>>,
+    /// Agents cannot load the skill.
+    pub broken: Vec<SkillIssues<'a>>,
+    /// The skill loads, with something to check.
+    pub to_look_at: Vec<SkillIssues<'a>>,
+    /// Issues that need no action.
+    pub notes: usize,
+}
+
+impl<'a> SkillsByProblem<'a> {
+    /// Every broken skill, with those that may also be malicious first.
+    pub fn all_broken(&self) -> Vec<&'a str> {
+        let malicious = self.malicious.iter().filter(|s| is_broken(&s.1));
+        malicious.chain(&self.broken).map(|s| s.0).collect()
+    }
+}
+
+fn is_broken(issues: &[&Issue]) -> bool {
+    issues.iter().any(|issue| issue.severity == Severity::Error)
+}
+
+impl Diagnosis {
+    /// Groups the issues by skill. A folder that was not read belongs to no
+    /// skill, so its issue is left out.
+    pub fn skills_by_problem(&self) -> SkillsByProblem<'_> {
+        let mut found = SkillsByProblem::default();
+        let mut by_skill: BTreeMap<&str, Vec<&Issue>> = BTreeMap::new();
+        for issue in &self.issues {
+            if issue.severity == Severity::Off {
+                found.notes += 1;
+            } else if issue.kind != IssueKind::RootUnreadable {
+                by_skill.entry(&issue.skill.0).or_default().push(issue);
+            }
+        }
+        for (name, issues) in by_skill {
+            let group = if issues.iter().any(|i| i.kind == IssueKind::HiddenCode) {
+                &mut found.malicious
+            } else if is_broken(&issues) {
+                &mut found.broken
+            } else {
+                &mut found.to_look_at
+            };
+            group.push((name, issues));
+        }
+        for group in [
+            &mut found.malicious,
+            &mut found.broken,
+            &mut found.to_look_at,
+        ] {
+            group.sort_by_key(|(name, issues)| (std::cmp::Reverse(issues.len()), *name));
+        }
+        found
+    }
+
+    /// Every skill that was checked, with those a lock file lists and no
+    /// folder holds.
+    pub fn checked(&self) -> BTreeSet<&SkillName> {
+        let installed = self.inventory.skills.iter().map(|skill| &skill.name);
+        let listed = self.inventory.lock_only.iter().map(|entry| &entry.name);
+        installed.chain(listed).collect()
+    }
 }
 
 /// Request for `capabilities`.

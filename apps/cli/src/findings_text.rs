@@ -7,7 +7,8 @@ use std::fmt::Write;
 use std::path::Path;
 
 use skill_studio_core::dto::{
-    ConflictReport, DeploymentDto, Diagnosis, Issue, IssueKind, Severity,
+    ConflictReport, DeploymentDto, Diagnosis, Issue, IssueKind, Severity, SkillIssues,
+    SkillsByProblem,
 };
 use skill_studio_core::frontmatter_repair::UNQUOTED_COLON_NOTE;
 use skill_studio_core::identity::{RootScope, SkillName};
@@ -28,24 +29,15 @@ use crate::text::{
 /// broken ones. When the user asked for
 /// skills by name, every problem of each with its paths.
 pub(super) fn diagnose_text(diagnosis: &Diagnosis, asked: &[SkillName], view: &View<'_>) -> String {
-    let mut by_skill: BTreeMap<&str, Vec<&Issue>> = BTreeMap::new();
-    let mut notes = 0;
-    for issue in &diagnosis.issues {
-        if issue.severity == Severity::Off {
-            notes += 1;
-        // A folder that was not read belongs to no skill; it is listed below.
-        } else if issue.kind != IssueKind::RootUnreadable {
-            by_skill.entry(&issue.skill.0).or_default().push(issue);
-        }
-    }
-    let (hiding, others): (Vec<_>, Vec<_>) = by_skill
-        .into_iter()
-        .partition(|(_, issues)| issues.iter().any(|i| i.kind == IssueKind::HiddenCode));
-    let (broken, warned): (Vec<_>, Vec<_>) = others
-        .into_iter()
-        .partition(|(_, issues)| is_broken(issues));
-    let broken_too = hiding.iter().filter(|(_, issues)| is_broken(issues));
-    let mut verdict = match (broken.len() + broken_too.count(), warned.len()) {
+    let found = diagnosis.skills_by_problem();
+    let broken_total = found.all_broken().len();
+    let SkillsByProblem {
+        malicious: hiding,
+        broken,
+        to_look_at: warned,
+        notes,
+    } = found;
+    let mut verdict = match (broken_total, warned.len()) {
         (0, 0) if !hiding.is_empty() => String::new(),
         (0, 0) => view.nothing("No problems found.").to_owned(),
         (0, w) => format!("{} to look at, none broken.", counted(w, "skill")),
@@ -60,19 +52,7 @@ pub(super) fn diagnose_text(diagnosis: &Diagnosis, asked: &[SkillName], view: &V
         let count = counted(hiding.len(), "skill");
         verdict.insert_str(0, &format!("{count} may be malicious. "));
     }
-    let checked: BTreeSet<&SkillName> = diagnosis
-        .inventory
-        .skills
-        .iter()
-        .map(|skill| &skill.name)
-        .chain(
-            diagnosis
-                .inventory
-                .lock_only
-                .iter()
-                .map(|entry| &entry.name),
-        )
-        .collect();
+    let checked = diagnosis.checked();
     let mut out = String::new();
     if asked.is_empty() || asked.iter().any(|name| checked.contains(name)) {
         let _ = writeln!(
@@ -122,11 +102,11 @@ pub(super) fn diagnose_text(diagnosis: &Diagnosis, asked: &[SkillName], view: &V
     let mut all = hiding.iter().chain(&broken).chain(&warned);
     let example = all.next().map(|(name, _)| *name);
     if !hiding.is_empty() {
-        out.push_str(&problem_list("May be malicious", hiding, view));
+        out.push_str(&problem_list("May be malicious", &hiding, view));
         let _ = writeln!(out, "  {HIDDEN_CODE_NEXT}");
     }
-    out.push_str(&problem_list("Broken", broken, view));
-    out.push_str(&problem_list("To look at", warned, view));
+    out.push_str(&problem_list("Broken", &broken, view));
+    out.push_str(&problem_list("To look at", &warned, view));
     if notes > 0 {
         let _ = writeln!(
             out,
@@ -145,16 +125,10 @@ pub(super) fn diagnose_text(diagnosis: &Diagnosis, asked: &[SkillName], view: &V
     out
 }
 
-fn is_broken(issues: &[&Issue]) -> bool {
-    issues.iter().any(|issue| issue.severity == Severity::Error)
-}
-
-fn problem_list(title: &str, mut skills: Vec<(&str, Vec<&Issue>)>, view: &View<'_>) -> String {
+fn problem_list(title: &str, skills: &[SkillIssues<'_>], view: &View<'_>) -> String {
     if skills.is_empty() {
         return String::new();
     }
-    // The skills with the most copies to look at come first.
-    skills.sort_by_key(|(name, issues)| (std::cmp::Reverse(issues.len()), *name));
     let mut out = format!("\n{}\n", view.style.bold(title));
     let shown = skills.len().min(view.rows());
     let width = skills[..shown]

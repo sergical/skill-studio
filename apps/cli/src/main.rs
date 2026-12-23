@@ -44,8 +44,10 @@ mod lists_text;
 mod output;
 mod receipts_text;
 mod scope;
+mod status_text;
 mod text;
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -147,6 +149,16 @@ struct Cli {
 // follow.
 #[derive(Subcommand)]
 enum Command {
+    /// Show what needs you. `skill-studio` alone does the same.
+    ///
+    /// Counts broken and unused skills the way `diagnose` and `usage` do.
+    /// Reads this Mac only: run `outdated` to ask GitHub about updates.
+    Status {
+        #[command(flatten)]
+        scope: ScopeArgs,
+        #[arg(long)]
+        json: bool,
+    },
     /// Check invocation across copies, or set every copy of a skill.
     Invocation {
         #[command(flatten)]
@@ -1112,6 +1124,21 @@ struct ReviewArgs {
     json: bool,
 }
 
+/// `skill-studio` alone, or with only flags, means `skill-studio status`.
+fn args_or_status(args: impl Iterator<Item = OsString>) -> Vec<OsString> {
+    let mut args: Vec<OsString> = args.collect();
+    let first = args.iter().skip(1).position(|arg| arg != "--time");
+    let at = first.map_or(args.len(), |index| index + 1);
+    let word = args.get(at).map(|arg| arg.to_string_lossy());
+    let asks_status = word.is_none_or(|word| {
+        word.starts_with('-') && !["-h", "--help", "-V", "--version"].contains(&word.as_ref())
+    });
+    if asks_status {
+        args.insert(at, "status".into());
+    }
+    args
+}
+
 fn main() -> ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--perf-build-id") {
         println!(
@@ -1122,7 +1149,7 @@ fn main() -> ExitCode {
     }
     // Parse before telemetry starts: `mcp` reports as its own surface, and
     // `run_stdio` sets that up itself.
-    let mut matches = Cli::command().get_matches();
+    let mut matches = Cli::command().get_matches_from(args_or_status(std::env::args_os()));
     let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
     let isolated_home = command_uses_isolated_home(&matches);
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
@@ -1209,6 +1236,7 @@ fn command_uses_isolated_home(matches: &clap::ArgMatches) -> bool {
 fn dispatch(cli: Cli) -> ExitCode {
     let time = cli.time;
     match cli.command {
+        Command::Status { scope, json } => run_status(&scope, json, time),
         Command::Scan {
             source,
             root,
@@ -1885,6 +1913,25 @@ fn run_scan(
         output::print_data(envelope, view.limit, |data, view| {
             eprint!("{}", lists_text::scan_notes(&data.observations, view));
             lists_text::scan_text(data, !req.skills.is_empty(), view)
+        });
+    })
+}
+
+fn run_status(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
+    let rt = match build_runtime::<skill_studio_host::StatusReport>(scope, Operation::Status, json)
+    {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let cache = scope.desktop_usage_cache();
+    let result =
+        skill_studio_host::status_report(&rt, &ctx, scope.project_paths(), cache.as_deref());
+    let envelope = ResultEnvelope::from_result(Operation::Status, &rt.scope, &ctx, result);
+    let view = ViewRequest::default();
+    finish_view(&envelope, &view, &(), json, time, |envelope| {
+        output::print_data(envelope, None, |report, view| {
+            status_text::status_text(report, !scope.project_paths().is_empty(), view)
         });
     })
 }
