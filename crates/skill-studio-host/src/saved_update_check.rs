@@ -86,23 +86,20 @@ pub(crate) fn owner_updates(
     let app_data = desktop_cache.and_then(Path::parent);
     let own =
         app_data.map(|dir| desktop_update_check_path(dir).with_file_name("mcp-update-check.json"));
-    let mut saved = BTreeMap::new();
-    for path in app_data
-        .map(desktop_update_check_path)
-        .into_iter()
-        .chain(own.clone())
-    {
-        add_newer(&mut saved, read_recent(&path, now));
-    }
+    let recent = |path: Option<&Path>| path.map(|path| read_recent(path, now)).unwrap_or_default();
+    let from_app = recent(app_data.map(desktop_update_check_path).as_deref());
+    let mut from_own = recent(own.as_deref());
 
     // Without GitHub this gives the revision each copy has now.
     let mut by_owner = outdated_owners_in(rt, ctx, inventory, &NoGhLookup, &NoGhLookup)?;
     let mut saved_at: Option<DateTime<Utc>> = None;
     let mut uncovered = BTreeSet::new();
     for (owner, currency) in by_owner.iter_mut().filter(|(_, c)| c.lookup_failed) {
-        let answer = saved
-            .get(owner.as_str())
-            .filter(|answer| answer.installed_commit == currency.record.installed_commit);
+        let answer = [&from_app, &from_own]
+            .into_iter()
+            .filter_map(|saved| saved.get(owner.as_str()))
+            .filter(|answer| answer.installed_commit == currency.record.installed_commit)
+            .max_by_key(|answer| answer.checked_at);
         let Some(answer) = answer else {
             uncovered.insert(owner.clone());
             continue;
@@ -142,8 +139,8 @@ pub(crate) fn owner_updates(
     }
     let answered = answers(&fresh, now);
     if let Some(path) = own.filter(|_| !answered.is_empty()) {
-        add_newer(&mut saved, answered);
-        save(&path, saved);
+        from_own.extend(answered);
+        save(&path, from_own);
     }
     by_owner.extend(fresh);
     Ok(Some(OwnerUpdates { by_owner, saved_at }))
@@ -168,17 +165,6 @@ fn answers(
             (owner.as_str().to_owned(), answer)
         })
         .collect()
-}
-
-fn add_newer(saved: &mut BTreeMap<String, SavedOwner>, more: BTreeMap<String, SavedOwner>) {
-    for (owner, answer) in more {
-        if saved
-            .get(&owner)
-            .is_none_or(|old| old.checked_at <= answer.checked_at)
-        {
-            saved.insert(owner, answer);
-        }
-    }
 }
 
 /// The recent answers in a saved check. Empty when the file is missing, from
