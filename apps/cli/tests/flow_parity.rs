@@ -1168,9 +1168,7 @@ esac
                 })
             };
             // A first preview creates nothing, lock files included.
-            for private in [".local", "Library"] {
-                let _ = std::fs::remove_dir_all(f.home.path().join(private));
-            }
+            std::fs::remove_dir_all(f.home.path().join(".skill-studio")).unwrap();
             let before = files_under(f.home.path());
             request["dry_run"] = true.into();
             let planned = f.raw_with_env(&[], "update", "update", &request, &env);

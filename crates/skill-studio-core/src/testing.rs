@@ -869,7 +869,8 @@ pub struct FailingFs {
     fail_next_remove_file: AtomicBool,
     fail_next_create_dir: AtomicBool,
     fail_next_symlink: AtomicBool,
-    fail_next_read_capped: AtomicBool,
+    /// Which `read_capped` from now fails; 0 is none.
+    fail_read_capped_in: AtomicU64,
     fail_next_fsops_rename: AtomicBool,
     fail_next_fsops_exchange: AtomicBool,
     fail_next_fsops_fsync_dir: AtomicBool,
@@ -921,7 +922,7 @@ impl FailingFs {
             fail_next_remove_file: AtomicBool::new(false),
             fail_next_create_dir: AtomicBool::new(false),
             fail_next_symlink: AtomicBool::new(false),
-            fail_next_read_capped: AtomicBool::new(false),
+            fail_read_capped_in: AtomicU64::new(0),
             fail_next_fsops_rename: AtomicBool::new(false),
             fail_next_fsops_exchange: AtomicBool::new(false),
             fail_next_fsops_fsync_dir: AtomicBool::new(false),
@@ -1011,7 +1012,12 @@ impl FailingFs {
     /// harness switch's read of its own config file failing after the
     /// journal row for the toggle has already been recorded.
     pub fn fail_next_read_capped(&self) {
-        self.fail_next_read_capped.store(true, Ordering::SeqCst);
+        self.fail_nth_read_capped(1);
+    }
+
+    /// The same for the `nth` call from now, 1 being the next.
+    pub fn fail_nth_read_capped(&self, nth: u64) {
+        self.fail_read_capped_in.store(nth, Ordering::SeqCst);
     }
 
     /// The next `fsops_rename` call returns an error instead of reaching
@@ -1184,7 +1190,12 @@ impl ScopeFs for FailingFs {
             return Err(std::io::Error::other("injected post-mutation read failure"));
         }
         drop(fault);
-        if self.fail_next_read_capped.swap(false, Ordering::SeqCst) {
+        let left =
+            self.fail_read_capped_in
+                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                });
+        if left == Ok(1) {
             return Err(std::io::Error::other(
                 "FailingFs: injected read_capped failure",
             ));

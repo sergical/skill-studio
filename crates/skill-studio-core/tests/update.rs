@@ -2979,7 +2979,9 @@ impl ProcessSpawner for FinalReadFailureSpawner {
         cancel: &dyn CancelToken,
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
         let output = self.delegate.run(spec, cancel)?;
-        self.fs.fail_next_read_capped();
+        // The first read notes for the rest of the batch what the tool wrote;
+        // the second checks this update.
+        self.fs.fail_nth_read_capped(2);
         Ok(output)
     }
 }
@@ -3005,7 +3007,10 @@ fn update_with_a_failed_final_read_keeps_a_failed_undoable_row_or_leaves_a_pendi
     .unwrap();
     let request = serde_json::from_value(serde_json::json!({"skills": ["alpha"]})).unwrap();
     let answer = skill_studio_core::agent::update_skills::update(&rt, &ctx(), &request).unwrap();
-    let failed = answer.failed.unwrap();
+    let failed = answer
+        .failed
+        .clone()
+        .unwrap_or_else(|| panic!("no failure: {answer:?}"));
     assert!(
         failed.message.contains("updated") && failed.message.contains("verification"),
         "{failed:?}"
