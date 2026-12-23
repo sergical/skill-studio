@@ -139,7 +139,9 @@ Home says whether your skills need you, and which ones. It has three blocks:
 - **Usage review** lives inside the same card. Selected agents determine the
   unused count. The all-agent comparison shared with skill detail and the CLI
   supplies the reasons. The total opens every unused skill. Review opens only
-  the suggestions, and a row opens just its group. Distinguish a reason to keep
+  the suggestions and names the subset when some skills need no action. The
+  prompt menu names its full scope. A row opens just its group. When that
+  group empties, offer the remaining suggestions. Distinguish a reason to keep
   a skill from too little evidence to decide. Keep known uses visible while
   reading history. Withhold Park when the comparison is incomplete.
   Search across the whole group, ten rows per page. Opening a review changes

@@ -6,8 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.5.4
+
 ### Added
 
+- Home shows how many unused skills have suggestions across your agents. Open the total to see them all or choose Review to see just the suggestions. You can compare what an agent sees with the saved description and confirm before parking a skill.
+- Home shows when Skill Studio is still reading history or could only check some skills for updates. It also flags descriptions that may get cut short in an agent’s skill list.
 - Skill Studio warns about a skill with a script that unpacks hidden text and runs it as code, as the malicious skills on skills.sh did in December 2026. The app, `skill-studio diagnose` and MCP name the script. No warning does not mean a skill is safe.
 
 ### Changed

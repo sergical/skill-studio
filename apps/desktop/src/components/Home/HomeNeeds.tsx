@@ -28,7 +28,7 @@ import type { ReviewGroup } from "../../hooks/useUsageReview";
 import { MenuControl, MenuItem } from "../ui/MenuControl";
 import { HomeUsage } from "./HomeUsage";
 import { TooltipControl } from "../ui/TooltipControl";
-import { PROMPT_CLOSING, PROMPT_OPENING, promptFor } from "./home-asks";
+import { PROMPT_CLOSING, PROMPT_OPENING, plural, promptFor } from "./home-asks";
 import type { HomeCount, HomeNeed, HomeTask } from "./home-asks";
 import { HomeTip, HomeTipScope } from "./HomeTip";
 import { isClipped } from "./is-clipped";
@@ -145,6 +145,11 @@ export function HomeNeeds({
   const many = tasks.length > 1;
   const unused = counts.find((c) => c.id === "unused");
   const mixed = unused && counts.length > 1;
+  const promptScope = many
+    ? " for all tasks"
+    : unused && unused.count > 1
+      ? " for all " + plural(unused.count, "skill")
+      : "";
   const named = needs.slice(0, mixed ? 3 : ROWS);
   const more = needs.length - named.length;
 
@@ -374,11 +379,11 @@ export function HomeNeeds({
               >
                 <MenuItem onClick={() => copy("all", prompt)}>
                   <Copy />
-                  Copy prompt
+                  Copy prompt{promptScope}
                 </MenuItem>
                 <MenuItem onClick={() => setOpen(!open)}>
                   <Text />
-                  {open ? "Hide prompt" : "Show the prompt"}
+                  {open ? "Hide prompt" : "Show the prompt" + promptScope}
                 </MenuItem>
                 {noServer && (
                   <MenuItem onClick={openSettings}>

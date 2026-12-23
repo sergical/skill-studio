@@ -20,7 +20,7 @@ import { sortRows } from "./skill-row-format";
 interface UsageReviewProps {
   group: ReviewGroup;
   resetKey: string;
-  onAll: () => void;
+  onGroup: (group: ReviewGroup) => void;
   onList: () => void;
   skills: InstalledSkill[];
   snapshot: SkillSnapshot;
@@ -68,7 +68,7 @@ function usedBy(compare: SkillCompare) {
 export function UsageReview({
   group,
   resetKey,
-  onAll,
+  onGroup,
   onList,
   skills,
   snapshot,
@@ -136,6 +136,10 @@ export function UsageReview({
   const missing = skills.some((s) => !byName.has(s.name));
   const paused = warning || missing || (!skills.length && incomplete);
   const count = matching.length;
+  const remaining =
+    scoped && !count && !refreshing && !paused
+      ? skills.filter((skill) => inReview("action", byName.get(skill.name))).length
+      : 0;
   async function park(s: InstalledSkill) {
     if (refreshing || working || byName.get(s.name)?.advice !== "park") return;
     await runParkAction(s, addToast, setWorking);
@@ -152,7 +156,9 @@ export function UsageReview({
                 ? formatCount(count) + (count === 1 ? " skill " : " skills ") + headings[group]
                 : paused
                   ? "Usage review paused"
-                  : "Review complete"}
+                  : group === "action"
+                    ? "No more suggestions"
+                    : "No more skills in this group"}
           </h2>
           <Button size="sm" variant="ghost" onClick={onList}>
             <List />
@@ -200,7 +206,7 @@ export function UsageReview({
                   setPage(0);
                 }}
               />
-              <Button variant="ghost" size="sm" onClick={onAll}>
+              <Button variant="ghost" size="sm" onClick={() => onGroup("all")}>
                 All {formatCount(skills.length)} unused
               </Button>
             </>
@@ -233,14 +239,14 @@ export function UsageReview({
           )}
         </div>
       )}
-      {scoped && !loading && !rows.length && (
-        <p className="text-small text-text-secondary">
-          {search
-            ? "No skills match this search."
-            : !paused
-              ? "No more skills in this group."
-              : null}
-        </p>
+      {remaining > 0 && (
+        <Button size="sm" className="self-start" onClick={() => onGroup("action")}>
+          Review {formatCount(remaining)} remaining {remaining === 1 ? "skill" : "skills"}
+          <ChevronRight />
+        </Button>
+      )}
+      {scoped && count > 0 && !rows.length && (
+        <p className="text-small text-text-secondary">No skills match this search.</p>
       )}
       <div
         ref={containerRef}

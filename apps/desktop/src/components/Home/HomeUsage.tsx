@@ -68,7 +68,7 @@ export function HomeUsage({
         : "No recorded use by " +
           source +
           " in 30 days." +
-          (!pending && !warning && !missing ? " Compared across agents." : "");
+          (!pending && !warning && !missing ? " Suggestions consider all agents." : "");
   const descriptions = rows("description");
   const id = answers.get(descriptions[0])?.advice_agent;
   const nameOnly =
@@ -133,7 +133,10 @@ export function HomeUsage({
               variant={mixed ? "outline" : "default"}
               onClick={() => open("action")}
             >
-              Review {plural(actions, "skill")}
+              Review{" "}
+              {actions === names.length
+                ? plural(actions, "skill")
+                : formatCount(actions) + " of " + count}
               <ChevronRight />
             </Button>
           )}
