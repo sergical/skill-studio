@@ -2,15 +2,12 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import { openApp, openSkillsPage } from "./app-harness";
 
-test.beforeEach(async ({ page }) => {
-  await openApp(page);
-});
-
 const paletteInput = (page: Page) => page.getByRole("combobox", { name: "Command or skill" });
 
 test("pressing ⌘K on Home focuses the palette input and arrow keys move the palette highlight, not the Home rows", async ({
   page,
 }) => {
+  await openApp(page);
   await page.keyboard.press("ControlOrMeta+k");
 
   await expect(paletteInput(page)).toBeFocused();
@@ -23,6 +20,7 @@ test("pressing ⌘K on Home focuses the palette input and arrow keys move the pa
 test("pressing ⌘K while a Skills row has focus moves focus into the palette, and Escape returns it to that row", async ({
   page,
 }) => {
+  await openApp(page);
   await openSkillsPage(page);
   await page.getByRole("textbox", { name: "Filter skills" }).blur();
   // The second row, so a ⌘K that leaks into the grid as "k" (up) would move focus off it.
@@ -43,6 +41,7 @@ test("pressing ⌘K while a Skills row has focus moves focus into the palette, a
 test("typing a view name and pressing Enter in the palette opens that view and closes the palette", async ({
   page,
 }) => {
+  await openApp(page);
   await page.keyboard.press("ControlOrMeta+k");
   await page.keyboard.type("Settings");
   await page.keyboard.press("Enter");
@@ -54,6 +53,7 @@ test("typing a view name and pressing Enter in the palette opens that view and c
 test("typing a query highlights the first row drawn, and ArrowDown moves to the next row drawn", async ({
   page,
 }) => {
+  await openApp(page);
   await page.keyboard.press("ControlOrMeta+k");
   // "s" matches actions, places and skills, so the ranked rows span three sections.
   await page.keyboard.type("s");
