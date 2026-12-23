@@ -341,7 +341,7 @@ fn build_runtime(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope::process_spawner(&runtime_scope.home_root)));
-    Runtime::new(runtime_scope, ports).map(skill_studio_host::with_fork_remote)
+    Runtime::new(runtime_scope, ports).map(skill_studio_host::with_remotes)
 }
 
 pub(crate) fn pack_remote(rt: &Runtime, remote: bool) -> Option<skill_studio_host::GitPackRemote> {
@@ -880,7 +880,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Update skills by name with skills, the skills of one pack with source (as pack_list reports it), or every pack with all, through the tool that installed them. Skips plugin and npm packs, and skills with local edits. Set dry_run to get the plan only. Undo one skill with restore_event and its event_id; dotagents refreshes every declared skill in a scope, so those skills share one event_id.",
+        description = "Update skills by name with skills, the skills of one pack with source (as pack_list reports it), or every skill with a newer version with all, through the tool that installed them. Skips plugin and npm packs, and skills with local edits. Set dry_run to get the plan only. Undo one skill with restore_event and its event_id; dotagents refreshes every declared skill in a scope, so those skills share one event_id.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn pack_update(

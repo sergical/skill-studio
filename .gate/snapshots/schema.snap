@@ -6033,6 +6033,12 @@
       "summary": {
         "description": "One line for a person or agent.",
         "type": "string"
+      },
+      "up_to_date": {
+        "description": "Skills left out of `steps` because their source has nothing newer.",
+        "format": "uint",
+        "minimum": 0,
+        "type": "integer"
       }
     },
     "required": [
@@ -6467,7 +6473,7 @@
             "type": "array"
           },
           "behind": {
-            "description": "Upstream has a different version. Absent: no remote check, or upstream lacks the skill.",
+            "description": "Upstream has a different version, or the pack is pinned to a commit\nthat is not the installed one. Absent: no remote check, or no answer.",
             "type": [
               "boolean",
               "null"

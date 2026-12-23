@@ -1801,6 +1801,9 @@ impl OpContext {
 pub struct Runtime {
     /// Git transport for local forks, including Activity Undo.
     pub fork_remote: Option<Arc<dyn crate::ops_fork::ForkRemote>>,
+    /// Reads the packs' Git sources, so that updating every pack can leave out
+    /// the skills with nothing newer.
+    pub pack_remote: Option<Arc<dyn crate::pack::PackRemote>>,
     /// The scope every operation uses.
     pub scope: NormalizedScope,
     /// The ports every operation uses.
@@ -1821,6 +1824,7 @@ impl Runtime {
             scope,
             ports,
             fork_remote: None,
+            pack_remote: None,
         })
     }
 

@@ -2330,7 +2330,8 @@ export interface PackSkill {
    */
   edited: boolean | null;
   /**
-   * Upstream has a different version. Absent: no remote check, or upstream lacks the skill.
+   * Upstream has a different version, or the pack is pinned to a commit
+   * that is not the installed one. Absent: no remote check, or no answer.
    */
   behind: boolean | null;
   /**
@@ -2520,6 +2521,10 @@ export interface PackActionReport {
    * One step per skill.
    */
   steps: PackStep[];
+  /**
+   * Skills left out of `steps` because their source has nothing newer.
+   */
+  up_to_date?: number;
   /**
    * One line for a person or agent.
    */

@@ -97,6 +97,7 @@ impl DryRun {
             scope: rt.scope.clone(),
             ports,
             fork_remote: None,
+            pack_remote: None,
         };
         let home = scope.home.canonical.clone();
         (

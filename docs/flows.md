@@ -233,7 +233,9 @@ skill of a scope at once, so an update by name skips a dotagents skill unless
 all of them are named. An edit saved after the plan stops that skill's update.
 
 `skill-studio update <name>`, `update --all` and `pack update` run the same
-plan. MCP refuses a plan of more than 100 updates with `invalid_request` before
+plan. With `--all`, each git source is read first, and a skill whose source has
+nothing newer is counted in `up_to_date` and left alone; a skill whose source
+gave no answer is updated. A pack or skill given by name is always updated. MCP refuses a plan of more than 100 updates with `invalid_request` before
 any owner tool runs; the CLI has no limit, because skills of one source share
 one `npx` run.
 `apps/cli/tests/pack.rs::pack_update_caps_the_total_plan_over_mcp_only_before_running_owner_tools`

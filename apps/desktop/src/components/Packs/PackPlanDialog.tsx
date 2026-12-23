@@ -88,7 +88,7 @@ function scopeLabels(steps: PackStep[]): Map<string, string> {
 
 const stepKey = (step: PackStep) => `${step.source}:${step.skill}:${scopeKey(step)}`;
 
-/** The report as counts, naming only states that have steps: "3 to update · 2 skipped". */
+/** The report as counts, naming only what it has: "3 to update · 2 skipped · 40 up to date". */
 function countLine(report: PackActionReport): string {
   const count = (state: PackStep["state"]["state"]) =>
     report.steps.filter((step) => step.state.state === state).length;
@@ -98,6 +98,7 @@ function countLine(report: PackActionReport): string {
     count("planned") > 0 && `${count("planned")} ${PLANNED_WORD[action]}`,
     count("done") > 0 && `${count("done")} ${DONE_WORD[action]}`,
     count("skipped") > 0 && `${count("skipped")} skipped`,
+    report.up_to_date && `${report.up_to_date} up to date`,
   ].filter(Boolean);
   return parts.length === 0 ? "Nothing to change." : parts.join(" · ");
 }

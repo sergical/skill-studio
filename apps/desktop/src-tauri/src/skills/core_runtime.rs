@@ -211,7 +211,7 @@ fn build_runtime_for_project_at(
         search_dirs,
     )));
     Runtime::new(&scope, ports)
-        .map(skill_studio_host::with_fork_remote)
+        .map(skill_studio_host::with_remotes)
         .map_err(|err| err.message)
 }
 

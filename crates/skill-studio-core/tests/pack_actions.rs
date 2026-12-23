@@ -319,7 +319,7 @@ fn pack_originals(home: &Path) -> serde_json::Value {
         .map_or(serde_json::Value::Null, |doc| doc["pack_originals"].clone())
 }
 
-/// Answers each git URL with its own skills, as `(name, tree hash)`.
+/// Answers each git URL with its own skills, as `(name, hash)`.
 struct ByUrlRemote(Vec<(&'static str, Vec<(&'static str, &'static str)>)>);
 
 impl PackRemote for ByUrlRemote {
@@ -342,7 +342,7 @@ impl PackRemote for ByUrlRemote {
                     dir: format!("skills/{name}"),
                     name: (*name).to_string(),
                     tree_hash: (*tree).to_string(),
-                    folder_hash: String::new(),
+                    folder_hash: (*tree).to_string(),
                 })
                 .collect(),
             subagents: Vec::new(),
@@ -1024,6 +1024,51 @@ fn pack_update_leaves_a_skill_edited_while_an_earlier_one_updated() {
         body.ends_with("Mine.\n") && !body.contains("New upstream line."),
         "{body}"
     );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `skill-studio update --all` when the source has news for one skill,
+/// none for another and no longer lists a third, and `agents.toml` pins two
+/// more: one to the installed commit, one to another commit.
+/// Expectation: only the two skills known to be up to date are left alone, and
+/// the answer counts them.
+/// Failure means every update reinstalls the whole library, or a skill whose
+/// source gave no answer silently stops getting updates.
+#[test]
+fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
+    let home = home("pack_update_outdated_only");
+    for name in ["behind", "current", "unlisted"] {
+        installed_from_pack(&home, name, "installed");
+    }
+    let [installed, other] = ["a", "b"].map(|digit| digit.repeat(40));
+    let (mut toml, mut lock) = (String::new(), String::new());
+    for (name, pin) in [("pinned", &installed), ("repinned", &other)] {
+        write_skill(&home, name);
+        toml += &format!("[[skills]]\nname = \"{name}\"\nsource = \"team/kit\"\nref = \"{pin}\"\n");
+        lock += &format!("[skills.{name}]\nsource = \"team/kit\"\nresolved_url = \"https://gitlab.com/team/kit.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{installed}\"\n");
+    }
+    std::fs::write(home.join(".agents/agents.toml"), toml).unwrap();
+    std::fs::write(home.join(".agents/agents.lock"), lock).unwrap();
+    let mut rt = runtime(&home, FakeSkillsCli::new(&home));
+    rt.pack_remote = Some(Arc::new(ByUrlRemote(vec![(
+        "https://github.com/owner/pack.git",
+        vec![("behind", "newer"), ("current", "installed")],
+    )])));
+    let plan = PackUpdateRequest {
+        all: true,
+        dry_run: true,
+        ..PackUpdateRequest::default()
+    };
+
+    let report = ops::pack_update(&rt, &ctx(), &plan).unwrap();
+
+    let mut planned = states(&report);
+    planned.sort();
+    assert_eq!(
+        planned,
+        ["behind", "repinned", "unlisted"].map(|name| (name.to_string(), "planned"))
+    );
+    assert_eq!(report.up_to_date, 2);
     std::fs::remove_dir_all(&home).ok();
 }
 
