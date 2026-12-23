@@ -45,6 +45,8 @@ pub struct UpdateSkillsRequest {
 const NAMED_PER_REASON: usize = 5;
 
 /// Updates the named skills, one pack, or every skill with a newer version.
+/// Plans its own dry run: `crate::dry_run` reaches no source, so it could not
+/// tell which skills have a newer version or local edits.
 pub fn update(
     rt: &Runtime,
     ctx: &OpContext,
@@ -76,6 +78,7 @@ pub fn update(
         RootScope::Project(project) => format!("project:{}", names.project_label(&project.0)),
     };
     let mut answer = WriteAnswer {
+        dry_run: req.dry_run,
         up_to_date: (report.up_to_date > 0).then_some(report.up_to_date),
         ..WriteAnswer::default()
     };

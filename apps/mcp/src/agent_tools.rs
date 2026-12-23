@@ -725,12 +725,9 @@ impl SkillStudioServer {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            run_write_tool(
-                "update",
-                Operation::PackUpdate,
-                &req,
-                skill_studio_core::agent::update_skills::update,
-            )
+            run_agent_write("update", Operation::PackUpdate, req.detail, |rt, ctx| {
+                skill_studio_core::agent::update_skills::update(rt, ctx, &req)
+            })
         })
         .await
     }

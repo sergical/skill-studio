@@ -204,8 +204,7 @@ write_options!(
     crate::agent::agent_writes::SetModeRequest,
     crate::agent::skill_writes::FixRequest,
     crate::agent::skill_writes::SplitSkillsRequest,
-    crate::agent::skill_writes::SetReviewRequest,
-    crate::agent::update_skills::UpdateSkillsRequest
+    crate::agent::skill_writes::SetReviewRequest
 );
 
 /// A problem `fix` found and could not fix.
