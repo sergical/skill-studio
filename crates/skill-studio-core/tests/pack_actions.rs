@@ -3,6 +3,7 @@
 //! Real-disk tests for `pack_add`, `pack_update`, and `pack_remove`: each
 //! plans first, and a real run hands each skill to the per-skill op.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -1079,8 +1080,13 @@ fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
         ("repinned", &other, "team/kit"),
     ] {
         write_skill(&home, name);
-        toml += &format!("[[skills]]\nname = \"{name}\"\nsource = \"team/kit\"\nref = \"{pin}\"\n");
-        lock += &format!("[skills.{name}]\nsource = \"{from}\"\nresolved_url = \"https://gitlab.com/{from}.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{installed}\"\n");
+        writeln!(
+            toml,
+            "[[skills]]\nname = \"{name}\"\nsource = \"team/kit\"\nref = \"{pin}\""
+        )
+        .unwrap();
+        writeln!(lock, "[skills.{name}]\nsource = \"{from}\"\nresolved_url = \"https://gitlab.com/{from}.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{installed}\"")
+            .unwrap();
     }
     std::fs::write(home.join(".agents/agents.toml"), toml).unwrap();
     std::fs::write(home.join(".agents/agents.lock"), lock).unwrap();
