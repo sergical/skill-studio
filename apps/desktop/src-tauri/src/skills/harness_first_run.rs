@@ -146,14 +146,14 @@ pub async fn save_harnesses_choice(
         .state::<super::telemetry_commands::TelemetryState>()
         .consent
         .clone();
-    crate::timing_log::time_command_blocking(
+    crate::timing_log::time_core_command_blocking(
         &timing_app,
         trace,
         "save_harnesses_choice",
         move || {
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let write_lease = super::write_lease::WriteLease::default();
-            save_harnesses_choice_at(
+            let discovery_changed = save_harnesses_choice_at(
                 &write_lease,
                 &home,
                 choice,
@@ -162,6 +162,13 @@ pub async fn save_harnesses_choice(
                 &consent,
                 std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
             )?;
+            if discovery_changed {
+                // The startup scan can finish while Setup is open. Publish the
+                // new inventory before Continue reveals it, after releasing the lease.
+                let state = app.state::<super::skill_refresh::SkillRefreshState>();
+                super::skill_refresh::rebuild_snapshot_now(&app, &state)
+                    .inspect_err(|_| state.mark_skills_dirty())?;
+            }
             Ok(())
         },
     )
@@ -227,6 +234,7 @@ fn set_harness_enabled_at(
 /// same way Settings' toggle does. Takes `env_override` as a parameter,
 /// rather than reading `SKILL_STUDIO_TELEMETRY` itself, so a test can drive
 /// `resolve_consent`'s env-off case without touching the real process env.
+/// Returns whether the set of enabled discovery sources changed.
 fn save_harnesses_choice_at(
     write_lease: &super::write_lease::WriteLease,
     home: &std::path::Path,
@@ -235,9 +243,18 @@ fn save_harnesses_choice_at(
     telemetry_touched: bool,
     consent: &skill_studio_host::telemetry::Consent,
     env_override: Option<String>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let guard = write_lease.try_acquire(home)?;
     let mut registry = super::skill_fork_registry::read_fork_registry(home)?;
+    // Setup's off switch covers every history source. Leaving it on keeps
+    // any per-agent choices already saved in Settings.
+    let mut discovery_changed = false;
+    if !choice.search_project_folders {
+        for harness in skill_studio_host::discovery_harnesses() {
+            discovery_changed |= registry.discovery.is_enabled(harness);
+            registry.discovery.set(harness, false);
+        }
+    }
     registry.harnesses = Some(choice);
     let enabled = if telemetry_touched {
         telemetry_enabled
@@ -255,7 +272,7 @@ fn save_harnesses_choice_at(
         env_override,
         enabled,
     ));
-    Ok(())
+    Ok(discovery_changed)
 }
 
 #[cfg(test)]
@@ -388,31 +405,51 @@ mod tests {
         assert_eq!(state_of("opencode"), HarnessState::NotFound, "opencode row");
     }
 
-    /// `a_second_launch_skips_the_screen_when_the_harnesses_key_is_present_or_shows_it_again`:
-    /// a registry with a saved `harnesses` key must round-trip through
-    /// `read_fork_registry`/`write_fork_registry` so `get_harnesses_choice`
-    /// (the frontend's screen-or-skip signal) reads `Some`; a registry with
-    /// no key at all reads `None`. Fails if `harnesses` isn't wired into
-    /// `ForkRegistry`'s serde shape or its `Default` impl.
     #[test]
-    fn a_second_launch_skips_the_screen_when_the_harnesses_key_is_present_or_shows_it_again() {
+    fn first_run_opt_out_keeps_only_explicit_projects_on_the_next_scan() {
+        use super::super::skill_refresh::effective_project_paths;
+        use std::fs;
+
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
-        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let _env = super::super::test_support::OpencodeHomeGuard::new(&home);
+        let tracked = home.join("tracked");
+        let recent = home.join("recent");
+        let sessions = home.join(".claude/projects/recent");
+        for dir in [&tracked, &recent] {
+            fs::create_dir_all(dir.join(".claude/skills")).unwrap();
+        }
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join("session.jsonl"),
+            serde_json::json!({"type": "user", "cwd": recent}).to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".agents")).unwrap();
+        fs::write(
+            home.join(".agents/skill-studio.json"),
+            serde_json::json!({"version": 4, "projects": {"added": [tracked]}}).to_string(),
+        )
+        .unwrap();
+        let fresh = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(fresh.harnesses.is_none(), "fresh registry must show Setup");
+        assert!(effective_project_paths(&home).unwrap().contains(&recent));
 
-        let stale = super::super::skill_fork_registry::read_fork_registry_or_default(&home);
-        assert!(
-            stale.harnesses.is_none(),
-            "fresh registry must show the screen"
-        );
-
-        let mut registry = stale;
-        registry.harnesses = Some(HarnessesChoice {
-            kept: vec!["claude-code".to_string()],
-            search_project_folders: true,
-            saved_at: "2026-09-18T00:00:00Z".to_string(),
-        });
-        super::super::skill_fork_registry::write_fork_registry(&home, &mut registry).unwrap();
+        save_harnesses_choice_at(
+            &super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases")),
+            &home,
+            HarnessesChoice {
+                kept: vec!["claude-code".to_string()],
+                search_project_folders: false,
+                saved_at: "2026-09-18T00:00:00Z".to_string(),
+            },
+            false,
+            true,
+            &skill_studio_host::telemetry::Consent::new(false),
+            None,
+        )
+        .unwrap();
+        assert_eq!(effective_project_paths(&home).unwrap(), vec![tracked]);
 
         let reloaded = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
         assert_eq!(

@@ -68,3 +68,32 @@ the real Settings page. The copy contention scenario runs real CLI split-copy
 and undo commands against a lease held by the test process, checks files and
 history while busy, and retries after release. Existing native desktop tests
 continue to cover the independent-copy command's nested lease behavior.
+
+## Required manual macOS release check
+
+The [release smoke job](../../.github/workflows/release.yml) runs
+[`--cli-only`](../rehearse-npm.sh) in CI. Separately, before release, use the
+signed Mac app and matching CLI version with its real local stdio MCP server.
+Record signatures and hashes. Give all three the same disposable home, project
+folders and journal, with telemetry off and no inherited user configuration.
+
+- In Setup choose an agent. Edit and save one of several similar skills.
+  Confirm exact bytes on disk and read the change through CLI and MCP.
+  Keep neighboring skills, symlinks and the other project's files intact.
+- Park from the CLI, restore in Activity, then park and unpark through MCP.
+  Check the open app without manual refresh, both scans, linked journal entries
+  and exact restored bytes after restart. Repeat with 180 global and 60 project
+  skills and 7,420 session headers across 1,484 project folders.
+- Diagnose broken frontmatter with the CLI, repair it through MCP and confirm
+  a clean second diagnosis and an unchanged body.
+- Give one agent a history-only project and a recorded skill use. Turn off
+  history in fresh Setup. Settings must show it off. The first inventory, CLI
+  and MCP must exclude that project, and usage reports must omit the use,
+  immediately and after restart. Explicitly tracked folders must remain.
+  Re-enable that agent in Settings. Verify the project and use return and
+  survive another restart.
+
+Save sanitized window evidence, raw replies, hashes and journal changes.
+Report five-run medians for time to visible results separately from API reply
+time. Block release on stale, wrong, missing or unverified results, including
+when native access is unavailable.
