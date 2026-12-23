@@ -172,7 +172,7 @@ export function SkillsView({
           key={group}
           resetKey={JSON.stringify([sort, filter])}
           group={group}
-          onAll={() => setGroup("all")}
+          onGroup={setGroup}
           onList={() => {
             setGroup("all");
             setReviewing(false);

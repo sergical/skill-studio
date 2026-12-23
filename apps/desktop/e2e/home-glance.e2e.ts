@@ -466,7 +466,7 @@ test("Review keeps the unused selection separate from parking advice and opens t
   await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
   await expect(grid.getByRole("gridcell", { name: "code-review", exact: true })).toBeVisible();
   await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
-  await home.getByRole("button", { name: "Review 2 skills" }).click();
+  await home.getByRole("button", { name: "Review 2 of 5" }).click();
   await expect(grid.getByRole("gridcell", { name: "changelog-draft" })).toBeVisible();
   await expect(grid.getByRole("gridcell", { name: "dependency-upgrade-plan" })).toHaveCount(0);
   await page.getByRole("button", { name: /All 5 unused/ }).click();
@@ -611,7 +611,10 @@ test("parking from a review requires confirmation and updates Home", async ({ pa
   });
   await page.getByRole("button", { name: "Park skill", exact: true }).click();
   await expect(park).toHaveCount(0);
+  await page.getByRole("button", { name: "Review 1 remaining skill" }).click();
+  await expect(page.getByRole("gridcell", { name: "schema-migration-check" })).toBeVisible();
+  await expect(page.getByRole("gridcell", { name: "changelog-draft" })).toHaveCount(0);
   await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
-  await expect(home.getByRole("button", { name: "Review 1 skill", exact: true })).toBeVisible();
+  await expect(home.getByRole("button", { name: "Review 1 of 4", exact: true })).toBeVisible();
   await expect(home.getByRole("button", { name: "4 unused skills" })).toBeVisible();
 });
