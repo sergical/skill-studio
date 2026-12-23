@@ -9,7 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::dto::{EventDto, ListEventsRequest, RestoreCapability, RestoreRequest};
+use skill_studio_core::dto::{
+    DriftState, EventDto, ListEventsRequest, RestoreCapability, RestoreRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId, RootScope, SkillName};
 use skill_studio_core::ops;
@@ -105,7 +107,7 @@ fn event_of(rt: &Runtime, kind: &str) -> EventDto {
             skill: None,
             limit: 0,
             after: None,
-            check_drift: false,
+            check_drift: true,
         },
     )
     .unwrap()
@@ -212,6 +214,8 @@ fn a_copy_replaces_the_link_and_undo_puts_the_link_back() {
     assert_eq!(event_of(&rt, "make_independent_copy").status, "done");
 
     std::fs::write(link.join("SKILL.md"), format!("{SKILL_MD}my edit\n")).unwrap();
+    let edited = event_of(&rt, "make_independent_copy");
+    assert_eq!(edited.drift, DriftState::Drifted);
     let refused = undo(&rt, &id).unwrap_err();
     assert_eq!(refused.code, ErrorCode::DriftConflict);
     assert!(

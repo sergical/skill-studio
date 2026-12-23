@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skill_studio_core::dto::{
-    ListEventsRequest, RestoreOutcome, RestoreRequest, ScanRequest, SplitRequest,
+    DriftState, ListEventsRequest, RestoreOutcome, RestoreRequest, ScanRequest, SplitRequest,
 };
 use skill_studio_core::error::{CoreError, ErrorCode};
 use skill_studio_core::harness::HarnessCatalog;
@@ -229,6 +229,19 @@ fn undo_split_restores_universal_and_links_and_removes_the_copies() {
         },
     )
     .unwrap();
+
+    let drift = || {
+        let request = ListEventsRequest {
+            check_drift: true,
+            ..Default::default()
+        };
+        ops::list_events(&rt, &ctx(), &request).unwrap()[0].drift
+    };
+    assert_eq!(drift(), DriftState::Clean);
+    let copy = claude_copy(&home).join("SKILL.md");
+    std::fs::write(&copy, "my edit").unwrap();
+    assert_eq!(drift(), DriftState::Drifted);
+    std::fs::write(&copy, SKILL_MD).unwrap();
 
     ops::restore_event(
         &rt,

@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use schemars::JsonSchema;
+use serde::Serialize;
 use skill_studio_core::agent::overview::{
     build_overview, source_update_count, OverviewAnswer, SOURCE_UPDATES_NOTE,
     SOURCE_UPDATES_PARTIAL, SOURCE_UPDATES_UNAVAILABLE,
@@ -18,14 +20,17 @@ use skill_studio_core::agent::skill_facts::AgentReadInputs;
 use skill_studio_core::agent::skills_list::{build_skills_list, SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::usage::{UsageAnswer, UsageBy, UsageRequest, UsageWindow};
 use skill_studio_core::agent::usage_compare::{build_usage_compare, CompareEvidence};
-use skill_studio_core::agent::AnswerDetail;
-use skill_studio_core::dto::{Completeness, Inventory, ListEventsRequest};
-use skill_studio_core::identity::SkillName;
+use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
+use skill_studio_core::dto::{Completeness, DeploymentDto, Inventory, ListEventsRequest};
+use skill_studio_core::error::ErrorEntry;
+use skill_studio_core::identity::{RootKind, SkillName};
 use skill_studio_core::library::{AgentReadLibrary, LibraryUses};
 use skill_studio_core::listing_visibility::{listing, ListingReport, ListingRequest};
+use skill_studio_core::ops::{OpStatus, Operation, Outcome};
 use skill_studio_core::ops_skill_links::{skill_links_by_name, NamedSkillLink};
 use skill_studio_core::ports::{OpContext, Runtime};
 use skill_studio_core::skill_uses::{SkillTriggerCounts, HISTORY_DAYS};
+use skill_studio_core::view::ViewList;
 use skill_studio_core::{CoreError, ErrorCode};
 
 use crate::usage_report::{SkillUsage, UsageFilter};
@@ -321,6 +326,16 @@ pub fn skill_answer(
     cache: Option<&Path>,
 ) -> Result<SkillAnswer, CoreError> {
     let mut data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
+    one_skill(rt, ctx, input, detail, &mut data)
+}
+
+fn one_skill(
+    rt: &Runtime,
+    ctx: &OpContext,
+    input: &str,
+    detail: AnswerDetail,
+    data: &mut AgentReadData,
+) -> Result<SkillAnswer, CoreError> {
     let found = find_skill(&data.inputs(rt), input)?;
     let name = found.map_or_else(|| input.trim().to_owned(), |skill| skill.name.0.clone());
     let events = skill_studio_core::ops::list_events(
@@ -329,6 +344,7 @@ pub fn skill_answer(
         &ListEventsRequest {
             skill: Some(SkillName(name.clone())),
             limit: 3,
+            check_drift: true,
             ..ListEventsRequest::default()
         },
     )
@@ -350,6 +366,68 @@ pub fn skill_answer(
         data.partial,
         data.notes.clone(),
     )
+}
+
+/// `show`: the `skill` answer for a person, with the folder of every copy
+/// and which commands accept the skill.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct ShownSkill {
+    /// What the MCP tool `skill` answers.
+    #[serde(flatten)]
+    pub skill: SkillAnswer,
+    /// Copies `park` accepts. It takes the skill's name when there is one,
+    /// and an ID when there are more.
+    pub park_copies: usize,
+    /// `usage --compare` lists the skill: it has a copy that is not parked
+    /// and not a plugin's.
+    #[serde(skip)]
+    pub compared: bool,
+}
+
+impl Outcome for ShownSkill {
+    const LISTS: &'static [ViewList<'static>] = <SkillAnswer as AnswerPayload>::LISTS;
+
+    fn status(&self) -> OpStatus {
+        if self.skill.partial {
+            OpStatus::Partial
+        } else {
+            OpStatus::Ok
+        }
+    }
+
+    fn errors(&self) -> Vec<ErrorEntry> {
+        let notes = self.skill.notes.iter();
+        notes
+            .map(|note| ErrorEntry::new(ErrorCode::Incomplete, note.as_str()))
+            .collect()
+    }
+}
+
+/// Everything about one skill, for the CLI.
+pub fn show_skill(
+    rt: &Runtime,
+    ctx: &OpContext,
+    name: &str,
+    cache: Option<&Path>,
+) -> Result<ShownSkill, CoreError> {
+    rt.run(Operation::Show, ctx, || {
+        let mut data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
+        let answer = one_skill(rt, ctx, name, AnswerDetail::Full, &mut data)?;
+        let installed = data
+            .inventory
+            .skills
+            .iter()
+            .find(|s| s.name.0 == answer.name);
+        let live = |copy: &DeploymentDto| {
+            copy.plugin.is_none()
+                && !matches!(copy.root.kind, RootKind::Parked | RootKind::PluginCache(_))
+        };
+        Ok(ShownSkill {
+            park_copies: installed.map_or(0, |skill| skill.park_candidates(false).len()),
+            compared: installed.is_some_and(|skill| skill.deployments.iter().any(live)),
+            skill: answer,
+        })
+    })
 }
 
 /// The `usage` answer with `compare: true`: every live skill by agent, with
