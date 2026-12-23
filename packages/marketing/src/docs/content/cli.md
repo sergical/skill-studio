@@ -20,10 +20,16 @@ npx skill-studio@latest --help
 
 ## Check your skills
 
-List every skill, with the path and id of each copy:
+List every skill, with its source and number of copies:
 
 ```sh
 npx skill-studio@latest scan
+```
+
+See the path and id of each copy of one skill:
+
+```sh
+npx skill-studio@latest scan --skill my-skill
 ```
 
 Find problems, for example broken links or bad frontmatter:

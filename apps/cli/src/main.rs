@@ -171,7 +171,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List every installed skill and where its copies are.
+    /// List every installed skill, its source and number of copies.
+    ///
+    /// Add --skill to see where each copy of one skill is, with its id.
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {
@@ -227,7 +229,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Set, clear or list the dates to review a skill.
+    /// Set or clear review dates, or list the overdue skills.
     Review {
         #[command(subcommand)]
         action: ReviewCommand,
@@ -342,6 +344,7 @@ enum Command {
         json: bool,
     },
     /// Turn skills off for all agents, until you unpark them.
+    #[command(alias = "disable")]
     Park {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -374,7 +377,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Turn a skill on again for one agent, after `turn-off`.
+    /// Turn a skill on again in one agent's settings.
+    ///
+    /// Reverses `turn-off` for an agent that has such a setting. For a parked
+    /// copy, use `unpark`.
     TurnOn {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -387,29 +393,8 @@ enum Command {
         json: bool,
     },
     /// Turn parked skills on again.
+    #[command(alias = "enable")]
     Unpark {
-        #[command(flatten)]
-        scope: ScopeArgs,
-        #[command(flatten)]
-        target: BatchTargets,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Same as `unpark`: turn a parked skill on again.
-    #[command(hide = true)]
-    Enable {
-        #[command(flatten)]
-        scope: ScopeArgs,
-        #[command(flatten)]
-        target: BatchTargets,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
-    },
-    /// Same as `park`: turn a skill off for all agents.
-    #[command(hide = true)]
-    Disable {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
@@ -478,7 +463,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Reverse one skill of a change that covered several.
+    /// Reverse one recorded change, also when it is one of a group.
+    ///
+    /// When one command parked or unparked several skills, `undo` reverses all
+    /// of them and this reverses one.
     Restore {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -665,10 +653,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show which skills each recent session saw, used and may have missed.
+    /// Show how recent sessions used skills, and which they may have missed.
     ///
-    /// Says for each session which skills were listed with a description, by
-    /// name only, or not at all. Writes nothing.
+    /// Sums the sessions of each agent. With --json, also each session with the
+    /// skills it listed with a description, by name only, or not at all. Writes
+    /// nothing.
     Sessions {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -1111,14 +1100,14 @@ struct ViewArgs {
     /// Print at most N rows of each list; 0 prints only the totals.
     #[arg(long, value_name = "N")]
     limit: Option<usize>,
-    /// Print the next page: `page.next_cursor` of the last answer. Repeat its
-    /// other options.
+    /// With --json: continue after an earlier answer, from its
+    /// `page.next_cursor`. Repeat the same scope and filters.
     #[arg(long, requires = "json")]
     cursor: Option<String>,
-    /// Keep only these row fields, comma-separated.
+    /// With --json: keep only these row fields, comma-separated.
     #[arg(long, value_delimiter = ',', requires = "json")]
     fields: Vec<String>,
-    /// Count all rows by this field, in page.counts.
+    /// With --json: count all rows by this field, in page.counts.
     #[arg(long, value_name = "FIELD", requires = "json")]
     count_by: Option<String>,
 }
@@ -1601,11 +1590,6 @@ fn dispatch(cli: Cli) -> ExitCode {
             scope,
             target,
             json,
-        }
-        | Command::Disable {
-            scope,
-            target,
-            json,
         } => run_park_targets(&scope, &target, json, time),
         Command::Split {
             scope,
@@ -1614,11 +1598,6 @@ fn dispatch(cli: Cli) -> ExitCode {
             json,
         } => run_split(&scope, &deployment_id, &harnesses, json, time),
         Command::Unpark {
-            scope,
-            target,
-            json,
-        }
-        | Command::Enable {
             scope,
             target,
             json,

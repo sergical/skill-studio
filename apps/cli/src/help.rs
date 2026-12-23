@@ -61,7 +61,7 @@ const LIBRARY_EXAMPLES: &str = "\
 Examples:
   Which skills did I use most, and where are they from?
       skill-studio library --days 7 --sort uses --top 10
-  Which skills are installed outside my library too?
+  Which skills do I have, also outside the shared folder?
       skill-studio library --all
   Which copies of a pack did not get the last update?
       skill-studio library --source <owner/repo> --copy-status old
@@ -113,12 +113,16 @@ fn commands_by_group(cli: &Command) -> String {
         let _ = writeln!(out, "\n{header}{title}:{header:#}");
         for command in commands {
             let about = command.get_about().map(ToString::to_string);
-            let _ = writeln!(
+            let _ = write!(
                 out,
                 "  {literal}{:width$}{literal:#}  {}",
                 command.get_name(),
                 about.unwrap_or_default()
             );
+            for alias in command.get_visible_aliases() {
+                let _ = write!(out, " [alias: {alias}]");
+            }
+            out.push('\n');
         }
     }
     let _ = write!(

@@ -38,8 +38,6 @@ const USER_COMMANDS: &[&str] = &[
 ];
 
 const HIDDEN_COMMANDS: &[&str] = &[
-    "enable",
-    "disable",
     "split",
     "capabilities",
     "harnesses",
