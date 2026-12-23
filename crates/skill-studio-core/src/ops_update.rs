@@ -797,18 +797,19 @@ fn update_write(
                 }
             }
             let held_before = harness_dirs_holding(rt, &req.scope, &req.skill);
-            let refreshed = update_via_cli(rt, ctx, req, from_source, destination).and_then(|()| {
-                if req.method == InstallMethod::SkillsSh {
-                    remove_links_the_cli_added(
-                        rt,
-                        &session.guard,
-                        &req.scope,
-                        &req.skill,
-                        &held_before,
-                    )?;
-                }
-                Ok(())
-            });
+            let refreshed = update_via_cli(rt, ctx, req, from_source, destination);
+            // Also after a failed run: it can add links before it fails.
+            let refreshed = if req.method == InstallMethod::SkillsSh {
+                refreshed.and(remove_links_the_cli_added(
+                    rt,
+                    &session.guard,
+                    &req.scope,
+                    &req.skill,
+                    &held_before,
+                ))
+            } else {
+                refreshed
+            };
             // Install can recreate a folder even when a later dependency fails.
             let refreshed = if let Some(plan) = dotagents {
                 remove_recreated_shared_folders(rt, session, &plan.folders_to_keep_absent)
@@ -2137,20 +2138,21 @@ fn update_skills_sh_group(
         }
         for (index, ready, held_before) in prepared {
             let req = batch[index];
+            // Also after a failed run: it can add links before it fails.
+            let cleaned = remove_links_the_cli_added(
+                rt,
+                &session.guard,
+                &req.scope,
+                &req.skill,
+                &held_before,
+            );
             let written = match &called {
                 Err(e) => Err(e.for_each_item()),
                 Ok(()) if rt.ports.fs.symlink_metadata(&ready.destination).is_err() => Err(
                     CoreError::new(ErrorCode::Io, "the CLI removed the expected destination")
                         .at(&ready.destination),
                 ),
-                Ok(()) => remove_links_the_cli_added(
-                    rt,
-                    &session.guard,
-                    &req.scope,
-                    &req.skill,
-                    &held_before,
-                )
-                .map(|()| None),
+                Ok(()) => cleaned.map(|()| None),
             };
             results[index] = Some(finish_update(rt, &mut session, req, ready, written));
         }

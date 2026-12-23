@@ -84,6 +84,10 @@ pub fn update(
         dry_run: req.dry_run,
         ..WriteAnswer::default()
     };
+    let shown = match req.detail {
+        AnswerDetail::Default => NAMED_PER_REASON,
+        AnswerDetail::Full => usize::MAX,
+    };
     let mut ids = Vec::new();
     let mut up_to_date = report.up_to_date;
     let mut skipped: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -135,10 +139,22 @@ pub fn update(
         }
     }
     answer.up_to_date = (up_to_date > 0).then_some(up_to_date);
-    if report.steps.iter().any(|step| step.failed_after.is_some()) {
-        answer.warnings.push(
-            "An update that failed had already replaced files. `undo` puts them back.".to_owned(),
-        );
+    let replaced: BTreeSet<&str> = report
+        .steps
+        .iter()
+        .filter(|step| step.failed_after.is_some())
+        .map(|step| step.skill.as_str())
+        .collect();
+    if !replaced.is_empty() {
+        let names: Vec<&str> = replaced.iter().copied().take(shown).collect();
+        let more = match replaced.len() - names.len() {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        answer.warnings.push(format!(
+            "The update failed after it replaced files of {}{more}. `undo` puts them back.",
+            names.join(", ")
+        ));
     }
     if report.others_refreshed > 0 {
         let verb = if req.dry_run { "can" } else { "may" };
@@ -151,10 +167,6 @@ pub fn update(
         .into_iter()
         .map(|(why, skills)| {
             let total = skills.len();
-            let shown = match req.detail {
-                AnswerDetail::Default => NAMED_PER_REASON,
-                AnswerDetail::Full => total,
-            };
             SkippedSkills {
                 why,
                 total,

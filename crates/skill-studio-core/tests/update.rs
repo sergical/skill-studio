@@ -2995,9 +2995,9 @@ impl ProcessSpawner for LateFailureSpawner {
 
 #[test]
 fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strands_the_new_files() {
-    for (npx_fails, reason) in [
-        (false, "verification failed"),
-        (true, "skills update failed"),
+    for (npx_fails, code) in [
+        (false, ErrorCode::Incomplete),
+        (true, ErrorCode::ExecutionFailed),
     ] {
         let home = unique_temp_dir("update_final_read_failure");
         seed_installed_skill(&home, "alpha", "v1");
@@ -3008,7 +3008,8 @@ fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strand
             fs.clone(),
             Some(Arc::new(LateFailureSpawner {
                 npx_fails,
-                delegate: FakeNpxUpdateSpawner::new(home.clone(), "v2"),
+                delegate: FakeNpxUpdateSpawner::new(home.clone(), "v2")
+                    .linking_into(&[".claude/skills"]),
                 fs,
             })),
         );
@@ -3024,7 +3025,8 @@ fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strand
             .failed
             .clone()
             .unwrap_or_else(|| panic!("no failure: {answer:?}"));
-        assert!(failed.message.contains(reason), "{failed:?}");
+        assert_eq!(failed.code, code, "{failed:?}");
+        assert!(answer.warnings.iter().any(|text| text.contains("alpha")));
         let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].status, "failed");
@@ -3035,6 +3037,8 @@ fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strand
             std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap(),
             before
         );
+        let link = home.join(".claude/skills/alpha");
+        assert!(link.symlink_metadata().is_err(), "left on for Claude Code");
         std::fs::remove_dir_all(home).unwrap();
     }
 }
