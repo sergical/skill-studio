@@ -19,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - `harnesses`, `capabilities`, `install-preferences` and `health` answer in words and tables: which agents are on this computer, where each loads skills from, what the next add starts with, and which app commands fail or are slow. `--json` is unchanged.
 - Errors start with `error:` and no longer print a correlation ID, except for an internal error.
 - `turn-off --check` answers in words and prints the command that does it. Use `--json` for the old output.
+- `pack list --remote` answers in less than half the time: 5.8 s instead of 12.7 s on a computer with 19 sources, and 4.9 s instead of 10.8 s for MCP `pack_list` with `remote`. It downloads only a source's skill folders when the server allows that, as GitHub does, and checks eight sources at once instead of four. `pack show --remote`, `check_updates` and the app's Packs page use the same check.
 - `outdated` and MCP `outdated` answer in about half the time: they ask GitHub about 16 things at once instead of four. On a computer with 563 skills, `outdated` went from 12.8 s to 6.0 s.
 - `links` and the MCP tools `skill` and `overview` answer sooner: they read the text of up to four skills at a time. On a computer with 563 skills, `skill` went from 6.1 s to 3.5 s.
 - The app shows your skills at once when it opens while a scan is running. It used to wait for that scan, 16 seconds in one recorded launch, to clean up after a crash even when there had been none.

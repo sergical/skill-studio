@@ -1,8 +1,8 @@
-//! Reads one pack's git source for a remote pack check: one `git ls-remote`
-//! for the commit, then one shallow clone into a temp folder that is
-//! removed after its skill folders are hashed. Git uses the user's own
-//! credential helper or SSH keys; nothing is stored.
-use std::collections::HashMap;
+//! Reads one pack's git source for a remote pack check: a shallow clone
+//! without files into a temp folder, then only the files of its skill
+//! folders. The folder is removed after they are hashed. Git uses the user's
+//! own credential helper or SSH keys; nothing is stored.
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -47,18 +47,39 @@ impl GitPackRemote {
             }
         })?;
         if output.timed_out {
-            return Err(RemoteError::Failed(format!("git {} timed out", args[0])));
+            let command = subcommand(args);
+            return Err(RemoteError::Failed(format!("git {command} timed out")));
         }
         if output.status != Some(0) {
             return Err(
                 RemoteError::from_git_stderr(&output.stderr).unwrap_or_else(|| {
-                    let reason = output.stderr.trim().lines().last().unwrap_or("no message");
-                    RemoteError::Failed(format!("git {} failed: {reason}", args[0]))
+                    // A checkout that loses the network says why, then ends
+                    // with the file it could not fetch.
+                    let lines = output.stderr.trim().lines().rev();
+                    let mut lines = lines.filter(|line| !line.contains("from promisor remote"));
+                    let reason = lines.next().unwrap_or("no message");
+                    let command = subcommand(args);
+                    RemoteError::Failed(format!("git {command} failed: {reason}"))
                 }),
             );
         }
         Ok(output.stdout)
     }
+}
+
+/// The git command in `args`, after the options that come before it.
+fn subcommand<'a>(args: &[&'a str]) -> &'a str {
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match *arg {
+            "-C" | "-c" => {
+                args.next();
+            }
+            option if option.starts_with('-') => {}
+            command => return command,
+        }
+    }
+    ""
 }
 
 impl PackRemote for GitPackRemote {
@@ -74,44 +95,67 @@ impl PackRemote for GitPackRemote {
                 "refusing git source {url} at {wanted}"
             )));
         }
-        let listing = self.git(&["ls-remote", url, wanted], cancel)?;
-        let commit = peeled_commit(&listing)
-            .ok_or_else(|| RemoteError::Failed(format!("{url} has no ref {wanted}")))?;
         let dir =
             std::env::temp_dir().join(format!("skill-studio-pack-{}", ulid::Ulid::generate()));
         let dir_arg = dir.to_string_lossy();
-        let mut args = vec!["clone", "--quiet", "--depth", "1", "--no-tags"];
+        let mut args = vec![
+            "clone",
+            "--quiet",
+            "--depth",
+            "1",
+            "--no-tags",
+            "--filter=blob:none",
+            "--no-checkout",
+        ];
         if let Some(git_ref) = git_ref {
             args.extend(["--branch", git_ref]);
         }
         args.extend(["--", url, &dir_arg]);
         let result = self.git(&args, cancel).and_then(|_| {
-            let trees = self.git(
-                &[
-                    "-C",
-                    &dir_arg,
-                    "ls-tree",
-                    "-r",
-                    "-d",
-                    "-z",
-                    "--full-tree",
-                    "HEAD",
-                ],
-                cancel,
-            )?;
-            let root = self.git(&["-C", &dir_arg, "rev-parse", "HEAD^{tree}"], cancel)?;
-            let trees = tree_hashes(&trees, root.trim());
-            let mut skills = Vec::new();
-            skill_folders(&dir, "", url_stem(url), 0, &trees, &mut skills);
-            let subagents = if trees.contains_key("agents") {
-                subagents(&dir)
+            let git = |command: &[&str]| self.git(&[&["-C", &dir_arg], command].concat(), cancel);
+            let commit = git(&["rev-parse", "HEAD", "HEAD^{tree}"])?;
+            let (commit, root) = commit.trim().split_once('\n').unwrap_or_default();
+            let listing = git(&["ls-tree", "-r", "-t", "-z", "--full-tree", "HEAD"])?;
+            let tree = PackTree::parse(&listing, root);
+            let folders = tree.skill_folders();
+            // One request for all files. `git restore` with paths would
+            // download each file on its own.
+            let patterns: String = if tree.links_a_skill_file() {
+                only_folder("")
             } else {
-                Vec::new()
+                folders.iter().map(|folder| only_folder(folder)).collect()
             };
+            let info = dir.join(".git/info");
+            std::fs::create_dir_all(&info)
+                .and_then(|()| std::fs::write(info.join("sparse-checkout"), patterns))
+                .map_err(|e| RemoteError::Failed(e.to_string()))?;
+            if !folders.is_empty() {
+                git(&[
+                    "-c",
+                    "core.sparseCheckout=true",
+                    "-c",
+                    "core.sparseCheckoutCone=false",
+                    "checkout",
+                    "--quiet",
+                ])?;
+            }
+            let skills = folders
+                .into_iter()
+                .filter_map(|folder| {
+                    let path = dir.join(folder);
+                    let stem = folder.rsplit('/').next().filter(|stem| !stem.is_empty());
+                    Some(RemoteSkill {
+                        dir: folder.to_string(),
+                        name: skill_name(&path, stem.unwrap_or_else(|| url_stem(url))),
+                        tree_hash: tree.folders.get(folder)?.clone(),
+                        folder_hash: skills_cli_folder_hash(&RealFs::new(), &path).ok()?,
+                    })
+                })
+                .collect();
             Ok(RemotePack {
-                commit,
+                commit: commit.to_string(),
                 skills,
-                subagents,
+                subagents: tree.subagents(),
             })
         });
         let _ = std::fs::remove_dir_all(&dir);
@@ -119,32 +163,106 @@ impl PackRemote for GitPackRemote {
     }
 }
 
-/// The names of the subagent files in the checkout's root `agents/`
-/// folder, sorted, without `.md`.
-fn subagents(dir: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir.join("agents")) else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter_map(|name| name.strip_suffix(".md").map(String::from))
-        .filter(|name| !name.eq_ignore_ascii_case("readme"))
-        .collect();
-    names.sort();
-    names
+/// The folders and files of one commit.
+struct PackTree {
+    /// Each folder's git tree SHA by its `/`-separated path, `""` for the
+    /// root: the hash GitHub reports and the skills CLI records as
+    /// `skillFolderHash`, committed junk files included.
+    folders: BTreeMap<String, String>,
+    files: Vec<String>,
+    links: Vec<String>,
 }
 
-/// The commit a ref points at, preferring the peeled `^{}` line of an annotated tag.
-fn peeled_commit(listing: &str) -> Option<String> {
-    let lines: Vec<&str> = listing.lines().filter(|l| !l.trim().is_empty()).collect();
-    lines
-        .iter()
-        .find(|l| l.ends_with("^{}"))
-        .or_else(|| lines.first())
-        .and_then(|l| l.split_whitespace().next())
-        .map(String::from)
+impl PackTree {
+    /// Reads `git ls-tree -r -t -z`.
+    fn parse(listing: &str, root: &str) -> Self {
+        let mut folders = BTreeMap::from([(String::new(), root.to_string())]);
+        let (mut files, mut links) = (Vec::new(), Vec::new());
+        for (meta, path) in listing.split('\0').filter_map(|row| row.split_once('\t')) {
+            let meta: Vec<&str> = meta.split_whitespace().collect();
+            match meta[..] {
+                [_, "tree", hash] => {
+                    folders.insert(path.to_string(), hash.to_string());
+                }
+                ["120000", "blob", _] => links.push(path.to_string()),
+                [_, "blob", _] => files.push(path.to_string()),
+                _ => {}
+            }
+        }
+        Self {
+            folders,
+            files,
+            links,
+        }
+    }
+
+    /// Some `SKILL.md` is a link, so its text can be anywhere in the commit.
+    fn links_a_skill_file(&self) -> bool {
+        self.links.iter().any(|link| link.ends_with("SKILL.md"))
+    }
+
+    /// Every folder with a `SKILL.md`, in path order. One inside another
+    /// skill's folder belongs to that skill.
+    fn skill_folders(&self) -> Vec<&str> {
+        let mut folders: Vec<&str> = self
+            .files
+            .iter()
+            .chain(&self.links)
+            .filter_map(|file| match file.rsplit_once('/') {
+                Some((folder, "SKILL.md")) => Some(folder),
+                None if file == "SKILL.md" => Some(""),
+                _ => None,
+            })
+            .filter(|folder| {
+                folder.is_empty()
+                    || folder.split('/').count() <= MAX_SKILL_DEPTH
+                        && !folder.split('/').any(|part| part == "node_modules")
+            })
+            .collect();
+        folders.sort_by(|a, b| a.split('/').cmp(b.split('/')));
+        let mut outer: Vec<&str> = Vec::new();
+        for folder in folders {
+            let inside = outer.last().is_some_and(|last| {
+                last.is_empty()
+                    || folder
+                        .strip_prefix(last)
+                        .is_some_and(|rest| rest.starts_with('/'))
+            });
+            if !inside {
+                outer.push(folder);
+            }
+        }
+        outer
+    }
+
+    /// The names of the subagent files in the root `agents/` folder, sorted,
+    /// without `.md`.
+    fn subagents(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .files
+            .iter()
+            .filter_map(|file| file.strip_prefix("agents/")?.strip_suffix(".md"))
+            .filter(|name| !name.contains('/') && !name.eq_ignore_ascii_case("readme"))
+            .map(String::from)
+            .collect();
+        names.sort();
+        names
+    }
+}
+
+/// The sparse-checkout line for one folder and all below it.
+fn only_folder(folder: &str) -> String {
+    if folder.is_empty() {
+        return "/*\n".to_string();
+    }
+    let mut pattern = String::from("/");
+    for letter in folder.chars() {
+        if matches!(letter, '\\' | '*' | '?' | '[') {
+            pattern.push('\\');
+        }
+        pattern.push(letter);
+    }
+    pattern + "/\n"
 }
 
 fn url_stem(url: &str) -> &str {
@@ -156,24 +274,6 @@ fn url_stem(url: &str) -> &str {
     tail.strip_suffix(".git").unwrap_or(tail)
 }
 
-/// Each directory's git tree SHA by its `/`-separated path, `""` for the
-/// root: the hash GitHub reports and the skills CLI records as
-/// `skillFolderHash`, committed junk files included.
-fn tree_hashes(ls_tree: &str, root: &str) -> HashMap<String, String> {
-    let mut trees: HashMap<String, String> = ls_tree
-        .split('\0')
-        .filter_map(|line| {
-            let (meta, path) = line.split_once('\t')?;
-            Some((
-                path.to_string(),
-                meta.split_whitespace().nth(2)?.to_string(),
-            ))
-        })
-        .collect();
-    trees.insert(String::new(), root.to_string());
-    trees
-}
-
 /// The skill name the skills CLI installs a folder under: its `SKILL.md`
 /// frontmatter `name`, else the folder name.
 fn skill_name(dir: &Path, folder: &str) -> String {
@@ -182,56 +282,4 @@ fn skill_name(dir: &Path, folder: &str) -> String {
         .and_then(|text| frontmatter_fields(&text).remove("name"))
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| folder.to_string())
-}
-
-fn skill_folders(
-    dir: &Path,
-    relative: &str,
-    folder: &str,
-    depth: usize,
-    trees: &HashMap<String, String>,
-    out: &mut Vec<RemoteSkill>,
-) {
-    if dir.join("SKILL.md").is_file() {
-        if let (Some(tree_hash), Ok(folder_hash)) = (
-            trees.get(relative),
-            skills_cli_folder_hash(&RealFs::new(), dir),
-        ) {
-            out.push(RemoteSkill {
-                dir: relative.to_string(),
-                name: skill_name(dir, folder),
-                tree_hash: tree_hash.clone(),
-                folder_hash,
-            });
-        }
-        return;
-    }
-    if depth >= MAX_SKILL_DEPTH {
-        return;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut children: Vec<String> = entries
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n != ".git" && n != "node_modules")
-        .collect();
-    children.sort();
-    for child in children {
-        let child_relative = if relative.is_empty() {
-            child.clone()
-        } else {
-            format!("{relative}/{child}")
-        };
-        skill_folders(
-            &dir.join(&child),
-            &child_relative,
-            &child,
-            depth + 1,
-            trees,
-            out,
-        );
-    }
 }

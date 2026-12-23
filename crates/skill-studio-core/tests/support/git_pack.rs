@@ -57,6 +57,13 @@ impl GitPack {
             .args(["--git-dir"])
             .arg(repos.join("owner/pack.git"))
             .args(["symbolic-ref", "HEAD", "refs/heads/main"]));
+        // As GitHub does: a client may ask for single files.
+        for key in ["uploadpack.allowFilter", "uploadpack.allowAnySHA1InWant"] {
+            run(Command::new("git")
+                .args(["--git-dir"])
+                .arg(repos.join("owner/pack.git"))
+                .args(["config", key, "true"]));
+        }
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));

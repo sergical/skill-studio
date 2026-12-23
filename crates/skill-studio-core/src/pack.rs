@@ -511,6 +511,10 @@ fn requested_remote(
     }
 }
 
+/// Sources cloned at once. A clone mostly waits for its server, and an SSH
+/// server refuses connections above 10 by default.
+const CLONE_POOL_SIZE: usize = 8;
+
 /// The packs and the scan they came from.
 pub(crate) fn build(
     rt: &Runtime,
@@ -554,8 +558,9 @@ pub(crate) fn build(
         }
     }
     let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
-    // With `remote`, each pack is a git fetch and a clone: most of the check.
-    let packs = crate::skill_update_check::run_pooled(
+    // With `remote`, each pack is one small clone: most of the check.
+    let packs = crate::skill_update_check::run_pooled_by(
+        CLONE_POOL_SIZE,
         grouped.into_values().collect(),
         ctx.cancel.as_ref(),
         |(key, entries): (PackKey, Vec<Entry>)| {
