@@ -322,9 +322,9 @@ impl WriteAnswer {
         self
     }
 
-    /// Cuts `unchanged`, then `left` and `skipped`, then `files`, then `changed`, then
-    /// `warnings` and `not_tried`, from the end until the answer fits
-    /// `detail`. The outcome, `failed`, `undo` and the count of changes
+    /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
+    /// `skipped`, `warnings` and `not_tried`, from the end until the answer
+    /// fits `detail`. The outcome, `failed`, `undo` and the count of changes
     /// always stay.
     pub(crate) fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
@@ -339,9 +339,6 @@ impl WriteAnswer {
         while size(&self) > budget && !self.left.is_empty() {
             self.left.pop();
         }
-        while size(&self) > budget && !self.skipped.is_empty() {
-            self.skipped.pop();
-        }
         let files = self.files.len();
         while size(&self) > budget && !self.files.is_empty() {
             self.files.pop();
@@ -350,6 +347,9 @@ impl WriteAnswer {
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();
             self.changed_total = Some(total);
+        }
+        while size(&self) > budget && !self.skipped.is_empty() {
+            self.skipped.pop();
         }
         while size(&self) > budget && !self.warnings.is_empty() {
             self.warnings.pop();
