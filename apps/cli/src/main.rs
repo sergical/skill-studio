@@ -40,6 +40,7 @@ macro_rules! eprintln {
 
 mod doctor_text;
 mod findings_text;
+mod help;
 mod lists_text;
 mod output;
 mod receipts_text;
@@ -108,34 +109,11 @@ impl From<AddMethod> for InstallMethod {
     }
 }
 
-const QUESTIONS: &str = "\
-Common questions:
-  Which library skills did I load most, and where did they come from?
-      skill-studio library --days 7 --sort uses --top 10 --json
-  Library uses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count.
-  Fields: count = matching rows after scope and filters, before --top; name = skill; library = shared folder; agents = loads by agent; source null = not installed from a repo; modes = manual/auto; copies = link/same/old/changed.
-  Which skills are installed outside my library too?
-      skill-studio library --all --json
-  Which copies of a pack did not get the last update?
-      skill-studio library --source <owner/repo> --copy-status old --json
-  Which skills did I not use in the last 30 days?
-      skill-studio usage --json
-  How many library skills come from each source?
-      skill-studio library --count-by source --limit 0 --json
-  Which library skills does Claude Code read as manual and Codex as auto?
-      skill-studio library --mode claude-code=manual --mode codex=auto --fields name --json
-  Which skills do agents read in different modes?
-      skill-studio invocation --mismatches --json
-  What is broken?
-      skill-studio diagnose --json
-Add --json for one JSON document. A long list returns one page; page.total counts every row and --cursor <page.next_cursor> gets the next one.";
-
 #[derive(Parser)]
 #[command(
     name = "skill-studio",
     about = "Tidy up your agent skills: find broken, duplicate and unused skills, and clear them out safely, with undo.",
-    version = VERSION,
-    after_help = QUESTIONS
+    version = VERSION
 )]
 struct Cli {
     /// Print how long each step took, to stderr.
@@ -145,9 +123,8 @@ struct Cli {
     command: Command,
 }
 
-// clap lists subcommands in declaration order: the user commands come first,
-// in the order a person tidies skills, and the `hide = true` dev commands
-// follow.
+// `help.rs` sorts the commands into the groups that `--help` prints. The first
+// paragraph of each is its line there; `hide = true` keeps a command out.
 #[derive(Subcommand)]
 enum Command {
     /// Show what needs you. `skill-studio` alone does the same.
@@ -174,13 +151,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Check invocation across copies, or set every copy of a skill.
+    /// Show or set who picks a skill: you (manual) or also the agent (auto).
     Invocation {
         #[command(flatten)]
         scope: ScopeArgs,
+        /// Only this skill, with every copy.
         skill: Option<String>,
+        /// Set every copy to manual: agents use the skill only when you ask.
         #[arg(long, conflicts_with = "auto", requires = "skill")]
         manual: bool,
+        /// Set every copy to auto: agents can also pick the skill themselves.
         #[arg(long, requires = "skill")]
         auto: bool,
         /// Only list skills that agents read in different modes.
@@ -191,7 +171,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List every skill installed for your agents.
+    /// List every installed skill and where its copies are.
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {
@@ -235,7 +215,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Find skills that have different copies in different places.
+    /// Find skills whose copies differ.
     Conflicts {
         /// Only this skill, with the copies of each version.
         skill: Option<String>,
@@ -247,12 +227,12 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Set, clear, or list skill review dates.
+    /// Set, clear or list the dates to review a skill.
     Review {
         #[command(subcommand)]
         action: ReviewCommand,
     },
-    /// Show library skills, their sources, uses, invocation modes and agent copies.
+    /// Show your shared skills with their source, uses, modes and copies.
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Library {
@@ -296,7 +276,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Keep a local copy of an installed skill and record its upstream for later pulls.
+    /// Make a skill yours to edit, and still pull its updates.
     #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Fork {
         /// Installed skill in the global shared folder.
@@ -310,18 +290,17 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List, add, update, remove or switch the source of packs: one source
-    /// that ships skills.
+    /// Manage all skills from one source together.
     Pack {
         #[command(subcommand)]
         action: PackCommand,
     },
-    /// List or drop interrupted writes that recovery cannot undo.
+    /// List or drop interrupted changes that block new ones.
     Recovery {
         #[command(subcommand)]
         action: RecoveryCommand,
     },
-    /// Show which skills your agents used in the last 30 days, and which they did not.
+    /// Show which skills your agents used, and which they did not.
     ///
     /// Uses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count.
     ///
@@ -362,7 +341,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Turn a skill off for all agents. You can turn it on again later.
+    /// Turn skills off for all agents, until you unpark them.
     Park {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -373,9 +352,9 @@ enum Command {
         json: bool,
     },
     #[allow(clippy::doc_markdown)] // Backticks would show in --help.
-    /// Turn a skill off for one agent, in that agent's own settings when it has one.
+    /// Turn a skill off for one agent.
     ///
-    /// Codex, Claude Code and OpenCode have a setting. For other agents this splits a
+    /// Codex, Claude Code and OpenCode have a setting for this. For other agents this splits a
     /// shared skill into copies and parks one, which needs --confirm and stops source
     /// updates for the copies.
     TurnOff {
@@ -383,6 +362,7 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: TargetArgs,
+        /// Agent id, for example claude-code.
         #[arg(long)]
         agent: String,
         /// Show what would change, without changing it.
@@ -394,18 +374,19 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Turn a skill back on for one agent, after `turn-off` changed that agent's settings.
+    /// Turn a skill on again for one agent, after `turn-off`.
     TurnOn {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
         target: TargetArgs,
+        /// Agent id, for example claude-code.
         #[arg(long)]
         agent: String,
         #[arg(long)]
         json: bool,
     },
-    /// Turn a parked skill on again.
+    /// Turn parked skills on again.
     Unpark {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -416,6 +397,7 @@ enum Command {
         json: bool,
     },
     /// Same as `unpark`: turn a parked skill on again.
+    #[command(hide = true)]
     Enable {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -426,6 +408,7 @@ enum Command {
         json: bool,
     },
     /// Same as `park`: turn a skill off for all agents.
+    #[command(hide = true)]
     Disable {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -445,7 +428,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Repair a skill's problems and list the ones it cannot repair.
+    /// Repair a skill, and list what needs you.
     Fix {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -495,7 +478,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Reverse one change from your history.
+    /// Reverse one skill of a change that covered several.
     Restore {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -606,7 +589,9 @@ enum Command {
     },
     /// Start the MCP server so an agent can tidy your skills.
     Mcp,
-    /// Show which skills read, run or mention other skills, and whether each
+    /// Show which skills need other skills, and which agents lack them.
+    ///
+    /// Covers skills that read, run or mention another one, and whether each
     /// link works for every agent that loads the skill. Writes nothing.
     Links {
         /// Only links from or to this skill.
@@ -627,7 +612,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List skills advertised by one running loopback MCP server, without loading them.
+    /// List the skills that a running local MCP server offers.
+    ///
+    /// Loads none of them.
     ServedSkills {
         /// Display name for this server.
         #[arg(long)]
@@ -638,7 +625,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List hook events, MCP server names, and instruction file paths. Writes nothing.
+    /// List your hooks, MCP servers and instruction files.
+    ///
+    /// Writes nothing.
     Extras {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -647,10 +636,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show which skills each agent lists for the model with a description,
-    /// with a name only, or not at all. This writes nothing.
+    /// Show how much of each skill an agent sees: description, name or nothing.
     ///
-    /// Estimated from skill folders on this Mac and recorded sessions. Skill Studio does not ask MCP servers for the skills they serve.
+    /// Writes nothing. Estimated from skill folders on this Mac and recorded sessions. Skill Studio does not ask MCP servers for the skills they serve.
     Listing {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -677,9 +665,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Show, per recent session, which skills were listed with a description,
-    /// by name only, or not at all, which were used, and which were possibly
-    /// missed. This writes nothing.
+    /// Show which skills each recent session saw, used and may have missed.
+    ///
+    /// Says for each session which skills were listed with a description, by
+    /// name only, or not at all. Writes nothing.
     Sessions {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -694,9 +683,9 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Check skill state and model listing budgets. This writes nothing.
+    /// Check your skills, your tools and the room for skill descriptions.
     ///
-    /// Estimated from skill folders on this Mac and recorded sessions. Skill Studio does not ask MCP servers for the skills they serve.
+    /// Writes nothing. Estimated from skill folders on this Mac and recorded sessions. Skill Studio does not ask MCP servers for the skills they serve.
     Doctor {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -705,7 +694,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Control crash reports, anonymized traces and agent feedback.
+    /// Turn crash reports, anonymized traces and agent feedback on or off.
     Telemetry {
         #[command(subcommand)]
         action: TelemetryCommand,
@@ -799,7 +788,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Save a local problem report using the fields from a previous result.
+    /// Save a local report about a command that went wrong.
     ReportProblem {
         /// Correlation id of the result to report.
         correlation_id: String,
@@ -912,15 +901,18 @@ enum TelemetryCommand {
 
 #[derive(clap::Subcommand)]
 enum ReviewCommand {
-    /// Set a review date in YYYY-MM-DD form.
+    /// Set a review date.
     Set {
+        /// Skill to review.
         skill: String,
+        /// Date to review it, as YYYY-MM-DD.
         date: String,
         #[command(flatten)]
         args: ReviewArgs,
     },
     /// Clear a saved review date.
     Clear {
+        /// Skill whose date to clear.
         skill: String,
         #[command(flatten)]
         args: ReviewArgs,
@@ -958,9 +950,11 @@ enum RecoveryCommand {
 
 #[derive(clap::Subcommand)]
 enum ForkCommand {
-    /// Pull upstream changes into a local fork and list files that need resolution.
+    /// Pull upstream changes into your fork, and list files that need you.
     Pull(ForkActionArgs),
-    /// Reinstall a fork from its original source. Activity Undo recovers the editable copy.
+    /// Go back to the original skill.
+    ///
+    /// Reinstalls it from its source. The `undo` command brings your copy back.
     Undo(ForkActionArgs),
 }
 
@@ -977,13 +971,16 @@ struct ForkActionArgs {
 
 #[derive(clap::Subcommand)]
 enum PackCommand {
-    /// List every installed pack. Reads local files only unless --remote is given.
+    /// List every installed pack.
+    ///
+    /// Reads local files only, unless --remote is given.
     List {
         #[command(flatten)]
         args: PackArgs,
     },
     /// Show the packs with one source, as pack list prints it.
     Show {
+        /// Pack source, as pack list prints it.
         source: String,
         #[command(flatten)]
         args: PackArgs,
@@ -1014,8 +1011,9 @@ enum PackCommand {
         #[command(flatten)]
         args: PackWriteArgs,
     },
-    /// Update the skills of one pack, or of every pack with --all. Skips
-    /// skills with local edits.
+    /// Update the skills of one pack, or of every pack with --all.
+    ///
+    /// Skips skills with local edits.
     Update {
         /// Pack source, as pack list prints it.
         #[arg(required_unless_present = "all")]
@@ -1029,15 +1027,18 @@ enum PackCommand {
         #[command(flatten)]
         args: PackWriteArgs,
     },
-    /// Remove the skills of one pack. Skips skills with local edits.
+    /// Remove the skills of one pack.
+    ///
+    /// Skips skills with local edits.
     Remove {
         /// Pack source, as pack list prints it.
         source: String,
         #[command(flatten)]
         args: PackWriteArgs,
     },
-    /// Install the skills of one skills.sh pack from another git source,
-    /// such as your fork, and keep the old source as the pack's original.
+    /// Take a skills.sh pack from another git source, such as your fork.
+    ///
+    /// Installs its skills from there and keeps the old source as the pack's original.
     /// pack show <to> --remote then compares the two. Skips skills with
     /// local edits.
     SwitchSource {
@@ -1053,8 +1054,9 @@ enum PackCommand {
         #[command(flatten)]
         args: PackWriteArgs,
     },
-    /// Copy installed skills into a new folder laid out as a pack:
-    /// skills/<name>/ for each and a README with the install lines. Push the
+    /// Copy installed skills into a new folder that others can install.
+    ///
+    /// The folder is a pack: skills/<name>/ for each and a README with the install lines. Push the
     /// folder to git and anyone can install it with npx skills add. Writes
     /// nothing else and never overwrites a file.
     Export {
@@ -1109,7 +1111,8 @@ struct ViewArgs {
     /// Print at most N rows of each list; 0 prints only the totals.
     #[arg(long, value_name = "N")]
     limit: Option<usize>,
-    /// Continue with an opaque `next_cursor`. Repeat the same scope and filters.
+    /// Print the next page: `page.next_cursor` of the last answer. Repeat its
+    /// other options.
     #[arg(long, requires = "json")]
     cursor: Option<String>,
     /// Keep only these row fields, comma-separated.
@@ -1164,7 +1167,8 @@ fn main() -> ExitCode {
     }
     // Parse before telemetry starts: `mcp` reports as its own surface, and
     // `run_stdio` sets that up itself.
-    let mut matches = Cli::command().get_matches_from(args_or_status(std::env::args_os()));
+    let mut matches =
+        help::with_help(Cli::command()).get_matches_from(args_or_status(std::env::args_os()));
     let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
     let isolated_home = command_uses_isolated_home(&matches);
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());

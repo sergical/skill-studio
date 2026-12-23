@@ -88,19 +88,17 @@ npx skill-studio@latest park --id <id>
 
 ## Turn a skill off
 
-Turn a skill off for all agents with `disable`:
+Turn a skill off for all agents with `park`:
 
 ```sh
-npx skill-studio@latest disable my-skill
+npx skill-studio@latest park my-skill
 ```
 
 To turn it on again:
 
 ```sh
-npx skill-studio@latest enable my-skill
+npx skill-studio@latest unpark my-skill
 ```
-
-`disable` and `enable` are the same as `park` and `unpark`.
 
 To turn a skill off for one agent only:
 

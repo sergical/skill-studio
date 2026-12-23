@@ -8,46 +8,7 @@ core, so the CLI, the desktop app, and the MCP server agree.
 
 ## Commands
 
-`skill-studio --help` lists these:
-
-```text
-status          Show what needs you. `skill-studio` alone does the same
-show            Show everything about one skill
-invocation      Check invocation across copies, or set every copy of a skill
-scan            List every skill installed for your agents
-diagnose        Find broken skills and say what is wrong with each
-conflicts       Find skills that have different copies in different places
-review          Set, clear, or list skill review dates
-library         Show library skills, their sources, uses, invocation modes and agent copies
-fork            Keep a local copy of an installed skill and record its upstream for later pulls
-pack            List, add, update, remove or switch the source of packs: one source that ships skills
-recovery        List or drop interrupted writes that recovery cannot undo
-usage           Show which skills your agents used in the last 30 days, and which they did not
-park            Turn a skill off for all agents. You can turn it on again later
-turn-off        Turn a skill off for one agent and keep it on for the others
-turn-on         Turn a skill back on for one agent, after turn-off in its settings
-unpark          Turn a parked skill on again
-enable          Same as `unpark`: turn a parked skill on again
-disable         Same as `park`: turn a skill off for all agents
-remove          Remove a skill. Copies you made go to a recovery folder
-fix             Repair a skill's problems and list the ones it cannot repair
-undo            Reverse your last change
-events          List your past changes, newest first [alias: history]
-restore         Reverse one change from your history
-add             Install a skill for one or more agents
-outdated        List skills that have an update
-update          Update installed skills
-mcp             Start the MCP server so an agent can tidy your skills
-links           Show which skills read, run or mention other skills, and whether each link works for every agent that loads the skill. Writes nothing
-served-skills   List skills advertised by one running loopback MCP server, without loading them
-extras          List hook events, MCP server names, and instruction file paths. Writes nothing
-listing         Show which skills each agent lists for the model with a description, with a name only, or not at all. This writes nothing
-sessions        Show, per recent session, which skills were listed with a description, by name only, or not at all, which were used, and which were possibly missed. This writes nothing
-doctor          Check skill state and model listing budgets. This writes nothing
-report-problem  Save a local problem report using the fields from a previous result
-help            Print this message or the help of the given subcommand(s)
-```
-
+`skill-studio --help` lists the commands by what they are for.
 Run `skill-studio <command> --help` for each command's flags.
 
 - `park` and `unpark` take up to 100 skill names in one call; `remove`
