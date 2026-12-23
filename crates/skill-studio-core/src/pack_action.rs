@@ -181,8 +181,19 @@ pub struct PackActionReport {
     pub dry_run: bool,
     /// One step per skill.
     pub steps: Vec<PackStep>,
+    /// Skills left out of `steps` because their source has nothing newer.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub up_to_date: usize,
     /// One line for a person or agent.
     pub summary: String,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde calls skip_serializing_if with a reference"
+)]
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl PackStep {
@@ -312,10 +323,25 @@ fn pack_update_with_limit(
                 ))
             }
         };
+        // With `overwrite_edits`, an up-to-date skill can still have edits to
+        // replace, and a pack or skill asked for by name is always reinstalled.
+        let sources = rt
+            .pack_remote
+            .as_deref()
+            .filter(|_| req.all && !req.overwrite_edits)
+            .map(pack::Sources::Updates);
         // Every source: another tool can hold the only record of an edit to a
         // folder this update replaces.
-        let (mut report, inventory) =
-            pack::build(rt, ctx, req.project_path.as_deref(), None, None, false)?;
+        let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
+        let mut hashes = BTreeMap::new();
+        if sources.is_some() {
+            // Asking the sources takes seconds. Hashed before that, a folder
+            // edited meanwhile no longer matches, and its update stops.
+            for (name, scope) in installed.skills_sh() {
+                ReplacedFolders::of(rt, name, scope, InstallMethod::SkillsSh, &mut hashes);
+            }
+        }
+        let (mut report, inventory) = installed.report(rt, ctx, sources, false)?;
         let edited: BTreeSet<(RootScope, String)> = report
             .packs
             .iter()
@@ -341,15 +367,21 @@ fn pack_update_with_limit(
         }) {
             return Err(no_source(&inventory, name));
         }
-        let mut hashes = BTreeMap::new();
-        let mut dotagents_edits: BTreeMap<RootScope, BTreeMap<String, Edits>> = BTreeMap::new();
-        let mut checked = BTreeSet::new();
+        let mut up_to_date = Vec::new();
+        let mut edit_check = EditCheck::default();
+        let mut updates = Vec::new();
         let mut steps = Vec::new();
         let mut owners = Vec::new();
         let mut forks = Vec::new();
         let mut refreshed: BTreeSet<String> = BTreeSet::new();
         for pack in &report.packs {
             for skill in pack.skills.iter().filter(|skill| wanted(&skill.name)) {
+                // One whose source gave no answer is updated, and one missing
+                // from disk keeps its step, which says why it is skipped.
+                if skill.behind == Some(false) && (skill.forked || skill.path.is_some()) {
+                    up_to_date.push(&skill.name);
+                    continue;
+                }
                 if skill.forked {
                     forks.push(step(pack, skill, PackStepAction::PullUpstream, None));
                     continue;
@@ -359,67 +391,76 @@ fn pack_update_with_limit(
                     _ => InstallMethod::SkillsSh,
                 };
                 let replaced = match pack.kind {
-                    PackKind::SkillsSh | PackKind::Dotagents => {
-                        Some(ReplacedFolders::of(rt, skill, method, &mut hashes))
-                    }
+                    PackKind::SkillsSh | PackKind::Dotagents => Some(ReplacedFolders::of(
+                        rt,
+                        &skill.name,
+                        &skill.scope,
+                        method,
+                        &mut hashes,
+                    )),
                     PackKind::Plugin | PackKind::Npm => None,
                 };
-                let mut overwrites = replaced
+                let unnamed = replaced
                     .as_ref()
                     .and_then(|folders| folders.changes_unnamed(&req.skills));
-                if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
+                if let (None, Some(folders), false, InstallMethod::Dotagents) =
+                    (&unnamed, &replaced, req.overwrite_edits, method)
+                {
                     // A skill that agents.toml no longer has lists only its own
                     // folder, so one skill's list can miss another's folders.
-                    if method == InstallMethod::Dotagents {
-                        let found =
-                            edits_since_install(rt, ctx, &skill.scope, folders, &mut checked)?;
-                        dotagents_edits
-                            .entry(skill.scope.clone())
-                            .or_default()
-                            .extend(found);
-                    }
-                    let of = |name: &str| {
-                        if edited.contains(&(skill.scope.clone(), name.to_string())) {
-                            return Some(&Edits::Found);
-                        }
-                        // Only dotagents compares a skill with this source.
-                        dotagents_edits
-                            .get(&skill.scope)
-                            .filter(|_| method == InstallMethod::Dotagents)?
-                            .get(name)
-                    };
-                    overwrites = folders.loses_edits(rt, &skill.name, of);
+                    edit_check.add(rt, &skill.scope, folders)?;
                 }
-                let skip = match pack.kind {
-                    PackKind::Plugin => Some(format!(
-                        "a plugin; the agent updates it with {}",
-                        pack.update_commands.join(" or ")
-                    )),
-                    PackKind::Npm => Some(format!(
-                        "comes from the npm package {}; update the package, then run npx skills sync",
-                        pack.source
-                    )),
-                    PackKind::SkillsSh | PackKind::Dotagents => overwrites.or_else(|| {
-                        cannot_update_reason(rt, method, &skill.name, &skill.scope)
-                            .map(str::to_string)
-                    }),
-                };
-                let mut expected = Vec::new();
-                if let (None, Some(folders)) = (&skip, replaced) {
-                    refreshed.extend(folders.siblings);
-                    expected = folders.seen;
-                }
-                steps.push(step(pack, skill, PackStepAction::Update, skip));
-                owners.push(StepOwner {
-                    method,
-                    pin: pack.ref_pin.clone(),
-                    expected,
-                });
+                updates.push((pack, skill, method, replaced, unnamed));
             }
+        }
+        let dotagents_edits = edit_check.ask_sources(rt, ctx)?;
+        for (pack, skill, method, replaced, unnamed) in updates {
+            let mut overwrites = unnamed;
+            if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
+                let of = |name: &str| {
+                    if edited.contains(&(skill.scope.clone(), name.to_string())) {
+                        return Some(&Edits::Found);
+                    }
+                    // Only dotagents compares a skill with this source.
+                    dotagents_edits
+                        .get(&skill.scope)
+                        .filter(|_| method == InstallMethod::Dotagents)?
+                        .get(name)
+                };
+                overwrites = folders.loses_edits(rt, &skill.name, of);
+            }
+            let skip = match pack.kind {
+                PackKind::Plugin => Some(format!(
+                    "a plugin; the agent updates it with {}",
+                    pack.update_commands.join(" or ")
+                )),
+                PackKind::Npm => Some(format!(
+                    "comes from the npm package {}; update the package, then run npx skills sync",
+                    pack.source
+                )),
+                PackKind::SkillsSh | PackKind::Dotagents => overwrites.or_else(|| {
+                    cannot_update_reason(rt, method, &skill.name, &skill.scope).map(str::to_string)
+                }),
+            };
+            let mut expected = Vec::new();
+            if let (None, Some(folders)) = (&skip, replaced) {
+                refreshed.extend(folders.siblings);
+                expected = folders.seen;
+            }
+            steps.push(step(pack, skill, PackStepAction::Update, skip));
+            owners.push(StepOwner {
+                method,
+                pin: pack.ref_pin.clone(),
+                expected,
+            });
         }
         if bounded {
             crate::ops::check_batch_size(
-                steps.iter().filter(|step| step.state == PackStepState::Planned).count() + forks.len(),
+                steps
+                    .iter()
+                    .filter(|step| step.state == PackStepState::Planned)
+                    .count()
+                    + forks.len(),
             )?;
         }
         require_node_for(rt, &steps)?;
@@ -429,18 +470,38 @@ fn pack_update_with_limit(
                 pull_fork_step(rt, ctx, step);
             }
         }
-        for step in &steps {
-            refreshed.remove(&step.skill);
+        for skill in steps
+            .iter()
+            .map(|step| &step.skill)
+            .chain(up_to_date.iter().copied())
+        {
+            refreshed.remove(skill);
         }
-        let installed = steps.iter().zip(&owners).any(|(step, owner)| {
-            owner.method == InstallMethod::Dotagents && step.worked()
-        });
+        let installed = steps
+            .iter()
+            .zip(&owners)
+            .any(|(step, owner)| owner.method == InstallMethod::Dotagents && step.worked());
         steps.extend(forks);
         let conflicts: usize = steps.iter().map(|step| step.conflicts.len()).sum();
         let mut report = action_report(req.dry_run, PackStepAction::Update, steps);
+        report.up_to_date = up_to_date.len();
+        if !up_to_date.is_empty() {
+            let skill = if report.steps.is_empty() {
+                "skill"
+            } else {
+                "other skill"
+            };
+            let count = pack::plural(up_to_date.len(), skill);
+            let are = if up_to_date.len() == 1 { "is" } else { "are" };
+            let _ = write!(report.summary, " {count} {are} up to date.");
+        }
         if (req.dry_run || installed) && !refreshed.is_empty() {
             let count = pack::plural(refreshed.len(), "other skill");
-            let can = if req.dry_run { "can change" } else { "may have changed" };
+            let can = if req.dry_run {
+                "can change"
+            } else {
+                "may have changed"
+            };
             let _ = write!(
                 report.summary,
                 " dotagents updates all its skills at once, so {count} {can} too."
@@ -480,21 +541,22 @@ impl ReplacedFolders {
     /// replaces the same folders.
     fn of(
         rt: &Runtime,
-        skill: &PackSkill,
+        name: &str,
+        scope: &RootScope,
         method: InstallMethod,
         hashes: &mut BTreeMap<PathBuf, Option<String>>,
     ) -> Self {
         let request = UpdateRequest {
-            skill: SkillName(skill.name.clone()),
+            skill: SkillName(name.to_string()),
             method,
-            scope: skill.scope.clone(),
+            scope: scope.clone(),
             files: Vec::new(),
             source: None,
             ref_pin: None,
             expected_folders: None,
         };
         let folders = crate::ops_update::update_replaced_folders(rt, &request);
-        let siblings = crate::ops_update::sibling_names(rt, &skill.scope, &folders);
+        let siblings = crate::ops_update::sibling_names(rt, scope, &folders);
         let fs = rt.ports.fs.as_ref();
         let seen = folders
             .iter()
@@ -622,119 +684,148 @@ enum Edits {
     NotChecked(String),
 }
 
-type InstalledTree = (String, String, String);
+/// One installed skill: its scope, its name, its path in the source, its hash here.
+type InstalledTree = (RootScope, String, String, String);
 
-/// The skills of `scope` that `dotagents install` would rewrite and whose
-/// files are not the ones their source has at the installed commit.
-/// `agents.lock` keeps no hash of the files, so this asks each source once.
-/// It adds each folder it looks at to `checked` and leaves out those there.
-fn edits_since_install(
-    rt: &Runtime,
-    ctx: &OpContext,
-    scope: &RootScope,
-    folders: &ReplacedFolders,
-    checked: &mut BTreeSet<PathBuf>,
-) -> Result<BTreeMap<String, Edits>, CoreError> {
-    let unchecked: Vec<_> = folders
-        .shared_skills()
-        .filter(|(_, folder)| checked.insert(folder.path.clone()))
-        .collect();
-    if unchecked.is_empty() {
-        return Ok(BTreeMap::new());
-    }
-    let fs = rt.ports.fs.as_ref();
-    let project = match scope {
-        RootScope::Global => None,
-        RootScope::Project(project) => Some(project.0.as_path()),
-    };
-    let dir = crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project);
-    let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?;
-    let mut edits = BTreeMap::new();
-    // By source and commit: each skill's name, its path there, its hash here.
-    let mut by_commit: BTreeMap<(String, String), Vec<InstalledTree>> = BTreeMap::new();
-    for (name, folder) in unchecked {
-        let hash = folder.tree_hash.clone();
-        let Some(row) = ledger.iter().find(|row| row.name == name) else {
-            let why = "dotagents did not install it, and its folder already has files";
-            edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
-            continue;
+/// Looks for local edits in the folders `dotagents install` would rewrite:
+/// files that are not the ones their source has at the installed commit.
+/// `agents.lock` keeps no hash of the files, so this asks each source, once
+/// for all scopes.
+#[derive(Default)]
+struct EditCheck {
+    /// The folders already added.
+    checked: BTreeSet<PathBuf>,
+    /// The answers that needed no source.
+    edits: BTreeMap<RootScope, BTreeMap<String, Edits>>,
+    by_commit: BTreeMap<(String, String), Vec<InstalledTree>>,
+}
+
+impl EditCheck {
+    /// Adds the skills of `scope` that share a root with `folders`.
+    fn add(
+        &mut self,
+        rt: &Runtime,
+        scope: &RootScope,
+        folders: &ReplacedFolders,
+    ) -> Result<(), CoreError> {
+        let unchecked: Vec<_> = folders
+            .shared_skills()
+            .filter(|(_, folder)| self.checked.insert(folder.path.clone()))
+            .collect();
+        if unchecked.is_empty() {
+            return Ok(());
+        }
+        let fs = rt.ports.fs.as_ref();
+        let project = match scope {
+            RootScope::Global => None,
+            RootScope::Project(project) => Some(project.0.as_path()),
         };
-        if row.is_local_path() {
-            let sources = row.local_source_folders(&dir);
-            // While its source is its own folder, that folder is the only copy
-            // of the files. dotagents keeps it when agents.toml still says so,
-            // and replaces or deletes it otherwise.
-            let kept = match row.declared_source.as_deref() {
-                Some(source) => {
-                    crate::dotagents_ledger::local_source_folder(source, &dir).as_ref()
-                        == Some(&folder.path)
-                }
-                None => {
-                    row.supplied_by_wildcard
-                        || ["path:skills/", "path:.agents/skills/"]
-                            .iter()
-                            .any(|own| row.source.starts_with(own))
-                }
-            };
-            let moved = !kept && sources.contains(&folder.path);
-            let same = |source: &PathBuf| {
-                crate::tree_hash::tree_hash_ignoring_junk(fs, source).is_ok_and(|now| now == hash)
-            };
-            if moved {
-                let why = "agents.toml no longer names its folder as its source";
+        let dir = crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project);
+        let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?;
+        let edits = self.edits.entry(scope.clone()).or_default();
+        for (name, folder) in unchecked {
+            let hash = folder.tree_hash.clone();
+            let Some(row) = ledger.iter().find(|row| row.name == name) else {
+                let why = "dotagents did not install it, and its folder already has files";
                 edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
-            } else if !sources.iter().any(same) {
-                let why = format!("its files are not the ones in its source, {}", row.source);
-                edits.insert(name.to_string(), Edits::NotChecked(why));
-            }
-            continue;
-        }
-        let url = match &row.resolved_url {
-            Some(url) => Ok(url.clone()),
-            None => crate::ops_fork::scope_git(&row.source),
-        };
-        if let (Some(commit), Ok(url)) = (row.installed_commit.clone(), url) {
-            by_commit.entry((url, commit)).or_default().push((
-                row.name.clone(),
-                row.path.clone(),
-                hash,
-            ));
-        } else {
-            let why = "dotagents recorded no Git commit for it";
-            edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
-        }
-    }
-    let compared = crate::skill_update_check::run_pooled(
-        by_commit.into_iter().collect(),
-        ctx.cancel.as_ref(),
-        |((url, commit), rows)| {
-            let paths: Vec<&str> = rows.iter().map(|(_, path, _)| path.as_str()).collect();
-            let trees = match &rt.fork_remote {
-                Some(remote) => remote.trees_at(&url, &paths, &commit, ctx.cancel.as_ref()),
-                None => Err(CoreError::new(
-                    ErrorCode::Unsupported,
-                    crate::install_tools::GIT_MISSING,
-                )),
+                continue;
             };
-            (rows, trees)
-        },
-    );
-    ctx.checkpoint()?;
-    for (rows, trees) in compared.into_iter().flatten() {
-        match trees {
-            Ok(trees) => edits.extend(
-                rows.into_iter()
-                    .zip(trees)
-                    .filter(|((_, _, installed), upstream)| installed != upstream)
-                    .map(|((name, _, _), _)| (name, Edits::Found)),
-            ),
-            Err(error) => edits.extend(
-                rows.into_iter()
-                    .map(|(name, _, _)| (name, Edits::NotChecked(error.message.clone()))),
-            ),
+            if row.is_local_path() {
+                let sources = row.local_source_folders(&dir);
+                // While its source is its own folder, that folder is the only copy
+                // of the files. dotagents keeps it when agents.toml still says so,
+                // and replaces or deletes it otherwise.
+                let kept = match row.declared_source.as_deref() {
+                    Some(source) => {
+                        crate::dotagents_ledger::local_source_folder(source, &dir).as_ref()
+                            == Some(&folder.path)
+                    }
+                    None => {
+                        row.supplied_by_wildcard
+                            || ["path:skills/", "path:.agents/skills/"]
+                                .iter()
+                                .any(|own| row.source.starts_with(own))
+                    }
+                };
+                let moved = !kept && sources.contains(&folder.path);
+                let same = |source: &PathBuf| {
+                    crate::tree_hash::tree_hash_ignoring_junk(fs, source)
+                        .is_ok_and(|now| now == hash)
+                };
+                if moved {
+                    let why = "agents.toml no longer names its folder as its source";
+                    edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
+                } else if !sources.iter().any(same) {
+                    let why = format!("its files are not the ones in its source, {}", row.source);
+                    edits.insert(name.to_string(), Edits::NotChecked(why));
+                }
+                continue;
+            }
+            let url = match &row.resolved_url {
+                Some(url) => Ok(url.clone()),
+                None => crate::ops_fork::scope_git(&row.source),
+            };
+            if let (Some(commit), Ok(url)) = (row.installed_commit.clone(), url) {
+                self.by_commit.entry((url, commit)).or_default().push((
+                    scope.clone(),
+                    row.name.clone(),
+                    row.path.clone(),
+                    hash,
+                ));
+            } else {
+                let why = "dotagents recorded no Git commit for it";
+                edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
+            }
         }
+        Ok(())
     }
-    Ok(edits)
+
+    /// Each scope's skills that have edits, or could not be checked.
+    fn ask_sources(
+        self,
+        rt: &Runtime,
+        ctx: &OpContext,
+    ) -> Result<BTreeMap<RootScope, BTreeMap<String, Edits>>, CoreError> {
+        let mut edits = self.edits;
+        let compared = crate::skill_update_check::run_pooled_by(
+            pack::CLONE_POOL_SIZE,
+            self.by_commit.into_iter().collect(),
+            ctx.cancel.as_ref(),
+            |((url, commit), rows)| {
+                let paths: Vec<&str> = rows.iter().map(|(_, _, path, _)| path.as_str()).collect();
+                let trees = match &rt.fork_remote {
+                    Some(remote) => remote.trees_at(&url, &paths, &commit, ctx.cancel.as_ref()),
+                    None => Err(CoreError::new(
+                        ErrorCode::Unsupported,
+                        crate::install_tools::GIT_MISSING,
+                    )),
+                };
+                (rows, trees)
+            },
+        );
+        ctx.checkpoint()?;
+        for (rows, trees) in compared.into_iter().flatten() {
+            let found: Vec<Option<Edits>> = match trees {
+                Ok(trees) => rows
+                    .iter()
+                    .zip(trees)
+                    .map(|((_, _, _, installed), upstream)| {
+                        (*installed != upstream).then_some(Edits::Found)
+                    })
+                    .collect(),
+                Err(error) => rows
+                    .iter()
+                    .map(|_| Some(Edits::NotChecked(error.message.clone())))
+                    .collect(),
+            };
+            for ((scope, name, _, _), found) in rows.into_iter().zip(found) {
+                if let Some(found) = found {
+                    edits.entry(scope).or_default().insert(name, found);
+                }
+            }
+        }
+        Ok(edits)
+    }
 }
 
 /// Why an update by name has nothing to do: the skill is not installed, or
@@ -1277,6 +1368,7 @@ pub(crate) fn action_report(
     PackActionReport {
         dry_run,
         steps,
+        up_to_date: 0,
         summary,
     }
 }

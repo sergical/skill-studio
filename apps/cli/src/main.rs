@@ -1802,7 +1802,7 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
             "Fixture scope is read-only; writes are refused.",
         ))
     } else {
-        Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_fork_remote)
+        Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_remotes)
     };
     runtime.map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
 }
@@ -1862,7 +1862,7 @@ fn build_runtime_with_project_and_history<T: ops::Outcome + serde::Serialize>(
     );
     ports.spawner = Some(Arc::new(scope.process_spawner(&runtime_scope.home_root)));
     Runtime::new(&runtime_scope, ports)
-        .map(skill_studio_host::with_fork_remote)
+        .map(skill_studio_host::with_remotes)
         .map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
 }
 

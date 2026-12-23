@@ -87,7 +87,7 @@ pub use discovery::{
     agent_home, agent_path, codex_home, discover_skill_projects, discovery_harnesses,
     opencode_config_dir, opencode_config_dir_under, resolve_agent_homes, HostProjectDiscovery,
 };
-pub use fork_remote::{fork, with_fork_remote};
+pub use fork_remote::{fork, with_remotes};
 pub use fs::{
     copy_confined_entry, open_confined_child, open_confined_dir, process_umask, set_process_umask,
     write_confined_file, RealFs,

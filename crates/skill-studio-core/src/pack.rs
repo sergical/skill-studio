@@ -99,7 +99,8 @@ pub struct PackSkill {
     pub agents: Vec<String>,
     /// The folder differs from the hash its lock recorded. Absent: no hash to compare.
     pub edited: Option<bool>,
-    /// Upstream has a different version. Absent: no remote check, or upstream lacks the skill.
+    /// Upstream has a different version, or the pack is pinned to a commit
+    /// that is not the installed one. Absent: no remote check, or no answer.
     pub behind: Option<bool>,
     /// This local skill follows the pack through a three-way Pull.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -404,7 +405,7 @@ impl RemoteError {
 
 /// Reads one git source. The host runs git with the user's credentials.
 /// A pack check asks for several sources at the same time.
-pub trait PackRemote: Sync {
+pub trait PackRemote: Send + Sync {
     /// Newest commit of `git_ref` (default branch when absent) and its skills.
     fn fetch(
         &self,
@@ -438,7 +439,7 @@ pub fn pack_list_with_commands(
             ctx,
             req.project_path.as_deref(),
             None,
-            requested_remote(req.remote, remote)?,
+            requested_remote(req.remote, remote)?.map(Sources::All),
             include_commands,
         )
         .map(|(report, _)| report)
@@ -458,7 +459,7 @@ pub fn pack_show(
             ctx,
             req.project_path.as_deref(),
             Some(&req.source),
-            requested_remote(req.remote, remote)?,
+            requested_remote(req.remote, remote)?.map(Sources::All),
             true,
         )?;
         if report.packs.is_empty() {
@@ -490,6 +491,10 @@ struct Entry {
     plugin_name: Option<String>,
     upstream_dir: Option<String>,
     recorded_hash: Option<String>,
+    /// The commit the installed files came from, when the tool records it.
+    installed_commit: Option<String>,
+    /// The user now names another source for it than the one it came from.
+    source_changed: bool,
     path: Option<PathBuf>,
     agents: Vec<String>,
     update_command: Option<String>,
@@ -513,7 +518,16 @@ fn requested_remote(
 
 /// Sources cloned at once. A clone mostly waits for its server, and an SSH
 /// server refuses connections above 10 by default.
-const CLONE_POOL_SIZE: usize = 8;
+pub(crate) const CLONE_POOL_SIZE: usize = 8;
+
+/// The Git sources a pack check reads, and what it reads them with.
+#[derive(Clone, Copy)]
+pub(crate) enum Sources<'a> {
+    /// Each pack's source, and where a copied pack first came from.
+    All(&'a dyn PackRemote),
+    /// Only the packs that `npx skills` or dotagents can update.
+    Updates(&'a dyn PackRemote),
+}
 
 /// The packs and the scan they came from.
 pub(crate) fn build(
@@ -521,9 +535,25 @@ pub(crate) fn build(
     ctx: &OpContext,
     project_path: Option<&Path>,
     source: Option<&str>,
-    remote: Option<&dyn PackRemote>,
+    sources: Option<Sources<'_>>,
     include_commands: bool,
 ) -> Result<(PackReport, Inventory), CoreError> {
+    read_installed(rt, ctx, project_path, source)?.report(rt, ctx, sources, include_commands)
+}
+
+/// The packs as this machine has them, checked for local edits, before any
+/// source is asked.
+pub(crate) struct InstalledPacks {
+    packs: Vec<(PackKey, Vec<Entry>)>,
+    inventory: Inventory,
+}
+
+pub(crate) fn read_installed(
+    rt: &Runtime,
+    ctx: &OpContext,
+    project_path: Option<&Path>,
+    source: Option<&str>,
+) -> Result<InstalledPacks, CoreError> {
     let inventory = scan(rt, ctx)?;
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let mut entries = Vec::new();
@@ -557,47 +587,74 @@ pub(crate) fn build(
             members.push(entry);
         }
     }
-    let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
-    // With `remote`, each pack is one small clone: most of the check.
-    let packs = crate::skill_update_check::run_pooled_by(
-        CLONE_POOL_SIZE,
-        grouped.into_values().collect(),
-        ctx.cancel.as_ref(),
-        |(key, entries): (PackKey, Vec<Entry>)| {
-            let install_command = if include_commands {
-                install_command(
-                    &fs,
-                    &key,
-                    entries.iter().find_map(|e| e.git_url.as_deref()),
-                    &entries,
-                )
-            } else {
-                None
-            };
-            pack(
-                &fs,
-                key,
-                entries,
-                install_command,
-                &records,
-                remote,
-                ctx.cancel.as_ref(),
-            )
-        },
-    );
-    // A cancel leaves packs unchecked or half checked: report the cancel.
-    ctx.checkpoint()?;
-    let packs: Vec<_> = packs.into_iter().flatten().collect();
-    let summary = report_summary(&packs, remote.is_some());
-    let completeness = inventory.completeness;
-    Ok((
-        PackReport {
-            packs,
-            summary,
-            completeness,
-        },
+    Ok(InstalledPacks {
+        packs: grouped.into_values().collect(),
         inventory,
-    ))
+    })
+}
+
+impl InstalledPacks {
+    /// Name and scope of each skill that `npx skills` installed.
+    pub(crate) fn skills_sh(&self) -> impl Iterator<Item = (&str, &RootScope)> {
+        self.packs
+            .iter()
+            .filter(|(key, _)| key.kind == PackKind::SkillsSh)
+            .flat_map(|(_, entries)| entries)
+            .map(|entry| (entry.name.as_str(), &entry.scope))
+    }
+
+    /// The report, with what each source has when `sources` can ask it.
+    pub(crate) fn report(
+        self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        sources: Option<Sources<'_>>,
+        include_commands: bool,
+    ) -> Result<(PackReport, Inventory), CoreError> {
+        let inventory = self.inventory;
+        let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+        let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
+        // With `remote`, each pack is one small clone: most of the check.
+        let packs = crate::skill_update_check::run_pooled_by(
+            CLONE_POOL_SIZE,
+            self.packs,
+            ctx.cancel.as_ref(),
+            |(key, entries): (PackKey, Vec<Entry>)| {
+                let install_command = if include_commands {
+                    install_command(
+                        &fs,
+                        &key,
+                        entries.iter().find_map(|e| e.git_url.as_deref()),
+                        &entries,
+                    )
+                } else {
+                    None
+                };
+                pack(
+                    &fs,
+                    key,
+                    entries,
+                    install_command,
+                    &records,
+                    sources,
+                    ctx.cancel.as_ref(),
+                )
+            },
+        );
+        // A cancel leaves packs unchecked or half checked: report the cancel.
+        ctx.checkpoint()?;
+        let packs: Vec<_> = packs.into_iter().flatten().collect();
+        let summary = report_summary(&packs, sources.is_some());
+        let completeness = inventory.completeness;
+        Ok((
+            PackReport {
+                packs,
+                summary,
+                completeness,
+            },
+            inventory,
+        ))
+    }
 }
 
 pub(crate) fn scan(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
@@ -746,6 +803,8 @@ struct DotagentsLockRow {
     resolved_url: Option<String>,
     #[serde(default)]
     resolved_path: Option<String>,
+    #[serde(default)]
+    resolved_commit: Option<String>,
 }
 
 /// Appends the skills.sh and dotagents entries of one scope. Returns the
@@ -819,6 +878,8 @@ fn ledger_entries(
             plugin_name: None,
             upstream_dir: row.skill_path.as_deref().map(skill_dir),
             recorded_hash: row.computed_hash,
+            installed_commit: None,
+            source_changed: false,
             path: None,
             agents: Vec::new(),
             update_command: None,
@@ -849,13 +910,21 @@ fn ledger_entries(
         if crate::dotagents_ledger::is_local_path_source(&row.source) {
             continue;
         }
-        entries.push(dotagents_entry(
+        let mut entry = dotagents_entry(
             scope,
             name.clone(),
             row.source.clone(),
             declared_ref(name, &row.source),
             Some(row),
-        ));
+        );
+        let identity = |source: &str| source_identity(PackKind::Dotagents, source);
+        entry.source_changed = manifest
+            .skills
+            .iter()
+            .find(|declared| declared.name == *name)
+            .and_then(|declared| declared.source.as_deref())
+            .is_some_and(|declared| identity(declared) != identity(&row.source));
+        entries.push(entry);
     }
     let plugins_root = project
         .map_or_else(|| dir.clone(), |p| p.join(".agents"))
@@ -980,6 +1049,8 @@ fn dotagents_entry(
             .and_then(|row| row.resolved_path.as_deref())
             .map(skill_dir),
         recorded_hash: None,
+        installed_commit: locked.and_then(|row| row.resolved_commit.clone()),
+        source_changed: false,
         path: None,
         agents: Vec::new(),
         update_command: None,
@@ -1055,6 +1126,8 @@ fn local_forks(
             plugin_name: None,
             upstream_dir: Some(skill_dir(&fork.path)),
             recorded_hash,
+            installed_commit: Some(fork.base_commit),
+            source_changed: false,
             path: None,
             agents: vec![],
             update_command: None,
@@ -1123,6 +1196,8 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 plugin_name: None,
                 upstream_dir: None,
                 recorded_hash: None,
+                installed_commit: None,
+                source_changed: false,
                 path: Some(deployment.path.clone()),
                 agents: vec![agent.as_str().to_string()],
                 update_command,
@@ -1159,9 +1234,15 @@ fn pack(
     entries: Vec<Entry>,
     install_command: Option<String>,
     records: &crate::pack_original::Records,
-    remote: Option<&dyn PackRemote>,
+    sources: Option<Sources<'_>>,
     cancel: &dyn CancelToken,
 ) -> Pack {
+    let updatable = matches!(key.kind, PackKind::SkillsSh | PackKind::Dotagents);
+    let (remote, original_remote) = match sources {
+        Some(Sources::All(remote)) => (Some(remote), Some(remote)),
+        Some(Sources::Updates(remote)) if updatable => (Some(remote), None),
+        Some(Sources::Updates(_)) | None => (None, None),
+    };
     let git_url = entries.iter().find_map(|e| e.git_url.clone());
     let original_source = original_source(records, &entries);
     let pinned = key
@@ -1191,25 +1272,36 @@ fn pack(
         scopes.insert(entry.scope.clone());
         update_commands.extend(entry.update_command.clone());
         let recorded = entry.recorded_hash.as_deref();
-        let behind = upstream.as_ref().ok().and_then(|up| {
-            let found = up.skills.iter().position(|s| {
-                entry
-                    .upstream_dir
-                    .as_deref()
-                    .map_or(s.name == entry.name, |dir| s.dir == dir)
-            })?;
-            matched.insert(found);
-            let upstream = &up.skills[found];
-            Some(match recorded.map(str::len) {
-                Some(40) => recorded != Some(upstream.tree_hash.as_str()),
-                Some(_) => recorded != Some(upstream.folder_hash.as_str()),
-                None => entry
-                    .path
-                    .as_deref()
-                    .and_then(|path| skills_cli_folder_hash(fs, path).ok())
-                    .is_some_and(|local| local != upstream.folder_hash),
-            })
-        });
+        let behind_pin = || {
+            let installed = entry.installed_commit.as_deref().filter(|_| pinned)?;
+            remote.map(|_| Some(installed) != key.ref_pin.as_deref())
+        };
+        let from_upstream = upstream.as_ref().map_or_else(
+            |_| behind_pin(),
+            |up| {
+                let found = up.skills.iter().position(|s| {
+                    entry
+                        .upstream_dir
+                        .as_deref()
+                        .map_or(s.name == entry.name, |dir| s.dir == dir)
+                })?;
+                matched.insert(found);
+                let upstream = &up.skills[found];
+                Some(match recorded.map(str::len) {
+                    Some(40) => recorded != Some(upstream.tree_hash.as_str()),
+                    Some(_) => recorded != Some(upstream.folder_hash.as_str()),
+                    None => {
+                        let path = entry.path.as_deref()?;
+                        skills_cli_folder_hash(fs, path).ok()? != upstream.folder_hash
+                    }
+                })
+            },
+        );
+        let behind = if entry.source_changed && remote.is_some() {
+            Some(true)
+        } else {
+            from_upstream
+        };
         skills.push(PackSkill {
             name: entry.name,
             scope: entry.scope,
@@ -1227,7 +1319,7 @@ fn pack(
             .map_or((source.as_str(), None), |(base, git_ref)| {
                 (base, Some(git_ref))
             });
-        let fetched = match (remote, crate::pack::git_url(base)) {
+        let fetched = match (original_remote, crate::pack::git_url(base)) {
             (None, _) => Err(RemoteState::NotChecked),
             (Some(_), None) => Err(RemoteState::NoGitSource),
             (Some(remote), Some(url)) => {
