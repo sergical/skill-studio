@@ -121,6 +121,9 @@ pub fn invocation(
                 .filter(|d| req.deployment_id.as_ref().is_none_or(|id| id == &d.id))
                 .cloned()
                 .collect();
+            if !session.fresh.skills.iter().any(|s| s.name == skill) {
+                return Err(session.fresh.missing_skill(&skill.0));
+            }
             if targets.is_empty() {
                 return Err(session
                     .fresh
@@ -333,6 +336,9 @@ pub fn invocation(
                 ..Default::default()
             },
         )?;
+        if let Some(skill) = req.skill.as_ref().filter(|_| inventory.skills.is_empty()) {
+            return Err(crate::missing_skill::missing_skill(rt, ctx, &skill.0));
+        }
         let completeness = if req.policy.is_some() {
             crate::dto::Completeness::Complete
         } else {

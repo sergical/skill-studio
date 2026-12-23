@@ -43,6 +43,9 @@ const NOT_COUNTED: &str = "Skills that MCP servers serve are not counted.";
 /// copy with the id that `park`, `unpark` and `remove` take.
 pub(super) fn scan_text(inventory: &Inventory, asked: bool, view: &View<'_>) -> String {
     let skills = &inventory.skills;
+    if asked && skills.is_empty() && inventory.lock_only.is_empty() {
+        return view.may_miss().to_owned();
+    }
     let copies: usize = skills.iter().map(|skill| skill.deployments.len()).sum();
     let mut out = format!(
         "{} {} in Global and {}.\n",
@@ -1297,28 +1300,13 @@ pub(super) fn packs_text(report: &PackReport, asked: bool, view: &View<'_>) -> S
 
 /// `invocation`: who picks each skill, the ones agents disagree on first.
 /// For the skill `asked` for, every copy and where it is.
-pub(super) fn invocation_text(
-    report: &InvocationReport,
-    asked: Option<&str>,
-    view: &View<'_>,
-) -> String {
-    match asked {
-        Some(name) if report.skills.is_empty() => {
-            let missing = if view.partial {
-                "was not found in the folders that could be read"
-            } else {
-                "is not installed"
-            };
-            format!("{}\n", view.style.bold(&format!("{name} {missing}.")))
-        }
-        Some(_) => report
-            .skills
-            .iter()
-            .map(|skill| skill_modes(skill, view))
-            .collect::<Vec<_>>()
-            .join("\n"),
-        None => modes_text(report.skills.iter().collect(), view),
+pub(super) fn invocation_text(report: &InvocationReport, asked: bool, view: &View<'_>) -> String {
+    if !asked {
+        return modes_text(report.skills.iter().collect(), view);
     }
+    let skills = report.skills.iter();
+    let modes: Vec<String> = skills.map(|skill| skill_modes(skill, view)).collect();
+    modes.join("\n")
 }
 
 /// `invocation --mismatches`: the same rows, only where agents disagree.

@@ -355,6 +355,57 @@ impl Inventory {
             ),
         }
     }
+
+    /// [`Self::missing_target`] for a skill name, with the name the user most
+    /// likely meant. Needs a scan of every skill; after a scan for some names,
+    /// use [`crate::missing_skill::missing_skill`].
+    pub fn missing_skill(&self, name: &str) -> crate::CoreError {
+        let mut error = self.missing_target(format_args!("skill named {name}"));
+        if let Some(closest) = self.closest_skill(name) {
+            error.message = format!("{} Did you mean {closest}?", error.message);
+        }
+        error
+    }
+
+    /// The installed skill that `name` most likely means.
+    pub fn closest_skill(&self, name: &str) -> Option<&str> {
+        closest_name(self.skills.iter().map(|skill| skill.name.0.as_str()), name)
+    }
+}
+
+/// The one of `names` that differs from `wanted` by the fewest typos. `None`
+/// when more than a third of the letters differ: that is another word.
+pub(crate) fn closest_name<'a>(
+    names: impl Iterator<Item = &'a str>,
+    wanted: &str,
+) -> Option<&'a str> {
+    let wanted = wanted.trim().to_lowercase();
+    names
+        .map(|known| (typos(&wanted, &known.to_lowercase()), known))
+        .filter(|(typos, known)| typos * 3 <= known.chars().count().max(3))
+        .min()
+        .map(|(_, known)| known)
+}
+
+/// Letters to add, drop, replace or swap with their neighbor to turn `a`
+/// into `b`.
+fn typos(a: &str, b: &str) -> usize {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut before: Vec<usize> = Vec::new();
+    let mut last: Vec<usize> = (0..=b.len()).collect();
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let replaced = last[j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut best = replaced.min(last[j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(before[j - 2] + 1);
+            }
+            row.push(best);
+        }
+        before = std::mem::replace(&mut last, row);
+    }
+    last[b.len()]
 }
 
 /// Request for `scan`.

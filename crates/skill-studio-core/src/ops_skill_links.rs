@@ -431,6 +431,12 @@ fn skill_links_in_inventory(
             }
         }
     }
+    // A skill that is gone can still be named by others; a typo is not.
+    if let Some(name) = &req.skill {
+        if grouped.is_empty() && !inventory.skills.iter().any(|s| s.name.0 == *name) {
+            return Err(inventory.missing_skill(name));
+        }
+    }
     let mut report = SkillLinksReport {
         scopes,
         indexes: indexes.into_iter().collect(),

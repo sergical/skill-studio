@@ -872,6 +872,53 @@ fn show_says_how_a_skill_is_used_and_undoes_its_last_change() {
     assert_eq!(links.count(), 1, "{shown}");
 }
 
+/// Flow: a person swaps two letters of a skill's name in each command that
+/// takes one.
+/// Expectation: every answer gives the right name, and the commands that
+/// check or change a skill fail.
+/// Failure means `fix` or `conflicts` says all is well with a skill that
+/// does not exist.
+#[test]
+fn a_mistyped_skill_gets_the_right_name_and_never_all_is_well() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    write_skill(&home.join(".claude/skills"), "helper", "Body.");
+    write_skill(&home.join(".claude/skills"), "shelter", "Body.");
+    write_skill(&home.join(".claude/skills"), "other", "Body.");
+    for (args, fails) in [
+        (&["fix", "--skill", "hepler"][..], true),
+        (&["links", "hepler"], true),
+        (&["conflicts", "hepler"], true),
+        (&["park", "hepler"], true),
+        (&["fork", "hepler"], true),
+        (&["review", "set", "hepler", "2030-01-01"], true),
+        (&["scan", "--skill", "hepler"], false),
+        (&["diagnose", "--skill", "hepler"], false),
+        (&["invocation", "hepler"], true),
+        (&["show", "hepler"], true),
+        (&["invocation", "hepler", "--manual"], true),
+        (&["fork", "pull", "hepler"], true),
+        (&["library", "--all", "--skill", "hepler"], false),
+        (
+            &["library", "--all", "--skill", "other", "--skill", "hepler"],
+            false,
+        ),
+        (&["outdated", "--skill", "hepler"], false),
+    ] {
+        let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+            .args(args)
+            .args(["--home", home.to_str().unwrap()])
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .output()
+            .unwrap();
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8(said).unwrap();
+        assert!(said.contains("helper"), "{args:?}: {said}");
+        assert!(!said.contains("shelter"), "{args:?}: {said}");
+        assert_eq!(!output.status.success(), fails, "{args:?}: {said}");
+    }
+}
+
 /// Flow: `conflicts` on a home where one skill has four copies in two
 /// versions, then `conflicts <skill>`.
 /// Expectation: one row with 2 versions and 4 copies, then every copy under

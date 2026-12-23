@@ -257,7 +257,7 @@ pub(crate) fn resolve_targets_or(
         } else if known(&inventory, target) {
             items.push((SkillName(target.to_owned()), None));
         } else {
-            return Err(inventory.missing_target(format_args!("skill named {target}")));
+            return Err(crate::missing_skill::missing_skill(rt, ctx, target));
         }
     }
     Ok(Targets {

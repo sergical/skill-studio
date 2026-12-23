@@ -352,7 +352,7 @@ fn fork_selected(
         .skills
         .iter()
         .find(|s| s.name == req.skill)
-        .ok_or_else(|| unsupported("Skill is not installed"))?;
+        .ok_or_else(|| crate::missing_skill::missing_skill(rt, ctx, &req.skill.0))?;
     let deployment = skill
         .deployments
         .iter()
@@ -991,6 +991,7 @@ struct RecordedFork {
 
 fn recorded_fork(
     rt: &Runtime,
+    ctx: &OpContext,
     session: &MutationSession,
     req: &ForkRequest,
 ) -> Result<RecordedFork, CoreError> {
@@ -998,18 +999,18 @@ fn recorded_fork(
     let home = &rt.scope.home.lexical;
     let fs = rt.ports.fs.as_ref();
     let live = home.join(".agents/skills").join(name);
-    let deployment = session
-        .fresh
-        .skills
-        .iter()
+    let mut installed = session.fresh.skills.iter();
+    let skill = installed
         .find(|skill| skill.name == req.skill)
-        .and_then(|skill| {
-            skill.deployments.iter().find(|d| {
-                d.root.scope == RootScope::Global
-                    && d.root.kind == RootKind::Universal
-                    && d.path == live
-                    && d.backing == BackingRelationship::Canonical
-            })
+        .ok_or_else(|| crate::missing_skill::missing_skill(rt, ctx, name))?;
+    let deployment = skill
+        .deployments
+        .iter()
+        .find(|d| {
+            d.root.scope == RootScope::Global
+                && d.root.kind == RootKind::Universal
+                && d.path == live
+                && d.backing == BackingRelationship::Canonical
         })
         .ok_or_else(|| unsupported("This action needs the forked global Universal skill folder"))?;
     let document = ops_install::read_registry_document(fs, home)?;
@@ -1196,7 +1197,7 @@ pub fn pull_upstream(
 ) -> Result<PullResult, CoreError> {
     rt.run(Operation::PullUpstream, ctx, || {
         let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
-        let target = recorded_fork(rt, &session, req)?;
+        let target = recorded_fork(rt, ctx, &session, req)?;
         let fs = rt.ports.fs.as_ref();
         if !fs
             .symlink_metadata(&target.base)
@@ -1455,7 +1456,7 @@ fn reinstall_fork(
     req: &ForkRequest,
 ) -> Result<UnforkOutcome, CoreError> {
     let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
-    let target = recorded_fork(rt, &session, req)?;
+    let target = recorded_fork(rt, ctx, &session, req)?;
     let fs = rt.ports.fs.as_ref();
     let name = &req.skill.0;
     let id = rt.ports.ids.next_event_id();

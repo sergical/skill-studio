@@ -215,7 +215,11 @@ fn live_copy<'a>(
         .skills
         .iter()
         .find(|skill| skill.name.0 == name)
-        .ok_or_else(|| refuse(format!("no installed skill is named {name}")))?;
+        .ok_or_else(|| {
+            let closest = inventory.closest_skill(name);
+            let hint = closest.map_or(String::new(), |name| format!(". Did you mean {name}?"));
+            refuse(format!("no installed skill is named {name}{hint}"))
+        })?;
     let here: Vec<&DeploymentDto> = skill
         .deployments
         .iter()

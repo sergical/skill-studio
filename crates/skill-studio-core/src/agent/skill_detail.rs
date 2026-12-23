@@ -207,13 +207,11 @@ pub fn find_skill<'a>(
     if inputs.inventory.lock_only.iter().any(|e| e.name.0 == input) {
         return Ok(None);
     }
-    Err(inputs
-        .inventory
-        .missing_target(format_args!("skill named {input}"))
-        .with_fix(FixCall::new(
-            "skills",
-            serde_json::json!({ "query": input }),
-        )))
+    let query = inputs.inventory.closest_skill(input).unwrap_or(input);
+    Err(inputs.inventory.missing_skill(input).with_fix(FixCall::new(
+        "skills",
+        serde_json::json!({ "query": query }),
+    )))
 }
 
 /// History and saved review date for this skill.

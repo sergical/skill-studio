@@ -746,7 +746,7 @@ fn no_source(inventory: &Inventory, name: &str) -> CoreError {
             format!("{name} has no recorded source to update it from; install it again from where it came from"),
         )
     } else {
-        inventory.missing_target(format_args!("skill named {name}"))
+        inventory.missing_skill(name)
     }
 }
 
@@ -872,14 +872,23 @@ pub fn pack_switch_source(
             .map(String::as_str)
             .collect();
         if !unknown.is_empty() {
-            return Err(CoreError::new(
-                ErrorCode::NotFound,
-                format!(
-                    "{} has no installed skill named {}",
-                    req.source,
-                    unknown.join(", ")
-                ),
-            ));
+            let mut message = format!(
+                "{} has no installed skill named {}.",
+                req.source,
+                unknown.join(", ")
+            );
+            let skills = report.packs.iter().flat_map(|pack| &pack.skills);
+            // A lock file can list a skill whose folder is gone.
+            let names: Vec<&str> = skills
+                .filter(|skill| skill.path.is_some())
+                .map(|skill| skill.name.as_str())
+                .collect();
+            for name in unknown {
+                if let Some(closest) = crate::dto::closest_name(names.iter().copied(), name) {
+                    message.push_str(&[" Did you mean ", closest, "?"].concat());
+                }
+            }
+            return Err(CoreError::new(ErrorCode::NotFound, message));
         }
         let mut steps = Vec::new();
         // Each step's original, with its own pack's pin: one source can be

@@ -4129,6 +4129,22 @@ pub fn diagnose_conflict(
     })
 }
 
+fn refuse_missing(
+    rt: &Runtime,
+    ctx: &OpContext,
+    asked: &[SkillName],
+    found: &Inventory,
+) -> Result<(), CoreError> {
+    let known = |name: &SkillName| {
+        found.skills.iter().any(|skill| skill.name == *name)
+            || found.lock_only.iter().any(|entry| entry.name == *name)
+    };
+    match asked.iter().find(|name| !known(name)) {
+        Some(name) => Err(crate::missing_skill::missing_skill(rt, ctx, &name.0)),
+        None => Ok(()),
+    }
+}
+
 fn diagnose_conflict_body(
     rt: &Runtime,
     ctx: &OpContext,
@@ -4141,6 +4157,7 @@ fn diagnose_conflict_body(
         ..ScanRequest::default()
     };
     let diagnosis = diagnose(rt, ctx, &scan)?;
+    refuse_missing(rt, ctx, &req.skills, &diagnosis.inventory)?;
     let report = crate::dto::ConflictReport {
         conflicts: conflicts_in(&diagnosis.inventory),
         completeness: diagnosis.inventory.completeness,
@@ -4244,6 +4261,12 @@ fn fix_skill_body(
     );
     ctx.take_timing();
     let diagnosis = diagnosis?;
+    refuse_missing(
+        rt,
+        ctx,
+        std::slice::from_ref(&req.skill),
+        &diagnosis.inventory,
+    )?;
 
     let mut applied = Vec::new();
     let mut unrepaired = Vec::new();
@@ -8203,6 +8226,7 @@ pub(crate) fn resolve_batch_targets(
     let mut found = Vec::new();
     let mut errors = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let every = crate::missing_skill::EverySkill::default();
     for target in targets {
         let target = target.trim();
         let resolved = (|| {
@@ -8256,7 +8280,7 @@ pub(crate) fn resolve_batch_targets(
                         Err(error) => return Err(error),
                     }
                 }
-                None => return Err(inventory.missing_target(format_args!("skill named {target}"))),
+                None => return Err(every.missing(rt, ctx, target)),
             };
             if !seen.insert(id.clone()) {
                 return Err(CoreError::new(
@@ -8359,6 +8383,7 @@ pub fn resolve_batch_names(
     } else {
         BatchAction::Park
     };
+    let every = crate::missing_skill::EverySkill::default();
     for name in names {
         let resolved = (|| {
             if !seen.insert(name.0.clone()) {
@@ -8371,7 +8396,7 @@ pub fn resolve_batch_names(
                 .skills
                 .iter()
                 .find(|s| s.name == *name)
-                .ok_or_else(|| inventory.missing_target(format_args!("skill named {name}")))?;
+                .ok_or_else(|| every.missing(rt, ctx, &name.0))?;
             resolve_scanned_batch_target(rt, skill, action)
         })();
         match resolved {
