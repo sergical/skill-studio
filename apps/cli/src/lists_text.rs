@@ -43,7 +43,7 @@ const NOT_COUNTED: &str = "Skills that MCP servers serve are not counted.";
 /// copy with the id that `park`, `unpark` and `remove` take.
 pub(super) fn scan_text(inventory: &Inventory, asked: bool, view: &View<'_>) -> String {
     let skills = &inventory.skills;
-    if asked && skills.is_empty() {
+    if asked && skills.is_empty() && inventory.lock_only.is_empty() {
         return view.may_miss().to_owned();
     }
     let copies: usize = skills.iter().map(|skill| skill.deployments.len()).sum();

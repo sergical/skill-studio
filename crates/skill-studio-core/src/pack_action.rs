@@ -878,7 +878,11 @@ pub fn pack_switch_source(
                 unknown.join(", ")
             );
             let skills = report.packs.iter().flat_map(|pack| &pack.skills);
-            let names: Vec<&str> = skills.map(|skill| skill.name.as_str()).collect();
+            // A lock file can list a skill whose folder is gone.
+            let names: Vec<&str> = skills
+                .filter(|skill| skill.path.is_some())
+                .map(|skill| skill.name.as_str())
+                .collect();
             for name in unknown {
                 if let Some(closest) = crate::dto::closest_name(names.iter().copied(), name) {
                     message.push_str(&[" Did you mean ", closest, "?"].concat());

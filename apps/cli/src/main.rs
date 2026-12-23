@@ -1933,15 +1933,18 @@ fn run_scan(
     finish_view(&envelope, view, req, json, time, |envelope| {
         output::print_data(envelope, view.limit, |data, view| {
             eprint!("{}", lists_text::scan_notes(&data.observations, view));
-            let mut text = lists_text::scan_text(data, !req.skills.is_empty(), view);
-            text.push_str(&not_installed(
+            let text = lists_text::scan_text(data, !req.skills.is_empty(), view);
+            let missing = not_installed(
                 &rt,
                 &ctx,
                 &req.skills,
-                |name| data.skills.iter().any(|skill| skill.name == *name),
+                |name| {
+                    data.skills.iter().any(|skill| skill.name == *name)
+                        || data.lock_only.iter().any(|entry| entry.name == *name)
+                },
                 view,
-            ));
-            text
+            );
+            with_missing(text, &missing)
         });
     })
 }
@@ -1964,6 +1967,16 @@ fn not_installed(
     missing_names(every.as_ref(), &missing, view)
 }
 
+/// An answer, then the lines about missing skills as their own paragraph.
+fn with_missing(answer: String, missing: &str) -> String {
+    let gap = if answer.is_empty() || missing.is_empty() {
+        ""
+    } else {
+        "\n"
+    };
+    answer + gap + missing
+}
+
 /// One line for each of `missing`, compared with `every` skill.
 fn missing_names(
     every: Option<&Inventory>,
@@ -1974,7 +1987,10 @@ fn missing_names(
     for name in missing {
         let closest = every.and_then(|all| all.closest_skill(&name.0));
         if closest == Some(name.0.as_str()) {
-            out.extend([&name.0, " has no copy that matches the other filters.\n"]);
+            out.extend([
+                &name.0,
+                " is installed, but no copy matches this command.\n",
+            ]);
             continue;
         }
         let state = if view.partial {
@@ -2070,15 +2086,15 @@ fn run_diagnose(
     let envelope = ResultEnvelope::from_result(Operation::Diagnose, &rt.scope, &ctx, result);
     finish_view(&envelope, view, &req, json, time, |envelope| {
         output::print_data(envelope, view.limit, |diagnosis, view| {
-            let mut text = findings_text::diagnose_text(diagnosis, &req.skills, view);
-            text.push_str(&not_installed(
+            let text = findings_text::diagnose_text(diagnosis, &req.skills, view);
+            let missing = not_installed(
                 &rt,
                 &ctx,
                 &req.skills,
                 |name| diagnosis.checked().contains(name),
                 view,
-            ));
-            text
+            );
+            with_missing(text, &missing)
         });
     })
 }
@@ -3242,7 +3258,7 @@ fn run_outdated(
             if report.records.is_empty() && !missing.is_empty() {
                 return missing;
             }
-            findings_text::outdated_text(report, view) + &missing
+            with_missing(findings_text::outdated_text(report, view), &missing)
         });
     })
 }
@@ -4428,18 +4444,25 @@ fn run_library(
     let envelope = ResultEnvelope::from_result(Operation::Library, &rt.scope, &ctx, result);
     finish_view(&envelope, view, request, json, time, |envelope| {
         output::print_data(envelope, view.limit, |data, view| {
-            if data.count == 0 && !request.skills.is_empty() {
-                let asked: Vec<_> = request.skills.iter().cloned().map(SkillName).collect();
-                let every = ops::scan(&rt, &ctx, &ScanRequest::default()).ok();
-                let installed = |name: &SkillName| {
-                    let mut skills = every.iter().flat_map(|all| &all.skills);
-                    skills.any(|skill| skill.name == *name)
-                };
-                if !asked.iter().any(installed) {
-                    return missing_names(every.as_ref(), &asked, view);
-                }
+            let text = lists_text::library_text(data, request, view);
+            let asked = request.skills.iter().cloned().map(SkillName);
+            let missing: Vec<SkillName> = asked
+                .filter(|name| !data.rows.iter().any(|row| row.name == name.0))
+                .collect();
+            if missing.is_empty() {
+                return text;
             }
-            lists_text::library_text(data, request, view)
+            let every = ops::scan(&rt, &ctx, &ScanRequest::default()).ok();
+            let lines = missing_names(every.as_ref(), &missing, view);
+            let installed = |name: &SkillName| {
+                let mut skills = every.iter().flat_map(|all| &all.skills);
+                skills.any(|skill| skill.name == *name)
+            };
+            if data.rows.is_empty() && !missing.iter().any(installed) {
+                lines
+            } else {
+                with_missing(text, &lines)
+            }
         });
     })
 }

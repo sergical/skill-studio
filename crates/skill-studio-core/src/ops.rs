@@ -8226,6 +8226,7 @@ pub(crate) fn resolve_batch_targets(
     let mut found = Vec::new();
     let mut errors = Vec::new();
     let mut seen = std::collections::HashSet::new();
+    let every = crate::missing_skill::EverySkill::default();
     for target in targets {
         let target = target.trim();
         let resolved = (|| {
@@ -8279,7 +8280,7 @@ pub(crate) fn resolve_batch_targets(
                         Err(error) => return Err(error),
                     }
                 }
-                None => return Err(crate::missing_skill::missing_skill(rt, ctx, target)),
+                None => return Err(every.missing(rt, ctx, target)),
             };
             if !seen.insert(id.clone()) {
                 return Err(CoreError::new(
@@ -8382,6 +8383,7 @@ pub fn resolve_batch_names(
     } else {
         BatchAction::Park
     };
+    let every = crate::missing_skill::EverySkill::default();
     for name in names {
         let resolved = (|| {
             if !seen.insert(name.0.clone()) {
@@ -8394,7 +8396,7 @@ pub fn resolve_batch_names(
                 .skills
                 .iter()
                 .find(|s| s.name == *name)
-                .ok_or_else(|| crate::missing_skill::missing_skill(rt, ctx, &name.0))?;
+                .ok_or_else(|| every.missing(rt, ctx, &name.0))?;
             resolve_scanned_batch_target(rt, skill, action)
         })();
         match resolved {

@@ -884,6 +884,7 @@ fn a_mistyped_skill_gets_the_right_name_and_never_all_is_well() {
     let home = dir.path().canonicalize().unwrap();
     write_skill(&home.join(".claude/skills"), "helper", "Body.");
     write_skill(&home.join(".claude/skills"), "shelter", "Body.");
+    write_skill(&home.join(".claude/skills"), "other", "Body.");
     for (args, fails) in [
         (&["fix", "--skill", "hepler"][..], true),
         (&["links", "hepler"], true),
@@ -898,6 +899,10 @@ fn a_mistyped_skill_gets_the_right_name_and_never_all_is_well() {
         (&["invocation", "hepler", "--manual"], true),
         (&["fork", "pull", "hepler"], true),
         (&["library", "--all", "--skill", "hepler"], false),
+        (
+            &["library", "--all", "--skill", "other", "--skill", "hepler"],
+            false,
+        ),
         (&["outdated", "--skill", "hepler"], false),
     ] {
         let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
