@@ -30,11 +30,11 @@ pub struct ScopeArgs {
     #[arg(long, hide = true)]
     fixture: Option<PathBuf>,
     /// Use this folder as the home folder instead of yours.
-    #[arg(long)]
+    #[arg(long, value_name = "FOLDER")]
     home: Option<PathBuf>,
     /// Project folder to include. Repeat for more than one. Without it,
     /// Skill Studio finds your projects for you.
-    #[arg(long = "project", value_parser = project_folder())]
+    #[arg(long = "project", value_name = "FOLDER", value_parser = project_folder())]
     projects: Vec<PathBuf>,
     /// Shared-lease wait budget for this call, in milliseconds. Hidden: only
     /// the test suite sets this, to force a fast `scope_busy` on a read.

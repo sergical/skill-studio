@@ -22,8 +22,8 @@ const USER_COMMANDS: &[&str] = &[
     "library",
     "park",
     "unpark",
-    "enable",
-    "disable",
+    "turn-off",
+    "turn-on",
     "remove",
     "fix",
     "undo",
@@ -62,12 +62,12 @@ fn help(args: &[&str]) -> String {
     String::from_utf8(output.stdout).expect("help is UTF-8")
 }
 
-/// The command names in the `Commands:` section of the top-level help.
+/// The command names in the groups of the top-level help.
 fn listed_commands(help: &str) -> Vec<String> {
     help.lines()
-        .skip_while(|line| !line.starts_with("Commands:"))
-        .skip(1)
-        .take_while(|line| line.starts_with("  "))
+        .skip_while(|line| !line.starts_with("Usage:"))
+        .take_while(|line| !line.starts_with("Options:"))
+        .filter(|line| line.starts_with("  "))
         .filter_map(|line| line.split_whitespace().next())
         .map(str::to_string)
         .collect()
@@ -132,42 +132,44 @@ fn help_text_uses_no_internal_words() {
     }
 }
 
-/// Flow: run each example command under "Common questions" in the top-level
-/// help on an empty home.
+/// Flow: run each example of `--help`, and then each of `library --help`, on
+/// a home that has one skill.
 /// Expectation: each one parses and exits 0.
 /// A failure means the help points users and agents at a command that does
 /// not run.
 #[test]
-fn every_common_question_example_runs() {
-    let text = help(&[]);
-    let examples: Vec<&str> = text
-        .lines()
-        .skip_while(|line| !line.starts_with("Common questions:"))
-        .filter_map(|line| line.trim().strip_prefix("skill-studio "))
-        .collect();
-    assert!(examples.len() >= 5, "no examples in the help:\n{text}");
+fn every_example_in_the_help_runs() {
     let home = tempfile::tempdir().unwrap();
-    for example in examples {
-        let args: Vec<&str> = example
-            .split_whitespace()
-            .map(|arg| {
-                if arg == "<owner/repo>" {
-                    "acme/pack"
-                } else {
-                    arg
-                }
-            })
+    let skill = home.path().join(".agents/skills/my-skill");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: my-skill\ndescription: Does one thing.\n---\nBody.\n",
+    )
+    .unwrap();
+    for page in [&[][..], &["library"]] {
+        let text = help(page);
+        let examples: Vec<&str> = text
+            .lines()
+            .skip_while(|line| !line.starts_with("Examples:"))
+            .filter_map(|line| line.trim().strip_prefix("skill-studio "))
+            // Two spaces end the command; what it is for comes after them.
+            .filter_map(|line| line.split("  ").next())
             .collect();
-        let output = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
-            .args(&args)
-            .arg("--home")
-            .arg(home.path())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "`skill-studio {example}` failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        assert!(examples.len() >= 5, "no examples in the help:\n{text}");
+        for example in examples {
+            let args = example.replace("<owner/repo>", "acme/pack");
+            let output = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
+                .args(args.split_whitespace())
+                .arg("--home")
+                .arg(home.path())
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "`skill-studio {example}` failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
     }
 }
