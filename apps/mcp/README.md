@@ -101,7 +101,10 @@ tools keep the schema 1 envelope until later slices replace them.
   extra copies visible to the same agent; those in a Git repo come last.
   Broken rows identify the problem for inspection with `skill`. Updates counts
   each skill once if any installed copy is behind its source, even if Home
-  cannot update it (`openWorldHint: true`; needs `gh`). Excludes plugins.
+  cannot update it (`openWorldHint: true`; needs `gh`). Excludes plugins. It
+  uses answers from the last 6 hours, from the check the desktop app saves and
+  from the server's own, `mcp-update-check.json` beside it, and asks GitHub
+  about the other copies. `updates_from` says how old the oldest answer is.
 - `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
   `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
 - `skill`: one skill by name or by a copy's `ref`.

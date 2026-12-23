@@ -57,6 +57,7 @@ mod pack_restore;
 pub use pack_restore::pack_restore;
 mod probe_cache;
 pub mod read_through_lease;
+mod saved_update_check;
 #[cfg(feature = "served-skills")]
 pub mod served_skills;
 mod sink;
@@ -106,6 +107,7 @@ pub use ids::UlidIds;
 pub use lease::FileLease;
 pub use opencode_db::opencode_databases;
 pub use pack_remote::GitPackRemote;
+pub use saved_update_check::{desktop_update_check_path, UPDATE_CHECK_VERSION};
 pub use sink::NoopSink;
 pub use skill_uses::{
     has_usage_reader, is_skill_use_change, is_skill_use_change_with_databases,

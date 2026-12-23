@@ -58,6 +58,16 @@ pub const SOURCE_UPDATES_PARTIAL: &str =
 pub const SOURCE_UPDATES_UNAVAILABLE: &str =
     "The source check did not run, so this count is 0. Plugin updates are not included.";
 
+/// Says how old the check behind the count is, and what gives a newer one.
+pub fn saved_check_age(age: chrono::Duration) -> String {
+    let when = match (age.num_hours(), age.num_minutes()) {
+        (0, minutes) if minutes < 1 => "less than a minute".to_owned(),
+        (0, minutes) => format!("{minutes} min"),
+        (hours, _) => format!("{hours} h"),
+    };
+    format!("Checked {when} ago; `check_updates` asks GitHub now.")
+}
+
 /// Input of `overview`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]

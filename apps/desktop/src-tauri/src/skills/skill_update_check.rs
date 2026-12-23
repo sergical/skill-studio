@@ -100,7 +100,7 @@ impl Default for UpdateCheckStore {
 /// pin that already contains the newest commit is current. Owner results
 /// saved by version 2 used the old rule and are dropped on read.
 fn update_store_version() -> u32 {
-    3
+    skill_studio_host::UPDATE_CHECK_VERSION
 }
 
 /// A source repo that is a fork whose original repo has commits the fork
@@ -148,7 +148,7 @@ impl Default for UpdateCheckSummary {
 
 /// `<app data>/skill-studio/update-check.json`.
 pub fn update_check_path(app_data: &Path) -> PathBuf {
-    app_data.join("skill-studio").join("update-check.json")
+    skill_studio_host::desktop_update_check_path(app_data)
 }
 
 /// Read the persisted store, or a fresh empty one if it doesn't exist yet or
@@ -1761,11 +1761,12 @@ mod tests {
     // Flow: Home checks for updates on a machine with one skill in three
     // places (global and two projects, each pinned to its own commit), a
     // skills.sh skill behind its source, and a skills.sh lock row whose
-    // folder was deleted by hand; then the CLI's `outdated` runs on the same files.
+    // folder was deleted by hand; then the CLI's `outdated` and the MCP
+    // server's `overview` run on the same files.
     // Expectation: Home saves one record per installed copy, asks GitHub once
     // for the shared source, and shows an update exactly where `outdated`
     // reports one. The deleted skill gets no Home record; `outdated` calls it
-    // missing on disk.
+    // missing on disk. `overview` counts the same skills from Home's saved check.
     // A failure means Home and the CLI disagree about which skills can be
     // updated, or Home offers an update for a skill that is not installed.
     #[test]
@@ -1848,6 +1849,21 @@ mod tests {
             );
         }
         assert_eq!(cli["gone"].currency, Currency::MissingOnDisk);
+
+        let overview = skill_studio_host::agent_reads::overview_answer(
+            &rt,
+            &update_check_context(),
+            skill_studio_core::agent::AnswerDetail::Default,
+            Some(&app_data.join("skill-uses.json")),
+        )
+        .unwrap()
+        .needs_attention;
+        assert_eq!(overview.updates, 2, "shared and write-tests");
+        assert!(
+            overview.updates_from.contains("Checked"),
+            "the MCP server did not read Home's saved check: {}",
+            overview.updates_from
+        );
     }
 
     // Flow: GitHub is unreachable during a check. One skill is unchanged since
