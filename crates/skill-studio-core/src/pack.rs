@@ -493,6 +493,8 @@ struct Entry {
     recorded_hash: Option<String>,
     /// The commit the installed files came from, when the tool records it.
     installed_commit: Option<String>,
+    /// The user now names another source for it than the one it came from.
+    source_changed: bool,
     path: Option<PathBuf>,
     agents: Vec<String>,
     update_command: Option<String>,
@@ -536,6 +538,22 @@ pub(crate) fn build(
     sources: Option<Sources<'_>>,
     include_commands: bool,
 ) -> Result<(PackReport, Inventory), CoreError> {
+    read_installed(rt, ctx, project_path, source)?.report(rt, ctx, sources, include_commands)
+}
+
+/// The packs as this machine has them, checked for local edits, before any
+/// source is asked.
+pub(crate) struct InstalledPacks {
+    packs: Vec<(PackKey, Vec<Entry>)>,
+    inventory: Inventory,
+}
+
+pub(crate) fn read_installed(
+    rt: &Runtime,
+    ctx: &OpContext,
+    project_path: Option<&Path>,
+    source: Option<&str>,
+) -> Result<InstalledPacks, CoreError> {
     let inventory = scan(rt, ctx)?;
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let mut entries = Vec::new();
@@ -569,47 +587,74 @@ pub(crate) fn build(
             members.push(entry);
         }
     }
-    let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
-    // With `remote`, each pack is one small clone: most of the check.
-    let packs = crate::skill_update_check::run_pooled_by(
-        CLONE_POOL_SIZE,
-        grouped.into_values().collect(),
-        ctx.cancel.as_ref(),
-        |(key, entries): (PackKey, Vec<Entry>)| {
-            let install_command = if include_commands {
-                install_command(
-                    &fs,
-                    &key,
-                    entries.iter().find_map(|e| e.git_url.as_deref()),
-                    &entries,
-                )
-            } else {
-                None
-            };
-            pack(
-                &fs,
-                key,
-                entries,
-                install_command,
-                &records,
-                sources,
-                ctx.cancel.as_ref(),
-            )
-        },
-    );
-    // A cancel leaves packs unchecked or half checked: report the cancel.
-    ctx.checkpoint()?;
-    let packs: Vec<_> = packs.into_iter().flatten().collect();
-    let summary = report_summary(&packs, sources.is_some());
-    let completeness = inventory.completeness;
-    Ok((
-        PackReport {
-            packs,
-            summary,
-            completeness,
-        },
+    Ok(InstalledPacks {
+        packs: grouped.into_values().collect(),
         inventory,
-    ))
+    })
+}
+
+impl InstalledPacks {
+    /// Name and scope of each skill that `npx skills` installed.
+    pub(crate) fn skills_sh(&self) -> impl Iterator<Item = (&str, &RootScope)> {
+        self.packs
+            .iter()
+            .filter(|(key, _)| key.kind == PackKind::SkillsSh)
+            .flat_map(|(_, entries)| entries)
+            .map(|entry| (entry.name.as_str(), &entry.scope))
+    }
+
+    /// The report, with what each source has when `sources` can ask it.
+    pub(crate) fn report(
+        self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        sources: Option<Sources<'_>>,
+        include_commands: bool,
+    ) -> Result<(PackReport, Inventory), CoreError> {
+        let inventory = self.inventory;
+        let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+        let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
+        // With `remote`, each pack is one small clone: most of the check.
+        let packs = crate::skill_update_check::run_pooled_by(
+            CLONE_POOL_SIZE,
+            self.packs,
+            ctx.cancel.as_ref(),
+            |(key, entries): (PackKey, Vec<Entry>)| {
+                let install_command = if include_commands {
+                    install_command(
+                        &fs,
+                        &key,
+                        entries.iter().find_map(|e| e.git_url.as_deref()),
+                        &entries,
+                    )
+                } else {
+                    None
+                };
+                pack(
+                    &fs,
+                    key,
+                    entries,
+                    install_command,
+                    &records,
+                    sources,
+                    ctx.cancel.as_ref(),
+                )
+            },
+        );
+        // A cancel leaves packs unchecked or half checked: report the cancel.
+        ctx.checkpoint()?;
+        let packs: Vec<_> = packs.into_iter().flatten().collect();
+        let summary = report_summary(&packs, sources.is_some());
+        let completeness = inventory.completeness;
+        Ok((
+            PackReport {
+                packs,
+                summary,
+                completeness,
+            },
+            inventory,
+        ))
+    }
 }
 
 pub(crate) fn scan(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
@@ -834,6 +879,7 @@ fn ledger_entries(
             upstream_dir: row.skill_path.as_deref().map(skill_dir),
             recorded_hash: row.computed_hash,
             installed_commit: None,
+            source_changed: false,
             path: None,
             agents: Vec::new(),
             update_command: None,
@@ -864,13 +910,21 @@ fn ledger_entries(
         if crate::dotagents_ledger::is_local_path_source(&row.source) {
             continue;
         }
-        entries.push(dotagents_entry(
+        let mut entry = dotagents_entry(
             scope,
             name.clone(),
             row.source.clone(),
             declared_ref(name, &row.source),
             Some(row),
-        ));
+        );
+        let identity = |source: &str| source_identity(PackKind::Dotagents, source);
+        entry.source_changed = manifest
+            .skills
+            .iter()
+            .find(|declared| declared.name == *name)
+            .and_then(|declared| declared.source.as_deref())
+            .is_some_and(|declared| identity(declared) != identity(&row.source));
+        entries.push(entry);
     }
     let plugins_root = project
         .map_or_else(|| dir.clone(), |p| p.join(".agents"))
@@ -996,6 +1050,7 @@ fn dotagents_entry(
             .map(skill_dir),
         recorded_hash: None,
         installed_commit: locked.and_then(|row| row.resolved_commit.clone()),
+        source_changed: false,
         path: None,
         agents: Vec::new(),
         update_command: None,
@@ -1072,6 +1127,7 @@ fn local_forks(
             upstream_dir: Some(skill_dir(&fork.path)),
             recorded_hash,
             installed_commit: None,
+            source_changed: false,
             path: None,
             agents: vec![],
             update_command: None,
@@ -1141,6 +1197,7 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 upstream_dir: None,
                 recorded_hash: None,
                 installed_commit: None,
+                source_changed: false,
                 path: Some(deployment.path.clone()),
                 agents: vec![agent.as_str().to_string()],
                 update_command,
@@ -1219,7 +1276,7 @@ fn pack(
             let installed = entry.installed_commit.as_deref().filter(|_| pinned)?;
             remote.map(|_| Some(installed) != key.ref_pin.as_deref())
         };
-        let behind = upstream.as_ref().map_or_else(
+        let from_upstream = upstream.as_ref().map_or_else(
             |_| behind_pin(),
             |up| {
                 let found = up.skills.iter().position(|s| {
@@ -1233,14 +1290,18 @@ fn pack(
                 Some(match recorded.map(str::len) {
                     Some(40) => recorded != Some(upstream.tree_hash.as_str()),
                     Some(_) => recorded != Some(upstream.folder_hash.as_str()),
-                    None => entry
-                        .path
-                        .as_deref()
-                        .and_then(|path| skills_cli_folder_hash(fs, path).ok())
-                        .is_some_and(|local| local != upstream.folder_hash),
+                    None => {
+                        let path = entry.path.as_deref()?;
+                        skills_cli_folder_hash(fs, path).ok()? != upstream.folder_hash
+                    }
                 })
             },
         );
+        let behind = if entry.source_changed && remote.is_some() {
+            Some(true)
+        } else {
+            from_upstream
+        };
         skills.push(PackSkill {
             name: entry.name,
             scope: entry.scope,

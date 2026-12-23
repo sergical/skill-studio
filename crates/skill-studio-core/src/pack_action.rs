@@ -332,8 +332,16 @@ fn pack_update_with_limit(
             .map(pack::Sources::Updates);
         // Every source: another tool can hold the only record of an edit to a
         // folder this update replaces.
-        let (mut report, inventory) =
-            pack::build(rt, ctx, req.project_path.as_deref(), None, sources, false)?;
+        let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
+        let mut hashes = BTreeMap::new();
+        if sources.is_some() {
+            // Asking the sources takes seconds. Hashed before that, a folder
+            // edited meanwhile no longer matches, and its update stops.
+            for (name, scope) in installed.skills_sh() {
+                ReplacedFolders::of(rt, name, scope, InstallMethod::SkillsSh, &mut hashes);
+            }
+        }
+        let (mut report, inventory) = installed.report(rt, ctx, sources, false)?;
         let edited: BTreeSet<(RootScope, String)> = report
             .packs
             .iter()
@@ -360,7 +368,6 @@ fn pack_update_with_limit(
             return Err(no_source(&inventory, name));
         }
         let mut up_to_date = Vec::new();
-        let mut hashes = BTreeMap::new();
         let mut edit_check = EditCheck::default();
         let mut updates = Vec::new();
         let mut steps = Vec::new();
@@ -369,8 +376,8 @@ fn pack_update_with_limit(
         let mut refreshed: BTreeSet<String> = BTreeSet::new();
         for pack in &report.packs {
             for skill in pack.skills.iter().filter(|skill| wanted(&skill.name)) {
-                // A skill missing from disk is installed again, and one whose
-                // source gave no answer is updated.
+                // One whose source gave no answer is updated, and one missing
+                // from disk keeps its step, which says why it is skipped.
                 if skill.behind == Some(false) && (skill.forked || skill.path.is_some()) {
                     up_to_date.push(&skill.name);
                     continue;
@@ -384,9 +391,13 @@ fn pack_update_with_limit(
                     _ => InstallMethod::SkillsSh,
                 };
                 let replaced = match pack.kind {
-                    PackKind::SkillsSh | PackKind::Dotagents => {
-                        Some(ReplacedFolders::of(rt, skill, method, &mut hashes))
-                    }
+                    PackKind::SkillsSh | PackKind::Dotagents => Some(ReplacedFolders::of(
+                        rt,
+                        &skill.name,
+                        &skill.scope,
+                        method,
+                        &mut hashes,
+                    )),
                     PackKind::Plugin | PackKind::Npm => None,
                 };
                 let unnamed = replaced
@@ -475,7 +486,12 @@ fn pack_update_with_limit(
         let mut report = action_report(req.dry_run, PackStepAction::Update, steps);
         report.up_to_date = up_to_date.len();
         if !up_to_date.is_empty() {
-            let count = pack::plural(up_to_date.len(), "other skill");
+            let skill = if report.steps.is_empty() {
+                "skill"
+            } else {
+                "other skill"
+            };
+            let count = pack::plural(up_to_date.len(), skill);
             let are = if up_to_date.len() == 1 { "is" } else { "are" };
             let _ = write!(report.summary, " {count} {are} up to date.");
         }
@@ -525,21 +541,22 @@ impl ReplacedFolders {
     /// replaces the same folders.
     fn of(
         rt: &Runtime,
-        skill: &PackSkill,
+        name: &str,
+        scope: &RootScope,
         method: InstallMethod,
         hashes: &mut BTreeMap<PathBuf, Option<String>>,
     ) -> Self {
         let request = UpdateRequest {
-            skill: SkillName(skill.name.clone()),
+            skill: SkillName(name.to_string()),
             method,
-            scope: skill.scope.clone(),
+            scope: scope.clone(),
             files: Vec::new(),
             source: None,
             ref_pin: None,
             expected_folders: None,
         };
         let folders = crate::ops_update::update_replaced_folders(rt, &request);
-        let siblings = crate::ops_update::sibling_names(rt, &skill.scope, &folders);
+        let siblings = crate::ops_update::sibling_names(rt, scope, &folders);
         let fs = rt.ports.fs.as_ref();
         let seen = folders
             .iter()

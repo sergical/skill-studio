@@ -985,15 +985,38 @@ fn pack_update_waits_for_a_local_or_new_dotagents_skill_that_would_lose_files() 
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: `skill-studio update --all`, and a person saves an edit to a
-/// project's skill while the global skills update.
-/// Expectation: the project's skill is left as it is and says why.
+/// Appends a line to this file while its source is asked, as a person who
+/// saves an edit then. Lists no skills.
+struct EditDuringFetch(PathBuf);
+
+impl PackRemote for EditDuringFetch {
+    fn fetch(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &dyn CancelToken,
+    ) -> Result<RemotePack, RemoteError> {
+        let body = std::fs::read_to_string(&self.0).unwrap();
+        std::fs::write(&self.0, body + "Mine.\n").unwrap();
+        Ok(RemotePack {
+            commit: "c".to_string(),
+            skills: Vec::new(),
+            subagents: Vec::new(),
+        })
+    }
+}
+
+/// Flow: `skill-studio update --all`, and a person saves an edit to one skill
+/// while the source is asked for news, and to a project's skill while the
+/// global skills update.
+/// Expectation: both skills are left as they are and say why.
 /// Failure means a long update overwrites an edit saved while it ran.
 #[test]
 fn pack_update_leaves_a_skill_edited_while_an_earlier_one_updated() {
     let home = home("pack_update_edit_during");
     let project = home.join("proj");
     installed_from_pack(&home, "alpha", "deadbeef");
+    installed_from_pack(&home, "gamma", "deadbeef");
     write_skill(&project, "beta");
     std::fs::write(
         project.join("skills-lock.json"),
@@ -1007,7 +1030,9 @@ fn pack_update_leaves_a_skill_edited_while_an_earlier_one_updated() {
     scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
         paths: vec![project.clone()],
     };
-    let rt = runtime_in(&scope, &home, cli.clone());
+    let mut rt = runtime_in(&scope, &home, cli.clone());
+    let edited_first = home.join(".agents/skills/gamma/SKILL.md");
+    rt.pack_remote = Some(Arc::new(EditDuringFetch(edited_first.clone())));
 
     let all = PackUpdateRequest {
         all: true,
@@ -1015,21 +1040,27 @@ fn pack_update_leaves_a_skill_edited_while_an_earlier_one_updated() {
     };
     let report = ops::pack_update(&rt, &ctx(), &all).unwrap();
 
+    let mut results = states(&report);
+    results.sort();
     assert_eq!(
-        states(&report),
-        [("alpha".into(), "done"), ("beta".into(), "failed")]
+        results,
+        [("alpha", "done"), ("beta", "failed"), ("gamma", "failed")]
+            .map(|(name, state)| (name.to_string(), state))
     );
-    let body = std::fs::read_to_string(&edited).unwrap();
-    assert!(
-        body.ends_with("Mine.\n") && !body.contains("New upstream line."),
-        "{body}"
-    );
+    for file in [edited, edited_first] {
+        let body = std::fs::read_to_string(&file).unwrap();
+        assert!(
+            body.ends_with("Mine.\n") && !body.contains("New upstream line."),
+            "{body}"
+        );
+    }
     std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: `skill-studio update --all` when the source has news for one skill,
-/// none for another and no longer lists a third, and `agents.toml` pins two
-/// more: one to the installed commit, one to another commit.
+/// none for another and no longer lists a third, and `agents.toml` pins three
+/// more: one to the installed commit, one to another commit, and one that now
+/// names another source.
 /// Expectation: only the two skills known to be up to date are left alone, and
 /// the answer counts them.
 /// Failure means every update reinstalls the whole library, or a skill whose
@@ -1042,10 +1073,14 @@ fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
     }
     let [installed, other] = ["a", "b"].map(|digit| digit.repeat(40));
     let (mut toml, mut lock) = (String::new(), String::new());
-    for (name, pin) in [("pinned", &installed), ("repinned", &other)] {
+    for (name, pin, from) in [
+        ("moved", &installed, "team/old"),
+        ("pinned", &installed, "team/kit"),
+        ("repinned", &other, "team/kit"),
+    ] {
         write_skill(&home, name);
         toml += &format!("[[skills]]\nname = \"{name}\"\nsource = \"team/kit\"\nref = \"{pin}\"\n");
-        lock += &format!("[skills.{name}]\nsource = \"team/kit\"\nresolved_url = \"https://gitlab.com/team/kit.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{installed}\"\n");
+        lock += &format!("[skills.{name}]\nsource = \"{from}\"\nresolved_url = \"https://gitlab.com/{from}.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{installed}\"\n");
     }
     std::fs::write(home.join(".agents/agents.toml"), toml).unwrap();
     std::fs::write(home.join(".agents/agents.lock"), lock).unwrap();
@@ -1066,7 +1101,7 @@ fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
     planned.sort();
     assert_eq!(
         planned,
-        ["behind", "repinned", "unlisted"].map(|name| (name.to_string(), "planned"))
+        ["behind", "moved", "repinned", "unlisted"].map(|name| (name.to_string(), "planned"))
     );
     assert_eq!(report.up_to_date, 2);
     std::fs::remove_dir_all(&home).ok();
