@@ -237,7 +237,7 @@ pub fn outdated(
     commit_lookup: &dyn CommitLookup,
     plugin_lookup: &dyn PluginManifestLookup,
 ) -> BTreeMap<String, OutdatedRecord> {
-    outdated_with_cancel(
+    outdated_targets(
         &crate::ports::NeverCancel,
         fs,
         home,
@@ -246,9 +246,14 @@ pub fn outdated(
         commit_lookup,
         plugin_lookup,
     )
+    .into_iter()
+    .map(|(name, (_, record))| (name, record))
+    .collect()
 }
 
-pub(crate) fn outdated_with_cancel(
+/// [`outdated`], with the index in `targets` of the copy that each result is
+/// about.
+pub(crate) fn outdated_targets(
     cancel: &dyn crate::ports::CancelToken,
     fs: &dyn ScopeFs,
     home: &Path,
@@ -256,7 +261,7 @@ pub(crate) fn outdated_with_cancel(
     tree_lookup: &dyn SourceTreeLookup,
     commit_lookup: &dyn CommitLookup,
     plugin_lookup: &dyn PluginManifestLookup,
-) -> BTreeMap<String, OutdatedRecord> {
+) -> BTreeMap<String, (usize, OutdatedRecord)> {
     let mut records: Vec<(usize, OutdatedRecord)> = currency_per_target(
         cancel,
         fs,
@@ -279,7 +284,9 @@ pub(crate) fn outdated_with_cancel(
     });
     let mut result = BTreeMap::new();
     for (index, record) in records {
-        result.entry(targets[index].name.clone()).or_insert(record);
+        result
+            .entry(targets[index].name.clone())
+            .or_insert((index, record));
     }
     result
 }
@@ -740,7 +747,13 @@ fn fork_currency(
     if record.repo.is_empty() || record.path.is_empty() || record.base_commit.is_empty() {
         return OutdatedRecord::bare(Currency::NotTracked);
     }
-    commit_lookup(&record.repo, &record.path, None, &record.base_commit).unwrap_or_else(|message| {
+    commit_lookup(
+        &record.repo,
+        &record.path,
+        record.declared_ref.as_deref(),
+        &record.base_commit,
+    )
+    .unwrap_or_else(|message| {
         OutdatedRecord::unknown_with_error(Some(record.base_commit.clone()), message)
     })
 }
@@ -808,6 +821,8 @@ mod tests {
             name: name.to_owned(),
             version: Some(version.to_owned()),
             commit: None,
+            scope: "user".to_owned(),
+            project_path: None,
         }
     }
 

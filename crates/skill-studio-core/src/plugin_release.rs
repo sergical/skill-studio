@@ -68,6 +68,11 @@ pub struct InstalledPlugin {
     pub version: Option<String>,
     /// Installed revision, for an unversioned remote source.
     pub commit: Option<String>,
+    /// Install scope reported by Claude Code: `user`, `project` or `local`.
+    pub scope: String,
+    /// Project of a project or local install. Claude Code finds such an
+    /// install only from that folder.
+    pub project_path: Option<String>,
 }
 
 pub(crate) fn installed_targets(
@@ -119,6 +124,8 @@ pub(crate) fn installed_targets(
             name: plugin.plugin.clone(),
             version: install.version.clone(),
             commit: install.git_commit_sha.clone(),
+            scope: install.scope.clone().unwrap_or_else(|| "user".to_string()),
+            project_path: install.project_path.clone(),
         })
         .collect()
 }

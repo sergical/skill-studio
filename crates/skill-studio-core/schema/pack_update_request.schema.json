@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "PackUpdateRequest",
-  "description": "Input for `pack_update`. Give `source` or `all`, not both.",
+  "description": "Input for `pack_update`. Give `source`, `skills` or both, or `all` alone.",
   "type": "object",
   "properties": {
     "source": {
@@ -17,6 +17,14 @@
       "type": "boolean",
       "default": false
     },
+    "skills": {
+      "description": "Only these skills, by name. Without `source`, from any pack.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
     "project_path": {
       "description": "Only this tracked project. Absent: the home and every tracked project.",
       "type": [
@@ -27,6 +35,11 @@
     },
     "dry_run": {
       "description": "Return the plan and change nothing.",
+      "type": "boolean",
+      "default": false
+    },
+    "overwrite_edits": {
+      "description": "Also update skills with local edits, which the new files replace.\nUndo puts the edits back.",
       "type": "boolean",
       "default": false
     }

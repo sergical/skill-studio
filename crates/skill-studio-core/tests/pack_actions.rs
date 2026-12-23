@@ -12,6 +12,7 @@ use skill_studio_core::dto::{InstallLinkMode, InstallMethod, InstallRequest, Lis
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, RootScope, SkillDestination, SkillName};
 use skill_studio_core::install_tools;
+use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
 use skill_studio_core::pack::{PackRemote, RemoteError, RemotePack, RemoteSkill};
 use skill_studio_core::pack::{PackShowRequest, RemoteState};
 use skill_studio_core::pack_action::{
@@ -24,6 +25,7 @@ use skill_studio_core::ports::{
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, FakeToolLookup, RecordingSink};
+use skill_studio_core::tree_hash::tree_hash_ignoring_junk;
 use skill_studio_core::{ops, ErrorCode, OpStatus, Outcome};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
@@ -43,6 +45,9 @@ struct FakeSkillsCli {
     /// When set, `add` also moves the skill's lock row to the added source,
     /// as the real CLI does over an existing install.
     lock_on_add: AtomicBool,
+    /// When set, the next call appends a line to this file first, as a person
+    /// who saves an edit while the tool runs.
+    edit_during_call: Mutex<Option<PathBuf>>,
 }
 
 impl FakeSkillsCli {
@@ -55,6 +60,7 @@ impl FakeSkillsCli {
             fail_dotagents_install: AtomicBool::new(false),
             fail_auth: Mutex::new(None),
             lock_on_add: AtomicBool::new(false),
+            edit_during_call: Mutex::new(None),
         })
     }
 
@@ -70,6 +76,10 @@ impl ProcessSpawner for FakeSkillsCli {
         _cancel: &dyn CancelToken,
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
         self.calls.lock().unwrap().push(spec.args.clone());
+        if let Some(file) = self.edit_during_call.lock().unwrap().take() {
+            let body = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(&file, body + "Mine.\n").unwrap();
+        }
         let after = |flag: &str| {
             let at = spec.args.iter().position(|a| a == flag)?;
             spec.args.get(at + 1).cloned()
@@ -204,6 +214,62 @@ fn installed_from_pack(home: &Path, skill: &str, hash: &str) {
     std::fs::write(&lock, serde_json::to_vec(&doc).unwrap()).unwrap();
 }
 
+/// A source whose installed commit has each skill as [`write_skill`] writes it.
+struct PublishedSkills;
+
+impl ForkRemote for PublishedSkills {
+    fn tree_at(
+        &self,
+        url: &str,
+        path: &str,
+        _: &str,
+        _: &dyn CancelToken,
+    ) -> Result<String, skill_studio_core::CoreError> {
+        assert!(url.starts_with("https://gitlab.com/"), "{url}");
+        let name = path.rsplit('/').next().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        write_skill(temp.path(), name);
+        tree_hash_ignoring_junk(
+            &RealFs::new(),
+            &temp.path().join(".agents/skills").join(name),
+        )
+    }
+
+    fn fetch_dir(
+        &self,
+        _: &str,
+        _: &str,
+        _: ForkRevision<'_>,
+        _: &dyn CancelToken,
+    ) -> Result<ForkTree, skill_studio_core::CoreError> {
+        unreachable!("an update reads no file from the source")
+    }
+}
+
+/// Declares each `(skill, source)` in the home's dotagents files, installed
+/// with GitLab as the default host for `owner/repo`.
+fn dotagents_owns(home: &Path, skills: &[(&str, &str)]) {
+    use std::fmt::Write as _;
+    let (mut toml, mut lock) = (String::new(), String::new());
+    for (name, source) in skills {
+        write!(
+            toml,
+            "[[skills]]\nname = \"{name}\"\nsource = \"{source}\"\n"
+        )
+        .unwrap();
+        write!(lock, "[skills.{name}]\nsource = \"{source}\"\n").unwrap();
+        if !source.starts_with("path:") {
+            write!(
+                lock,
+                "resolved_url = \"https://gitlab.com/{source}.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"abc\"\n"
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(home.join(".agents/agents.toml"), toml).unwrap();
+    std::fs::write(home.join(".agents/agents.lock"), lock).unwrap();
+}
+
 /// A project keeps its rows in `skills-lock.json` at its root; the home in
 /// `.agents/.skill-lock.json`.
 fn lock_path(root: &Path) -> PathBuf {
@@ -310,7 +376,9 @@ fn runtime_in(scope: &RuntimeScope, home: &Path, cli: Arc<FakeSkillsCli>) -> Run
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
     };
-    Runtime::new(scope, ports).unwrap()
+    let mut rt = Runtime::new(scope, ports).unwrap();
+    rt.fork_remote = Some(Arc::new(PublishedSkills));
+    rt
 }
 
 fn runtime(home: &Path, cli: Arc<FakeSkillsCli>) -> Runtime {
@@ -340,7 +408,9 @@ fn runtime_with_tools(
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
     };
-    Runtime::new(&RuntimeScope::fixture(home), ports).unwrap()
+    let mut rt = Runtime::new(&RuntimeScope::fixture(home), ports).unwrap();
+    rt.fork_remote = Some(Arc::new(PublishedSkills));
+    rt
 }
 
 fn home(label: &str) -> PathBuf {
@@ -623,7 +693,7 @@ fn pack_update_never_probes_outside_the_parked_root_for_a_lock_file_name() {
 }
 
 #[test]
-fn pack_update_reports_a_failed_cli_run_as_a_failed_step_and_partial_status() {
+fn pack_update_reports_a_failed_cli_run_as_a_failed_step_and_an_error() {
     let home = home("pack_update_fails");
     installed_from_pack(&home, "clean", "deadbeef");
     let cli = FakeSkillsCli::new(&home);
@@ -633,7 +703,7 @@ fn pack_update_reports_a_failed_cli_run_as_a_failed_step_and_partial_status() {
     let report = ops::pack_update(&rt, &ctx(), &update(false)).unwrap();
 
     assert_eq!(states(&report), [("clean".into(), "failed")]);
-    assert_eq!(report.status(), OpStatus::Partial);
+    assert_eq!(report.status(), OpStatus::Error);
     assert_eq!(report.errors().len(), 1);
     assert!(
         cli.calls()
@@ -649,16 +719,7 @@ fn pack_update_reports_a_failed_cli_run_as_a_failed_step_and_partial_status() {
 fn pack_update_reports_each_owner_result_for_a_shared_skill_name() {
     let home = home("pack_update_shared_name");
     installed_from_pack(&home, "shared", "deadbeef");
-    std::fs::write(
-        home.join(".agents/agents.toml"),
-        "[[skills]]\nname = \"shared\"\nsource = \"other/pack\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        home.join(".agents/agents.lock"),
-        "[skills.shared]\nsource = \"other/pack\"\n",
-    )
-    .unwrap();
+    dotagents_owns(&home, &[("shared", "other/pack")]);
     let cli = FakeSkillsCli::new(&home);
     cli.fail_dotagents_install.store(true, Ordering::SeqCst);
     let rt = runtime(&home, cli.clone());
@@ -705,6 +766,265 @@ fn pack_update_reports_each_owner_result_for_a_shared_skill_name() {
         "{reason}"
     );
     assert_eq!(report.status(), OpStatus::Partial);
+}
+
+/// Flow: `skill-studio update clean` on a home where one pack has two clean
+/// skills, then a name no tool recorded a source for, a name that is not
+/// installed, and one of two skills that dotagents can only update together.
+/// Expectation: only the named skill's file changes, both bad names are
+/// refused, and the dotagents skill is skipped, before any tool runs.
+/// Failure means an update by name touches skills the user did not name.
+#[test]
+fn pack_update_by_name_updates_only_that_skill_and_refuses_one_without_a_source() {
+    let home = home("pack_update_by_name");
+    installed_from_pack(&home, "clean", "deadbeef");
+    installed_from_pack(&home, "other", "deadbeef");
+    write_skill(&home, "by-hand");
+    let cli = FakeSkillsCli::new(&home);
+    let rt = runtime(&home, cli.clone());
+    let by_name = |name: &str| PackUpdateRequest {
+        skills: vec![name.to_string()],
+        ..PackUpdateRequest::default()
+    };
+
+    for (name, code) in [
+        ("by-hand", ErrorCode::Unsupported),
+        ("absent", ErrorCode::NotFound),
+    ] {
+        let err = ops::pack_update(&rt, &ctx(), &by_name(name)).unwrap_err();
+        assert_eq!(err.code, code, "{err:?}");
+        assert!(err.message.contains(name), "{err:?}");
+    }
+    write_skill(&home, "foo");
+    write_skill(&home, "bar");
+    dotagents_owns(&home, &[("foo", "other/foo"), ("bar", "other/bar")]);
+    let report = ops::pack_update(&rt, &ctx(), &by_name("foo")).unwrap();
+    assert_eq!(states(&report), [("foo".into(), "skipped")]);
+    assert!(cli.calls().is_empty(), "{:?}", cli.calls());
+
+    let body = |name: &str| {
+        std::fs::read_to_string(home.join(".agents/skills").join(name).join("SKILL.md")).unwrap()
+    };
+    let other = body("other");
+    let report = ops::pack_update(&rt, &ctx(), &by_name("clean")).unwrap();
+    assert_eq!(states(&report), [("clean".into(), "done")]);
+    assert!(body("clean").contains("New upstream line."));
+    assert_eq!(body("other"), other);
+
+    // One install rewrites both, also when it finds nothing new for `foo`.
+    let source = PackUpdateRequest {
+        source: Some("other/foo".to_string()),
+        ..PackUpdateRequest::default()
+    };
+    let report = ops::pack_update(&rt, &ctx(), &source).unwrap();
+    assert_eq!(states(&report), [("foo".into(), "skipped")]);
+    assert!(report.steps[0].unchanged_by.is_some(), "{report:?}");
+    assert!(
+        report.summary.contains("1 other skill may have changed"),
+        "{}",
+        report.summary
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `skill-studio update` on a home where Claude Code has its own,
+/// edited copy of `alpha`, and where skills.sh knows that `bar` has local
+/// edits while dotagents also declares it beside `foo`.
+/// Expectation: none of them updates and no tool runs, because each update
+/// would replace edited files.
+/// Failure means Update destroys a person's edits without saying so.
+#[test]
+fn pack_update_skips_a_skill_whose_update_would_replace_edits_in_another_folder() {
+    let home = home("pack_update_other_edits");
+    installed_from_pack(&home, "alpha", "deadbeef");
+    installed_from_pack(&home, "bar", EDITED_TREE);
+    write_skill(&home, "foo");
+    let claude = home.join(".claude/skills/alpha");
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::write(claude.join("SKILL.md"), "---\nname: alpha\n---\nMine.\n").unwrap();
+    dotagents_owns(&home, &[("foo", "other/pack"), ("bar", "other/pack")]);
+    let cli = FakeSkillsCli::new(&home);
+    let rt = runtime(&home, cli.clone());
+
+    // Only skills.sh knows of the edit to `bar`, also when just the other
+    // source updates.
+    for (source, steps) in [(None, 4), (Some("other/pack"), 2)] {
+        let skills = if source.is_some() {
+            Vec::new()
+        } else {
+            ["alpha", "foo", "bar"].map(String::from).to_vec()
+        };
+        let request = PackUpdateRequest {
+            source: source.map(String::from),
+            skills,
+            ..PackUpdateRequest::default()
+        };
+        let report = ops::pack_update(&rt, &ctx(), &request).unwrap();
+        let states = states(&report);
+        assert_eq!(states.len(), steps, "{report:?}");
+        assert!(
+            states.iter().all(|(_, state)| *state == "skipped"),
+            "{report:?}"
+        );
+    }
+    assert!(cli.calls().is_empty(), "{:?}", cli.calls());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `skill-studio update` on a home where dotagents installed `foo` and
+/// `bar` and adopted `mine` in place, and a person edited `bar`. `agents.lock`
+/// has no hash of the files, so only the source can show the edit.
+/// Expectation: neither updates and no tool runs, until the person asks to
+/// overwrite edits. An update that names `foo` and `bar` need not name
+/// `mine`, which dotagents leaves alone.
+/// Failure means Update destroys edits, or cannot be told to go on.
+#[test]
+fn pack_update_keeps_an_edited_dotagents_skill_until_asked_to_overwrite_it() {
+    let home = home("pack_update_dotagents_edits");
+    for name in ["foo", "bar", "mine"] {
+        write_skill(&home, name);
+    }
+    dotagents_owns(
+        &home,
+        &[
+            ("foo", "other/pack"),
+            ("bar", "other/pack"),
+            ("mine", "path:skills/mine"),
+        ],
+    );
+    let bar = home.join(".agents/skills/bar/SKILL.md");
+    let published = std::fs::read_to_string(&bar).unwrap();
+    std::fs::write(&bar, format!("{published}Mine.\n")).unwrap();
+    let cli = FakeSkillsCli::new(&home);
+    let rt = runtime(&home, cli.clone());
+    let update = |overwrite_edits: bool| {
+        let request = PackUpdateRequest {
+            skills: vec!["foo".into(), "bar".into()],
+            overwrite_edits,
+            ..PackUpdateRequest::default()
+        };
+        ops::pack_update(&rt, &ctx(), &request).unwrap()
+    };
+
+    let kept = update(false);
+    assert!(
+        kept.steps.len() == 2
+            && kept.steps.iter().all(|step| matches!(
+                &step.state,
+                PackStepState::Skipped { reason } if reason.contains("local edits")
+            )),
+        "{kept:?}"
+    );
+    assert!(cli.calls().is_empty(), "{:?}", cli.calls());
+
+    let asked = update(true);
+    assert!(
+        asked.steps.iter().all(|step| step.unchanged_by.is_some()),
+        "{asked:?}"
+    );
+    assert_eq!(cli.calls().len(), 1, "{:?}", cli.calls());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `skill-studio update foo` where `agents.toml` also has `review`,
+/// copied from a folder beside it and then edited, `new`, which is not
+/// installed yet but whose folder already has a person's files, and `mine`,
+/// whose own folder was its source until its row got a repository. It no
+/// longer has `aaa`, which `agents.lock` still lists.
+/// Expectation: `foo` waits while any of them would lose files. After that
+/// it updates without naming them, because an update cannot name them.
+/// Failure means Update destroys work, or asks for names it then refuses.
+#[test]
+fn pack_update_waits_for_a_local_or_new_dotagents_skill_that_would_lose_files() {
+    let home = home("pack_update_local_source");
+    for name in ["aaa", "foo", "review", "mine"] {
+        write_skill(&home, name);
+    }
+    let rows = [
+        ("aaa", "other/pack"),
+        ("foo", "other/pack"),
+        ("review", "path:local/review"),
+        ("mine", "path:skills/mine"),
+    ];
+    dotagents_owns(&home, &rows);
+    let config = home.join(".agents/agents.toml");
+    let declared = std::fs::read_to_string(&config).unwrap();
+    let mut declared =
+        declared.replace("[[skills]]\nname = \"aaa\"\nsource = \"other/pack\"\n", "");
+    declared.push_str("\n[[skills]]\nname = \"new\"\nsource = \"other/pack\"\n");
+    std::fs::write(&config, &declared).unwrap();
+    let source = home.join(".agents/local/review/SKILL.md");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "Before the edit.\n").unwrap();
+    let cli = FakeSkillsCli::new(&home);
+    let rt = runtime(&home, cli.clone());
+    let update = || {
+        let request = PackUpdateRequest {
+            skills: vec!["aaa".into(), "foo".into()],
+            ..PackUpdateRequest::default()
+        };
+        ops::pack_update(&rt, &ctx(), &request).unwrap()
+    };
+    let waits_for = |name: &str| {
+        let report = update();
+        let state = &report.steps[1].state;
+        let named = matches!(state, PackStepState::Skipped { reason } if reason.contains(name));
+        assert!(named && cli.calls().is_empty(), "{name}: {report:?}");
+    };
+
+    waits_for("review could not be checked");
+    std::fs::copy(home.join(".agents/skills/review/SKILL.md"), &source).unwrap();
+    write_skill(&home, "new");
+    waits_for("new could not be checked");
+    std::fs::remove_dir_all(home.join(".agents/skills/new")).unwrap();
+    std::fs::write(&config, declared.replace("path:skills/mine", "other/pack")).unwrap();
+    waits_for("mine could not be checked");
+    std::fs::write(&config, &declared).unwrap();
+    let report = update();
+    assert_eq!(cli.calls().len(), 1, "{report:?}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `skill-studio update --all`, and a person saves an edit to a
+/// project's skill while the global skills update.
+/// Expectation: the project's skill is left as it is and says why.
+/// Failure means a long update overwrites an edit saved while it ran.
+#[test]
+fn pack_update_leaves_a_skill_edited_while_an_earlier_one_updated() {
+    let home = home("pack_update_edit_during");
+    let project = home.join("proj");
+    installed_from_pack(&home, "alpha", "deadbeef");
+    write_skill(&project, "beta");
+    std::fs::write(
+        project.join("skills-lock.json"),
+        r#"{"version":1,"skills":{"beta":{"source":"owner/pack","sourceType":"github","computedHash":"x"}}}"#,
+    )
+    .unwrap();
+    let cli = FakeSkillsCli::new(&home);
+    let edited = project.join(".agents/skills/beta/SKILL.md");
+    *cli.edit_during_call.lock().unwrap() = Some(edited.clone());
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let rt = runtime_in(&scope, &home, cli.clone());
+
+    let all = PackUpdateRequest {
+        all: true,
+        ..PackUpdateRequest::default()
+    };
+    let report = ops::pack_update(&rt, &ctx(), &all).unwrap();
+
+    assert_eq!(
+        states(&report),
+        [("alpha".into(), "done"), ("beta".into(), "failed")]
+    );
+    let body = std::fs::read_to_string(&edited).unwrap();
+    assert!(
+        body.ends_with("Mine.\n") && !body.contains("New upstream line."),
+        "{body}"
+    );
+    std::fs::remove_dir_all(&home).ok();
 }
 
 #[test]
@@ -1239,7 +1559,7 @@ fn pack_switch_source_refuses_bad_targets_and_a_failed_move_shows_no_original() 
     let report =
         ops::pack_switch_source(&rt, &ctx(), &switch("owner/pack", "me/fork", false)).unwrap();
     assert_eq!(states(&report), [("alpha".into(), "failed")]);
-    assert_eq!(report.status(), OpStatus::Partial);
+    assert_eq!(report.status(), OpStatus::Error);
     assert_eq!(lock_source(&home, "alpha"), "owner/pack");
     assert_eq!(shown_original(&rt, "owner/pack"), None);
     std::fs::remove_dir_all(&home).ok();

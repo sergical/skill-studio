@@ -11,6 +11,16 @@ use crate::{GitPackRemote, RealFs};
 
 struct Checkout(PathBuf);
 
+/// The object ID in `listed`, the type and ID that `git ls-tree` gives for one
+/// path. Empty when the commit has no folder there.
+fn tree_id(listed: &str) -> String {
+    listed
+        .trim()
+        .strip_prefix("tree ")
+        .unwrap_or_default()
+        .to_owned()
+}
+
 impl Drop for Checkout {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.0);
@@ -28,6 +38,61 @@ fn relative(path: &str) -> bool {
 }
 
 impl GitPackRemote {
+    /// Runs one git command in `checkout`, a clone of `url`.
+    fn git_in(
+        &self,
+        checkout: &Checkout,
+        url: &str,
+        command: &[&str],
+        cancel: &dyn CancelToken,
+    ) -> Result<String, CoreError> {
+        let directory = checkout.0.to_string_lossy();
+        let mut args = vec!["-C", directory.as_ref()];
+        args.extend_from_slice(command);
+        self.git(&args, cancel)
+            .map_err(|e| CoreError::new(ErrorCode::ExecutionFailed, e.text(url)))
+    }
+
+    /// Fetches `reference` of `url` without file contents into a new
+    /// temporary clone, and gives the commit it names.
+    fn fetch_commit(
+        &self,
+        url: &str,
+        reference: &str,
+        with_history: bool,
+        cancel: &dyn CancelToken,
+    ) -> Result<(Checkout, String), CoreError> {
+        if !(url.starts_with("https://")
+            || url.starts_with("http://")
+            || url.starts_with("ssh://")
+            || url.starts_with("git://")
+            || url.starts_with("git@"))
+            || reference.starts_with('-')
+            || reference.is_empty()
+        {
+            return Err(invalid("Invalid Git source, skill folder, or ref"));
+        }
+        let temporary =
+            std::env::temp_dir().join(format!("skill-studio-fork-{}", ulid::Ulid::generate()));
+        std::fs::create_dir(&temporary).map_err(|e| CoreError::io(&temporary, e))?;
+        let checkout = Checkout(temporary);
+        let git = |command: &[&str]| self.git_in(&checkout, url, command, cancel);
+        git(&["init", "--quiet"])?;
+        git(&["remote", "add", "origin", url])?;
+        git(&["config", "remote.origin.promisor", "true"])?;
+        git(&["config", "remote.origin.partialclonefilter", "blob:none"])?;
+        let mut args = vec!["fetch", "--quiet", "--no-tags", "--filter=blob:none"];
+        if !with_history {
+            args.extend(["--depth", "1"]);
+        }
+        args.extend(["origin", reference]);
+        git(&args)?;
+        let commit = git(&["rev-parse", "FETCH_HEAD^{commit}"])?
+            .trim()
+            .to_owned();
+        Ok((checkout, commit))
+    }
+
     fn fetch_tree(
         &self,
         url: &str,
@@ -43,43 +108,12 @@ impl GitPackRemote {
                 reference.unwrap_or("HEAD")
             }
         };
-        if !(url.starts_with("https://")
-            || url.starts_with("http://")
-            || url.starts_with("ssh://")
-            || url.starts_with("git://")
-            || url.starts_with("git@"))
-            || !relative(path)
-            || url.starts_with('-')
-            || reference.starts_with('-')
-            || reference.is_empty()
-        {
+        if !relative(path) {
             return Err(invalid("Invalid Git source, skill folder, or ref"));
         }
-        let temporary =
-            std::env::temp_dir().join(format!("skill-studio-fork-{}", ulid::Ulid::generate()));
-        std::fs::create_dir(&temporary).map_err(|e| CoreError::io(&temporary, e))?;
-        let checkout = Checkout(temporary);
-        let directory = checkout.0.to_string_lossy();
-        let git = |command: &[&str]| {
-            let mut args = vec!["-C", directory.as_ref()];
-            args.extend_from_slice(command);
-            self.git(&args, cancel)
-                .map_err(|e| CoreError::new(ErrorCode::ExecutionFailed, e.text(url)))
-        };
-        git(&["init", "--quiet"])?;
-        git(&["remote", "add", "origin", url])?;
-        git(&["config", "remote.origin.promisor", "true"])?;
-        git(&["config", "remote.origin.partialclonefilter", "blob:none"])?;
-        let mut args = vec!["fetch", "--quiet", "--no-tags", "--filter=blob:none"];
-        if !matches!(revision, ForkRevision::Installed { .. }) {
-            args.extend(["--depth", "1"]);
-        }
-        args.extend(["origin", reference]);
-        git(&args)?;
-
-        let mut commit = git(&["rev-parse", "FETCH_HEAD^{commit}"])?
-            .trim()
-            .to_owned();
+        let with_history = matches!(revision, ForkRevision::Installed { .. });
+        let (checkout, mut commit) = self.fetch_commit(url, reference, with_history, cancel)?;
+        let git = |command: &[&str]| self.git_in(&checkout, url, command, cancel);
         if let ForkRevision::Installed { updated_at, .. } = revision {
             if !updated_at.is_empty() {
                 let until = format!("--before={updated_at}");
@@ -99,14 +133,9 @@ impl GitPackRemote {
                 "--",
                 path,
             ])?;
-            let tree_id = listed
-                .trim()
-                .strip_prefix("tree ")
-                .unwrap_or_default()
-                .to_owned();
             return Ok(ForkTree {
                 commit,
-                tree_id,
+                tree_id: tree_id(&listed),
                 files: Vec::new(),
             });
         }
@@ -195,6 +224,61 @@ impl ForkRemote for GitPackRemote {
     ) -> Result<String, CoreError> {
         self.fetch_tree(url, path, ForkRevision::Commit(revision), cancel, true)
             .map(|snapshot| snapshot.tree_id)
+    }
+    fn trees_at(
+        &self,
+        url: &str,
+        paths: &[&str],
+        revision: &str,
+        cancel: &dyn CancelToken,
+    ) -> Result<Vec<String>, CoreError> {
+        let (checkout, commit) = self.fetch_commit(url, revision, false, cancel)?;
+        let git = |command: &[&str]| self.git_in(&checkout, url, command, cancel);
+        let is_root = |path: &str| path.is_empty() || path == ".";
+        let folders: Vec<&str> = paths
+            .iter()
+            .copied()
+            .filter(|path| !is_root(path))
+            .collect();
+        if !folders.iter().all(|path| relative(path)) {
+            return Err(invalid("Invalid Git source, skill folder, or ref"));
+        }
+        let mut ids = std::collections::HashMap::new();
+        if !folders.is_empty() {
+            let mut command = vec![
+                "--literal-pathspecs",
+                "ls-tree",
+                "-z",
+                "--format=%(objecttype) %(objectname)%x09%(path)",
+                &commit,
+                "--",
+            ];
+            command.extend(&folders);
+            for row in git(&command)?.split('\0') {
+                if let Some((object, path)) = row.split_once('\t') {
+                    ids.insert(path.to_owned(), tree_id(object));
+                }
+            }
+        }
+        let root = if folders.len() < paths.len() {
+            git(&["rev-parse", &format!("{commit}^{{tree}}")])?
+                .trim()
+                .to_owned()
+        } else {
+            String::new()
+        };
+        Ok(paths
+            .iter()
+            .map(|path| {
+                if is_root(path) {
+                    root.clone()
+                } else {
+                    ids.get(path.trim_end_matches('/'))
+                        .cloned()
+                        .unwrap_or_default()
+                }
+            })
+            .collect())
     }
 }
 

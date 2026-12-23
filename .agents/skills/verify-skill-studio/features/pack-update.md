@@ -11,7 +11,7 @@ A user updates every skill of a pack, or of every pack. The skills.sh skills of 
 ## How to get to it (user POV)
 
 - `skill-studio pack update <source>` or `pack update --all`.
-- `skill-studio update --skill a --skill b --method skills-sh`.
+- `skill-studio update a b`, or `update --all`.
 - Desktop: Packs → a row's Update, or Update all; Home → Update all.
 
 ## Driving it with control-skill-studio

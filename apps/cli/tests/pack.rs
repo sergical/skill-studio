@@ -52,7 +52,7 @@ fn pack_list_gives_the_same_packs_on_cli_and_mcp_or_the_surfaces_drift() {
 
 #[cfg(unix)]
 #[test]
-fn pack_update_caps_the_total_plan_on_cli_and_mcp_before_running_owner_tools() {
+fn pack_update_caps_the_total_plan_over_mcp_only_before_running_owner_tools() {
     use std::os::unix::fs::PermissionsExt;
 
     let home = tempfile::tempdir().unwrap();
@@ -108,19 +108,17 @@ fn pack_update_caps_the_total_plan_on_cli_and_mcp_before_running_owner_tools() {
         );
         (cli, mcp["result"]["structuredContent"].clone())
     };
-    let (cli, mcp) = update(false);
-    assert_eq!(
-        [cli["errors"][0]["code"].as_str(), mcp["errors"][0]["code"].as_str()],
-        [Some("invalid_request"); 2],
-        "a 101-step plan must fail on CLI and MCP before updates (CLI status {}, MCP status {}, owner called {})",
-        cli["status"], mcp["status"], root.join("bin/owner-called").exists(),
-    );
-    for result in [&cli, &mcp] {
-        assert!(result["errors"][0]["message"]
-            .as_str()
-            .unwrap()
-            .contains("101 skills"));
-    }
+    let (cli, _) = update(true);
+    let mcp = headless::mcp_with_env(root, "pack_update", &json!({"all": true}), &env);
+    let mcp = &mcp["result"]["structuredContent"];
+    assert_eq!(mcp["errors"][0]["code"], "invalid_request", "{mcp}");
+    assert!(mcp["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("101 skills"));
+    // A person's own command updates them all, as the desktop does.
+    assert_eq!(cli["status"], "ok", "{}", cli["errors"]);
+    assert_eq!(cli["data"]["steps"].as_array().unwrap().len(), 101);
     assert!(!root.join("bin/owner-called").exists());
 
     lock("project/", "project/skills-lock.json", 1, 50);
@@ -164,7 +162,18 @@ fn pack_show_reports_one_pack_and_names_a_missing_source_on_cli_and_mcp_or_fails
 #[test]
 fn pack_dry_runs_give_the_same_plan_on_cli_and_mcp_and_change_nothing_or_the_surfaces_drift() {
     let home = home();
-    let lock = std::fs::read(home.path().join(".agents/.skill-lock.json")).unwrap();
+    // Another skill of the same scope, which no case below names.
+    let lock_path = home.path().join(".agents/.skill-lock.json");
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+    let mut row = lock["skills"]["tracked"].clone();
+    row["source"] = json!("owner/unnamed");
+    row["sourceUrl"] = json!("https://github.com/owner/unnamed.git");
+    lock["skills"]["unnamed"] = row;
+    std::fs::write(&lock_path, lock.to_string()).unwrap();
+    let skill = "---\nname: unnamed\ndescription: A test skill.\n---\n";
+    write(home.path(), ".agents/skills/unnamed/SKILL.md", skill);
+    let lock = std::fs::read(&lock_path).unwrap();
     let cases = [
         (
             vec![
@@ -185,6 +194,12 @@ fn pack_dry_runs_give_the_same_plan_on_cli_and_mcp_and_change_nothing_or_the_sur
             vec!["pack", "update", "owner/repo", "--dry-run"],
             "pack_update",
             json!({ "source": "owner/repo", "dry_run": true }),
+            json!([["tracked", "skipped"]]),
+        ),
+        (
+            vec!["update", "tracked", "--dry-run"],
+            "pack_update",
+            json!({ "skills": ["tracked"], "dry_run": true }),
             json!([["tracked", "skipped"]]),
         ),
         (

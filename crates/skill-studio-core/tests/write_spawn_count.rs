@@ -270,7 +270,7 @@ fn a_failed_batched_update_fails_every_skill_in_it_and_spawns_once() {
     let report = ops::pack_update(&rt, &ctx(), &update_pack()).unwrap();
 
     assert_eq!(cli.calls().len(), 1, "{:#?}", cli.calls());
-    assert_eq!(report.status(), OpStatus::Partial);
+    assert_eq!(report.status(), OpStatus::Error);
     assert_eq!(report.errors().len(), SKILLS.len());
     std::fs::remove_dir_all(&home).ok();
 }

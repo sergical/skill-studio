@@ -172,7 +172,7 @@ function skipReason(pack: Pack, row: PackSkill, action: StepAction, snapshot: Sk
     );
     if (!hasUniversal) return "no copy in .agents/skills to remove";
   }
-  return row.edited ? "has local edits, which the owner tool would overwrite or delete" : null;
+  return row.edited ? "has local edits that this would overwrite or delete" : null;
 }
 
 function report(dryRun: boolean, action: StepAction, steps: PackStep[]): PackActionReport {

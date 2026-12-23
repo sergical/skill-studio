@@ -109,7 +109,7 @@ fn scan_ignores_a_stale_agents_toml_inside_the_project_agents_folder_or_names_th
     assert_ne!(alpha_owner(Arc::new(fs)), LifecycleOwnerKind::Dotagents);
 }
 
-/// Answers every commit lookup with one newer commit and records the ask.
+/// The default branch has one newer commit; the tag `v1` stays at `old`.
 struct NewerCommitLookup;
 
 impl CommitLookup for NewerCommitLookup {
@@ -117,11 +117,11 @@ impl CommitLookup for NewerCommitLookup {
         &self,
         repo: &str,
         path: &str,
-        _at: Option<&str>,
+        at: Option<&str>,
     ) -> Result<Option<CommitInfo>, CoreError> {
         assert_eq!((repo, path), ("o/r", "skills/alpha"));
         Ok(Some(CommitInfo {
-            sha: "new".to_string(),
+            sha: if at == Some("v1") { "old" } else { "new" }.to_string(),
             committed_at: None,
         }))
     }
@@ -176,4 +176,33 @@ fn outdated_resolves_a_project_dotagents_skill_against_its_own_root_lock_or_repo
         "record: {record:?}"
     );
     assert_eq!(record.installed_commit.as_deref(), Some("old"));
+}
+
+/// Flow: `outdated`, then the update command it ends with, for a skill that
+/// `agents.toml` keeps on the release tag `v1`.
+/// Expectation: the skill is listed as pinned, and one with no pin is not.
+/// Failure means the printed command installs the same tag again, and
+/// `outdated` lists the skill forever.
+#[test]
+fn outdated_names_a_skill_on_a_release_tag_as_pinned_and_not_as_one_to_update_by_name() {
+    let pinned = |manifest: &[u8]| {
+        let fs = project_with_alpha()
+            .file("/home/proj/agents.toml", manifest)
+            .file("/home/proj/agents.lock", &lock_pinned_at("old"))
+            .build_fs();
+        ops::outdated(
+            &runtime(Arc::new(fs)),
+            &ctx(),
+            &ScanRequest::default(),
+            &UnusedTreeLookup,
+            &NewerCommitLookup,
+            &UnusedPluginLookup,
+        )
+        .expect("outdated")
+        .updated_elsewhere
+        .remove("alpha")
+    };
+    let on_tag = [MANIFEST, b"ref = \"v1\"\n"].concat();
+    assert_eq!(pinned(&on_tag), Some(ops::UpdatedElsewhere::Pinned));
+    assert_eq!(pinned(MANIFEST), None);
 }

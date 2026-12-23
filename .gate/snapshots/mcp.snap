@@ -1519,12 +1519,25 @@
           "description": "Return the plan and change nothing.",
           "type": "boolean"
         },
+        "overwrite_edits": {
+          "default": false,
+          "description": "Also update skills with local edits, which the new files replace.\nUndo puts the edits back.",
+          "type": "boolean"
+        },
         "project_path": {
           "description": "Only this tracked project. Absent: the home and every tracked project.",
           "type": [
             "string",
             "null"
           ]
+        },
+        "skills": {
+          "default": [],
+          "description": "Only these skills, by name. Without `source`, from any pack.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "source": {
           "description": "Pack source as `pack_list` reports it.",

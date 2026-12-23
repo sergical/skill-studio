@@ -11,9 +11,11 @@ use skill_studio_core::dto::{
 };
 use skill_studio_core::frontmatter_repair::UNQUOTED_COLON_NOTE;
 use skill_studio_core::identity::{RootScope, SkillName};
+use skill_studio_core::ops::{OutdatedReport, UpdatedElsewhere};
 use skill_studio_core::ops_skill_links::{
     LinkState, ResolvedLink, SkillLinksReport, SkillLinksRequest,
 };
+use skill_studio_core::plugin_release::InstalledPlugin;
 use skill_studio_core::scope::ScopePathDisplay;
 use skill_studio_core::skill_links::LinkStrength;
 use skill_studio_core::skill_update_check::{Currency, OutdatedRecord};
@@ -446,8 +448,9 @@ fn versions<'a>(pairs: &Pairs<'a>) -> Vec<Vec<&'a Path>> {
 }
 
 /// `outdated`: the skills with an update, then why the rest could not be
-/// checked.
-pub(super) fn outdated_text(records: &BTreeMap<String, OutdatedRecord>, view: &View<'_>) -> String {
+/// checked, then the command that updates the skills in the table.
+pub(super) fn outdated_text(report: &OutdatedReport, view: &View<'_>) -> String {
+    let records = &report.records;
     let with = |currency: Currency| -> Vec<(&String, &OutdatedRecord)> {
         records
             .iter()
@@ -476,6 +479,7 @@ pub(super) fn outdated_text(records: &BTreeMap<String, OutdatedRecord>, view: &V
         ));
     }
     let mut out = format!("{} {}.\n", view.style.bold(&verdict), joined(&parts));
+    let mut next = String::new();
 
     if !updates.is_empty() {
         let short = |version: &Option<String>| match version.as_deref() {
@@ -504,6 +508,66 @@ pub(super) fn outdated_text(records: &BTreeMap<String, OutdatedRecord>, view: &V
             table(view.style, &rows),
             more(view.style, shown, updates.len())
         );
+        let (elsewhere, listed): (BTreeSet<&String>, BTreeSet<&String>) = updates[..shown]
+            .iter()
+            .map(|(name, _)| *name)
+            .partition(|name| report.updated_elsewhere.contains_key(*name));
+        if !listed.is_empty() {
+            let with: BTreeSet<&String> = listed
+                .iter()
+                .filter_map(|name| report.together.get(*name))
+                .flatten()
+                .filter(|name| !listed.contains(name))
+                .collect();
+            if !with.is_empty() {
+                next = format!(
+                    "\ndotagents updates all its skills at once, so this command names {} more.",
+                    grouped(with.len() as u64)
+                );
+            }
+            let names: Vec<String> = listed
+                .into_iter()
+                .chain(with)
+                .map(|name| shell_word(name))
+                .collect();
+            let update = command(&format!("update {}", names.join(" ")));
+            let _ = writeln!(next, "\nUpdate: {update}");
+        }
+        let mut plugins: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut pinned = Vec::new();
+        let mut skipped: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for name in elsewhere {
+            match &report.updated_elsewhere[name] {
+                UpdatedElsewhere::Plugin(installs) => {
+                    let update: Vec<String> = installs.iter().map(plugin_update).collect();
+                    plugins
+                        .entry(update.join(" && "))
+                        .or_default()
+                        .push(name.clone());
+                }
+                UpdatedElsewhere::Pinned => pinned.push(name.clone()),
+                UpdatedElsewhere::Skipped(why) => {
+                    skipped.entry(why).or_default().push(name.clone());
+                }
+            }
+        }
+        for (update, names) in plugins {
+            let _ = writeln!(
+                next,
+                "\nFrom a plugin: {}. Update it: {update}",
+                joined(&names)
+            );
+        }
+        for (why, names) in skipped {
+            let _ = writeln!(next, "\nUpdate skips {}: {why}.", joined(&names));
+        }
+        if !pinned.is_empty() {
+            let _ = writeln!(
+                next,
+                "\nPinned in agents.toml: {}. Change ref there to update.",
+                joined(&pinned)
+            );
+        }
     }
 
     if !unknown.is_empty() {
@@ -533,7 +597,26 @@ pub(super) fn outdated_text(records: &BTreeMap<String, OutdatedRecord>, view: &V
     }
     let names: Vec<String> = missing.iter().map(|(name, _)| (*name).clone()).collect();
     out.push_str(&view.names("In a lock file, but the folder is missing", &names));
+    out.push_str(&next);
     out
+}
+
+/// The command that updates one plugin install. Claude Code compares it with
+/// its own copy of the marketplace, so that is refreshed first, and finds a
+/// project's install only from the project's folder.
+fn plugin_update(install: &InstalledPlugin) -> String {
+    let marketplace = shell_word(&install.marketplace);
+    let plugin = shell_word(&format!("{}@{}", install.name, install.marketplace));
+    let update = format!(
+        "claude plugin marketplace update {marketplace} && claude plugin update {plugin} -s {}",
+        shell_word(&install.scope)
+    );
+    match &install.project_path {
+        Some(project) if install.scope != "user" => {
+            format!("(cd {} && {update})", shell_word(project))
+        }
+        _ => update,
+    }
 }
 
 /// An error about a project's lock file without the project's folder, so the

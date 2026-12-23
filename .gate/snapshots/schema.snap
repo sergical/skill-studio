@@ -6758,7 +6758,7 @@
   },
   "crates/skill-studio-core/schema/pack_update_request.schema.json": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "Input for `pack_update`. Give `source` or `all`, not both.",
+    "description": "Input for `pack_update`. Give `source`, `skills` or both, or `all` alone.",
     "properties": {
       "all": {
         "default": false,
@@ -6770,6 +6770,11 @@
         "description": "Return the plan and change nothing.",
         "type": "boolean"
       },
+      "overwrite_edits": {
+        "default": false,
+        "description": "Also update skills with local edits, which the new files replace.\nUndo puts the edits back.",
+        "type": "boolean"
+      },
       "project_path": {
         "default": null,
         "description": "Only this tracked project. Absent: the home and every tracked project.",
@@ -6777,6 +6782,14 @@
           "string",
           "null"
         ]
+      },
+      "skills": {
+        "default": [],
+        "description": "Only these skills, by name. Without `source`, from any pack.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
       },
       "source": {
         "default": null,

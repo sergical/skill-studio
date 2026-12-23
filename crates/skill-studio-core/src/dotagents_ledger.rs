@@ -33,6 +33,9 @@ pub struct DotagentsSkill {
     /// "owner/repo", when `source` points at a GitHub repo. `None` for other
     /// hosts (or a source shape we don't recognize).
     pub github_repo: Option<String>,
+    /// The Git URL dotagents resolved `source` to. It is not GitHub when the
+    /// user made another host the default for `owner/repo` sources.
+    pub resolved_url: Option<String>,
     /// Resolved install path, relative to the skill's source.
     pub path: String,
     /// Commit `agents.lock` resolved this skill to, if recorded.
@@ -40,6 +43,9 @@ pub struct DotagentsSkill {
     /// The `ref` declared in `agents.toml` for this skill's `[[skills]]` row.
     /// Includes the pin of a wildcard that supplied the locked skill.
     pub declared_ref: Option<String>,
+    /// The `source` of this skill's own `[[skills]]` row. It differs from
+    /// `source` when the row changed after the last install.
+    pub declared_source: Option<String>,
     /// True when `agents.toml` has a `[[skills]]` row for this name at all -
     /// false for a wildcard (`--all`) entry, which `update_skill` re-installs
     /// with `dotagents install` instead of a per-skill `dotagents add`.
@@ -60,8 +66,11 @@ struct AgentsLock {
 struct LockedSkill {
     source: String,
     #[serde(default)]
-    resolved_path: Option<String>,
+    resolved_url: Option<String>,
     #[serde(default)]
+    resolved_path: Option<String>,
+    /// Older versions of dotagents wrote it as `commit`.
+    #[serde(default, alias = "commit")]
     resolved_commit: Option<String>,
 }
 
@@ -257,10 +266,34 @@ pub fn is_local_path_source(source: &str) -> bool {
     source.starts_with("path:")
 }
 
+/// The folder a `path:` source names, for the `agents.toml` in `dir`.
+pub(crate) fn local_source_folder(source: &str, dir: &Path) -> Option<PathBuf> {
+    let path = source.strip_prefix("path:")?;
+    Some(normalize_path(&dir.join(path).to_string_lossy()).into())
+}
+
 impl DotagentsSkill {
     /// See [`is_local_path_source`].
     pub fn is_local_path(&self) -> bool {
         is_local_path_source(&self.source)
+    }
+
+    /// The folders that can hold this skill's source, for a `path:` source and
+    /// the `agents.toml` in `dir`; empty for any other source. A wildcard's
+    /// source holds many skills, and dotagents records which folder it took
+    /// only when the wildcard has a `path`.
+    pub(crate) fn local_source_folders(&self, dir: &Path) -> Vec<PathBuf> {
+        let Some(source) = local_source_folder(&self.source, dir) else {
+            return Vec::new();
+        };
+        if !self.path.is_empty() {
+            return vec![source.join(&self.path)];
+        }
+        let in_collection = [
+            source.join(&self.name),
+            source.join("skills").join(&self.name),
+        ];
+        [source].into_iter().chain(in_collection).collect()
     }
 }
 
@@ -321,9 +354,9 @@ pub fn read_dotagents_ledger(
         .skills
         .into_iter()
         .partition(|entry| entry.name == "*");
-    let declared_refs: HashMap<_, _> = named
+    let declared: HashMap<_, _> = named
         .into_iter()
-        .map(|entry| (entry.name, entry.r#ref))
+        .map(|entry| (entry.name, (entry.source, entry.r#ref)))
         .collect();
 
     let mut skills: Vec<DotagentsSkill> = lock
@@ -331,7 +364,7 @@ pub fn read_dotagents_ledger(
         .into_iter()
         .map(|(name, locked)| {
             let github_repo = github_repo_from_source(&locked.source);
-            let manifest_row = declared_refs.get(&name);
+            let manifest_row = declared.get(&name);
             let mut same_source = wildcards
                 .iter()
                 .filter(|row| sources_match(&row.source, &locked.source));
@@ -349,7 +382,9 @@ pub fn read_dotagents_ledger(
             } else {
                 first_supplier.is_some() && later_supplier.is_none()
             };
+            let declared_source = manifest_row.map(|(source, _)| source.clone());
             let declared_ref = manifest_row
+                .map(|(_, pin)| pin)
                 .or_else(|| wildcard.map(|row| &row.r#ref))
                 .cloned()
                 .flatten();
@@ -358,9 +393,11 @@ pub fn read_dotagents_ledger(
                 name,
                 source: locked.source,
                 github_repo,
+                resolved_url: locked.resolved_url,
                 path: locked.resolved_path.unwrap_or_default(),
                 installed_commit: locked.resolved_commit,
                 declared_ref,
+                declared_source,
                 has_manifest_row,
                 supplied_by_wildcard: wildcard.is_some(),
                 can_detach,

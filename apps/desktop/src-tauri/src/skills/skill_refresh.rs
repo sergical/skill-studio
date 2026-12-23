@@ -4606,10 +4606,7 @@ mod tests {
     /// can change the registry rows the split wrote before the build.
     fn snapshot_of_split_foo(
         edit_registry: impl FnOnce(&mut serde_json::Value),
-    ) -> (
-        SkillSnapshot,
-        skill_studio_core::skill_update_check::Currency,
-    ) {
+    ) -> (SkillSnapshot, skill_studio_core::ops::OutdatedReport) {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let app_data = tmp.path().join("app-data");
@@ -4714,11 +4711,7 @@ mod tests {
             &NoCommits,
             &NoPlugins,
         )
-        .unwrap()
-        .records
-        .remove("foo")
-        .unwrap()
-        .currency;
+        .unwrap();
         skill_update_check::run_update_check(&home, &[], &app_data, &NewerTree, &NoCommits, None);
         let update_check_path = skill_update_check::update_check_path(&app_data);
 
@@ -4754,8 +4747,12 @@ mod tests {
         assert!(foo.has_update);
         assert_eq!(foo.update_owner_ids, vec!["owner:v1/global/foo"]);
         assert_eq!(
-            cli,
+            cli.records["foo"].currency,
             skill_studio_core::skill_update_check::Currency::UpdateAvailable
+        );
+        assert!(
+            cli.updated_elsewhere.contains_key("foo"),
+            "`skill-studio update foo` skips a skill with no shared copy"
         );
     }
 
@@ -4775,7 +4772,7 @@ mod tests {
         assert!(foo.deployments.iter().all(|d| d.owner_id.is_none()));
         assert!(!foo.has_update);
         assert_eq!(
-            cli,
+            cli.records["foo"].currency,
             skill_studio_core::skill_update_check::Currency::NotTracked
         );
     }

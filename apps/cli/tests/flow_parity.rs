@@ -1725,13 +1725,16 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         let copy = root.join(".agents/skills/shared");
         std::fs::create_dir_all(&copy).unwrap();
         std::fs::write(copy.join("SKILL.md"), Fixture::md("shared", "Shared")).unwrap();
+        let beside = root.join(".agents/skills/beside");
+        std::fs::create_dir_all(&beside).unwrap();
+        std::fs::write(beside.join("SKILL.md"), Fixture::md("beside", "Beside")).unwrap();
         std::fs::write(
             ledger.join("agents.toml"),
-            "[[skills]]\nname='shared'\nsource='org/pack'\n",
+            "[[skills]]\nname='shared'\nsource='org/pack'\n[[skills]]\nname='beside'\nsource='org/pack'\n",
         )
         .unwrap();
         let lock = format!(
-            "[skills.shared]\nsource='org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n"
+            "[skills.shared]\nsource='org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n[skills.beside]\nsource='org/pack'\nresolved_path='skills/beside'\nresolved_commit='current'\n"
         );
         std::fs::write(ledger.join("agents.lock"), lock).unwrap();
     }
@@ -1761,4 +1764,31 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         assert_eq!(row["installed_commit"], "old");
         assert_eq!(row["latest_commit"], "current");
     }
+
+    // dotagents updates `beside` with `shared`, so the printed command works
+    // only when it names both.
+    for tool in ["node", "npx"] {
+        std::fs::write(home.join(tool), "#!/bin/sh\necho v22.0.0\n").unwrap();
+        std::fs::set_permissions(home.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let shown = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        .args(["outdated", "--project", project.to_str().unwrap()])
+        .args(["--home", home.to_str().unwrap()])
+        .envs(env.iter().cloned())
+        .output()
+        .unwrap();
+    let shown = String::from_utf8(shown.stdout).unwrap();
+    let last = shown.trim_end().lines().last().unwrap();
+    let (_, update) = last.split_once("skill-studio ").unwrap();
+    let mut args: Vec<_> = update.split_whitespace().collect();
+    // There is no git here to check the files for edits with.
+    args.extend(["--dry-run", "--overwrite-edits"]);
+    let plan = headless::cli_request(&home, &args, &env, false);
+    let steps = plan["data"]["steps"].as_array().unwrap();
+    assert!(
+        steps
+            .iter()
+            .any(|step| step["skill"] == "shared" && step["state"]["state"] == "planned"),
+        "{shown}\n{plan}"
+    );
 }

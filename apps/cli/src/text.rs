@@ -157,6 +157,16 @@ pub(crate) fn joined(items: &[String]) -> String {
     }
 }
 
+/// The first ten names of a list, and how many it leaves out.
+pub(crate) fn first_names(names: &[String]) -> String {
+    match names.split_at_checked(DEFAULT_ROWS) {
+        Some((shown, rest)) if !rest.is_empty() => {
+            format!("{} and {} more", shown.join(", "), rest.len())
+        }
+        _ => joined(names),
+    }
+}
+
 /// `text` with every path under `home` starting with `~`.
 pub(crate) fn fold_home(text: &str, home: &Path) -> String {
     let home = home.display().to_string();
@@ -271,10 +281,12 @@ pub(crate) fn also_undoes(skills: &[String]) -> String {
     }
 }
 
-/// The command the user ran, with `flag` added.
+/// The command the user ran, with `flag` added. It is what they do next, so
+/// it does not keep `--dry-run`.
 pub(crate) fn rerun_with(flag: &str) -> String {
     let words: Vec<String> = std::env::args()
         .skip(1)
+        .filter(|arg| arg != "--dry-run")
         .map(|arg| shell_word(&arg))
         .collect();
     format!("{} {} {flag}", program(), words.join(" "))

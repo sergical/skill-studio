@@ -149,6 +149,8 @@ async function packActionCall(
       return packUpdate({
         source: intent.source,
         all: intent.source === null,
+        skills: [],
+        overwrite_edits: false,
         project_path: null,
         dry_run: dryRun,
       });
