@@ -902,7 +902,7 @@ while True: pass
             .trim()
             .parse()
             .unwrap();
-        let alive = process_running(pid);
+        let alive = keeps_running(pid);
         drop(fixture);
         assert_eq!(result.unwrap().stdout.trim(), "1.2.3");
         assert!(!alive, "redirected child survived normal exit");
@@ -1014,7 +1014,7 @@ while True:
             .trim()
             .parse()
             .unwrap();
-        let alive = process_running(pid);
+        let alive = keeps_running(pid);
         drop(fixture);
         assert!(
             matches!(result, Err(error) if error.code == skill_studio_core::ErrorCode::Cancelled)
@@ -1572,6 +1572,19 @@ int main(int argc, char **argv) {
         }
     }
 
+    /// A killed process ends a moment after the signal is sent, so this gives
+    /// it time.
+    fn keeps_running(pid: u32) -> bool {
+        let start = Instant::now();
+        while process_running(pid) {
+            if start.elapsed() > Duration::from_secs(10) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
     fn process_running(pid: u32) -> bool {
         let pid = sysinfo::Pid::from_u32(pid);
         let mut system = sysinfo::System::new().expect("process inspector");
@@ -1610,7 +1623,7 @@ int main(int argc, char **argv) {
             .unwrap_or_default()
             .trim()
             .parse::<u32>();
-        let alive = pid.as_ref().is_ok_and(|pid| process_running(*pid));
+        let alive = pid.as_ref().is_ok_and(|pid| keeps_running(*pid));
         drop(fixture);
         worker.join().unwrap().ok();
         let output = result
