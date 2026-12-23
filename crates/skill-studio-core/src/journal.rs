@@ -754,6 +754,12 @@ pub fn reconcile(
     Ok(report)
 }
 
+/// Whether a crash left a plan in `home`'s journal. Needs no lease.
+pub fn scope_journal_has_pending(home: &Path, fs: Arc<dyn ScopeFs>) -> Result<bool, CoreError> {
+    let journal = FsJournal::new(crate::ops_install::journal_root(home), fs);
+    Ok(!journal.pending()?.is_empty())
+}
+
 /// Recovers the core journal using the same trusted roots and lease as a write.
 pub fn reconcile_scope_journal(
     rt: &crate::ports::Runtime,

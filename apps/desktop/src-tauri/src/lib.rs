@@ -65,6 +65,7 @@ pub fn open_event_store_at(
 fn reconcile_event_store_at_startup(
     store: &skills::event_store::EventStore,
     home: &Path,
+    data_root: &Path,
     guard: &skills::write_lease::WriteLeaseGuard,
     scope: &skill_studio_core::scope::NormalizedScope,
 ) {
@@ -94,7 +95,7 @@ fn reconcile_event_store_at_startup(
                     row.id, row.kind, row.status
                 );
             }
-            if let Err(error) = recover_interrupted_conversions(home, guard) {
+            if let Err(error) = recover_interrupted_conversions(home, data_root, guard) {
                 eprintln!(
                     "[event_store] folder conversion and independent copy recovery did not run: {error}"
                 );
@@ -108,13 +109,10 @@ fn reconcile_event_store_at_startup(
                     Vec::new()
                 });
             for row in &repair_rows {
-                if let Err(error) = dirs::home_dir()
-                    .ok_or_else(|| "Could not find home directory".to_string())
-                    .and_then(|home| {
-                        skills::skill_frontmatter_repair::reconcile_interrupted_frontmatter_repair(
-                            store, &home, row, guard,
-                        )
-                    })
+                if let Err(error) =
+                    skills::skill_frontmatter_repair::reconcile_interrupted_frontmatter_repair(
+                        store, home, row, guard,
+                    )
                 {
                     eprintln!(
                         "[event_store] frontmatter repair recovery for {} needs review: {error}",
@@ -132,10 +130,10 @@ fn reconcile_event_store_at_startup(
 /// startup lease, through the same core recovery every core write runs.
 fn recover_interrupted_conversions(
     home: &Path,
+    data_root: &Path,
     guard: &skills::write_lease::WriteLeaseGuard,
 ) -> Result<(), String> {
-    let rt =
-        skills::core_runtime::build_runtime_write_at(home, &skills::core_runtime::data_root())?;
+    let rt = skills::core_runtime::build_runtime_write_at(home, data_root)?;
     let Some(mut store) = rt
         .ports
         .history
@@ -159,6 +157,76 @@ fn recover_interrupted_conversions(
         );
     }
     Ok(())
+}
+
+/// Finishes what a crash left half done before any command may run. That needs
+/// every scope root's lease, which a scan, this app's own first one included,
+/// can hold for many seconds. So with nothing left behind, commands may run at
+/// once. The retry of an interrupted folder change and the cleanup of old
+/// backups wait for the lease on their own thread.
+fn recover_at_startup(
+    store: &skills::event_store::EventStore,
+    home: &Path,
+    data_root: &Path,
+    lease: skills::write_lease::WriteLease,
+) -> Result<(), String> {
+    let fs = std::sync::Arc::new(skill_studio_host::RealFs::new());
+    let nothing_left = store.has_unfinished_changes() == Ok(false)
+        && matches!(
+            skill_studio_core::journal::scope_journal_has_pending(home, fs),
+            Ok(false)
+        );
+    if !nothing_left {
+        return run_startup_recovery(home, data_root, &lease, |guard, scope| {
+            reconcile_event_store_at_startup(store, home, data_root, guard, scope);
+            reconcile_core_journal_at_startup(store, guard)
+        });
+    }
+    let (home, app_data, data_root) = (
+        home.to_path_buf(),
+        store.app_data.clone(),
+        data_root.to_path_buf(),
+    );
+    let cleanup = move || {
+        let db_path = skills::core_runtime::history_db_path(&data_root);
+        let store = skills::event_store::EventStore::open_with_db(&app_data, &db_path)?;
+        run_startup_recovery(&home, &data_root, &lease, |guard, _| {
+            if let Err(error) = recover_interrupted_conversions(&home, &data_root, guard) {
+                eprintln!("[event_store] folder conversion and independent copy recovery did not run: {error}");
+            }
+            store.retain_backups(guard.as_exclusive_guard());
+            Ok(())
+        })
+    };
+    std::thread::Builder::new()
+        .name("skill-studio-startup-cleanup".into())
+        .spawn(move || {
+            if let Err(error) = cleanup() {
+                eprintln!("[event_store] startup cleanup deferred: {error}");
+            }
+        })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// Runs `work` and then the core journal's own recovery and cleanup, under
+/// every trusted scope root's lease.
+fn run_startup_recovery(
+    home: &Path,
+    data_root: &Path,
+    lease: &skills::write_lease::WriteLease,
+    work: impl FnOnce(
+        &skills::write_lease::WriteLeaseGuard,
+        &skill_studio_core::scope::NormalizedScope,
+    ) -> Result<(), String>,
+) -> Result<(), String> {
+    let runtime =
+        skills::core_runtime::build_runtime_write_at_with_search_dirs(home, data_root, Vec::new())?;
+    let guard = lease.acquire_for_startup(&runtime.scope.lease_keys())?;
+    work(&guard, &runtime.scope)?;
+    skill_studio_core::journal::reconcile_scope_journal(&runtime, guard.as_exclusive_guard())
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 /// Recovers the desktop journal under the startup coordinator's lease.
@@ -360,22 +428,12 @@ pub fn run() {
 
             let recovery_state =
                 skills::event_commands::EventStoreState::with_recovery(event_store, |store| {
-                    let home = dirs::home_dir().ok_or("Could not find home directory")?;
-                    let runtime = skills::core_runtime::build_runtime_write_at_with_search_dirs(
-                        &home,
+                    recover_at_startup(
+                        store,
+                        &dirs::home_dir().ok_or("Could not find home directory")?,
                         &skills::core_runtime::data_root(),
-                        Vec::new(),
-                    )?;
-                    let lease = skills::write_lease::WriteLease::default();
-                    let guard = lease.acquire_for_startup(&runtime.scope.lease_keys())?;
-                    reconcile_event_store_at_startup(store, &home, &guard, &runtime.scope);
-                    reconcile_core_journal_at_startup(store, &guard)?;
-                    skill_studio_core::journal::reconcile_scope_journal(
-                        &runtime,
-                        guard.as_exclusive_guard(),
+                        skills::write_lease::WriteLease::default(),
                     )
-                    .map_err(|error| error.to_string())?;
-                    Ok(())
                 })
                 .map_err(std::io::Error::other)?;
             app.manage(recovery_state);
@@ -547,11 +605,113 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_openable_external_url, plan_new_window};
+    use super::{is_openable_external_url, plan_new_window, recover_at_startup};
     use tauri::webview::NewWindowResponse;
 
     fn parse(url: &str) -> tauri::Url {
         url.parse().expect("test URL parses")
+    }
+
+    /// Flow: the app opens while a scan holds the home folder's lease: its own
+    /// first scan, or an agent's. Expectation: with nothing to recover, commands
+    /// may run at once, and old backups go when the scan ends. After a crash in
+    /// the middle of a change, commands wait until recovery has the lease, at
+    /// that one start only. A failure means Home waits for the whole scan, old
+    /// backups pile up, or a command reads files a crash left half changed.
+    #[test]
+    fn only_an_unfinished_change_makes_startup_wait_for_a_running_scan() {
+        use skill_studio_core::backup_retention::BACKUP_RETENTION_COUNT;
+        use skill_studio_core::ports::{LeaseKey, LeaseMode, LeaseProvider};
+        use std::time::Duration;
+
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().canonicalize().unwrap();
+        let [home, app_data, data_root] = ["home", "app-data", "data"].map(|name| root.join(name));
+        let skill = home.join(".agents/skills/alpha");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "alpha").unwrap();
+        let open = || {
+            let db_path = crate::skills::core_runtime::history_db_path(&data_root);
+            crate::skills::event_store::EventStore::open_with_db(&app_data, &db_path).unwrap()
+        };
+        let start = || {
+            let (home, data_root) = (home.clone(), data_root.clone());
+            let store = open();
+            let (sent, ready) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let lease = crate::skills::write_lease::WriteLease::for_data_root(&data_root);
+                let _ = sent.send(recover_at_startup(&store, &home, &data_root, lease));
+            });
+            ready
+        };
+        let begin_scan = || {
+            let key = LeaseKey {
+                canonical_root: home.clone(),
+            };
+            skill_studio_host::FileLease::new(data_root.join("leases"))
+                .acquire(&[key], LeaseMode::Shared, Duration::from_secs(20))
+                .unwrap()
+        };
+        let draft = crate::skills::event_store::EventDraft {
+            kind: "park".into(),
+            skill: "alpha".into(),
+            harness: None,
+            scope: Some("global".into()),
+            project_path: None,
+            payload: serde_json::json!({}),
+            inverse: Some(serde_json::json!({ "op": "restore_backup", "path": skill })),
+            backup_dir: None,
+            restorable: true,
+        };
+        let backups: Vec<_> = (0..=BACKUP_RETENTION_COUNT)
+            .map(|_| {
+                let id = crate::skills::event_store::allocate_id();
+                open()
+                    .backup_paths(&id, std::slice::from_ref(&skill))
+                    .unwrap();
+                let backup_dir = format!("backups/{id}");
+                let backup = app_data.join(&backup_dir);
+                let old = crate::skills::event_store::EventDraft {
+                    backup_dir: Some(backup_dir),
+                    ..draft.clone()
+                };
+                open().record(&id, &old).unwrap();
+                open()
+                    .finish(&id, crate::skills::event_store::EventStatus::Done)
+                    .unwrap();
+                backup
+            })
+            .collect();
+        rusqlite::Connection::open(crate::skills::core_runtime::history_db_path(&data_root))
+            .unwrap()
+            .execute("UPDATE events SET ts = '2020-01-01T00:00:00+00:00'", [])
+            .unwrap();
+        let kept = || backups.iter().filter(|backup| backup.exists()).count();
+
+        let scan = begin_scan();
+        let ready = start().recv_timeout(Duration::from_secs(20));
+        assert_eq!(ready, Ok(Ok(())), "startup waited for the scan");
+        assert_eq!(kept(), backups.len());
+        drop(scan);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while kept() == backups.len() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(kept(), BACKUP_RETENTION_COUNT);
+
+        let scan = begin_scan();
+        let id = crate::skills::event_store::allocate_id();
+        open().record(&id, &draft).unwrap();
+        let recovering = start();
+        assert!(recovering.recv_timeout(Duration::from_millis(500)).is_err());
+        drop(scan);
+        let ready = recovering.recv_timeout(Duration::from_secs(20));
+        assert_eq!(ready, Ok(Ok(())));
+        assert_eq!(open().get(&id).unwrap().unwrap().status, "interrupted");
+
+        let _scan = begin_scan();
+        let ready = start().recv_timeout(Duration::from_secs(20));
+        assert_eq!(ready, Ok(Ok(())), "a settled crash slows every later start");
     }
 
     // Flow: a user clicks a target="_blank" link in a skill's markdown.

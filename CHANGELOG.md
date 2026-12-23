@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Errors start with `error:` and no longer print a correlation ID, except for an internal error.
 - `turn-off --check` answers in words and prints the command that does it. Use `--json` for the old output.
 - `links` and the MCP tools `skill` and `overview` answer sooner: they read the text of up to four skills at a time. On a computer with 563 skills, `skill` went from 6.1 s to 3.5 s.
+- The app shows your skills at once when it opens while a scan is running. It used to wait for that scan, 16 seconds in one recorded launch, to clean up after a crash even when there had been none.
 - MCP `overview` answers sooner: it takes the update count from checks saved in the last 6 hours, by the app or by an earlier `overview`, and asks GitHub only about skills they do not cover. `updates_from` says how old the check is. On the same computer it went from 12.6 s to 3.8 s.
 
 ### Fixed
