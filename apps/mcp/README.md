@@ -141,8 +141,9 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 ## Schema 2 writes
 
 `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`,
-`set_review` and `undo` answer in schema 2 too. Each but `undo` takes
-`skills`: up to 100 skill names, copy refs or full ids.
+`update`, `set_review` and `undo` answer in schema 2 too. Each but `undo`
+takes `skills`: up to 100 skill names, copy refs or full ids (`update` takes
+names only).
 
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
   it for the others. Codex, Claude Code and OpenCode get a line in their own
@@ -170,6 +171,12 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 - `split {skills}` gives every agent that reads a skill's shared folder its
   own copy, so no agent loses it; `warnings` says how updates reach the
   copies. To stop one agent loading it, use `turn_off`.
+- `update {skills}`, `update {pack}` or `update {all: true}` updates skills to
+  their source's latest with the tool that installed them, up to 100 at once.
+  `up_to_date` counts the skills with nothing newer, and `skipped` groups the
+  ones it left alone by reason. It skips skills with local edits unless
+  `overwrite_edits` is true. `openWorldHint: true`: it asks the sources and
+  runs `npx`.
 - `set_review {skills, date}` sets a review date (`YYYY-MM-DD`), or clears
   it with `none`. `review_set` and `review_clear` remain.
 
@@ -184,7 +191,9 @@ and failed answers as an error. These tools are destructive; `park`,
 `unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git
 whether it tracks a folder, and run dotagents for the skills it manages.
 
-These writes, `undo` included, take `dry_run: true`. The call runs as usual
+These writes, `undo` included, take `dry_run: true`. For `update`, that asks
+the sources and answers which skills would change, without `files`, because
+only the installing tool knows them. Every other call runs as usual
 against a view of the disk that keeps its changes in memory, and answers what
 it would answer with `dry_run: true`, no `undo`, and `files`: each path it
 would add, remove, move or change, as `{change, path, to?}` with the home

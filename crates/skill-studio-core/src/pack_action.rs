@@ -172,6 +172,9 @@ pub struct PackStep {
     /// One `dotagents install` can still have changed other skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchanged_by: Option<EventId>,
+    /// The change that a failed update wrote before it failed.
+    #[serde(skip)]
+    pub failed_after: Option<EventId>,
 }
 
 /// Result of `pack_add`, `pack_update`, and `pack_remove`.
@@ -261,6 +264,7 @@ pub fn pack_add(
                 });
                 PackStep {
                     unchanged_by: None,
+                    failed_after: None,
                     conflicts: Vec::new(),
                     source: req.source.clone(),
                     state: planned_or_skipped(
@@ -1177,6 +1181,7 @@ fn step(pack: &Pack, skill: &PackSkill, action: PackStepAction, skip: Option<Str
     PackStep {
         conflicts: Vec::new(),
         unchanged_by: None,
+        failed_after: None,
         source: pack.source.clone(),
         skill: skill.name.clone(),
         scope: skill.scope.clone(),
@@ -1274,6 +1279,9 @@ fn cancelled_or_failed(err: &CoreError) -> PackStepState {
 /// Runs one update batch per scope, keeping results tied to their requested
 /// step when two owner tools claim the same skill name. `owners` holds
 /// what each step runs with.
+/// Why an update that ran left a skill as it was.
+pub(crate) const ALREADY_UP_TO_DATE: &str = "already up to date";
+
 fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners: &[StepOwner]) {
     let mut by_scope: BTreeMap<RootScope, Vec<usize>> = BTreeMap::new();
     for (index, step) in steps.iter().enumerate() {
@@ -1312,17 +1320,20 @@ fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners
                                 } => format!(
                                     "already at {pin}, which agents.toml pins; change ref there to get a newer version"
                                 ),
-                                _ => "already up to date".to_string(),
+                                _ => ALREADY_UP_TO_DATE.to_string(),
                             },
                         }
                     }
                     Ok(done) => PackStepState::Done {
                         event_id: done.event_id.clone(),
                     },
-                    Err(err) => PackStepState::Failed {
-                        code: err.code,
-                        reason: err.text(),
-                    },
+                    Err(err) => {
+                        step.failed_after = err.completed_events().last().cloned();
+                        PackStepState::Failed {
+                            code: err.code,
+                            reason: err.text(),
+                        }
+                    }
                 };
             },
         );

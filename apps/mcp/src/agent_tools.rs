@@ -76,7 +76,9 @@ fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Valu
         // Writes never page; the fields of some writes only where `fields` lists them.
         properties.retain(|name, _| match name.as_str() {
             "page" => false,
-            "left" | "warnings" | "skipped" | "up_to_date" => fields.contains(&name.as_str()),
+            "left" | "warnings" | "skipped" | "skipped_total" | "up_to_date" => {
+                fields.contains(&name.as_str())
+            }
             _ => true,
         });
     }
@@ -717,7 +719,7 @@ impl SkillStudioServer {
         description = "Update skills to their source's latest, with the tool that installed them: skills by name, the skills of one pack (its source, as packs shows it), or all with a newer version. Skips skills with local edits unless overwrite_edits, and plugin skills, whose own update command it names. Answer: what changed, how many were up to date, what it skipped and why, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UpdateSkillsRequest>(),
-        output_schema = write_schema(&["where", "warnings", "skipped", "up_to_date"])
+        output_schema = write_schema(&["where", "warnings", "skipped", "skipped_total", "up_to_date"])
     )]
     async fn update(
         &self,
@@ -726,7 +728,13 @@ impl SkillStudioServer {
     ) -> CallToolResult {
         with_tool_progress(&context, || {
             run_agent_write("update", Operation::PackUpdate, req.detail, |rt, ctx| {
-                skill_studio_core::agent::update_skills::update(rt, ctx, &req)
+                let mut rt = rt.clone();
+                if req.dry_run {
+                    // It asks the sources, so it runs on the real disk; these
+                    // leases create no lock file there.
+                    rt.ports.leases = Arc::new(DryRunLeases::new(scope::resolve().1));
+                }
+                skill_studio_core::agent::update_skills::update(&rt, ctx, &req)
             })
         })
         .await

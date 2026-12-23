@@ -2998,24 +2998,24 @@ fn update_with_a_failed_final_read_keeps_a_failed_undoable_row_or_leaves_a_pendi
             fs,
         })),
     );
-    let error =
-        ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap_err();
+    std::fs::write(
+        home.join(".agents/.skill-lock.json"),
+        r#"{"version":3,"skills":{"alpha":{"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"fixture","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#,
+    )
+    .unwrap();
+    let request = serde_json::from_value(serde_json::json!({"skills": ["alpha"]})).unwrap();
+    let answer = skill_studio_core::agent::update_skills::update(&rt, &ctx(), &request).unwrap();
+    let failed = answer.failed.unwrap();
     assert!(
-        error.message.contains("updated") && error.message.contains("verification"),
-        "{error}"
+        failed.message.contains("updated") && failed.message.contains("verification"),
+        "{failed:?}"
     );
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].status, "failed");
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: events[0].id.clone(),
-            force: false,
-        },
-    )
-    .unwrap();
+    let handle = answer.undo.expect("an undo handle for the files it wrote");
+    let undo = serde_json::from_value(serde_json::json!({"handle": handle})).unwrap();
+    skill_studio_core::agent::writes::undo(&rt, &ctx(), &undo).unwrap();
     assert_eq!(
         std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap(),
         before

@@ -1451,14 +1451,14 @@ fn finish_update(
             session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, None)?;
-            return Err(update_verification_error(&error, &destination));
+            return Err(update_verification_error(&error, &destination, id));
         }
     };
     if let Err(error) = lock_result {
         session
             .store
             .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
-        return Err(update_verification_error(&error, &destination));
+        return Err(update_verification_error(&error, &destination, id));
     }
     let tree_hash_after = match tree_hash_after {
         Ok(hash) => hash,
@@ -1466,7 +1466,7 @@ fn finish_update(
             session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
-            return Err(update_verification_error(&error, &destination));
+            return Err(update_verification_error(&error, &destination, id));
         }
     };
     session
@@ -1481,10 +1481,10 @@ fn finish_update(
     })
 }
 
-fn update_verification_error(error: &CoreError, destination: &Path) -> CoreError {
+fn update_verification_error(error: &CoreError, destination: &Path, event: EventId) -> CoreError {
     CoreError::new(ErrorCode::Incomplete,
         format!("Skill updated, but verification failed: {error}. The failed event keeps its Undo backup.")
-    ).at(destination)
+    ).at(destination).with_completed_events(vec![event])
 }
 
 /// What [`update_split_copies`] needs: the skill and scope its copies were

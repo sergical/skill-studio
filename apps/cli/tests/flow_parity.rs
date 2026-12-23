@@ -9,6 +9,19 @@ mod undo_fixtures;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
+fn files_under(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() && !path.is_symlink() {
+            files.extend(files_under(&path));
+        }
+        files.push(path);
+    }
+    files.sort();
+    files
+}
+
 #[derive(Clone, Copy)]
 enum Surface {
     Cli,
@@ -1118,19 +1131,16 @@ esac
         }
         "Update one" | "Update all" if matches!(f.surface, Surface::Mcp) => {
             let all = flow == "Update all";
-            let mut skills = vec!["gamma"];
-            if all {
-                f.install("delta");
-                skills.push("delta");
-            }
+            f.install("delta");
+            let skills = if all {
+                vec!["gamma", "delta"]
+            } else {
+                vec!["gamma"]
+            };
             let row = json!({"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"fixture","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"});
-            let rows: serde_json::Map<_, _> = skills
-                .iter()
-                .map(|name| ((*name).to_owned(), row.clone()))
-                .collect();
             std::fs::write(
                 f.home.path().join(".agents/.skill-lock.json"),
-                json!({"version":3,"skills":rows}).to_string(),
+                json!({"version":3,"skills":{"gamma":row,"delta":row}}).to_string(),
             )
             .unwrap();
             // Without git no source answers, so `all` updates every skill.
@@ -1139,20 +1149,38 @@ esac
             let npx = bin.join("npx");
             std::fs::write(
                 &npx,
-                "#!/bin/sh\nfor file in \"$HOME\"/.agents/skills/*/SKILL.md; do echo Updated >> \"$file\"; done\n",
+                "#!/bin/sh\nfor name in \"$@\"; do\n  file=\"$HOME/.agents/skills/$name/SKILL.md\"\n  if [ -f \"$file\" ]; then echo Updated >> \"$file\"; fi\ndone\n",
             )
             .unwrap();
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
             let env = [("PATH".into(), bin.display().to_string())];
-            let request = if all {
+            let mut request = if all {
                 json!({"all":true})
             } else {
                 json!({"skills":skills})
             };
+            let updated = || {
+                ["gamma", "delta"].map(|name| {
+                    std::fs::read_to_string(f.path(name))
+                        .unwrap()
+                        .contains("Updated")
+                })
+            };
+            // A first preview creates nothing, lock files included.
+            for private in [".local", "Library"] {
+                let _ = std::fs::remove_dir_all(f.home.path().join(private));
+            }
+            let before = files_under(f.home.path());
+            request["dry_run"] = true.into();
+            let planned = f.raw_with_env(&[], "update", "update", &request, &env);
+            assert_eq!(files_under(f.home.path()), before, "{planned}");
+            request["dry_run"] = false.into();
             let answer = f.raw_with_env(&[], "update", "update", &request, &env);
             let changed = answer["changed"].as_array().unwrap();
+            assert_eq!(planned["changed"], answer["changed"]);
             assert_eq!(changed.len(), skills.len(), "{answer}");
+            assert_eq!(updated(), [true, all], "{answer}");
             let undone = f.raw(&[], "undo", "undo", &json!({"handle":answer["undo"]}));
             for name in skills {
                 assert!(changed.iter().any(|row| row["skill"] == name), "{answer}");

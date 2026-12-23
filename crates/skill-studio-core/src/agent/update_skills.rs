@@ -9,10 +9,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
-use crate::agent::writes::{Change, Failed, SkippedSkills, Unchanged, WriteAnswer};
+use crate::agent::writes::{Change, Failed, SkippedSkills, WriteAnswer};
 use crate::error::CoreError;
 use crate::identity::RootScope;
-use crate::pack_action::{pack_update_bounded, PackStep, PackStepState, PackUpdateRequest};
+use crate::pack_action::{
+    pack_update_bounded, PackStep, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE,
+};
 use crate::ports::{OpContext, Runtime};
 
 /// Input of `update`.
@@ -79,16 +81,16 @@ pub fn update(
     };
     let mut answer = WriteAnswer {
         dry_run: req.dry_run,
-        up_to_date: (report.up_to_date > 0).then_some(report.up_to_date),
         ..WriteAnswer::default()
     };
     let mut ids = Vec::new();
+    let mut up_to_date = report.up_to_date;
     let mut skipped: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for step in &report.steps {
         let place = place(step);
         let event = match &step.state {
             PackStepState::Done { event_id } => Some(event_id),
-            _ => step.unchanged_by.as_ref(),
+            _ => step.unchanged_by.as_ref().or(step.failed_after.as_ref()),
         };
         // One `dotagents install` records one change for all its skills.
         ids.extend(event.filter(|id| !ids.contains(*id)).cloned());
@@ -105,12 +107,7 @@ pub fn update(
                 r#where: Some(place),
                 ..Change::default()
             }),
-            PackStepState::Skipped { reason } if step.unchanged_by.is_some() => {
-                answer.unchanged.push(Unchanged {
-                    skill: step.skill.clone(),
-                    why: reason.clone(),
-                });
-            }
+            PackStepState::Skipped { reason } if reason == ALREADY_UP_TO_DATE => up_to_date += 1,
             PackStepState::Failed { code, reason } if answer.failed.is_none() => {
                 answer.failed = Some(Failed {
                     skill: step.skill.clone(),
@@ -118,14 +115,21 @@ pub fn update(
                     message: reason.clone(),
                 });
             }
-            PackStepState::Skipped { reason } | PackStepState::Failed { reason, .. } => {
+            PackStepState::Skipped { reason } => {
                 skipped
                     .entry(reason.clone())
                     .or_default()
                     .insert(step.skill.clone());
             }
+            PackStepState::Failed { code, reason } => {
+                skipped
+                    .entry(format!("failed ({}): {reason}", code.as_str()))
+                    .or_default()
+                    .insert(step.skill.clone());
+            }
         }
     }
+    answer.up_to_date = (up_to_date > 0).then_some(up_to_date);
     if report.others_refreshed > 0 {
         let verb = if req.dry_run { "can" } else { "may" };
         answer.warnings.push(format!(

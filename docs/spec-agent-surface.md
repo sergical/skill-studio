@@ -96,13 +96,16 @@ change more than the person asked for.
      keeps its rows in memory. It answers what the write would answer, with
      `dry_run: true`, no `undo`, and `files`: each path outside Skill
      Studio's data folders that it would add, remove, move or change.
-     Nothing is written, not even a history row. A dry run is optional;
+     Nothing is written, not even a history row. `update` is different: its
+     dry run asks the real sources and names the skills it would update,
+     without `files`, because only the installing tool knows those.
+     A dry run is optional;
      tool descriptions suggest it for a large or unfamiliar change.
    - A dotagents-managed park previews the move and ledger edits in memory.
      A dry run starts no process that writes. A write that needs another
      external command refuses a dry run with `unsupported` until
-     Skill Studio can say what that process changes (planned with `remove`,
-     `install` and `update`).
+     Skill Studio can say what that process changes (planned with `remove`
+     and `install`).
    - There are no plan tokens. A dry run shows what the write would do
      now. The real write reads its targets again under the exclusive lease
      and acts on what it finds then, which can differ when something changed
