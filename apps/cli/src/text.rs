@@ -11,7 +11,7 @@ use skill_studio_core::harness::CatalogAgent;
 use crate::scope::full_path;
 
 /// Rows a list prints when the user gives no `--limit`.
-const DEFAULT_ROWS: usize = 10;
+pub(crate) const DEFAULT_ROWS: usize = 10;
 
 /// Under a count that may be too low.
 pub(crate) const MAY_MISS: &str =

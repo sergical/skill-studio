@@ -100,6 +100,8 @@ pub enum Operation {
     Scan,
     /// Phase 1: inventory plus issues.
     Diagnose,
+    /// What needs the user: the counts of `diagnose` and `usage` from one scan.
+    Status,
     /// Phase 1: harness facts.
     Capabilities,
     /// Phase 1: runtime harness detection.
@@ -11158,6 +11160,7 @@ mod tests {
                 let expected = match operation {
                     Operation::Scan => "scan",
                     Operation::Diagnose => "diagnose",
+                    Operation::Status => "status",
                     Operation::Capabilities => "capabilities",
                     Operation::Harnesses => "harnesses",
                     Operation::PreviewFrontmatterRepair => "preview_frontmatter_repair",

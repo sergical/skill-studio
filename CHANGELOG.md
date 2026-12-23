@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Added
+
+- `skill-studio` with no command says what needs you: how many skills are broken, need a look or went unused in 30 days, and the command for each. It printed an error and the help before. `skill-studio status --json` gives the same counts to a script.
+
 ### Changed
 
 - Every command that changes something ends with the command that undoes exactly that change. `undo` takes that change's ID; without one it still undoes your last change. For several skills parked or unparked together, the ID of any one of them undoes all of them.

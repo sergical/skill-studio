@@ -281,6 +281,7 @@ class Run:
     def cli_steps(self):
         a, b, c, d = self.names[:4]
         # The reads an agent starts a tidy-up with (issue #833).
+        self.cli("status", ["status"])
         self.cli("library", ["library"])
         self.cli("diagnose", ["diagnose"])
         self.cli("diagnose_counts", ["diagnose", "--limit", "0", "--count-by", "kind"])

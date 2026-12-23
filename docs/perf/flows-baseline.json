@@ -1,9 +1,12 @@
 {
-  "label": "f5a0b60848e5be722bd6ab135213e5c84291ef88",
+  "label": "home",
   "skills_cli": "skills@1.8.1",
   "fixture_version": "realistic-home-v1",
   "home_skills": 190,
   "metrics": {
+    "cli.status.npx_calls": 0,
+    "cli.status.journal_events": 0,
+    "cli.status.answer_bytes": 597,
     "cli.library.npx_calls": 0,
     "cli.library.journal_events": 0,
     "cli.library.answer_bytes": 23627,

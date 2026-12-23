@@ -61,6 +61,7 @@ pub mod read_through_lease;
 pub mod served_skills;
 mod sink;
 mod skill_uses;
+mod status_report;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
 #[cfg(all(test, unix))]
@@ -111,6 +112,7 @@ pub use skill_uses::{
     skill_use_watch_paths, skill_use_watch_paths_with_databases, SkillInvocationIndex,
     SkillUseRefreshReport, SkillUseWatchPath,
 };
+pub use status_report::{status_report, StatusReport};
 pub use tools::{terminal_editor_command, LoginShellToolLookup, PathToolLookup};
 pub use usage_report::{
     cli_usage_cache_path, desktop_usage_cache_path, parse_usage_time, usage_report, SkillUsage,
