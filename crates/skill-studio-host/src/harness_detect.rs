@@ -276,7 +276,7 @@ fn broken_node_reason(node: &Path, path: &OsString) -> Option<String> {
             _ => break false,
         }
     };
-    let tree_stopped = kill_process_tree(child.id());
+    let tree_stopped = stop_leftovers(&child, exited);
     let _ = child.kill();
     let status = child.wait();
     let stderr = join_killed_reader(stderr_reader, KILLED_READER_GRACE);
@@ -363,6 +363,18 @@ fn signal_process_group(pid: u32, signal: rustix::process::Signal) -> bool {
 #[cfg(unix)]
 fn kill_process_group(pid: u32) -> bool {
     signal_process_group(pid, rustix::process::Signal::KILL)
+}
+
+/// Stops what `child` left running. Once it has exited, the system has given
+/// its children another parent, so only its process group still leads to
+/// them. A walk over all processes would find nothing, and it takes about
+/// 80 ms with 700 processes running.
+fn stop_leftovers(child: &Child, exited: bool) -> bool {
+    if exited {
+        let _ = kill_process_group(child.id());
+        return true;
+    }
+    kill_process_tree(child.id())
 }
 
 #[cfg(unix)]
@@ -656,7 +668,7 @@ impl ProcessSpawner for RealProcessSpawner {
         let stderr_reader: Option<PipeDrain> = child.stderr.take().map(spawn_drain::<ChildStderr>);
 
         let exit_status = self.wait_for_exit(&child, spec, start, cancel);
-        let tree_stopped = kill_process_tree(child.id());
+        let tree_stopped = stop_leftovers(&child, matches!(exit_status, Ok(true)));
         let _ = child.kill();
         let status = child
             .wait()
