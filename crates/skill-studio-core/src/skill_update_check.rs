@@ -386,7 +386,8 @@ pub(crate) fn currency_per_target(
             }
         }
     });
-    run_pooled(
+    run_pooled_by(
+        GITHUB_POOL_SIZE,
         targets.iter().collect(),
         cancel,
         |target: &OutdatedTarget| {
@@ -427,7 +428,12 @@ pub(crate) fn currency_per_target(
     )
 }
 
-const LOOKUP_POOL_SIZE: usize = 4;
+/// Workers for file reads and Git clones, which load this computer.
+const LOCAL_POOL_SIZE: usize = 4;
+
+/// Workers for GitHub lookups, which mostly wait for an answer. GitHub refuses
+/// more than 100 requests at once, for all of a user's tools together.
+pub(crate) const GITHUB_POOL_SIZE: usize = 16;
 
 /// Paths one [`CommitLookup::latest_commits`] request asks for. GitHub walks
 /// history for each path, so one request for a whole large repo could time out.
@@ -460,7 +466,7 @@ fn seed_commits(
             batches.push((source.clone(), batch.to_vec()));
         }
     }
-    run_pooled(batches, cancel, |((repo, at), paths)| {
+    run_pooled_by(GITHUB_POOL_SIZE, batches, cancel, |((repo, at), paths)| {
         for (path, latest) in commit_lookup.latest_commits(&repo, &paths, at.as_deref()) {
             let key = (repo.clone(), path, at.clone());
             let _ = repositories.commits.get(key, || Ok(Some(latest)));
@@ -468,16 +474,26 @@ fn seed_commits(
     });
 }
 
-/// Runs `work` on every item, at most [`LOOKUP_POOL_SIZE`] at a time, and
-/// returns the results in item order. `None` marks an item that a cancel
-/// kept from starting.
+/// [`run_pooled_by`] with [`LOCAL_POOL_SIZE`] workers.
 pub(crate) fn run_pooled<T: Send, R: Send>(
     items: Vec<T>,
     cancel: &dyn crate::ports::CancelToken,
     work: impl Fn(T) -> R + Sync,
 ) -> Vec<Option<R>> {
+    run_pooled_by(LOCAL_POOL_SIZE, items, cancel, work)
+}
+
+/// Runs `work` on every item, at most `workers` at a time, and returns the
+/// results in item order. `None` marks an item that a cancel kept from
+/// starting.
+pub(crate) fn run_pooled_by<T: Send, R: Send>(
+    workers: usize,
+    items: Vec<T>,
+    cancel: &dyn crate::ports::CancelToken,
+    work: impl Fn(T) -> R + Sync,
+) -> Vec<Option<R>> {
     let mut results: Vec<Option<R>> = items.iter().map(|_| None).collect();
-    let workers = LOOKUP_POOL_SIZE.min(items.len());
+    let workers = workers.min(items.len());
     let pending = Mutex::new(items.into_iter().enumerate());
     let done = std::thread::scope(|scope| {
         let workers: Vec<_> = (0..workers)
