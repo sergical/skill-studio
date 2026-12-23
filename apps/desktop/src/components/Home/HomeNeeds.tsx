@@ -145,11 +145,6 @@ export function HomeNeeds({
   const many = tasks.length > 1;
   const unused = counts.find((c) => c.id === "unused");
   const mixed = unused && counts.length > 1;
-  const promptScope = many
-    ? " for all tasks"
-    : unused && unused.count > 1
-      ? " for all " + plural(unused.count, "skill")
-      : "";
   const named = needs.slice(0, mixed ? 3 : ROWS);
   const more = needs.length - named.length;
 
@@ -371,27 +366,15 @@ export function HomeNeeds({
           preview={!mixed && preview}
           options={
             !mixed && (
-              <MenuControl
-                trigger={copied === "all" ? <Check size={16} /> : <Ellipsis size={16} />}
-                triggerClassName="grid size-8 place-items-center rounded-md border border-border bg-bg-tertiary hover:bg-bg-hover"
-                triggerAriaLabel="Agent options"
-                align="end"
-              >
-                <MenuItem onClick={() => copy("all", prompt)}>
-                  <Copy />
-                  Copy prompt{promptScope}
-                </MenuItem>
-                <MenuItem onClick={() => setOpen(!open)}>
-                  <Text />
-                  {open ? "Hide prompt" : "Show the prompt" + promptScope}
-                </MenuItem>
-                {noServer && (
-                  <MenuItem onClick={openSettings}>
-                    <Plug />
-                    Connect the MCP server
-                  </MenuItem>
-                )}
-              </MenuControl>
+              <AgentOptions
+                count={unused.count}
+                multipleTasks={many}
+                copied={copied === "all"}
+                open={open}
+                onCopy={() => copy("all", prompt)}
+                onToggle={() => setOpen(!open)}
+                onConnect={noServer ? openSettings : undefined}
+              />
             )
           }
         />
@@ -425,5 +408,54 @@ export function HomeNeeds({
         {updateCheck.checkError ? "Update check incomplete. Some updates may be missing." : ""}
       </span>
     </section>
+  );
+}
+
+interface AgentOptionsProps {
+  count: number;
+  multipleTasks: boolean;
+  copied: boolean;
+  open: boolean;
+  onCopy: () => void;
+  onToggle: () => void;
+  onConnect?: () => void;
+}
+
+function AgentOptions({
+  count,
+  multipleTasks,
+  copied,
+  open,
+  onCopy,
+  onToggle,
+  onConnect,
+}: AgentOptionsProps) {
+  const promptScope = multipleTasks
+    ? " for all tasks"
+    : count > 1
+      ? " for all " + plural(count, "skill")
+      : "";
+  return (
+    <MenuControl
+      trigger={copied ? <Check size={16} /> : <Ellipsis size={16} />}
+      triggerClassName="grid size-8 place-items-center rounded-md border border-border bg-bg-tertiary hover:bg-bg-hover"
+      triggerAriaLabel="Agent options"
+      align="end"
+    >
+      <MenuItem onClick={onCopy}>
+        <Copy />
+        Copy prompt{promptScope}
+      </MenuItem>
+      <MenuItem onClick={onToggle}>
+        <Text />
+        {open ? "Hide prompt" : "Show the prompt" + promptScope}
+      </MenuItem>
+      {onConnect && (
+        <MenuItem onClick={onConnect}>
+          <Plug />
+          Connect the MCP server
+        </MenuItem>
+      )}
+    </MenuControl>
   );
 }
