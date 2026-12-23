@@ -4651,8 +4651,12 @@ fn updated_elsewhere(
                 .unwrap_or(false);
         has_newest.then_some((row.name, UpdatedElsewhere::Pinned))
     };
-    let pinned =
-        crate::skill_update_check::run_pooled(on_tag_or_branch, ctx.cancel.as_ref(), nothing_newer);
+    let pinned = crate::skill_update_check::run_pooled_by(
+        crate::skill_update_check::GITHUB_POOL_SIZE,
+        on_tag_or_branch,
+        ctx.cancel.as_ref(),
+        nothing_newer,
+    );
     elsewhere.extend(pinned.into_iter().flatten().flatten());
     elsewhere
 }
