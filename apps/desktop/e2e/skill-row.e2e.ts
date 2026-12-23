@@ -113,8 +113,7 @@ test("a skill only in the Universal folder shows the agents that read it, not Cl
 test("a plugin skill with an update shows Claude Code, which loads the plugin, as reading it", async ({
   page,
 }) => {
-  await page.goto("/?persona=everything-wrong");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await openApp(page, "/?persona=everything-wrong");
   await openFilteredSkills(page, "Skills", "changelog-formatter");
 
   await expect(

@@ -4,11 +4,10 @@
 // ============================================================================
 
 import { expect, test } from "@playwright/test";
+import { openApp } from "./app-harness";
 
 test("a save kept aside by a crash is named once when the app starts", async ({ page }) => {
-  await page.goto("/?kept-save");
-  await page.getByRole("button", { name: "Continue" }).click();
-  await expect(page.getByRole("heading", { name: "Home" })).toBeVisible();
+  await openApp(page, "/?kept-save");
   const kept = page.getByText("~/.agents/skills/.skill-studio-recovery-find-bugs-01JFX3", {
     exact: false,
   });

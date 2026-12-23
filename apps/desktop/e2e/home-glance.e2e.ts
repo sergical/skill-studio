@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import removedUsage from "../../../fixtures/removed-skill-usage.json" with { type: "json" };
 import { deployment, HARNESS_HOME, skill } from "../src/dev/harness/skill-fixture";
-import { openSkillsPage, skillRow } from "./app-harness";
+import { continueToHome, openApp, openFirstRun, openSkillsPage, skillRow } from "./app-harness";
 
 /** The clipboard keeps what was copied on the page, where the test can read it. */
 async function catchClipboard(page: Page) {
@@ -20,8 +20,7 @@ const copiedText = async (page: Page) =>
   (await page.locator("html").getAttribute("data-copied")) ?? "";
 
 async function openHome(page: Page, persona: string) {
-  await page.goto(`/?persona=${persona}`);
-  await page.getByRole("button", { name: "Continue" }).click();
+  await openApp(page, `/?persona=${persona}`);
   return page.getByRole("region", { name: "Your skills at a glance" });
 }
 
@@ -249,9 +248,9 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   expect(await skillsListed(page)).toBe(1);
   await expect(page.getByRole("gridcell", { name: cursorOnly, exact: true })).toBeVisible();
 
-  await page.goto("/?persona=claude-history-cursor-skill");
+  await openFirstRun(page, "/?persona=claude-history-cursor-skill");
   await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await continueToHome(page);
   home = page.getByRole("region", { name: "Your skills at a glance" });
   await addCursorHistory(page);
   await page.evaluate(() => {
@@ -280,9 +279,9 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
 test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not Cursor's", async ({
   page,
 }) => {
-  await page.goto("/?persona=claude-history-cursor-skill");
+  await openFirstRun(page, "/?persona=claude-history-cursor-skill");
   await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await continueToHome(page);
   const [byCursor, byClaude] = await page.evaluate(() => {
     const harness = window.__harness;
     if (!harness) throw new Error("dev harness missing");
