@@ -537,30 +537,40 @@ esac
             assert_eq!(pack["skills"][0]["forked"], true, "{shown}");
             assert!(pack["install_command"].is_null(), "{shown}");
             let args = ["pack", "update", source];
-            let request = json!({"source":source});
             let plan = f.raw_with_env(
                 &[args[0], args[1], args[2], "--dry-run"],
+                "update",
                 "pack_update",
-                "pack_update",
-                &json!({"source":source,"dry_run":true}),
+                &json!({"pack":source,"dry_run":true}),
                 &env,
             );
-            assert_eq!(
-                plan["data"]["steps"][0]["action"], "pull_upstream",
-                "{plan}"
-            );
-            assert_eq!(
-                plan["data"]["steps"][0]["state"]["state"], "planned",
-                "{plan}"
-            );
+            match f.surface {
+                Surface::Cli => {
+                    let step = &plan["data"]["steps"][0];
+                    assert_eq!(step["action"], "pull_upstream", "{plan}");
+                    assert_eq!(step["state"]["state"], "planned", "{plan}");
+                }
+                Surface::Mcp => assert_eq!(plan["changed"][0]["skill"], "editable", "{plan}"),
+            }
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
-            let changed = f.raw_with_env(&args, "pack_update", "pack_update", &request, &env);
-            let member = &changed["data"]["steps"][0];
-            assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
+            let request = json!({"pack":source});
+            let changed = f.raw_with_env(&args, "update", "pack_update", &request, &env);
+            let event = match f.surface {
+                Surface::Cli => {
+                    let member = &changed["data"]["steps"][0];
+                    assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
+                    &member["state"]["event_id"]
+                }
+                Surface::Mcp => {
+                    let warning = changed["warnings"][0].as_str().unwrap();
+                    assert!(warning.contains("SKILL.md"), "{changed}");
+                    &changed["undo"]
+                }
+            };
+            let event = event.as_str().unwrap();
             assert!(std::fs::read_to_string(f.path("editable"))
                 .unwrap()
                 .contains(&edits));
-            let event = member["state"]["event_id"].as_str().unwrap();
             let undo = f.raw_with_env(
                 &["restore", "--event-id", event],
                 "restore_event",
@@ -1106,6 +1116,53 @@ esac
             );
             assert!(offline["data"]["example"]["latest_commit"].is_null());
         }
+        "Update one" | "Update all" if matches!(f.surface, Surface::Mcp) => {
+            let all = flow == "Update all";
+            let mut skills = vec!["gamma"];
+            if all {
+                f.install("delta");
+                skills.push("delta");
+            }
+            let row = json!({"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"fixture","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"});
+            let rows: serde_json::Map<_, _> = skills
+                .iter()
+                .map(|name| ((*name).to_owned(), row.clone()))
+                .collect();
+            std::fs::write(
+                f.home.path().join(".agents/.skill-lock.json"),
+                json!({"version":3,"skills":rows}).to_string(),
+            )
+            .unwrap();
+            // Without git no source answers, so `all` updates every skill.
+            let bin = f.home.path().join("bin");
+            std::fs::create_dir(&bin).unwrap();
+            let npx = bin.join("npx");
+            std::fs::write(
+                &npx,
+                "#!/bin/sh\nfor file in \"$HOME\"/.agents/skills/*/SKILL.md; do echo Updated >> \"$file\"; done\n",
+            )
+            .unwrap();
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let env = [("PATH".into(), bin.display().to_string())];
+            let request = if all {
+                json!({"all":true})
+            } else {
+                json!({"skills":skills})
+            };
+            let answer = f.raw_with_env(&[], "update", "update", &request, &env);
+            let changed = answer["changed"].as_array().unwrap();
+            assert_eq!(changed.len(), skills.len(), "{answer}");
+            let undone = f.raw(&[], "undo", "undo", &json!({"handle":answer["undo"]}));
+            for name in skills {
+                assert!(changed.iter().any(|row| row["skill"] == name), "{answer}");
+                assert_eq!(
+                    std::fs::read_to_string(f.path(name)).unwrap(),
+                    Fixture::md(name, "Original"),
+                    "{undone}"
+                );
+            }
+        }
         "Update one" | "Update all" => {
             let mut skills = vec!["gamma"];
             if flow == "Update all" {
@@ -1123,17 +1180,12 @@ esac
             for name in &skills {
                 args.extend(["--skill", name]);
             }
-            let requests:Vec<_>=skills.iter().map(|name|json!({"skill":name,"method":"copy","scope":{"scope":"global"},"files":[{"relative_path":"SKILL.md","contents":Fixture::md("gamma","Updated").as_bytes()}]})).collect();
-            if flow == "Update all" {
-                f.call(
-                    &args,
-                    "update_all",
-                    "update_all",
-                    &json!({"requests":requests}),
-                );
+            let operation = if flow == "Update all" {
+                "update_all"
             } else {
-                f.call(&args, "update", "update", &requests[0]);
-            }
+                "update"
+            };
+            f.call(&args, operation, operation, &Value::Null);
             for name in skills {
                 assert!(std::fs::read_to_string(f.path(name))
                     .unwrap()

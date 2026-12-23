@@ -79,6 +79,12 @@ pub struct WriteAnswer {
     /// For `fix`: problems it could not fix, and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<Left>,
+    /// For `update`: skills left alone because their source has nothing newer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_to_date: Option<usize>,
+    /// For `update`: skills it did not update, by reason, most first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedSkills>,
     /// The item that failed after the call checked every item. The items
     /// before it changed; `undo` reverses them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,7 +204,8 @@ write_options!(
     crate::agent::agent_writes::SetModeRequest,
     crate::agent::skill_writes::FixRequest,
     crate::agent::skill_writes::SplitSkillsRequest,
-    crate::agent::skill_writes::SetReviewRequest
+    crate::agent::skill_writes::SetReviewRequest,
+    crate::agent::update_skills::UpdateSkillsRequest
 );
 
 /// A problem `fix` found and could not fix.
@@ -211,6 +218,19 @@ pub struct Left {
     /// names and paths.
     #[schemars(extend("x-untrusted" = true))]
     pub why: String,
+}
+
+/// Skills `update` left alone for one reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SkippedSkills {
+    /// Why. It can quote names, paths and commands.
+    #[schemars(extend("x-untrusted" = true))]
+    pub why: String,
+    /// How many skills.
+    pub total: usize,
+    /// The first of them by name; every one with `detail: "full"`.
+    #[schemars(extend("x-untrusted" = true))]
+    pub skills: Vec<String>,
 }
 
 /// An item that was already as asked.
@@ -303,7 +323,7 @@ impl WriteAnswer {
         self
     }
 
-    /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
+    /// Cuts `unchanged`, then `left` and `skipped`, then `files`, then `changed`, then
     /// `warnings` and `not_tried`, from the end until the answer fits
     /// `detail`. The outcome, `failed`, `undo` and the count of changes
     /// always stay.
@@ -319,6 +339,9 @@ impl WriteAnswer {
         }
         while size(&self) > budget && !self.left.is_empty() {
             self.left.pop();
+        }
+        while size(&self) > budget && !self.skipped.is_empty() {
+            self.skipped.pop();
         }
         let files = self.files.len();
         while size(&self) > budget && !self.files.is_empty() {

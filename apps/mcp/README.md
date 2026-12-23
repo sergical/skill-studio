@@ -7,7 +7,7 @@ next call, in this server or another, parses only what changed.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 53 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 51 tools
 published by default and their input schemas:
 
 ```text
@@ -16,12 +16,12 @@ extras  fix  fork  history  invocation
 invocation_mismatches  library  list_events  listing
 outdated  overview  pack_add  pack_export  pack_list
 pack_remove  pack_restore  pack_show  pack_switch_source
-pack_update  packs  park  pull_upstream  recovery_drop
+packs  park  pull_upstream  recovery_drop
 recovery_list  remove  report_problem  restore_event
 review_clear  review_due  review_set  scan  set_mode
 set_review  skill  skill_links  skill_lists
 skill_sessions  skill_usage  skills  split  turn_off
-turn_on  undo  unfork  unpark  update  update_all  usage
+turn_on  undo  unfork  unpark  update  usage
 ```
 
 Use `report_problem` with a failed call’s correlation ID to save its diagnostic

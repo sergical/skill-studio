@@ -184,6 +184,9 @@ pub struct PackActionReport {
     /// Skills left out of `steps` because their source has nothing newer.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub up_to_date: usize,
+    /// Skills that no step names and that dotagents rewrites with them.
+    #[serde(skip)]
+    pub others_refreshed: usize,
     /// One line for a person or agent.
     pub summary: String,
 }
@@ -496,6 +499,7 @@ fn pack_update_with_limit(
             let _ = write!(report.summary, " {count} {are} up to date.");
         }
         if (req.dry_run || installed) && !refreshed.is_empty() {
+            report.others_refreshed = refreshed.len();
             let count = pack::plural(refreshed.len(), "other skill");
             let can = if req.dry_run {
                 "can change"
@@ -1369,6 +1373,7 @@ pub(crate) fn action_report(
         dry_run,
         steps,
         up_to_date: 0,
+        others_refreshed: 0,
         summary,
     }
 }

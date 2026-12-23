@@ -45,7 +45,7 @@ use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, DiagnoseConflictRequest, DoctorRequest, HarnessesRequest,
     InstallPreferencesRequest, InstallRequest, ListEventsRequest, RemoveRequest, RestoreRequest,
-    ScanRequest, SweepQuarantineRequest, UpdateAllRequest, UpdateRequest,
+    ScanRequest, SweepQuarantineRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::CorrelationId;
@@ -880,25 +880,6 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Update skills by name with skills, the skills of one pack with source (as pack_list reports it), or every outdated skill with all, through the tool that installed them. Skips plugin and npm packs, and local edits. Set dry_run to get the plan only. Undo one skill with restore_event and its event_id; dotagents refreshes every declared skill in a scope, so those skills share one event_id.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn pack_update(
-        &self,
-        Parameters(req): Parameters<skill_studio_core::pack_action::PackUpdateRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op_in_project(
-            Operation::PackUpdate,
-            true,
-            req.project_path.as_deref(),
-            &context,
-            |rt, ctx| skill_studio_core::pack_action::pack_update_bounded(rt, ctx, &req),
-        )
-        .await
-    }
-
-    #[tool(
         description = "Move the skills of one skills.sh pack (source as pack_list reports it) to another git source, usually your GitHub fork of the pack: each skill is installed from `to` over its copy, and the old source stays recorded as the pack's original, so pack_show of `to` with remote lists the skills that differ and the skills only the original has. Name skills to move only some. Skips skills with local edits. Set dry_run to get the plan only. Undo one skill with restore_event and its event_id.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
@@ -1277,36 +1258,6 @@ impl SkillStudioServer {
                 skill_studio_core::ops_invocation::invocation(rt, ctx, &req)
             },
         )
-        .await
-    }
-
-    #[tool(
-        description = "Update one installed skill from its source. Undo with restore_event and the event_id from the result.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn update(
-        &self,
-        Parameters(req): Parameters<UpdateRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op(Operation::Update, true, &context, |rt, ctx| {
-            ops::update(rt, ctx, &req)
-        })
-        .await
-    }
-
-    #[tool(
-        description = "Update up to 100 installed skills from their sources. Each update has its own event_id. Undo one with restore_event.",
-        annotations(read_only_hint = false, destructive_hint = false)
-    )]
-    async fn update_all(
-        &self,
-        Parameters(req): Parameters<UpdateAllRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op(Operation::UpdateAll, true, &context, |rt, ctx| {
-            ops::update_all(rt, ctx, &req.requests, |_, _| {})
-        })
         .await
     }
 

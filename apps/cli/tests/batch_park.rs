@@ -579,20 +579,10 @@ fn batches_over_the_size_limit_are_refused_alike_on_cli_and_mcp_before_any_item_
     for name in &names {
         args.extend(["--skill", name]);
     }
-    let requests: Vec<_> = names
-        .iter()
-        .map(|name| json!({"skill": name, "method": "skills_sh", "scope": {"scope": "global"}}))
-        .collect();
-    for result in [
-        cli(home.path(), &args),
-        mcp(home.path(), "update_all", &json!({"requests": requests}))["result"]
-            ["structuredContent"]
-            .clone(),
-    ] {
-        assert_eq!(result["status"], "error", "update: {result}");
-        assert_eq!(result["errors"][0]["code"], "invalid_request", "update");
-        messages.push(result["errors"][0]["message"].clone());
-    }
+    let result = cli(home.path(), &args);
+    assert_eq!(result["status"], "error", "update: {result}");
+    assert_eq!(result["errors"][0]["code"], "invalid_request", "update");
+    messages.push(result["errors"][0]["message"].clone());
     let expected = format!(
         "This batch has {} skills. One call takes at most {}; split the rest into another call.",
         names.len(),
