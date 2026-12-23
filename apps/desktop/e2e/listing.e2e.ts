@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { openApp } from "./app-harness";
+import { continueToHome, openApp, openFirstRun } from "./app-harness";
 
 /** Home's agent tiles; each opens that agent's What it sees. */
 const homeAgents = (page: Page) =>
@@ -58,8 +58,7 @@ test("a Grok Build Desktop-only setup can follow a scanned skill from Home and b
   page,
 }) => {
   test.slow();
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  await openFirstRun(page);
   const cursor = page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true });
   await cursor.waitFor();
   await expect(cursor).toBeChecked();
@@ -68,7 +67,7 @@ test("a Grok Build Desktop-only setup can follow a scanned skill from Home and b
     await others.first().press("Space");
     await expect(others).toHaveCount(count - 1);
   }
-  await page.getByRole("button", { name: "Continue" }).click();
+  await continueToHome(page);
   const agents = homeAgents(page);
   await expect(agents.getByRole("button")).toHaveCount(1);
   await agents.getByRole("button", { name: /^Grok Build Desktop/ }).click();

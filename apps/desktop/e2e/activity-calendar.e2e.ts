@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 import { HISTORY_DAYS } from "@skill-studio/lib";
-import { openApp } from "./app-harness";
+import { continueToHome, openApp, openFirstRun } from "./app-harness";
 
 /** Index of the calendar's active day among its day cells. */
 function activeIndex(calendar: Locator): Promise<number> {
@@ -78,9 +78,9 @@ test("pressing an agent's row filters the page to that agent, and pressing it ag
 });
 
 test("Activity names only the agents kept at first run", async ({ page }) => {
-  await page.goto("/?persona=two-agents");
+  await openFirstRun(page, "/?persona=two-agents");
   await page.getByRole("checkbox", { name: "Codex", exact: true }).press("Space");
-  await page.getByRole("button", { name: "Continue" }).click();
+  await continueToHome(page);
   await page.getByRole("button", { name: "Activity", exact: true }).click();
   await page.getByRole("button", { name: "Filter by agent" }).click();
   await expect(page.getByRole("menuitemradio", { name: /^Claude Code/ })).toBeVisible();

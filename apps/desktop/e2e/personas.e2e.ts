@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openApp } from "./app-harness";
 import { PERSONAS } from "../src/dev/harness/personas";
 
 // Empty Home only: no Copy prompt. Prompt-line copy tables for other personas are covered by
@@ -8,8 +9,7 @@ for (const [id, persona] of Object.entries(PERSONAS)) {
   test(`Home has no Copy prompt for ${persona.label}`, async ({ page }) => {
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
-    await page.goto(`/?persona=${id}`);
-    await page.getByRole("button", { name: "Continue" }).click();
+    await openApp(page, `/?persona=${id}`);
     const home = page.getByRole("region", { name: /Your skills at a glance|No skills yet/ });
     await expect(home).toBeVisible();
     await expect(home.getByRole("button", { name: "Copy prompt for your agent" })).toHaveCount(0);
