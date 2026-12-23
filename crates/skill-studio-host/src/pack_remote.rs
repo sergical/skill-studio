@@ -120,7 +120,7 @@ impl PackRemote for GitPackRemote {
             let folders = tree.skill_folders();
             // One request for all files. `git restore` with paths would
             // download each file on its own.
-            let patterns: String = if tree.links_a_skill_file {
+            let patterns: String = if tree.links_a_skill_file() {
                 only_folder("")
             } else {
                 folders.iter().map(|folder| only_folder(folder)).collect()
@@ -170,34 +170,35 @@ struct PackTree {
     /// `skillFolderHash`, committed junk files included.
     folders: BTreeMap<String, String>,
     files: Vec<String>,
-    /// Some `SKILL.md` is a link, so its text can be anywhere in the commit.
-    links_a_skill_file: bool,
+    links: Vec<String>,
 }
 
 impl PackTree {
     /// Reads `git ls-tree -r -t -z`.
     fn parse(listing: &str, root: &str) -> Self {
-        let mut links_a_skill_file = false;
         let mut folders = BTreeMap::from([(String::new(), root.to_string())]);
-        let mut files = Vec::new();
+        let (mut files, mut links) = (Vec::new(), Vec::new());
         for (meta, path) in listing.split('\0').filter_map(|row| row.split_once('\t')) {
             let meta: Vec<&str> = meta.split_whitespace().collect();
             match meta[..] {
                 [_, "tree", hash] => {
                     folders.insert(path.to_string(), hash.to_string());
                 }
-                [mode, "blob", _] => {
-                    links_a_skill_file |= mode == "120000" && path.ends_with("SKILL.md");
-                    files.push(path.to_string());
-                }
+                ["120000", "blob", _] => links.push(path.to_string()),
+                [_, "blob", _] => files.push(path.to_string()),
                 _ => {}
             }
         }
         Self {
             folders,
             files,
-            links_a_skill_file,
+            links,
         }
+    }
+
+    /// Some `SKILL.md` is a link, so its text can be anywhere in the commit.
+    fn links_a_skill_file(&self) -> bool {
+        self.links.iter().any(|link| link.ends_with("SKILL.md"))
     }
 
     /// Every folder with a `SKILL.md`, in path order. One inside another
@@ -206,6 +207,7 @@ impl PackTree {
         let mut folders: Vec<&str> = self
             .files
             .iter()
+            .chain(&self.links)
             .filter_map(|file| match file.rsplit_once('/') {
                 Some((folder, "SKILL.md")) => Some(folder),
                 None if file == "SKILL.md" => Some(""),
