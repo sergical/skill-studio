@@ -207,7 +207,7 @@
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
       "function": "has_unfinished_changes",
       "mirrors": ["DesktopAppStarts"],
-      "sha256": "bd0b616f05d5509d03a5f6c32a5eab70438ce0e87d0d6461efd6c6f9aab0606d"
+      "sha256": "5302d4adfcc64de17ccf8ec6413e862c1e106e946442bfac3443afe06647c494"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
@@ -219,7 +219,7 @@
       "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "recover_at_startup",
       "mirrors": ["DesktopAppStarts"],
-      "sha256": "bf5e374970ba2dc575622a28963ac190fcd1f3fa84e7ad4e5400b251c073070c"
+      "sha256": "79f2935b5cb8e2ccef78425421a9c6ded59b74b6d4547f0ce53a52f9990c2a44"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",

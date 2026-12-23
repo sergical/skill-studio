@@ -296,20 +296,24 @@ impl EventStore {
         }
     }
 
-    /// Whether a crash left a change half done, in the history or in this
-    /// store's journal. Needs no lease.
+    /// Whether a crash left a change that startup must settle before any
+    /// command runs. Needs no lease. An `interrupted` row counts only while
+    /// startup itself can still finish it: other rows keep that status for
+    /// good, and the core retries its own before each write.
     pub fn has_unfinished_changes(&self) -> Result<bool, String> {
-        let rows: bool = self
+        let pending: bool = self
             .conn
             .query_row(
-                "SELECT EXISTS (SELECT 1 FROM events WHERE status IN ('pending', 'interrupted'))",
+                "SELECT EXISTS (SELECT 1 FROM events WHERE status = 'pending')",
                 [],
                 |row| row.get(0),
             )
-            .map_err(|e| format!("Failed to look for unfinished events: {e}"))?;
+            .map_err(|e| format!("Failed to look for pending events: {e}"))?;
         let plans =
             skill_studio_core::ports::Journal::pending(self).map_err(|error| error.to_string())?;
-        Ok(rows || !plans.is_empty())
+        Ok(pending
+            || !plans.is_empty()
+            || !self.interrupted_frontmatter_repair_events()?.is_empty())
     }
 
     /// Looks up one event row by id.

@@ -401,7 +401,8 @@ CoreFinishesDone ==
 
 (***************************************************************************)
 (* The desktop app starts.  lib.rs `recover_at_startup` first looks for a  *)
-(* pending or interrupted row and an open plan. If there is one, it takes  *)
+(* pending row, an interrupted SKILL.md repair (a forward change, outside  *)
+(* this model) and an open plan. If there is one, it takes                 *)
 (* the lease, then calls `reconcile_event_store_at_startup`                *)
 (* (event_store.rs `reconcile_at_startup`: every pending row becomes       *)
 (* interrupted) and `reconcile_scope_journal`. So it runs the recovery     *)

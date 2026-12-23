@@ -162,11 +162,11 @@ fn recover_interrupted_conversions(
 /// Finishes what a crash left half done before any command may run. That needs
 /// every scope root's lease, which a scan, this app's own first one included,
 /// can hold for many seconds. So with nothing left behind, commands may run at
-/// once, and the cleanup of old backups waits for the lease on its own thread.
+/// once. The retry of an interrupted folder change and the cleanup of old
+/// backups wait for the lease on their own thread.
 fn recover_at_startup(
     store: &skills::event_store::EventStore,
     home: &Path,
-    app_data: &Path,
     data_root: &Path,
     lease: skills::write_lease::WriteLease,
 ) -> Result<(), String> {
@@ -184,22 +184,25 @@ fn recover_at_startup(
     }
     let (home, app_data, data_root) = (
         home.to_path_buf(),
-        app_data.to_path_buf(),
+        store.app_data.clone(),
         data_root.to_path_buf(),
     );
     let cleanup = move || {
         let db_path = skills::core_runtime::history_db_path(&data_root);
         let store = skills::event_store::EventStore::open_with_db(&app_data, &db_path)?;
         run_startup_recovery(&home, &data_root, &lease, |guard, _| {
+            if let Err(error) = recover_interrupted_conversions(&home, &data_root, guard) {
+                eprintln!("[event_store] folder conversion and independent copy recovery did not run: {error}");
+            }
             store.retain_backups(guard.as_exclusive_guard());
             Ok(())
         })
     };
     std::thread::Builder::new()
-        .name("skill-studio-backup-cleanup".into())
+        .name("skill-studio-startup-cleanup".into())
         .spawn(move || {
             if let Err(error) = cleanup() {
-                eprintln!("[backup_retention] startup cleanup deferred: {error}");
+                eprintln!("[event_store] startup cleanup deferred: {error}");
             }
         })
         .map(|_| ())
@@ -423,13 +426,11 @@ pub fn run() {
             ));
             skills::skill_update::spawn_update_check_loop(app.handle().clone());
 
-            let app_data = app.path().app_data_dir()?;
             let recovery_state =
-                skills::event_commands::EventStoreState::with_recovery(event_store, move |store| {
+                skills::event_commands::EventStoreState::with_recovery(event_store, |store| {
                     recover_at_startup(
                         store,
                         &dirs::home_dir().ok_or("Could not find home directory")?,
-                        &app_data,
                         &skills::core_runtime::data_root(),
                         skills::write_lease::WriteLease::default(),
                     )
@@ -613,44 +614,44 @@ mod tests {
 
     /// Flow: the app opens while a scan holds the home folder's lease: its own
     /// first scan, or an agent's. Expectation: with nothing to recover, commands
-    /// may run at once; after a crash in the middle of a change, they wait until
-    /// recovery has the lease. A failure means Home waits for the whole scan, or
-    /// a command reads files a crash left half changed.
+    /// may run at once, and old backups go when the scan ends. After a crash in
+    /// the middle of a change, commands wait until recovery has the lease, at
+    /// that one start only. A failure means Home waits for the whole scan, old
+    /// backups pile up, or a command reads files a crash left half changed.
     #[test]
     fn only_an_unfinished_change_makes_startup_wait_for_a_running_scan() {
+        use skill_studio_core::backup_retention::BACKUP_RETENTION_COUNT;
         use skill_studio_core::ports::{LeaseKey, LeaseMode, LeaseProvider};
         use std::time::Duration;
 
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().canonicalize().unwrap();
         let [home, app_data, data_root] = ["home", "app-data", "data"].map(|name| root.join(name));
-        std::fs::create_dir_all(&home).unwrap();
+        let skill = home.join(".agents/skills/alpha");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "alpha").unwrap();
         let open = || {
             let db_path = crate::skills::core_runtime::history_db_path(&data_root);
             crate::skills::event_store::EventStore::open_with_db(&app_data, &db_path).unwrap()
         };
         let start = || {
-            let (home, app_data, data_root) = (home.clone(), app_data.clone(), data_root.clone());
+            let (home, data_root) = (home.clone(), data_root.clone());
             let store = open();
             let (sent, ready) = std::sync::mpsc::channel();
             std::thread::spawn(move || {
                 let lease = crate::skills::write_lease::WriteLease::for_data_root(&data_root);
-                let _ = sent.send(recover_at_startup(
-                    &store, &home, &app_data, &data_root, lease,
-                ));
+                let _ = sent.send(recover_at_startup(&store, &home, &data_root, lease));
             });
             ready
         };
-        let key = LeaseKey {
-            canonical_root: home.clone(),
+        let begin_scan = || {
+            let key = LeaseKey {
+                canonical_root: home.clone(),
+            };
+            skill_studio_host::FileLease::new(data_root.join("leases"))
+                .acquire(&[key], LeaseMode::Shared, Duration::from_secs(20))
+                .unwrap()
         };
-        let scan = skill_studio_host::FileLease::new(data_root.join("leases"))
-            .acquire(&[key], LeaseMode::Shared, Duration::ZERO)
-            .unwrap();
-
-        let ready = start().recv_timeout(Duration::from_secs(20));
-        assert_eq!(ready, Ok(Ok(())), "startup waited for the scan");
-
         let draft = crate::skills::event_store::EventDraft {
             kind: "park".into(),
             skill: "alpha".into(),
@@ -658,10 +659,47 @@ mod tests {
             scope: Some("global".into()),
             project_path: None,
             payload: serde_json::json!({}),
-            inverse: None,
+            inverse: Some(serde_json::json!({ "op": "restore_backup", "path": skill })),
             backup_dir: None,
-            restorable: false,
+            restorable: true,
         };
+        let backups: Vec<_> = (0..=BACKUP_RETENTION_COUNT)
+            .map(|_| {
+                let id = crate::skills::event_store::allocate_id();
+                open()
+                    .backup_paths(&id, std::slice::from_ref(&skill))
+                    .unwrap();
+                let backup_dir = format!("backups/{id}");
+                let backup = app_data.join(&backup_dir);
+                let old = crate::skills::event_store::EventDraft {
+                    backup_dir: Some(backup_dir),
+                    ..draft.clone()
+                };
+                open().record(&id, &old).unwrap();
+                open()
+                    .finish(&id, crate::skills::event_store::EventStatus::Done)
+                    .unwrap();
+                backup
+            })
+            .collect();
+        rusqlite::Connection::open(crate::skills::core_runtime::history_db_path(&data_root))
+            .unwrap()
+            .execute("UPDATE events SET ts = '2020-01-01T00:00:00+00:00'", [])
+            .unwrap();
+        let kept = || backups.iter().filter(|backup| backup.exists()).count();
+
+        let scan = begin_scan();
+        let ready = start().recv_timeout(Duration::from_secs(20));
+        assert_eq!(ready, Ok(Ok(())), "startup waited for the scan");
+        assert_eq!(kept(), backups.len());
+        drop(scan);
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while kept() == backups.len() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(kept(), BACKUP_RETENTION_COUNT);
+
+        let scan = begin_scan();
         let id = crate::skills::event_store::allocate_id();
         open().record(&id, &draft).unwrap();
         let recovering = start();
@@ -670,6 +708,10 @@ mod tests {
         let ready = recovering.recv_timeout(Duration::from_secs(20));
         assert_eq!(ready, Ok(Ok(())));
         assert_eq!(open().get(&id).unwrap().unwrap().status, "interrupted");
+
+        let _scan = begin_scan();
+        let ready = start().recv_timeout(Duration::from_secs(20));
+        assert_eq!(ready, Ok(Ok(())), "a settled crash slows every later start");
     }
 
     // Flow: a user clicks a target="_blank" link in a skill's markdown.
