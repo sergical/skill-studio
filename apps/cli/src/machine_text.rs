@@ -9,7 +9,7 @@ use skill_studio_core::harness::{
 };
 
 use crate::text::{
-    agent_name, command, counted, first_names, fold_home, joined, table, View, DEFAULT_ROWS,
+    agent_name, command_keeping, counted, first_names, fold_home, joined, table, View, DEFAULT_ROWS,
 };
 
 /// Which agents are on this computer, with their version and command.
@@ -90,7 +90,7 @@ pub(super) fn capabilities_text(found: &Capabilities, view: &View<'_>) -> String
         view.style.bold("Where each agent loads skills from."),
         table(view.style, &rows)
     );
-    let with_settings = |present: bool| -> Vec<String> {
+    let with_folder = |present: bool| -> Vec<String> {
         let agents = found.harnesses.iter().filter(|agent| {
             agent
                 .observed
@@ -102,8 +102,8 @@ pub(super) fn capabilities_text(found: &Capabilities, view: &View<'_>) -> String
             .collect()
     };
     for (what, agents) in [
-        ("Settings file found", with_settings(true)),
-        ("No settings file", with_settings(false)),
+        ("At least one global folder found", with_folder(true)),
+        ("No global folder found", with_folder(false)),
     ] {
         if !agents.is_empty() {
             let _ = write!(out, "\n{what}: {}\n", joined(&agents));
@@ -201,7 +201,10 @@ pub(super) fn health_text(commands: &[CommandHealth], view: &View<'_>) -> String
         .checked_sub(DEFAULT_ROWS)
         .filter(|left| *left > 0)
     {
-        let rest = format!("and {left} more: {}", command("health --json"));
+        let rest = format!(
+            "and {left} more: {}",
+            command_keeping("health --json", &["--timing-log"])
+        );
         let _ = writeln!(out, "  {}", view.style.dim(&rest));
     }
     for row in failed.iter().take(DEFAULT_ROWS) {
