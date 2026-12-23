@@ -200,8 +200,8 @@ package (`via`), a dotagents source or plugin, or a Claude Code or Codex
 plugin. A skill from a folder on this machine (a dotagents `path:` source or
 a skills.sh install from a local path) has no upstream, so it is not a pack.
 Without `--remote` the call reads local files only. `--remote` runs
-one `git ls-remote` and one shallow clone per git pack with the user's own git
-credentials. Plugin packs show the agent's own update command; Skill Studio
+one shallow clone per git pack with the user's own git credentials, and
+downloads only the files of its skill folders. Plugin packs show the agent's own update command; Skill Studio
 does not run it.
 
 `pack add`, `pack update` and `pack remove` plan first; `--dry-run` prints the

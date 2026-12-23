@@ -428,7 +428,7 @@ pub(crate) fn currency_per_target(
     )
 }
 
-/// Workers for file reads and Git clones, which load this computer.
+/// Workers for file reads, which load this computer.
 const LOCAL_POOL_SIZE: usize = 4;
 
 /// Workers for GitHub lookups, which mostly wait for an answer. GitHub refuses
