@@ -41,6 +41,7 @@ macro_rules! eprintln {
 mod doctor_text;
 mod findings_text;
 mod lists_text;
+mod machine_text;
 mod output;
 mod receipts_text;
 mod scope;
@@ -2139,7 +2140,9 @@ fn run_capabilities(
     };
     let result = ops::capabilities(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Capabilities, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_capabilities_table)
+    finish(&envelope, json, time, |found| {
+        output::print_data(found, None, machine_text::capabilities_text);
+    })
 }
 
 fn run_harnesses(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
@@ -2154,7 +2157,9 @@ fn run_harnesses(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = ops::harnesses(&rt, &ctx, &HarnessesRequest {});
     let envelope = ResultEnvelope::from_result(Operation::Harnesses, &rt.scope, &ctx, result);
-    finish(&envelope, json, time, output::print_harnesses_table)
+    finish(&envelope, json, time, |found| {
+        output::print_data(found, None, machine_text::harnesses_text);
+    })
 }
 
 fn run_preview_repair(scope: &ScopeArgs, deployment_id: &str, json: bool, time: bool) -> ExitCode {
@@ -2447,12 +2452,9 @@ fn run_install_preferences(
     let result = ops::install_preferences(&rt, &ctx, &req.scope);
     let envelope =
         ResultEnvelope::from_result(Operation::InstallPreferences, &rt.scope, &ctx, result);
-    finish(
-        &envelope,
-        json,
-        time,
-        output::print_install_preferences_table,
-    )
+    finish(&envelope, json, time, |saved| {
+        output::print_data(saved, None, machine_text::install_preferences_text);
+    })
 }
 
 fn run_diagnose_conflict(
@@ -3376,7 +3378,14 @@ fn run_health(timing_log: Option<PathBuf>, json: bool) -> ExitCode {
             .unwrap_or_else(|e| format!(r#"{{"error":"failed to serialize the report: {e}"}}"#));
         println!("{text}");
     } else {
-        output::print_health_table(&report);
+        let home = dirs::home_dir().unwrap_or_default();
+        let view = text::View {
+            limit: None,
+            home: &home,
+            style: text::Style::stdout(),
+            partial: false,
+        };
+        print!("{}", machine_text::health_text(&report, &view));
     }
     ExitCode::SUCCESS
 }

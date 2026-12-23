@@ -688,7 +688,7 @@ fn schema_2_scan_envelope_omits_scope_projects() {
 }
 
 #[test]
-fn harnesses_with_no_binaries_on_path_prints_unknown_for_every_row() {
+fn harnesses_with_no_binaries_on_path_finds_no_agent() {
     let home = materialized_fixture("basic");
     // Override the child's PATH to an empty directory so no harness
     // executable resolves; the test process's own PATH and HOME are left
@@ -704,14 +704,7 @@ fn harnesses_with_no_binaries_on_path_prints_unknown_for_every_row() {
         .expect("run skill-studio harnesses");
     assert!(output.status.success(), "expected exit 0");
     let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
-    let rows: Vec<&str> = stdout.lines().collect();
-    assert_eq!(rows.len(), 6, "one row per first-class harness:\n{stdout}");
-    for row in &rows {
-        assert!(
-            row.contains("Unknown"),
-            "row named no version/install-method evidence as Unknown:\n{row}"
-        );
-    }
+    assert!(stdout.starts_with("0 of 6 agents found"), "{stdout}");
     std::fs::remove_dir_all(&home).ok();
 }
 
