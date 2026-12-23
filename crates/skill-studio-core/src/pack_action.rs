@@ -863,7 +863,7 @@ fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
             match pull.event_id {
                 Some(event_id) => PackStepState::Done { event_id },
                 None => PackStepState::Skipped {
-                    reason: "the fork already has the latest upstream".into(),
+                    reason: FORK_UP_TO_DATE.into(),
                 },
             }
         }
@@ -1281,6 +1281,8 @@ fn cancelled_or_failed(err: &CoreError) -> PackStepState {
 /// what each step runs with.
 /// Why an update that ran left a skill as it was.
 pub(crate) const ALREADY_UP_TO_DATE: &str = "already up to date";
+/// The same for a local fork.
+pub(crate) const FORK_UP_TO_DATE: &str = "the fork already has the latest upstream";
 
 fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners: &[StepOwner]) {
     let mut by_scope: BTreeMap<RootScope, Vec<usize>> = BTreeMap::new();

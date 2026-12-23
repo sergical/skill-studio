@@ -327,9 +327,9 @@ impl WriteAnswer {
     }
 
     /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then the
-    /// names in `skipped`, then `skipped`, `warnings` and `not_tried`, from
-    /// the end until the answer fits `detail`, and shortens the message of
-    /// `failed` last. The outcome, `failed`, `undo` and the counts always
+    /// names in `skipped`, from the end until the answer fits `detail`. Then
+    /// it shortens the message of `failed`, and cuts `skipped`, `warnings`
+    /// and `not_tried` last. The outcome, `failed`, `undo` and the counts always
     /// stay: an answer that does not fit would hide a change that was made.
     pub(crate) fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
@@ -364,6 +364,14 @@ impl WriteAnswer {
             };
             longest.skills.pop();
         }
+        while size(&self) > budget {
+            let Some(failed) = self.failed.as_mut().filter(|f| f.message.len() > 200) else {
+                break;
+            };
+            let half = failed.message.floor_char_boundary(failed.message.len() / 2);
+            failed.message.truncate(half);
+            failed.message.push('…');
+        }
         let reasons = self.skipped.len();
         while size(&self) > budget && !self.skipped.is_empty() {
             self.skipped.pop();
@@ -374,14 +382,6 @@ impl WriteAnswer {
         }
         while size(&self) > budget && !self.not_tried.is_empty() {
             self.not_tried.pop();
-        }
-        while size(&self) > budget {
-            let Some(failed) = self.failed.as_mut().filter(|f| f.message.len() > 100) else {
-                break;
-            };
-            let half = failed.message.floor_char_boundary(failed.message.len() / 2);
-            failed.message.truncate(half);
-            failed.message.push('…');
         }
         let note = if self.dry_run {
             DRY_RUN_CUT_ROWS_NOTE
@@ -809,6 +809,8 @@ mod tests {
             prop_assert_eq!(cut.failed.is_some(), failed);
             prop_assert_eq!(cut.changed_total.unwrap_or(cut.changed.len()), changes);
             prop_assert_eq!(cut.skipped_total.unwrap_or(cut.skipped.len()), reasons.len());
+            let message = cut.failed.map_or(0, |failed| failed.message.len());
+            prop_assert!(cut.skipped_total.is_none() || message < 300);
         }
     }
 }

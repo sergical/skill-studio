@@ -1369,9 +1369,10 @@ fn prepare_update(
     })
 }
 
-/// Marks `prepared`'s row `Failed` when `written` failed; otherwise records
-/// what only a finished update knows (lock row, fingerprints, tree hash)
-/// and marks the row `Done`.
+/// Records what only a finished update knows (lock row, fingerprints, tree
+/// hash) and marks `prepared`'s row `Done`. When `written` failed the row is
+/// `Failed`; if the tool had replaced files by then, undo gets the same facts
+/// and the error names the row.
 fn finish_update(
     rt: &Runtime,
     session: &mut MutationSession,
@@ -1393,13 +1394,21 @@ fn finish_update(
         backed_up,
         ..
     } = prepared;
-    let registry_undo = match written {
-        Ok(undo) => undo,
+    let (registry_undo, failed) = match written {
+        Ok(undo) => (undo, None),
         Err(e) => {
-            let _ = session
-                .store
-                .finish(&session.guard, &id, EventStatus::Failed, None);
-            return Err(e);
+            // A stale proposal stops before the write: the change is the user's.
+            let replaced = e.code != ErrorCode::StaleProposal
+                && backed_up.iter().any(|(path, before)| {
+                    fingerprint_path(fs, path).is_ok_and(|now| now != *before)
+                });
+            if !replaced {
+                let _ = session
+                    .store
+                    .finish(&session.guard, &id, EventStatus::Failed, None);
+                return Err(e);
+            }
+            (None, Some(e))
         }
     };
     if let Some(entry) = registry_undo {
@@ -1459,6 +1468,12 @@ fn finish_update(
             .store
             .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
         return Err(update_verification_error(&error, &destination, id));
+    }
+    if let Some(error) = failed {
+        session
+            .store
+            .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
+        return Err(error.with_completed_events(vec![id]));
     }
     let tree_hash_after = match tree_hash_after {
         Ok(hash) => hash,

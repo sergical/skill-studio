@@ -14,6 +14,7 @@ use crate::error::CoreError;
 use crate::identity::RootScope;
 use crate::pack_action::{
     pack_update_bounded, PackStep, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE,
+    FORK_UP_TO_DATE,
 };
 use crate::ports::{OpContext, Runtime};
 
@@ -107,7 +108,11 @@ pub fn update(
                 r#where: Some(place),
                 ..Change::default()
             }),
-            PackStepState::Skipped { reason } if reason == ALREADY_UP_TO_DATE => up_to_date += 1,
+            PackStepState::Skipped { reason }
+                if [ALREADY_UP_TO_DATE, FORK_UP_TO_DATE].contains(&reason.as_str()) =>
+            {
+                up_to_date += 1;
+            }
             PackStepState::Failed { code, reason } if answer.failed.is_none() => {
                 answer.failed = Some(Failed {
                     skill: step.skill.clone(),
@@ -130,6 +135,11 @@ pub fn update(
         }
     }
     answer.up_to_date = (up_to_date > 0).then_some(up_to_date);
+    if report.steps.iter().any(|step| step.failed_after.is_some()) {
+        answer.warnings.push(
+            "An update that failed had already replaced files. `undo` puts them back.".to_owned(),
+        );
+    }
     if report.others_refreshed > 0 {
         let verb = if req.dry_run { "can" } else { "may" };
         answer.warnings.push(format!(
