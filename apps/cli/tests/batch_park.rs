@@ -255,14 +255,17 @@ fn batch_park_refuses_every_bad_name_before_moving_a_valid_copy_on_cli_and_mcp()
     for surface in ["park", "mcp"] {
         let home = tempfile::tempdir().unwrap();
         skill(home.path(), "alpha");
-        let result = park(home.path(), surface, &["alpha", "missing", "absent"]);
+        skill(home.path(), "helper");
+        let result = park(home.path(), surface, &["alpha", "missing", "hepler"]);
         assert_eq!(result["status"], "error", "{surface}: {result}");
         let entries = result["errors"].as_array().unwrap();
         assert_eq!(entries.len(), 2, "{surface}: {result}");
-        for (entry, name) in entries.iter().zip(["missing", "absent"]) {
+        for (entry, name) in entries.iter().zip(["missing", "hepler"]) {
             assert!(entry["message"].as_str().unwrap().starts_with(name));
             assert_eq!(entry["code"], "not_found");
         }
+        // The name the user most likely meant, though the call did not name it.
+        assert!(entries[1]["message"].as_str().unwrap().contains("helper"));
         assert!(home.path().join(".agents/skills/alpha/SKILL.md").exists());
         assert!(!home
             .path()

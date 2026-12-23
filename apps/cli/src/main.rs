@@ -1933,9 +1933,63 @@ fn run_scan(
     finish_view(&envelope, view, req, json, time, |envelope| {
         output::print_data(envelope, view.limit, |data, view| {
             eprint!("{}", lists_text::scan_notes(&data.observations, view));
-            lists_text::scan_text(data, !req.skills.is_empty(), view)
+            let mut text = lists_text::scan_text(data, !req.skills.is_empty(), view);
+            text.push_str(&not_installed(
+                &rt,
+                &ctx,
+                &req.skills,
+                |name| data.skills.iter().any(|skill| skill.name == *name),
+                view,
+            ));
+            text
         });
     })
+}
+
+/// Under an answer about skills asked for by name: the names that no skill
+/// has, each with the one the user most likely meant.
+fn not_installed(
+    rt: &Runtime,
+    ctx: &OpContext,
+    asked: &[SkillName],
+    known: impl Fn(&SkillName) -> bool,
+    view: &text::View<'_>,
+) -> String {
+    let missing: Vec<SkillName> = asked.iter().filter(|name| !known(name)).cloned().collect();
+    if missing.is_empty() {
+        return String::new();
+    }
+    // The answer holds the skills asked for only.
+    let every = ops::scan(rt, ctx, &ScanRequest::default()).ok();
+    missing_names(every.as_ref(), &missing, view)
+}
+
+/// One line for each of `missing`, compared with `every` skill.
+fn missing_names(
+    every: Option<&Inventory>,
+    missing: &[SkillName],
+    view: &text::View<'_>,
+) -> String {
+    let mut out = String::new();
+    for name in missing {
+        let closest = every.and_then(|all| all.closest_skill(&name.0));
+        if closest == Some(name.0.as_str()) {
+            out.extend([&name.0, " has no copy that matches the other filters.\n"]);
+            continue;
+        }
+        let state = if view.partial {
+            " was not found in the folders that could be read."
+        } else {
+            " is not installed."
+        };
+        out.push_str(&name.0);
+        out.push_str(state);
+        if let Some(closest) = closest {
+            out.extend([" Did you mean ", closest, "?"]);
+        }
+        out.push('\n');
+    }
+    out
 }
 
 fn run_status(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
@@ -2016,7 +2070,15 @@ fn run_diagnose(
     let envelope = ResultEnvelope::from_result(Operation::Diagnose, &rt.scope, &ctx, result);
     finish_view(&envelope, view, &req, json, time, |envelope| {
         output::print_data(envelope, view.limit, |diagnosis, view| {
-            findings_text::diagnose_text(diagnosis, &req.skills, view)
+            let mut text = findings_text::diagnose_text(diagnosis, &req.skills, view);
+            text.push_str(&not_installed(
+                &rt,
+                &ctx,
+                &req.skills,
+                |name| diagnosis.checked().contains(name),
+                view,
+            ));
+            text
         });
     })
 }
@@ -2808,7 +2870,9 @@ fn resolve_target(
         },
     )?;
     let Some(skill) = inventory.skills.iter().find(|skill| skill.name.0 == name) else {
-        return Err(inventory.missing_target(format_args!("skill named {name}")));
+        return Err(skill_studio_core::missing_skill::missing_skill(
+            rt, ctx, name,
+        ));
     };
     let matches = kind.candidates(skill);
     if matches.is_empty() && matches!(kind, TargetKind::Park | TargetKind::TurnOff) {
@@ -3173,7 +3237,12 @@ fn run_outdated(
     let envelope = ResultEnvelope::from_result(Operation::Outdated, &rt.scope, &ctx, result);
     finish_view(&envelope, view, &req, json, time, |envelope| {
         output::print_data(envelope, view.limit, |report, view| {
-            findings_text::outdated_text(report, view)
+            let known = |name: &SkillName| report.records.contains_key(&name.0);
+            let missing = not_installed(&rt, &ctx, &req.skills, known, view);
+            if report.records.is_empty() && !missing.is_empty() {
+                return missing;
+            }
+            findings_text::outdated_text(report, view) + &missing
         });
     })
 }
@@ -3937,8 +4006,7 @@ fn run_invocation(
             });
         }
         output::print_data(envelope, view.limit, |data, view| {
-            let asked = req.skill.as_ref().map(|skill| skill.0.as_str());
-            lists_text::invocation_text(data, asked, view)
+            lists_text::invocation_text(data, req.skill.is_some(), view)
         });
     })
 }
@@ -4360,6 +4428,17 @@ fn run_library(
     let envelope = ResultEnvelope::from_result(Operation::Library, &rt.scope, &ctx, result);
     finish_view(&envelope, view, request, json, time, |envelope| {
         output::print_data(envelope, view.limit, |data, view| {
+            if data.count == 0 && !request.skills.is_empty() {
+                let asked: Vec<_> = request.skills.iter().cloned().map(SkillName).collect();
+                let every = ops::scan(&rt, &ctx, &ScanRequest::default()).ok();
+                let installed = |name: &SkillName| {
+                    let mut skills = every.iter().flat_map(|all| &all.skills);
+                    skills.any(|skill| skill.name == *name)
+                };
+                if !asked.iter().any(installed) {
+                    return missing_names(every.as_ref(), &asked, view);
+                }
+            }
             lists_text::library_text(data, request, view)
         });
     })

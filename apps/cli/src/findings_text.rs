@@ -84,16 +84,6 @@ pub(super) fn diagnose_text(diagnosis: &Diagnosis, asked: &[SkillName], view: &V
         out.push_str(&more(view.style, shown, unread.len()));
     }
     if !asked.is_empty() {
-        for name in asked {
-            if !checked.contains(name) {
-                let missing = if view.partial {
-                    "was not found in the folders that could be read"
-                } else {
-                    "is not installed"
-                };
-                let _ = writeln!(out, "{} {missing}.", name.0);
-            }
-        }
         for (name, issues) in hiding.iter().chain(&broken).chain(&warned) {
             let _ = write!(out, "\n{}", skill_problems(diagnosis, name, issues, view));
         }

@@ -24,6 +24,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - `events --check-drift` also checks independent copies, split copies and removed links. MCP `skill` marks a change with `edited_since` when its files changed later, because `undo` refuses it.
 - MCP `skill` says `link` for a skill whose whole skills folder is a link, such as `~/.claude/skills` that points to `~/.agents/skills`. It said the copy had its own files.
+- `fix`, `links`, `conflicts` and `invocation` fail when no skill has the name you gave. They used to say there was nothing to fix, link, compare or show. Every command that takes a skill suggests the closest name: `Did you mean helper?`
 - `--project .` and other relative project folders work. Changes such as `park alpha --project .` were refused.
 
 ## v0.5.4

@@ -247,9 +247,7 @@ pub fn review(
         let clears_saved = req.date.is_none() && store.dates.contains_key(&req.skill);
 
         if !clears_saved && !session.fresh.skills.iter().any(|s| s.name.0 == req.skill) {
-            return Err(session
-                .fresh
-                .missing_target(format_args!("skill named {}", req.skill)));
+            return Err(crate::missing_skill::missing_skill(rt, ctx, &req.skill));
         }
         let mut outcome = ReviewOutcome {
             skill: req.skill.clone(),
