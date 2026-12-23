@@ -1126,7 +1126,7 @@ fn local_forks(
             plugin_name: None,
             upstream_dir: Some(skill_dir(&fork.path)),
             recorded_hash,
-            installed_commit: None,
+            installed_commit: Some(fork.base_commit),
             source_changed: false,
             path: None,
             agents: vec![],
