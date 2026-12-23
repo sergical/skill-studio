@@ -20,7 +20,7 @@ npx skill-studio@latest --help
 
 ## Check your skills
 
-List every skill, with its source and number of copies:
+List your skills with their source and number of copies:
 
 ```sh
 npx skill-studio@latest scan

@@ -171,9 +171,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// List every installed skill, its source and number of copies.
+    /// List installed skills with their source and number of copies.
     ///
-    /// Add --skill to see where each copy of one skill is, with its id.
+    /// Shows 10 skills; --limit shows more. Add --skill to see where each copy
+    /// of one skill is, with its id.
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {
@@ -655,9 +656,8 @@ enum Command {
     },
     /// Show how recent sessions used skills, and which they may have missed.
     ///
-    /// Sums the sessions of each agent. With --json, also each session with the
-    /// skills it listed with a description, by name only, or not at all. Writes
-    /// nothing.
+    /// Sums the sessions of each agent. With --json, also shows the recorded
+    /// skill list, uses and possible misses of each session. Writes nothing.
     Sessions {
         #[command(flatten)]
         scope: ScopeArgs,
