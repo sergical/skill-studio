@@ -12,6 +12,7 @@ core, so the CLI, the desktop app, and the MCP server agree.
 
 ```text
 status          Show what needs you. `skill-studio` alone does the same
+show            Show everything about one skill
 invocation      Check invocation across copies, or set every copy of a skill
 scan            List every skill installed for your agents
 diagnose        Find broken skills and say what is wrong with each

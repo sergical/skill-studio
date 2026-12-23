@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Added
 
+- `skill-studio show <skill>` says everything about one skill: how often each agent used it, its copies and who reads them, its problems, the skills that mention it, and its last changes with the command that undoes each.
 - `skill-studio` with no command says what needs you: how many skills are broken, need a look or went unused in 30 days, and the command for each. It printed an error and the help before. `skill-studio status --json` gives the same counts to a script.
 
 ### Changed
@@ -21,6 +22,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `events --check-drift` also checks independent copies, split copies and removed links. MCP `skill` marks a change with `edited_since` when its files changed later, because `undo` refuses it.
+- MCP `skill` says `link` for a skill whose whole skills folder is a link, such as `~/.claude/skills` that points to `~/.agents/skills`. It said the copy had its own files.
 - `--project .` and other relative project folders work. Changes such as `park alpha --project .` were refused.
 
 ## v0.5.4

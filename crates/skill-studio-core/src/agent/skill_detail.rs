@@ -17,9 +17,11 @@ use crate::agent::skill_facts::{
 };
 use crate::agent::skills_list::skill_source;
 use crate::agent::where_label::ProjectNames;
-use crate::dto::{CopyStatus, DeploymentDto, EventDto, InstalledSkillDto, RestoreCapability};
+use crate::dto::{
+    CopyStatus, DeploymentDto, DriftState, EventDto, InstalledSkillDto, RestoreCapability,
+};
 use crate::error::{CoreError, FixCall};
-use crate::identity::{DeploymentId, RootKind};
+use crate::identity::{BackingRelationship, DeploymentId, RootKind};
 use crate::ops_invocation::InvocationMode;
 use crate::view::ViewList;
 
@@ -184,6 +186,9 @@ pub struct SkillChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub undo: Option<String>,
+    /// The files changed after it, so `undo` refuses.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited_since: bool,
 }
 
 /// The skill `input` names: a skill name, or the ref or full id of one of
@@ -239,6 +244,7 @@ pub fn build_skill_detail(
             kind: event.kind.clone(),
             agent: event.harness.as_ref().map(ToString::to_string),
             undo: (event.restore == RestoreCapability::Yes).then(|| event.id.0.clone()),
+            edited_since: event.drift == DriftState::Drifted,
         })
         .collect();
     let Some(skill) = find_skill(inputs, input)? else {
@@ -332,7 +338,7 @@ pub fn build_skill_detail(
 fn copy_kind(copy: &DeploymentDto) -> CopyKind {
     if copy.symlink_is_broken {
         CopyKind::BrokenLink
-    } else if copy.is_symlink {
+    } else if copy.is_symlink || copy.backing == BackingRelationship::LinkedTo {
         CopyKind::Link
     } else {
         CopyKind::Copy

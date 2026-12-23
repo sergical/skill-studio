@@ -809,6 +809,69 @@ fn skill_studio_alone_counts_like_the_commands_it_points_to() {
     assert!(unread.contains("cut.jsonl"), "{many}\n{unread}");
 }
 
+/// Flow: `show` on a skill that was used, that another skill names and that
+/// the user parked with a third one, then the undo command it prints, then
+/// `show` again. Then an edit after a change.
+/// Expectation: the first answer says parked, the second how often it was
+/// used, and both name the other skill. After the edit no undo command.
+/// Failure means a person asks four commands about one skill, or cannot
+/// undo what `show` says changed.
+#[test]
+fn show_says_how_a_skill_is_used_and_undoes_its_last_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let skills = home.join(".claude/skills");
+    write_skill(&skills, "helper", "Body.");
+    write_skill(&skills, "guide", "Read ../helper/SKILL.md first.");
+    let history = home.join(".claude/projects/-work");
+    std::fs::create_dir_all(&history).unwrap();
+    let uses = [claude_skill_line("helper", &noon_ago(1)), String::new()];
+    std::fs::write(history.join("session.jsonl"), uses.join("\n")).unwrap();
+
+    write_skill(&skills, "third", "Body.");
+    let data = || headless::cli(&home, &["show", "helper"])["data"].clone();
+    text(&home, &["park", "helper", "third"]);
+    let parked = data();
+    assert_eq!(parked["status"][0], "parked", "{parked}");
+    let answer = text(&home, &["show", "helper"]);
+    let undo = answer.lines().find(|line| line.contains(" undo ")).unwrap();
+    run_printed(&home, undo);
+    let used = data();
+    assert_ne!(used["status"][0], "parked", "{used}");
+    for answer in [&parked, &used] {
+        assert_eq!(answer["uses"], 1, "{answer}");
+        assert_eq!(answer["mentioned_by"][0], "guide", "{answer}");
+    }
+
+    text(&home, &["invocation", "helper", "--manual"]);
+    let file = skills.join("helper/SKILL.md");
+    let edited = std::fs::read_to_string(&file).unwrap() + "More.\n";
+    std::fs::write(&file, edited).unwrap();
+    let back = text(&home, &["show", "helper"]);
+    let newest = &data()["changes"][0];
+    let id = newest["undo"].as_str().unwrap();
+    assert!(!back.contains(id), "{back}");
+    let next = back.lines().find(|line| line.contains(" park ")).unwrap();
+    run_printed(&home, next);
+    let shown = data();
+    assert_eq!(shown["status"][0], "parked", "{shown}");
+
+    // `park` refuses the name of a skill with two folders.
+    write_skill(&home.join(".codex/skills"), "guide", "Body.");
+    let two = text(&home, &["show", "guide"]);
+    assert!(!two.contains(" park guide"), "{two}");
+    let next = two.lines().find(|line| line.contains(" scan ")).unwrap();
+    assert_eq!(run_printed(&home, next).matches("--id ").count(), 2);
+
+    // A skills folder that is a link holds no files of its own.
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    std::os::unix::fs::symlink("../.codex/skills", home.join(".cursor/skills")).unwrap();
+    let shown = headless::cli(&home, &["show", "guide"]);
+    let copies = shown["data"]["copies"].as_array().unwrap();
+    let links = copies.iter().filter(|copy| copy["kind"] == "link");
+    assert_eq!(links.count(), 1, "{shown}");
+}
+
 /// Flow: `conflicts` on a home where one skill has four copies in two
 /// versions, then `conflicts <skill>`.
 /// Expectation: one row with 2 versions and 4 copies, then every copy under

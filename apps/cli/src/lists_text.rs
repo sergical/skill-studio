@@ -1090,6 +1090,8 @@ pub(super) fn events_text(
         events.iter().find(|event| {
             event.restore == RestoreCapability::Yes
                 && (event.drift == DriftState::Drifted) == drifted
+                // Undo never deletes an edited independent copy, forced or not.
+                && !(drifted && event.kind == "make_independent_copy")
         })
     };
     out.push('\n');
@@ -1132,7 +1134,7 @@ pub(super) fn events_text(
 }
 
 /// The app's words for each kind of change (`skill-history-restore-policy.ts`).
-fn change_words(kind: &str) -> String {
+pub(super) fn change_words(kind: &str) -> String {
     match kind {
         "install" => "Installed",
         "remove" => "Removed",
@@ -1342,7 +1344,7 @@ fn off_words(off: CopyOff) -> &'static str {
     }
 }
 
-fn mode_words(mode: &InvocationMode) -> &'static str {
+pub(super) fn mode_words(mode: &InvocationMode) -> &'static str {
     match mode {
         InvocationMode::Manual => "only when you ask",
         InvocationMode::Auto => "agent can pick it",
@@ -1454,7 +1456,7 @@ fn modes_text(mut skills: Vec<&SkillInvocationReport>, view: &View<'_>) -> Strin
 }
 
 /// `Claude Code 12, Codex 3`, most uses first.
-fn uses_by_agent(agents: &BTreeMap<String, u32>) -> String {
+pub(super) fn uses_by_agent(agents: &BTreeMap<String, u32>) -> String {
     let mut agents: Vec<(&String, &u32)> = agents.iter().filter(|(_, uses)| **uses > 0).collect();
     agents.sort_by_key(|(_, uses)| std::cmp::Reverse(**uses));
     if agents.is_empty() {

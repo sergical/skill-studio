@@ -12,6 +12,7 @@ mod test_home;
 
 const USER_COMMANDS: &[&str] = &[
     "status",
+    "show",
     "extras",
     "invocation",
     "scan",

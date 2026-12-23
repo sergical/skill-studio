@@ -44,6 +44,7 @@ mod lists_text;
 mod output;
 mod receipts_text;
 mod scope;
+mod show_text;
 mod status_text;
 mod text;
 
@@ -156,6 +157,20 @@ enum Command {
     Status {
         #[command(flatten)]
         scope: ScopeArgs,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Show everything about one skill.
+    ///
+    /// Its uses, copies, problems, the skills it mentions and its last
+    /// changes, each with the command that undoes it. Writes nothing.
+    Show {
+        /// Skill to show.
+        skill: String,
+        #[command(flatten)]
+        scope: ScopeArgs,
+        #[command(flatten)]
+        view: ViewArgs,
         #[arg(long)]
         json: bool,
     },
@@ -1237,6 +1252,12 @@ fn dispatch(cli: Cli) -> ExitCode {
     let time = cli.time;
     match cli.command {
         Command::Status { scope, json } => run_status(&scope, json, time),
+        Command::Show {
+            skill,
+            scope,
+            view,
+            json,
+        } => run_show(&scope, &skill, &view.into(), json, time),
         Command::Scan {
             source,
             root,
@@ -1932,6 +1953,39 @@ fn run_status(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
     finish_view(&envelope, &view, &(), json, time, |envelope| {
         output::print_data(envelope, None, |report, view| {
             status_text::status_text(report, !scope.project_paths().is_empty(), view)
+        });
+    })
+}
+
+fn run_show(
+    scope: &ScopeArgs,
+    skill: &str,
+    view: &ViewRequest,
+    json: bool,
+    time: bool,
+) -> ExitCode {
+    let rt = match build_runtime_history_read::<skill_studio_host::agent_reads::ShownSkill>(
+        scope,
+        Operation::Show,
+        json,
+    ) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let cache = scope.desktop_usage_cache();
+    let result = skill_studio_host::agent_reads::show_skill(&rt, &ctx, skill, cache.as_deref());
+    let envelope = ResultEnvelope::from_result(Operation::Show, &rt.scope, &ctx, result);
+    finish_view(&envelope, view, &skill, json, time, |envelope| {
+        output::print_data(envelope, view.limit, |answer, view| {
+            let undo = answer
+                .skill
+                .changes
+                .iter()
+                .filter_map(|change| change.undo.clone());
+            let ids: Vec<EventId> = undo.map(EventId).collect();
+            let effects = ops::undo_effects(&rt, &ids).unwrap_or_default();
+            show_text::show_text(answer, &effects, view)
         });
     })
 }

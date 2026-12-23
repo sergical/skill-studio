@@ -102,6 +102,8 @@ pub enum Operation {
     Diagnose,
     /// What needs the user: the counts of `diagnose` and `usage` from one scan.
     Status,
+    /// Everything about one skill.
+    Show,
     /// Phase 1: harness facts.
     Capabilities,
     /// Phase 1: runtime harness detection.
@@ -6068,14 +6070,18 @@ fn list_events_body(
             let Some(obj) = inverse.as_object() else {
                 continue;
             };
-            if !matches!(
-                obj.get("op").and_then(|v| v.as_str()),
-                Some("restore_backup" | crate::review::RESTORE_DATE)
-            ) {
-                continue;
-            }
+            let changed_path = match obj.get("op").and_then(|v| v.as_str()) {
+                Some("restore_backup" | crate::review::RESTORE_DATE) => "path",
+                // Undo of a converted folder also accepts links added since.
+                Some("recreate_symlink")
+                    if row.kind() != Some(crate::events::EventKind::ExplodeSharedDir) =>
+                {
+                    "link"
+                }
+                _ => continue,
+            };
             let (Some(path), Some(post)) = (
-                obj.get("path").and_then(|v| v.as_str()),
+                obj.get(changed_path).and_then(|v| v.as_str()),
                 obj.get("post_fingerprint").and_then(|v| v.as_str()),
             ) else {
                 continue;
@@ -6095,7 +6101,10 @@ fn list_events_body(
                 continue;
             }
             let live = crate::events::fingerprint_path(fs, Path::new(path))?;
-            let clean = live.as_ref().map_or("absent", Fingerprint::bare_hex) == post;
+            let mut clean = live.as_ref().map_or("absent", Fingerprint::bare_hex) == post;
+            for (copy, expected) in crate::events::parse_restore_remove_copies(inverse) {
+                clean = clean && !split_copy_changed(fs, &copy, &expected)?;
+            }
             dto.drift = if clean {
                 DriftState::Clean
             } else {
@@ -6111,6 +6120,13 @@ fn list_events_body(
         vec![list_step, drift_step],
     ));
     Ok(dtos)
+}
+
+/// Whether Undo of a split would delete an edit in the copy it made.
+fn split_copy_changed(fs: &dyn ScopeFs, copy: &Path, expected: &str) -> Result<bool, CoreError> {
+    let live = crate::events::fingerprint_path(fs, copy)?;
+    Ok(live.is_some_and(|live| live.bare_hex() != expected)
+        && expected != crate::events::UNREADABLE_FINGERPRINT)
 }
 
 /// An invocation records the physical paths of the files it changed. A later
@@ -6884,15 +6900,7 @@ fn restore_event_body(
     // without `force`.
     let remove_copies = crate::events::parse_restore_remove_copies(inverse);
     for (copy, expected) in &remove_copies {
-        let live = crate::events::fingerprint_path(fs, copy)?;
-        let live = live
-            .as_ref()
-            .map_or("absent", super::identity::Fingerprint::bare_hex);
-        if live != "absent"
-            && live != expected
-            && expected != crate::events::UNREADABLE_FINGERPRINT
-            && !req.force
-        {
+        if !req.force && split_copy_changed(fs, copy, expected)? {
             return Err(CoreError::restore_conflict(
                 "a split copy changed since this event; pass force to restore anyway",
             )
@@ -11161,6 +11169,7 @@ mod tests {
                     Operation::Scan => "scan",
                     Operation::Diagnose => "diagnose",
                     Operation::Status => "status",
+                    Operation::Show => "show",
                     Operation::Capabilities => "capabilities",
                     Operation::Harnesses => "harnesses",
                     Operation::PreviewFrontmatterRepair => "preview_frontmatter_repair",
