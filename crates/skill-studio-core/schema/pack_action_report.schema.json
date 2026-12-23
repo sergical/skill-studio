@@ -59,6 +59,17 @@
             "type": "string"
           },
           "x-untrusted": true
+        },
+        "unchanged_by": {
+          "description": "The change that an update recorded and that left this skill as it was.\nOne `dotagents install` can still have changed other skills.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EventId"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

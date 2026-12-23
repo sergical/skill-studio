@@ -263,8 +263,11 @@ pub fn invocation(
                         kind: crate::events::EventKind::InvocationChange,
                         skill: skill.clone(),
                         harness: d.harness,
-                        scope: None,
-                        project_path: None,
+                        scope: Some(crate::ops::scope_label(&d.root.scope).to_owned()),
+                        project_path: match d.root.scope {
+                            crate::identity::RootScope::Global => None,
+                            crate::identity::RootScope::Project(project) => Some(project.0),
+                        },
                         payload: serde_json::json!({"deployment_id":d.id, "policy":policy}),
                         inverse: Some(inverse),
                         backup_dir: Some(manifest.backup_dir),

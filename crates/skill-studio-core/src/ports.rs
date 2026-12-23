@@ -864,6 +864,30 @@ pub trait HistoryStore: Send {
 
     /// Lists events, newest first, honoring the filter.
     fn list(&self, filter: &EventFilter) -> Result<Vec<EventRecord>, CoreError>;
+    /// The changes one command recorded together as `batch`, newest first.
+    fn batch(&self, batch: &EventId) -> Result<Vec<EventRecord>, CoreError> {
+        const PAGE: u32 = 500;
+        let mut rows = Vec::new();
+        let mut after = None;
+        loop {
+            let page = self.list(&EventFilter {
+                skill: None,
+                limit: PAGE,
+                after,
+            })?;
+            let full = page.len() as u32 == PAGE;
+            after = page.last().map(|row| row.id.clone());
+            // The batch id sorts before every row the batch recorded.
+            let older = page.iter().any(|row| row.id <= *batch);
+            rows.extend(
+                page.into_iter()
+                    .filter(|row| row.batch().as_ref() == Some(batch)),
+            );
+            if older || !full {
+                return Ok(rows);
+            }
+        }
+    }
     /// Reads one event.
     fn get(&self, id: &EventId) -> Result<Option<EventRecord>, CoreError>;
     /// Copies `paths` into the backup directory for `id` and returns the

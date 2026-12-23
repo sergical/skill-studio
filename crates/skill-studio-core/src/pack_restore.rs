@@ -141,6 +141,7 @@ fn plan(
             PackStepState::Planned
         };
         let step = PackStep {
+            unchanged_by: None,
             conflicts: Vec::new(),
             source: entry.source.clone(),
             skill,

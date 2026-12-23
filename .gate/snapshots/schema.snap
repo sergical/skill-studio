@@ -5845,6 +5845,17 @@
           "state": {
             "$ref": "#/$defs/PackStepState",
             "description": "Where the step is."
+          },
+          "unchanged_by": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EventId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The change that an update recorded and that left this skill as it was.\nOne `dotagents install` can still have changed other skills."
           }
         },
         "required": [

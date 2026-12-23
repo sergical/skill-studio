@@ -30,11 +30,13 @@ use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 const EDITED_TREE: &str = "0000000000000000000000000000000000000000";
 
 /// Stands in for `npx skills`: `add` writes the skill, `remove` deletes it and
-/// its lock row, and updates succeed or, when told, exit 1.
+/// its lock row, and an update adds a line to each skill it names or, when
+/// told, finds nothing new or exits 1.
 struct FakeSkillsCli {
     home: PathBuf,
     calls: Mutex<Vec<Vec<String>>>,
     fail_updates: AtomicBool,
+    nothing_new: AtomicBool,
     fail_dotagents_install: AtomicBool,
     /// When set, `add` exits 1 and prints this skills diagnostic code.
     fail_auth: Mutex<Option<&'static str>>,
@@ -49,6 +51,7 @@ impl FakeSkillsCli {
             home: home.to_path_buf(),
             calls: Mutex::new(Vec::new()),
             fail_updates: AtomicBool::new(false),
+            nothing_new: AtomicBool::new(false),
             fail_dotagents_install: AtomicBool::new(false),
             fail_auth: Mutex::new(None),
             lock_on_add: AtomicBool::new(false),
@@ -112,6 +115,13 @@ impl ProcessSpawner for FakeSkillsCli {
                     .any(|arg| arg.starts_with("@sentry/dotagents")))
         {
             status = 1;
+        } else if !self.nothing_new.load(Ordering::SeqCst) {
+            for skill in spec.args.iter().skip_while(|arg| *arg != "update") {
+                let file = cwd.join(".agents/skills").join(skill).join("SKILL.md");
+                if let Ok(body) = std::fs::read_to_string(&file) {
+                    std::fs::write(&file, body + "New upstream line.\n").unwrap();
+                }
+            }
         }
         Ok(ProcessOutput {
             status: Some(status),
@@ -497,7 +507,8 @@ fn pack_update_dry_run_plans_clean_skills_and_skips_edited_ones() {
 
 /// Given a pack with one parked skill, when the pack updates, then the
 /// parked skill is skipped before any process runs and the run is not a
-/// partial failure; on failure the assert names the state the parked step got.
+/// partial failure. A second update that changes no file does not say that it
+/// updated a skill. On failure the assert names the state the step got.
 #[test]
 fn pack_update_skips_a_parked_skill_instead_of_failing_it() {
     let home = home("pack_update_parked");
@@ -523,6 +534,11 @@ fn pack_update_skips_a_parked_skill_instead_of_failing_it() {
         "Update ran the CLI for a parked skill: {:?}",
         cli.calls()
     );
+
+    // Nothing new upstream: the update ran and changed no file.
+    cli.nothing_new.store(true, Ordering::SeqCst);
+    let again = ops::pack_update(&rt, &ctx(), &update(false)).unwrap();
+    assert_eq!(states(&again)[0], ("clean".into(), "skipped"));
     std::fs::remove_dir_all(&home).ok();
 }
 

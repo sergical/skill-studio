@@ -1577,8 +1577,21 @@ fn undoing_a_dotagents_update_restores_the_sibling_folders_the_install_rewrote()
     );
     let outcome = pinned_alpha_update(&rt);
     assert!(skill_body(&home, "beta").contains("Body at v2"));
+    let effects = ops::undo_effects(&rt, [&outcome.event_id]).unwrap();
+    assert_eq!(
+        effects[&outcome.event_id].also,
+        [SkillName("beta".into())],
+        "history hides that Undo also changes beta"
+    );
 
-    undo(&rt, outcome.event_id, false).unwrap();
+    let undone = undo(&rt, outcome.event_id, false).unwrap();
+    let redo = undone.restore_event_id;
+    let effects = ops::undo_effects(&rt, [&redo]).unwrap();
+    assert_eq!(
+        effects[&redo].also,
+        [SkillName("beta".into())],
+        "history hides that Redo also changes beta"
+    );
 
     for skill in ["alpha", "beta"] {
         assert!(

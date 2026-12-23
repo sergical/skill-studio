@@ -597,7 +597,7 @@ fn plan_from_inventory(
     ) {
         return Ok(Err(refusal(
             format!(
-                "dotagents manages this skill, and `dotagents install` would undo a change for {agent_label} only. Use \"Off everywhere\" instead."
+                "dotagents manages this skill, and `dotagents install` would undo a change for {agent_label} only. Turn it off for every agent instead."
             ),
             true,
         )));
@@ -653,7 +653,7 @@ fn plan_from_inventory(
         if is_whole_folder_link(fs, &root, &canonical_universal_root) {
             return Ok(Err(refusal(
                 format!(
-                    "{} is a link to the shared folder, so {} has no folder of its own to hold a copy. Use \"Off everywhere\" instead.",
+                    "{} is a link to the shared folder, so {} has no folder of its own to hold a copy. Turn it off for every agent instead.",
                     root.display(),
                     harness_label(rt, harness)
                 ),
@@ -675,7 +675,7 @@ fn plan_from_inventory(
         let folders: Vec<String> = also_read.iter().map(|id| harness_label(rt, id)).collect();
         return Ok(Err(refusal(
             format!(
-                "{agent_label} also reads the {} {}, so it would still load {}. Use \"Off everywhere\" instead.",
+                "{agent_label} also reads the {} {}, so it would still load {}. Turn it off for every agent instead.",
                 join_labels(&folders),
                 if folders.len() == 1 { "folder" } else { "folders" },
                 skill.name.0
@@ -689,7 +689,7 @@ fn plan_from_inventory(
         let labels: Vec<String> = config_off.iter().map(|id| harness_label(rt, id)).collect();
         return Ok(Err(refusal(
             format!(
-                "{} already has {} off in its own settings, and a copy made for {agent_label} could turn it back on there. Use \"Off everywhere\" instead.",
+                "{} already has {} off in its own settings, and a copy made for {agent_label} could turn it back on there. Turn it off for every agent instead.",
                 join_labels(&labels),
                 skill.name.0
             ),

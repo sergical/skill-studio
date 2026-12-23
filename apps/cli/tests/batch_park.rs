@@ -129,6 +129,127 @@ fn batch_park_and_unpark_restore_all_copies_or_name_the_surface() {
     }
 }
 
+/// Flow: in a home whose path has a space, park two skills together, then a
+/// third, and run the `Undo:` command the first call printed. Then park the
+/// two again, read the history of one, and undo by the id of its change.
+/// Expectation: each undo moves both skills of the batch and leaves the third
+/// parked, and the history of one skill says that its undo moves the other.
+/// Failure means the printed command does not run, undoes another change, or
+/// undoes more than it says.
+#[test]
+fn the_undo_command_a_park_prints_reverses_that_park_and_no_other() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("my home");
+    for name in ["alpha", "beta", "later"] {
+        skill(&home, name);
+    }
+    let text = |args: &[&str]| {
+        let run = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+            .args(args)
+            .arg("--home")
+            .arg(&home)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        String::from_utf8(run.stdout).unwrap()
+    };
+    let live = |name: &str| home.join(".agents/skills").join(name).exists();
+    let undo_line = |text: &str| {
+        let line = text.lines().find(|line| line.starts_with("Undo"));
+        line.unwrap_or_else(|| panic!("no undo command: {text}"))
+            .to_owned()
+    };
+
+    let parked = text(&["park", "alpha", "beta"]);
+    text(&["park", "later"]);
+    let undone = headless::run_printed(&home, &undo_line(&parked));
+    assert!(live("alpha") && live("beta") && !live("later"), "{undone}");
+
+    text(&["park", "alpha", "beta"]);
+    let history = text(&["events", "--skill", "alpha"]);
+    assert!(undo_line(&history).contains("beta"), "{history}");
+    let undone = headless::run_printed(&home, &undo_line(&history));
+    assert!(live("alpha") && live("beta") && !live("later"), "{undone}");
+
+    // Parked again on its own, alpha no longer moves with beta.
+    text(&["park", "alpha"]);
+    let history = text(&["events", "--skill", "beta"]);
+    assert!(!undo_line(&history).contains("alpha"), "{history}");
+}
+
+/// Flow: inside a project, make its skill manual with `--project .`, go to
+/// another folder, and run the undo command that the change printed. Do it
+/// again with the undo command that the history prints.
+/// Expectation: the skill's file is back as it was.
+/// Failure means a project change saves a path that only works in one folder.
+#[test]
+fn a_project_change_is_undone_from_another_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let project = home.join("work");
+    let file = project.join(".claude/skills/alpha/SKILL.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let before = "---\nname: alpha\ndescription: Does alpha.\n---\nBody\n";
+    std::fs::write(&file, before).unwrap();
+    let run = |folder: &std::path::Path, args: &[&str]| {
+        let run = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+            .args(args)
+            .arg("--home")
+            .arg(&home)
+            .current_dir(folder)
+            .output()
+            .unwrap();
+        assert!(run.status.success(), "{run:?}");
+        String::from_utf8(run.stdout).unwrap()
+    };
+
+    let undo = |text: &str| {
+        let line = text.lines().find(|line| line.starts_with("Undo"));
+        headless::run_printed(&home, line.unwrap_or_else(|| panic!("no undo: {text}")));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), before, "{text}");
+    };
+    let manual = ["invocation", "alpha", "--manual", "--project", "."];
+
+    let changed = run(&project, &manual);
+    assert_ne!(std::fs::read_to_string(&file).unwrap(), before);
+    undo(&changed);
+
+    run(&project, &manual);
+    assert_ne!(std::fs::read_to_string(&file).unwrap(), before);
+    undo(&run(&home, &["events", "--skill", "alpha"]));
+}
+
+/// Flow: park two skills, put a new folder where one of them was, and undo.
+/// Expectation: the undo moves the other skill back, stops, and prints a
+/// command that takes back the part it did.
+/// Failure means a half-finished undo leaves the user no way back.
+#[test]
+fn an_undo_that_stops_part_way_prints_the_command_that_takes_it_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    for name in ["alpha", "beta"] {
+        skill(&home, name);
+    }
+    let run = |args: &[&str]| {
+        let run = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+            .args(args)
+            .arg("--home")
+            .arg(&home)
+            .output()
+            .unwrap();
+        (run.status.success(), String::from_utf8(run.stdout).unwrap())
+    };
+    let beta = home.join(".agents/skills/beta");
+    run(&["park", "alpha", "beta"]);
+    skill(&home, "alpha");
+
+    let (finished, text) = run(&["undo"]);
+    assert!(!finished && beta.exists(), "{text}");
+    let line = text.lines().find(|line| line.starts_with("Undo"));
+    headless::run_printed(&home, line.unwrap_or_else(|| panic!("no undo: {text}")));
+    assert!(!beta.exists(), "{text}");
+}
+
 #[test]
 fn batch_park_refuses_every_bad_name_before_moving_a_valid_copy_on_cli_and_mcp() {
     for surface in ["park", "mcp"] {

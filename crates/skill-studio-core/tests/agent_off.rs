@@ -632,7 +632,7 @@ fn a_dotagents_skill_is_refused_with_off_everywhere_and_nothing_is_written() {
     let check = turn_off_check(&rt, &ctx(), &request(id, "pi")).unwrap();
 
     assert!(
-        error.message.contains("Off everywhere"),
+        error.message.contains("for every agent"),
         "{}",
         error.message
     );
@@ -666,7 +666,7 @@ fn an_ambiguous_owner_is_refused_with_off_everywhere_and_nothing_is_written() {
     let error = turn_off_for_agent(&rt, &ctx(), &request(deployment.id, "pi")).unwrap_err();
 
     assert!(
-        error.message.contains("Off everywhere"),
+        error.message.contains("for every agent"),
         "{}",
         error.message
     );
@@ -875,7 +875,7 @@ fn cursor_is_refused_because_it_also_reads_the_codex_and_claude_folders() {
     assert!(refusal.off_everywhere);
     assert!(refusal.reason.contains("Codex"), "{}", refusal.reason);
     assert!(refusal.reason.contains("Claude Code"), "{}", refusal.reason);
-    assert!(refusal.reason.contains("Off everywhere"));
+    assert!(refusal.reason.contains("for every agent"));
     std::fs::remove_dir_all(&home).ok();
 }
 

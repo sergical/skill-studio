@@ -90,6 +90,11 @@ const EXCLUSIONS: &[Exclusion] = &[
                   Locations card and Needs attention list; the CLI and MCP have no such issue",
     },
     Exclusion {
+        name: "undo_effects",
+        reason: "a read helper the CLI calls for its text output, not a request/outcome op; \
+                  Undo itself reports every skill it changed back",
+    },
+    Exclusion {
         name: "unlist_parked_dotagents",
         reason: "the confirmed fix for a parked copy dotagents still lists, offered only in the \
                   desktop's Locations card; the CLI and MCP park through `park`, which already \

@@ -22,6 +22,23 @@ fn command(home: &std::path::Path) -> Command {
     BINARY.with(|directory| test_home::command(directory.path().join("skill-studio"), home))
 }
 
+/// Runs the command at the end of `line` as printed, in a shell whose own
+/// home is empty: a command that lost `--home` finds nothing.
+#[allow(dead_code)]
+pub fn run_printed(home: &std::path::Path, line: &str) -> String {
+    let empty = tempfile::tempdir().unwrap();
+    let bin = std::path::Path::new(env!("CARGO_BIN_EXE_skill-studio"));
+    let at = line.find("skill-studio ").unwrap();
+    let output = test_home::command("/bin/sh", home)
+        .args(["-c", &line[at..]])
+        .env("PATH", bin.parent().unwrap())
+        .env("HOME", empty.path())
+        .current_dir(home)
+        .output()
+        .unwrap();
+    String::from_utf8(output.stdout).unwrap()
+}
+
 pub fn cli(home: &std::path::Path, args: &[&str]) -> Value {
     cli_with_env(home, args, &[])
 }
