@@ -98,8 +98,11 @@ cut every filesystem mutation and flush, then run recovery.
 
 `EventStoreState` publishes one empty `OnceLock<StartupRecoveryOutcome>` before
 commands can run.
-The recovery worker holds the event store and waits for the home and every
-trusted project write lease. The timing wrappers wait for that same once-only
+The recovery worker holds the event store and first looks, with no lease, for a
+pending or interrupted history row or an open journal plan. With none, it
+publishes success at once, and the cleanup of old backups waits for the lease on
+a thread of its own. With one, it waits for the home and every trusted project
+write lease, which a running scan holds until it ends. The timing wrappers wait for that same once-only
 gate. The worker publishes success or failure before releasing the store. Its
 drop guard publishes failure on unwind, so commands return a reason instead of
 waiting forever. After startup,

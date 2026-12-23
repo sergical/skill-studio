@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "f5bbe3e74ec95172b18c6391a47e00808e835e14",
+  "accepted_on_top_of": "efe8e00a62a265659bc8be515d5b7d2026074291",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -205,15 +205,33 @@
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
+      "function": "has_unfinished_changes",
+      "mirrors": ["DesktopAppStarts"],
+      "sha256": "bd0b616f05d5509d03a5f6c32a5eab70438ce0e87d0d6461efd6c6f9aab0606d"
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/skills/event_store.rs",
       "function": "reconcile_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
       "sha256": "bf406a05240f14f0c3fca0e6217d656c980077b7c44f5ca6fb5f5b44b20d2933"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",
+      "function": "recover_at_startup",
+      "mirrors": ["DesktopAppStarts"],
+      "sha256": "bf5e374970ba2dc575622a28963ac190fcd1f3fa84e7ad4e5400b251c073070c"
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/lib.rs",
+      "function": "run_startup_recovery",
+      "mirrors": ["DesktopAppStarts", "RecoveryEnds"],
+      "sha256": "458f0b08fc7c204fe967165eb04b3318ae7f9f6fa3066b2b7c072f3137724963"
+    },
+    {
+      "file": "apps/desktop/src-tauri/src/lib.rs",
       "function": "reconcile_event_store_at_startup",
       "mirrors": ["DesktopAppStarts", "RecoveryMarksRowInterrupted"],
-      "sha256": "43c50484a4d2131c728d7d346cb3ae1935c4d7038d431420fdef385adee15d57"
+      "sha256": "41c1479a8086d59207889ce3cac1f3a2d86017c72d21f2b26cb275c612bca727"
     },
     {
       "file": "apps/desktop/src-tauri/src/lib.rs",
