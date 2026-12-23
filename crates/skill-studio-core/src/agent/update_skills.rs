@@ -152,7 +152,7 @@ pub fn update(
             more => format!(" and {more} more"),
         };
         answer.warnings.push(format!(
-            "The update failed after it replaced files of {}{more}. `undo` puts them back.",
+            "The update of {}{more} failed after it had replaced files. `undo` puts them back.",
             names.join(", ")
         ));
     }
