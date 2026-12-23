@@ -39,7 +39,8 @@ struct SavedCheck {
     owners: BTreeMap<String, SavedOwner>,
 }
 
-/// `ok` when `gh` could be used. The MCP server saves nothing otherwise.
+/// `ok` when `gh` could be used. Otherwise the desktop app keeps older
+/// answers under the time of the failed check.
 #[derive(Debug, Deserialize)]
 struct GhStatus {
     kind: String,
@@ -51,8 +52,8 @@ impl Default for GhStatus {
     }
 }
 
-/// One copy's answer. With an `error`, or without a `latest_commit`, GitHub
-/// was asked and did not say.
+/// One copy's result. With an `error`, or without a `latest_commit`, GitHub
+/// did not answer, and the copy is asked about again.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SavedOwner {
     installed_commit: Option<String>,
@@ -60,12 +61,6 @@ struct SavedOwner {
     checked_at: DateTime<Utc>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     error: Option<String>,
-}
-
-impl SavedOwner {
-    fn latest(&self) -> Option<&String> {
-        self.latest_commit.as_ref().filter(|_| self.error.is_none())
-    }
 }
 
 /// Every copy's currency, and when the oldest saved answer in it was checked.
@@ -78,7 +73,7 @@ pub(crate) struct OwnerUpdates {
 
 /// Each installed copy's currency, from the saved checks beside
 /// `desktop_cache` and, for the copies they do not cover, from `ask`, which
-/// gets an inventory with only those skills. `ask` answers `None` when `gh`
+/// gets an inventory with only those copies. `ask` answers `None` when `gh`
 /// is missing. `None` when nothing is known about any copy.
 pub(crate) fn owner_updates(
     rt: &Runtime,
@@ -113,25 +108,29 @@ pub(crate) fn owner_updates(
             continue;
         };
         saved_at = Some(saved_at.map_or(answer.checked_at, |at| at.min(answer.checked_at)));
-        if let Some(latest) = answer.latest() {
-            currency.lookup_failed = false;
-            currency.record.error = None;
-            currency.record.latest_commit = Some(latest.clone());
-            currency.record.currency = if answer.installed_commit.as_ref() == Some(latest) {
-                Currency::UpToDate
-            } else {
-                Currency::UpdateAvailable
-            };
-        }
+        currency.lookup_failed = false;
+        currency.record.error = None;
+        currency
+            .record
+            .latest_commit
+            .clone_from(&answer.latest_commit);
+        currency.record.currency = if answer.installed_commit == answer.latest_commit {
+            Currency::UpToDate
+        } else {
+            Currency::UpdateAvailable
+        };
     }
     if uncovered.is_empty() {
         return Ok(Some(OwnerUpdates { by_owner, saved_at }));
     }
 
     let mut to_ask = inventory.clone();
-    to_ask.skills.retain(|skill| {
-        let mut owners = skill.deployments.iter().filter_map(|c| c.owner_id.as_ref());
-        owners.any(|owner| uncovered.contains(owner))
+    to_ask.skills.retain_mut(|skill| {
+        skill.deployments.retain(|copy| {
+            let owner = copy.owner_id.as_ref();
+            owner.is_some_and(|owner| uncovered.contains(owner))
+        });
+        !skill.deployments.is_empty()
     });
     let fresh = match ask(&to_ask) {
         Some(Ok(fresh)) => fresh,
@@ -141,8 +140,9 @@ pub(crate) fn owner_updates(
     if fresh.is_empty() && saved_at.is_none() {
         return Ok(None);
     }
-    if let Some(path) = own.filter(|_| fresh.values().any(|c| !c.lookup_failed)) {
-        add_newer(&mut saved, answers(&fresh, now));
+    let answered = answers(&fresh, now);
+    if let Some(path) = own.filter(|_| !answered.is_empty()) {
+        add_newer(&mut saved, answered);
         save(&path, saved);
     }
     by_owner.extend(fresh);
@@ -153,17 +153,17 @@ fn answers(
     fresh: &BTreeMap<OwnerId, OwnerCurrency>,
     now: DateTime<Utc>,
 ) -> BTreeMap<String, SavedOwner> {
-    let asked = fresh
+    let answered = fresh
         .iter()
-        .filter(|(_, c)| c.record.installed_commit.is_some());
-    asked
+        .filter(|(_, c)| !c.lookup_failed && c.record.latest_commit.is_some());
+    answered
         .map(|(owner, currency)| {
             let record = &currency.record;
             let answer = SavedOwner {
                 installed_commit: record.installed_commit.clone(),
                 latest_commit: record.latest_commit.clone(),
                 checked_at: now,
-                error: record.error.clone(),
+                error: None,
             };
             (owner.as_str().to_owned(), answer)
         })
@@ -182,20 +182,17 @@ fn add_newer(saved: &mut BTreeMap<String, SavedOwner>, more: BTreeMap<String, Sa
 }
 
 /// The recent answers in a saved check. Empty when the file is missing, from
-/// another version, or from a check that could not reach GitHub at all.
+/// another version, or from a check without a GitHub login.
 fn read_recent(path: &Path, now: DateTime<Utc>) -> BTreeMap<String, SavedOwner> {
     let check = std::fs::read(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<SavedCheck>(&bytes).ok())
-        .filter(|check| check.version == UPDATE_CHECK_VERSION && check.gh_status.kind == "ok")
-        .filter(|check| {
-            check
-                .owners
-                .values()
-                .any(|answer| answer.latest().is_some())
-        });
+        .filter(|check| check.version == UPDATE_CHECK_VERSION && check.gh_status.kind == "ok");
     let mut owners = check.map(|check| check.owners).unwrap_or_default();
-    owners.retain(|_, answer| (now - answer.checked_at).abs() < MAX_AGE);
+    owners.retain(|_, result| {
+        let answered = result.error.is_none() && result.latest_commit.is_some();
+        answered && (now - result.checked_at).abs() < MAX_AGE
+    });
     owners
 }
 

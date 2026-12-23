@@ -913,8 +913,9 @@ mod tests {
     /// signal calls them updates. One skills.sh skill is behind its source,
     /// and a parked skill is behind its source too.
     /// Expectation: `overview` counts only the live skill behind its source.
-    /// The next read asks GitHub nothing, and after an update only about the
-    /// updated skill. A failure means an agent updates a skill Home does not, or misses one
+    /// The next reads ask GitHub nothing for 6 hours and say how old the oldest
+    /// answer is; after an update they ask only about the updated skill. A
+    /// failure means an agent updates a skill Home does not, or misses one
     /// Home shows.
     #[test]
     fn overview_updates_count_matches_the_home_source_check() {
@@ -1023,6 +1024,32 @@ mod tests {
         let again = check(&github).unwrap();
         assert_eq!(again.updates, 1);
         assert!(asked.take().is_empty(), "the saved check covers every copy");
+
+        // One answer gets older: first it dates the count, then it is too old.
+        let saved = home
+            .home
+            .join("app-data/skill-studio/mcp-update-check.json");
+        for (hours, asks) in [(5, None), (7, Some("behind"))] {
+            let mut file: serde_json::Value =
+                serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+            let owners = file["owners"].as_object_mut().unwrap();
+            let (_, answer) = owners
+                .iter_mut()
+                .find(|(id, _)| id.ends_with("/behind"))
+                .unwrap();
+            let at = rt.ports.clock.now() - chrono::Duration::hours(hours);
+            answer["checked_at"] = at.to_rfc3339().into();
+            fs::write(&saved, file.to_string()).unwrap();
+            let aged = check(&github).unwrap();
+            assert_eq!(aged.updates, 1);
+            assert_eq!(
+                aged.updates_from.contains("5 h"),
+                asks.is_none(),
+                "{aged:?}"
+            );
+            let asked: Vec<_> = asked.take().concat();
+            assert_eq!(asked, asks.into_iter().collect::<Vec<_>>());
+        }
 
         // An update after the check: its saved answer is for the old revision.
         let lock = home.home.join(".agents/.skill-lock.json");

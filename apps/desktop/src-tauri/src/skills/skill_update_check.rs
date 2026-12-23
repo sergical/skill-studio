@@ -1858,11 +1858,9 @@ mod tests {
         )
         .unwrap()
         .needs_attention;
-        assert_eq!(overview.updates, 2, "shared and write-tests");
-        assert!(
-            overview.updates_from.contains("Checked"),
-            "the MCP server did not read Home's saved check: {}",
-            overview.updates_from
+        assert_eq!(
+            overview.updates, 2,
+            "shared and write-tests, which only the saved check knows"
         );
     }
 
