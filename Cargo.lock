@@ -4610,7 +4610,7 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 
 [[package]]
 name = "skill-studio"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "chrono",
  "dirs",
@@ -4643,7 +4643,7 @@ dependencies = [
 
 [[package]]
 name = "skill-studio-cli"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "chrono",
  "clap",
@@ -4663,7 +4663,7 @@ dependencies = [
 
 [[package]]
 name = "skill-studio-core"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "chrono",
  "criterion",
@@ -4691,7 +4691,7 @@ dependencies = [
 
 [[package]]
 name = "skill-studio-host"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "cap-std",
  "chrono",
@@ -4720,7 +4720,7 @@ dependencies = [
 
 [[package]]
 name = "skill-studio-mcp"
-version = "0.5.4"
+version = "0.5.5"
 dependencies = [
  "anyhow",
  "chrono",
