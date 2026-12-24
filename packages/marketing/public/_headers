@@ -1,6 +1,7 @@
 # Files in these folders have a content hash in their name, so a new build never changes one in place.
-# One day, not a year: the rule also covers 404s, and Chrome can keep a cached 404 even after a reload.
+# Ten minutes, because the rule also covers 404s: a script that is missing during a deploy must not stay
+# missing. No stale-while-revalidate: Chrome would then use the old 404 once more after it expires.
 /assets/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=600
 /demo/assets/*
-  Cache-Control: public, max-age=86400
+  Cache-Control: public, max-age=600
