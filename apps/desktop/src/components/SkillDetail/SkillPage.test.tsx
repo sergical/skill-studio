@@ -307,6 +307,50 @@ describe("SkillPage editor entry points", () => {
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     expect(useAppStore.getState().activeView.kind).toBe("home");
   });
+
+  it("a slow read cannot replace a newer external edit or a saved draft on the open copy", async () => {
+    const user = userEvent.setup();
+    let content: string | Promise<string> = "# First checklist";
+    mockIPC((command) => {
+      if (command === "read_installed_skill_md") return content;
+      if (command === "write_installed_skill_md_if_unchanged") return;
+      throw new Error(`unexpected command ${command}`);
+    });
+    const page = (hash: string) => (
+      <SkillPage
+        skill={fixtureSkill(fixtureDeployment({ content_hash: hash }))}
+        onBack={() => {}}
+        onRemoveComplete={() => {}}
+        from={{ kind: "home" }}
+      />
+    );
+    const { rerender } = render(page("first"));
+    expect(await screen.findByText("First checklist")).toBeTruthy();
+    let complete!: (value: string) => void;
+    const pendingRead = () =>
+      new Promise<string>((resolve) => {
+        complete = resolve;
+      });
+    content = pendingRead();
+    rerender(page("intermediate"));
+    content = "# Revised checklist";
+    rerender(page("revised"));
+    expect(await screen.findByText("Revised checklist")).toBeTruthy();
+    await act(async () => complete("# Earlier edit"));
+    expect(screen.getByText("Revised checklist")).toBeTruthy();
+    expect(screen.queryByText("Earlier edit")).toBeNull();
+
+    await user.click(await enabledEditButton());
+    await user.type(await openedEditor(), " saved");
+    // A supporting file changes the folder hash without changing SKILL.md.
+    content = pendingRead();
+    rerender(page("references-changed"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Revised checklist saved")).toBeTruthy();
+    await act(async () => complete("# Revised checklist"));
+    expect(screen.getByText("Revised checklist saved")).toBeTruthy();
+  });
+
   it("Back after the default copy changes shows the original SKILL.md instead of another copy", async () => {
     const user = userEvent.setup();
     const first = fixtureDeployment();

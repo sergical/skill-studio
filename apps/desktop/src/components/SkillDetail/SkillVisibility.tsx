@@ -261,8 +261,19 @@ export function SkillVisibility({
     project,
     deployment.content_hash,
   );
-  const usage = useUsageCompare(JSON.stringify(skill.deployments));
-  const compare = usage?.data?.rows.find((row) => row.skill === skill.name)?.compare;
+  const stats = history?.invocations.find((s) => s.skill === skill.name);
+  const indexing = Object.values(history?.history_status ?? {}).includes("indexing");
+  const uses = history ? (stats?.last_30_days ?? 0) : undefined;
+  const usage = useUsageCompare(
+    indexing
+      ? null
+      : JSON.stringify([skill.deployments, stats?.by_harness_30_days, stats?.by_trigger_30_days]),
+    { skill: skill.name, uses },
+  );
+  const row = usage?.data?.rows.find((entry) => entry.skill === skill.name);
+  // Never recommend parking a skill using an older count than the one on screen.
+  const compare =
+    !indexing && (uses === undefined || row?.uses === uses) ? row?.compare : undefined;
   const clients = useClientRows(listings);
   const [open, setOpen] = useState<string | null>(initialClient ?? null);
   // The opened copy's entry leads. Any other copy counts: an agent that reads its own copy
@@ -277,7 +288,6 @@ export function SkillVisibility({
       row.entries.find((e) => e.path && paths.has(e.path));
     return entry ? [{ harness: row.harness, row, entry }] : [];
   });
-  const stats = history?.invocations.find((s) => s.skill === skill.name);
   const listedHarnesses = new Set(listed.map((a) => a.harness));
   const usedOnly: AgentRow[] = Object.entries(stats?.by_harness_30_days ?? {}).flatMap(
     ([harness, uses]) =>

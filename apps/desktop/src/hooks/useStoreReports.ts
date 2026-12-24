@@ -57,7 +57,13 @@ export function requestUsageComparison() {
 
 /** The cached comparison of how agents use skills. A new `skillState` while the caller is on
  * screen, as after a switch, reads it again. */
-export function useUsageCompare(skillState: string | null, review = false) {
+export function useUsageCompare(
+  skillState: string | null,
+  source: "review" | { skill: string; uses: number | undefined },
+) {
+  const review = source === "review";
+  const name = review ? undefined : source.skill;
+  const uses = review ? undefined : source.uses;
   const lastState = useRef(skillState);
 
   useEffect(() => {
@@ -67,9 +73,14 @@ export function useUsageCompare(skillState: string | null, review = false) {
     lastState.current = skillState;
     const { usageCompare } = useAppStore.getState();
     const fresh = usageCompare?.data && Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
-    if (!changed && (fresh || usageCompare?.refreshing)) return;
+    // A skill can have been used while its page was closed. A recent report
+    // is reusable on open only if it agrees with the current use count.
+    const current =
+      uses === undefined ||
+      usageCompare?.data?.rows.find((row) => row.skill === name)?.uses === uses;
+    if (!changed && (usageCompare?.refreshing || (fresh && current))) return;
     requestUsageComparison();
-  }, [skillState, review]);
+  }, [skillState, review, name, uses]);
 
   const report = useAppStore((state) => state.usageCompare);
   return review && skillState !== null && reviewEvidence !== skillState && report

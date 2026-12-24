@@ -46,9 +46,13 @@ use skill_studio_core::lock_file;
 /// Event emitted on the main window whenever the snapshot is (re)built.
 pub const SNAPSHOT_EVENT: &str = "skills://snapshot";
 
-/// Debounce window: filesystem events within this window of each other
-/// coalesce into a single rebuild.
-const DEBOUNCE: Duration = Duration::from_millis(750);
+/// Group the events from a save or move. Full rescans and history indexing
+/// have separate limits on how often they can run.
+const DEBOUNCE: Duration = Duration::from_millis(100);
+
+/// Keep the old refresh rate while an editor keeps writing. The first edit
+/// and folder moves (including Park and Restore) need only the short debounce.
+const CONTENT_REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 
 /// How often the background loop wakes up to check the dirty flags, rather
 /// than blocking indefinitely on filesystem events, so `request_skill_rescan`
@@ -803,7 +807,6 @@ pub(crate) fn rebuild_snapshot_now(
             ));
         }
     }
-    reconcile_converted_folders();
     super::background_work::run(app, super::background_work::BackgroundWorker::Scan, || {
         let home = dirs::home_dir().ok_or("Could not find home directory")?;
         rebuild_snapshot_at(&home, state, |built| {
@@ -819,32 +822,52 @@ pub(crate) fn rebuild_snapshot_now(
 /// on a thread that already holds a lease (a command rescanning under its
 /// own write): the core lease does not nest, and that write's own commit
 /// runs the same pass.
-fn reconcile_converted_folders() {
-    reconcile_converted_folders_with(super::core_runtime::build_runtime_write);
-}
-
-/// [`reconcile_converted_folders`] with the runtime builder given, so a test
-/// can root the pass at a temp home. Both refresh call sites use
-/// [`reconcile_converted_folders`]; deleting the call inside this function
-/// leaves a skill added outside the app invisible to a split agent.
-fn reconcile_converted_folders_with(
-    build_runtime: impl FnOnce() -> Result<skill_studio_core::ports::Runtime, String>,
-) {
+fn reconcile_converted_folders(home: &Path, data: &Path, projects: Option<&[PathBuf]>) {
+    use super::core_runtime;
     if super::write_lease::current_thread_holds_home_lease() {
         return;
     }
     let ctx = skill_studio_core::ports::OpContext::uncancellable(
         skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
     );
-    let result = build_runtime().and_then(|rt| {
+    let run = || {
+        let dirs = core_runtime::process_path_search_dirs();
+        let rt = if let Some(paths) = projects {
+            core_runtime::build_runtime_for_projects_at(home, data, dirs, paths)?
+        } else {
+            // The journal lists every split folder, including project folders.
+            // Skip discovery only when it proves there's nothing to reconcile.
+            if let Ok(local) =
+                core_runtime::build_runtime_for_projects_at(home, data, dirs.clone(), &[])
+            {
+                if matches!(has_split_folders(&local), Ok(false)) {
+                    return Ok(());
+                }
+            }
+            // A targeted edit has only the old snapshot. Resolve the current
+            // project scope again before allowing any link writes.
+            core_runtime::build_runtime_write_at_with_search_dirs(home, data, dirs)?
+        };
         skill_studio_core::ops_materialize::reconcile(&rt, &ctx).map_err(|error| error.to_string())
-    });
-    if let Err(error) = result {
+    };
+    if let Err(error) = run() {
         eprintln!("skill refresh: converted agent folders were not reconciled: {error}");
     }
     for warning in ctx.take_warnings() {
         eprintln!("skill refresh: {warning}");
     }
+}
+
+fn has_split_folders(rt: &skill_studio_core::ports::Runtime) -> Result<bool, CoreError> {
+    use skill_studio_core::ports::HistoryAccess;
+    let Some(store) = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(false);
+    };
+    Ok(!store.converted_roots()?.is_empty())
 }
 
 pub(crate) fn rebuild_snapshot_at(
@@ -861,12 +884,17 @@ fn rebuild_watched_snapshot_at(
     changed: Option<&BTreeSet<PathBuf>>,
     publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
 ) -> Result<SkillSnapshot, CommandError> {
-    let (scan_lease, mut roots, projects) = loop {
-        let projects = if changed.is_some() {
-            state.update_check_projects(home)?
-        } else {
-            effective_project_paths(home)?
-        };
+    let resolve_projects = || match changed {
+        Some(_) => state.update_check_projects(home),
+        None => effective_project_paths(home),
+    };
+    let mut projects = resolve_projects()?;
+    reconcile_converted_folders(
+        home,
+        &super::core_runtime::data_root(),
+        changed.is_none().then_some(projects.as_slice()),
+    );
+    let (scan_lease, mut roots) = loop {
         let scan_lease = acquire_rebuild_lease(
             &super::write_lease::WriteLease::default(),
             state,
@@ -874,8 +902,9 @@ fn rebuild_watched_snapshot_at(
             &projects,
         )?;
         if let Some((lease, guard)) = try_rebuild_lock(state, scan_lease)? {
-            break (lease, guard, projects);
+            break (lease, guard);
         }
+        projects = resolve_projects()?;
     };
 
     // Captured once and threaded through stats/heatmap/scanned_at/mark_built_at
@@ -1535,7 +1564,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             return;
         }
     };
-    let mut watched: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut watches = SkillWatches::default();
 
     // Start watching before the initial scan so a change made while the
     // first scan is running is never missed.
@@ -1543,7 +1572,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     reconcile_watchers(
         &app,
         &mut debouncer,
-        &mut watched,
+        &mut watches,
         &desired_watch_paths(&home, &initial_projects),
     );
 
@@ -1587,7 +1616,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     );
                 }
                 watched_rebuild.finish(started, Instant::now());
-                reconcile_watchers_from_snapshot(&app, &home, &state, &mut debouncer, &mut watched);
+                reconcile_watchers_from_snapshot(&app, &home, &state, &mut debouncer, &mut watches);
                 result.map(|_| ())
             },
             super::core_runtime::build_runtime_write,
@@ -1599,6 +1628,8 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     let mut retry_not_before: Option<Instant> = None;
     let mut last_full_check = Instant::now();
     let mut last_tick = (Instant::now(), Utc::now());
+    let mut pending_paths = BTreeSet::new();
+    let mut next_content_refresh = Instant::now();
 
     loop {
         match rx.recv_timeout(POLL_INTERVAL) {
@@ -1656,21 +1687,16 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                         eprintln!("skill refresh: full rebuild queued by {}", path.display());
                     }
                 } else if !plan.changed_paths.is_empty() && !state.is_skills_dirty() {
-                    reconcile_converted_folders();
-                    let result = in_background_span(&app, "snapshot_refresh.targeted", || {
-                        rebuild_watched_snapshot_at(
-                            &home,
-                            &state,
-                            Some(&plan.changed_paths),
-                            |snapshot| {
-                                app.emit(SNAPSHOT_EVENT, snapshot)
-                                    .map_err(|error| error.to_string())
-                            },
-                        )
-                    });
-                    if result.is_err() {
-                        state.mark_skills_dirty();
+                    if !known.as_ref().is_some_and(|skills| {
+                        plan.changed_paths
+                            .iter()
+                            .all(|path| skills.skill_containing(path).is_some())
+                    }) {
+                        // A folder or link changed. Refresh it immediately,
+                        // including any edits already waiting for this pass.
+                        next_content_refresh = Instant::now();
                     }
+                    pending_paths.extend(plan.changed_paths);
                 }
             }
             Ok(Err(err)) => {
@@ -1685,7 +1711,32 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
 
+        // Run on timeouts too so the last edit in a burst is always published.
+        if !pending_paths.is_empty()
+            && Instant::now() >= next_content_refresh
+            && !state.is_skills_dirty()
+        {
+            let result = in_background_span(&app, "snapshot_refresh.targeted", || {
+                rebuild_watched_snapshot_at(&home, &state, Some(&pending_paths), |snapshot| {
+                    app.emit(SNAPSHOT_EVENT, snapshot)
+                        .map_err(|error| error.to_string())
+                })
+            });
+            if result.is_err() {
+                state.mark_skills_dirty();
+            }
+            pending_paths.clear();
+            next_content_refresh = Instant::now() + CONTENT_REFRESH_INTERVAL;
+        }
+
         let now = Instant::now();
+        if watches.restart_at.is_some_and(|at| now >= at) {
+            watches.commit(&app, debouncer.watcher().paths_mut());
+            if watches.restart_at.is_none() {
+                // A change may have landed while the stream was down.
+                watched_rebuild.queue();
+            }
+        }
         let wall = Utc::now();
         // On macOS the uptime clock stops during sleep. Time spent on a
         // long scan advances both clocks and does not request another scan.
@@ -1741,6 +1792,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                 });
                 watched_rebuild.finish(now, Instant::now());
                 if let Ok(snapshot) = result {
+                    pending_paths.clear();
                     last_full_check = Instant::now();
                     if let Some(previous) = prior {
                         if serde_json::to_vec(&(&snapshot.skills, &snapshot.projects))
@@ -1754,7 +1806,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                         &home,
                         &state,
                         &mut debouncer,
-                        &mut watched,
+                        &mut watches,
                     );
                     false
                 } else {
@@ -2099,6 +2151,10 @@ impl Watcher for SkillWatcher {
         self.0.unwatch(path)
     }
 
+    fn paths_mut(&mut self) -> Box<dyn notify::PathsMut + '_> {
+        self.0.paths_mut()
+    }
+
     fn kind() -> notify::WatcherKind {
         RecommendedWatcher::kind()
     }
@@ -2112,7 +2168,7 @@ fn reconcile_watchers_from_snapshot(
     home: &Path,
     state: &SkillRefreshState,
     debouncer: &mut Debouncer<SkillWatcher>,
-    watched: &mut BTreeSet<PathBuf>,
+    watches: &mut SkillWatches,
 ) {
     let projects: Vec<PathBuf> = match state
         .snapshot
@@ -2129,9 +2185,36 @@ fn reconcile_watchers_from_snapshot(
     reconcile_watchers(
         app,
         debouncer,
-        watched,
+        watches,
         &desired_watch_paths(home, &projects),
     );
+}
+
+#[derive(Default)]
+struct SkillWatches {
+    // FSEvents applies registrations immediately but only starts listening
+    // on commit. While a restart is pending, none of these paths is live.
+    registered: BTreeSet<PathBuf>,
+    restart_at: Option<Instant>,
+}
+
+impl SkillWatches {
+    fn commit(&mut self, app: &AppHandle, paths: Box<dyn notify::PathsMut + '_>) {
+        self.restart_at = match paths.commit() {
+            Ok(()) => None,
+            Err(error) => {
+                crate::timing_log::record_background_error(
+                    app,
+                    "watch_skill_folders",
+                    CoreError::new(
+                        ErrorCode::Io,
+                        format!("Could not start watching skill folders: {error}"),
+                    ),
+                );
+                Some(Instant::now() + FAILED_REBUILD_RETRY)
+            }
+        };
+    }
 }
 
 /// Watch every existing path in `desired` that isn't already watched, and
@@ -2142,37 +2225,51 @@ fn reconcile_watchers_from_snapshot(
 fn reconcile_watchers(
     app: &AppHandle,
     debouncer: &mut Debouncer<SkillWatcher>,
-    watched: &mut BTreeSet<PathBuf>,
+    watches: &mut SkillWatches,
     desired: &[WatchPath],
 ) {
+    // The refresh loop restarts the stream after backoff and queues a full
+    // scan to catch both missed changes and new folders.
+    if watches.restart_at.is_some() {
+        return;
+    }
     let mut first_error = None;
     let desired_paths: BTreeSet<&PathBuf> = desired.iter().map(|w| &w.path).collect();
 
-    let stale: Vec<PathBuf> = watched
+    let stale: Vec<PathBuf> = watches
+        .registered
         .iter()
         .filter(|p| !desired_paths.contains(p))
         .cloned()
         .collect();
+    let added: Vec<_> = desired
+        .iter()
+        .filter(|wp| !watches.registered.contains(&wp.path) && wp.path.exists())
+        .collect();
+    if stale.is_empty() && added.is_empty() {
+        return;
+    }
+
+    // Opening a batch stops the FSEvents stream. Finish the filesystem checks
+    // above first, then restart it once for the whole set of changed folders.
+    let mut paths = debouncer.watcher().paths_mut();
     for path in stale {
-        if let Err(e) = debouncer.watcher().unwatch(&path) {
+        if let Err(e) = paths.remove(&path) {
             first_error
                 .get_or_insert_with(|| format!("Could not stop watching {}: {e}", path.display()));
         }
-        watched.remove(&path);
+        watches.registered.remove(&path);
     }
 
-    for wp in desired {
-        if watched.contains(&wp.path) || !wp.path.exists() {
-            continue;
-        }
+    for wp in added {
         let mode = if wp.recursive {
             RecursiveMode::Recursive
         } else {
             RecursiveMode::NonRecursive
         };
-        match debouncer.watcher().watch(&wp.path, mode) {
+        match paths.add(&wp.path, mode) {
             Ok(()) => {
-                watched.insert(wp.path.clone());
+                watches.registered.insert(wp.path.clone());
             }
             Err(e) => {
                 first_error
@@ -2180,6 +2277,7 @@ fn reconcile_watchers(
             }
         }
     }
+    watches.commit(app, paths);
     if let Some(error) = first_error {
         crate::timing_log::record_background_error(
             app,
@@ -7700,14 +7798,12 @@ resolved_commit = "old"
         fs::create_dir_all(home.join(".claude")).unwrap();
         std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
         let data = home.join(".skill-studio");
-        let build = || {
-            crate::skills::core_runtime::build_runtime_write_at_with_search_dirs(
-                &home,
-                &data,
-                crate::skills::core_runtime::process_path_search_dirs(),
-            )
-        };
-        let rt = build().expect("runtime");
+        let rt = crate::skills::core_runtime::build_runtime_write_at_with_search_dirs(
+            &home,
+            &data,
+            crate::skills::core_runtime::process_path_search_dirs(),
+        )
+        .expect("runtime");
         let ctx = skill_studio_core::ports::OpContext::uncancellable(
             skill_studio_core::identity::CorrelationId("split-refresh".into()),
         );
@@ -7733,7 +7829,7 @@ resolved_commit = "old"
             "the skill was linked before refresh"
         );
 
-        super::reconcile_converted_folders_with(build);
+        super::reconcile_converted_folders(&home, &data, None);
 
         let target = fs::read_link(&link).unwrap_or_else(|error| {
             panic!("refresh did not link the skill added outside the app: {error}")
