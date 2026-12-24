@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.5.5
+
 ### Added
 
 - `skill-studio show <skill>` says everything about one skill: how often each agent used it, its copies and who reads them, its problems, the skills that mention it, and its last changes with the command that undoes each.
@@ -13,6 +15,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Setup opens sooner when you have a long agent history.
+- The CLI and MCP return usage reports faster, especially for skills with many supporting files.
 - MCP has one tool to update skills: `update`, with `skills`, a `pack` or `all`. It replaces `pack_update`, `update_all` and the old `update`. The answer names what changed, groups what it skipped by reason, fits in 4 KB, and has one undo handle for the whole call.
 - Every command that changes something ends with the command that undoes exactly that change. `undo` takes that change's ID; without one it still undoes your last change. For several skills parked or unparked together, the ID of any one of them undoes all of them.
 - `update --all`, `pack update --all`, MCP `update` with `all` and the app's Update all look for new versions first and leave alone the skills that have none; `up_to_date` counts them. On a computer with 563 skills that is 72 skills to update instead of 174, and few enough for MCP, which refuses more than 100.
@@ -30,6 +34,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- Turning off agent history in Setup now excludes projects found only in that history and stops counting those uses, even after a restart. Projects you added yourself stay visible.
+- Continue and any save errors stay in view when the Setup window is small.
+- An open skill shows changes you save in another editor. If you also have a draft in Skill Studio, Save keeps your draft open and leaves the changes on disk intact.
+- When a skill runs twice in one session, its details show both uses and refresh the recommendation without reopening the skill.
 - `events --check-drift` also checks independent copies, split copies and removed links. MCP `skill` marks a change with `edited_since` when its files changed later, because `undo` refuses it.
 - MCP `skill` says `link` for a skill whose whole skills folder is a link, such as `~/.claude/skills` that points to `~/.agents/skills`. It said the copy had its own files.
 - `fix`, `links`, `conflicts` and `invocation` fail when no skill has the name you gave. They used to say there was nothing to fix, link, compare or show. Every command that takes a skill suggests the closest name: `Did you mean helper?`

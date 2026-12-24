@@ -97,3 +97,18 @@ Save sanitized window evidence, raw replies, hashes and journal changes.
 Report five-run medians for time to visible results separately from API reply
 time. Block release on stale, wrong, missing or unverified results, including
 when native access is unavailable.
+
+### Resume a draft after signed verification
+
+For tags in [the native check list](../release/native-check-tags.txt), the
+publish job stops with a receipt line for the tag and its current downloads.
+Before testing, save `gh release view "$tag" --json assets` and the receipt
+from `scripts/release/check-release-complete.sh "$tag"`. Match the downloaded
+files to GitHub's SHA-256 digests. Run the full signed checks above.
+
+If any check fails or lacks evidence, leave the draft private. After a pass,
+run the same command again. If the receipt changed, verify the new downloads
+from scratch. Otherwise append the original receipt on its own line to the
+draft notes, preserving the notes. Run the check again and confirm it passes.
+In GitHub Actions choose **Re-run failed jobs** only. Rebuilding replaces
+assets and invalidates the receipt.

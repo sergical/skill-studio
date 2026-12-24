@@ -21,8 +21,14 @@ if [[ $# -ne 1 ]]; then
 fi
 
 tag="$1"
+here="$(cd "$(dirname "$0")" && pwd)"
+if ! native_tags="$(cat "$here/native-check-tags.txt")" || [[ -z "$native_tags" ]]; then
+  echo "Cannot read required native check tags. Keeping the release private." >&2
+  exit 1
+fi
 
-assets="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+release="$(gh release view "$tag" --json assets,body)"
+assets="$(jq -r '.assets[].name' <<< "$release")"
 
 count() { printf '%s\n' "$assets" | grep -cE "$1" || true; }
 
@@ -61,8 +67,8 @@ if printf '%s\n' "$assets" | grep -qx 'latest.json'; then
   # which stays valid when the draft is published; the updater sends
   # Accept: application/octet-stream, so GitHub serves the file. A tag
   # download URL also works. A draft's untagged-... download URL does not.
-  updater_urls="$(gh release view "$tag" --json assets | jq -r --arg t "/releases/download/$tag/" \
-    '.assets[] | select(.name | endswith(".app.tar.gz")) | .apiUrl, (.url | select(contains($t)))')"
+  updater_urls="$(jq -r --arg t "/releases/download/$tag/" \
+    '.assets[] | select(.name | endswith(".app.tar.gz")) | .apiUrl, (.url | select(contains($t)))' <<< "$release")"
   first_url=""
   for platform in darwin-aarch64 darwin-x86_64; do
     if ! jq -e --arg p "$platform" '.platforms[$p].url and .platforms[$p].signature' "$tmp/latest.json" >/dev/null; then
@@ -87,6 +93,23 @@ if [[ ${#problems[@]} -ne 0 ]]; then
   echo "Uploaded assets:" >&2
   printf '  %s\n' "$assets" >&2
   exit 1
+fi
+
+if grep -Fxq -- "$tag" <<< "$native_tags"; then
+  # An upload under the same name gets a new GitHub asset ID. Use one
+  # snapshot for completeness and the receipt, independent of upload order.
+  digest="$(jq -ce --arg tag "$tag" '
+    if all(.assets[]; .apiUrl | test("/releases/assets/[0-9]+$"))
+    then [$tag, (.assets | map([.name, .apiUrl]) | sort)]
+    else error("Missing release asset ID") end' <<< "$release" | shasum -a 256 | cut -d' ' -f1)"
+  receipt="<!-- skill-studio-native $tag sha256:$digest -->"
+  if ! jq -e --arg receipt "$receipt" \
+    '(.body // "") | split("\n") | any(.[]; rtrimstr("\r") == $receipt)' <<< "$release" >/dev/null; then
+    echo "Holding $tag for the signed Mac check in scripts/verify/README.md." >&2
+    echo "Only after these exact downloads pass, add this line to the draft and re-run failed jobs only." >&2
+    echo "$receipt" >&2
+    exit 1
+  fi
 fi
 
 echo "Release $tag is complete: 4 DMGs, 2 updater archives with signatures, 2 dSYM archives, 2 CLI archives, and a latest.json covering darwin-aarch64 and darwin-x86_64."
