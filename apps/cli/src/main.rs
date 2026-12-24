@@ -3140,7 +3140,9 @@ fn run_usage(
         .map_err(|message| {
             skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
         })
-        .and_then(|filter| ops::scan_for_usage(&rt, &ctx).map(|inventory| (filter, inventory)))
+        .and_then(|filter| {
+            ops::scan_for_usage_counts(&rt, &ctx).map(|inventory| (filter, inventory))
+        })
         .map(|(filter, inventory)| {
             steps.push(skill_studio_core::timing::step(
                 clock,

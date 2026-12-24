@@ -178,6 +178,10 @@ const CLI_SUBCOMMANDS: &[SurfaceName] = &[
         surface: "usage",
     },
     SurfaceName {
+        op: "scan_for_usage_counts",
+        surface: "usage",
+    },
+    SurfaceName {
         op: "park_batch",
         surface: "park",
     },
@@ -254,6 +258,10 @@ const MCP_TOOLS: &[SurfaceName] = &[
     },
     SurfaceName {
         op: "scan_for_usage",
+        surface: "skill_usage",
+    },
+    SurfaceName {
+        op: "scan_for_usage_counts",
         surface: "skill_usage",
     },
     SurfaceName {
