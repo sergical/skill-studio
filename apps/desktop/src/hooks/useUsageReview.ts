@@ -39,7 +39,7 @@ export function useUsageReview(snapshot: SkillSnapshot, active: boolean, agents?
           snapshot.invocations.map((s) => [s.skill, s.by_harness_30_days, s.by_trigger_30_days]),
         ])
       : null;
-  const report = useUsageCompare(key, "review");
+  const report = useUsageCompare(key, snapshot);
   const refreshing = !report || report.refreshing || indexing;
   const data = indexing ? undefined : report?.data;
   const pending = refreshing && !data;

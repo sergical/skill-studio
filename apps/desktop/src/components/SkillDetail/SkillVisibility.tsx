@@ -263,17 +263,21 @@ export function SkillVisibility({
   );
   const stats = history?.invocations.find((s) => s.skill === skill.name);
   const indexing = Object.values(history?.history_status ?? {}).includes("indexing");
-  const uses = history ? (stats?.last_30_days ?? 0) : undefined;
   const usage = useUsageCompare(
-    indexing
-      ? null
-      : JSON.stringify([skill.deployments, stats?.by_harness_30_days, stats?.by_trigger_30_days]),
-    { skill: skill.name, uses },
+    indexing ? null : JSON.stringify(skill.deployments),
+    history,
+    skill.name,
   );
-  const row = usage?.data?.rows.find((entry) => entry.skill === skill.name);
-  // Never recommend parking a skill using an older count than the one on screen.
+  const row =
+    indexing || usage?.refreshing
+      ? undefined
+      : usage?.data?.rows.find((entry) => entry.skill === skill.name);
+  // The report groups uses by session. The detail page counts every use.
+  // Keep link-based reasons and all other advice from the comparison intact.
   const compare =
-    !indexing && (uses === undefined || row?.uses === uses) ? row?.compare : undefined;
+    row?.compare?.advice === "keep" && row.uses > 0 && stats && stats.last_30_days !== row.uses
+      ? { ...row.compare, why: "Used in the last 30 days." }
+      : row?.compare;
   const clients = useClientRows(listings);
   const [open, setOpen] = useState<string | null>(initialClient ?? null);
   // The opened copy's entry leads. Any other copy counts: an agent that reads its own copy
@@ -327,6 +331,8 @@ export function SkillVisibility({
       >
         {agents.map((agent) => {
           const state = stateOf(agent, hasListing, stale);
+          const uses = stats?.by_harness_30_days[agent.harness] ?? 0;
+          const side = compare?.agents[agent.harness];
           const expandable = hasDetail(agent);
           const isOpen = expandable && open === agent.harness;
           // SAFETY: listing rows and the use history key agents by their catalog id.
@@ -366,8 +372,8 @@ export function SkillVisibility({
               </span>
               {history && (
                 <span className="text-right text-small text-text-secondary tabular-nums">
-                  {usesLabel(history, agent.harness, stats?.by_harness_30_days[agent.harness] ?? 0)}
-                  {startedLabel(compare?.agents[agent.harness])}
+                  {usesLabel(history, agent.harness, uses)}
+                  {side?.uses === uses && startedLabel(side)}
                 </span>
               )}
             </>

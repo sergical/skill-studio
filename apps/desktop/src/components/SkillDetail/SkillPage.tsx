@@ -4,7 +4,7 @@
 // the "where it lives" locations card and the SKILL.md card.
 // ============================================================================
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { lifecycleTargetForDeployment } from "../../lib/skill-lifecycle-target";
 import { editableDeployments, parseYamlFrontmatterError } from "@skill-studio/lib";
 import type {
@@ -66,61 +66,44 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
   const writeInstalledSkillMdIfUnchanged = useAppStore(
     (state) => state.writeInstalledSkillMdIfUnchanged,
   );
-  const [rawContent, setRawContent] = useState<string | null>(null);
-  const [isLoadingContent, setIsLoadingContent] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  // Keep the old preview during updates to the same skill, including copy
+  // switches. A new selection starts with a skeleton until its read settles.
+  const selectedName = skillMdPath ? skill?.name : undefined;
+  const [preview, setPreview] = useState<{
+    name: string | undefined;
+    content: string | null;
+    error: string | null;
+  } | null>(null);
+  if (preview && preview.name !== selectedName) setPreview(null);
   const [isSaving, setIsSaving] = useState(false);
 
   // Two reads of the same path can overlap when an editor saves several times.
   const currentFile = useRef<{ path: string; hash?: string } | null>(null);
   const latestRead = useRef(0);
 
-  /** Reads SKILL.md at `path`; `showSkeleton` swaps the card for the loading skeleton (initial load and retry), a silent reload keeps the current content up until the read lands. */
-  const loadContent = useCallback(
-    (path: string, showSkeleton: boolean) => {
-      if (currentFile.current?.path !== path) return;
-      const read = ++latestRead.current;
-      setLoadError(null);
-      if (showSkeleton) setIsLoadingContent(true);
-      const isCurrent = () => currentFile.current?.path === path && latestRead.current === read;
-      readInstalledSkillMd(path)
-        .then((content) => {
-          if (isCurrent()) setRawContent(content);
-        })
-        .catch((err) => {
-          if (isCurrent()) setLoadError(err instanceof Error ? err.message : "Unknown error");
-        })
-        .finally(() => {
-          if (isCurrent()) setIsLoadingContent(false);
-        });
-    },
-    [readInstalledSkillMd],
-  );
-
-  /** Keep the card in place during an external edit or a switch between copies. */
-  const lastLoadedSkillRef = useRef<string | undefined>(undefined);
+  const loadContent = (path: string) => {
+    if (currentFile.current?.path !== path) return;
+    const read = ++latestRead.current;
+    const isCurrent = () => currentFile.current?.path === path && latestRead.current === read;
+    readInstalledSkillMd(path)
+      .then((content) => {
+        if (isCurrent()) setPreview({ name: selectedName, content, error: null });
+      })
+      .catch((err) => {
+        if (!isCurrent()) return;
+        const error = err instanceof Error ? err.message : "Unknown error";
+        setPreview({ name: selectedName, content: null, error });
+      });
+  };
+  const loadSelected = useEffectEvent(loadContent);
 
   useEffect(() => {
-    // Only refresh the preview. The editor keeps the original bytes it opened
-    // so Save can still detect a concurrent edit to this copy.
-    const isCopySwitch = skill?.name !== undefined && lastLoadedSkillRef.current === skill.name;
-    lastLoadedSkillRef.current = skillMdPath ? skill?.name : undefined;
+    // Refresh only the preview. The editor keeps its original bytes for Save.
     currentFile.current = skillMdPath
       ? { path: skillMdPath, hash: deployment?.content_hash }
       : null;
-    // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- syncs an async load: skillMdPath changing kicks off loadContent below, an external Tauri read
-    if (!isCopySwitch) setRawContent(null);
-    if (skillMdPath) {
-      // A changed hash can supersede the first read. Keep its skeleton until
-      // the latest read finishes, or the existing preview if it already loaded.
-      loadContent(skillMdPath, !isCopySwitch);
-    } else {
-      // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- there is no longer a file to load
-      setIsLoadingContent(false);
-      // react-doctor-disable-next-line react-hooks-js/set-state-in-effect -- discard the previous file's error
-      setLoadError(null);
-    }
-  }, [skill?.name, skillMdPath, deployment?.content_hash, loadContent]);
+    if (skillMdPath && selectedName !== undefined) loadSelected(skillMdPath);
+  }, [selectedName, skillMdPath, deployment?.content_hash]);
 
   // A dotagents/skills.sh-managed skill would have its edits overwritten by
   // the next sync/update - saving forks it first so the edit sticks.
@@ -163,12 +146,10 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
           // same path. If the folder changed during Save, read after commit
           // to pick up any newer edit. Otherwise we already have the bytes.
           if (currentFile.current.hash !== deployment?.content_hash) {
-            loadContent(skillMdPath, false);
+            loadContent(skillMdPath);
           } else {
             latestRead.current += 1;
-            setIsLoadingContent(false);
-            setLoadError(null);
-            setRawContent(savedDraft.openedContent);
+            setPreview({ name: selectedName, content: savedDraft.openedContent, error: null });
           }
           onSaved();
         });
@@ -176,7 +157,7 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
       .catch((err) => {
         const message = err instanceof Error ? err.message : String(err);
         const isConflict = message.includes("SKILL.md changed on disk since it was loaded");
-        if (isConflict) loadContent(skillMdPath, false);
+        if (isConflict) loadContent(skillMdPath);
         addToast({
           type: "error",
           title: isConflict ? "SKILL.md changed on disk" : "Couldn't save SKILL.md",
@@ -191,13 +172,15 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
   };
 
   const handleRetryLoad = () => {
-    if (skillMdPath) loadContent(skillMdPath, true);
+    if (!skillMdPath) return;
+    setPreview(null);
+    loadContent(skillMdPath);
   };
 
   return {
-    rawContent,
-    isLoadingContent,
-    loadError,
+    rawContent: preview?.content ?? null,
+    isLoadingContent: !!skillMdPath && preview === null,
+    loadError: preview?.error ?? null,
     isSaving,
     needsForkToSave,
     loadContent,
@@ -298,7 +281,7 @@ export function SkillPage({
     writeInstalledSkillMdIfUnchanged(skillMdPath, rawContent, repair.fixedContent)
       .then(() => {
         addToast({ type: "success", title: `Quoted the ${repair.key}` });
-        loadContent(skillMdPath, false);
+        loadContent(skillMdPath);
       })
       .catch((err) => {
         addToast({
@@ -417,7 +400,7 @@ export function SkillPage({
           onEditManually={startEditing}
           onApplied={() => {
             clearFrontmatterRepair();
-            if (skillMdPath) loadContent(skillMdPath, false);
+            if (skillMdPath) loadContent(skillMdPath);
           }}
         />
       )}

@@ -14,7 +14,7 @@ import {
 import type { SkillListFilter, HarnessReport, HarnessesChoice } from "@skill-studio/lib";
 import { ALL_ACTIVITY, USAGE_WINDOWS } from "@skill-studio/lib";
 import type { ActivityFilter, UsageWindow } from "@skill-studio/lib";
-import type { Toast, TrackedProjects, SkillSnapshot } from "@skill-studio/lib";
+import type { Toast, TrackedProjects, SkillSnapshot, SkillHistory } from "@skill-studio/lib";
 import type {
   ListingReport,
   UsageAnswer,
@@ -189,6 +189,15 @@ interface ReportRead<T> {
   error?: string;
   refreshing: boolean;
 }
+
+interface UsageEvidence {
+  history?: SkillHistory;
+  reviewKey?: string | null;
+}
+
+// If a new request arrives during a comparison, the queued read must use the
+// latest inputs. The running read keeps its own evidence until it finishes.
+let nextUsageEvidence: UsageEvidence | undefined;
 
 // Listing and Sessions both scan skills. Keep at most one of their reads in flight.
 let reportReadQueue = Promise.resolve();
@@ -389,8 +398,10 @@ interface AppState extends SkillCommands {
   refreshSkillSessions: (request: SkillSessionsRequest) => void;
 
   /** How each agent uses each skill, with advice. Reads only. */
-  usageCompare: ReportRead<UsageAnswer> | undefined;
-  refreshUsageCompare: () => void;
+  usageCompare:
+    | (ReportRead<UsageAnswer> & { evidence?: UsageEvidence; requestedAt: number })
+    | undefined;
+  refreshUsageCompare: (evidence?: UsageEvidence) => void;
 
   // === Add-skill Sheet ===
   addSkillSheet: { open: boolean; prefill?: string };
@@ -699,15 +710,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
   },
   usageCompare: undefined,
-  refreshUsageCompare: () =>
+  refreshUsageCompare: (evidence = get().usageCompare?.evidence) => {
+    nextUsageEvidence = evidence;
+    const requestedAt = Date.now();
     refreshReport(
       "usage-compare",
       get().usageCompare,
       () => withCommandMessage(skillUsageCompare()),
-      // A failed comparison invalidates the advice, including during a retry.
-      (entry) => set({ usageCompare: entry.error ? { ...entry, data: undefined } : entry }),
-      () => get().refreshUsageCompare(),
-    ),
+      // Bind the advice to the evidence at request time, including during a retry.
+      (entry) =>
+        set({
+          usageCompare: {
+            ...entry,
+            data: entry.error ? undefined : entry.data,
+            evidence,
+            requestedAt,
+          },
+        }),
+      () => get().refreshUsageCompare(nextUsageEvidence),
+    );
+  },
   sessionsReports: {},
   readSkillSessions: (request) => withCommandMessage(skillSessions(request)),
   refreshSkillSessions: (request) => {

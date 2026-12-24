@@ -4,8 +4,8 @@
 // component mounts and when what the report covers changes.
 // ============================================================================
 
-import { useEffect, useRef } from "react";
-import type { ListingRequest } from "@skill-studio/lib";
+import { useEffect, useEffectEvent, useRef } from "react";
+import type { ListingRequest, SkillHistory } from "@skill-studio/lib";
 import { listingReportKey, sessionsReportKey, useAppStore } from "../store/appStore";
 
 /** The listing request for a scope as the agents are set up now, with no "what if" budget. */
@@ -46,12 +46,22 @@ export function useListingReport(projectPath: string | null, contentHash = "", e
 
 /** The comparison reads every skill's text, so opening page after page shares one read. */
 const USAGE_COMPARE_FRESH_MS = 5 * 60_000;
-let usageCompareReadAt = 0;
-let reviewEvidence: string | null = null;
+
+// A detail page may reopen inside the five-minute cache window. Compare the
+// activity that prompted the read, never the desktop invocation count with
+// the report's count of distinct sessions.
+function activity(history: SkillHistory | undefined, name: string) {
+  const stats = history?.invocations.find((s) => s.skill === name);
+  return JSON.stringify([
+    history?.history_status,
+    history?.agents_with_history,
+    stats?.by_harness_30_days,
+    stats?.by_trigger_30_days,
+  ]);
+}
 
 /** A review is an explicit request for current advice. Share it with any skill opened from it. */
 export function requestUsageComparison() {
-  usageCompareReadAt = Date.now();
   useAppStore.getState().refreshUsageCompare();
 }
 
@@ -59,33 +69,40 @@ export function requestUsageComparison() {
  * screen, as after a switch, reads it again. */
 export function useUsageCompare(
   skillState: string | null,
-  source: "review" | { skill: string; uses: number | undefined },
+  history: SkillHistory | undefined,
+  name?: string,
 ) {
-  const review = source === "review";
-  const name = review ? undefined : source.skill;
-  const uses = review ? undefined : source.uses;
-  const lastState = useRef(skillState);
+  const report = useAppStore((state) => state.usageCompare);
+  const review = name === undefined;
+  const evidence = review ? skillState : activity(history, name);
+  const previous = review ? report?.evidence?.reviewKey : activity(report?.evidence?.history, name);
+  const stale = evidence !== previous;
+  const lastState = useRef({ skillState, evidence });
+  const request = useEffectEvent(() => {
+    useAppStore.getState().refreshUsageCompare({
+      history: history && {
+        invocations: history.invocations,
+        history_status: history.history_status,
+        agents_with_history: history.agents_with_history,
+      },
+      reviewKey: review ? skillState : report?.evidence?.reviewKey,
+    });
+  });
 
   useEffect(() => {
+    const changed =
+      !review &&
+      (lastState.current.skillState !== skillState || lastState.current.evidence !== evidence);
+    lastState.current = { skillState, evidence };
     if (skillState === null) return;
-    const changed = review ? reviewEvidence !== skillState : lastState.current !== skillState;
-    if (review) reviewEvidence = skillState;
-    lastState.current = skillState;
     const { usageCompare } = useAppStore.getState();
-    const fresh = usageCompare?.data && Date.now() - usageCompareReadAt < USAGE_COMPARE_FRESH_MS;
-    // A skill can have been used while its page was closed. A recent report
-    // is reusable on open only if it agrees with the current use count.
-    const current =
-      uses === undefined ||
-      usageCompare?.data?.rows.find((row) => row.skill === name)?.uses === uses;
-    if (!changed && (usageCompare?.refreshing || (fresh && current))) return;
-    requestUsageComparison();
-  }, [skillState, review, name, uses]);
+    const fresh =
+      usageCompare?.data && Date.now() - usageCompare.requestedAt < USAGE_COMPARE_FRESH_MS;
+    if (!changed && !stale && (fresh || usageCompare?.refreshing)) return;
+    request();
+  }, [skillState, review, evidence, stale]);
 
-  const report = useAppStore((state) => state.usageCompare);
-  return review && skillState !== null && reviewEvidence !== skillState && report
-    ? { ...report, refreshing: true }
-    : report;
+  return skillState !== null && stale && report ? { ...report, refreshing: true } : report;
 }
 
 /** The cached report on the last `sessions` sessions of the home (`null`) or one project. */
