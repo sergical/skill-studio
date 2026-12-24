@@ -1057,7 +1057,7 @@ impl SkillStudioServer {
                 let filter = filter.checked_window(days, now).map_err(|message| {
                     CoreError::new(skill_studio_core::ErrorCode::InvalidRequest, message)
                 })?;
-                let inventory = ops::scan_for_usage(rt, ctx)?;
+                let inventory = ops::scan_for_usage_counts(rt, ctx)?;
                 let mut usage = SkillUsage::open(scope::desktop_usage_cache().as_deref());
                 Ok(usage.report_for_runtime(rt, &inventory, days, now, &filter))
             },

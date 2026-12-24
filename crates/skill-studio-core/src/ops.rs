@@ -677,9 +677,16 @@ pub fn scan(rt: &Runtime, ctx: &OpContext, req: &ScanRequest) -> Result<Inventor
     rt.run(Operation::Scan, ctx, || scan_body(rt, ctx, req, None))
 }
 
-/// Reads every installed-skill root for a CLI or MCP usage report.
+/// Includes folder fingerprints for comparisons and cleanup recommendations.
 pub fn scan_for_usage(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
     rt.run(Operation::SkillUsage, ctx, || scan_for_report(rt, ctx))
+}
+
+/// Count recorded uses across all installed skills without hashing supporting files.
+pub fn scan_for_usage_counts(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
+    rt.run(Operation::SkillUsage, ctx, || {
+        scan_report_inventory(rt, ctx, ScanMode::Metadata)
+    })
 }
 
 fn scan_body(
@@ -696,8 +703,16 @@ fn scan_body(
 
 /// Reads report data with a shared lease on each root only while scanning it.
 pub(crate) fn scan_for_report(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
+    scan_report_inventory(rt, ctx, ScanMode::Report)
+}
+
+fn scan_report_inventory(
+    rt: &Runtime,
+    ctx: &OpContext,
+    mode: ScanMode,
+) -> Result<Inventory, CoreError> {
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
-    scan_inventory(rt, ctx, &ScanRequest::default(), ScanMode::Report, None)
+    scan_inventory(rt, ctx, &ScanRequest::default(), mode, None)
 }
 
 /// Reads listing metadata for the home and only the requested project.
@@ -715,7 +730,7 @@ pub(crate) fn scan_for_listing(
         &selected,
         ctx,
         &ScanRequest::default(),
-        ScanMode::Listing,
+        ScanMode::Metadata,
         None,
     )
 }
@@ -724,7 +739,7 @@ pub(crate) fn scan_for_listing(
 enum ScanMode {
     Full,
     Report,
-    Listing,
+    Metadata,
 }
 
 impl ScanMode {
@@ -750,7 +765,7 @@ impl ScanMode {
 
     fn skill_read(self, rt: &Runtime) -> SkillRead<'_> {
         match self {
-            Self::Listing => SkillRead::Metadata,
+            Self::Metadata => SkillRead::Metadata,
             Self::Full | Self::Report => SkillRead::Folder(rt.ports.scan_memo.as_deref()),
         }
     }
@@ -914,6 +929,15 @@ fn scan_inventory(
             )?;
         }
     } else {
+        // Group once, preserving catalog order within each project. Searching
+        // every target under every lease made reports quadratic in projects.
+        let mut by_project: HashMap<_, (Vec<_>, Vec<_>)> = HashMap::new();
+        for target in &project_targets {
+            by_project.entry(&target.scope).or_default().0.push(target);
+        }
+        for target in &project_plugin_targets {
+            by_project.entry(&target.scope).or_default().1.push(target);
+        }
         // One project lease at a time. A writer can never be waiting
         // on another root held by this scan when we take the next lease.
         let mut project_ledgers = HashMap::new();
@@ -926,17 +950,13 @@ fn scan_inventory(
                 scope_ledgers: &ledger,
                 ..sc
             };
-            for target in project_targets
-                .iter()
-                .filter(|target| target.scope == scope)
-            {
-                scan_one_target(&project_scan, target, &mut accum)?;
-            }
-            for target in project_plugin_targets
-                .iter()
-                .filter(|target| target.scope == scope)
-            {
-                scan_one_plugin_target(&project_scan, target, &mut accum)?;
+            if let Some((folders, plugins)) = by_project.get(&scope) {
+                for target in folders {
+                    scan_one_target(&project_scan, target, &mut accum)?;
+                }
+                for target in plugins {
+                    scan_one_plugin_target(&project_scan, target, &mut accum)?;
+                }
             }
             project_ledgers.extend(ledger);
         }
