@@ -16,6 +16,7 @@ import type {
   ListingEntry,
   ListingState,
   SkillHistory,
+  UsageAnswer,
 } from "@skill-studio/lib";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger, cn } from "@skill-studio/ui";
 import { useClientRows } from "../../hooks/useClientRows";
@@ -224,6 +225,30 @@ function usesLabel(history: SkillHistory, harness: string, uses: number): string
   return note ? `${count} · ${note}` : count;
 }
 
+// Detail counts every use. When the report groups several uses into one
+// session, keep its reason without quoting a conflicting count.
+function detailComparison(row: UsageAnswer["rows"][number] | undefined, uses: number | undefined) {
+  const compare = row?.compare;
+  if (!compare || !row.uses || uses === undefined || uses === row.uses) return compare;
+  switch (compare.advice) {
+    case "keep":
+      return { ...compare, why: "Used in the last 30 days." };
+    case "manual_only":
+      return { ...compare, why: "The comparison found only requests from you. No agent chose it." };
+    case "turn_off":
+      if (compare.advice_agent) {
+        const agent = agentDisplayName(compare.advice_agent);
+        return {
+          ...compare,
+          why: `${agent} shows the full description but never used the skill. Other agents used it.`,
+        };
+      }
+      return compare;
+    default:
+      return compare;
+  }
+}
+
 /** " · you asked 1 · it chose 8": how the uses started, when the agent records it. */
 function startedLabel(side: AgentCompare | undefined): string {
   return [
@@ -261,8 +286,18 @@ export function SkillVisibility({
     project,
     deployment.content_hash,
   );
-  const usage = useUsageCompare(JSON.stringify(skill.deployments));
-  const compare = usage?.data?.rows.find((row) => row.skill === skill.name)?.compare;
+  const stats = history?.invocations.find((s) => s.skill === skill.name);
+  const indexing = Object.values(history?.history_status ?? {}).includes("indexing");
+  const usage = useUsageCompare(
+    indexing ? null : JSON.stringify(skill.deployments),
+    history,
+    skill.name,
+  );
+  const row =
+    indexing || usage?.refreshing
+      ? undefined
+      : usage?.data?.rows.find((entry) => entry.skill === skill.name);
+  const compare = detailComparison(row, stats?.last_30_days);
   const clients = useClientRows(listings);
   const [open, setOpen] = useState<string | null>(initialClient ?? null);
   // The opened copy's entry leads. Any other copy counts: an agent that reads its own copy
@@ -277,7 +312,6 @@ export function SkillVisibility({
       row.entries.find((e) => e.path && paths.has(e.path));
     return entry ? [{ harness: row.harness, row, entry }] : [];
   });
-  const stats = history?.invocations.find((s) => s.skill === skill.name);
   const listedHarnesses = new Set(listed.map((a) => a.harness));
   const usedOnly: AgentRow[] = Object.entries(stats?.by_harness_30_days ?? {}).flatMap(
     ([harness, uses]) =>
@@ -317,6 +351,8 @@ export function SkillVisibility({
       >
         {agents.map((agent) => {
           const state = stateOf(agent, hasListing, stale);
+          const uses = stats?.by_harness_30_days[agent.harness] ?? 0;
+          const side = compare?.agents[agent.harness];
           const expandable = hasDetail(agent);
           const isOpen = expandable && open === agent.harness;
           // SAFETY: listing rows and the use history key agents by their catalog id.
@@ -356,8 +392,8 @@ export function SkillVisibility({
               </span>
               {history && (
                 <span className="text-right text-small text-text-secondary tabular-nums">
-                  {usesLabel(history, agent.harness, stats?.by_harness_30_days[agent.harness] ?? 0)}
-                  {startedLabel(compare?.agents[agent.harness])}
+                  {usesLabel(history, agent.harness, uses)}
+                  {side?.uses === uses && startedLabel(side)}
                 </span>
               )}
             </>

@@ -307,6 +307,63 @@ describe("SkillPage editor entry points", () => {
     await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
     expect(useAppStore.getState().activeView.kind).toBe("home");
   });
+
+  it("late and failed reads keep the current preview and the user's draft safe", async () => {
+    const user = userEvent.setup();
+    let content: string | Promise<string> | Error = "# First checklist";
+    mockIPC((command) => {
+      if (command === "read_installed_skill_md") {
+        if (content instanceof Error) throw content;
+        return content;
+      }
+      if (command === "write_installed_skill_md_if_unchanged") return;
+      throw new Error(`unexpected command ${command}`);
+    });
+    const page = (hash: string) => (
+      <SkillPage
+        skill={fixtureSkill(fixtureDeployment({ content_hash: hash }))}
+        onBack={() => {}}
+        onRemoveComplete={() => {}}
+        from={{ kind: "home" }}
+      />
+    );
+    const { rerender } = render(page("first"));
+    expect(await screen.findByText("First checklist")).toBeTruthy();
+    let complete!: (value: string) => void;
+    const pendingRead = () =>
+      new Promise<string>((resolve) => {
+        complete = resolve;
+      });
+    content = pendingRead();
+    rerender(page("intermediate"));
+    content = "# Revised checklist";
+    rerender(page("revised"));
+    expect(await screen.findByText("Revised checklist")).toBeTruthy();
+    await act(async () => complete("# Earlier edit"));
+    expect(screen.getByText("Revised checklist")).toBeTruthy();
+    expect(screen.queryByText("Earlier edit")).toBeNull();
+
+    await user.click(await enabledEditButton());
+    await user.type(await openedEditor(), " saved");
+    // A supporting file changes the folder hash without changing SKILL.md.
+    content = pendingRead();
+    rerender(page("references-changed"));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Revised checklist saved")).toBeTruthy();
+    await act(async () => complete("# Revised checklist"));
+    expect(screen.getByText("Revised checklist saved")).toBeTruthy();
+
+    await user.click(await enabledEditButton());
+    await user.type(await openedEditor(), " locally");
+    content = new Error("File unavailable");
+    await act(async () => rerender(page("unreadable")));
+    expect((await openedEditor()).value).toContain("Revised checklist saved locally");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(await screen.findByText("File unavailable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(true);
+  });
+
   it("Back after the default copy changes shows the original SKILL.md instead of another copy", async () => {
     const user = userEvent.setup();
     const first = fixtureDeployment();

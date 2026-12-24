@@ -150,7 +150,8 @@ pub async fn skill_local_edits(
             .path()
             .app_data_dir()
             .unwrap_or_else(|_| std::path::PathBuf::from("."));
-        let rt = super::core_runtime::build_runtime_detect()?;
+        // Replacement planning needs the same project scope as Update.
+        let rt = super::core_runtime::build_runtime_write()?;
         Ok(targets
             .iter()
             .map(|target| {

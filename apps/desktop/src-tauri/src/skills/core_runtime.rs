@@ -215,18 +215,14 @@ fn build_runtime_for_project_at(
         .map_err(|err| err.message)
 }
 
-/// Builds a `Runtime` for `ops::harnesses`: the op that resolves executables
-/// and spawns `--version` probes. Identical to `build_runtime_write` today -
-/// every write also needs the login-shell `PATH` to spawn `npx` from a
-/// packaged app - kept as its own function because callers name their
-/// intent (`build_runtime_detect` vs `build_runtime_write`) and a future
-/// read/write split may need to diverge again.
+/// Agent detection and the requirements checks inspect agent homes and tools.
+/// They never read project skills, so avoid walking the user's session history.
 pub fn build_runtime_detect() -> Result<Runtime, String> {
     let home = dirs::home_dir().ok_or("Could not find home directory")?;
     let data = data_root();
     let tools = skill_studio_host::LoginShellToolLookup::new();
     let dirs = tools.dirs().to_vec();
-    let mut runtime = build_runtime_write_at_with_search_dirs(&home, &data, dirs.clone())?;
+    let mut runtime = build_runtime_for_projects_at(&home, &data, dirs.clone(), &[])?;
     runtime.ports.tools = Some(Arc::new(tools));
     runtime.ports.spawner = Some(Arc::new(
         skill_studio_host::RealProcessSpawner::with_search_path(dirs)

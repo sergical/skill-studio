@@ -65,9 +65,7 @@ pub async fn detect_harnesses(
 
 /// The command body, kept apart so the test that pins the probes to
 /// `spawn_blocking` can run it without a `tauri::AppHandle`. The runtime is
-/// built inside the blocking closure too: `Runtime::new` runs project
-/// discovery, which reads harness transcripts and must not sit on an async
-/// worker.
+/// built inside the blocking closure because the login shell can block.
 pub async fn detect_with_runtime(
     build_runtime: impl FnOnce() -> Result<skill_studio_core::ports::Runtime, String> + Send + 'static,
 ) -> Result<HarnessReport, String> {
