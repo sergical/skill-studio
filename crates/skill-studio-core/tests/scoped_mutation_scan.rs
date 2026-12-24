@@ -10,10 +10,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use skill_studio_core::dto::{ParkRequest, ScanRequest};
+use skill_studio_core::dto::{ParkRequest, RestoreRequest, ScanRequest};
+use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{DeploymentId, RootKind, SkillName};
 use skill_studio_core::ops;
+use skill_studio_core::ops_invocation::{invocation, InvocationRequest};
 use skill_studio_core::ports::{
     DirEntryFacts, ExclusiveGuard, FileFacts, MutationSession, Ports, Runtime, ScopeFs, ScopedPath,
 };
@@ -239,6 +241,51 @@ fn park_of_one_deployment_reads_only_that_skills_skill_md() {
         vec!["skill-07".to_string()],
         "park must not read any other skill's SKILL.md"
     );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Given a home with 25 skills, when one invocation change is undone, expect
+/// no other skill's `SKILL.md` to be read. Fails if Undo scans every skill again
+/// before it puts one back; MCP `undo` pays that once per undone row.
+#[test]
+fn undo_of_one_event_reads_no_other_skills_skill_md() {
+    let home = unique_temp_dir("scoped_undo");
+    crowded_home(&home);
+    let log = Arc::new(SkillMdReadLog::wrap(Arc::new(RealFs::new())));
+    let rt = runtime_over(&home, log.clone());
+    let skill_md = home.join(".agents/skills/skill-07/SKILL.md");
+    let before = std::fs::read_to_string(&skill_md).unwrap();
+    let change = invocation(
+        &rt,
+        &ctx(),
+        &InvocationRequest {
+            skill: Some(SkillName("skill-07".into())),
+            policy: Some(InvocationPolicy::UserOnly),
+            deployment_id: Some(universal_deployment_id(&rt, "skill-07")),
+        },
+    )
+    .unwrap();
+    assert_ne!(std::fs::read_to_string(&skill_md).unwrap(), before);
+    log.clear();
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: change.event_ids[0].clone(),
+            force: false,
+        },
+    )
+    .unwrap();
+
+    let mut others = log.skills_read();
+    others.retain(|name| name != "skill-07");
+    assert_eq!(
+        others,
+        Vec::<String>::new(),
+        "Undo must not read any other skill's SKILL.md"
+    );
+    assert_eq!(std::fs::read_to_string(&skill_md).unwrap(), before);
     std::fs::remove_dir_all(&home).ok();
 }
 

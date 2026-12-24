@@ -2011,6 +2011,18 @@ impl WriteHold {
     }
 }
 
+/// What [`MutationSession::begin_inner`] does after recovery, before the
+/// caller reads the disk.
+#[derive(Clone, Copy)]
+enum BeginStep<'a> {
+    /// Nothing more: `finish` runs the one converted-folder pass.
+    RecoverOnly,
+    /// Brings converted agent folders in step with the shared folder.
+    ReconcileLinks,
+    /// The same, then scans the named skills; an empty slice scans them all.
+    ReconcileLinksAndScan(&'a [crate::identity::SkillName]),
+}
+
 /// The state a mutation holds from lease to commit.
 ///
 /// Invariant: `fresh` was built after the exclusive lease was taken, so a
@@ -2047,29 +2059,40 @@ impl MutationSession {
         ctx: &OpContext,
         skills: &[crate::identity::SkillName],
     ) -> Result<Self, CoreError> {
-        Self::begin_with_hold(rt, ctx, skills, WriteHold::take(rt, ctx)?)
+        Self::begin_inner(
+            rt,
+            ctx,
+            BeginStep::ReconcileLinksAndScan(skills),
+            WriteHold::take(rt, ctx)?,
+        )
     }
 
-    pub(crate) fn begin_with_hold(
+    /// Recovers and links split agent folders like [`Self::begin`], under a
+    /// hold already taken, but scans nothing. For Undo, which finds its files
+    /// in the history row; `fresh` is empty and marked partial.
+    ///
+    /// Undo needs the link pass that [`Self::begin_without_scan`] skips: an
+    /// outside `npx skills update` can put back the link a turn-off removed,
+    /// and Undo of that turn-off refuses while the link is there.
+    pub(crate) fn begin_undo_with_hold(
         rt: &Runtime,
         ctx: &OpContext,
-        skills: &[crate::identity::SkillName],
         hold: WriteHold,
     ) -> Result<Self, CoreError> {
-        Self::begin_inner(rt, ctx, Some(skills), hold)
+        Self::begin_inner(rt, ctx, BeginStep::ReconcileLinks, hold)
     }
 
     /// Takes the lease and recovers like [`Self::begin`] but scans nothing.
     /// For a write that checks its own paths on disk; `fresh` is empty and
     /// marked partial, so nothing can resolve a target against it.
     pub(crate) fn begin_without_scan(rt: &Runtime, ctx: &OpContext) -> Result<Self, CoreError> {
-        Self::begin_inner(rt, ctx, None, WriteHold::take(rt, ctx)?)
+        Self::begin_inner(rt, ctx, BeginStep::RecoverOnly, WriteHold::take(rt, ctx)?)
     }
 
     fn begin_inner(
         rt: &Runtime,
         ctx: &OpContext,
-        skills: Option<&[crate::identity::SkillName]>,
+        step: BeginStep<'_>,
         mut hold: WriteHold,
     ) -> Result<Self, CoreError> {
         let recovery = crate::events::recover_interrupted(
@@ -2096,55 +2119,56 @@ impl MutationSession {
             || !reconciliation.reversed.is_empty()
             || !reconciliation.interrupted.is_empty()
             || !reconciliation.resolved_without_steps.is_empty();
-        let Some(skills) = skills else {
-            // `begin_without_scan` callers (desktop refresh, convert) rely on
-            // `finish` for the one reconcile pass. Running it here too would
-            // walk every converted folder twice.
-            return Ok(MutationSession {
-                guard: hold.guard,
-                store: hold.store,
-                fresh: Inventory {
-                    lock_only: Vec::new(),
-                    skills: Vec::new(),
+        // `begin_without_scan` callers (desktop refresh, convert) rely on
+        // `finish` for the one reconcile pass. Running it here too would
+        // walk every converted folder twice.
+        if !matches!(step, BeginStep::RecoverOnly) {
+            // An outside install into the shared folder is linked into each split
+            // agent folder before this write reads the disk. A read-only scan does
+            // not do this. `finish` reconciles again for changes this write makes.
+            // Folder warnings stay on `ctx` when the write fails before `finish`.
+            let (relinked, left) = crate::ops_materialize::reconcile_converted_roots(
+                rt,
+                &hold.guard,
+                hold.store.as_mut(),
+            );
+            note_reconcile_folder_warnings(rt, ctx, left);
+            if !relinked.is_empty() {
+                rt.ports.sink.notify(CoreNotice::Invalidated {
+                    skills: relinked,
                     projects: Vec::new(),
-                    completeness: crate::dto::Completeness::Partial,
-                    observations: Vec::new(),
-                    unread_roots: Vec::new(),
-                    timings: Vec::new(),
-                },
-                _folder_guard: hold.folder_guard,
-            });
-        };
-        // An outside install into the shared folder is linked into each split
-        // agent folder before this write reads the disk. A read-only scan does
-        // not do this. `finish` reconciles again for changes this write makes.
-        // Folder warnings stay on `ctx` when the write fails before `finish`.
-        let (relinked, left) =
-            crate::ops_materialize::reconcile_converted_roots(rt, &hold.guard, hold.store.as_mut());
-        note_reconcile_folder_warnings(rt, ctx, left);
-        if !relinked.is_empty() {
-            rt.ports.sink.notify(CoreNotice::Invalidated {
-                skills: relinked,
-                projects: Vec::new(),
-            });
+                });
+            }
         }
-        let scanned_skills = if repaired {
-            Vec::new()
+        let fresh = if let BeginStep::ReconcileLinksAndScan(skills) = step {
+            let scanned_skills = if repaired {
+                Vec::new()
+            } else {
+                skills.to_vec()
+            };
+            // Scan under the exclusive lease already held: `crate::ops::scan`
+            // would try to acquire a second (shared) lease over the same keys,
+            // and an advisory file lock does not nest within one process.
+            crate::ops::scan_inner(
+                rt,
+                ctx,
+                &crate::dto::ScanRequest {
+                    skills: scanned_skills,
+                    timings: false,
+                    ..Default::default()
+                },
+            )?
         } else {
-            skills.to_vec()
+            Inventory {
+                lock_only: Vec::new(),
+                skills: Vec::new(),
+                projects: Vec::new(),
+                completeness: crate::dto::Completeness::Partial,
+                observations: Vec::new(),
+                unread_roots: Vec::new(),
+                timings: Vec::new(),
+            }
         };
-        // Scan under the exclusive lease already held: `crate::ops::scan`
-        // would try to acquire a second (shared) lease over the same keys,
-        // and an advisory file lock does not nest within one process.
-        let fresh = crate::ops::scan_inner(
-            rt,
-            ctx,
-            &crate::dto::ScanRequest {
-                skills: scanned_skills,
-                timings: false,
-                ..Default::default()
-            },
-        )?;
         Ok(MutationSession {
             guard: hold.guard,
             store: hold.store,
