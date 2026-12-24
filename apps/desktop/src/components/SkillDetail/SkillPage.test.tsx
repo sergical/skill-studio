@@ -308,11 +308,14 @@ describe("SkillPage editor entry points", () => {
     expect(useAppStore.getState().activeView.kind).toBe("home");
   });
 
-  it("a slow read cannot replace a newer external edit or a saved draft on the open copy", async () => {
+  it("late and failed reads keep the current preview and the user's draft safe", async () => {
     const user = userEvent.setup();
-    let content: string | Promise<string> = "# First checklist";
+    let content: string | Promise<string> | Error = "# First checklist";
     mockIPC((command) => {
-      if (command === "read_installed_skill_md") return content;
+      if (command === "read_installed_skill_md") {
+        if (content instanceof Error) throw content;
+        return content;
+      }
       if (command === "write_installed_skill_md_if_unchanged") return;
       throw new Error(`unexpected command ${command}`);
     });
@@ -349,6 +352,16 @@ describe("SkillPage editor entry points", () => {
     expect(await screen.findByText("Revised checklist saved")).toBeTruthy();
     await act(async () => complete("# Revised checklist"));
     expect(screen.getByText("Revised checklist saved")).toBeTruthy();
+
+    await user.click(await enabledEditButton());
+    await user.type(await openedEditor(), " locally");
+    content = new Error("File unavailable");
+    await act(async () => rerender(page("unreadable")));
+    expect((await openedEditor()).value).toContain("Revised checklist saved locally");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(await screen.findByText("File unavailable")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("Back after the default copy changes shows the original SKILL.md instead of another copy", async () => {

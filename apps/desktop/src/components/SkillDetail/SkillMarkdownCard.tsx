@@ -195,7 +195,8 @@ function CardBody({
       </p>
     );
   }
-  if (editState.kind === "editing" && rawContent !== null) {
+  // A failed preview refresh must not unmount the editor and lose its draft.
+  if (editState.kind === "editing") {
     return (
       <SkillMarkdownEditor
         initialContent={editState.openedContent}

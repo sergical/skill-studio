@@ -16,6 +16,7 @@ import type {
   ListingEntry,
   ListingState,
   SkillHistory,
+  UsageAnswer,
 } from "@skill-studio/lib";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger, cn } from "@skill-studio/ui";
 import { useClientRows } from "../../hooks/useClientRows";
@@ -224,6 +225,30 @@ function usesLabel(history: SkillHistory, harness: string, uses: number): string
   return note ? `${count} · ${note}` : count;
 }
 
+// Detail counts every use. When the report groups several uses into one
+// session, keep its reason without quoting a conflicting count.
+function detailComparison(row: UsageAnswer["rows"][number] | undefined, uses: number | undefined) {
+  const compare = row?.compare;
+  if (!compare || !row.uses || uses === undefined || uses === row.uses) return compare;
+  switch (compare.advice) {
+    case "keep":
+      return { ...compare, why: "Used in the last 30 days." };
+    case "manual_only":
+      return { ...compare, why: "The comparison found only requests from you. No agent chose it." };
+    case "turn_off":
+      if (compare.advice_agent) {
+        const agent = agentDisplayName(compare.advice_agent);
+        return {
+          ...compare,
+          why: `${agent} shows the full description but never used the skill. Other agents used it.`,
+        };
+      }
+      return compare;
+    default:
+      return compare;
+  }
+}
+
 /** " · you asked 1 · it chose 8": how the uses started, when the agent records it. */
 function startedLabel(side: AgentCompare | undefined): string {
   return [
@@ -272,12 +297,7 @@ export function SkillVisibility({
     indexing || usage?.refreshing
       ? undefined
       : usage?.data?.rows.find((entry) => entry.skill === skill.name);
-  // The report groups uses by session. The detail page counts every use.
-  // Keep link-based reasons and all other advice from the comparison intact.
-  const compare =
-    row?.compare?.advice === "keep" && row.uses > 0 && stats && stats.last_30_days !== row.uses
-      ? { ...row.compare, why: "Used in the last 30 days." }
-      : row?.compare;
+  const compare = detailComparison(row, stats?.last_30_days);
   const clients = useClientRows(listings);
   const [open, setOpen] = useState<string | null>(initialClient ?? null);
   // The opened copy's entry leads. Any other copy counts: an agent that reads its own copy

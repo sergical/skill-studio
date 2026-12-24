@@ -710,7 +710,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     );
   },
   usageCompare: undefined,
-  refreshUsageCompare: (evidence = get().usageCompare?.evidence) => {
+  refreshUsageCompare: (evidence = nextUsageEvidence) => {
     nextUsageEvidence = evidence;
     const requestedAt = Date.now();
     refreshReport(

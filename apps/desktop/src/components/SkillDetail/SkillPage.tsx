@@ -66,15 +66,14 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
   const writeInstalledSkillMdIfUnchanged = useAppStore(
     (state) => state.writeInstalledSkillMdIfUnchanged,
   );
-  // Keep the old preview during updates to the same skill, including copy
-  // switches. A new selection starts with a skeleton until its read settles.
-  const selectedName = skillMdPath ? skill?.name : undefined;
+  // A refresh may keep the preview for this file. A different copy must
+  // finish loading before its text can be edited.
   const [preview, setPreview] = useState<{
-    name: string | undefined;
+    path: string;
     content: string | null;
     error: string | null;
   } | null>(null);
-  if (preview && preview.name !== selectedName) setPreview(null);
+  if (preview && preview.path !== skillMdPath) setPreview(null);
   const [isSaving, setIsSaving] = useState(false);
 
   // Two reads of the same path can overlap when an editor saves several times.
@@ -87,12 +86,12 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
     const isCurrent = () => currentFile.current?.path === path && latestRead.current === read;
     readInstalledSkillMd(path)
       .then((content) => {
-        if (isCurrent()) setPreview({ name: selectedName, content, error: null });
+        if (isCurrent()) setPreview({ path, content, error: null });
       })
       .catch((err) => {
         if (!isCurrent()) return;
         const error = err instanceof Error ? err.message : "Unknown error";
-        setPreview({ name: selectedName, content: null, error });
+        setPreview({ path, content: null, error });
       });
   };
   const loadSelected = useEffectEvent(loadContent);
@@ -102,8 +101,8 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
     currentFile.current = skillMdPath
       ? { path: skillMdPath, hash: deployment?.content_hash }
       : null;
-    if (skillMdPath && selectedName !== undefined) loadSelected(skillMdPath);
-  }, [selectedName, skillMdPath, deployment?.content_hash]);
+    if (skillMdPath) loadSelected(skillMdPath);
+  }, [skillMdPath, deployment?.content_hash]);
 
   // A dotagents/skills.sh-managed skill would have its edits overwritten by
   // the next sync/update - saving forks it first so the edit sticks.
@@ -149,7 +148,7 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
             loadContent(skillMdPath);
           } else {
             latestRead.current += 1;
-            setPreview({ name: selectedName, content: savedDraft.openedContent, error: null });
+            setPreview({ path: skillMdPath, content: savedDraft.openedContent, error: null });
           }
           onSaved();
         });
