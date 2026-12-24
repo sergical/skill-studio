@@ -186,7 +186,7 @@ test("a skill with a personal Codex copy and a Claude Code plugin copy shows Cla
 });
 
 // The grid drew every row, so on 1,000 skills the click to open it froze the app for over a second.
-test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab on its row, and opens its last skill by keyboard and by click", async ({
+test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab on its row, and opens a middle and the last skill", async ({
   page,
 }) => {
   await openApp(page, "/?n=1000");
@@ -198,8 +198,20 @@ test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab o
   expect(await skills.count()).toBeLessThan(100);
   expect(Number(await grid.getAttribute("aria-rowcount"))).toBeGreaterThan(900);
 
-  const last = skills.last();
   const secondName = (await skills.nth(1).textContent())!;
+
+  // The first and last rows are always drawn, so only a middle row shows that scrolling draws rows.
+  const middle = grid.locator('[aria-rowindex="500"]').getByRole("button");
+  await grid.hover();
+  await page.mouse.wheel(0, 17_700);
+  await expect(middle).toBeInViewport();
+  const middleName = (await middle.textContent())!;
+  await middle.click();
+  await expect(skillPageTitle(page, middleName)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(middle).toBeInViewport();
+
+  const last = skills.last();
   await skills.first().focus();
   await grid.hover();
   await page.mouse.wheel(0, 100_000);
