@@ -33,8 +33,10 @@ They do not measure paint time or UI responsiveness; `perf:ui` does (see
 Desktop UI below). Paths in generated homes
 can change payload sizes by a few bytes between runs.
 
-The CI job uploads JSON and Markdown. It has no duration assertion and cannot
-block a PR. Existing required job names are unchanged.
+The CI job (`.github/workflows/performance.yml`) uploads JSON and Markdown. It
+runs on every push to main and by hand. A pull request runs it only when it
+changes the workflow, the runner script or the two measured examples. It has no
+duration assertion and cannot block a PR. Existing required job names are unchanged.
 
 ## Verification plan
 
