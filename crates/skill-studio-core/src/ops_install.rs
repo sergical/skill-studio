@@ -417,7 +417,7 @@ fn install_group(
     let checks = InstallChecks::default();
     for (index, req) in batch.iter().enumerate() {
         match prepare_install(rt, &mut session, fs, &root, req, &checks, false) {
-            Ok(InstallPreparation::Ready(ready)) => prepared.push((index, ready)),
+            Ok(InstallPreparation::Ready(ready)) => prepared.push((index, *ready)),
             Ok(InstallPreparation::AlreadyInstalled(path)) => {
                 results[index] = Some(Ok(InstallOutcome::AlreadyInstalled {
                     skill: req.skill.clone(),
@@ -589,7 +589,7 @@ fn install_body(
         &InstallChecks::default(),
         verified_revision,
     )? {
-        InstallPreparation::Ready(ready) => ready,
+        InstallPreparation::Ready(ready) => *ready,
         InstallPreparation::AlreadyInstalled(deployment_path) => {
             return Ok(InstallOutcome::AlreadyInstalled {
                 skill: req.skill.clone(),
@@ -627,7 +627,7 @@ fn install_body(
 }
 
 enum InstallPreparation {
-    Ready(PreparedInstall),
+    Ready(Box<PreparedInstall>),
     AlreadyInstalled(PathBuf),
 }
 
@@ -743,14 +743,14 @@ fn prepare_install(
         backup_dir: Some(manifest.backup_dir.clone()),
     };
     session.store.record(&session.guard, &id, &draft)?;
-    Ok(InstallPreparation::Ready(PreparedInstall {
+    Ok(InstallPreparation::Ready(Box::new(PreparedInstall {
         id,
         root: root.to_path_buf(),
         plan,
         destination,
         written_paths,
         lock_undo,
-    }))
+    })))
 }
 
 fn plan_install_request(

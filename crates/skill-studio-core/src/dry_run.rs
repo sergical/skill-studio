@@ -386,7 +386,7 @@ impl DryRunStore {
                         mode: Some(crate::fsops::LINK_MODE),
                         relative: child,
                     }),
-                    _ => {}
+                    FileKind::Other => {}
                 }
             }
         }
