@@ -133,8 +133,8 @@ export async function updateAllOutdatedSkills(
   };
   const pluginTargetsOf = (skill: (typeof skills)[number]) =>
     updatePluginInstall ? skillPluginUpdateTargets(skill) : [];
+  // Progress counts the steps that run. A held copy never runs, but it does count as attempted.
   let total =
-    held.length +
     forks.length +
     skills.flatMap(ownerTargetsOf).length +
     uniquePluginTargets(skills.flatMap(pluginTargetsOf)).length;
@@ -152,7 +152,7 @@ export async function updateAllOutdatedSkills(
   // their plugins back.
   const copyFailedNames = new Set<string>();
   const tally: UpdateAllTally = {
-    attempted: total,
+    attempted: held.length + total,
     succeeded: 0,
     failures: 0,
     skillsAttempted: forks.length + ownerSkillNames.size,
@@ -240,7 +240,7 @@ export async function updateAllOutdatedSkills(
   const retotal = (done: number, current: string | null) => {
     const plannedTotal = total;
     total = forks.length + ownerTargets.length + pluginTargetsOfOk().length;
-    tally.attempted = total;
+    tally.attempted = held.length + total;
     if (total !== plannedTotal) onProgress?.(done, total, current);
   };
   retotal(forks.length, afterForksName());

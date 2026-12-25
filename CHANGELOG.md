@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- "Update all" counts an edited copy that it kept as is. With one copy updated and one kept, it said "Updated 1 of 1 copies"; now it says "Updated 1 of 2 copies".
+- Activity shows the right counts for a skill named `constructor`.
+
 ## v0.5.5
 
 ### Added

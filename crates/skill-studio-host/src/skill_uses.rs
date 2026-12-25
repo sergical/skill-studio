@@ -44,6 +44,8 @@ use skill_studio_core::skill_uses::{
 use crate::discovery::{cursor_workspace_folders, grok_session_cwd, MAX_GROK_SESSION_DIRS};
 use crate::opencode_db::opencode_databases;
 
+#[cfg(test)]
+mod growing_transcript_properties;
 mod opencode;
 
 /// The recording agent is known even when the skill named in the record is no longer installed.

@@ -10,6 +10,7 @@ use proptest::prelude::*;
 use skill_studio_core::dotagents_ledger::github_repo_from_source;
 use skill_studio_core::frontmatter::{validate_skill, FrontmatterParseResult, SkillFrontmatter};
 use skill_studio_core::identity::AgentId;
+use skill_studio_core::opencode_config::pattern_matches;
 use skill_studio_core::skill_update_check::normalize_repo_key;
 
 /// The agentskills.io name rule written another way: 1 to 64 bytes,
@@ -94,8 +95,34 @@ fn slug() -> impl Strategy<Value = String> {
         .prop_map(|(owner, repo)| format!("{owner}/{repo}"))
 }
 
+/// The `*` rule written another way: a star takes nothing, or one more character.
+fn reference_star_match(pattern: &[u8], name: &[u8]) -> bool {
+    match (pattern.first(), name.first()) {
+        (None, None) => true,
+        (Some(b'*'), _) => {
+            reference_star_match(&pattern[1..], name)
+                || !name.is_empty() && reference_star_match(pattern, &name[1..])
+        }
+        (Some(p), Some(n)) if p == n => reference_star_match(&pattern[1..], &name[1..]),
+        _ => false,
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
+
+    // A wrong match shows a skill as on for OpenCode while its rules deny it.
+    #[test]
+    fn an_opencode_skill_rule_matches_exactly_the_names_its_stars_allow(
+        pattern in "[ab*-]{0,7}",
+        name in "[ab-]{0,8}",
+    ) {
+        prop_assert_eq!(
+            pattern_matches(&pattern, &name),
+            reference_star_match(pattern.as_bytes(), name.as_bytes()),
+            "{:?} against {:?}", pattern, name
+        );
+    }
 
     #[test]
     fn the_skill_name_rule_matches_the_spec_for_any_string(name in candidate_name()) {
