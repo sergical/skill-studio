@@ -20,6 +20,7 @@
 //! compile-time property, not something a test needs to re-check by
 //! grepping call sites.
 
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -365,11 +366,14 @@ pub fn stage(
 pub struct StageFile {
     /// Path inside the staged folder.
     pub relative: PathBuf,
-    /// File contents.
+    /// File contents, or a link's target.
     pub bytes: Vec<u8>,
-    /// The `0o777` permission bits to give the written file.
+    /// The `0o777` permission bits to give the written file, or [`LINK_MODE`].
     pub mode: Option<u32>,
 }
+
+/// The [`StageFile::mode`] of a symbolic link, as in a git tree.
+pub const LINK_MODE: u32 = 0o120_000;
 
 /// [`stage`] for files that carry their own permission bits, so a restored
 /// or copied `scripts/check.sh` stays executable.
@@ -425,6 +429,13 @@ fn stage_entries<'c>(
             }
         }
         let file_path = tmp_path.join(relative);
+        if mode == Some(LINK_MODE) {
+            let target = Path::new(std::ffi::OsStr::from_bytes(bytes));
+            root.writer()
+                .fsops_symlink(target, &file_path)
+                .fs_err(&file_path)?;
+            continue;
+        }
         match mode {
             Some(mode) => root
                 .writer()

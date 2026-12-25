@@ -37,6 +37,15 @@ fn conflicting_home() -> impl ScopeFs {
             &format!("{HOME}/.codex/skills/dup-skill/SKILL.md"),
             b"---\nname: dup-skill\ndescription: from codex\n---\nBody B.\n",
         )
+        .dir(&format!("{HOME}/.agents/skills/moved"))
+        .file(
+            &format!("{HOME}/.agents/skills/moved/SKILL.md"),
+            b"---\nname: moved\ndescription: its old link is dead\n---\nBody.\n",
+        )
+        .alias(
+            &format!("{HOME}/.claude/skills/moved"),
+            &format!("{HOME}/old/moved"),
+        )
         .build_fs()
 }
 
@@ -98,6 +107,11 @@ fn diagnose_conflict_names_both_paths_and_writes_nothing_or_names_the_path_it_ch
         .iter()
         .find(|c| c.skill.0 == "dup-skill")
         .expect("dup-skill reported as a conflict");
+    assert!(
+        report.conflicts.iter().all(|c| c.skill.0 != "moved"),
+        "a dead link is not a version: {:?}",
+        report.conflicts
+    );
     let named: Vec<&Path> = vec![conflict.path_a.as_path(), conflict.path_b.as_path()];
     for dir in &dirs {
         assert!(

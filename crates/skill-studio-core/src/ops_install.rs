@@ -58,6 +58,7 @@ use crate::identity::EventId;
 use crate::identity::{AgentId, LifecycleOwnerKind, RootScope, SkillDestination, SkillName};
 use crate::install_targets::{self, InstallPlan, StepAction};
 use crate::journal::{FsJournal, PlanWriter};
+use crate::lock_file::{read_lock_entry_value, LockRowUndo};
 use crate::ops::Operation;
 use crate::ops_install_cli::{
     install_via_cli, install_via_cli_batch, validate_cli_project_path, CliTarget,
@@ -639,6 +640,8 @@ struct PreparedInstall {
     /// [`InstallPlan::primary_path`].
     destination: PathBuf,
     written_paths: Vec<PathBuf>,
+    /// The lock row the skills CLI writes for this skill, as it was before.
+    lock_undo: Option<LockRowUndo>,
 }
 
 /// Plans `req` under the held lease, refuses an existing copy or a path out
@@ -706,6 +709,9 @@ fn prepare_install(
     // fingerprints exist; a crash before that leaves the row `Pending`,
     // which undo refuses anyway.
     let inverse = crate::events::restore_backup_inverse(&destination, None, None);
+    let lock_undo = (req.method == InstallMethod::SkillsSh)
+        .then(|| LockRowUndo::before_write(fs, &rt.scope.home.lexical, &req.scope, &req.skill.0))
+        .transpose()?;
     let mut payload = serde_json::json!({
         "method": method_wire_name(req.method),
         "destination": destination,
@@ -743,6 +749,7 @@ fn prepare_install(
         plan,
         destination,
         written_paths,
+        lock_undo,
     }))
 }
 
@@ -1323,6 +1330,7 @@ fn finish_install(
         id,
         destination,
         written_paths,
+        lock_undo,
         ..
     } = prepared;
     match linked {
@@ -1336,6 +1344,12 @@ fn finish_install(
         Ok((harness_results, registry_undo)) => {
             let mut inverse_patch = written_inverse_patch(fs, &destination, &written_paths);
             inverse_patch["registry_undo"] = registry_undo.to_json();
+            if let Some(mut lock) = lock_undo {
+                if let Ok(row) = read_lock_entry_value(fs, &lock.path, &lock.skill) {
+                    lock.expected = row;
+                    inverse_patch["lock_row_undo"] = serde_json::json!(lock);
+                }
+            }
             if req.method != InstallMethod::Copy {
                 if let Ok(origin) = origins.for_skill(rt, req) {
                     inverse_patch["installer_origin"] = serde_json::json!(origin);

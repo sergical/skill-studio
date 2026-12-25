@@ -286,8 +286,10 @@ impl Outcome for Diagnosis {
 }
 
 impl Outcome for crate::ops_skill_links::SkillLinksReport {
-    const LISTS: &'static [ViewList<'static>] =
-        &[ViewList::new("/links", &["/from", "/to", "/strength"])];
+    const LISTS: &'static [ViewList<'static>] = &[
+        ViewList::new("/links", &["/from", "/to", "/strength"]),
+        ViewList::new("/unverified", &["/from", "/to", "/strength"]),
+    ];
 
     fn status(&self) -> OpStatus {
         self.completeness.into()
@@ -4205,7 +4207,7 @@ fn conflicts_in(inventory: &Inventory) -> Vec<crate::dto::ConflictSummary> {
                 matches!(
                     d.backing,
                     BackingRelationship::Canonical | BackingRelationship::Independent
-                )
+                ) && !d.symlink_is_broken
             })
             .collect();
         for i in 0..copies.len() {

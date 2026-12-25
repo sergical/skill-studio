@@ -70,7 +70,7 @@ const MAX_RUN_BYTES: u64 = 128 * 1024 * 1024;
 /// loaded, so a runaway cache can't blow up memory on startup.
 const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 
-const USAGE_READER_VERSION: u32 = 9;
+const USAGE_READER_VERSION: u32 = 10;
 
 // Changes to the database reader need not replay unrelated transcripts.
 const DATABASE_READER_VERSION: u8 = 1;
@@ -491,8 +491,13 @@ fn claude_code_root(home: &Path) -> PathBuf {
     crate::discovery::agent_home(home, ".claude").join("projects")
 }
 
+/// How many directory levels [`list_claude_code_transcripts`] descends below
+/// a session's `subagents` - two cover `workflows/<run>`, with one to spare.
+const CLAUDE_SUBAGENTS_WALK_DEPTH: u32 = 3;
+
 /// Lists Claude Code's transcripts: `<home>/.claude/projects/<project>/*.jsonl`
-/// and `<home>/.claude/projects/<project>/<session>/subagents/*.jsonl`. A
+/// and `<home>/.claude/projects/<project>/<session>/subagents/**/*.jsonl` (a
+/// workflow's agents write to `subagents/workflows/<run>/agent-*.jsonl`). A
 /// missing `projects` root is normal (Claude Code was never installed) and
 /// yields an empty, complete listing; any other failure to list it, or a
 /// failed listing of a `<project>` directory, marks the listing incomplete.
@@ -543,20 +548,13 @@ fn list_claude_code_transcripts(home: &Path) -> SourceListing {
             if !path.is_dir() {
                 continue;
             }
-            let subagents = path.join("subagents");
-            match fs::read_dir(&subagents) {
-                Ok(sub_entries) => {
-                    listed_dirs.insert(subagents.clone());
-                    for sub_entry in sub_entries.flatten() {
-                        let sub_path = sub_entry.path();
-                        if is_jsonl(&sub_path) {
-                            files.push(sub_path);
-                        }
-                    }
-                }
-                Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(_) => incomplete = true,
-            }
+            walk_jsonl_files(
+                &path.join("subagents"),
+                CLAUDE_SUBAGENTS_WALK_DEPTH,
+                &mut files,
+                &mut listed_dirs,
+                &mut incomplete,
+            );
         }
     }
 
@@ -3083,7 +3081,7 @@ mod tests {
             serde_json::from_str(&skill_line("foo", &now.to_rfc3339(), "/proj")).unwrap();
         parent["sessionId"] = "s1".into();
         parent["uuid"] = "parent".into();
-        let child = serde_json::json!({
+        let mut child = serde_json::json!({
             "type": "assistant", "sessionId": "s1", "uuid": "child", "timestamp": now.to_rfc3339(),
             "message": {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "/x/skills/foo/SKILL.md"}}]}
         });
@@ -3093,18 +3091,24 @@ mod tests {
             child.to_string() + "\n",
         )
         .unwrap();
+        // An agent of a workflow run writes two folders deeper.
+        let run = dir.join("s1/subagents/workflows/wf_1");
+        fs::create_dir_all(&run).unwrap();
+        child["uuid"] = "workflow-child".into();
+        child["isSidechain"] = true.into();
+        fs::write(run.join("agent-1.jsonl"), child.to_string() + "\n").unwrap();
         let mut index = SkillInvocationIndex::default();
         let skills = known(&["foo"]);
         let sources = DiscoverySources::default();
         index.refresh(home, &sources);
-        assert_eq!(index.all_uses().count(), 2);
+        assert_eq!(index.all_uses().count(), 3);
         assert!(index
             .all_uses()
             .all(|use_| use_.session.as_deref() == Some("s1")));
         assert_eq!(stats(&index, &skills, &sources)[0].last_30_days, 1);
         let report = usage(home, &skills, now);
-        assert_eq!(report.rows[0].recent_uses, 2);
-        assert_eq!(report.rows[0].sessions, 2);
+        assert_eq!(report.rows[0].recent_uses, 3);
+        assert_eq!(report.rows[0].sessions, 3);
         let cache = home.join("index.json");
         index.save(&cache).unwrap();
         let loaded = SkillInvocationIndex::load_read_only(&cache);

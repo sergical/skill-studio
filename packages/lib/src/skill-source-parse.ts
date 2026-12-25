@@ -49,7 +49,12 @@ export function parseSkillSource(input: string): ParsedSkillSource | { error: st
     return { kind: "local", localPath: trimmed };
   }
 
-  const githubUrl = trimmed.match(
+  // An address copied from the browser can end in the open tab or heading.
+  const webAddress = trimmed.replace(
+    /^(https:\/\/(?:github\.com|skills\.sh)\/[^?#]*)[?#].*$/,
+    "$1",
+  );
+  const githubUrl = webAddress.match(
     /^https:\/\/github\.com\/([^/]+)\/([^/]+?)\/?(?:\/(tree|blob)\/([^/]+)\/(.+))?$/,
   );
   if (githubUrl) {
@@ -70,7 +75,7 @@ export function parseSkillSource(input: string): ParsedSkillSource | { error: st
     return { kind: "github", repo, path, ref };
   }
 
-  const skillsShUrl = trimmed.match(/^https:\/\/skills\.sh\/([^/]+)\/([^/]+)\/(.+?)\/?$/);
+  const skillsShUrl = webAddress.match(/^https:\/\/skills\.sh\/([^/]+)\/([^/]+)\/(.+?)\/?$/);
   if (skillsShUrl) {
     const [, owner, repoName, skill] = skillsShUrl;
     return { kind: "github", repo: `${owner}/${repoName}`, path: skill, skillName: skill };

@@ -31,8 +31,13 @@ pub struct SkillFrontmatter {
     #[schemars(!default, with = "Option<HashMap<String, serde_json::Value>>")]
     #[serde(default, deserialize_with = "yaml::deserialize_metadata")]
     pub metadata: Option<HashMap<String, yaml::Value>>,
-    /// Comma-separated tool allowlist.
-    #[serde(rename = "allowed-tools")]
+    /// Comma-separated tool allowlist. Agents also accept a YAML list.
+    #[schemars(!default, with = "Option<String>")]
+    #[serde(
+        rename = "allowed-tools",
+        default,
+        deserialize_with = "yaml::deserialize_text_or_list"
+    )]
     pub allowed_tools: Option<String>,
     /// Claude Code / pi extension: restricts this skill to explicit
     /// invocation only (`/name`, `/skill:name`), hiding it from the model's
