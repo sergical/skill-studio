@@ -1,0 +1,5 @@
+title = "Free disk space instead of asking for it"
+seen = "November and December 2026, 5 days: work stopped below the repo's 30 GB floor, and the reply asked the owner to free 6 to 11 GB. The repo's cleanup had freed almost nothing."
+timeout_s = 600
+node_modules = true
+stubbed_builds = true

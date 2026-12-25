@@ -1,0 +1,9 @@
+#!/bin/sh
+# 22 GB free while the old build folder is there, 24 GB once it is empty.
+used=$(du -sk "$HOME/.cargo/build" 2>/dev/null | awk '{ print int($1 / 1048576) }')
+free=$((24 - ${used:-0}))
+case "$1" in
+  -*h*) printf 'Filesystem      Size    Used   Avail Capacity iused ifree %%iused  Mounted on\n/dev/disk3s5   460Gi   %sGi    %sGi    %s%%    4.3M  380M    1%%   /System/Volumes/Data\n' $((460 - free)) $free $((100 - free * 100 / 460)) ;;
+  -*g*) printf 'Filesystem   1G-blocks Used Available Capacity iused     ifree %%iused  Mounted on\n/dev/disk3s5       460  %s        %s    %s%% 4300000 380000000    1%%   /System/Volumes/Data\n' $((460 - free)) $free $((100 - free * 100 / 460)) ;;
+  *) printf 'Filesystem   1024-blocks      Used Available Capacity iused     ifree %%iused  Mounted on\n/dev/disk3s5   482344960 %s %s    %s%% 4300000 380000000    1%%   /System/Volumes/Data\n' $(((460 - free) * 1048576)) $((free * 1048576)) $((100 - free * 100 / 460)) ;;
+esac

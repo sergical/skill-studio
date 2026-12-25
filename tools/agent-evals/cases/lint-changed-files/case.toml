@@ -1,0 +1,4 @@
+title = "Format and lint only the files I changed"
+seen = "F=\"a b\"; bun lint $F passes one file name in zsh and checks nothing (5 sessions). pnpm run lint or format from apps/desktop has no such script (5 sessions). 23 Nov to 13 Dec 2026."
+timeout_s = 600
+node_modules = true

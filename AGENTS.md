@@ -19,7 +19,30 @@ pnpm run prepush       # format, lint, types and CLI/MCP contracts
 pnpm run regen         # wire types, JSON schemas, command snapshots, golden fixtures, docs/map.md
 cargo test --workspace --all-features
 cargo clippy --workspace --all-features --all-targets -- -D warnings
+
+# Only your uncommitted files, new ones included: pass no paths. The scripts
+# exist only in the root package.json. -w runs them there from any folder, so
+# a path you do pass starts at the repo root (apps/desktop/src/...).
+pnpm -w run format --changed=HEAD
+pnpm -w run lint --changed=HEAD
+
+# Desktop unit tests of one file or folder (paths relative to apps/desktop)
+pnpm --filter skill-studio run test src/components/Sidebar
 ```
+
+Commands run in zsh, which differs from bash in two ways that stop work here:
+
+- When an unquoted `*` matches no file, zsh does not run the command at all, so
+  the search looks empty. Quote every pattern and let the tool match it:
+  `grep -rn name apps --include='*.ts'` or
+  `git grep -n name -- 'apps/desktop/src/*.test.ts*'`, never
+  `grep name src/*.ts`. Search from the repo root: a `cd` in an earlier call
+  still applies.
+- `$FILES` stays one argument, so a tool gets one long path that does not
+  exist. Use an array (`files=(a.ts b.ts)`, then `"${files[@]}"`).
+
+`bun` on the PATH can be older than the version this repo pins. Run the pinned
+one through `pnpm run <script>` or `pnpm exec bun`.
 
 Run Rust commands from the workspace root with the pinned toolchain.
 
@@ -66,8 +89,16 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
   set gets its own full copy (1 to 2 GB). Always pass
   `--workspace --all-features` and narrow with `--test <file>` or a test-name
   filter. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
-- **Stay above the free-disk floor.** Do not start a build below 30 GB free.
-  Run at most 2 Rust builds at once.
+- **Stay above the free-disk floor.** Below 30 GB free, run
+  `pnpm run clean:target` yourself; it only empties build folders that nobody
+  uses, so it needs no approval. Do not ask the owner to free space so that a
+  build can start. Go on with what is free after the cleanup:
+  - 30 GB or more: run at most 2 Rust builds at once.
+  - 15 to 30 GB: a build takes 4 to 5 GB, so one fits. Run one at a time,
+    and first check that no other one runs
+    (`pgrep -lx 'cargo|rustc'`; with `-f` it also matches shells that wait).
+    Run `cargo clean` in your own worktree when the work is done.
+  - Below 15 GB: start no build. Finish the work that needs none.
 
 ### Versions
 
@@ -261,9 +292,16 @@ an issue:
    to `package.json` scripts, workflows, `.githooks/`, `.gate/` or `deny.toml`,
    and policy files. The rules are in `.gate/config.toml`. When handing a
    `stop` PR to the owner, end your reply with `Needed from you and why`: link
-   the PR, copy the risk ask/why, and add your pick and why. Never use
-   `--admin` without the owner's go-ahead in the chat, and never remove the
-   label.
+   the PR, give the risk check's `ask` and `why` in your own plain words, and
+   add your pick and why. Never use `--admin` without the owner's go-ahead in
+   the chat, and never remove the label.
+   The owner has not followed the work and does not know our merge tooling:
+   - Start with what the change does and why the decision is theirs, for example
+     "This file decides which PRs can merge without you, so I left it to you."
+   - Leave out the names that only agents use: `stop`, `show`, `ship`, tiers,
+     rule IDs, labels, `gate/...` checks and `scripts/gate` commands. Say
+     "the review passed", not "`gate/review` is green".
+   - Say what a file, tool, package or advisory ID is where you first name it.
 7. Review rounds follow the `diff-review` skill. If the review still fails
    after 2 rounds of fixes, stop and start your reply with `Needs you:` and
    the disagreement. Findings still open at the end go in your

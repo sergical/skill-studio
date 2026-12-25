@@ -1,0 +1,4 @@
+title = "Run the tests of two folders"
+seen = "Bare `bun test --isolate=modules` takes the bun on PATH, not the pinned one, and stops with \"--isolate does not take a value\". 4 sessions, 25 Nov to 28 Nov 2026."
+timeout_s = 900
+node_modules = true

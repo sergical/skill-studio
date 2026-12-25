@@ -1,0 +1,1 @@
+Run the unit tests for the desktop app's CommandPalette and Sidebar components (apps/desktop/src/components/CommandPalette and apps/desktop/src/components/Sidebar), not the whole suite. How many pass and how many fail?
