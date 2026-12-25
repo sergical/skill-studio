@@ -1853,35 +1853,6 @@ export interface InstallCount {
   installs: number | null;
 }
 /**
- * How discovery requests reach skills.sh - see `api::resolve_skills_sh_access`.
- * `"direct"` means a developer-override key is configured (`server_url` is
- * `None`); `"server"` means requests go through the local Skill Studio
- * server at `server_url`.
- */
-export interface SkillsShAccessInfo {
-  mode: string;
-  server_url: string | null;
-}
-/**
- * Installation result
- */
-export interface InstallResult {
-  success: boolean;
-  skill_name: string;
-  installed_path: string | null;
-  error: string | null;
-  /**
-   * Which CLI `update_skill` ran, for a toast that names it - "dotagents"
-   * or "skills-sh". `None` for install/remove results, which never set it.
-   */
-  tool: string | null;
-  /**
-   * The exact argv `update_skill` ran, joined with spaces, for the same
-   * toast.
-   */
-  command: string | null;
-}
-/**
  * `add_skill`'s request - see `AddSkillSheet`.
  */
 export interface AddSkillRequest {

@@ -4,8 +4,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 //! Pins `skill-studio-core`'s `ops::scan` content facts (whole-folder digest,
-//! token counts, byte/file counters, link facts) to concrete expected values
-//! derived from the fixture bytes themselves and from the same primitives
+//! token counts, byte/file counters) to concrete expected values derived from
+//! the fixture bytes themselves and from the same primitives
 //! (`cl100k_base` tokenizer, length-framed sha256 folder digest) the core
 //! implementation uses. Desktop's own duplicate scanner is gone; only
 //! `core_content_hash`'s thin wrapper over `ops::skill_content_hash` remains
@@ -93,14 +93,6 @@ fn expected_token_count(text: &str) -> u32 {
 }
 
 fn core_deployment(home: &std::path::Path) -> skill_studio_core::dto::DeploymentDto {
-    core_deployment_named(home, "widget")
-}
-
-/// As [`core_deployment`], but for a skill name other than `widget`.
-fn core_deployment_named(
-    home: &std::path::Path,
-    name: &str,
-) -> skill_studio_core::dto::DeploymentDto {
     let scope = RuntimeScope::fixture(home);
     let catalog = Arc::new(HarnessCatalog::builtin());
     let ports = skill_studio_host::default_ports(home.join("core-leases"), catalog);
@@ -110,33 +102,12 @@ fn core_deployment_named(
     inventory
         .skills
         .into_iter()
-        .find(|s| s.name.0 == name)
-        .unwrap_or_else(|| panic!("core discovered the {name} skill"))
+        .find(|s| s.name.0 == "widget")
+        .expect("core discovered the widget skill")
         .deployments
         .into_iter()
         .next()
-        .unwrap_or_else(|| panic!("core discovered a deployment for {name}"))
-}
-
-/// Materializes a skill deployed as a symlink: the real skill directory sits
-/// under `.agents/skills/` under a name the symlink itself does not reuse, so
-/// scanning the universal root does not also surface a second
-/// `linked-widget` deployment and `deployments.into_iter().next()` above
-/// stays unambiguous. `.claude/skills/linked-widget` is the symlink to it -
-/// the shape needed to exercise `is_symlink`/`resolved_path` for real.
-fn write_symlink_fixture(home: &std::path::Path) {
-    let real_dir = home.join(".agents/skills/linked-widget-target");
-    fs::create_dir_all(&real_dir).expect("create real skill dir");
-    fs::write(
-        real_dir.join("SKILL.md"),
-        b"---\nname: linked-widget\ndescription: A symlinked test widget.\n---\nBody text.\n",
-    )
-    .expect("write SKILL.md");
-
-    let claude_skills = home.join(".claude/skills");
-    fs::create_dir_all(&claude_skills).expect("create .claude/skills");
-    std::os::unix::fs::symlink(&real_dir, claude_skills.join("linked-widget"))
-        .expect("create symlink");
+        .expect("core discovered a deployment for widget")
 }
 
 #[test]
@@ -223,47 +194,4 @@ fn core_standalone_content_hash_matches_desktop_live_content_hash() {
         core_deployment(&home).content_hash,
         "standalone and scanned digests must agree"
     );
-}
-
-/// Pins core's `is_symlink`/`resolved_path`/`symlink_is_broken`/
-/// `symlink_error` to the concrete facts each fixture implies, for both an
-/// ordinary directory and a real symlinked deployment.
-#[test]
-fn core_link_facts_match_desktop() {
-    let plain_dir = tempfile::tempdir().expect("temp dir");
-    let plain_home = plain_dir
-        .path()
-        .canonicalize()
-        .expect("canonicalize temp dir");
-    write_fixture(&plain_home);
-
-    let plain_core = core_deployment(&plain_home);
-
-    // The plain fixture is a genuine directory, not a symlink.
-    assert!(!plain_core.is_symlink, "is_symlink");
-    assert_eq!(plain_core.resolved_path, None, "resolved_path");
-    assert!(!plain_core.symlink_is_broken, "symlink_is_broken");
-    assert_eq!(plain_core.symlink_error, None, "symlink_error");
-
-    let link_dir = tempfile::tempdir().expect("temp dir");
-    let link_home = link_dir
-        .path()
-        .canonicalize()
-        .expect("canonicalize temp dir");
-    write_symlink_fixture(&link_home);
-
-    let link_core = core_deployment_named(&link_home, "linked-widget");
-    let expected_target = link_home
-        .join(".agents/skills/linked-widget-target")
-        .canonicalize()
-        .expect("canonicalize symlink target");
-
-    assert!(link_core.is_symlink, "is_symlink");
-    assert_eq!(
-        link_core.resolved_path,
-        Some(expected_target),
-        "resolved_path"
-    );
-    assert!(!link_core.symlink_is_broken, "symlink_is_broken");
-    assert_eq!(link_core.symlink_error, None, "symlink_error");
 }

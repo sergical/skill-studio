@@ -109,8 +109,6 @@ describe("rowState", () => {
   });
 });
 
-describe("rowState rollup note", () => {});
-
 describe("rowState fix button", () => {
   it("shows no fix button for a left-behind copy, whose choice lives on the page the row click opens", () => {
     const skill = fixtureSkill({

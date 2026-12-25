@@ -1007,15 +1007,8 @@ impl FailingFs {
         self.fail_next_symlink.store(true, Ordering::SeqCst);
     }
 
-    /// The next `read_capped` call returns an error instead of reaching
-    /// `inner`; later calls delegate normally again. Lets a test simulate a
-    /// harness switch's read of its own config file failing after the
-    /// journal row for the toggle has already been recorded.
-    pub fn fail_next_read_capped(&self) {
-        self.fail_nth_read_capped(1);
-    }
-
-    /// The same for the `nth` call from now, 1 being the next.
+    /// The `nth` `read_capped` call from now, 1 being the next, returns an
+    /// error instead of reaching `inner`; later calls delegate normally again.
     pub fn fail_nth_read_capped(&self, nth: u64) {
         self.fail_read_capped_in.store(nth, Ordering::SeqCst);
     }

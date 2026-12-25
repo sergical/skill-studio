@@ -3303,8 +3303,7 @@ struct TimingLine {
 }
 
 /// Parses `path` into [`TimingRow`]s for `health::health_rollup`. A missing
-/// file (no command has run yet) or an unparsable line is treated the same
-/// way the desktop's own `timing_log::read_rows` treats it: skipped, not a
+/// file (no command has run yet) or an unparsable line is skipped, not a
 /// hard error - `skill-studio health` on a fresh install just prints an
 /// empty rollup.
 fn read_timing_rows(path: &std::path::Path) -> Vec<TimingRow> {

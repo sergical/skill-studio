@@ -82,8 +82,6 @@ Its numbers remain historical, provisional measurements. New runs record these
 fields and pass `--runs` to the desktop example. Run
 `python3 tools/perf-baseline.py --check` to check the runner without a baseline.
 
-The profile metadata records the copied executable hash, source commit, load average, Cargo process counts before and after, and `DEVELOPER_DIR`. The commands in `profile.md` generate the folded stacks and SVG from the same trace as the summary table. These derived files are not committed.
-
 ## Write jobs
 
 `perf:baseline` times reads only. `tools/perf-writes.py` times write jobs:

@@ -22,8 +22,6 @@ describe("skill selection", () => {
   });
 });
 
-describe("selection mode", () => {});
-
 describe("skillListFilter", () => {
   beforeEach(() => {
     useAppStore.setState({

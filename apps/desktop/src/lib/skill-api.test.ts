@@ -125,8 +125,6 @@ function invokeCalls(source: string): InvokeCall[] {
  * wrapper-set test below pins every command that flows into it. */
 const DYNAMIC_INVOKE_FILE = "./skill-api.ts";
 
-describe("frontend invoke scanner", () => {});
-
 describe("skill-api wrapper set", () => {
   it("every_frontend_invoke_names_a_registered_command", () => {
     const sources = import.meta.glob<string>("../**/*.{ts,tsx}", {

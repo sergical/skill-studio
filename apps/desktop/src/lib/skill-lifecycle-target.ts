@@ -293,24 +293,6 @@ export function lifecycleTargetForDeployment(deployment: Deployment): LifecycleT
   return { deployment_id: deployment.id };
 }
 
-/** Resolve the exact whole-directory-link deployment behind a linked-root repair row. */
-export function lifecycleTargetForHarnessRoot(
-  skill: SkillLifecycleView,
-  harness: string,
-  root: string,
-): LifecycleTarget {
-  const deployment = skill.deployments.find(
-    (candidate) =>
-      candidate.shared_via_whole_dir_link &&
-      agentIdFromDeploymentLabel(candidate.agent) === harness &&
-      parentDirectory(candidate.path) === root,
-  );
-  if (!deployment) {
-    throw new Error(`${skill.name} has no ${harness} whole-directory link at ${root}`);
-  }
-  return lifecycleTargetForDeployment(deployment);
-}
-
 function deploymentsInScope(
   skill: Pick<SkillLifecycleView, "deployments">,
   scope: "global" | "project",

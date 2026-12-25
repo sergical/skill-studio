@@ -1020,9 +1020,8 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// A malformed-frontmatter fixture, matching `tests/fix_parity.rs`'s own
-/// `write_fixture`: an unquoted `: ` in `description` is the one repair
-/// `propose_colon_scalar_repair` (and so `ops::fix_skill`) applies.
+/// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the
+/// one repair `propose_colon_scalar_repair` (and so `ops::fix_skill`) applies.
 fn write_malformed_frontmatter_skill(home: &Path, skill: &str) {
     let dir = home.join(".claude/skills").join(skill);
     std::fs::create_dir_all(&dir).unwrap();

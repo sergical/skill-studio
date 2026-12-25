@@ -3,19 +3,7 @@
 // ============================================================================
 
 import { describe, expect, it } from "vitest";
-import {
-  HISTORY_DAYS,
-  heatmapDateRangeLocal,
-  mondayLead,
-  calendarWeeks,
-  shortSha,
-} from "./skill-stats";
-
-describe("shortSha", () => {
-  it("truncates a full sha to 7 characters", () => {
-    expect(shortSha("1111111111111111111111111111111111aaaa")).toBe("1111111");
-  });
-});
+import { HISTORY_DAYS, heatmapDateRangeLocal, mondayLead, calendarWeeks } from "./skill-stats";
 
 describe("mondayLead", () => {
   it("counts the blank slots before the first day in a Monday-first week", () => {

@@ -67,10 +67,6 @@ impl AddOperationControl {
         }
     }
 
-    pub fn with_deadline(cancel: Arc<AtomicBool>, deadline: Instant) -> Self {
-        Self { cancel, deadline }
-    }
-
     pub fn bounded_default() -> Self {
         Self::new(
             Arc::new(AtomicBool::new(false)),

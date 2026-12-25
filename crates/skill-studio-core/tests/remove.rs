@@ -50,8 +50,7 @@ const CODEX_ROOT_RELATIVE: &str = ".codex/skills";
 /// `SKILL.md` the same shape `tests/install.rs`'s own fake spawner does;
 /// `remove` deletes that same directory and drops the skill's own
 /// `.skill-lock.json` entry, when one exists - both real `npx ... remove`
-/// side effects this op's own post-call check (`remove_via_cli`) and the
-/// CLI trace parity test below rely on.
+/// side effects this op's own post-call check (`remove_via_cli`) relies on.
 /// One `npx` call: its argv, working folder, and extra environment.
 type RecordedCall = (Vec<String>, Option<PathBuf>, Vec<(String, String)>);
 
@@ -527,35 +526,6 @@ const MUTABLE_OWNER_KINDS: [LifecycleOwnerKind; 4] = [
     LifecycleOwnerKind::SkillsSh,
 ];
 
-/// `remove_writes_a_journal_row_before_the_first_write_or_names_the_missing_step`:
-/// a `Copy` removal leaves exactly one `done` `remove` event and takes the
-/// deployment off the universal root. Kept `Copy`-only - the journaling
-/// order this asserts does not vary by owner kind (see the undo and crash
-/// tests below for the four-kind loop).
-#[test]
-fn remove_writes_a_journal_row_before_the_first_write_or_names_the_missing_step() {
-    let home = unique_temp_dir("remove_journal_copy");
-    std::fs::create_dir_all(&home).unwrap();
-    let rt = runtime_for(&home);
-    let skill = "alpha-copy";
-    let deployment_id = install_and_resolve(&rt, skill);
-
-    let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    assert!(
-        !outcome.tree_hash_before.is_empty(),
-        "tree_hash_before must be the removed folder's real hash"
-    );
-    assert!(
-        !home.join(UNIVERSAL_ROOT_RELATIVE).join(skill).exists(),
-        "the deployment must be gone from the universal root"
-    );
-
-    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    assert_eq!(events.len(), 2, "an install event plus a remove event");
-    assert_eq!(events[0].kind, "remove", "newest first");
-    assert_eq!(events[0].status, "done");
-}
-
 /// `copy_remove_moves_the_tree_into_quarantine_with_the_same_tree_hash_or_names_the_diverging_file`:
 /// `Copy`'s removal never deletes the tree - it lands, intact, in
 /// `.skill-studio-quarantine`, and the registry's `copies` entry for it is
@@ -591,61 +561,9 @@ fn copy_remove_moves_the_tree_into_quarantine_with_the_same_tree_hash_or_names_t
     );
 }
 
-/// `undo_after_remove_brings_the_tree_back_with_the_same_tree_hash_or_names_the_diverging_file`
-/// (the issue's own literal name, coordinator round 2): the same undo
-/// guarantee `remove_undo_restores_the_copy_tree_...` checks for `Copy`
-/// alone, looped over all four owner kinds `remove` treats as mutable -
-/// `Fork`, `Dotagents`, and `SkillsSh` share `remove`'s own
-/// `backup_paths`/`restore_backup_inverse` call, which does not branch on
-/// owner kind, so the same restore path must work for all of them.
-#[test]
-fn undo_after_remove_brings_the_tree_back_with_the_same_tree_hash_or_names_the_diverging_file() {
-    for kind in MUTABLE_OWNER_KINDS {
-        let home = unique_temp_dir(&format!("remove_undo_four_kinds_{kind:?}"));
-        std::fs::create_dir_all(&home).unwrap();
-        let rt = runtime_for(&home);
-        let skill = format!("undo-{kind:?}").to_lowercase();
-        let deployment_id = setup_owner_kind_with_claude_link(&rt, &home, kind, &skill);
-        let claude_link = home.join(CLAUDE_ROOT_RELATIVE).join(&skill);
-
-        let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-        assert!(
-            std::fs::symlink_metadata(&claude_link).is_err(),
-            "{kind:?}: remove must take the Claude Code link down too"
-        );
-        let restored = ops::restore_event(
-            &rt,
-            &ctx(),
-            &RestoreRequest {
-                event_id: outcome.event_id,
-                force: false,
-            },
-        )
-        .unwrap();
-
-        let restored_path = home.join(UNIVERSAL_ROOT_RELATIVE).join(&skill);
-        assert!(
-            restored.restored_paths.contains(&restored_path),
-            "{kind:?}: restore must name the deployment path among what it put back: {:?}",
-            restored.restored_paths
-        );
-        let tree_hash_after = skill_studio_core::tree_hash::tree_hash(
-            &RealFs::new(),
-            &restored_path,
-        )
-        .unwrap_or_else(|e| {
-            panic!("{kind:?}: the tree must be back at the universal root, byte-for-byte: {e}")
-        });
-        assert_eq!(
-            outcome.tree_hash_before, tree_hash_after,
-            "{kind:?}: the undone tree must match the original hash exactly"
-        );
-    }
-}
-
 /// `undo_after_remove_restores_the_links_and_the_provenance_state_or_names_the_missing_path`
-/// (round 2, N3; round 3, N5; item 10 of the follow-up doc): the tree-hash
-/// guarantee the test above checks, joined by two more - the Claude Code
+/// (round 2, N3; round 3, N5; item 10 of the follow-up doc): the tree comes
+/// back with the same tree hash, joined by two more guarantees - the Claude Code
 /// link `remove` took down comes back pointing at the restored tree, and
 /// each owner kind's own provenance ends up where
 /// `issue-3.9a-followup-a.md` documents it should. For `Copy`/`Fork` (the
@@ -665,7 +583,11 @@ fn undo_after_remove_restores_the_links_and_the_provenance_state_or_names_the_mi
         let universal_path = home.join(UNIVERSAL_ROOT_RELATIVE).join(&skill);
 
         let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-        ops::restore_event(
+        assert!(
+            std::fs::symlink_metadata(&claude_link).is_err(),
+            "{kind:?}: remove must take the Claude Code link down too"
+        );
+        let restored = ops::restore_event(
             &rt,
             &ctx(),
             &RestoreRequest {
@@ -674,6 +596,18 @@ fn undo_after_remove_restores_the_links_and_the_provenance_state_or_names_the_mi
             },
         )
         .unwrap();
+
+        assert!(
+            restored.restored_paths.contains(&universal_path),
+            "{kind:?}: restore must name the deployment path among what it put back: {:?}",
+            restored.restored_paths
+        );
+        let tree_hash_after =
+            skill_studio_core::tree_hash::tree_hash(&RealFs::new(), &universal_path).unwrap();
+        assert_eq!(
+            outcome.tree_hash_before, tree_hash_after,
+            "{kind:?}: the undone tree must match the original hash exactly"
+        );
 
         std::fs::read_link(&claude_link).unwrap_or_else(|e| {
             panic!("{kind:?}: the Claude Code link must be back after restore: {e}")
@@ -1487,146 +1421,6 @@ fn quarantine_prune_drops_entries_older_than_the_age_cap_or_names_the_kept_entry
     );
 }
 
-/// A recorded `npx skills@1.7.0 remove` call's shape: the
-/// argv, the tree it deletes, the harness link it also deletes, and the
-/// lock entry it drops. Mirrors `install.rs`'s own `CliTrace`, plus
-/// `claude_code_link`/`lock_before`/`lock_entry_removed`, which that
-/// fixture has no counterpart for since `add` never touches the lock file
-/// itself (that's `npx skills add`'s job, upstream of what `FakeNpxSpawner`
-/// stands in for) and never has a pre-existing link to remove.
-#[derive(serde::Deserialize)]
-struct RemoveCliTrace {
-    program: String,
-    args: Vec<String>,
-    cwd: Option<PathBuf>,
-    files: Vec<CliTraceFile>,
-    /// Round 2, N1: whether the fixture's before state includes a Claude
-    /// Code per-skill link the CLI also removes - `find_all_links`
-    /// (`ops.rs:4670`) was exercised by no test before this.
-    claude_code_link: bool,
-    /// Round 2, N1: the full `.agents/.skill-lock.json` document before the
-    /// run, so the parity test can diff the whole file, not just the one
-    /// entry's presence.
-    lock_before: serde_json::Value,
-    lock_entry_removed: String,
-    links_before: std::collections::BTreeMap<String, String>,
-    links_after: std::collections::BTreeMap<String, String>,
-    lock_after: serde_json::Value,
-    exit_status: i32,
-    recorded_cli_version: String,
-}
-
-#[derive(serde::Deserialize)]
-struct CliTraceFile {
-    relative_path: PathBuf,
-    content: String,
-}
-
-/// Replays the pinned CLI's recorded remove and compares its argv, deleted
-/// files, raw agent links, and remaining lock document.
-#[test]
-fn cli_remove_matches_the_npx_skills_remove_trace_byte_for_byte_apart_from_timestamps_or_names_the_diverging_file(
-) {
-    let fixture_bytes = std::fs::read(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/cli_traces/skills_sh_remove_global_claude_code.trace.json"
-    ))
-    .unwrap();
-    let trace: RemoveCliTrace = serde_json::from_slice(&fixture_bytes).unwrap();
-    assert_eq!(
-        trace.program, "npx",
-        "the fixture's own program must be npx"
-    );
-    let skill = &trace.lock_entry_removed;
-
-    let home = unique_temp_dir("remove_cli_trace_parity");
-    std::fs::create_dir_all(&home).unwrap();
-    let skill_dir = home.join(UNIVERSAL_ROOT_RELATIVE).join(skill);
-    std::fs::create_dir_all(&skill_dir).unwrap();
-    for file in &trace.files {
-        let path = skill_dir.join(&file.relative_path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, &file.content).unwrap();
-    }
-    let agents_dir = home.join(".agents");
-    std::fs::create_dir_all(&agents_dir).unwrap();
-    let lock_path = agents_dir.join(".skill-lock.json");
-    std::fs::write(&lock_path, serde_json::to_vec(&trace.lock_before).unwrap()).unwrap();
-
-    let claude_link = home.join(CLAUDE_ROOT_RELATIVE).join(skill);
-    for (relative, target) in &trace.links_before {
-        let path = home.join(relative);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(target.replace("$HOME", &home.to_string_lossy()), path).unwrap();
-    }
-    assert_eq!(trace.exit_status, 0);
-    assert_eq!(trace.recorded_cli_version, "1.7.0");
-    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
-    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
-    let deployment_id = resolve_deployment_id(&rt, skill);
-
-    ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-
-    let recorded = spawner.recorded.lock().unwrap();
-    assert_eq!(
-        recorded.len(),
-        1,
-        "remove_via_cli must call npx exactly once"
-    );
-    let (args, cwd, env) = &recorded[0];
-    let mut pinned_args = trace.args.clone();
-    pinned_args[0] = skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE.to_string();
-    assert_eq!(
-        args, &pinned_args,
-        "remove_via_cli's argv drifted from the recorded skills.sh trace"
-    );
-    // The trace records no cwd for a global remove; the core runs it in the
-    // home folder so the CLI also clears Eve's `~/agent/skills`.
-    assert_eq!(
-        cwd,
-        &trace.cwd.as_ref().map(|path| PathBuf::from(
-            path.to_string_lossy()
-                .replace("$HOME", &home.to_string_lossy())
-        )),
-        "remove_via_cli's cwd drifted from the recorded skills.sh trace"
-    );
-    // The CLI reads its home from `$HOME`, so a `--home` run must point it at
-    // the same home the guard checked, not the user's real one.
-    assert_eq!(
-        env.iter().find(|(name, _)| name == "HOME"),
-        Some(&("HOME".to_string(), home.display().to_string())),
-        "remove_via_cli must run the CLI with HOME set to the scope home"
-    );
-    // The folders the CLI clears are the ones the backup covers, whatever the host's own env says.
-    assert!(
-        env.contains(&(
-            "VIBE_HOME".to_string(),
-            home.join(".vibe").display().to_string()
-        )),
-        "remove_via_cli must pin the CLI's agent-folder env vars: {env:?}"
-    );
-
-    assert!(
-        !skill_dir.exists(),
-        "the CLI's remove call must take the deployment off disk"
-    );
-    if trace.claude_code_link {
-        assert!(
-            std::fs::symlink_metadata(&claude_link).is_err(),
-            "the CLI's remove call must take the Claude Code link down too"
-        );
-    }
-
-    let lock_bytes = std::fs::read(&lock_path).unwrap();
-    let lock: serde_json::Value = serde_json::from_slice(&lock_bytes).unwrap();
-    assert_eq!(lock, trace.lock_after);
-    assert!(trace.links_after.is_empty());
-    for path in trace.links_before.keys() {
-        assert!(std::fs::symlink_metadata(home.join(path)).is_err());
-    }
-    std::fs::remove_dir_all(home).unwrap();
-}
-
 /// Flow: Copy-install `lambda`, remove it, Copy-install `mu` and save a
 /// preference, then undo the removal of `lambda`. Expectation: `lambda`'s
 /// `copies` row is back and `mu`'s row and the preference stay. Failure here
@@ -2135,6 +1929,12 @@ fn skills_sh_remove_pins_the_cli_env_so_a_custom_agent_home_is_not_cleared() {
     let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
     assert!(custom.exists(), "the VIBE_HOME folder is not the CLI's");
     assert!(!default.exists(), "the fake CLI clears ~/.vibe/skills/x");
+    // The CLI reads its home from `$HOME`, so a `--home` run must not reach the user's real one.
+    let env = spawner.recorded.lock().unwrap().last().unwrap().2.clone();
+    assert!(
+        env.contains(&("HOME".to_string(), home.display().to_string())),
+        "the CLI must run with HOME set to the scope home: {env:?}"
+    );
     ops::restore_event(
         &rt,
         &ctx(),

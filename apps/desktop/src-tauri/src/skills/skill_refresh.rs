@@ -7074,7 +7074,7 @@ resolved_commit = "old"
     }
 
     /// Flow: a command holds the home write lease and rebuilds the snapshot on
-    /// the same thread before it mutates (`resolve_fresh_lifecycle_target`).
+    /// the same thread before it mutates (`rebuild_fresh_lifecycle_snapshot`).
     /// Expectation: the scan reads at once, complete, instead of waiting on
     /// its own thread's lease until the read timeout. Failure it catches: the
     /// scan taking a shared lease the same process already holds exclusively.

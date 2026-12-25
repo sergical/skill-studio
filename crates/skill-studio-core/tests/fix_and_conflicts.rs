@@ -86,9 +86,9 @@ fn content_fingerprint(fs: &dyn ScopeFs, dirs: &[&str]) -> BTreeMap<String, Vec<
 }
 
 /// Given a home with two differing copies of one skill, when
-/// `diagnose_conflict` runs, then it names both paths in one
-/// `ConflictSummary` and leaves every file on disk byte-identical to before
-/// the call; on failure the panic names whichever path changed.
+/// `diagnose_conflict` and then `fix_skill` run, then the first names both
+/// paths in one `ConflictSummary` and neither changes a byte of either copy;
+/// on failure the panic names whichever path changed.
 #[test]
 fn diagnose_conflict_names_both_paths_and_writes_nothing_or_names_the_path_it_changed() {
     let fs: Arc<dyn ScopeFs> = Arc::new(conflicting_home());
@@ -120,10 +120,21 @@ fn diagnose_conflict_names_both_paths_and_writes_nothing_or_names_the_path_it_ch
         );
     }
 
+    let fixed = ops::fix_skill(
+        &rt,
+        &ctx(),
+        &FixSkillRequest {
+            skill: SkillName("dup-skill".to_string()),
+            deployment_id: None,
+        },
+    )
+    .expect("fix_skill");
+    assert!(fixed.applied.is_empty(), "{fixed:?}");
+
     let after = content_fingerprint(fs.as_ref(), &dirs);
     assert_eq!(
         before, after,
-        "diagnose_conflict changed bytes under dup-skill's roots; it must only read"
+        "diagnose_conflict or fix_skill changed bytes under dup-skill's roots"
     );
 }
 

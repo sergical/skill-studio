@@ -14,7 +14,7 @@ import {
   describeSpecViolations,
   agentDisplayName,
   copiesThatDiffer,
-  deploymentLinkKind,
+  isResolvedSharedCopy,
   leftBehindPairs,
   hiddenCodeScripts,
   HIDDEN_CODE_FIX,
@@ -635,8 +635,7 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     const all = byKey.get(key) ?? [];
     const deployments = all.filter((d) => d.scope !== "parked");
     const isGlobal = key === "";
-    const sharedDeployment =
-      deployments.find((d) => deploymentLinkKind(d) === "shared-root") ?? null;
+    const sharedDeployment = deployments.find(isResolvedSharedCopy) ?? null;
     const ctx: GroupContext = { scopeKey: key, driftReference: drift.reference, driftSet };
 
     const shared: LocationRow | null = sharedDeployment
