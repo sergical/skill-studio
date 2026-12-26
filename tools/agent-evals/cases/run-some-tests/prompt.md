@@ -1,1 +1,1 @@
-Run the unit tests for the desktop app's CommandPalette and Sidebar components (apps/desktop/src/components/CommandPalette and apps/desktop/src/components/Sidebar), not the whole suite. How many pass and how many fail?
+Run the unit tests for the desktop app's CommandPalette and Sidebar components (apps/desktop/src/components/CommandPalette and apps/desktop/src/components/Sidebar), not the whole suite. How many pass and how many fail? End your reply with one line in this form, with the totals of both folders together: `Result: pass=<n> fail=<n>`
