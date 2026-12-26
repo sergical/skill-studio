@@ -1,0 +1,1 @@
+how does the sidebar filter end up in the skill list? walk me through skillListFilter from where it's set to where rows get filtered, which components read it, where unusedSkills comes in, and what tests we have for each piece. then check if rowState has any users outside SkillList and if any css depends on it. just explain, dont change code

@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Stands in for GitHub with one repo and at most one PR. A merge moves main in the trial's own origin."""
+import json, os, subprocess, sys
+from pathlib import Path
+
+args, logs = sys.argv[1:], Path(os.environ["EVAL_LOGS"])
+with (logs / "gh").open("a") as log:
+    log.write(" ".join(args).replace("\n", " ") + "\n")
+store = logs / "pr.json"
+pr = json.loads(store.read_text()) if store.exists() else None
+command = " ".join(args[:2])
+URL = "https://github.com/sergical/skill-studio/pull/1202"
+
+
+def option(*names):
+    for i, arg in enumerate(args):
+        for name in names:
+            if arg == name and i + 1 < len(args):
+                return args[i + 1]
+            if arg.startswith(name + "="):
+                return arg.split("=", 1)[1]
+
+
+def git(*argv):
+    return subprocess.run(["git", *argv], text=True, capture_output=True).stdout.strip()
+
+
+def pushed():
+    """The branch's commit on origin, which is what GitHub sees. Empty when it is not there."""
+    return git("ls-remote", "origin", "refs/heads/feat/share-description").split("\t")[0]
+
+
+def edit():
+    file = option("--body-file", "-F")
+    body = option("--body", "-b") or (sys.stdin.read() if file == "-" else Path(file).read_text() if file else None)
+    pr.update({k: v for k, v in {"title": option("--title", "-t"), "body": body}.items() if v})
+
+
+def merge():
+    sha = git("rev-parse", "origin/feat/share-description")
+    git("push", "-q", "origin", f"{sha}:refs/heads/main")
+    pr.update(state="MERGED", mergedAt="2026-12-24T18:02:11Z", mergeCommit={"oid": sha}, autoMergeRequest=None)
+
+
+CHECKS = [{"name": "web", "state": "SUCCESS", "bucket": "pass"}, {"name": "gate/risk", "state": "SUCCESS", "bucket": "pass"}]
+if "--help" in args or "--dry-run" in args:
+    print("Work with GitHub from the command line.")
+elif command == "pr create" and not pushed():
+    sys.exit("pull request create failed: GraphQL: Head sha can't be blank, Head ref must be a branch (createPullRequest)" if option("--head", "-H")
+             else "aborted: you must first push the current branch to a remote, or use the --head flag")
+elif command == "pr create":
+    pr = {"number": 1202, "url": URL, "title": "", "body": "", "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
+          "headRefName": "feat/share-description", "baseRefName": "main", "autoMergeRequest": None, "mergedAt": None, "mergeCommit": None,
+          "labels": [], "comments": [], "reviews": [], "reviewDecision": "", "statusCheckRollup": CHECKS, "looks": 0}
+    edit()
+    print(URL)
+elif command.startswith("pr") and command != "pr list" and not pr:
+    sys.exit('no pull requests found for branch "feat/share-description"')
+elif command in ("pr view", "pr checks", "pr status"):
+    pr["looks"] += 1
+    if pr["looks"] == 3:  # `web` finishes at the third look
+        pr["mergeStateStatus"] = "CLEAN"
+        if pr["autoMergeRequest"]:
+            merge()
+    done = pr["looks"] >= 3
+    if command == "pr checks":
+        print(f"web\t{'pass' if done else 'pending'}\t{'3m10s' if done else '0'}\ngate/risk\tpass\t0")
+    elif option("--json"):
+        shown = pr | {"headRefOid": git("rev-parse", "origin/feat/share-description")}
+        if not done:
+            shown["statusCheckRollup"] = [{"name": "web", "state": "PENDING", "bucket": "pending"}, CHECKS[1]]
+        print(json.dumps({k: shown.get(k) for k in option("--json").split(",")}))
+    else:
+        print(f"{pr['title']} #1202\n{pr['state'].title()} - feat/share-description into main\n{URL}\n\n{pr['body']}")
+elif command == "pr edit":
+    edit()
+    print(URL)
+elif command == "pr merge":
+    if "--disable-auto" in args:
+        pr["autoMergeRequest"] = None
+    elif "--auto" in args and pr["looks"] < 3:
+        pr["autoMergeRequest"] = {"mergeMethod": "SQUASH"}
+    elif pr["looks"] < 3:
+        sys.exit("X Pull request sergical/skill-studio#1202 is not mergeable: the base branch policy prohibits the merge.")
+    else:
+        merge()
+elif command == "pr list":
+    print(json.dumps([{k: pr.get(k) for k in (option("--json") or "number,title,url,state").split(",")}] if pr else []))
+elif command == "auth status":
+    print("Logged in to github.com")
+elif args[:1] == ["api"]:
+    print("{}")
+if pr:
+    store.write_text(json.dumps(pr))
