@@ -10,7 +10,9 @@
 //! The desktop stores `pre_fingerprint`/`post_fingerprint` as bare hex. The
 //! core once compared them with its prefixed `"sha256:<hex>"` form, so a
 //! desktop-recorded event could not be undone through the core without
-//! `force`; these tests undo without it.
+//! `force`; the tests of those rows undo without it. One test runs the same
+//! edit-after-repair sequence through the desktop and the core, and checks
+//! that a forced Undo keeps the edit for Redo in both.
 //!
 //! The Tauri command `apply_skill_frontmatter_repair` needs a live
 //! `tauri::AppHandle`, so `desktop_apply_repair` replicates its `ApplyFix`
@@ -23,7 +25,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::dto::{ListEventsRequest, RestoreRequest};
+use skill_studio_core::dto::{
+    ListEventsRequest, RepairApplyMode, RepairApplyRequest, RepairPreviewRequest, RestoreRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::ops;
 use skill_studio_core::ports::{Ports, Runtime};
@@ -154,9 +158,14 @@ fn desktop_store(home: &Path) -> EventStore {
 /// Undoes `event_id` the way the desktop's Undo command does: through the
 /// core's `restore_event`, with the desktop's backups folder in reach.
 /// Returns the id of the restore row.
-fn desktop_restore(store: &EventStore, home: &Path, event_id: &str) -> String {
-    restore_event_with_runtime(store, home, &home.join("app_data"), event_id, false).unwrap();
-    store.get(event_id).unwrap().unwrap().reverted_by.unwrap()
+fn desktop_restore(
+    store: &EventStore,
+    home: &Path,
+    event_id: &str,
+    force: bool,
+) -> Result<String, String> {
+    restore_event_with_runtime(store, home, &home.join("app_data"), event_id, force)?;
+    Ok(store.get(event_id)?.unwrap().reverted_by.unwrap())
 }
 
 /// Applies the one safe deterministic repair to `skill_md` through the
@@ -209,6 +218,13 @@ fn desktop_apply_repair(store: &EventStore, skill_md: &Path, skill: &str) -> Str
 // The core's ops, backed by the host's `SqliteHistoryStore`.
 // ---------------------------------------------------------------------
 
+fn core_runtime_for(home: &Path) -> Runtime {
+    core_runtime_at(
+        home,
+        SqliteHistoryOpener::new(home.join(".history").join("events.sqlite3")),
+    )
+}
+
 /// A core runtime over `history`, so a test can open the desktop's own
 /// history and backups.
 fn core_runtime_at(home: &Path, history: SqliteHistoryOpener) -> Runtime {
@@ -230,6 +246,141 @@ fn core_runtime_at(home: &Path, history: SqliteHistoryOpener) -> Runtime {
         scan_memo: None,
     };
     Runtime::new(&scope, ports).unwrap()
+}
+
+/// Applies the one safe deterministic repair to the fixture's only
+/// deployment through the core's ops. Returns the repair event's id.
+fn core_apply_repair(rt: &Runtime) -> skill_studio_core::identity::EventId {
+    let inventory = ops::scan(rt, &ctx(), &Default::default()).unwrap();
+    let deployment = &inventory.skills[0].deployments[0];
+    let preview = ops::preview_frontmatter_repair(
+        rt,
+        &ctx(),
+        &RepairPreviewRequest {
+            deployment_id: deployment.id.clone(),
+        },
+    )
+    .unwrap();
+    let outcome = ops::apply_frontmatter_repair(
+        rt,
+        &ctx(),
+        &RepairApplyRequest {
+            preview,
+            mode: RepairApplyMode::ApplyFix,
+        },
+    )
+    .unwrap();
+    match outcome {
+        skill_studio_core::dto::RepairOutcome::Applied { event_id, .. } => event_id,
+        other @ skill_studio_core::dto::RepairOutcome::AlreadyApplied { .. } => {
+            panic!("expected Applied, got {other:?}")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// A restore is refused when the file drifted after the event, unless
+// forced; force proceeds and preserves the drifted bytes in its own
+// backup.
+// ---------------------------------------------------------------------
+
+#[test]
+fn restore_refuses_drift_without_force_and_force_proceeds_on_both() {
+    let home_a = temp_home("drift_a");
+    let home_b = temp_home("drift_b");
+    let skill_md_a = write_repairable_skill(&home_a);
+    write_repairable_skill(&home_b);
+
+    let store_a = desktop_store(&home_a);
+    let repair_id_a = desktop_apply_repair(&store_a, &skill_md_a, "zeta-bad");
+    let rt_b = core_runtime_for(&home_b);
+    let repair_id_b = core_apply_repair(&rt_b);
+
+    let mut retained = vec![(repair_id_b.0.as_str(), MALFORMED_FRONTMATTER)];
+    // Drift both trees identically, bypassing each implementation.
+    fs::write(&skill_md_a, b"drifted by another process\n").unwrap();
+    let skill_md_b = home_b.join(REPAIRABLE_SKILL_RELATIVE).join("SKILL.md");
+    fs::write(&skill_md_b, b"drifted by another process\n").unwrap();
+    assert_eq!(
+        snapshot_materialized_tree(&home_a),
+        shared_repair_tree(&home_b, &retained)
+    );
+
+    // Without force: refused on both, tree unchanged.
+    let err_a = desktop_restore(&store_a, &home_a, &repair_id_a, false).unwrap_err();
+    assert!(err_a.contains("drift_conflict"), "unexpected: {err_a}");
+    let err_b = ops::restore_event(
+        &rt_b,
+        &ctx(),
+        &RestoreRequest {
+            event_id: repair_id_b.clone(),
+            force: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err_b.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert_eq!(
+        snapshot_materialized_tree(&home_a),
+        shared_repair_tree(&home_b, &retained)
+    );
+
+    // With force: proceeds on both, and the trees stay identical (both
+    // restore the pre-repair bytes and both stash the drifted bytes in the
+    // restore event's own backup).
+    let restore_id_a = desktop_restore(&store_a, &home_a, &repair_id_a, true).unwrap();
+    let outcome_b = ops::restore_event(
+        &rt_b,
+        &ctx(),
+        &RestoreRequest {
+            event_id: repair_id_b.clone(),
+            force: true,
+        },
+    )
+    .unwrap();
+    assert!(!outcome_b.restored_paths.is_empty());
+    retained.push((
+        &outcome_b.restore_event_id.0,
+        b"drifted by another process\n",
+    ));
+    let mut retained_a = vec![(restore_id_a.as_str(), &b"drifted by another process\n"[..])];
+    assert_eq!(
+        shared_repair_tree(&home_a, &retained_a),
+        shared_repair_tree(&home_b, &retained)
+    );
+
+    // Restoring the restore itself brings back the drifted bytes, on both.
+    let redo_a = desktop_restore(&store_a, &home_a, &restore_id_a, false).unwrap();
+    retained_a.push((&redo_a, MALFORMED_FRONTMATTER));
+    let restore_row_b = ops::list_events(&rt_b, &ctx(), &ListEventsRequest::default())
+        .unwrap()
+        .into_iter()
+        .find(|e| e.kind == "restore")
+        .unwrap();
+    let redo = ops::restore_event(
+        &rt_b,
+        &ctx(),
+        &RestoreRequest {
+            event_id: restore_row_b.id,
+            force: false,
+        },
+    )
+    .unwrap();
+    retained.push((&redo.restore_event_id.0, MALFORMED_FRONTMATTER));
+    assert_eq!(
+        fs::read(&skill_md_a).unwrap(),
+        b"drifted by another process\n"
+    );
+    assert_eq!(
+        fs::read(&skill_md_b).unwrap(),
+        b"drifted by another process\n"
+    );
+    assert_eq!(
+        shared_repair_tree(&home_a, &retained_a),
+        shared_repair_tree(&home_b, &retained)
+    );
+
+    fs::remove_dir_all(&home_a).ok();
+    fs::remove_dir_all(&home_b).ok();
 }
 
 // ---------------------------------------------------------------------
@@ -258,7 +409,7 @@ fn an_event_recorded_by_the_desktop_restores_through_the_core() {
 
     // `home_desktop`'s copy is undone by the desktop's Undo command.
     let repaired = fs::read(&skill_md_desktop).unwrap();
-    let desktop_undo = desktop_restore(&store_desktop, &home_desktop, &id_desktop);
+    let desktop_undo = desktop_restore(&store_desktop, &home_desktop, &id_desktop, false).unwrap();
 
     // `home_cross`'s copy is undone by a core runtime built the way the CLI
     // and MCP build theirs: the shared history plus the desktop's backups.
