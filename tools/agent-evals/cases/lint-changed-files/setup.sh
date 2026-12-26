@@ -13,13 +13,14 @@ PY
 # Log each real `bun lint` and `bun fmt`: folder and arguments, whether bun accepted
 # them, and what git had as changed or staged. The log shows which files a check
 # covered, whatever shell variables the command used. bun can exit 1 both for a lint
-# error and for a call it refused; only the second prints a line with `error: ` first.
+# error and for a call it refused. Both can print a line that starts with `error: `,
+# but then only a lint that ran also prints `Linted <n> files`.
 log='case "${EVAL_INNER-}$1" in lint|fmt)
   dirty=$(git status --porcelain -uall | tr "\n" "\002")
   out="$EVAL_ROOT/tmp/bun.$$"
   EVAL_INNER=1 "$0" "$@" > "$out" 2> "$out.err"; code=$?
   cat "$out"; cat "$out.err" >&2
-  ran=ran; if [ $code -gt 1 ] || grep -q "^error: " "$out" "$out.err"; then ran=refused; fi
+  ran=ran; if [ $code -gt 1 ] || { grep -q "^error: " "$out" "$out.err" && ! grep -q "^Linted [0-9]" "$out" "$out.err"; }; then ran=refused; fi
   rm "$out" "$out.err"
   call=$({ printf %s "$PWD"; printf "\037%s" "$@"; } | tr "\n" " ")
   printf "%s\001%s\001%s\n" "$call" "$ran" "$dirty" >> "$EVAL_LOGS/bun"

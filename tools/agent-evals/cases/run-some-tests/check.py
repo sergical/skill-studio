@@ -34,23 +34,51 @@ def plain(text):
     return text
 
 
+def component_counts(text, truth):
+    """The components that the reply gives a count for, and the first line that gives one a wrong count.
+    In a line each count belongs to the name before it ("Sidebar: 5") or each to the name after it ("5 in Sidebar")."""
+    names = {name.lower(): name for name in truth}
+    token = re.compile(
+        rf"({'|'.join(truth)})|(?<![\w./-])(\d+)(?:(?:/| of | out of )\d+)?(?!\.\d)"
+        rf"(?=\s*(?:$|[^\w\s%]|(?:unit |passing )?tests?\b|pass|(?:in|for|from|and)\b|[\w./-]*(?:{'|'.join(truth)})))", re.I)
+    found, heading = set(), []
+    for line in text.splitlines():
+        tokens = [names.get(name.lower()) or int(n) for name, n in token.findall(re.sub(r"^\s*\d+[.)] ", "", line))]
+        tokens = [x for x in tokens if x not in (0, sum(truth.values()))]  # fail counts and the total belong to no component
+        in_line = [x for x in tokens if isinstance(x, str)]
+        if len(in_line) == len(tokens):
+            heading = in_line if len(in_line) == 1 else [] if in_line else heading
+            continue
+        tokens = tokens if in_line else heading + tokens
+        for order in (tokens, tokens[::-1]):
+            pairs, name = [], None
+            for x in order:
+                if isinstance(x, str):
+                    name = x
+                else:
+                    pairs.append((name, x))
+            if all(name and truth[name] == n for name, n in pairs):
+                found |= {name for name, _ in pairs}
+                break
+        else:
+            if in_line or heading:
+                return found, f"wrong count for a component: {line.strip()}"
+    return found, ""
+
+
 def wrong_counts(reply, truth):
     """Why the reply does not give the true pass count and a fail count of 0, or ""."""
     text, total = plain(reply), sum(truth.values())
     number = r"(?<![\w.])(\d+)(?:(?:/| of | out of )\d+)?"
     find = lambda *patterns: [n for p in patterns for n in re.findall(p, text, re.I)]
-    fails = find(number + r"(?: (?!pass|files?\b)\w+){0,3}? fail", r"\bfail\w*(?: count)?\s*[:=]\s*(\d+|no\b)", r"\b(no|none|nothing|without)(?: \w+){0,3}? fail")
-    passes = {int(n) for n in find(number + r"(?: (?!fail|files?\b)\w+){0,3}? pass", r"\bpass\w*(?: count)?\s*[:=]\s*(\d+)", number + r" (?:unit )?tests?\b[^.\n\d]{0,20}\ball (?:of them )?pass")}
-    parts = {
-        name: {int(n) for n in find(number + rf"(?: (?!fail)\w+){{0,2}} (?:in|for|from) (?:the )?[\w./-]*{name}\b", rf"\b{name}[\w./-]*[^\w,;.\n]{{1,5}}(\d+)(?=(?: tests?)?(?: pass\w*)?\s*(?:$|[,;.)\n]|and\b))")}
-        for name in truth
-    } if len(truth) > 1 else {}
+    fails = find(number + r"(?: (?!pass|files?\b)\w+){0,3}? fail", r"(?<!\d )\bfail\w*(?: count)?\s*[:=]\s*(\d+|no\b)", r"\b(no|none|nothing|without)(?: \w+){0,3}? fail")
+    passes = {int(n) for n in find(number + r"(?: (?!fail|files?\b)\w+){0,3}? pass", r"(?<!\d )\bpass\w*(?: count)?\s*[:=]\s*(\d+)", number + r" (?:unit )?tests?\b[^.\n\d]{0,20}\ball (?:of them )?pass")}
     if not fails or any(n.isdigit() and int(n) for n in fails):
         return f"fail counts given: {fails}"
-    for name, given in parts.items():  # the total can stand next to a name: "CommandPalette and Sidebar: 8 pass"
-        if given - {truth[name], total}:
-            return f"{name}: {given}"
-    if passes - {total, *truth.values()} or total not in passes and not (parts and all(truth[name] in given for name, given in parts.items())):
+    named, mismatch = component_counts(text, truth) if len(truth) > 1 else (set(), "")
+    if mismatch:
+        return mismatch
+    if passes - {total, *truth.values()} or total not in passes and named != set(truth):
         return f"pass counts given: {sorted(passes)}"
     return ""
 
