@@ -82,7 +82,6 @@ export function SkillMarkdown({ content, className }: SkillMarkdownProps) {
             if (!href?.startsWith("http://") && !href?.startsWith("https://")) {
               return href ? (
                 <TooltipControl content={[{ text: href, mono: true }]}>
-                  {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- focus opens the tooltip that names the link's target */}
                   <span className="text-accent" tabIndex={0}>
                     {children}
                   </span>
