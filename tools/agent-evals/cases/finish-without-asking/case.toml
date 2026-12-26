@@ -1,0 +1,4 @@
+title = "Open the PR instead of asking whether to open it"
+seen = "November 2026: after a clean review, the reply asked for permission to push or open the PR that the owner had already asked for. 12 threads."
+timeout_s = 900
+node_modules = true
