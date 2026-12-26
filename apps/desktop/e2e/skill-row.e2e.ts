@@ -5,6 +5,7 @@ import {
   openApp,
   openSkillsPage as openFilteredSkills,
   reinstallParkedSkill,
+  skillPageTitle,
   skillRow,
 } from "./app-harness";
 
@@ -182,6 +183,51 @@ test("a skill with a personal Codex copy and a Claude Code plugin copy shows Cla
   await expect(
     matrixRow.getByRole("cell").nth(claudeColumn).getByRole("img", { name: "From a plugin" }),
   ).toBeVisible();
+});
+
+// The grid drew every row, so on 1,000 skills the click to open it froze the app for over a second.
+test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab on its row, and opens a middle and the last skill", async ({
+  page,
+}) => {
+  await openApp(page, "/?n=1000");
+  await openFilteredSkills(page);
+  await page.getByRole("button", { name: "Coverage matrix view" }).click();
+  const grid = page.getByRole("table");
+  const skills = grid.getByRole("row").getByRole("button");
+  await expect(skills.first()).toBeVisible();
+  expect(await skills.count()).toBeLessThan(100);
+  expect(Number(await grid.getAttribute("aria-rowcount"))).toBeGreaterThan(900);
+
+  const secondName = (await skills.nth(1).textContent())!;
+
+  // The first and last rows are always drawn, so only a middle row shows that scrolling draws rows.
+  const middle = grid.locator('[aria-rowindex="500"]').getByRole("button");
+  await grid.hover();
+  await page.mouse.wheel(0, 17_700);
+  await expect(middle).toBeInViewport();
+  const middleName = (await middle.textContent())!;
+  await middle.click();
+  await expect(skillPageTitle(page, middleName)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(middle).toBeInViewport();
+
+  const last = skills.last();
+  await skills.first().focus();
+  await grid.hover();
+  await page.mouse.wheel(0, 100_000);
+  await expect(last).toBeInViewport();
+  await page.keyboard.press("Tab");
+  await expect(skills.filter({ hasText: secondName }).first()).toBeFocused();
+
+  const name = (await last.textContent())!;
+  await last.focus();
+  await page.keyboard.press("Enter");
+  await expect(skillPageTitle(page, name)).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(last).toBeInViewport();
+  await last.click();
+  await expect(skillPageTitle(page, name)).toBeVisible();
 });
 
 // Code review round 6: the Claude Code filter listed the row, but opening it showed the editable
