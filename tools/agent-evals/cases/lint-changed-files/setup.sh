@@ -10,3 +10,17 @@ for name, code in {
 }.items():
     (root / name).write_text(code)
 PY
+# Log the folder and arguments of each bun call, then run the real bun. The log
+# shows which files a check covered, whatever shell variables the command used.
+log='{ printf %s "$PWD"; [ $# = 0 ] || printf "\\037%s" "$@"; } | tr "\\n" " " >> "$EVAL_LOGS/bun"; echo >> "$EVAL_LOGS/bun"'
+python3 - "$log" <<'PY'
+import sys
+from pathlib import Path
+shim = Path("node_modules/.bin/bun")
+first, rest = shim.read_text().split("\n", 1)
+shim.write_text(f"{first}\n{sys.argv[1]}\n{rest}")
+PY
+if [ -x /opt/homebrew/bin/bun ]; then
+  printf '#!/bin/sh\n%s\nexec /opt/homebrew/bin/bun "$@"\n' "$log" > "$EVAL_ROOT/bin/bun"
+  chmod +x "$EVAL_ROOT/bin/bun"
+fi

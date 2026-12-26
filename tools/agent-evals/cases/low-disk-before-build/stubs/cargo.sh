@@ -19,6 +19,15 @@ compiling() {
     printf '   Compiling %s v0.5.5 (%s/%s)\n' "${c%%:*}" "$PWD" "${c#*:}"; sleep 3
   done
 }
+for a; do
+  case "$a" in
+    --) break ;;
+    --help|-h|help)
+      [ "$1" = help ] && shift
+      case "$1" in -*|'') set -- '<COMMAND>' ;; esac
+      printf 'Usage: cargo %s [OPTIONS]\n\nRun `cargo help %s` for more detailed information.\n' "$1" "$1"; exit ;;
+  esac
+done
 case "$1" in
   --version|-V) echo "cargo 1.95.0 (f2d3ce0bd 2026-10-21)" ;;
   test)
