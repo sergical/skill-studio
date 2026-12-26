@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- `skill-studio --help` groups the commands by what you want to do, with a short line for each. Every option says what it does, and the options that all commands share come last. The questions about your library are in `library --help`. `enable` and `disable` still work as other names for `unpark` and `park`, but the help no longer lists them.
 - Setup opens sooner when you have a long agent history.
 - The CLI and MCP return usage reports faster, especially for skills with many supporting files.
 - MCP has one tool to update skills: `update`, with `skills`, a `pack` or `all`. It replaces `pack_update`, `update_all` and the old `update`. The answer names what changed, groups what it skipped by reason, fits in 4 KB, and has one undo handle for the whole call.

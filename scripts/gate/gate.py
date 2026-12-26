@@ -433,9 +433,10 @@ def capture_contract(spec):
                 continue
             text = run(*spec['command'], *command, '--help', env=env)
             result[key] = text
-            section = re.search(r'(?m)^Commands:\n((?:  .*\n?)+)', text)
-            if section:
-                pending.extend(command + [line.split()[0]] for line in section[1].splitlines() if line.split()[0] != 'help')
+            # Commands stand between the usage and the options, in one or more groups.
+            listed = re.split(r'(?m)^Options:', text)[0].split('Usage:')[-1]
+            names = re.findall(r'(?m)^  ([a-z][a-z0-9-]*)(?: |$)', listed)
+            pending.extend(command + [name] for name in names if name != 'help')
         return result
     if spec['kind'] == 'mcp':
         requests = [dict(jsonrpc='2.0', id=1, method='initialize', params={'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 'gate', 'version': '1'}}), dict(jsonrpc='2.0', method='notifications/initialized'), dict(jsonrpc='2.0', id=2, method='tools/list', params={})]
