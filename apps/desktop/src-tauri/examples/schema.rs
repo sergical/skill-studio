@@ -25,8 +25,8 @@ use skill_studio_lib::skills::skill_create::{
 };
 use skill_studio_lib::skills::skill_dto::{
     AddSkillOutcome, AddSkillRequest, AddSkillResult, AddSkillsRequest, BulkTargetResult,
-    InstallCount, InstallCountKey, InstallResult, LifecycleTarget, LocalEditsDto,
-    PaginatedSkillsResponse, SkillDetails, SkillEventDto, SkillsShAccessInfo,
+    InstallCount, InstallCountKey, LifecycleTarget, LocalEditsDto, PaginatedSkillsResponse,
+    SkillDetails, SkillEventDto,
 };
 use skill_studio_lib::skills::skill_fork::PullResult;
 use skill_studio_lib::skills::skill_fork_registry::{ForkRecord, PackMember};
@@ -58,8 +58,6 @@ struct WireTypes {
     skill_details: SkillDetails,
     install_count_key: InstallCountKey,
     install_count: InstallCount,
-    skills_sh_access_info: SkillsShAccessInfo,
-    install_result: InstallResult,
     add_skill_request: AddSkillRequest,
     add_skills_request: AddSkillsRequest,
     add_skill_outcome: AddSkillOutcome,

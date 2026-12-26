@@ -1495,98 +1495,6 @@ fn claude_code_config_dir(home: &Path, config_dir_override: Option<&Path>) -> Pa
     }
 }
 
-/// Claude Code's skills root: `<CLAUDE_CONFIG_DIR>/skills` when the caller
-/// supplies the env var's value, else `<home>/.claude/skills`.
-pub fn claude_code_skills_root(home: &Path, config_dir_override: Option<&Path>) -> PathBuf {
-    claude_code_config_dir(home, config_dir_override).join("skills")
-}
-
-/// How `~/.claude/skills/<name>` is deployed, per the desktop's
-/// `ClaudeLinkState` (`skill_harness_disable.rs:292`): a whole-folder link to
-/// the universal root, a per-skill link, or nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ClaudeLinkState {
-    /// `~/.claude/skills` itself is a symlink (to `~/.agents/skills`).
-    WholeDir,
-    /// `~/.claude/skills/<name>` is its own symlink.
-    PerSkill,
-    /// Neither: a plain folder, or nothing at that path.
-    None,
-}
-
-/// Reads the current link state at `link_path` (expected to be
-/// `~/.claude/skills/<name>`), checking the parent first since a whole-dir
-/// link makes every per-skill path underneath it meaningless.
-pub fn claude_link_state(fs: &dyn ScopeFs, link_path: &Path) -> ClaudeLinkState {
-    if let Some(parent) = link_path.parent() {
-        if fs
-            .symlink_metadata(parent)
-            .is_ok_and(|f| f.kind == crate::ports::FileKind::Symlink)
-        {
-            return ClaudeLinkState::WholeDir;
-        }
-    }
-    match fs.symlink_metadata(link_path) {
-        Ok(f) if f.kind == crate::ports::FileKind::Symlink => ClaudeLinkState::PerSkill,
-        _ => ClaudeLinkState::None,
-    }
-}
-
-/// Removes a per-skill link, returning the link's former target so the
-/// caller can record it (the desktop's registry calls this field
-/// `harness_disabled`) and recreate the link later. Refuses when the
-/// deployment is a whole-folder link, since there is no per-skill link to
-/// remove without breaking every other skill Claude Code reads through it.
-pub fn disable_claude_link(
-    fs: &dyn ScopeFs,
-    scope: &crate::scope::NormalizedScope,
-    guard: &crate::ports::ExclusiveGuard,
-    link_path: &Path,
-) -> Result<PathBuf, crate::error::CoreError> {
-    use crate::error::{CoreError, ErrorCode};
-    match claude_link_state(fs, link_path) {
-        ClaudeLinkState::WholeDir => Err(CoreError::new(
-            ErrorCode::Unsupported,
-            "Claude Code reads this skill through a whole-folder link, not a per-skill link - \
-             it cannot be disabled without breaking every other skill under the same link",
-        )
-        .at(link_path)),
-        ClaudeLinkState::None => Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "not deployed to Claude Code as a per-skill link",
-        )
-        .at(link_path)),
-        ClaudeLinkState::PerSkill => {
-            let target = fs
-                .read_link(link_path)
-                .map_err(|e| CoreError::io(link_path, e))?;
-            let scoped = crate::ports::confine(scope, fs, link_path)?;
-            fs.remove_file(guard, &scoped)
-                .map_err(|e| CoreError::io(link_path, e))?;
-            Ok(target)
-        }
-    }
-}
-
-/// Recreates a per-skill link previously removed by [`disable_claude_link`].
-/// Idempotent: a link already present at `link_path` is left untouched
-/// rather than replaced, matching `unpark`'s recreate-on-restore behaviour.
-pub fn enable_claude_link(
-    fs: &dyn ScopeFs,
-    scope: &crate::scope::NormalizedScope,
-    guard: &crate::ports::ExclusiveGuard,
-    link_path: &Path,
-    target: &Path,
-) -> Result<(), crate::error::CoreError> {
-    if !matches!(claude_link_state(fs, link_path), ClaudeLinkState::None) {
-        return Ok(());
-    }
-    let scoped_target = crate::ports::confine(scope, fs, target)?;
-    let scoped_link = crate::ports::confine(scope, fs, link_path)?;
-    fs.symlink(guard, &scoped_target, &scoped_link)
-        .map_err(|e| crate::error::CoreError::io(link_path, e))
-}
-
 /// Reads `skillOverrides` from Claude Code's `<CLAUDE_CONFIG_DIR>/settings.json`
 /// (`~/.claude/settings.json` with no override). A missing file, an
 /// unparsable file, or a missing/malformed key all read as no overrides,
@@ -2025,37 +1933,6 @@ mod tests {
                 .any(|n| n.contains("per-skill link") || n.contains("whole-dir link")),
             "resolved facts must not still be reported as Unknown: {:?}",
             report.runtime_notes
-        );
-    }
-
-    #[test]
-    fn claude_code_link_state_reads_per_skill_whole_dir_and_none() {
-        let fs = crate::testing::FixtureBuilder::new()
-            .dir("/home/.claude/skills/plain")
-            .alias("/home/.claude/skills/linked", "/home/.agents/skills/linked")
-            .dir("/home/.agents/skills/linked")
-            .build_fs();
-        assert_eq!(
-            claude_link_state(&fs, Path::new("/home/.claude/skills/linked")),
-            ClaudeLinkState::PerSkill
-        );
-        assert_eq!(
-            claude_link_state(&fs, Path::new("/home/.claude/skills/plain")),
-            ClaudeLinkState::None
-        );
-        assert_eq!(
-            claude_link_state(&fs, Path::new("/home/.claude/skills/missing")),
-            ClaudeLinkState::None
-        );
-
-        let whole_dir_fs = crate::testing::FixtureBuilder::new()
-            .alias("/home/.claude/skills", "/home/.agents/skills")
-            .dir("/home/.agents/skills/any")
-            .build_fs();
-        assert_eq!(
-            claude_link_state(&whole_dir_fs, Path::new("/home/.claude/skills/any")),
-            ClaudeLinkState::WholeDir,
-            "a whole-folder link at the parent must be reported for every child path under it"
         );
     }
 }

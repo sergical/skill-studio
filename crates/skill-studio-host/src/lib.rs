@@ -70,10 +70,7 @@ mod test_scripts;
 mod tools;
 mod usage_report;
 
-pub use builder::{
-    default_ports, default_ports_for_scope, default_ports_with_discovery,
-    default_ports_with_history,
-};
+pub use builder::{default_ports, default_ports_for_scope, default_ports_with_history};
 /// Directory capability used by the host filesystem's confined operations.
 pub use cap_std::fs::Dir as ConfinedDir;
 pub use clock::SystemClock;

@@ -64,22 +64,6 @@ export function installHarnessLocked(
   return HARNESS_BY_ID.get(id)?.readsSharedFolder ?? false;
 }
 
-/** Why a locked row cannot be unticked, or `null` for a row the user can change. */
-export function installHarnessLockReason(
-  id: AgentId,
-  claudeReadsShared: boolean,
-  scope: InstallScope,
-  universal: boolean,
-): string | null {
-  if (!installHarnessLocked(id, claudeReadsShared, universal)) return null;
-  const harness = HARNESS_BY_ID.get(id);
-  const shared = universalDestinationPath(scope);
-  if (id === "claude-code") {
-    return `${harness?.folder[scope]} points at ${shared}, so Claude Code reads every skill there.`;
-  }
-  return `${harness?.label ?? id} reads ${shared} and can't hide one skill.`;
-}
-
 /** The harnesses an install is for, in `offered`'s order. With Universal
  * ticked: the user's pick (everything before one), plus every locked
  * harness. With Universal unticked: only the pick. */

@@ -61,10 +61,6 @@ describe("canRestoreSkillEvent", () => {
   });
 });
 
-describe("eventLabel", () => {});
-
-describe("kindLabel", () => {});
-
 it("Activity covers each journal kind with a readable label and explicit icon or leaves a new kind raw", () => {
   const wireKinds = [...eventKindsSource.matchAll(/EventKind::\w+ => "([^"]+)"/g)].map(
     (match) => match[1],

@@ -5,7 +5,7 @@
 // per-root write lease (write_lease.rs) before calling into this module.
 // ============================================================================
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use skill_studio_core::dotagents_ledger::DotagentsSkill;
 use skill_studio_core::{ErrorCode, ErrorEntry};
@@ -16,15 +16,6 @@ use super::skill_deployment::{
 use super::skill_dto::{Deployment, InstallScope, InstalledSkill, LifecycleTarget};
 use super::skill_ownership::{parse_owner_id, LifecycleOwnerKind, OwnershipLedgers};
 use super::skill_refresh::{self, SkillRefreshState, SkillSnapshot};
-
-/// A lifecycle target resolved from disk and ledgers while the caller holds
-/// the mutation lock. The snapshot is retained because owner adapters need
-/// the same filesystem view that authorized the mutation.
-pub struct FreshLifecycleResolution {
-    pub snapshot: SkillSnapshot,
-    pub skill: InstalledSkill,
-    pub deployment: Deployment,
-}
 
 /// One deployment a mutation will touch, for preview and confirmation.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -113,27 +104,9 @@ pub(super) fn revalidate_deployment_fingerprint(
     Ok(())
 }
 
-/// Resolve one deployment or owner group against a newly rebuilt snapshot.
-/// Callers must acquire the per-root write lease first. The rebuild lock is only
-/// held while reading filesystem state, so watcher refreshes cannot overlap
-/// assembly and no refresh lock remains held during the mutation.
-pub fn resolve_fresh_lifecycle_target(
-    app: &tauri::AppHandle,
-    refresh_state: &SkillRefreshState,
-    target: &LifecycleTarget,
-    action: &str,
-) -> Result<FreshLifecycleResolution, String> {
-    let snapshot = rebuild_fresh_lifecycle_snapshot(app, refresh_state)?;
-    let (skill, deployment) = resolve_lifecycle_target(&snapshot, target, action)?;
-    Ok(FreshLifecycleResolution {
-        snapshot,
-        skill,
-        deployment,
-    })
-}
-
 /// Rebuild the filesystem and ledger view for a mutation with custom target
 /// semantics, such as a broken-link repair or restoring a parked deployment.
+/// Callers must acquire the per-root write lease first.
 pub fn rebuild_fresh_lifecycle_snapshot(
     app: &tauri::AppHandle,
     refresh_state: &SkillRefreshState,
@@ -201,28 +174,6 @@ pub(super) fn resolve_lifecycle_target_checked(
             "Lifecycle target must contain exactly one skill copy or one source",
         )),
     }
-}
-
-/// Park and unpark only move the Global Universal folder. Project and Per
-/// harness copies stay independent.
-pub fn require_global_universal_park_target(deployment: &Deployment) -> Result<(), String> {
-    if deployment.scope == "parked" {
-        return Ok(());
-    }
-    if deployment.scope == "global"
-        && deployment.destination == SkillDestination::Universal
-        && matches!(
-            deployment.backing,
-            super::skill_deployment::BackingRelationship::Canonical
-        )
-        && deployment.plugin.is_none()
-    {
-        return Ok(());
-    }
-    Err(
-        "Park is only available for the Global Universal folder. Project and Per agent copies stay independent."
-            .to_string(),
-    )
 }
 
 /// Require a direct deployment target to be safe for an owner adapter.
@@ -409,21 +360,6 @@ pub fn ledger_matching_deployment<'a>(
         }
         _ => false,
     })
-}
-
-/// Claude Code skills dir that must match the selected Universal root.
-pub fn claude_skills_dir_for_scope(
-    home: &Path,
-    scope: InstallScope,
-    project_path: Option<&Path>,
-) -> PathBuf {
-    match scope {
-        InstallScope::Global => skill_studio_host::agent_path(home, ".claude").join("skills"),
-        InstallScope::Project => project_path
-            .unwrap_or_else(|| Path::new(""))
-            .join(".claude")
-            .join("skills"),
-    }
 }
 
 #[cfg(test)]
@@ -793,27 +729,5 @@ mod tests {
         .unwrap_err();
 
         assert!(error.contains("read-only"));
-    }
-
-    #[test]
-    fn park_refuses_project_and_per_harness() {
-        let mut project = dep(
-            "dep:v1/project/universal/universal/find-bugs/%2Fwork/-",
-            "find-bugs",
-            "/work/.agents/skills/find-bugs",
-            "project",
-            SkillDestination::Universal,
-        );
-        project.scope = "project".to_string();
-        assert!(require_global_universal_park_target(&project).is_err());
-
-        let per = dep(
-            "dep:v1/global/codex/per-harness/find-bugs/-",
-            "find-bugs",
-            "/h/.codex/skills/find-bugs",
-            "global",
-            SkillDestination::PerHarness,
-        );
-        assert!(require_global_universal_park_target(&per).is_err());
     }
 }

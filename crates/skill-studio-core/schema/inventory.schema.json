@@ -773,7 +773,7 @@
           "additionalProperties": true
         },
         "allowed-tools": {
-          "description": "Comma-separated tool allowlist.",
+          "description": "Comma-separated tool allowlist. Agents also accept a YAML list.",
           "type": [
             "string",
             "null"

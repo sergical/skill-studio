@@ -5,8 +5,6 @@
 // skill-coverage.ts.
 // ============================================================================
 
-import type { SkillInvocationStats } from "./skill-types";
-
 /** Formats a byte count as e.g. "1.2 MB", "340 KB", "12 B". */
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -57,11 +55,6 @@ export function formatRelativeTime(iso: string, now: Date = new Date()): string 
   return `${Math.floor(days / 365)}y ago`;
 }
 
-/** Formats a git commit sha as its short 7-character form, e.g. for "Update available · abc1234". */
-export function shortSha(sha: string): string {
-  return sha.slice(0, 7);
-}
-
 /** The usage window selectable on the dashboard and Activity page's "By skill" table. */
 export type UsageWindow = "24h" | "7d" | "14d" | "30d";
 
@@ -72,20 +65,6 @@ export const USAGE_WINDOWS: { id: UsageWindow; label: string }[] = [
   { id: "14d", label: "14 days" },
   { id: "30d", label: "30 days" },
 ];
-
-/** A skill's invocation count for the given usage window. */
-export function invocationsInWindow(stats: SkillInvocationStats, window: UsageWindow): number {
-  switch (window) {
-    case "24h":
-      return stats.last_24_hours;
-    case "7d":
-      return stats.last_7_days;
-    case "14d":
-      return stats.last_14_days;
-    case "30d":
-      return stats.last_30_days;
-  }
-}
 
 /** An inclusive calendar-date range plus its "YYYY-MM-DD" day keys in order. */
 export interface HeatmapDateRange {

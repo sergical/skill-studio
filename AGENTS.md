@@ -7,78 +7,33 @@ Skill Studio discovers and manages agent skills in a Tauri 2 desktop app
 server. The surfaces share core operations. The host crate provides
 filesystem, process and other adapters.
 
-## Build & Development Commands
+## Commands
+
+`package.json` lists the scripts. The ones to know:
 
 ```bash
-# Install dependencies
-pnpm install
-
-# Development mode (starts Vite + Tauri)
-pnpm run tauri dev
-
-# Build for production
-pnpm run tauri build
-
-# Frontend only (Vite dev server)
-pnpm run dev
-
-# Type check + build frontend
-pnpm run build
-
-# Preview built frontend
-pnpm run preview
-```
-
-### Rust Commands
-
-Run from the workspace root with the pinned toolchain:
-
-```sh
-cargo build --workspace --all-features --bins
+pnpm run tauri dev     # the app (Vite + Tauri); `pnpm run dev` is the frontend only
+pnpm run check:fast    # every check except the Rust tests
+pnpm run check         # check:fast plus the Rust tests
+pnpm run prepush       # format, lint, types and CLI/MCP contracts
+pnpm run regen         # wire types, JSON schemas, command snapshots, golden fixtures, docs/map.md
 cargo test --workspace --all-features
-cargo check --workspace --all-features
-cargo fmt --all --check
 cargo clippy --workspace --all-features --all-targets -- -D warnings
 ```
 
-### Mutation Testing (`cargo mutants`)
+Run Rust commands from the workspace root with the pinned toolchain.
 
-CI runs `cargo mutants` on `crates/skill-studio-core` and `crates/skill-studio-host`
-only: `--in-diff` against the PR's changed lines on every pull request
-(report-only for now, `.github/workflows/rust.yml`'s `mutants-changed` job),
-and a full, sharded run of both crates weekly
-(`.github/workflows/mutants.yml`, `schedule` + `workflow_dispatch`).
-Excludes live in `.cargo/mutants.toml`.
-
-A full run is slow; do not run it locally. To check one file before pushing:
-
-```bash
-# Install once
-cargo install cargo-mutants --locked
-
-# Mutate a single module (swap the path and -p for the crate you touched)
-cargo mutants -p skill-studio-core --all-features --file crates/skill-studio-core/src/registry.rs
-
-# Read the survivors this run found
-cat mutants.out/missed.txt
-```
-
-A surviving mutant is a question, not a task. Default is an exclude in
-`.cargo/mutants.toml` with the reason. Add a test only when the mutant
-changes what a user sees or what lands on disk, and the test checks that
-outcome.
+A surviving mutant from the `cargo mutants` CI jobs is a question, not a task.
+Default is an exclude in `.cargo/mutants.toml` with the reason. Add a test only
+when the mutant changes what a user sees or what lands on disk. Do not run the
+full set locally; `--file <path>` with `--all-features` checks one module.
 
 ### Worktrees and Disk Use
 
-A shared `target/` grew to 156 GB in one night of parallel worktree builds
-(measured 2026-11-10): incremental caches took 72 GB, macOS debug `.o` files
-56 GB, and each `-p` selection, toolchain or `RUSTFLAGS` value a full copy. A
-shared folder also let one worktree's build pass as fresh in another. These
-rules are firm:
+Parallel worktree builds once filled 156 GB in a night. These rules are firm:
 
-- **One build folder per worktree, outside the checkout.** Put this in
-  `~/.cargo/config.toml` once per machine. It applies to every cargo call, so
-  agents need no env vars:
+- **One build folder per worktree, outside the checkout.** Set once per machine
+  in `~/.cargo/config.toml`:
 
   ```toml
   [build]
@@ -88,39 +43,15 @@ rules are firm:
   debug = false
   ```
 
-  Intermediate files go to `~/.cargo/build/<xx>/<hash>/`, one folder per
-  worktree, about 4 to 5 GB each. Final binaries (`target/debug/skill-studio`)
-  stay in the worktree's own `target/` (107 MB measured) and go with
-  `git worktree remove`. Do not set `CARGO_BUILD_BUILD_DIR` or `--target-dir`,
-  and do not set `CARGO_TARGET_DIR` except for `pnpm run perf:baseline` (see
+  Do not set `CARGO_BUILD_BUILD_DIR` or `--target-dir`, and set
+  `CARGO_TARGET_DIR` only for `pnpm run perf:baseline` (see
   `docs/perf/README.md`): worktrees that share a `target/` overwrite each
-  other's final binaries.
+  other's binaries.
 
-- **Delete old build folders automatically.** Cargo never deletes them.
-  `tools/cargo-build-gc.pl` empties whole worktree folders under
-  `~/.cargo/build/`, least recently used first, above a 40 GB total, below
-  30 GB free disk, or after 3 days. It never empties a folder used in the last
-  hour, a folder whose lock Cargo holds, or a folder that a process runs from.
-  Cargo releases its lock before tests run, so the script checks the process
-  list 20 times over 2 seconds: one check missed a running `cargo test` 24% of
-  the time (gaps between test binaries), two checks in a row never did
-  (measured). It holds the folder's locks while it checks and deletes, and
-  keeps the lock files. While any Cargo process is stopped (Ctrl-Z, a
-  debugger), it empties nothing. Known gap: a `cargo test` that gets no CPU
-  for over 2 seconds between two test binaries can lose its folder; that run
-  fails and the next one rebuilds. The cap is an eviction threshold: builds
-  that run at the same time can go over it. Run it every 15 minutes with
-  launchd (macOS):
-
-  ```bash
-  install -m 755 tools/cargo-build-gc.pl ~/.local/bin/cargo-build-gc
-  # LaunchAgent: ProgramArguments = absolute path to cargo-build-gc
-  # (launchd does not expand ~), StartInterval 900
-  ```
-
-  `pnpm run clean:target` runs it once. `CARGO_BUILD_GC_DRY_RUN=1` shows what
-  it would empty and changes nothing.
-
+- **Old build folders go automatically.** Cargo never deletes them;
+  `tools/cargo-build-gc.pl` does, and its header gives the limits and what it
+  leaves alone. Run it every 15 minutes from launchd, or once with
+  `pnpm run clean:target`.
 - **Clean up when the work is done.** When a worktree's PR merges or closes, or
   the session ends with its work pushed, run `git worktree remove <path>`. If
   the worktree has uncommitted changes, keep it, delete its `target/` and
@@ -131,48 +62,12 @@ rules are firm:
 - **Check before you report.** Before the final message of a session that
   created worktrees or builds, run
   `du -sh .claude/worktrees .scratch 2>/dev/null` and say what is left and why.
-- **Build with one command shape.** Each different package selection,
-  toolchain, or flag set gets its own full copy: measured on 2026-11-10,
-  `-p skill-studio-core` added 1.0 GB, `-p core -p host -p cli` 1.5 GB, and
-  `RUSTC_WORKSPACE_WRAPPER` 1.8 GB on top of the 4.2 GB that
-  `--workspace --all-features` tests plus clippy take. Always pass
+- **Build with one command shape.** Each package selection, toolchain or flag
+  set gets its own full copy (1 to 2 GB). Always pass
   `--workspace --all-features` and narrow with `--test <file>` or a test-name
-  filter, which adds nothing. Use the pinned toolchain. Never set `RUSTFLAGS`,
-  `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
+  filter. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
 - **Stay above the free-disk floor.** Do not start a build below 30 GB free.
   Run at most 2 Rust builds at once.
-
-### Frontend Commands
-
-```bash
-# Type check only (no emit)
-pnpm run typecheck
-
-# Lint (bun lint, reads .oxlintrc.json and runs the anti-slop plugin)
-pnpm run lint
-pnpm run lint:fix
-
-# Format (bun fmt, reads .oxfmtrc.json)
-pnpm run format
-pnpm run format:check
-
-# React health check (react-doctor)
-pnpm run doctor
-
-# Full gate (frontend checks plus workspace Rust checks and tests)
-pnpm run check
-
-# Refresh wire types, JSON schemas, command snapshots and golden fixtures
-pnpm run regen
-
-# Check formatting, lint, types and CLI/MCP contracts before pushing
-pnpm run prepush
-```
-
-Run `pnpm run prepush` by hand for the focused check, or add
-`pnpm run prepush || exit 1` to your own pre-push hook. The repository's
-[`.githooks/pre-push`](.githooks/pre-push) runs the full landing checks
-when Rust changes.
 
 ### Versions
 
@@ -250,7 +145,9 @@ Do not add these tests:
   `fast-check`).
 
 - Rust: tests live in colocated `#[cfg(test)]` modules and crate-level `tests/` directories.
-- Frontend: Vitest is configured; run `pnpm run test`
+- Frontend: `pnpm run test`. The desktop app and `packages/lib` run on
+  `bun test`; `vitest run` on their files reports false failures. Only
+  `apps/server`, `packages/marketing` and `*.browser.test.tsx` use Vitest.
 - End to end: `pnpm --filter skill-studio run test:e2e` runs the whole app on
   the dev harness (`src/dev/harness`) in WebKit (the Tauri engine on macOS)
   and Chromium, with real key presses and clicks. Specs live in
@@ -305,9 +202,9 @@ Do not add these tests:
 ## Before you implement an issue
 
 Review findings and follow-up issues often ask for a guarantee in one rare
-case. If you implement each case as written, you get fixes on top of fixes:
-the Park chain #485, #487 and #491 reached 11,000 lines and was closed.
-The shared guard proposed in #531 was not built; #531 was also closed. Before you write code for an issue:
+case. If you implement each case as written, you get fixes on top of fixes;
+one such chain reached 11,000 lines and was closed. Before you write code for
+an issue:
 
 1. Write the user need in one sentence. Find the cause of the problem and fix
    it there. The test: will the next feature need another exception for the

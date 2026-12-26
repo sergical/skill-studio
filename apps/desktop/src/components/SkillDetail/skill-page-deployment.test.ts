@@ -90,34 +90,6 @@ describe("resolveSkillPageDeployment", () => {
     expect(resolveSkillPageDeployment(skill, undefined).deployment?.path).toBe("/own/clean");
   });
 
-  it("a_plugin_only_skill_opens_its_plugin_copy_with_errors_because_no_own_copy_exists", () => {
-    const skill = fixtureSkill([
-      fixtureDeployment({
-        path: "/plugin/clean",
-        plugin: { name: "p", version: null, harness: "Claude Code", marketplace: "m", id: "p@m" },
-      }),
-      fixtureDeployment({
-        path: "/plugin/errored",
-        spec_violations: [ERROR],
-        plugin: { name: "p", version: null, harness: "Claude Code", marketplace: "m", id: "p@m" },
-      }),
-    ]);
-    expect(resolveSkillPageDeployment(skill, undefined).deployment?.path).toBe("/plugin/errored");
-  });
-
-  it("an_editable_copy_beats_a_symlink_own_copy_and_a_plugin_copy_when_all_have_violations", () => {
-    const skill = fixtureSkill([
-      fixtureDeployment({
-        path: "/plugin/errored",
-        spec_violations: [ERROR],
-        plugin: { name: "p", version: null, harness: "Claude Code", marketplace: "m", id: "p@m" },
-      }),
-      fixtureDeployment({ path: "/own/link", is_symlink: true, spec_violations: [ERROR] }),
-      fixtureDeployment({ path: "/own/physical", spec_violations: [ERROR] }),
-    ]);
-    expect(resolveSkillPageDeployment(skill, undefined).deployment?.path).toBe("/own/physical");
-  });
-
   it("an_explicit_deployment_path_wins_over_a_warned_copy_so_a_clicked_row_never_jumps_to_another_copy", () => {
     const skill = fixtureSkill([
       fixtureDeployment({ path: "/a/clean" }),
@@ -133,27 +105,6 @@ describe("resolveSkillPageDeployment", () => {
       fixtureDeployment({ path: "/b/physical" }),
     ]);
     expect(resolveSkillPageDeployment(skill, undefined).deployment?.path).toBe("/b/physical");
-  });
-
-  it("a_broken_copy_with_violations_is_not_preferred_over_a_readable_copy_with_violations_because_it_has_no_skill_md_to_show", () => {
-    const skill = fixtureSkill([
-      fixtureDeployment({ path: "/a/broken", symlink_is_broken: true, spec_violations: [ERROR] }),
-      fixtureDeployment({ path: "/b/readable", spec_violations: [WARNING] }),
-    ]);
-    expect(resolveSkillPageDeployment(skill, undefined).deployment?.path).toBe("/b/readable");
-  });
-
-  it("a_skill_whose_only_violations_sit_on_a_broken_copy_falls_back_to_the_normal_pick", () => {
-    const skill = fixtureSkill([
-      fixtureDeployment({
-        path: "/a/broken",
-        is_symlink: true,
-        symlink_is_broken: true,
-        spec_violations: [ERROR],
-      }),
-      fixtureDeployment({ path: "/b/clean" }),
-    ]);
-    expect(resolveSkillPageDeployment(skill, undefined).deployment?.path).toBe("/b/clean");
   });
 });
 

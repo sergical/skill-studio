@@ -175,8 +175,6 @@ describe("withoutRunningRows", () => {
   });
 });
 
-describe("bulkActionToast", () => {});
-
 describe("runBulkSequentially", () => {
   it("keeps going after one rejected call and reports it; fails if a rejection stops the rest or is lost", async () => {
     const skills = [fixtureSkill("a"), fixtureSkill("b"), fixtureSkill("c")];
@@ -448,8 +446,6 @@ describe("runBulkUpdate", () => {
     expect(seen[seen.length - 1]).toEqual([1, 1]);
   });
 });
-
-describe("bulkActionToast conflicts", () => {});
 
 describe("runBulkUpdate with plugin updates", () => {
   const pluginSkill = (name: string): InstalledSkill => ({

@@ -1266,22 +1266,12 @@ fn prepare_update(
     // `restore_event` puts every other entry - `Dotagents`' `agents.toml`
     // and `agents.lock` - back beside it.
     let lock_undo = if req.method == InstallMethod::SkillsSh {
-        let path = match &req.scope {
-            RootScope::Global => crate::lock_file::lock_file_path(&rt.scope.home.lexical),
-            RootScope::Project(project) => crate::lock_file::project_lock_file_path(&project.0),
-        };
-        let path = crate::ports::resolve_config_link(fs, &path)?;
-        Some(crate::lock_file::LockRowUndo {
-            previous: crate::lock_file::read_lock_entry_value(fs, &path, &req.skill.0)?,
-            path,
-            skill: req.skill.0.clone(),
-            version: if matches!(req.scope, RootScope::Global) {
-                3
-            } else {
-                1
-            },
-            expected: None,
-        })
+        Some(crate::lock_file::LockRowUndo::before_write(
+            fs,
+            &rt.scope.home.lexical,
+            &req.scope,
+            &req.skill.0,
+        )?)
     } else {
         None
     };
@@ -1307,8 +1297,14 @@ fn prepare_update(
         backup_targets.extend(siblings.iter().cloned());
         folders_before = skill_folder_names(fs, &universal_root)?;
     }
+    let replaced = replaced_folders(rt, req, &destination, &siblings);
     // Before the backup row, so a refusal writes nothing.
-    refuse_changed_folders(rt, req, &replaced_folders(rt, req, &destination, &siblings))?;
+    refuse_changed_folders(rt, req, &replaced)?;
+    for folder in replaced {
+        if !backup_targets.contains(&folder) {
+            backup_targets.push(folder);
+        }
+    }
     let manifest = session
         .store
         .backup_paths(&session.guard, &id, &backup_targets)?;
@@ -1433,6 +1429,16 @@ fn finish_update(
             &backup_targets[1..],
             &folders_before,
             |folder, after| siblings.contains(folder) && backed_up.get(folder) != Some(after),
+        );
+    } else if let agent_copies @ [_, ..] = &backup_targets[1..] {
+        let after: Vec<_> = agent_copies
+            .iter()
+            .map(|path| (path.clone(), fingerprint_path(fs, path)))
+            .collect();
+        let _ = session.store.patch_inverse(
+            &session.guard,
+            &id,
+            crate::events::with_secondary_post(serde_json::json!({}), &after),
         );
     }
     let tree_hash_after = crate::tree_hash::tree_hash(fs, &destination);

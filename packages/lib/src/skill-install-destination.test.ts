@@ -5,7 +5,6 @@ import {
   harnessesKeptWithoutUniversal,
   installDestinationError,
   installDestinationFields,
-  installHarnessLockReason,
   installHarnessLocked,
   installMethodFor,
   offeredInstallHarnesses,
@@ -70,25 +69,6 @@ describe("Universal ticked: locked rows", () => {
     for (const claudeReadsShared of [false, true]) {
       expect(ALL.filter((id) => installHarnessLocked(id, claudeReadsShared, false))).toEqual([]);
     }
-  });
-
-  it("add skill: gives every locked row a hover reason and no other row one, else the user sees a dead checkbox", () => {
-    for (const scope of ["global", "project"] as const) {
-      for (const claudeReadsShared of [false, true]) {
-        for (const id of ALL) {
-          expect(installHarnessLockReason(id, claudeReadsShared, scope, true) !== null).toBe(
-            installHarnessLocked(id, claudeReadsShared, true),
-          );
-        }
-      }
-    }
-    expect(installHarnessLockReason("cursor", false, "global", true)).toBe(
-      "Cursor reads ~/.agents/skills and can't hide one skill.",
-    );
-    expect(installHarnessLockReason("codex", false, "global", true)).toBe(
-      "Codex reads ~/.agents/skills and can't hide one skill.",
-    );
-    expect(installHarnessLockReason("codex", false, "global", false)).toBeNull();
   });
 });
 

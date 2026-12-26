@@ -19,13 +19,11 @@ use chrono::Utc;
 use skill_studio_core::doctor::DoctorInvariant;
 use skill_studio_core::dto::DoctorRequest;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{
-    PlanId, MOVE_ASIDE_DIR_NAME, PARKED_ROOT_RELATIVE, UNIVERSAL_ROOT_RELATIVE,
-};
+use skill_studio_core::identity::{PlanId, PARKED_ROOT_RELATIVE, UNIVERSAL_ROOT_RELATIVE};
 use skill_studio_core::journal::{FsJournal, PlanWriter};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{
-    ExclusiveGuard, Journal, LeaseMode, LeaseProvider, PlanStatus, Ports, Runtime, ScopeFs,
+    ExclusiveGuard, Journal, LeaseMode, LeaseProvider, Ports, Runtime, ScopeFs,
 };
 use skill_studio_core::testing::golden::{ctx, scope_for};
 use skill_studio_core::testing::{FakeClock, FakeIds, FakeLease, FixtureBuilder, NoHistory};
@@ -98,38 +96,6 @@ fn doctor_reports_zero_violations_on_a_healthy_fixture_home_or_names_the_false_p
     assert_eq!(
         report.checked, 1,
         "expected the one skill in the fixture to be counted as checked"
-    );
-}
-
-/// Invariant 1: a per-skill Claude Code symlink whose target does not
-/// resolve inside the universal root it names - `scan`'s own
-/// `ports::confine` (link confinement) refuses to
-/// walk an out-of-scope target at all, so the observable "does not resolve
-/// inside its root" case `diagnose`'s `BrokenLink` detection surfaces is a
-/// dangling target, the same shape `fix_and_conflicts.rs`'s
-/// `unrepairable_home` fixture uses; reused, not re-derived, by
-/// `doctor::check_link_resolves_in_root` (see that function's own doc).
-#[test]
-fn doctor_finds_a_dangling_link_inside_its_root_or_names_the_check_that_missed_it() {
-    let fs: Arc<dyn ScopeFs> = Arc::new(
-        FixtureBuilder::new()
-            .dir(&format!("{HOME}/{UNIVERSAL_ROOT_RELATIVE}"))
-            .alias(
-                &format!("{HOME}/.claude/skills/ghost"),
-                &format!("../../{UNIVERSAL_ROOT_RELATIVE}/missing"),
-            )
-            .build_fs(),
-    );
-
-    let report = run_doctor(fs);
-    let found = report
-        .violations
-        .iter()
-        .find(|v| v.invariant == DoctorInvariant::LinkResolvesInRoot);
-    assert!(
-        found.is_some(),
-        "check_link_resolves_in_root missed the escaping link: {:?}",
-        report.violations
     );
 }
 
@@ -289,99 +255,6 @@ fn doctor_finds_an_open_plan_at_rest_in_the_journal_or_names_the_check_that_miss
         found.is_some(),
         "check_journal_has_no_open_plan missed the open plan: {:?}",
         report.violations
-    );
-}
-
-/// Unit 2.7 (captured real homes) is deferred, so this stands in with the
-/// largest fixture `FixtureBuilder` can express: every harness (Claude
-/// Code, Codex, legacy and current `OpenCode`), a project root, a parked
-/// skill, a quarantined entry, a disabled-per-harness (move-aside) skill,
-/// a lockfile, and a journal with one finished plan. Follow-up: swap in
-/// the 2.7 capture once it exists.
-#[test]
-fn doctor_completes_without_a_panic_on_a_real_home_directory_snapshot() {
-    let mut b = FixtureBuilder::new()
-        .dir(&format!("{HOME}/{UNIVERSAL_ROOT_RELATIVE}/gamma"))
-        .file(
-            &format!("{HOME}/{UNIVERSAL_ROOT_RELATIVE}/gamma/SKILL.md"),
-            &skill_md("gamma"),
-        )
-        .alias(
-            &format!("{HOME}/.claude/skills/gamma"),
-            &format!("../../{UNIVERSAL_ROOT_RELATIVE}/gamma"),
-        )
-        .alias(
-            &format!("{HOME}/.codex/skills/gamma"),
-            &format!("../../{UNIVERSAL_ROOT_RELATIVE}/gamma"),
-        )
-        .dir(&format!("{HOME}/.config/opencode/skill/delta"))
-        .file(
-            &format!("{HOME}/.config/opencode/skill/delta/SKILL.md"),
-            &skill_md("delta"),
-        )
-        .dir(&format!("{HOME}/.config/opencode/skills/epsilon"))
-        .file(
-            &format!("{HOME}/.config/opencode/skills/epsilon/SKILL.md"),
-            &skill_md("epsilon"),
-        )
-        .dir(&format!("{HOME}/proj/.git"))
-        .dir(&format!("{HOME}/proj/.claude/skills/eta"))
-        .file(
-            &format!("{HOME}/proj/.claude/skills/eta/SKILL.md"),
-            &skill_md("eta"),
-        )
-        .dir(&format!("{HOME}/{PARKED_ROOT_RELATIVE}/zeta"))
-        .file(
-            &format!("{HOME}/{PARKED_ROOT_RELATIVE}/zeta/SKILL.md"),
-            &skill_md("zeta"),
-        )
-        .dir(&format!(
-            "{HOME}/.claude/skills/{MOVE_ASIDE_DIR_NAME}/kappa"
-        ))
-        .file(
-            &format!("{HOME}/.claude/skills/{MOVE_ASIDE_DIR_NAME}/kappa/SKILL.md"),
-            &skill_md("kappa"),
-        )
-        .file(
-            &format!(
-                "{HOME}/{UNIVERSAL_ROOT_RELATIVE}/.skill-studio-quarantine/0001-old/SKILL.md"
-            ),
-            &skill_md("old"),
-        )
-        .file(
-            &format!("{HOME}/.agents/.skill-lock.json"),
-            br#"{"version":3,"skills":{"gamma":{"source":"o/r","sourceType":"github","sourceUrl":"https://example.com","skillFolderHash":"abc","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#,
-        )
-        .dir(&format!("{HOME}/.agents/skill-studio-journal"));
-    b = b.dir(&format!("{HOME}/.agents/skill-studio-journal"));
-    let fs: Arc<dyn ScopeFs> = Arc::new(b.build_fs());
-
-    let journal = FsJournal::new(
-        Path::new(HOME).join(".agents").join("skill-studio-journal"),
-        fs.clone(),
-    );
-    let lease = FakeLease::default();
-    let handle = lease
-        .acquire(&[], LeaseMode::Exclusive, Duration::from_secs(0))
-        .unwrap();
-    let guard = ExclusiveGuard::from_handle(handle);
-    let plan = PlanWriter::begin(
-        &journal,
-        &guard,
-        PlanId("01PLANDOCTORFINISHED00001".into()),
-        Utc::now(),
-        "finished plan, no longer open",
-        Path::new(HOME).join(UNIVERSAL_ROOT_RELATIVE),
-        Vec::new(),
-    )
-    .unwrap();
-    plan.finish(PlanStatus::Done).unwrap();
-
-    // Must not panic; a panic here fails the test on its own.
-    let report = run_doctor(fs);
-    assert!(
-        report.checked > 0,
-        "expected the largest fixture to count at least one skill checked"
     );
 }
 

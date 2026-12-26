@@ -87,77 +87,9 @@ export function isCopyReadByAgent(
   );
 }
 
-/** True when the deployment is a symlink whose target lives in a `.agents/skills` root. */
-function isLinkedToSharedRoot(target: string | null | undefined): boolean {
-  return target != null && /\/\.agents\/skills\//.test(target + "/");
-}
-
-/**
- * Classifies a single deployment for the small link marker shown next to its
- * harness chip: `shared-root` when it *is* the shared `.agents/skills` copy,
- * `linked-to-shared` when it's a symlink pointing into that shared root,
- * `broken` when its symlink target doesn't resolve, else `own`.
- */
-export function deploymentLinkKind(
-  deployment: Deployment,
-): "shared-root" | "linked-to-shared" | "own" | "broken" {
-  if (isUnresolvedDeployment(deployment)) return "broken";
-  if (deployment.agent === SHARED_AGENT_ID) return "shared-root";
-  if (deployment.is_symlink && isLinkedToSharedRoot(deployment.symlink_target)) {
-    return "linked-to-shared";
-  }
-  // A real directory (not a symlink) can still be the same folder as the
-  // shared root, reached through a linked root (e.g. a whole `.claude/skills`
-  // symlinked to `.agents/skills`) - see `Deployment.resolved_path`.
-  if (!deployment.is_symlink && isLinkedToSharedRoot(deployment.resolved_path)) {
-    return "linked-to-shared";
-  }
-  return "own";
-}
-
-/** Where a skill really lives, and who links to or copies it - see `SkillLocationCell`. */
-export interface LocationSummary {
-  /** The deployment under the shared root, when the skill has one; the global one when the skill
-   * has a shared root in more than one scope. */
-  truth: Deployment | null;
-  /** Deployments that are symlinks into the shared root. */
-  links: Deployment[];
-  /** Own deployments other than the shared-root truth - real directories, or healthy symlinks to somewhere outside the shared root. Two copies can drift. */
-  copies: Deployment[];
-  /** Deployments whose symlink doesn't resolve. */
-  broken: Deployment[];
-}
-
-/**
- * Groups `skill`'s own deployments (see `ownDeployments`) by their relation
- * to the shared `.agents/skills` root, for `SkillLocationCell`.
- */
-export function locationSummary(skill: InstalledSkill): LocationSummary {
-  const summary: LocationSummary = { truth: null, links: [], copies: [], broken: [] };
-  for (const deployment of ownDeployments(skill)) {
-    switch (deploymentLinkKind(deployment)) {
-      case "shared-root":
-        if (summary.truth === null) {
-          summary.truth = deployment;
-        } else if (summary.truth.scope !== "global" && deployment.scope === "global") {
-          summary.copies.push(summary.truth);
-          summary.truth = deployment;
-        } else {
-          summary.copies.push(deployment);
-        }
-        break;
-      case "linked-to-shared":
-        summary.links.push(deployment);
-        break;
-      case "broken":
-        summary.broken.push(deployment);
-        break;
-      case "own":
-        summary.copies.push(deployment);
-        break;
-    }
-  }
-  return summary;
+/** True for a copy in the shared `.agents/skills` root whose link, if it is one, resolves. */
+export function isResolvedSharedCopy(deployment: Deployment): boolean {
+  return deployment.agent === SHARED_AGENT_ID && !isUnresolvedDeployment(deployment);
 }
 
 /** `pickCompareDefaults`'s picks, either of which is unset when `candidates` is empty. */

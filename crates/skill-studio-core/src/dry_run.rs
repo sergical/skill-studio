@@ -9,6 +9,7 @@
 //! paths it would change.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::os::unix::ffi::OsStringExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -376,7 +377,16 @@ impl DryRunStore {
                         mode: fs.symlink_metadata(&at).ok().and_then(|facts| facts.mode),
                         relative: child,
                     }),
-                    _ => {}
+                    FileKind::Symlink => files.push(StageFile {
+                        bytes: fs
+                            .read_link(&at)
+                            .map_err(|e| CoreError::io(&at, e))?
+                            .into_os_string()
+                            .into_vec(),
+                        mode: Some(crate::fsops::LINK_MODE),
+                        relative: child,
+                    }),
+                    FileKind::Other => {}
                 }
             }
         }

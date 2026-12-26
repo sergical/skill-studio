@@ -8,7 +8,7 @@
 // ============================================================================
 
 use std::fs::OpenOptions;
-use std::io::{BufRead, Write};
+use std::io::Write;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -644,31 +644,6 @@ fn rotate_if_needed(log_path: &Path, app_data: &Path, rotate_at_bytes: u64) -> s
 /// start ([`trim_on_open`]) - matches unit 6.5's 30-day retention.
 const RETAIN: std::time::Duration = std::time::Duration::from_hours(720);
 
-/// Reads every parsable line of `<app_data_dir>/timing.jsonl` into a
-/// [`TimingRow`], for [`skill_studio_core::health::health_rollup`]. A line
-/// that fails to parse (a partial write, corrupt JSON) is skipped rather
-/// than aborting the whole read - `command_health` should never fail just
-/// because one old line is unreadable. A line from before this unit added
-/// `outcome`/`error` still parses; the missing fields default to `"ok"`/
-/// `None`.
-pub fn read_rows(app: &AppHandle) -> Vec<TimingRow> {
-    let Ok(app_data) = app.path().app_data_dir() else {
-        return Vec::new();
-    };
-    read_rows_from(&app_data.join("timing.jsonl"))
-}
-
-fn read_rows_from(log_path: &Path) -> Vec<TimingRow> {
-    let Ok(file) = std::fs::File::open(log_path) else {
-        return Vec::new();
-    };
-    std::io::BufReader::new(file)
-        .lines()
-        .map_while(Result::ok)
-        .filter_map(|line| record_to_row(&line))
-        .collect()
-}
-
 fn record_to_row(line: &str) -> Option<TimingRow> {
     let record: TimingRecord = serde_json::from_str(line).ok()?;
     let ts = chrono::DateTime::parse_from_rfc3339(&record.ts)
@@ -1072,68 +1047,6 @@ mod tests {
         assert_eq!(Vec::<AgentTarget>::new().outcome(), ("ok", None));
         assert_eq!(None::<SkillSnapshot>.outcome(), ("ok", None));
         assert_eq!(().outcome(), ("ok", None));
-    }
-
-    #[test]
-    fn read_rows_skips_unparsable_lines_and_carries_outcome_and_error_through() {
-        let temp = tempfile::tempdir().unwrap();
-        let log_path = temp.path().join("timing.jsonl");
-        append_record(
-            temp.path(),
-            "scan",
-            12,
-            &[],
-            "main",
-            "ok",
-            None,
-            ROTATE_AT_BYTES,
-        )
-        .unwrap();
-        append_record(
-            temp.path(),
-            "add_skill",
-            34,
-            &[],
-            "worker",
-            "error",
-            Some("disk full".to_string()),
-            ROTATE_AT_BYTES,
-        )
-        .unwrap();
-        // A line that isn't even JSON, as a partial write would leave.
-        let mut file = OpenOptions::new().append(true).open(&log_path).unwrap();
-        writeln!(file, "not json").unwrap();
-
-        let rows = read_rows_from(&log_path);
-        assert_eq!(rows.len(), 2, "the unparsable third line is skipped");
-        assert_eq!(rows[0].command, "scan");
-        assert_eq!(rows[0].outcome, Outcome::Ok);
-        assert_eq!(rows[0].error, None);
-        assert_eq!(rows[1].command, "add_skill");
-        assert_eq!(rows[1].outcome, Outcome::Error);
-        assert_eq!(rows[1].error, Some("disk full".to_string()));
-    }
-
-    #[test]
-    fn a_pre_upgrade_timing_row_without_an_outcome_parses_as_ok_or_names_the_dropped_row() {
-        let temp = tempfile::tempdir().unwrap();
-        let log_path = temp.path().join("timing.jsonl");
-        // A line written before this unit added `outcome`/`error` - the
-        // schema `append_record` wrote when the log had only these fields.
-        std::fs::write(
-            &log_path,
-            "{\"ts\":\"2024-01-01T00:00:00Z\",\"command\":\"scan\",\"elapsed_ms\":12,\"steps\":[],\"thread\":\"main\"}\n",
-        )
-        .unwrap();
-
-        let rows = read_rows_from(&log_path);
-        assert_eq!(
-            rows.len(),
-            1,
-            "the pre-upgrade row was dropped, not defaulted to ok"
-        );
-        assert_eq!(rows[0].outcome, Outcome::Ok);
-        assert_eq!(rows[0].error, None);
     }
 
     #[test]

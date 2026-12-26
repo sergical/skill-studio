@@ -970,8 +970,8 @@ pub trait HistoryStore: Send {
     /// permission bits. Used only when [`Self::read_manifest`] names a
     /// directory entry: a restore of a directory reads the whole subtree
     /// this way and replays it with [`crate::fsops::stage_files`]. A symlink
-    /// inside the backed-up tree is an
-    /// [`crate::error::ErrorCode::Unsupported`] error.
+    /// inside the backed-up tree is listed as its target, with
+    /// [`crate::fsops::LINK_MODE`].
     fn read_backup_files(
         &self,
         backup_dir: &str,

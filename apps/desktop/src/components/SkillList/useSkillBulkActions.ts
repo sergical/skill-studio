@@ -112,6 +112,7 @@ export function useSkillBulkActions(
     const plan = withoutRunningRows(requested, new Set(names));
     const nothingToRun = bulkDisabledReason(action, plan);
     if (nothingToRun) {
+      setRunning(null);
       addToast({ type: "info", title: nothingToRun });
       return;
     }

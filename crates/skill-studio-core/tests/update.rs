@@ -1662,6 +1662,39 @@ fn undoing_a_dotagents_update_refuses_over_an_edited_sibling_and_force_keeps_the
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: `alpha` has a shared copy and the user's own, different copy in
+/// Claude Code's folder; `npx skills update` rewrites both. Undo must bring
+/// the user's text back, and the links `npm install` made in the skill.
+/// Fails when only the shared copy was backed up, or when a link inside a
+/// backup stops the undo.
+#[test]
+fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_skill() {
+    let home = siblings_home("update_agent_copy_undo");
+    let bin = dir_of(&home, "alpha").join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink("../tsx/cli.mjs", bin.join("tsx")).unwrap();
+    let own = home.join(".claude/skills/alpha/SKILL.md");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let mine = "---\nname: alpha\ndescription: mine\n---\nMy own steps.\n";
+    std::fs::write(&own, mine).unwrap();
+    let npx = FakeNpxUpdateSpawner::new(home.clone(), "v2").copying_into(&[".claude/skills"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(npx)));
+    let outcome = ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap();
+    assert_ne!(std::fs::read_to_string(&own).unwrap(), mine);
+
+    undo(&rt, outcome.event_id, false).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), mine);
+    assert_eq!(
+        std::fs::read_link(bin.join("tsx")).unwrap(),
+        PathBuf::from("../tsx/cli.mjs")
+    );
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    assert!(skill_body(&home, "beta").contains("Body at v1"));
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
 fn walk_files(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {

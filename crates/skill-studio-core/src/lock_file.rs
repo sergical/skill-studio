@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, ErrorCode};
+use crate::identity::RootScope;
 use crate::ports::{confine, ExclusiveGuard, FileKind, ScopeFs};
 use crate::scope::NormalizedScope;
 use crate::tree_hash::{is_install_junk, tree_hash_ignoring_junk};
@@ -196,6 +197,27 @@ pub(crate) struct LockRowUndo {
 }
 
 impl LockRowUndo {
+    /// `skill`'s row as it is before the skills CLI writes it.
+    pub fn before_write(
+        fs: &dyn ScopeFs,
+        home: &Path,
+        scope: &RootScope,
+        skill: &str,
+    ) -> Result<Self, CoreError> {
+        let (path, version) = match scope {
+            RootScope::Global => (lock_file_path(home), 3),
+            RootScope::Project(project) => (project_lock_file_path(&project.0), 1),
+        };
+        let path = crate::ports::resolve_config_link(fs, &path)?;
+        Ok(Self {
+            previous: read_lock_entry_value(fs, &path, skill)?,
+            path,
+            skill: skill.to_owned(),
+            version,
+            expected: None,
+        })
+    }
+
     pub fn from_inverse(inverse: &serde_json::Value) -> Result<Option<Self>, CoreError> {
         inverse
             .get("lock_row_undo")

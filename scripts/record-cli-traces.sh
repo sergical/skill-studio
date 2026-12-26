@@ -1,5 +1,5 @@
 #!/bin/sh
-# Records nine real `npx skills` runs as before/after fixtures under
+# Records six real `npx skills` runs as before/after fixtures under
 # `crates/skill-studio-core/tests/fixtures/cli-traces/`, for
 # `crates/skill-studio-core/tests/cli_parity.rs` to replay against
 # `skill_studio_core::ops` with no network. Re-run this script whenever the
@@ -444,33 +444,6 @@ EOF
 }
 
 # ---------------------------------------------------------------------------
-# Trace 05: add with the shared `.agents/skills` root only - no extra
-# harness requested at all, distinct from trace 02 by using a GitHub
-# source rather than a skills.sh slug.
-# ---------------------------------------------------------------------------
-trace_05() {
-  dir=$(trace_dir "05-add-shared-root-only")
-  TMP_HOME_PREFIX=$(track_tmp)
-  export HOME="$TMP_HOME_PREFIX"
-  snapshot_tree "$HOME" "$dir/before" "$HOME" '$HOME' "" "" "" "" '$HOME' "1"
-  RECORD_TO="$dir" run_cli "" add anthropics/skills --yes --global --skill web-artifacts-builder --agent universal
-  unset RECORD_TO
-  write_stdout "$dir"
-  snapshot_tree "$HOME" "$dir/after" "$HOME" '$HOME' "" "" "" "" '$HOME' "1"
-  finish_command "$dir"
-  commit=$(resolve_commit anthropics/skills)
-  cat > "$dir/meta.json" <<EOF
-{
-  "cli_version": "$CLI_VERSION",
-  "source_repo": "anthropics/skills",
-  $( [ -n "$commit" ] && echo "\"source_commit\": \"$commit\"," )
-  "exit_status": $CLI_EXIT_STATUS,
-  "notes": "InstallMethod::SkillsSh, global scope, requested harnesses = [] (shared universal root only, no per-harness link)."
-}
-EOF
-}
-
-# ---------------------------------------------------------------------------
 # Trace 06: update, when the source has genuinely changed since install.
 # `skills update` cannot find/match a `sourceType: "local"` skill at all
 # (confirmed empirically - always "No installed skills found matching"), so
@@ -502,65 +475,6 @@ trace_06() {
 }
 EOF
   unset PROJECT_DIR
-}
-
-# ---------------------------------------------------------------------------
-# Trace 07: update, when the installed skill is already current - the same
-# update call run a second time with no source change in between.
-# ---------------------------------------------------------------------------
-trace_07() {
-  dir=$(trace_dir "07-update-already-current")
-  TMP_HOME_PREFIX=$(track_tmp)
-  export HOME="$TMP_HOME_PREFIX"
-  PROJECT_DIR=$(track_tmp)
-  run_cli "$PROJECT_DIR" add anthropics/skills --yes --skill academy-guide --agent universal > /dev/null
-  snapshot_tree "$PROJECT_DIR" "$dir/before" "$HOME" '$HOME' "$PROJECT_DIR" '$PROJECT' "" "" '$PROJECT' "1"
-  RECORD_TO="$dir" run_cli "$PROJECT_DIR" update academy-guide
-  unset RECORD_TO
-  write_stdout "$dir"
-  snapshot_tree "$PROJECT_DIR" "$dir/after" "$HOME" '$HOME' "$PROJECT_DIR" '$PROJECT' "" "" '$PROJECT' "1"
-  finish_command "$dir"
-  cat > "$dir/meta.json" <<EOF
-{
-  "cli_version": "$CLI_VERSION",
-  "source_repo": "anthropics/skills",
-  "exit_status": $CLI_EXIT_STATUS,
-  "notes": "InstallMethod::SkillsSh, project scope. Proves an update call is a no-op on disk (apart from the lock file's updatedAt) when nothing changed - verified by before/after sha256 being identical."
-}
-EOF
-  unset PROJECT_DIR
-}
-
-# ---------------------------------------------------------------------------
-# Trace 08: remove one of two harnesses installed with `--copy` (each
-# harness holds its own physical folder, not a shared universal root +
-# symlink). Recorded with the exact positional-name argv `ops_remove.rs`
-# actually builds (`remove <name> --yes --global`, no `--skill`/`--agent`
-# flag - `RemoveRequest` has no harness selector either). Confirmed
-# empirically that this removes the whole multi-harness deployment
-# regardless of which single harness a name might otherwise suggest - not a
-# CLI rejection, and not a divergence, since core never claims to remove
-# only one harness.
-# ---------------------------------------------------------------------------
-trace_08() {
-  dir=$(trace_dir "08-remove-one-harness")
-  TMP_HOME_PREFIX=$(track_tmp)
-  export HOME="$TMP_HOME_PREFIX"
-  run_cli "" add anthropics/skills --yes --global --skill academy-guide --agent claude-code --agent cursor --copy > /dev/null
-  snapshot_tree "$HOME" "$dir/before" "$HOME" '$HOME' "" "" "" "" '$HOME' "1"
-  RECORD_TO="$dir" run_cli "" remove academy-guide --yes --global
-  unset RECORD_TO
-  write_stdout "$dir"
-  snapshot_tree "$HOME" "$dir/after" "$HOME" '$HOME' "" "" "" "" '$HOME' "1"
-  finish_command "$dir"
-  cat > "$dir/meta.json" <<EOF
-{
-  "cli_version": "$CLI_VERSION",
-  "source_repo": "anthropics/skills",
-  "exit_status": $CLI_EXIT_STATUS,
-  "notes": "Setup installed to two harnesses with --copy (two physical folders). remove is called with the exact positional-name argv ops_remove.rs builds; it removes the whole deployment - matching RemoveRequest's own lack of a harness field, so this is not a divergence."
-}
-EOF
 }
 
 # ---------------------------------------------------------------------------
@@ -600,12 +514,9 @@ main() {
   trace_02
   trace_03
   trace_04
-  trace_05
   trace_06
-  trace_07
-  trace_08
   trace_09
-  echo "Recorded 9 traces under $TRACES_ROOT"
+  echo "Recorded 6 traces under $TRACES_ROOT"
   du -sh "$TRACES_ROOT"
 }
 

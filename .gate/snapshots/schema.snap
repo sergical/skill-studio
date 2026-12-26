@@ -1850,7 +1850,7 @@
         "description": "`SKILL.md` frontmatter, per the agentskills.io spec. Unknown keys are\nignored by default serde behavior, so agent-specific extensions in a\nskill's frontmatter don't break parsing.",
         "properties": {
           "allowed-tools": {
-            "description": "Comma-separated tool allowlist.",
+            "description": "Comma-separated tool allowlist. Agents also accept a YAML list.",
             "type": [
               "string",
               "null"
@@ -4552,7 +4552,7 @@
         "description": "`SKILL.md` frontmatter, per the agentskills.io spec. Unknown keys are\nignored by default serde behavior, so agent-specific extensions in a\nskill's frontmatter don't break parsing.",
         "properties": {
           "allowed-tools": {
-            "description": "Comma-separated tool allowlist.",
+            "description": "Comma-separated tool allowlist. Agents also accept a YAML list.",
             "type": [
               "string",
               "null"

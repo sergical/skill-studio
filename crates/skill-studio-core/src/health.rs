@@ -2,9 +2,8 @@
 //! [`crate::dto::CommandHealth`] per command name.
 //!
 //! The fold is pure over rows passed in - no file IO here, matching the
-//! core's ports-only IO rule. `timing_log::read_rows` (desktop) and the CLI's
-//! own reader parse the log's JSON lines into [`TimingRow`] before calling
-//! [`health_rollup`].
+//! core's ports-only IO rule. The CLI's reader parses the log's JSON lines into
+//! [`TimingRow`] before calling [`health_rollup`].
 //!
 //! Percentiles use nearest-rank: for a sorted-ascending list of `n`
 //! durations and a quantile `q`, the pth value where `p = ceil(q * n)`,

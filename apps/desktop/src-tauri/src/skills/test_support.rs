@@ -574,7 +574,7 @@ pub fn record_legacy_independent_copy(
         link,
     );
     std::fs::remove_file(link).map_err(error)?;
-    super::skill_fs::copy_dir_preserving_symlinks(&source, link)?;
+    super::skill_fs::copy_dir_all(&source, link)?;
     let staged = fingerprint_path(link);
     let record = serde_json::json!({
         "deployment_id": copy_id,

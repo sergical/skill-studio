@@ -212,7 +212,7 @@ pub(crate) fn split_body(
     }
 
     // The copies are written from the backup, which cannot carry a link.
-    if let Some(nested) = find_nested_symlink(fs, &deployment.path) {
+    if let Some(nested) = crate::ops_remove::find_nested_symlink(fs, &deployment.path) {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
             format!(
@@ -676,20 +676,4 @@ fn roll_back_split(
             let _ = crate::ops::recreate_link(rt, &session.guard, link, target);
         }
     }
-}
-
-fn find_nested_symlink(fs: &dyn ScopeFs, dir: &Path) -> Option<PathBuf> {
-    for entry in fs.read_dir(dir).ok()? {
-        let child = dir.join(&entry.name);
-        match entry.kind {
-            FileKind::Symlink => return Some(child),
-            FileKind::Dir => {
-                if let Some(found) = find_nested_symlink(fs, &child) {
-                    return Some(found);
-                }
-            }
-            FileKind::File | FileKind::Other => {}
-        }
-    }
-    None
 }

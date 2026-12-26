@@ -214,7 +214,7 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 - What the files hold. The model knows that the files were put back, not
   that the write reproduced the old tree byte for byte. One gap seen while
   reading the code, not checked here: `read_backup_files` in `history.rs`
-  returns regular files only, so an empty folder inside a backed-up skill
+  returns files and links only, so an empty folder inside a backed-up skill
   folder is not put back by an undo.
 - A file read that fails for a reason other than "not found". One place
   matters. When an undo has to remove the change's path, `restore_event_body`
@@ -242,17 +242,6 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   reverse.
 - Unpark, which also writes `reverted_by` on a park row (`ops.rs`,
   `unpark_body`).
-
-## What it has found
-
-[Issue 787](https://github.com/sergical/skill-studio/issues/787): the desktop's
-own Undo claimed a change before it recorded the restore row, and recorded a
-failed undo before it released the claim. An app that died in either gap left
-the change shown as undone for good. The desktop check broke `NoStrandedUndo`
-in 8 steps. The fix made the desktop use the core's order. Since
-[issue 572](https://github.com/sergical/skill-studio/issues/572) the desktop
-has no Undo of its own: Activity runs the core's, so the model has one
-writer.
 
 ## Files
 

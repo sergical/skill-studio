@@ -12,8 +12,6 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::skill_dto::InstallScope;
-
 /// Where a skill is installed relative to harness folders. Universal owns
 /// `.agents/skills`; Per harness owns an independent copy in one harness dir
 /// and never writes `.agents/skills`.
@@ -69,31 +67,6 @@ pub enum DeploymentMutability {
 
 /// Compatibility root label the scanner still emits for `.agents/skills`.
 pub const UNIVERSAL_ROOT_LABEL: &str = "shared";
-
-/// The Universal skills directory for `scope` under `home` or `project`.
-pub fn universal_skills_dir(
-    home: &Path,
-    scope: InstallScope,
-    project_path: Option<&Path>,
-) -> PathBuf {
-    match scope {
-        InstallScope::Global => home.join(".agents").join("skills"),
-        InstallScope::Project => project_path
-            .unwrap_or_else(|| Path::new(""))
-            .join(".agents")
-            .join("skills"),
-    }
-}
-
-/// The `.agents` directory that owns ledgers for a Universal skills root.
-pub fn agents_root_for_skills_dir(skills_dir: &Path) -> Option<PathBuf> {
-    let parent = skills_dir.parent()?;
-    if parent.file_name().and_then(|n| n.to_str()) == Some(".agents") {
-        Some(parent.to_path_buf())
-    } else {
-        None
-    }
-}
 
 /// Percent-encode `/` and `%` so a project path can sit in a single id slot.
 pub fn encode_id_path(path: &str) -> String {

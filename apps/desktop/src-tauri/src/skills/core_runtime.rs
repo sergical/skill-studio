@@ -86,10 +86,7 @@ pub fn build_runtime_write() -> Result<Runtime, String> {
 
 /// [`build_runtime_write`], but rooted at `home` and `data_root` given
 /// directly rather than read from the host, so a test can root it under a
-/// tempdir `home`. `pub` (not
-/// `pub(crate)`) so `tests/fix_parity.rs` can build the desktop side of its
-/// parity check with the desktop adapter's own runtime constructor instead
-/// of a hand-mirrored copy of it.
+/// tempdir `home`.
 pub fn build_runtime_write_at(home: &Path, data_root: &Path) -> Result<Runtime, String> {
     // `LoginShellToolLookup::new()` reads a process-wide cache (see its own
     // doc comment): the real `$SHELL -lic` probe still runs at most once no
@@ -103,8 +100,7 @@ pub fn build_runtime_write_at(home: &Path, data_root: &Path) -> Result<Runtime, 
 }
 
 /// This process's own `PATH`, split into directories. `pub` so test call
-/// sites (`tests/park_parity.rs`, `tests/fix_parity.rs`,
-/// `tests/undo_activity_history.rs`, and unit tests in `skill_fix.rs`,
+/// sites (`tests/park_parity.rs`, `tests/undo_activity_history.rs`, and unit tests in `skill_fix.rs`,
 /// `skill_doctor.rs`, `commands.rs`, `skill_refresh.rs`) can pass
 /// [`build_runtime_write_at_with_search_dirs`] a fixed, no-shell-spawn
 /// answer instead of `build_runtime_write_at`'s real login-shell probe: the

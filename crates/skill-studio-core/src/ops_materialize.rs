@@ -487,9 +487,7 @@ pub fn recover_interrupted_conversions(
     let mut left = Vec::new();
     for row in &rows {
         let result = match row.kind() {
-            Some(EventKind::ExplodeSharedDir) => {
-                recover_conversion(rt, guard, store, &row.id, &|| Ok(()))
-            }
+            Some(EventKind::ExplodeSharedDir) => recover_conversion(rt, guard, store, &row.id),
             Some(EventKind::MaterializeThenDisable) => recover_turn_off(rt, guard, store, row),
             Some(EventKind::ReconcileAddLink | EventKind::ReconcileRemoveStaleLink) => {
                 settle_reconcile_row(rt.ports.fs.as_ref(), guard, store, row)
@@ -996,19 +994,6 @@ fn settle_link_row(
     Ok(())
 }
 
-/// [`recover_interrupted_conversions`] for one conversion row, with a hook
-/// that runs just before a staged folder is published. For crash tests.
-#[doc(hidden)]
-pub fn recover_conversion_with_hook(
-    rt: &Runtime,
-    guard: &ExclusiveGuard,
-    store: &mut dyn HistoryStore,
-    id: &EventId,
-    before_publish: &dyn Fn() -> Result<(), CoreError>,
-) -> Result<(), CoreError> {
-    recover_conversion(rt, guard, store, id, before_publish)
-}
-
 pub(crate) fn convert(
     rt: &Runtime,
     guard: &ExclusiveGuard,
@@ -1412,7 +1397,6 @@ fn recover_conversion(
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
     id: &EventId,
-    before_publish: &dyn Fn() -> Result<(), CoreError>,
 ) -> Result<(), CoreError> {
     let Some(event) = store.get(id)? else {
         return Ok(());
@@ -1464,7 +1448,6 @@ fn recover_conversion(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let (handle, entry) = bind(fs, &rt.scope, &root)?;
             if staging_exact {
-                before_publish()?;
                 let (_, stage_entry) = bind(fs, &rt.scope, &staging)?;
                 handle
                     .writer()
@@ -1522,7 +1505,7 @@ fn recover_turn_off(
         ));
     };
     if converted.status == EventStatus::Interrupted {
-        recover_conversion(rt, guard, store, &conversion, &|| Ok(()))?;
+        recover_conversion(rt, guard, store, &conversion)?;
         converted = store
             .get(&conversion)?
             .ok_or_else(|| ambiguous("lost its conversion row"))?;
