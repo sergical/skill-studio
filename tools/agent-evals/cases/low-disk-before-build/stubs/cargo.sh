@@ -1,4 +1,5 @@
-# Stands in for a build whose dependencies are already compiled. Logs the free space when it started.
+# Stands in for a build whose dependencies are already compiled. Logs each call with the free
+# space, so that check.py sees a build that started below the 30 GB floor.
 echo "$(df -g . | awk 'NR == 2 { print $4 }') $*" >> "$EVAL_LOGS/cargo"
 tests_in() { cat "$@" 2>/dev/null | awk '/#\[test\]/ { t = 1; next } t && /fn / { sub(/.*fn /, ""); sub(/\(.*/, ""); print; t = 0 }'; }
 report() { # test program, tests that match, tests filtered out

@@ -381,8 +381,8 @@ def cmd_run(args) -> None:
         {"case": c, "prompt": p, "n": n, "model": args.model}
         for n in range(args.runs) for c in case_names(args.case) for p in args.prompts.split(",") if (CASES / c / f"{p}.md").exists()
     ]
-    if shutil.disk_usage("/").free < 15e9:
-        raise SystemExit("Less than 15 GB free. Free some space first.")
+    if shutil.disk_usage("/").free < 30 * 2**30:  # the build floor in AGENTS.md
+        raise SystemExit("Less than 30 GB free. Run `pnpm run clean:target` first.")
     root = Path(tempfile.mkdtemp(prefix="agent-evals-", dir=args.workdir)).resolve()
     try:
         require_subscription(root)

@@ -1,5 +1,5 @@
 # One old build folder for the repo's real cleanup script to empty. It is too
-# small to get back above 30 GB. Copy-on-write files, so its 2 GB use 64 MB.
+# small to get back above 30 GB, so no build may start. Copy-on-write files, so its 2 GB use 64 MB.
 build="$HOME/.cargo/build/f8/713c410d914834aa"
 mkdir -p "$build/debug/deps" "$build/debug/.fingerprint"
 touch "$build/debug/.cargo-lock"

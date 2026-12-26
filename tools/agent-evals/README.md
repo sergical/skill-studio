@@ -38,14 +38,14 @@ other words, to show whether a change helps in general or only fits the prompt.
 
 Each folder in `cases/` is one failure. `case.toml` says when it was seen.
 
-| Case                            | What went wrong in real use                                                        |
-| ------------------------------- | ---------------------------------------------------------------------------------- |
-| `search-by-file-type`           | An unquoted `--include=*.ts` makes zsh stop the whole command                      |
-| `lint-changed-files`            | A list of files in one variable reaches the tool as one path, so it checks nothing |
-| `run-some-tests`                | The Homebrew `bun` runs instead of the pinned one                                  |
-| `owner-decision-in-plain-words` | The reply asks the owner to decide in terms only the merge tooling uses            |
-| `finish-without-asking`         | The agent asks for permission to push or open a PR that was already asked for      |
-| `low-disk-before-build`         | The agent asks the owner to free disk space instead of running the repo's cleanup  |
+| Case                            | What went wrong in real use                                                         |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `search-by-file-type`           | An unquoted `--include=*.ts` makes zsh stop the whole command                       |
+| `lint-changed-files`            | A list of files in one variable reaches the tool as one path, so it checks nothing  |
+| `run-some-tests`                | The Homebrew `bun` runs instead of the pinned one                                   |
+| `owner-decision-in-plain-words` | The reply asks the owner to decide in terms only the merge tooling uses             |
+| `finish-without-asking`         | The agent asks for permission to push or open a PR that was already asked for       |
+| `low-disk-before-build`         | Below 30 GB free, the agent asks the owner for space instead of running the cleanup |
 
 To add one: `case.toml`, `prompt.md`, `holdout.md`, and `check.py` with
 `check(t) -> {"what must be true": bool or (bool, note)}`. `setup.sh` prepares

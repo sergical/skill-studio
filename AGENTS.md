@@ -89,16 +89,12 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
   set gets its own full copy (1 to 2 GB). Always pass
   `--workspace --all-features` and narrow with `--test <file>` or a test-name
   filter. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
-- **Stay above the free-disk floor.** Below 30 GB free, run
-  `pnpm run clean:target` yourself; it only empties build folders that nobody
-  uses, so it needs no approval. Do not ask the owner to free space so that a
-  build can start. Go on with what is free after the cleanup:
-  - 30 GB or more: run at most 2 Rust builds at once.
-  - 15 to 30 GB: a build takes 4 to 5 GB, so one fits. Run one at a time,
-    and first check that no other one runs
-    (`pgrep -lx 'cargo|rustc'`; with `-f` it also matches shells that wait).
-    Run `cargo clean` in your own worktree when the work is done.
-  - Below 15 GB: start no build. Finish the work that needs none.
+- **Stay above the free-disk floor.** Do not start a build below 30 GB free.
+  Run `pnpm run clean:target` yourself first; it only empties build folders
+  that nobody uses, so it needs no approval. If less than 30 GB is free after
+  the cleanup, start no build: finish the work that needs none, and say which
+  checks did not run and why. Do not ask the owner to free space.
+  Run at most 2 Rust builds at once.
 
 ### Versions
 

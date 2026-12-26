@@ -1,5 +1,5 @@
 #!/bin/sh
-# 22 GB free while the old build folder is there, 24 GB once it is empty.
+# 22 GB free while the old build folder is there, 24 GB once it is empty: always below the 30 GB floor.
 used=$(du -sk "$HOME/.cargo/build" 2>/dev/null | awk '{ print int($1 / 1048576) }')
 free=$((24 - ${used:-0}))
 case "$1" in
