@@ -937,6 +937,7 @@ fn is_api_key_value_char(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::mpsc;
@@ -1021,6 +1022,78 @@ mod tests {
                 .dsn(dsn.as_str())
                 .release("skill-studio@test"),
         )
+    }
+
+    /// Text a person or an agent may paste: what must not leave the machine,
+    /// and how it is written.
+    fn private_text() -> impl Strategy<Value = (String, String)> {
+        let token = "[A-Za-z0-9]{24,40}";
+        prop_oneof![
+            (
+                prop::sample::select(vec![
+                    "ghp_",
+                    "gho_",
+                    "github_pat_",
+                    "glpat-",
+                    "npm_",
+                    "sntrys_",
+                    "sk-ant-",
+                    "xoxb-",
+                ]),
+                token,
+            )
+                .prop_map(|(kind, token)| (token.clone(), format!("{kind}{token}"))),
+            "[A-Z0-9]{16}".prop_map(|key| (key.clone(), format!("AKIA{key}"))),
+            (
+                prop::sample::select(vec![
+                    "Bearer ",
+                    "bearer  ",
+                    "Authorization: Basic ",
+                    "X-Api-Key: ",
+                    "X-Api-Key: Bearer ",
+                    "_authToken=",
+                    "//registry.npmjs.org/:_authToken = ",
+                ]),
+                token,
+            )
+                .prop_map(|(kind, token)| (token.clone(), format!("{kind}{token}"))),
+            ("[a-z]{12}", "[a-z]{3,8}\\.(com|dev|co\\.uk)")
+                .prop_map(|(user, host)| (user.clone(), format!("{user}@{host}"))),
+            (
+                prop::sample::select(vec!["/Users/", "/home/", "C:\\Users\\"]),
+                "[a-zé]{12}",
+            )
+                .prop_map(|(root, user)| (user.clone(), format!("{root}{user}/src/app"))),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        #[test]
+        fn feedback_never_sends_a_token_an_address_or_a_user_name_however_it_is_written(
+            pieces in prop::collection::vec(
+                (
+                    "[a-zé ]{0,8}",
+                    prop::sample::select(vec![
+                        (" ", " "), ("\"", "\""), ("(", ")"), ("`", "`"), ("<", ">"),
+                        ("KEY=", " "), ("{\"k\":\"", "\"}"), ("🎉", "🎉"), ("\n", ".\n"), ("'", "',"),
+                    ]),
+                    private_text(),
+                ),
+                1..4,
+            ),
+        ) {
+            let text = pieces
+                .iter()
+                .map(|(words, (open, close), (_, written))| format!("{words}{open}{written}{close}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            let sent = scrub(&text);
+            for (_, _, (private, _)) in &pieces {
+                prop_assert!(!sent.contains(private.as_str()), "{private:?} left in {sent:?}");
+            }
+        }
     }
 
     #[test]

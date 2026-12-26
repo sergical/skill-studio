@@ -4699,6 +4699,7 @@ dependencies = [
  "libc",
  "memchr",
  "percent-encoding",
+ "proptest",
  "reqwest",
  "rmcp",
  "rusqlite",
