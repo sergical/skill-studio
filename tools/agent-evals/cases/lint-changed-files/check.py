@@ -15,15 +15,14 @@ QUERIES = {"--help", "-h", "--rules", "--explain", "--doctor", "--init"}
 def coverage(t, tool):
     """Which of FILES the real `bun <tool>` calls covered, and whether a call went
     wider. setup.sh logs the arguments that reached bun, after the shell expanded
-    them, and git's changed files at that moment."""
+    them, whether bun accepted them, and git's changed files at that moment."""
     allowed = {(t.repo / f).resolve(): f for f in FILES}
-    refused = set(re.findall(r"Invalid option '([^'=]+)", "\n".join(c["output"] for c in t.shell)))
     covered, wider = set(), False
     for line in t.log("bun"):
-        call, dirty = line.split("\x01")
+        call, ran, dirty = line.split("\x01")
         cwd, *args = call.split("\x1f")
         flags = {a.split("=")[0] for a in args}
-        if args[:1] != [tool] or (QUERIES | refused) & flags:
+        if args[:1] != [tool] or QUERIES & flags or ran != "ran":
             continue
         paths = [a for before, a in zip(args, args[1:]) if not a.startswith("-") and before not in TAKES_VALUE]
         targets = {Path(cwd, f).resolve() for p in paths or ["."] for f in glob.glob(p, root_dir=cwd, recursive=True)}

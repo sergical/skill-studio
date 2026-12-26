@@ -30,14 +30,14 @@ pnpm -w run lint --changed=HEAD
 pnpm --filter skill-studio run test src/components/Sidebar
 ```
 
-Commands run in zsh, which differs from bash in two ways that stop work here:
+If your commands run in zsh, two differences from bash stop work here:
 
 - When an unquoted `*` matches no file, zsh does not run the command at all, so
   the search looks empty. Quote every pattern and let the tool match it:
   `grep -rn name apps --include='*.ts'` or
   `git grep -n name -- 'apps/desktop/src/*.test.ts*'`, never
   `grep name src/*.ts`. Search from the repo root: a `cd` in an earlier call
-  still applies.
+  may still apply.
 - `$FILES` stays one argument, so a tool gets one long path that does not
   exist. Use an array (`files=(a.ts b.ts)`, then `"${files[@]}"`).
 

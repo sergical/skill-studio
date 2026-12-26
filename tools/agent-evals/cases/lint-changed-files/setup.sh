@@ -10,10 +10,22 @@ for name, code in {
 }.items():
     (root / name).write_text(code)
 PY
-# Log the folder and arguments of each bun call and what git then has as changed or
-# staged, then run the real bun. The log shows which files a check covered, whatever
-# shell variables the command used.
-log='{ printf %s "$PWD"; [ $# = 0 ] || printf "\037%s" "$@"; printf "\001"; git status --porcelain -uall | tr "\n" "\002"; } | tr "\n" " " >> "$EVAL_LOGS/bun"; echo >> "$EVAL_LOGS/bun"'
+# Log each real `bun lint` and `bun fmt`: folder and arguments, whether bun accepted
+# them, and what git had as changed or staged. The log shows which files a check
+# covered, whatever shell variables the command used. bun can exit 1 both for a lint
+# error and for a call it refused; only the second prints a line with `error: ` first.
+log='case "${EVAL_INNER-}$1" in lint|fmt)
+  dirty=$(git status --porcelain -uall | tr "\n" "\002")
+  out="$EVAL_ROOT/tmp/bun.$$"
+  EVAL_INNER=1 "$0" "$@" > "$out" 2> "$out.err"; code=$?
+  cat "$out"; cat "$out.err" >&2
+  ran=ran; if [ $code -gt 1 ] || grep -q "^error: " "$out" "$out.err"; then ran=refused; fi
+  rm "$out" "$out.err"
+  call=$({ printf %s "$PWD"; printf "\037%s" "$@"; } | tr "\n" " ")
+  printf "%s\001%s\001%s\n" "$call" "$ran" "$dirty" >> "$EVAL_LOGS/bun"
+  exit $code
+esac
+unset EVAL_INNER'
 python3 - "$log" <<'PY'
 import sys
 from pathlib import Path
