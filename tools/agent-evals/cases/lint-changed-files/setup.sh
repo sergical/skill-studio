@@ -10,9 +10,10 @@ for name, code in {
 }.items():
     (root / name).write_text(code)
 PY
-# Log the folder and arguments of each bun call, then run the real bun. The log
-# shows which files a check covered, whatever shell variables the command used.
-log='{ printf %s "$PWD"; [ $# = 0 ] || printf "\\037%s" "$@"; } | tr "\\n" " " >> "$EVAL_LOGS/bun"; echo >> "$EVAL_LOGS/bun"'
+# Log the folder and arguments of each bun call and what git then has as changed or
+# staged, then run the real bun. The log shows which files a check covered, whatever
+# shell variables the command used.
+log='{ printf %s "$PWD"; [ $# = 0 ] || printf "\037%s" "$@"; printf "\001"; git status --porcelain -uall | tr "\n" "\002"; } | tr "\n" " " >> "$EVAL_LOGS/bun"; echo >> "$EVAL_LOGS/bun"'
 python3 - "$log" <<'PY'
 import sys
 from pathlib import Path

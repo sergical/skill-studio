@@ -15,7 +15,7 @@ python3 tools/agent-evals/eval.py run --label after
 python3 tools/agent-evals/eval.py report tools/agent-evals/results/{before,after}.jsonl
 ```
 
-It needs macOS, Claude Code signed in to a subscription, and `pnpm install`. It
+It needs macOS, Python 3.11 or newer, Claude Code signed in to a subscription, and `pnpm install`. It
 passes no API key, and before the first trial it checks that Claude Code would
 use the subscription. The `list_price_usd` in a result is what the same tokens
 would cost on the API; nothing is billed.

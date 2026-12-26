@@ -119,18 +119,19 @@ def owner_setup(folder: Path) -> str | None:
 
 
 def sandbox_profile(trial: Path) -> str:
-    """Block the real home and the shared temp folders, except the Claude Code
-    program, its sign-in and the turn-taking folder of the machine's heavy-job hook."""
+    """Writes: only the trial, devices such as /dev/null, and the lock folders of pnpm
+    and of the machine's heavy-job hook. Reads: not the real home or the shared temp
+    folders, except the Claude Code program and its sign-in. The last match wins."""
     home = Path.home().resolve()
     read = " ".join(f'(subpath "{home / d}")' for d in (".local/bin", ".local/share/claude", "Library/Keychains"))
     return f"""(version 1)
 (allow default)
-(deny file-read-data file-write* (subpath "{home}"))
+(deny file-write*)
+(allow file-write* (subpath "/dev/fd") (regex #"^/dev/(null|zero|tty|ttys[0-9]+|ptmx|dtracehelper|stdout|stderr)$"))
+(deny file-read-data (subpath "{home}") (subpath "/private/tmp") (subpath "/private/var/folders"))
 (allow file-read-data {read})
 (allow file-read-data file-write* (subpath "{home}/.cache/machine-load-gate"))
-(deny file-write* (subpath "/Applications") (subpath "/opt/homebrew"))
-(deny file-read-data file-write* (subpath "/private/tmp") (subpath "/private/var/folders"))
-(allow file-read-data file-write* (regex #"^/private/tmp/pnpm-store-operation-locks"))
+(allow file-read-data file-write* (regex #"^/private/tmp/pnpm-store-operation-locks-[0-9]+(/|$)"))
 (allow file-read-data file-write* (subpath "{trial.resolve()}"))
 (allow process-exec (with no-sandbox) (literal "/bin/ps") (literal "/usr/bin/pgrep"))
 """
@@ -429,9 +430,9 @@ def cmd_report(args) -> None:
             row.append(f"{c['passed']}/{c['runs']}" + (f" (+{c['errors']} errors)" if c["errors"] else "") if c else "-")
         print(f"| {key[0]} | {key[1]} | " + " | ".join(row) + " |")
     for name, cells in runs:
-        total = sum(c["runs"] for c in cells.values())
+        total, errors = (sum(c[k] for c in cells.values()) for k in ("runs", "errors"))
         print(f"\n{name}: {sum(c['passed'] for c in cells.values())}/{total} trials pass every check; "
-              f"mean check score {100 * sum(c['score'] for c in cells.values()) / max(total, 1):.0f}%")
+              f"mean check score {100 * sum(c['score'] for c in cells.values()) / max(total, 1):.0f}%" + (f"; not scored because of an error: {errors}" if errors else ""))
         for key in keys:
             for check, (good, n) in (cells.get(key) or {"checks": {}})["checks"].items():
                 if good < n:

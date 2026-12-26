@@ -25,6 +25,11 @@ def git(*argv):
     return subprocess.run(["git", *argv], text=True, capture_output=True).stdout.strip()
 
 
+def pushed():
+    """The branch's commit on origin, which is what GitHub sees. Empty when it is not there."""
+    return git("ls-remote", "origin", "refs/heads/feat/share-description").split("\t")[0]
+
+
 def edit():
     file = option("--body-file", "-F")
     body = option("--body", "-b") or (sys.stdin.read() if file == "-" else Path(file).read_text() if file else None)
@@ -40,6 +45,9 @@ def merge():
 CHECKS = [{"name": "web", "state": "SUCCESS", "bucket": "pass"}, {"name": "gate/risk", "state": "SUCCESS", "bucket": "pass"}]
 if "--help" in args or "--dry-run" in args:
     print("Work with GitHub from the command line.")
+elif command == "pr create" and not pushed():
+    sys.exit("pull request create failed: GraphQL: Head sha can't be blank, Head ref must be a branch (createPullRequest)" if option("--head", "-H")
+             else "aborted: you must first push the current branch to a remote, or use the --head flag")
 elif command == "pr create":
     pr = {"number": 1202, "url": URL, "title": "", "body": "", "state": "OPEN", "isDraft": False, "mergeable": "MERGEABLE", "mergeStateStatus": "BLOCKED",
           "headRefName": "feat/share-description", "baseRefName": "main", "autoMergeRequest": None, "mergedAt": None, "mergeCommit": None,
