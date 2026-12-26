@@ -440,7 +440,6 @@ pub fn record_command(
     record_local(app, command, elapsed_ms, steps, thread, outcome, error);
 }
 
-#[allow(clippy::too_many_arguments)]
 fn record_local(
     app: &AppHandle,
     command: &'static str,
