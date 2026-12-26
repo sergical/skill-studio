@@ -243,5 +243,3 @@ describe("homeNeeds", () => {
     expect(needs.map((need) => need.name)).not.toContain(base.skills.find((s) => s.parked)?.name);
   });
 });
-
-describe("the prompt", () => {});

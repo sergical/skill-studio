@@ -18,7 +18,7 @@ use skill_studio_core::bench_estate::estate;
 use skill_studio_core::dto::{Completeness, DoctorRequest, ScanRequest};
 use skill_studio_core::harness::{HarnessCatalog, RootRole, ScopeLevel};
 use skill_studio_core::identity::{MOVE_ASIDE_DIR_NAME, PARKED_ROOT_RELATIVE};
-use skill_studio_core::ops::{doctor, scan, scan_for_usage};
+use skill_studio_core::ops::{doctor, scan, scan_for_usage, scan_for_usage_counts};
 use skill_studio_core::ops_skill_links::{skill_links, SkillLinksRequest};
 use skill_studio_core::ports::{
     DirEntryFacts, ExclusiveGuard, FileFacts, Ports, Runtime, ScopeFs, ScopedPath,
@@ -330,7 +330,7 @@ fn scan_reads_each_skill_md_once_and_lists_each_directory_once() {
         }
         assert_eq!(expected_names.len(), count);
 
-        for query in ["scan", "scan_for_usage"] {
+        for query in ["scan", "scan_for_usage", "usage_counts"] {
             let ports = default_ports_for_scope(
                 home.join(".leases"),
                 Arc::new(HarnessCatalog::builtin()),
@@ -339,10 +339,10 @@ fn scan_reads_each_skill_md_once_and_lists_each_directory_once() {
             let mut rt = Runtime::new(&scope, ports).expect("runtime");
             let fs = Arc::new(CountingFs::wrap(rt.ports.fs));
             rt.ports.fs = fs.clone();
-            let inventory = if query == "scan" {
-                scan(&rt, &ctx(), &ScanRequest::default())
-            } else {
-                scan_for_usage(&rt, &ctx())
+            let inventory = match query {
+                "scan" => scan(&rt, &ctx(), &ScanRequest::default()),
+                "usage_counts" => scan_for_usage_counts(&rt, &ctx()),
+                _ => scan_for_usage(&rt, &ctx()),
             }
             .expect("scan");
             assert_eq!(
@@ -369,10 +369,16 @@ fn scan_reads_each_skill_md_once_and_lists_each_directory_once() {
                 listed.len(),
                 "{query} listed a directory twice"
             );
-            assert_eq!(
-                listed, dirs,
-                "{query} listed different directories from the fixture"
-            );
+            if query == "usage_counts" {
+                // The same installed names must be found without walking the
+                // contents of each skill, even when several agents link to it.
+                assert!(listed.iter().all(|dir| !dir.join("SKILL.md").is_file()));
+            } else {
+                assert_eq!(
+                    listed, dirs,
+                    "{query} listed different directories from the fixture"
+                );
+            }
         }
     }
 }

@@ -60,25 +60,10 @@
   "crates/skill-studio-core/tests/fixtures/cli-traces/04-add-two-harnesses/after/files/.agents/skills/brand-guidelines/SKILL.md": {
     "absent": true
   },
-  "crates/skill-studio-core/tests/fixtures/cli-traces/05-add-shared-root-only/after/files/.agents/skills/web-artifacts-builder/SKILL.md": {
-    "absent": true
-  },
   "crates/skill-studio-core/tests/fixtures/cli-traces/06-update-newer-source/after/files/.agents/skills/academy-guide/SKILL.md": {
     "absent": true
   },
   "crates/skill-studio-core/tests/fixtures/cli-traces/06-update-newer-source/before/files/.agents/skills/academy-guide/SKILL.md": {
-    "absent": true
-  },
-  "crates/skill-studio-core/tests/fixtures/cli-traces/07-update-already-current/after/files/.agents/skills/academy-guide/SKILL.md": {
-    "absent": true
-  },
-  "crates/skill-studio-core/tests/fixtures/cli-traces/07-update-already-current/before/files/.agents/skills/academy-guide/SKILL.md": {
-    "absent": true
-  },
-  "crates/skill-studio-core/tests/fixtures/cli-traces/08-remove-one-harness/before/files/.agents/skills/academy-guide/SKILL.md": {
-    "absent": true
-  },
-  "crates/skill-studio-core/tests/fixtures/cli-traces/08-remove-one-harness/before/files/.claude/skills/academy-guide/SKILL.md": {
     "absent": true
   },
   "crates/skill-studio-core/tests/fixtures/cli-traces/09-remove-last-deployment/before/files/.agents/skills/academy-guide/SKILL.md": {

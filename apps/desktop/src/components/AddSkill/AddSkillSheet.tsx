@@ -391,11 +391,14 @@ function useGithubSkillListing(
   const key = target ? `${repo}|${path ?? ""}|${ref ?? ""}` : null;
 
   const [result, setResult] = useState<ListingResult | null>(null);
-  const [retryKey, setRetryKey] = useState<string | null>(null);
+  const [retry, setRetry] = useState<{ key: string | null; count: number }>({
+    key: null,
+    count: 0,
+  });
   const [listingCache, setListingCache] = useState(() => new Map<string, GithubSkillListing>());
   const requestIdRef = useRef(0);
-  const forceRefresh = key !== null && retryKey === key;
-  const requestKey = key ? `${key}|${forceRefresh ? "refresh" : "cached"}` : null;
+  const forceRefresh = key !== null && retry.key === key;
+  const requestKey = key ? `${key}|${forceRefresh ? `refresh ${retry.count}` : "cached"}` : null;
   const cached = key && !forceRefresh ? listingCache.get(key) : undefined;
   const state = deriveListingState(key, repo, cached, result, requestKey);
 
@@ -419,7 +422,7 @@ function useGithubSkillListing(
     return () => clearTimeout(timer);
   }, [key, repo, path, ref, forceRefresh, requestKey, cached]);
 
-  return { ...state, retry: () => setRetryKey(key) };
+  return { ...state, retry: () => setRetry(({ count }) => ({ key, count: count + 1 })) };
 }
 
 /** One picker row: name, then its repo-relative path as a caption. */

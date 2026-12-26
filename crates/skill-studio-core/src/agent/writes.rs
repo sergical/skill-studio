@@ -79,6 +79,15 @@ pub struct WriteAnswer {
     /// For `fix`: problems it could not fix, and why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<Left>,
+    /// For `update`: skills left alone because their source has nothing newer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up_to_date: Option<usize>,
+    /// For `update`: skills it did not update, by reason, most first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<SkippedSkills>,
+    /// How many reasons, when `skipped` was cut to fit the size limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skipped_total: Option<usize>,
     /// The item that failed after the call checked every item. The items
     /// before it changed; `undo` reverses them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -213,6 +222,20 @@ pub struct Left {
     pub why: String,
 }
 
+/// Skills `update` left alone for one reason.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SkippedSkills {
+    /// Why. It can quote names, paths and commands.
+    #[schemars(extend("x-untrusted" = true))]
+    pub why: String,
+    /// How many skills.
+    pub total: usize,
+    /// The first of them by name; every one with `detail: "full"`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub skills: Vec<String>,
+}
+
 /// An item that was already as asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Unchanged {
@@ -274,7 +297,7 @@ impl WriteAnswer {
         // Collect folder warnings before turning a total failure into an
         // error, so MCP and desktop still see them on the failed response.
         let answer = self.with_reconcile_warnings(ctx);
-        if answer.changed.is_empty() {
+        if answer.changed.is_empty() && ids.is_empty() {
             if let Some(failed) = &answer.failed {
                 let mut error =
                     CoreError::new(failed.code, format!("{}: {}", failed.skill, failed.message));
@@ -303,10 +326,11 @@ impl WriteAnswer {
         self
     }
 
-    /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then
-    /// `warnings` and `not_tried`, from the end until the answer fits
-    /// `detail`. The outcome, `failed`, `undo` and the count of changes
-    /// always stay.
+    /// Cuts `unchanged`, then `left`, then `files`, then `changed`, then the
+    /// names in `skipped`, from the end until the answer fits `detail`. Then
+    /// it shortens the message of `failed`, and cuts `skipped`, `warnings`
+    /// and `not_tried` last. The outcome, `failed`, `undo` and the counts always
+    /// stay: an answer that does not fit would hide a change that was made.
     pub(crate) fn fit(mut self, detail: AnswerDetail) -> Self {
         let budget = detail.budget_bytes().saturating_sub(RESERVE_BYTES);
         let size = |answer: &Self| serde_json::to_string(answer).map_or(0, |text| text.len());
@@ -328,6 +352,30 @@ impl WriteAnswer {
         while size(&self) > budget && !self.changed.is_empty() {
             self.changed.pop();
             self.changed_total = Some(total);
+        }
+        while size(&self) > budget {
+            let Some(longest) = self
+                .skipped
+                .iter_mut()
+                .max_by_key(|group| group.skills.len())
+                .filter(|group| !group.skills.is_empty())
+            else {
+                break;
+            };
+            longest.skills.pop();
+        }
+        while size(&self) > budget {
+            let Some(failed) = self.failed.as_mut().filter(|f| f.message.len() > 200) else {
+                break;
+            };
+            let half = failed.message.floor_char_boundary(failed.message.len() / 2);
+            failed.message.truncate(half);
+            failed.message.push('…');
+        }
+        let reasons = self.skipped.len();
+        while size(&self) > budget && !self.skipped.is_empty() {
+            self.skipped.pop();
+            self.skipped_total = Some(reasons);
         }
         while size(&self) > budget && !self.warnings.is_empty() {
             self.warnings.pop();
@@ -710,4 +758,59 @@ fn redoable(rt: &Runtime, ids: &[EventId]) -> Result<Vec<EventId>, CoreError> {
         }
     }
     Ok(kept)
+}
+
+#[cfg(test)]
+mod tests {
+    use proptest::prelude::*;
+
+    use super::*;
+
+    proptest! {
+        /// A long answer is cut, never lost: whatever an update of up to 100
+        /// skills changed, skipped or failed at, the answer fits the limit and
+        /// still holds the undo handle, the failure and every count.
+        #[test]
+        fn a_write_answer_always_fits_and_keeps_its_undo_and_counts(
+            changes in 0..=100_usize,
+            reasons in proptest::collection::vec(("[a-z\"é ]{1,300}", 1..=20_usize), 0..12),
+            warnings in proptest::collection::vec("[a-z\"é ]{1,300}", 0..12),
+            failure in proptest::option::of("[a-z\"é\n]{1,9000}"),
+            full in any::<bool>(),
+        ) {
+            let detail = if full { AnswerDetail::Full } else { AnswerDetail::Default };
+            let ids: Vec<_> = (0..changes).map(|n| EventId(format!("{n:026}"))).collect();
+            let answer = WriteAnswer {
+                changed: (0..changes)
+                    .map(|n| Change { skill: format!("skill-{n}"), ..Change::default() })
+                    .collect(),
+                skipped: reasons
+                    .iter()
+                    .map(|(why, total)| SkippedSkills {
+                        why: why.clone(),
+                        total: *total,
+                        skills: (0..*total).map(|n| format!("skipped-{n}")).collect(),
+                    })
+                    .collect(),
+                warnings,
+                failed: failure.map(|message| Failed {
+                    skill: "broken".to_owned(),
+                    code: ErrorCode::Internal,
+                    message,
+                }),
+                ..WriteAnswer::default()
+            }
+            .with_undo(&ids);
+            let undo = answer.undo.clone();
+            let failed = answer.failed.is_some();
+            let cut = answer.fit(detail);
+            prop_assert!(serde_json::to_string(&cut).unwrap().len() < detail.budget_bytes());
+            prop_assert_eq!(cut.undo, undo);
+            prop_assert_eq!(cut.failed.is_some(), failed);
+            prop_assert_eq!(cut.changed_total.unwrap_or(cut.changed.len()), changes);
+            prop_assert_eq!(cut.skipped_total.unwrap_or(cut.skipped.len()), reasons.len());
+            let message = cut.failed.map_or(0, |failed| failed.message.len());
+            prop_assert!(cut.skipped_total.is_none() || message < 300);
+        }
+    }
 }

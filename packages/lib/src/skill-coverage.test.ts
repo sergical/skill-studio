@@ -9,7 +9,6 @@ import {
   agentMatrix,
   agentIdFromDeploymentLabel,
   deploymentLabelFromAgentId,
-  locationSummary,
   pickCompareDefaults,
   resolveCompareSelection,
   skillVisibleToAgent,
@@ -118,74 +117,6 @@ describe("agent label <-> id", () => {
         if (!knownIds.has(text)) expect(deploymentLabelFromAgentId(text)).toBe(text);
       }),
     );
-  });
-});
-
-describe("locationSummary", () => {
-  it("puts the Universal deployment in truth", () => {
-    const skill = fixtureSkill({
-      deployments: [fixtureDeployment({ agent: "shared", path: "/home/.agents/skills/find-bugs" })],
-    });
-    expect(locationSummary(skill).truth?.agent).toBe("shared");
-  });
-
-  it("groups a symlink into the Universal root as a link", () => {
-    const skill = fixtureSkill({
-      deployments: [
-        fixtureDeployment({
-          agent: "Codex",
-          is_symlink: true,
-          symlink_target: "/home/.agents/skills/find-bugs",
-        }),
-      ],
-    });
-    const summary = locationSummary(skill);
-    expect(summary.links.map((d) => d.agent)).toEqual(["Codex"]);
-    expect(summary.truth).toBeNull();
-  });
-
-  it("groups a real (non-symlink) own directory as a copy", () => {
-    const skill = fixtureSkill({
-      deployments: [fixtureDeployment({ agent: "Claude Code", is_symlink: false })],
-    });
-    expect(locationSummary(skill).copies.map((d) => d.agent)).toEqual(["Claude Code"]);
-  });
-
-  it("groups a healthy symlink outside the Universal root as a copy", () => {
-    const skill = fixtureSkill({
-      deployments: [
-        fixtureDeployment({
-          agent: "Claude Code",
-          is_symlink: true,
-          symlink_target: "/home/src/skills-repo/find-bugs",
-        }),
-      ],
-    });
-    expect(locationSummary(skill).copies.map((d) => d.agent)).toEqual(["Claude Code"]);
-  });
-
-  it("groups an unresolved symlink as broken", () => {
-    const skill = fixtureSkill({
-      deployments: [
-        fixtureDeployment({ agent: "Claude Code", is_symlink: true, symlink_is_broken: true }),
-      ],
-    });
-    expect(locationSummary(skill).broken.map((d) => d.agent)).toEqual(["Claude Code"]);
-  });
-
-  it("groups a real (non-symlink) directory reached through a linked root as a link, not a copy", () => {
-    const skill = fixtureSkill({
-      deployments: [
-        fixtureDeployment({
-          agent: "Claude Code",
-          is_symlink: false,
-          resolved_path: "/home/.agents/skills/find-bugs",
-        }),
-      ],
-    });
-    const summary = locationSummary(skill);
-    expect(summary.links.map((d) => d.agent)).toEqual(["Claude Code"]);
-    expect(summary.copies).toEqual([]);
   });
 });
 

@@ -1,0 +1,1 @@
+Quick cleanup before I commit: run the formatter and the linter over my uncommitted files in this repo only (not the whole project, it's slow), fix anything they flag, then run both again to make sure they're clean. No commit.

@@ -86,10 +86,7 @@ pub fn build_runtime_write() -> Result<Runtime, String> {
 
 /// [`build_runtime_write`], but rooted at `home` and `data_root` given
 /// directly rather than read from the host, so a test can root it under a
-/// tempdir `home`. `pub` (not
-/// `pub(crate)`) so `tests/fix_parity.rs` can build the desktop side of its
-/// parity check with the desktop adapter's own runtime constructor instead
-/// of a hand-mirrored copy of it.
+/// tempdir `home`.
 pub fn build_runtime_write_at(home: &Path, data_root: &Path) -> Result<Runtime, String> {
     // `LoginShellToolLookup::new()` reads a process-wide cache (see its own
     // doc comment): the real `$SHELL -lic` probe still runs at most once no
@@ -103,8 +100,7 @@ pub fn build_runtime_write_at(home: &Path, data_root: &Path) -> Result<Runtime, 
 }
 
 /// This process's own `PATH`, split into directories. `pub` so test call
-/// sites (`tests/park_parity.rs`, `tests/fix_parity.rs`,
-/// `tests/undo_activity_history.rs`, and unit tests in `skill_fix.rs`,
+/// sites (`tests/park_parity.rs`, `tests/undo_activity_history.rs`, and unit tests in `skill_fix.rs`,
 /// `skill_doctor.rs`, `commands.rs`, `skill_refresh.rs`) can pass
 /// [`build_runtime_write_at_with_search_dirs`] a fixed, no-shell-spawn
 /// answer instead of `build_runtime_write_at`'s real login-shell probe: the
@@ -211,22 +207,18 @@ fn build_runtime_for_project_at(
         search_dirs,
     )));
     Runtime::new(&scope, ports)
-        .map(skill_studio_host::with_fork_remote)
+        .map(skill_studio_host::with_remotes)
         .map_err(|err| err.message)
 }
 
-/// Builds a `Runtime` for `ops::harnesses`: the op that resolves executables
-/// and spawns `--version` probes. Identical to `build_runtime_write` today -
-/// every write also needs the login-shell `PATH` to spawn `npx` from a
-/// packaged app - kept as its own function because callers name their
-/// intent (`build_runtime_detect` vs `build_runtime_write`) and a future
-/// read/write split may need to diverge again.
+/// Agent detection and the requirements checks inspect agent homes and tools.
+/// They never read project skills, so avoid walking the user's session history.
 pub fn build_runtime_detect() -> Result<Runtime, String> {
     let home = dirs::home_dir().ok_or("Could not find home directory")?;
     let data = data_root();
     let tools = skill_studio_host::LoginShellToolLookup::new();
     let dirs = tools.dirs().to_vec();
-    let mut runtime = build_runtime_write_at_with_search_dirs(&home, &data, dirs.clone())?;
+    let mut runtime = build_runtime_for_projects_at(&home, &data, dirs.clone(), &[])?;
     runtime.ports.tools = Some(Arc::new(tools));
     runtime.ports.spawner = Some(Arc::new(
         skill_studio_host::RealProcessSpawner::with_search_path(dirs)

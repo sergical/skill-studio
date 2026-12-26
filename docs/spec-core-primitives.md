@@ -906,16 +906,6 @@ symlinked entries, but the code sets `Some(skill_dir)`. Trust the code.
 These four land as step 3.5, additively, before step 4, so the parity suite
 keeps comparing two live implementations.
 
-**`live_skill_content_hash_controlled` has no core equivalent.** Step 13.6
-named `live_skill_content_hash` as the notable blocker and
-`ops::skill_content_hash` now answers it, with its own parity test - the
-scan-field test proved nothing about the standalone entry point the mutation
-guards call. But `skill_add.rs` calls a second, cancellable form that takes a
-control handle. Core exposes no cancellable digest, so either
-`ops::skill_content_hash` gains an `OpContext` for cancellation or the Add
-path accepts an uncancellable digest. This is a decision, not an oversight;
-it must be settled before `skill_discovery.rs` can be deleted.
-
 ### 13.8 The parity suites are scaffolding
 
 `content_facts_parity.rs` and `core_scan_parity.rs` compare two

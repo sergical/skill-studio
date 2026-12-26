@@ -21,8 +21,7 @@ use crate::tools::PathToolLookup;
 /// `lease_root`, no history store yet, and notices discarded.
 ///
 /// `spawner`, `discovery`, and `tools` are left `None`; a caller that needs
-/// them replaces the field on the returned `Ports`, or calls
-/// [`default_ports_with_discovery`] for the common case of wanting both.
+/// them replaces the field on the returned `Ports`.
 pub fn default_ports(lease_root: PathBuf, catalog: Arc<HarnessCatalog>) -> Ports {
     ports_with_file_lease(FileLease::new(lease_root), catalog)
 }
@@ -60,18 +59,6 @@ fn ports_with_file_lease(lease: FileLease, catalog: Arc<HarnessCatalog>) -> Port
         catalog,
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
-    }
-}
-
-/// [`default_ports`], plus [`HostProjectDiscovery`] for
-/// `ProjectSelection::Discover` and [`PathToolLookup`] for `PATH` lookups.
-///
-/// [`ProjectSelection::Discover`]: skill_studio_core::scope::ProjectSelection::Discover
-pub fn default_ports_with_discovery(lease_root: PathBuf, catalog: Arc<HarnessCatalog>) -> Ports {
-    Ports {
-        discovery: Some(Arc::new(HostProjectDiscovery::new())),
-        tools: Some(Arc::new(PathToolLookup::new())),
-        ..default_ports(lease_root, catalog)
     }
 }
 

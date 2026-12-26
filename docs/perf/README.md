@@ -33,8 +33,10 @@ They do not measure paint time or UI responsiveness; `perf:ui` does (see
 Desktop UI below). Paths in generated homes
 can change payload sizes by a few bytes between runs.
 
-The CI job uploads JSON and Markdown. It has no duration assertion and cannot
-block a PR. Existing required job names are unchanged.
+The CI job (`.github/workflows/performance.yml`) uploads JSON and Markdown. It
+runs on every push to main and by hand. A pull request runs it only when it
+changes the workflow, the runner script or the two measured examples. It has no
+duration assertion and cannot block a PR. Existing required job names are unchanged.
 
 ## Verification plan
 
@@ -81,8 +83,6 @@ per-sample desktop completeness were not recorded and cannot be recovered.
 Its numbers remain historical, provisional measurements. New runs record these
 fields and pass `--runs` to the desktop example. Run
 `python3 tools/perf-baseline.py --check` to check the runner without a baseline.
-
-The profile metadata records the copied executable hash, source commit, load average, Cargo process counts before and after, and `DEVELOPER_DIR`. The commands in `profile.md` generate the folded stacks and SVG from the same trace as the summary table. These derived files are not committed.
 
 ## Write jobs
 

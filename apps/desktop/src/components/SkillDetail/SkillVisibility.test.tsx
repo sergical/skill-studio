@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, render, screen, within } from "@testing-library/react";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, expect, it, vi } from "vitest";
+import type { UsageAnswer } from "@skill-studio/lib";
 import { buildHarnessSnapshot } from "../../dev/harness/skill-fixture";
 import { mockListingReport } from "../../dev/harness/mock-listing";
 import { listingReportKey, useAppStore } from "../../store/appStore";
@@ -10,6 +12,7 @@ import { SkillVisibility } from "./SkillVisibility";
 const initial = useAppStore.getState();
 afterEach(() => {
   cleanup();
+  clearMocks();
   useAppStore.setState(initial, true);
 });
 /** The Agents section's row for Codex. */
@@ -138,4 +141,58 @@ it("marks a listed agent's row as from an earlier read when a refresh fails", as
   await vi.waitFor(() => expect(read).toBe(true));
   await screen.findByText("Skill list read failed");
   expect((await codexRow()).textContent).toContain("From an earlier read");
+});
+
+it("keeps advice for two uses in the same session and reuses it when the skill reopens", async () => {
+  const snapshot = buildHarnessSnapshot();
+  const skill = snapshot.skills[0]!;
+  const history = {
+    invocations: [
+      {
+        ...snapshot.invocations[0]!,
+        skill: skill.name,
+        last_30_days: 2,
+        by_harness_30_days: { codex: 2 },
+        by_trigger_30_days: { user: 0, agent: 2, file_read: 0 },
+      },
+    ],
+  };
+  let comparisons = 0;
+  mockIPC((command) => {
+    if (command !== "skill_usage_compare") throw new Error(`unexpected command ${command}`);
+    comparisons += 1;
+    return {
+      window: { days: 30, since: snapshot.scanned_at },
+      by: "skill",
+      uses: 1,
+      used: 1,
+      not_used: 0,
+      rows: [
+        {
+          skill: skill.name,
+          uses: 1,
+          compare: {
+            advice: "keep",
+            why: "Used once in 30 days.",
+            agents: { codex: { uses: 1, chose: 1 } },
+          },
+        },
+      ],
+    } satisfies UsageAnswer;
+  });
+  useAppStore.setState({ readListing: async () => mockListingReport(snapshot, {}) });
+  const page = (
+    <SkillVisibility skill={skill} deployment={skill.deployments[0]!} history={history} />
+  );
+  const first = render(page);
+  const advice = await screen.findByRole("group", { name: "Advice" });
+  expect(advice.textContent).toContain("Keep");
+  expect(advice.textContent).not.toContain("once");
+  const row = await codexRow();
+  expect(row.textContent).toContain("2 uses");
+  expect(row.textContent).not.toContain("chose 1");
+  first.unmount();
+  render(page);
+  expect((await screen.findByRole("group", { name: "Advice" })).textContent).toContain("Keep");
+  expect(comparisons).toBe(1);
 });

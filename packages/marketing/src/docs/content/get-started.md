@@ -16,7 +16,7 @@ Skill Studio needs macOS 13 or later. It runs on Apple Silicon and Intel Macs.
 
 ## Desktop
 
-1. On first run, keep the agents you want to scan. Leave **Find my projects in agent history** on to include discovered projects.
+1. On first run, keep the agents you want to scan. Choose whether to **Use agent history to find projects and count skill uses**. You can change this for each agent in **Settings**.
 2. Select **Continue**. **Home** opens. Its top card counts broken skills and warnings, and names the skills.
 3. Open **Skills** to see the inventory, even when Home shows no problems.
 

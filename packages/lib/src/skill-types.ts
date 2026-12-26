@@ -44,7 +44,6 @@ export type {
   HarnessDetection,
   RequirementCheck,
   HarnessesChoice,
-  InstallResult,
   InstallPreferences,
   InvocationHeatmap,
   HarnessListing,
@@ -106,7 +105,6 @@ export type {
   OwnerUpdateInfo,
   UpdateCheckSummary,
   UpstreamAhead,
-  SkillsShAccessInfo,
   LifecycleTarget,
   TrackedProjects,
   DiscoverySourceSetting,
@@ -147,9 +145,6 @@ import type {
 /** Tool or source that owns lifecycle changes for a deployment. */
 export type LifecycleOwnerKind = NonNullable<Deployment["owner_kind"]>;
 
-/** How a deployment relates to a Universal folder of the same skill. */
-export type BackingRelationship = NonNullable<Deployment["backing"]>;
-
 /** Which invocation channels a skill or deployment allows. */
 export type InvocationPolicy = NonNullable<Deployment["invocation"]>;
 
@@ -188,16 +183,6 @@ export const SOURCE_KIND_LABELS = {
   manual: "Manual",
   fork: "Fork",
 } as const satisfies Record<SkillSourceKind, string>;
-
-/**
- * Skill store filter state
- */
-export interface SkillStoreFilters {
-  query: string;
-  showInstalled: boolean;
-  showAvailable: boolean;
-  sortBy: "installs" | "name" | "recent";
-}
 
 /**
  * Skill with combined search and installed info

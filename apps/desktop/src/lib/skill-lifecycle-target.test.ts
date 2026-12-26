@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   forkEditedAndUpdate,
   forkableDeployment,
-  lifecycleTargetForHarnessRoot,
   lifecycleTargetForPark,
   lifecycleTargetForSkill,
   skillCanPark,
@@ -228,23 +227,6 @@ describe("lifecycleTargetForSkill", () => {
     if (!availability.available) expect(availability.reason).toContain("Reveal in Finder");
   });
 
-  it("targets the deployment selected by a linked-root repair", () => {
-    const linked = {
-      ...deployment("claude-link", "owner:x"),
-      agent: "Claude Code",
-      path: "/home/.claude/skills/x",
-      shared_via_whole_dir_link: true,
-    };
-    const skill = {
-      name: "x",
-      source_kind: "skills-sh",
-      deployments: [deployment("universal", "owner:x"), linked],
-    } satisfies Pick<InstalledSkill, "name" | "deployments" | "source_kind">;
-    expect(lifecycleTargetForHarnessRoot(skill, "claude-code", "/home/.claude/skills")).toEqual({
-      deployment_id: "claude-link",
-    });
-  });
-
   it("selects the only mutable installed scope", () => {
     const skill = {
       name: "x",
@@ -420,8 +402,6 @@ describe("skill update owner targets", () => {
     });
   });
 });
-
-describe("skillUpdateToast", () => {});
 
 describe("skillRemovalChoices global target", () => {
   function skill(

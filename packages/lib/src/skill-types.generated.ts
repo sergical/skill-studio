@@ -1853,35 +1853,6 @@ export interface InstallCount {
   installs: number | null;
 }
 /**
- * How discovery requests reach skills.sh - see `api::resolve_skills_sh_access`.
- * `"direct"` means a developer-override key is configured (`server_url` is
- * `None`); `"server"` means requests go through the local Skill Studio
- * server at `server_url`.
- */
-export interface SkillsShAccessInfo {
-  mode: string;
-  server_url: string | null;
-}
-/**
- * Installation result
- */
-export interface InstallResult {
-  success: boolean;
-  skill_name: string;
-  installed_path: string | null;
-  error: string | null;
-  /**
-   * Which CLI `update_skill` ran, for a toast that names it - "dotagents"
-   * or "skills-sh". `None` for install/remove results, which never set it.
-   */
-  tool: string | null;
-  /**
-   * The exact argv `update_skill` ran, joined with spaces, for the same
-   * toast.
-   */
-  command: string | null;
-}
-/**
  * `add_skill`'s request - see `AddSkillSheet`.
  */
 export interface AddSkillRequest {
@@ -2330,7 +2301,8 @@ export interface PackSkill {
    */
   edited: boolean | null;
   /**
-   * Upstream has a different version. Absent: no remote check, or upstream lacks the skill.
+   * Upstream has a different version, or the pack is pinned to a commit
+   * that is not the installed one. Absent: no remote check, or no answer.
    */
   behind: boolean | null;
   /**
@@ -2520,6 +2492,10 @@ export interface PackActionReport {
    * One step per skill.
    */
   steps: PackStep[];
+  /**
+   * Skills left out of `steps` because their source has nothing newer.
+   */
+  up_to_date?: number;
   /**
    * One line for a person or agent.
    */

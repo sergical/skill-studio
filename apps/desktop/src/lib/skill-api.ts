@@ -372,8 +372,7 @@ export async function importTrackedProjects(
 /**
  * Remove one deployment through `skill_studio_core::ops::remove` (unit
  * 3.9b): quarantines a Copy/Fork folder (see `quarantine_path`) or shells
- * out for Dotagents/SkillsSh. Rejects on failure - unlike the old
- * `InstallResult` shape, there is no `success`/`error` pair to check.
+ * out for Dotagents/SkillsSh. Rejects on failure.
  */
 export async function removeSkill(target: LifecycleTarget): Promise<RemoveOutcome> {
   return callCommand("remove_skill", { target });

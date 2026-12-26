@@ -282,13 +282,15 @@ impl ForkRemote for GitPackRemote {
     }
 }
 
-/// Bind Git to the process runner selected for this particular home.
-pub fn with_fork_remote(
+/// Binds Git to this runtime's process runner.
+pub fn with_remotes(
     mut rt: skill_studio_core::ports::Runtime,
 ) -> skill_studio_core::ports::Runtime {
-    rt.fork_remote = rt.ports.spawner.clone().map(|spawner| {
-        std::sync::Arc::new(GitPackRemote::new(spawner)) as std::sync::Arc<dyn ForkRemote>
-    });
+    if let Some(spawner) = rt.ports.spawner.clone() {
+        let git = std::sync::Arc::new(GitPackRemote::new(spawner));
+        rt.fork_remote = Some(git.clone());
+        rt.pack_remote = Some(git);
+    }
     rt
 }
 

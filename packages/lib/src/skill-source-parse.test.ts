@@ -78,7 +78,7 @@ describe("parseSkillSource properties", () => {
           return;
         }
         expect(["github", "git", "local"]).toContain(parsed.kind);
-        if (parsed.kind === "github") expect(parsed.repo).toMatch(/^[^/]+\/[^/]+$/);
+        if (parsed.kind === "github") expect(parsed.repo).toMatch(/^[^/?#]+\/[^/?#]+$/);
         expect(parseSkillSource(sourceText(parsed))).toEqual(parsed);
       }),
     );

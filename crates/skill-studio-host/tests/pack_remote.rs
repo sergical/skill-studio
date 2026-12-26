@@ -180,17 +180,21 @@ fn pack_list_remote_names_a_new_skill_by_its_frontmatter_or_offers_a_name_add_re
         "---\nname: actual-skill\ndescription: Named apart from its folder.\nallowed-tools: [Read, Bash]\n---\nv2\n",
     )
     .unwrap();
+    // Some repositories keep the text elsewhere and link each SKILL.md to it.
+    let linked = pack.work.join("skills/linked-folder");
+    std::fs::create_dir_all(&linked).unwrap();
+    std::fs::create_dir_all(pack.work.join("personas")).unwrap();
+    let text = git_pack::skill_body("linked-skill", "v2");
+    std::fs::write(pack.work.join("personas/linked.md"), text).unwrap();
+    std::os::unix::fs::symlink("../../personas/linked.md", linked.join("SKILL.md")).unwrap();
     pack.publish("v2");
 
     let checked = list(&home, true);
 
-    assert!(
-        checked.new_upstream.contains(&"actual-skill".to_string()),
-        "{checked:#?}"
-    );
-    assert!(
-        !checked.new_upstream.contains(&"folder-name".to_string()),
-        "{checked:#?}"
+    // The pack also ships `b` and `c`, which are not installed.
+    assert_eq!(
+        checked.new_upstream,
+        ["actual-skill", "b", "c", "linked-skill"]
     );
 }
 

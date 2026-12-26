@@ -1,8 +1,7 @@
-# Recorded update and remove
+# Recorded update
 
-`skills_sh_update_global.trace.json` and
-`skills_sh_remove_global_claude_code.trace.json` were captured from
-`npx skills@1.7.0` on 10 November 2026. Both calls returned status 0.
+`skills_sh_update_global.trace.json` was captured from `npx skills@1.7.0`
+on 10 November 2026. The call returned status 0.
 
 The capture used a temporary HOME, a private npm cache, pinned agent config
 folders, and an empty XDG_STATE_HOME. A HOME-local Git URL rewrite mapped the
@@ -14,7 +13,6 @@ The initial command installed `trace-skill` for Claude Code and Codex:
 ```sh
 npx skills@1.7.0 add https://github.com/skill-studio-trace/fixture.git --skill trace-skill --agent claude-code codex --yes --global
 npx skills@1.7.0 update trace-skill --global
-npx skills@1.7.0 remove trace-skill --yes --global
 ```
 
 Commit `82d2bc49b57b14e190245b850dc8a79f1c0ae185` contains the v1 body and

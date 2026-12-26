@@ -10,7 +10,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::Serialize;
 use skill_studio_core::agent::overview::{
-    build_overview, source_update_count, OverviewAnswer, SOURCE_UPDATES_NOTE,
+    build_overview, saved_check_age, source_update_count, OverviewAnswer, SOURCE_UPDATES_NOTE,
     SOURCE_UPDATES_PARTIAL, SOURCE_UPDATES_UNAVAILABLE,
 };
 use skill_studio_core::agent::skill_detail::{
@@ -33,6 +33,7 @@ use skill_studio_core::skill_uses::{SkillTriggerCounts, HISTORY_DAYS};
 use skill_studio_core::view::ViewList;
 use skill_studio_core::{CoreError, ErrorCode};
 
+use crate::saved_update_check::{owner_updates, OwnerUpdates};
 use crate::usage_report::{SkillUsage, UsageFilter};
 
 /// One scan and what the reads need around it.
@@ -238,7 +239,17 @@ fn overview_with_age(
     age: &dyn Fn(&[skill_studio_core::dto::DeploymentDto]) -> Option<u32>,
 ) -> Result<OverviewAnswer, CoreError> {
     let mut data = gather_agent_read_data(rt, ctx, HISTORY_DAYS, true, cache)?;
-    let listing = data.read_listing(rt, ctx);
+    let (inventory, now) = (data.inventory.clone(), rt.ports.clock.now());
+    let (updates, listing) = std::thread::scope(|scope| {
+        let updates = scope.spawn(|| {
+            owner_updates(rt, ctx, &inventory, cache, |skills| {
+                crate::gh_currency::owner_updates_in(rt, ctx, skills)
+            })
+        });
+        let listing = data.read_listing(rt, ctx);
+        (updates.join(), listing)
+    });
+    let updates = updates.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
     let mut answer = build_overview(
         rt,
         &data.inputs(rt),
@@ -246,11 +257,7 @@ fn overview_with_age(
         data.partial,
         data.notes.clone(),
     );
-    apply_source_updates(
-        &mut answer,
-        &data.inventory,
-        crate::gh_currency::owner_updates_in(rt, ctx, &data.inventory),
-    )?;
+    apply_source_updates(&mut answer, &inventory, updates, now);
     if let Some(report) = listing {
         answer.skill_lists = skill_studio_core::agent::skill_lists::skill_list_cuts(&report);
     }
@@ -258,40 +265,31 @@ fn overview_with_age(
 }
 
 /// Replaces the local stale-copy count with Home's per-copy source check.
-/// A missing `gh` or a failed check leaves the count at 0 and says so in
-/// `updates_from`. Cancellation propagates so a cancelled MCP call does not
-/// return an `Ok` answer with a zeroed count. It does not add a note: a read
-/// that already names why it is partial keeps that list exact.
+/// Without a check the count is 0 and `updates_from` says so. It does not add
+/// a note: a read that already names why it is partial keeps that list exact.
 fn apply_source_updates(
     answer: &mut OverviewAnswer,
     inventory: &Inventory,
-    checked: Option<
-        Result<
-            BTreeMap<skill_studio_core::identity::OwnerId, skill_studio_core::ops::OwnerCurrency>,
-            CoreError,
-        >,
-    >,
-) -> Result<(), CoreError> {
-    match checked {
-        Some(Ok(by_owner)) => {
-            let missed = by_owner.values().any(|currency| currency.lookup_failed);
-            answer.needs_attention.updates = source_update_count(&inventory.skills, &by_owner);
-            if missed {
-                SOURCE_UPDATES_PARTIAL
-            } else {
-                SOURCE_UPDATES_NOTE
-            }
-            .clone_into(&mut answer.needs_attention.updates_from);
-        }
-        Some(Err(err)) if err.code == skill_studio_core::ErrorCode::Cancelled => {
-            return Err(err);
-        }
-        Some(Err(_)) | None => {
-            answer.needs_attention.updates = 0;
-            SOURCE_UPDATES_UNAVAILABLE.clone_into(&mut answer.needs_attention.updates_from);
-        }
-    }
-    Ok(())
+    checked: Option<OwnerUpdates>,
+    now: chrono::DateTime<chrono::Utc>,
+) {
+    let attention = &mut answer.needs_attention;
+    let Some(checked) = checked else {
+        attention.updates = 0;
+        SOURCE_UPDATES_UNAVAILABLE.clone_into(&mut attention.updates_from);
+        return;
+    };
+    let missed = checked.by_owner.values().any(|c| c.lookup_failed);
+    attention.updates = source_update_count(&inventory.skills, &checked.by_owner);
+    let rule = if missed {
+        SOURCE_UPDATES_PARTIAL
+    } else {
+        SOURCE_UPDATES_NOTE
+    };
+    attention.updates_from = match checked.saved_at {
+        Some(at) => format!("{rule} {}", saved_check_age(now - at)),
+        None => rule.to_owned(),
+    };
 }
 
 /// The `skills` answer. `unused` sets the window; else 30 days.
@@ -915,7 +913,9 @@ mod tests {
     /// signal calls them updates. One skills.sh skill is behind its source,
     /// and a parked skill is behind its source too.
     /// Expectation: `overview` counts only the live skill behind its source.
-    /// A failure means an agent updates a skill Home does not, or misses one
+    /// The next reads ask GitHub nothing for 6 hours and say how old the oldest
+    /// answer is; after an update they ask only about the updated skill. A
+    /// failure means an agent updates a skill Home does not, or misses one
     /// Home shows.
     #[test]
     fn overview_updates_count_matches_the_home_source_check() {
@@ -981,30 +981,28 @@ mod tests {
             data.partial,
             data.notes.clone(),
         );
-        let by_owner = skill_studio_core::ops::outdated_owners_in(
-            &rt,
-            &ctx(),
-            &data.inventory,
-            &SourceTrees,
-            &NoCommits,
-        )
-        .unwrap();
-        let available: Vec<_> = by_owner
-            .iter()
-            .filter(|(_, currency)| {
-                currency.record.currency
-                    == skill_studio_core::skill_update_check::Currency::UpdateAvailable
-            })
-            .map(|(id, _)| id.as_str().to_owned())
-            .collect();
-        let mut answer = local.clone();
-        apply_source_updates(&mut answer, &data.inventory, Some(Ok(by_owner)))
-            .expect("source updates");
-        let cancelled = apply_source_updates(
-            &mut local.clone(),
-            &data.inventory,
-            Some(Err(CoreError::new(ErrorCode::Cancelled, "cancelled"))),
-        );
+        let desktop_cache = home.home.join("app-data/skill-uses.json");
+        let check = |ask: &dyn Fn(&Inventory) -> Option<Result<_, CoreError>>| {
+            let data = gather_agent_read_data(&rt, &ctx(), 30, false, None).unwrap();
+            let now = rt.ports.clock.now();
+            let checked = owner_updates(&rt, &ctx(), &data.inventory, Some(&desktop_cache), ask)?;
+            let mut answer = local.clone();
+            apply_source_updates(&mut answer, &data.inventory, checked, now);
+            Ok::<_, CoreError>(answer.needs_attention)
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let github = |skills: &Inventory| {
+            let names = skills.skills.iter().map(|skill| skill.name.0.clone());
+            asked.borrow_mut().push(names.collect::<Vec<_>>());
+            Some(skill_studio_core::ops::outdated_owners_in(
+                &rt,
+                &ctx(),
+                skills,
+                &SourceTrees,
+                &NoCommits,
+            ))
+        };
+        let cancelled = check(&|_| Some(Err(CoreError::new(ErrorCode::Cancelled, "cancelled"))));
         assert_eq!(
             cancelled.expect_err("cancelled must propagate").code,
             ErrorCode::Cancelled
@@ -1013,19 +1011,57 @@ mod tests {
             local.needs_attention.updates, 2,
             "the local signal counted the edited copies: {local:?}"
         );
-        assert!(
-            available.iter().any(|id| id.ends_with("/behind")),
-            "{available:?}"
-        );
-        assert!(
-            available.iter().any(|id| id.ends_with("/shelved")),
-            "the parked copy was not checked: {available:?}"
-        );
-        assert_eq!(answer.needs_attention.updates, 1, "{available:?}");
+
+        let first = check(&github).unwrap();
+        assert_eq!(first.updates, 1);
+        assert_eq!(first.updates_from, SOURCE_UPDATES_NOTE);
         assert_eq!(
-            answer.needs_attention.updates_from,
-            skill_studio_core::agent::overview::SOURCE_UPDATES_NOTE
+            asked.take(),
+            [["behind", "edited-a", "edited-b", "shelved"]],
+            "every copy, the parked one too"
         );
+
+        let again = check(&github).unwrap();
+        assert_eq!(again.updates, 1);
+        assert!(asked.take().is_empty(), "the saved check covers every copy");
+
+        // One answer gets older: first it dates the count, then it is too old.
+        let saved = home
+            .home
+            .join("app-data/skill-studio/mcp-update-check.json");
+        for (hours, asks) in [(5, None), (7, Some("behind"))] {
+            let mut file: serde_json::Value =
+                serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+            let owners = file["owners"].as_object_mut().unwrap();
+            let (_, answer) = owners
+                .iter_mut()
+                .find(|(id, _)| id.ends_with("/behind"))
+                .unwrap();
+            let at = rt.ports.clock.now() - chrono::Duration::hours(hours);
+            answer["checked_at"] = at.to_rfc3339().into();
+            fs::write(&saved, file.to_string()).unwrap();
+            let aged = check(&github).unwrap();
+            assert_eq!(aged.updates, 1);
+            assert_eq!(
+                aged.updates_from.contains("5 h"),
+                asks.is_none(),
+                "{aged:?}"
+            );
+            let asked: Vec<_> = asked.take().concat();
+            assert_eq!(asked, asks.into_iter().collect::<Vec<_>>());
+        }
+
+        // An update after the check: its saved answer is for the old revision.
+        let lock = home.home.join(".agents/.skill-lock.json");
+        skills["behind"]["skillFolderHash"] = "new".into();
+        fs::write(
+            lock,
+            serde_json::to_vec(&serde_json::json!({"version": 3, "skills": skills})).unwrap(),
+        )
+        .unwrap();
+        let updated = check(&github).unwrap();
+        assert_eq!(updated.updates, 0);
+        assert_eq!(asked.take(), [["behind"]]);
     }
 
     /// Flow: the person has no session history that Skill Studio can read.

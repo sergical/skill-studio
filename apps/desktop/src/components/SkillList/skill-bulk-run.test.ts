@@ -165,8 +165,6 @@ describe("runBatchAction", () => {
   });
 });
 
-describe("bulkProgressLabel", () => {});
-
 describe("bulkUpdateProgressLabel", () => {
   it("counts finished update targets against the batch total; fails if the label stays a static skill count while the batch runs", () => {
     expect(bulkUpdateProgressLabel(12, 80)).toBe("Updating 12 of 80…");

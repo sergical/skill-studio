@@ -797,18 +797,19 @@ fn update_write(
                 }
             }
             let held_before = harness_dirs_holding(rt, &req.scope, &req.skill);
-            let refreshed = update_via_cli(rt, ctx, req, from_source, destination).and_then(|()| {
-                if req.method == InstallMethod::SkillsSh {
-                    remove_links_the_cli_added(
-                        rt,
-                        &session.guard,
-                        &req.scope,
-                        &req.skill,
-                        &held_before,
-                    )?;
-                }
-                Ok(())
-            });
+            let refreshed = update_via_cli(rt, ctx, req, from_source, destination);
+            // Also after a failed run: it can add links before it fails.
+            let refreshed = if req.method == InstallMethod::SkillsSh {
+                refreshed.and(remove_links_the_cli_added(
+                    rt,
+                    &session.guard,
+                    &req.scope,
+                    &req.skill,
+                    &held_before,
+                ))
+            } else {
+                refreshed
+            };
             // Install can recreate a folder even when a later dependency fails.
             let refreshed = if let Some(plan) = dotagents {
                 remove_recreated_shared_folders(rt, session, &plan.folders_to_keep_absent)
@@ -1265,22 +1266,12 @@ fn prepare_update(
     // `restore_event` puts every other entry - `Dotagents`' `agents.toml`
     // and `agents.lock` - back beside it.
     let lock_undo = if req.method == InstallMethod::SkillsSh {
-        let path = match &req.scope {
-            RootScope::Global => crate::lock_file::lock_file_path(&rt.scope.home.lexical),
-            RootScope::Project(project) => crate::lock_file::project_lock_file_path(&project.0),
-        };
-        let path = crate::ports::resolve_config_link(fs, &path)?;
-        Some(crate::lock_file::LockRowUndo {
-            previous: crate::lock_file::read_lock_entry_value(fs, &path, &req.skill.0)?,
-            path,
-            skill: req.skill.0.clone(),
-            version: if matches!(req.scope, RootScope::Global) {
-                3
-            } else {
-                1
-            },
-            expected: None,
-        })
+        Some(crate::lock_file::LockRowUndo::before_write(
+            fs,
+            &rt.scope.home.lexical,
+            &req.scope,
+            &req.skill.0,
+        )?)
     } else {
         None
     };
@@ -1306,8 +1297,14 @@ fn prepare_update(
         backup_targets.extend(siblings.iter().cloned());
         folders_before = skill_folder_names(fs, &universal_root)?;
     }
+    let replaced = replaced_folders(rt, req, &destination, &siblings);
     // Before the backup row, so a refusal writes nothing.
-    refuse_changed_folders(rt, req, &replaced_folders(rt, req, &destination, &siblings))?;
+    refuse_changed_folders(rt, req, &replaced)?;
+    for folder in replaced {
+        if !backup_targets.contains(&folder) {
+            backup_targets.push(folder);
+        }
+    }
     let manifest = session
         .store
         .backup_paths(&session.guard, &id, &backup_targets)?;
@@ -1369,9 +1366,10 @@ fn prepare_update(
     })
 }
 
-/// Marks `prepared`'s row `Failed` when `written` failed; otherwise records
-/// what only a finished update knows (lock row, fingerprints, tree hash)
-/// and marks the row `Done`.
+/// Records what only a finished update knows (lock row, fingerprints, tree
+/// hash) and marks `prepared`'s row `Done`. When `written` failed the row is
+/// `Failed`; if the tool had replaced files by then, undo gets the same facts
+/// and the error names the row.
 fn finish_update(
     rt: &Runtime,
     session: &mut MutationSession,
@@ -1393,13 +1391,21 @@ fn finish_update(
         backed_up,
         ..
     } = prepared;
-    let registry_undo = match written {
-        Ok(undo) => undo,
+    let (registry_undo, failed) = match written {
+        Ok(undo) => (undo, None),
         Err(e) => {
-            let _ = session
-                .store
-                .finish(&session.guard, &id, EventStatus::Failed, None);
-            return Err(e);
+            // A stale proposal stops before the write: the change is the user's.
+            let replaced = e.code != ErrorCode::StaleProposal
+                && backed_up.iter().any(|(path, before)| {
+                    fingerprint_path(fs, path).is_ok_and(|now| now != *before)
+                });
+            if !replaced {
+                let _ = session
+                    .store
+                    .finish(&session.guard, &id, EventStatus::Failed, None);
+                return Err(e);
+            }
+            (None, Some(e))
         }
     };
     if let Some(entry) = registry_undo {
@@ -1423,6 +1429,16 @@ fn finish_update(
             &backup_targets[1..],
             &folders_before,
             |folder, after| siblings.contains(folder) && backed_up.get(folder) != Some(after),
+        );
+    } else if let agent_copies @ [_, ..] = &backup_targets[1..] {
+        let after: Vec<_> = agent_copies
+            .iter()
+            .map(|path| (path.clone(), fingerprint_path(fs, path)))
+            .collect();
+        let _ = session.store.patch_inverse(
+            &session.guard,
+            &id,
+            crate::events::with_secondary_post(serde_json::json!({}), &after),
         );
     }
     let tree_hash_after = crate::tree_hash::tree_hash(fs, &destination);
@@ -1451,14 +1467,20 @@ fn finish_update(
             session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, None)?;
-            return Err(update_verification_error(&error, &destination));
+            return Err(update_verification_error(&error, &destination, id));
         }
     };
     if let Err(error) = lock_result {
         session
             .store
             .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
-        return Err(update_verification_error(&error, &destination));
+        return Err(update_verification_error(&error, &destination, id));
+    }
+    if let Some(error) = failed {
+        session
+            .store
+            .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
+        return Err(error.with_completed_events(vec![id]));
     }
     let tree_hash_after = match tree_hash_after {
         Ok(hash) => hash,
@@ -1466,7 +1488,7 @@ fn finish_update(
             session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, post_fingerprint)?;
-            return Err(update_verification_error(&error, &destination));
+            return Err(update_verification_error(&error, &destination, id));
         }
     };
     session
@@ -1481,10 +1503,10 @@ fn finish_update(
     })
 }
 
-fn update_verification_error(error: &CoreError, destination: &Path) -> CoreError {
+fn update_verification_error(error: &CoreError, destination: &Path, event: EventId) -> CoreError {
     CoreError::new(ErrorCode::Incomplete,
         format!("Skill updated, but verification failed: {error}. The failed event keeps its Undo backup.")
-    ).at(destination)
+    ).at(destination).with_completed_events(vec![event])
 }
 
 /// What [`update_split_copies`] needs: the skill and scope its copies were
@@ -2122,20 +2144,21 @@ fn update_skills_sh_group(
         }
         for (index, ready, held_before) in prepared {
             let req = batch[index];
+            // Also after a failed run: it can add links before it fails.
+            let cleaned = remove_links_the_cli_added(
+                rt,
+                &session.guard,
+                &req.scope,
+                &req.skill,
+                &held_before,
+            );
             let written = match &called {
                 Err(e) => Err(e.for_each_item()),
                 Ok(()) if rt.ports.fs.symlink_metadata(&ready.destination).is_err() => Err(
                     CoreError::new(ErrorCode::Io, "the CLI removed the expected destination")
                         .at(&ready.destination),
                 ),
-                Ok(()) => remove_links_the_cli_added(
-                    rt,
-                    &session.guard,
-                    &req.scope,
-                    &req.skill,
-                    &held_before,
-                )
-                .map(|()| None),
+                Ok(()) => cleaned.map(|()| None),
             };
             results[index] = Some(finish_update(rt, &mut session, req, ready, written));
         }

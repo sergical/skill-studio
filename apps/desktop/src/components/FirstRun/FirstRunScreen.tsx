@@ -88,15 +88,14 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
   return (
     <div className="flex h-full w-full">
       <WelcomeArt />
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-scroll">
+      <div className="flex min-w-0 flex-1 flex-col pb-8">
         <div data-tauri-drag-region className="h-9 shrink-0" />
-        <div className="flex flex-1 items-center justify-center px-10 pb-9">
-          <div className="w-full max-w-md space-y-5">
+        <div className="mt-auto min-h-0 overflow-y-scroll pl-10 gutter-pr-10">
+          <div className="mx-auto w-full max-w-md space-y-3">
             <div className="space-y-1.5">
               <h1 className="text-xl font-semibold text-balance">Set up Skill Studio</h1>
               <p className="text-sm text-text-secondary">
-                Skill Studio installs and updates skills for your agents, and reads their history to
-                show which skills they use.
+                Skill Studio installs and updates skills for your agents.
               </p>
             </div>
 
@@ -166,7 +165,9 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
 
             <div className="space-y-3">
               <label className="flex cursor-pointer items-center justify-between gap-3">
-                <span className="text-sm">Find my projects in agent history</span>
+                <span className="text-sm">
+                  Use agent history to find projects and count skill uses
+                </span>
                 <Switch checked={searchProjectFolders} onCheckedChange={setSearchProjectFolders} />
               </label>
 
@@ -187,22 +188,26 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                 </p>
               </div>
             </div>
-
-            {saveError != null && (
-              <p role="alert" className="text-sm text-destructive">
-                {saveError}
-              </p>
-            )}
-
-            <Button
-              onClick={onContinue}
-              busy={saving}
-              disabled={continueIsBlocked({ rows, error, saving, telemetryReady, saveError })}
-              className="w-full"
-            >
-              Continue
-            </Button>
           </div>
+        </div>
+        <div className="mb-auto flex shrink-0 flex-col items-center gap-3 px-10 pt-3">
+          {saveError != null && (
+            <p
+              role="alert"
+              tabIndex={0}
+              className="max-h-24 w-full max-w-md select-text overflow-y-auto text-sm break-words text-destructive focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {saveError}
+            </p>
+          )}
+          <Button
+            onClick={onContinue}
+            busy={saving}
+            disabled={continueIsBlocked({ rows, error, saving, telemetryReady, saveError })}
+            className="w-full max-w-md"
+          >
+            Continue
+          </Button>
         </div>
       </div>
     </div>

@@ -33,6 +33,7 @@
 //!   and `set_mode`, over the same answer.
 //! - [`skill_writes`]: the writes on a whole skill (`fix`, `split`,
 //!   `set_review`), over the same answer.
+//! - [`update_skills`]: `update`, over the same answer.
 
 pub mod agent_answer;
 pub mod agent_writes;
@@ -48,6 +49,7 @@ pub mod skill_lists;
 pub mod skill_writes;
 pub mod skills_list;
 pub mod untrusted_paths;
+pub mod update_skills;
 pub mod usage;
 pub mod usage_compare;
 pub mod where_label;

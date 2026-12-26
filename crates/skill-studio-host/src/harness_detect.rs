@@ -276,7 +276,7 @@ fn broken_node_reason(node: &Path, path: &OsString) -> Option<String> {
             _ => break false,
         }
     };
-    let tree_stopped = kill_process_tree(child.id());
+    let tree_stopped = stop_leftovers(&child, exited);
     let _ = child.kill();
     let status = child.wait();
     let stderr = join_killed_reader(stderr_reader, KILLED_READER_GRACE);
@@ -363,6 +363,18 @@ fn signal_process_group(pid: u32, signal: rustix::process::Signal) -> bool {
 #[cfg(unix)]
 fn kill_process_group(pid: u32) -> bool {
     signal_process_group(pid, rustix::process::Signal::KILL)
+}
+
+/// Stops what `child` left running. Once it has exited, the system has given
+/// its children another parent, so only its process group still leads to
+/// them. A walk over all processes would find nothing, and it takes about
+/// 80 ms with 700 processes running.
+fn stop_leftovers(child: &Child, exited: bool) -> bool {
+    if exited {
+        let _ = kill_process_group(child.id());
+        return true;
+    }
+    kill_process_tree(child.id())
 }
 
 #[cfg(unix)]
@@ -656,7 +668,7 @@ impl ProcessSpawner for RealProcessSpawner {
         let stderr_reader: Option<PipeDrain> = child.stderr.take().map(spawn_drain::<ChildStderr>);
 
         let exit_status = self.wait_for_exit(&child, spec, start, cancel);
-        let tree_stopped = kill_process_tree(child.id());
+        let tree_stopped = stop_leftovers(&child, matches!(exit_status, Ok(true)));
         let _ = child.kill();
         let status = child
             .wait()
@@ -890,7 +902,7 @@ while True: pass
             .trim()
             .parse()
             .unwrap();
-        let alive = process_running(pid);
+        let alive = keeps_running(pid);
         drop(fixture);
         assert_eq!(result.unwrap().stdout.trim(), "1.2.3");
         assert!(!alive, "redirected child survived normal exit");
@@ -1002,7 +1014,7 @@ while True:
             .trim()
             .parse()
             .unwrap();
-        let alive = process_running(pid);
+        let alive = keeps_running(pid);
         drop(fixture);
         assert!(
             matches!(result, Err(error) if error.code == skill_studio_core::ErrorCode::Cancelled)
@@ -1560,6 +1572,19 @@ int main(int argc, char **argv) {
         }
     }
 
+    /// A killed process ends a moment after the signal is sent, so this gives
+    /// it time.
+    fn keeps_running(pid: u32) -> bool {
+        let start = Instant::now();
+        while process_running(pid) {
+            if start.elapsed() > Duration::from_secs(10) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
     fn process_running(pid: u32) -> bool {
         let pid = sysinfo::Pid::from_u32(pid);
         let mut system = sysinfo::System::new().expect("process inspector");
@@ -1598,7 +1623,7 @@ int main(int argc, char **argv) {
             .unwrap_or_default()
             .trim()
             .parse::<u32>();
-        let alive = pid.as_ref().is_ok_and(|pid| process_running(*pid));
+        let alive = pid.as_ref().is_ok_and(|pid| keeps_running(*pid));
         drop(fixture);
         worker.join().unwrap().ok();
         let output = result

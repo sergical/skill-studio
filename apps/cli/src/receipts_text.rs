@@ -738,10 +738,9 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
     let not_run = |step: &PackStep| {
         matches!(step.state, PackStepState::Skipped { .. }) && step.unchanged_by.is_none()
     };
-    let mut text = if report.steps.iter().all(not_run) {
-        "Nothing changed.\n".to_owned()
-    } else {
-        format!("{summary}\n")
+    let mut text = match report.up_to_date {
+        0 if report.steps.iter().all(not_run) => "Nothing changed.\n".to_owned(),
+        _ => format!("{summary}\n"),
     };
     let label = |step: &PackStep| match &step.scope {
         RootScope::Global => step.skill.clone(),

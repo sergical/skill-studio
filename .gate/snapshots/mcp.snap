@@ -1508,51 +1508,6 @@
   },
   {
     "inputSchema": {
-      "properties": {
-        "all": {
-          "default": false,
-          "description": "Update every installed pack.",
-          "type": "boolean"
-        },
-        "dry_run": {
-          "default": false,
-          "description": "Return the plan and change nothing.",
-          "type": "boolean"
-        },
-        "overwrite_edits": {
-          "default": false,
-          "description": "Also update skills with local edits, which the new files replace.\nUndo puts the edits back.",
-          "type": "boolean"
-        },
-        "project_path": {
-          "description": "Only this tracked project. Absent: the home and every tracked project.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "skills": {
-          "default": [],
-          "description": "Only these skills, by name. Without `source`, from any pack.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "source": {
-          "description": "Pack source as `pack_list` reports it.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "pack_update"
-  },
-  {
-    "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "cursor": {
@@ -2817,320 +2772,58 @@
   },
   {
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
-        "expected_folders": {
-          "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
-          "items": {
-            "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
-            "properties": {
-              "path": {
-                "description": "The folder, as an absolute path.",
-                "type": "string"
-              },
-              "tree_hash": {
-                "description": "Its git tree SHA-1 at that time, as `git write-tree` gives for the\nfolder without OS and install litter such as `.DS_Store`.",
-                "type": "string"
-              }
+        "all": {
+          "default": false,
+          "description": "Update every skill that has a newer version instead.",
+          "type": "boolean"
+        },
+        "detail": {
+          "default": "default",
+          "description": "`full` names every skipped skill, and raises the answer's size limit\nfrom 4 KB to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
             },
-            "required": [
-              "path",
-              "tree_hash"
-            ],
-            "type": "object"
-          },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "dry_run": {
+          "default": false,
+          "description": "Change nothing, not even history; answer what the call would do.",
+          "type": "boolean"
+        },
+        "overwrite_edits": {
+          "default": false,
+          "description": "Also update skills with local edits, which the new files replace.\n`undo` puts the edits back.",
+          "type": "boolean"
+        },
+        "pack": {
+          "description": "The source of one pack, as `packs` shows it.",
           "type": [
-            "array",
+            "string",
             "null"
           ]
         },
-        "files": {
+        "skills": {
           "default": [],
-          "description": "`Copy` only: the fresh files to stage and swap in.",
+          "description": "Skill names. With `pack`, only these skills of the pack.",
           "items": {
-            "description": "One file `InstallMethod::Copy` stages into the new skill's folder, path\nrelative to the folder root (for example `SKILL.md` or\n`scripts/run.sh`).",
-            "properties": {
-              "contents": {
-                "description": "The file's bytes.",
-                "items": {
-                  "format": "uint8",
-                  "maximum": 255,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              "mode": {
-                "description": "The `0o777` permission bits the source file had, so a copied\n`scripts/run.sh` stays executable. `None` gives the process default;\nignored off Unix.",
-                "format": "uint32",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "relative_path": {
-                "description": "Path relative to the skill folder's own root.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "relative_path",
-              "contents"
-            ],
-            "type": "object"
+            "type": "string"
           },
           "type": "array"
-        },
-        "method": {
-          "description": "Which method wrote the deployment being refreshed.",
-          "oneOf": [
-            {
-              "const": "copy",
-              "description": "Fetches or copies bytes and stages/swaps them into place directly -\nno external CLI.",
-              "type": "string"
-            },
-            {
-              "const": "dotagents",
-              "description": "`npx -y @sentry/dotagents add <source>`.",
-              "type": "string"
-            },
-            {
-              "const": "skills_sh",
-              "description": "`npx -y skills add <source>`.",
-              "type": "string"
-            }
-          ]
-        },
-        "ref_pin": {
-          "description": "`Dotagents` only: an already-resolved commit for a pinned\n(`declared_ref`) ledger entry - the caller's own concern, not\nre-derived here (see `ops_update`'s module doc). The update writes it\ninto that entry's `ref` before running `dotagents install`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "scope": {
-          "description": "`Global` updates the scope home; `Project` updates one project.",
-          "oneOf": [
-            {
-              "description": "Under the scope home.",
-              "properties": {
-                "scope": {
-                  "const": "global",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "scope"
-              ],
-              "type": "object"
-            },
-            {
-              "description": "Under one tracked project.",
-              "properties": {
-                "project": {
-                  "description": "Absolute path of a tracked project directory.\n\nInvariant: the path is canonical inside a [`crate::scope::NormalizedScope`].\nWire values are the lexical path the caller gave.",
-                  "type": "string",
-                  "x-untrusted": true
-                },
-                "scope": {
-                  "const": "project",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "scope",
-                "project"
-              ],
-              "type": "object"
-            }
-          ]
-        },
-        "skill": {
-          "description": "The already-installed skill's folder name.",
-          "type": "string",
-          "x-untrusted": true
-        },
-        "source": {
-          "description": "`Dotagents` only: must be present, but no longer reaches the CLI -\nthe update runs `dotagents install`, which reads the source from the\nscope's `agents.toml` entry (see `ops_update`'s module doc).",
-          "type": [
-            "string",
-            "null"
-          ]
         }
       },
-      "required": [
-        "skill",
-        "method",
-        "scope"
-      ],
       "type": "object"
     },
     "name": "update"
-  },
-  {
-    "inputSchema": {
-      "properties": {
-        "requests": {
-          "description": "One request per skill to refresh, each its own journal entry; at most 100.",
-          "items": {
-            "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
-            "properties": {
-              "expected_folders": {
-                "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
-                "items": {
-                  "description": "One folder an update replaces, with the tree hash it had when the caller\nlooked.",
-                  "properties": {
-                    "path": {
-                      "description": "The folder, as an absolute path.",
-                      "type": "string"
-                    },
-                    "tree_hash": {
-                      "description": "Its git tree SHA-1 at that time, as `git write-tree` gives for the\nfolder without OS and install litter such as `.DS_Store`.",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "path",
-                    "tree_hash"
-                  ],
-                  "type": "object"
-                },
-                "type": [
-                  "array",
-                  "null"
-                ]
-              },
-              "files": {
-                "default": [],
-                "description": "`Copy` only: the fresh files to stage and swap in.",
-                "items": {
-                  "description": "One file `InstallMethod::Copy` stages into the new skill's folder, path\nrelative to the folder root (for example `SKILL.md` or\n`scripts/run.sh`).",
-                  "properties": {
-                    "contents": {
-                      "description": "The file's bytes.",
-                      "items": {
-                        "format": "uint8",
-                        "maximum": 255,
-                        "minimum": 0,
-                        "type": "integer"
-                      },
-                      "type": "array"
-                    },
-                    "mode": {
-                      "description": "The `0o777` permission bits the source file had, so a copied\n`scripts/run.sh` stays executable. `None` gives the process default;\nignored off Unix.",
-                      "format": "uint32",
-                      "minimum": 0,
-                      "type": [
-                        "integer",
-                        "null"
-                      ]
-                    },
-                    "relative_path": {
-                      "description": "Path relative to the skill folder's own root.",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "relative_path",
-                    "contents"
-                  ],
-                  "type": "object"
-                },
-                "type": "array"
-              },
-              "method": {
-                "description": "Which method wrote the deployment being refreshed.",
-                "oneOf": [
-                  {
-                    "const": "copy",
-                    "description": "Fetches or copies bytes and stages/swaps them into place directly -\nno external CLI.",
-                    "type": "string"
-                  },
-                  {
-                    "const": "dotagents",
-                    "description": "`npx -y @sentry/dotagents add <source>`.",
-                    "type": "string"
-                  },
-                  {
-                    "const": "skills_sh",
-                    "description": "`npx -y skills add <source>`.",
-                    "type": "string"
-                  }
-                ]
-              },
-              "ref_pin": {
-                "description": "`Dotagents` only: an already-resolved commit for a pinned\n(`declared_ref`) ledger entry - the caller's own concern, not\nre-derived here (see `ops_update`'s module doc). The update writes it\ninto that entry's `ref` before running `dotagents install`.",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "scope": {
-                "description": "`Global` updates the scope home; `Project` updates one project.",
-                "oneOf": [
-                  {
-                    "description": "Under the scope home.",
-                    "properties": {
-                      "scope": {
-                        "const": "global",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "scope"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "description": "Under one tracked project.",
-                    "properties": {
-                      "project": {
-                        "description": "Absolute path of a tracked project directory.\n\nInvariant: the path is canonical inside a [`crate::scope::NormalizedScope`].\nWire values are the lexical path the caller gave.",
-                        "type": "string",
-                        "x-untrusted": true
-                      },
-                      "scope": {
-                        "const": "project",
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "scope",
-                      "project"
-                    ],
-                    "type": "object"
-                  }
-                ]
-              },
-              "skill": {
-                "description": "The already-installed skill's folder name.",
-                "type": "string",
-                "x-untrusted": true
-              },
-              "source": {
-                "description": "`Dotagents` only: must be present, but no longer reaches the CLI -\nthe update runs `dotagents install`, which reads the source from the\nscope's `agents.toml` entry (see `ops_update`'s module doc).",
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "skill",
-              "method",
-              "scope"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        }
-      },
-      "required": [
-        "requests"
-      ],
-      "type": "object"
-    },
-    "name": "update_all"
   },
   {
     "inputSchema": {

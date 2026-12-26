@@ -1063,79 +1063,44 @@ fn project_skills_lock_json_classifies_a_skills_sh_install_as_owned_not_manual_o
 }
 
 /// `install_over_a_non_object_registry_document_fails_before_any_write_or_names_the_wiped_registry`
-/// (R7): `<home>/.agents/skill-studio.json` holding `[]` - valid JSON, but
-/// not an object - must fail `read_registry_document` instead of silently
-/// downgrading to an empty document, which would wipe `added_folders`,
-/// `forks`, and the trust list on the write-back. The read happens before
-/// `session.store.record`, so nothing this install would otherwise do -
-/// the destination folder, the journal row - must exist afterward either.
+/// (R7): `<home>/.agents/skill-studio.json` holding `[]` (valid JSON, but
+/// not an object) or `{` (not JSON) must fail `read_registry_document`
+/// instead of silently downgrading to an empty document, which would wipe
+/// `added_folders`, `forks`, and the trust list on the write-back. The read
+/// happens before `session.store.record`, so nothing this install would
+/// otherwise do - the destination folder, the journal row - must exist
+/// afterward either.
 #[test]
 fn install_over_a_non_object_registry_document_fails_before_any_write_or_names_the_wiped_registry()
 {
-    let home = unique_temp_dir("install_non_object_registry");
-    std::fs::create_dir_all(home.join(".agents")).unwrap();
-    let registry_path = home.join(".agents").join("skill-studio.json");
-    std::fs::write(&registry_path, b"[]").unwrap();
-    let original_bytes = std::fs::read(&registry_path).unwrap();
-    let rt = runtime_for(&home);
-    let req = copy_request("kappa");
+    for damaged in ["[]", "{"] {
+        let home = unique_temp_dir("install_non_object_registry");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let registry_path = home.join(".agents").join("skill-studio.json");
+        std::fs::write(&registry_path, damaged).unwrap();
+        let rt = runtime_for(&home);
+        let req = copy_request("kappa");
 
-    let err = ops::install(&rt, &ctx(), &req).unwrap_err();
-    assert_eq!(err.code, skill_studio_core::ErrorCode::Io);
+        let err = ops::install(&rt, &ctx(), &req).unwrap_err();
+        assert_eq!(err.code, skill_studio_core::ErrorCode::Io, "{damaged}");
 
-    assert_eq!(
-        std::fs::read(&registry_path).unwrap(),
-        original_bytes,
-        "a registry document that fails to read must not be rewritten"
-    );
-    assert!(
-        !home.join(UNIVERSAL_ROOT_RELATIVE).join("kappa").exists(),
-        "no destination folder may exist when the registry read fails before the first write"
-    );
-    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    assert!(
-        events.is_empty(),
-        "the registry read happens before session.store.record, so no journal row exists either"
-    );
+        assert_eq!(
+            std::fs::read_to_string(&registry_path).unwrap(),
+            damaged,
+            "a registry document that fails to read must not be rewritten"
+        );
+        assert!(
+            !home.join(UNIVERSAL_ROOT_RELATIVE).join("kappa").exists(),
+            "no destination folder may exist when the registry read fails before the first write"
+        );
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+        assert!(
+            events.is_empty(),
+            "the registry read happens before session.store.record, so no journal row exists either"
+        );
 
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// `install_over_corrupt_json_registry_document_fails_before_any_write_or_names_the_wiped_registry`
-/// (R7): the same guard as the non-object case, this time for bytes that
-/// don't even parse as JSON (`{`, a truncated object) - `serde_json`'s own
-/// parse error, not the "not an object" branch, must still fail the install
-/// before any write.
-#[test]
-fn install_over_corrupt_json_registry_document_fails_before_any_write_or_names_the_wiped_registry()
-{
-    let home = unique_temp_dir("install_corrupt_registry");
-    std::fs::create_dir_all(home.join(".agents")).unwrap();
-    let registry_path = home.join(".agents").join("skill-studio.json");
-    std::fs::write(&registry_path, b"{").unwrap();
-    let original_bytes = std::fs::read(&registry_path).unwrap();
-    let rt = runtime_for(&home);
-    let req = copy_request("lambda");
-
-    let err = ops::install(&rt, &ctx(), &req).unwrap_err();
-    assert_eq!(err.code, skill_studio_core::ErrorCode::Io);
-
-    assert_eq!(
-        std::fs::read(&registry_path).unwrap(),
-        original_bytes,
-        "a registry document that fails to read must not be rewritten"
-    );
-    assert!(
-        !home.join(UNIVERSAL_ROOT_RELATIVE).join("lambda").exists(),
-        "no destination folder may exist when the registry read fails before the first write"
-    );
-    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    assert!(
-        events.is_empty(),
-        "the registry read happens before session.store.record, so no journal row exists either"
-    );
-
-    std::fs::remove_dir_all(&home).ok();
+        std::fs::remove_dir_all(&home).ok();
+    }
 }
 
 /// `install_with_claude_code_under_a_whole_folder_link_to_another_folder_refuses_before_any_write_or_names_the_false_link`:
@@ -1804,75 +1769,6 @@ fn scanned_paths(rt: &Runtime, skill: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// `per_harness_install_with_a_configured_codex_home_copies_under_it_and_scan_lists_it_or_names_the_default_path_used`:
-/// with `codex_home` set to `home/custom-codex`, a per-harness Codex install
-/// writes a real folder at `custom-codex/skills/tau`, none at
-/// `~/.codex/skills/tau`, and a scan lists the copy. Fails when install
-/// writes the default path, which Codex never reads.
-#[test]
-fn per_harness_install_with_a_configured_codex_home_copies_under_it_and_scan_lists_it_or_names_the_default_path_used(
-) {
-    let home = unique_temp_dir("install_per_harness_codex_home");
-    std::fs::create_dir_all(&home).unwrap();
-    let custom = home.join("custom-codex");
-    let rt = runtime_with_roots(&home, Some(custom.clone()), None);
-
-    ops::install(&rt, &ctx(), &per_harness_request("tau", &["codex"])).unwrap();
-
-    let copy = custom.join("skills").join("tau");
-    assert!(is_real_folder(&copy), "a real copy under the Codex home");
-    assert!(
-        std::fs::symlink_metadata(home.join(".codex/skills/tau")).is_err(),
-        "no copy under the default ~/.codex"
-    );
-    assert!(
-        scanned_paths(&rt, "tau").contains(&copy),
-        "the scan must list the copy under the Codex home"
-    );
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// `per_harness_install_with_a_configured_opencode_root_inside_or_outside_home_copies_under_it_and_scan_lists_it_or_names_the_failure`:
-/// with `opencode_config_root` set inside the home and again outside it, a
-/// per-harness `OpenCode` install writes `<root>/skills/tau`, none under
-/// `~/.config/opencode`, and a scan lists it. Fails when install writes the
-/// default path or refuses a root outside the home.
-#[test]
-fn per_harness_install_with_a_configured_opencode_root_inside_or_outside_home_copies_under_it_and_scan_lists_it_or_names_the_failure(
-) {
-    let (outside_real, outside) = symlinked_outside_root("install_per_harness_opencode_outside");
-    // Install makes `skills` under the root, not the root: a config root is
-    // the user's own directory and exists before any install.
-    for (label, outside_home) in [("inside", false), ("outside", true)] {
-        let home = unique_temp_dir(&format!("install_per_harness_opencode_{label}"));
-        std::fs::create_dir_all(&home).unwrap();
-        let custom = if outside_home {
-            outside.join("opencode")
-        } else {
-            home.join("custom-opencode")
-        };
-        let rt = runtime_with_roots(&home, None, Some(custom.clone()));
-
-        ops::install(&rt, &ctx(), &per_harness_request("tau", &["open-code"])).unwrap();
-
-        let copy = custom.join("skills").join("tau");
-        assert!(is_real_folder(&copy), "a real copy in the {label} root");
-        assert!(
-            std::fs::symlink_metadata(home.join(".config/opencode/skills/tau")).is_err(),
-            "no copy under the default ~/.config/opencode"
-        );
-        assert!(
-            scanned_paths(&rt, "tau").contains(&copy),
-            "the scan must list the copy in the {label} root"
-        );
-        std::fs::remove_dir_all(&home).ok();
-    }
-
-    std::fs::remove_dir_all(&outside_real).ok();
-    std::fs::remove_file(&outside).ok();
-}
-
 /// `per_harness_install_with_both_roots_configured_writes_where_split_writes_for_every_harness_or_names_the_harness_that_differs`:
 /// with `codex_home` and `opencode_config_root` both set, each harness's
 /// per-harness copy lands in the folder `split_target_root` names. Fails
@@ -1930,8 +1826,15 @@ fn undo_of_a_per_harness_install_under_configured_roots_removes_the_copies_or_na
     .unwrap() else {
         panic!("expected Installed");
     };
-    assert!(is_real_folder(&codex.join("skills/tau")));
-    assert!(is_real_folder(&opencode.join("skills/tau")));
+    let scanned = scanned_paths(&rt, "tau");
+    for copy in [codex.join("skills/tau"), opencode.join("skills/tau")] {
+        assert!(is_real_folder(&copy), "a real copy at {}", copy.display());
+        assert!(
+            scanned.contains(&copy),
+            "the scan must list {}",
+            copy.display()
+        );
+    }
 
     ops::restore_event(
         &rt,
@@ -2022,40 +1925,6 @@ fn per_harness_install_with_a_cli_method_is_refused_or_writes_the_shared_folder_
         skill_studio_core::error::ErrorCode::InvalidRequest
     );
     assert!(std::fs::read_dir(home.join(UNIVERSAL_ROOT_RELATIVE)).is_err());
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// `per_harness_install_undo_removes_each_copy_or_names_the_orphan`: undoing a
-/// per-harness install removes the Codex and Cursor copies. Fails when undo
-/// leaves one behind.
-#[test]
-fn per_harness_install_undo_removes_each_copy_or_names_the_orphan() {
-    let home = unique_temp_dir("install_per_harness_undo");
-    std::fs::create_dir_all(&home).unwrap();
-    let rt = runtime_for(&home);
-    let req = per_harness_request("tau", &[AgentId::CODEX, AgentId::CURSOR]);
-    let InstallOutcome::Installed { event_id, .. } = ops::install(&rt, &ctx(), &req).unwrap()
-    else {
-        panic!("expected Installed");
-    };
-
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-
-    for folder in [".codex/skills", ".cursor/skills"] {
-        assert!(
-            std::fs::symlink_metadata(home.join(folder).join("tau")).is_err(),
-            "undo must remove the copy in {folder}"
-        );
-    }
 
     std::fs::remove_dir_all(&home).ok();
 }

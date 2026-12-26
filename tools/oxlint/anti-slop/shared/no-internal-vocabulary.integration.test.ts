@@ -1,44 +1,9 @@
-import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 
-const oxlintJsonOutputSchema = z.object({
-	diagnostics: z.array(z.object({ code: z.string() })),
-});
+import { lintAntiSlopFixture } from "./lint-fixture.ts";
 
 function internalVocabularyDiagnostics(source: string): number {
-	const fixtureDirectory = mkdtempSync(join(tmpdir(), "anti-slop-internal-vocabulary-"));
-	const fixturePath = join(fixtureDirectory, "fixture.tsx");
-	const configPath = join(fixtureDirectory, "oxlint.json");
-	writeFileSync(fixturePath, source);
-	writeFileSync(
-		configPath,
-		JSON.stringify({
-			categories: { correctness: "off" },
-			jsPlugins: [
-				{ name: "anti-slop", specifier: resolve("tools/oxlint/anti-slop/index.ts") },
-			],
-			rules: { "anti-slop/no-internal-vocabulary": "error" },
-		}),
-	);
-
-	try {
-		const result = spawnSync(
-			resolve("node_modules/.bin/bun"),
-			["lint", "--no-script", "--config", configPath, "--format", "json", fixturePath],
-			{ encoding: "utf8", timeout: 10_000 },
-		);
-		if (result.error !== undefined) throw result.error;
-		return oxlintJsonOutputSchema
-			.parse(JSON.parse(result.stdout))
-			.diagnostics.filter(({ code }) => code === "anti-slop(no-internal-vocabulary)").length;
-	} finally {
-		rmSync(fixtureDirectory, { recursive: true, force: true });
-	}
+	return lintAntiSlopFixture(source, ["no-internal-vocabulary"], "fixture.tsx").length;
 }
 
 describe("anti-slop no-internal-vocabulary", () => {

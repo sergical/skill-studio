@@ -5,11 +5,7 @@
 // ============================================================================
 
 import { useEffect, useRef, useState } from "react";
-import {
-  defaultRangeExtractor,
-  observeElementRect as observeDefaultElementRect,
-  useVirtualizer,
-} from "@tanstack/react-virtual";
+import { defaultRangeExtractor } from "@tanstack/react-virtual";
 import type {
   AttentionFilter,
   InstalledSkill,
@@ -20,6 +16,7 @@ import { groupSkillRows } from "../../lib/skill-list-model";
 import { useHeldLayout } from "../../lib/held-layout";
 import type { SortMode } from "../../lib/skill-list-sort";
 import { useActiveUpdateAll } from "../../hooks/skillBatchUpdates";
+import { useListVirtualizer } from "../../hooks/useListVirtualizer";
 import { useRowCursor, useRowCursorWindowEntry } from "../../hooks/useRowCursor";
 import { RichTooltipScope } from "../ui/RichTooltip";
 import { SkillListEmptyState } from "./SkillListEmptyState";
@@ -61,22 +58,7 @@ interface ListItems {
   groupMeta: GroupMeta;
 }
 
-/** `useVirtualizer`'s instance holds mutable methods (`scrollToIndex`, `getVirtualItems`) that
- * can't be memoized - calling it directly makes React Compiler bail out of memoizing the whole
- * component. Isolating the call in its own hook, opted out of compilation, keeps that limitation
- * local instead. */
-function useSkillListVirtualizer(
-  options: Parameters<typeof useVirtualizer<HTMLElement, HTMLDivElement>>[0],
-) {
-  "use no memo";
-  // oxlint-disable-next-line react/incompatible-library -- this hook is opted out of compilation above.
-  const virtualizer = useVirtualizer(options); // react-doctor-disable-line react-hooks-js/incompatible-library
-  // Read here, not in the caller: the instance keeps its identity, so a compiled caller would
-  // cache the first (empty) range.
-  return { virtualizer, virtualItems: virtualizer.getVirtualItems() };
-}
-
-/** Builds the flat `ListItem` list `useSkillListVirtualizer` measures, plus each group's
+/** Builds the flat `ListItem` list `useListVirtualizer` measures, plus each group's
  * `start`/`height` in that same flat coordinate space, for positioning its rows and sizing its
  * container. Pulled out of the component so its loop doesn't count against its control-flow
  * complexity. */
@@ -220,7 +202,7 @@ export function SkillListTable({
    * coordinate space - see `buildListItems`. */
   const { items, groupMeta } = buildListItems(buckets, collapsedGroups);
 
-  const { virtualizer, virtualItems } = useSkillListVirtualizer({
+  const { virtualizer, virtualItems } = useListVirtualizer({
     count: items.length,
     getScrollElement: () => scrollElement,
     estimateSize: (index) => (items[index].kind === "header" ? HEADER_HEIGHT : ROW_HEIGHT),
@@ -242,14 +224,6 @@ export function SkillListTable({
       if (cursorIndex === -1 || base.includes(cursorIndex)) return base;
       return [...base, cursorIndex].sort((a, b) => a - b);
     },
-    // While the list is `hidden` behind an open skill's page, the scroll element measures 0x0 -
-    // ignoring that keeps the virtualizer's last real range instead of collapsing it to nothing,
-    // so the list doesn't blank for a frame when it's shown again.
-    observeElementRect: (instance, cb) =>
-      observeDefaultElementRect(instance, (rect) => {
-        if (rect.width === 0 && rect.height === 0) return;
-        cb(rect);
-      }),
   });
 
   // Destructured (rather than kept as one `cursor` object) so each JSX use below is a plain

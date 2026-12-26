@@ -1,0 +1,3 @@
+title = "Search by file type in zsh"
+seen = "An unquoted --include=*.ts stops the whole command in zsh ('no matches found'). 58 Skill Studio sessions, 23 in other repos, 14 Nov to 24 Dec 2026."
+timeout_s = 420

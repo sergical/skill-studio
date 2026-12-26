@@ -142,6 +142,7 @@ fn plan(
         };
         let step = PackStep {
             unchanged_by: None,
+            failed_after: None,
             conflicts: Vec::new(),
             source: entry.source.clone(),
             skill,

@@ -7,6 +7,7 @@
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::ffi::OsStringExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,7 +23,7 @@ use skill_studio_core::error::{CoreError, ErrorCode};
 use skill_studio_core::events::{
     BackupEntry, BackupManifest, EventDraft, EventFilter, EventRecord, EventStatus,
 };
-use skill_studio_core::fsops::{Root, StageFile};
+use skill_studio_core::fsops::{Root, StageFile, LINK_MODE};
 use skill_studio_core::identity::{AgentId, EventId, Fingerprint, SkillName};
 use skill_studio_core::journal::MAX_BACKUP_BYTES;
 use skill_studio_core::ports::{
@@ -1982,7 +1983,7 @@ impl HistoryStore for SqliteHistoryStore {
 /// Recursion for [`SqliteHistoryStore::read_backup_files`]: walks `dir`
 /// (under `root`) and appends every regular file with its path relative to
 /// `root`, its bytes, and its permission bits (the backup is an `fs::copy`,
-/// which keeps them). A symlink is an error - see the trait method's own doc.
+/// which keeps them). A symlink is read as its target, never followed.
 fn read_backup_files_into(
     root: &Path,
     dir: &Path,
@@ -2000,11 +2001,12 @@ fn read_backup_files_into(
         if file_type.is_dir() {
             read_backup_files_into(root, &path, out)?;
         } else if file_type.is_symlink() {
-            return Err(CoreError::new(
-                ErrorCode::Unsupported,
-                "read_backup_files does not support a symlink inside a backed-up directory",
-            )
-            .at(&path));
+            let target = fs::read_link(&path).map_err(|e| CoreError::io(&path, e))?;
+            out.push(StageFile {
+                relative: path.strip_prefix(root).unwrap_or(&path).to_path_buf(),
+                bytes: target.into_os_string().into_vec(),
+                mode: Some(LINK_MODE),
+            });
         } else {
             let bytes = fs::read(&path).map_err(|e| CoreError::io(&path, e))?;
             let relative = path.strip_prefix(root).unwrap_or(&path).to_path_buf();

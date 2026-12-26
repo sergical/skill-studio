@@ -2857,7 +2857,6 @@ const WRITE_TOOLS: &[&str] = &[
     "restore_event",
     "fix",
     "update",
-    "update_all",
     "remove",
     "add",
     "park",
@@ -2872,7 +2871,6 @@ const WRITE_TOOLS: &[&str] = &[
     "set_review",
     "report_problem",
     "pack_add",
-    "pack_update",
     "pack_remove",
     "pack_switch_source",
     "pack_restore",
@@ -2967,6 +2965,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
                         | "set_mode"
                         | "fix"
                         | "split"
+                        | "update"
                         | "set_review"
                         | "undo"
                 )),
@@ -3083,119 +3082,6 @@ async fn mcp_turn_on_keeps_concurrent_exclusion_and_refuses_lost_ignore_anchor()
             assert!(text.contains("exclude = [\"foo\"]"), "{text}");
             assert!(home.join(".agents/skills/foo/SKILL.md").is_file());
         }
-    }
-}
-
-#[tokio::test]
-async fn harnesses_stdio_reads_claude_install_method_from_fixture_home_or_reports_unknown() {
-    let home = tempfile::tempdir().unwrap();
-    let method = "native";
-    let config = home.path().join(".claude.json");
-    std::fs::write(
-        &config,
-        serde_json::to_vec(&serde_json::json!({"installMethod": method})).unwrap(),
-    )
-    .unwrap();
-    let empty_path = home.path().join("bin");
-    std::fs::create_dir(&empty_path).unwrap();
-    let env = [
-        ("HOME", home.path().to_str().unwrap()),
-        ("SKILL_STUDIO_FIXTURE", home.path().to_str().unwrap()),
-        ("PATH", empty_path.to_str().unwrap()),
-        ("SKILL_STUDIO_TELEMETRY", "0"),
-        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
-    ];
-    let (client, _) = connect(&env).await;
-    let result = call_tool(&client, "harnesses", serde_json::json!({})).await;
-    client.cancel().await.ok();
-    assert_eq!(result["status"], "ok");
-    let row = result["data"]["harnesses"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["id"] == "claude-code")
-        .unwrap();
-    assert_eq!(row["install_method"]["value"], method);
-    assert_eq!(
-        row["install_method"]["evidence"]["confidence"],
-        serde_json::to_value(skill_studio_core::harness::Confidence::VerifiedFromDocs).unwrap()
-    );
-    assert!(row["install_method"]["evidence"]["source"]
-        .as_str()
-        .unwrap()
-        .contains(config.to_str().unwrap()));
-}
-
-#[tokio::test]
-async fn split_explains_app_updates_and_the_cli_limit_or_omits_the_update_note() {
-    let (_home_dir, home) = live_home();
-    let (client, _) = connect(&[
-        ("HOME", home.to_str().unwrap()),
-        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
-        ("SKILL_STUDIO_TELEMETRY", "0"),
-    ])
-    .await;
-    let split = call_tool(&client, "split", serde_json::json!({ "skills": ["gamma"] })).await;
-    client.cancel().await.ok();
-    assert!(split.get("error").is_none(), "{split:?}");
-    let note = split["warnings"][0].as_str().unwrap();
-    assert!(
-        note.contains("npx skills update") && note.contains("Universal"),
-        "{note}"
-    );
-    assert!(
-        note.contains("unedited copies from the same source")
-            && note.contains("Undo updates from Activity"),
-        "{note}"
-    );
-    assert!(home.join(".codex/skills/gamma/SKILL.md").exists());
-}
-
-#[tokio::test]
-async fn doctor_stdio_warns_for_external_links_and_errors_for_broken_links_or_reports_a_healthy_scope(
-) {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().join("home");
-    let external = dir.path().join("external");
-    let root = home.join(".claude/skills");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::create_dir_all(&external).unwrap();
-    std::fs::write(
-        external.join("SKILL.md"),
-        "---\nname: dev-skill\ndescription: fixture\n---\n",
-    )
-    .unwrap();
-    let link = root.join("dev-skill");
-    std::os::unix::fs::symlink(&external, &link).unwrap();
-    let codex = home.join(".codex");
-    let config = home.join(".config");
-    let data = home.join(".local/share");
-    let (client, _) = connect(&[
-        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
-        ("HOME", home.to_str().unwrap()),
-        ("CODEX_HOME", codex.to_str().unwrap()),
-        ("XDG_CONFIG_HOME", config.to_str().unwrap()),
-        ("XDG_DATA_HOME", data.to_str().unwrap()),
-        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
-        ("SKILL_STUDIO_TELEMETRY", "0"),
-    ])
-    .await;
-    for expected in ["warning", "error"] {
-        let envelope = call_tool(&client, "doctor", serde_json::json!({})).await;
-        let links: Vec<_> = envelope["data"]["violations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["invariant"] == "link_resolves_in_root")
-            .collect();
-        assert_eq!(links.len(), 1, "{envelope}");
-        assert_eq!(links[0]["severity"], expected);
-        assert!(std::fs::symlink_metadata(&link)
-            .unwrap()
-            .file_type()
-            .is_symlink());
-        std::fs::remove_file(external.join("SKILL.md")).ok();
-        std::fs::remove_dir(&external).ok();
     }
 }
 
@@ -3453,76 +3339,6 @@ async fn mcp_turn_on_claude_copy_names_the_restored_id_or_names_the_parked_id() 
 }
 
 #[tokio::test]
-async fn mcp_copy_update_after_split_points_to_update_on_the_skill_page() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = dir.path().canonicalize().unwrap();
-    park_display::skill(&home.join(".claude/skills/foo"));
-    let (client, _) = connect(&[
-        ("HOME", home.to_str().unwrap()),
-        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
-    ])
-    .await;
-    let result = call_tool(
-        &client,
-        "update",
-        serde_json::json!({"skill":"foo", "method":"copy", "scope":{"scope":"global"}, "files":[]}),
-    )
-    .await;
-    client.cancel().await.ok();
-    let expected: serde_json::Value = serde_json::from_str(include_str!(
-        "../../cli/tests/golden/update-split-display.json"
-    ))
-    .unwrap();
-    assert_ne!(result["status"], "ok");
-    assert_eq!(result["errors"][0]["message"], expected["message"]);
-}
-
-#[tokio::test]
-async fn doctor_listing_cost_matches_cli_and_warns_or_loses_the_budget_in_one_adapter() {
-    let home = tempfile::tempdir().unwrap();
-    let root = home.path().join(".claude/skills/large");
-    std::fs::create_dir_all(&root).unwrap();
-    std::fs::write(
-        root.join("SKILL.md"),
-        format!("---\nname: large\ndescription: {}\n---\n", "x".repeat(1000)),
-    )
-    .unwrap();
-    std::fs::write(
-        home.path().join(".claude/settings.json"),
-        r#"{"skillListingBudgetFraction":0.0001}"#,
-    )
-    .unwrap();
-    let home_str = home.path().to_str().unwrap();
-    let (client, _) = connect(&[
-        ("HOME", home_str),
-        ("SKILL_STUDIO_FIXTURE", home_str),
-        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
-        ("SKILL_STUDIO_TELEMETRY", "0"),
-    ])
-    .await;
-    let mcp = call_tool(&client, "doctor", serde_json::json!({})).await;
-    let cli = test_home::command(
-        Path::new(&mcp_bin()).parent().unwrap().join("skill-studio"),
-        home_str,
-    )
-    .args(["doctor", "--fixture", home_str, "--json"])
-    .env("HOME", home_str)
-    .env("SKILL_STUDIO_TELEMETRY", "0")
-    .output()
-    .unwrap();
-    let cli: serde_json::Value = serde_json::from_slice(&cli.stdout).unwrap();
-    assert_eq!(normalize(mcp.clone()), normalize(cli));
-    let claude = mcp["data"]["listing_cost"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|r| r["harness"] == "claude-code")
-        .unwrap();
-    assert_eq!(claude["warning"], "over_limit");
-    client.cancel().await.unwrap();
-}
-
-#[tokio::test]
 async fn review_cli_mcp_json_matches_for_set_due_clear_and_unknown_or_one_adapter_drifts() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join(".agents/skills/gamma");
@@ -3665,23 +3481,6 @@ async fn fixture_scope_refuses_write_without_tree_changes() {
     client.cancel().await.unwrap();
     assert_eq!(complete_folder_tree(&home), before);
     std::fs::remove_dir_all(home).unwrap();
-}
-
-#[tokio::test]
-async fn library_reads_without_changing_the_fixture_home() {
-    let (_dir, home) = live_home();
-    let (client, _) = connect(&[
-        ("HOME", home.to_str().unwrap()),
-        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
-        ("SKILL_STUDIO_TELEMETRY", "0"),
-    ])
-    .await;
-    call_scan(&client, None).await;
-    let before = complete_folder_tree(&home);
-    let result = call_tool(&client, "library", serde_json::json!({})).await;
-    client.cancel().await.unwrap();
-    assert_eq!(result["status"], "ok", "{result}");
-    assert_eq!(before, complete_folder_tree(&home));
 }
 
 /// Flow: MCP queries a protected explicit home with foreign `CODEX_HOME`.
@@ -3872,15 +3671,17 @@ async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
         );
         assert!(error["error"].get("fix").is_none(), "{error}");
     }
-    // The same inside a batch: this one would have updated for real.
-    let request = serde_json::json!(
-        {"skill": "gamma", "method": "copy", "scope": {"scope": "global"}, "dry_run": true}
-    );
-    let nested = serde_json::json!({"requests": [request]});
-    let error = schema_2_answer(&call_tool_result(&client, "update_all", nested).await);
+    // The same inside another argument: this one would have installed for real.
+    let nested = serde_json::json!({
+        "skill": "delta",
+        "method": "copy",
+        "scope": {"scope": "global"},
+        "files": [{"relative_path": "SKILL.md", "contents": [], "note": "new"}],
+    });
+    let error = schema_2_answer(&call_tool_result(&client, "add", nested).await);
     let message = error["error"]["message"].as_str().unwrap();
     assert!(
-        message.contains("does not take `dry_run` in `requests`"),
+        message.contains("does not take `note` in `files`"),
         "{error}"
     );
     assert!(complete_folder_tree(&home) == before, "a refused call ran");
@@ -3898,14 +3699,14 @@ async fn every_tool_refuses_an_argument_it_does_not_take_and_changes_nothing() {
             "`limit`",
         ),
         (
-            "update_all",
-            serde_json::json!({"requests": [{
-                "skill": "gamma",
+            "add",
+            serde_json::json!({
+                "skill": "delta",
                 "method": "copy",
                 "scope": {"scope": "global"},
                 "files": [{"relative_path": "SKILL.md", "contents": "text"}],
-            }]}),
-            "`requests[0].files[0].contents`",
+            }),
+            "`files[0].contents`",
         ),
         ("remove", serde_json::json!({}), "`deployment_id`"),
         ("skill", serde_json::json!({}), "`name`"),

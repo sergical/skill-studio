@@ -33,11 +33,32 @@
         position: relative;
         overflow: clip;
       }
+
+      /* Keep the same status through bundle loading, data-folder checks and Setup routing. */
+      #launch {
+        display: none;
+      }
+      #root:empty + #launch {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        font:
+          500 14px system-ui,
+          sans-serif;
+        background: var(--color-bg-secondary, oklch(0.967 0.001 286.375));
+        color: var(--color-text-secondary, oklch(0.141 0.004 285.823 / 0.7));
+      }
+      html[data-theme="dark"] #root:empty + #launch {
+        background: var(--color-bg-secondary, oklch(0.188 0.006 285.806));
+        color: var(--color-text-secondary, oklch(0.967 0.001 286.375 / 0.68));
+      }
     </style>
   </head>
 
   <body>
     <div id="root"></div>
+    <div id="launch" role="status" data-tauri-drag-region>Opening Skill Studio…</div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

@@ -400,12 +400,15 @@ CoreFinishesDone ==
     /\ UNCHANGED <<revertedBy, files, shape, plan, cur, force, asked, crashes, recovered>>
 
 (***************************************************************************)
-(* The desktop app starts.  The recovery closure in lib.rs `run` takes the *)
-(* lease, then calls `reconcile_event_store_at_startup` (event_store.rs    *)
-(* `reconcile_at_startup`: every pending row becomes interrupted) and      *)
-(* `reconcile_scope_journal`. So it runs the recovery steps above, without *)
-(* the first: it releases no claim. A start with no pending row and no     *)
-(* open plan writes nothing, so it has no action here.                     *)
+(* The desktop app starts.  lib.rs `recover_at_startup` first looks for a  *)
+(* pending row, an interrupted SKILL.md repair (a forward change, outside  *)
+(* this model) and an open plan. If there is one, it takes                 *)
+(* the lease, then calls `reconcile_event_store_at_startup`                *)
+(* (event_store.rs `reconcile_at_startup`: every pending row becomes       *)
+(* interrupted) and `reconcile_scope_journal`. So it runs the recovery     *)
+(* steps above, without the first: it releases no claim. A start with no   *)
+(* pending row and no open plan only removes old backups, so it has no     *)
+(* action here.                                                            *)
 (***************************************************************************)
 DesktopAppStarts ==
     /\ Idle

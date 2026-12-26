@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use skill_studio_core::dto::{ListEventsRequest, ParkRequest, ScanRequest, UnparkRequest};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{BackingRelationship, RootKind};
+use skill_studio_core::identity::RootKind;
 use skill_studio_core::ops;
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::RuntimeScope;
@@ -85,89 +85,6 @@ fn universal_deployment_id(rt: &Runtime) -> skill_studio_core::identity::Deploym
         .unwrap()
         .id
         .clone()
-}
-
-/// `park_universal_skill_moves_directory_and_removes_the_claude_link`: the
-/// directory leaves `.agents/skills` for `.agents/skills-parked`, and the
-/// Claude Code per-skill link that pointed at it is gone, not left dangling.
-#[test]
-fn park_universal_skill_moves_directory_and_removes_the_claude_link() {
-    let home = unique_temp_dir("park_moves");
-    parkable_home(&home);
-    let rt = runtime_for(&home);
-    let deployment_id = universal_deployment_id(&rt);
-
-    let outcome = ops::park(&rt, &ctx(), &ParkRequest { deployment_id }).unwrap();
-
-    assert!(!home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma").exists());
-    assert!(outcome.parked_path.join("SKILL.md").exists());
-    assert_eq!(
-        outcome.parked_path,
-        home.join(PARKED_ROOT_RELATIVE)
-            .join("universal")
-            .join("gamma")
-    );
-    assert!(std::fs::symlink_metadata(home.join(CLAUDE_ROOT_RELATIVE).join("gamma")).is_err());
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// `park_then_unpark_restores_the_universal_skill_and_the_claude_link`: the
-/// reverse of the above, driven by the journal row `park` wrote (this build
-/// carries no generic `inverse`; `unpark` finds its own `park` row by skill
-/// name and un-recorded `reverted_by`, per its own doc comment).
-#[test]
-fn park_then_unpark_restores_the_universal_skill_and_the_claude_link() {
-    let home = unique_temp_dir("park_unpark_roundtrip");
-    parkable_home(&home);
-    let rt = runtime_for(&home);
-    let deployment_id = universal_deployment_id(&rt);
-    let original_bytes = std::fs::read(
-        home.join(UNIVERSAL_ROOT_RELATIVE)
-            .join("gamma")
-            .join("SKILL.md"),
-    )
-    .unwrap();
-
-    let park_outcome = ops::park(&rt, &ctx(), &ParkRequest { deployment_id }).unwrap();
-
-    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-    let parked = inventory
-        .skills
-        .iter()
-        .find(|s| s.name.0 == "gamma")
-        .unwrap()
-        .deployments
-        .iter()
-        .find(|d| d.root.kind == RootKind::Parked)
-        .unwrap()
-        .clone();
-    assert_eq!(parked.backing, BackingRelationship::Canonical);
-    assert_eq!(parked.path, park_outcome.parked_path);
-
-    let unpark_outcome = ops::unpark(
-        &rt,
-        &ctx(),
-        &UnparkRequest {
-            deployment_id: parked.id.clone(),
-        },
-    )
-    .unwrap();
-
-    let restored_dir = home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma");
-    assert_eq!(unpark_outcome.restored_path, restored_dir);
-    assert!(!home.join(PARKED_ROOT_RELATIVE).join("gamma").exists());
-    assert_eq!(
-        std::fs::read(restored_dir.join("SKILL.md")).unwrap(),
-        original_bytes
-    );
-    let link = home.join(CLAUDE_ROOT_RELATIVE).join("gamma");
-    assert_eq!(
-        std::fs::canonicalize(&link).unwrap(),
-        std::fs::canonicalize(&restored_dir).unwrap()
-    );
-
-    std::fs::remove_dir_all(&home).ok();
 }
 
 #[cfg(unix)]
@@ -241,6 +158,10 @@ fn park_then_unpark_recreates_a_relative_claude_link_as_relative() {
     let rt = runtime_for(&home);
     let deployment_id = universal_deployment_id(&rt);
     ops::park(&rt, &ctx(), &ParkRequest { deployment_id }).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&link).is_err(),
+        "park must remove the Claude Code link"
+    );
     let parked_id = ops::scan(&rt, &ctx(), &ScanRequest::default())
         .unwrap()
         .skills

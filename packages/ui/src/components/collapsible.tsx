@@ -30,7 +30,4 @@ function CollapsiblePanel({ className, ...props }: CollapsiblePrimitive.Panel.Pr
   );
 }
 
-// shadcn parity alias: the Base UI part is named `Panel`, upstream registries call it `Content`.
-const CollapsibleContent = CollapsiblePanel;
-
-export { Collapsible, CollapsibleTrigger, CollapsiblePanel, CollapsibleContent };
+export { Collapsible, CollapsibleTrigger, CollapsiblePanel };

@@ -95,32 +95,25 @@ states than a chart can show.
 Run the check. A `CHANGED` line names each covered function your change
 touched. The covered functions, and the model actions that mirror each:
 
-| File                                                   | Function                                                                | Model actions                                                                                                              |
-| ------------------------------------------------------ | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `crates/skill-studio-core/src/ops.rs`                  | `restore_event_body`                                                    | every `Core…` action: checks, record, claim, run the original installer for a fork, write, restore its agent links, finish |
-| `crates/skill-studio-core/src/ops_materialize.rs`      | `undo_link`                                                             | the core steps for a link change: record, claim, write, then release and fail, or finish                                   |
-| `crates/skill-studio-core/src/ops_independent_copy.rs` | `undo`                                                                  | the core steps for an independent copy: record, claim, write, then release and fail, or finish                             |
-| `crates/skill-studio-core/src/ops.rs` and `events.rs`  | `completed_restore_receipt`, `active_restore_target`                    | the early lookup for a completed Undo                                                                                      |
-| `crates/skill-studio-core/src/ops.rs`                  | `apply_backup_content`, `restore_write_dir`                             | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreClosesPlan`                                                                  |
-| `crates/skill-studio-core/src/fsops.rs`                | `swap`                                                                  | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreWriteFails`                                                                  |
-| `crates/skill-studio-core/src/ops_remove.rs`           | `remove_tree_best_effort`                                               | `CoreStartsWrite`, `CoreEndsWrite`                                                                                         |
-| `crates/skill-studio-core/src/events.rs`               | `recover_interrupted`, `release_restore_claim`                          | `RecoveryReleasesClaim`, `RecoveryMarksRowInterrupted`                                                                     |
-| `crates/skill-studio-core/src/events.rs`               | `settle`                                                                | every action that sets a row's status                                                                                      |
-| `crates/skill-studio-core/src/ports.rs`                | `begin_with_hold`                                                       | recovery before a new mutation, in this order: rows, then the journal                                                      |
-| `crates/skill-studio-core/src/ports.rs`                | `take`, `acquire_exclusive`                                             | one writer at a time (the home lease)                                                                                      |
-| `crates/skill-studio-core/src/journal.rs`              | `reconcile_scope_journal`, `reconcile`, `reverse_steps`                 | the three `Recovery…` actions that put a swapped folder back and close the plan                                            |
-| `crates/skill-studio-host/src/history.rs`              | `record`, `claim_revert`, `release_revert`                              | `CoreRecordsRestoreRow`, `CoreClaims`, the two release actions                                                             |
-| `crates/skill-studio-host/src/history.rs`              | `held_restore_claims`, `pending`, `finish`                              | which claims recovery releases, which rows it marks                                                                        |
-| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `reconcile_at_startup`                                                  | `DesktopAppStarts`, then `RecoveryMarksRowInterrupted`                                                                     |
-| `apps/desktop/src-tauri/src/skills/event_commands.rs`  | `core_restore_event_at`, `core_restore_event_in`                        | `YouAskCoreToUndo`: Activity Undo runs the core's `restore_event`                                                          |
-| `apps/desktop/src-tauri/src/lib.rs`                    | `reconcile_event_store_at_startup`, `reconcile_core_journal_at_startup` | `DesktopAppStarts` and the recovery steps it runs                                                                          |
-
-One piece of covered code has no hash: the recovery closure in `run`
-(`apps/desktop/src-tauri/src/lib.rs`), which calls
-`reconcile_event_store_at_startup` and then `reconcile_scope_journal` under
-the startup lease. `run` is too long to hash without noise. If you change
-what that closure calls, or its order, change `DesktopAppStarts` and
-`RecoveryEnds`.
+| File                                                   | Function                                                                                                              | Model actions                                                                                                              |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `crates/skill-studio-core/src/ops.rs`                  | `restore_event_body`                                                                                                  | every `Core…` action: checks, record, claim, run the original installer for a fork, write, restore its agent links, finish |
+| `crates/skill-studio-core/src/ops_materialize.rs`      | `undo_link`                                                                                                           | the core steps for a link change: record, claim, write, then release and fail, or finish                                   |
+| `crates/skill-studio-core/src/ops_independent_copy.rs` | `undo`                                                                                                                | the core steps for an independent copy: record, claim, write, then release and fail, or finish                             |
+| `crates/skill-studio-core/src/ops.rs` and `events.rs`  | `completed_restore_receipt`, `active_restore_target`                                                                  | the early lookup for a completed Undo                                                                                      |
+| `crates/skill-studio-core/src/ops.rs`                  | `apply_backup_content`, `restore_write_dir`                                                                           | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreClosesPlan`                                                                  |
+| `crates/skill-studio-core/src/fsops.rs`                | `swap`                                                                                                                | `CoreOpensSwapPlan`, `CoreWritesAtOnce`, `CoreWriteFails`                                                                  |
+| `crates/skill-studio-core/src/ops_remove.rs`           | `remove_tree_best_effort`                                                                                             | `CoreStartsWrite`, `CoreEndsWrite`                                                                                         |
+| `crates/skill-studio-core/src/events.rs`               | `recover_interrupted`, `release_restore_claim`                                                                        | `RecoveryReleasesClaim`, `RecoveryMarksRowInterrupted`                                                                     |
+| `crates/skill-studio-core/src/events.rs`               | `settle`                                                                                                              | every action that sets a row's status                                                                                      |
+| `crates/skill-studio-core/src/ports.rs`                | `begin_with_hold`                                                                                                     | recovery before a new mutation, in this order: rows, then the journal                                                      |
+| `crates/skill-studio-core/src/ports.rs`                | `take`, `acquire_exclusive`                                                                                           | one writer at a time (the home lease)                                                                                      |
+| `crates/skill-studio-core/src/journal.rs`              | `reconcile_scope_journal`, `reconcile`, `reverse_steps`                                                               | the three `Recovery…` actions that put a swapped folder back and close the plan                                            |
+| `crates/skill-studio-host/src/history.rs`              | `record`, `claim_revert`, `release_revert`                                                                            | `CoreRecordsRestoreRow`, `CoreClaims`, the two release actions                                                             |
+| `crates/skill-studio-host/src/history.rs`              | `held_restore_claims`, `pending`, `finish`                                                                            | which claims recovery releases, which rows it marks                                                                        |
+| `apps/desktop/src-tauri/src/skills/event_store.rs`     | `has_unfinished_changes`, `reconcile_at_startup`                                                                      | `DesktopAppStarts`, then `RecoveryMarksRowInterrupted`                                                                     |
+| `apps/desktop/src-tauri/src/skills/event_commands.rs`  | `core_restore_event_at`, `core_restore_event_in`                                                                      | `YouAskCoreToUndo`: Activity Undo runs the core's `restore_event`                                                          |
+| `apps/desktop/src-tauri/src/lib.rs`                    | `recover_at_startup`, `run_startup_recovery`, `reconcile_event_store_at_startup`, `reconcile_core_journal_at_startup` | `DesktopAppStarts` and the recovery steps it runs, then `RecoveryEnds`                                                     |
 
 Also run the check when you add a new writer of `reverted_by`, a new status
 for a restore row, or a new recovery pass, even when no line above changes:
@@ -221,7 +214,7 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 - What the files hold. The model knows that the files were put back, not
   that the write reproduced the old tree byte for byte. One gap seen while
   reading the code, not checked here: `read_backup_files` in `history.rs`
-  returns regular files only, so an empty folder inside a backed-up skill
+  returns files and links only, so an empty folder inside a backed-up skill
   folder is not put back by an undo.
 - A file read that fails for a reason other than "not found". One place
   matters. When an undo has to remove the change's path, `restore_event_body`
@@ -249,17 +242,6 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   reverse.
 - Unpark, which also writes `reverted_by` on a park row (`ops.rs`,
   `unpark_body`).
-
-## What it has found
-
-[Issue 787](https://github.com/sergical/skill-studio/issues/787): the desktop's
-own Undo claimed a change before it recorded the restore row, and recorded a
-failed undo before it released the claim. An app that died in either gap left
-the change shown as undone for good. The desktop check broke `NoStrandedUndo`
-in 8 steps. The fix made the desktop use the core's order. Since
-[issue 572](https://github.com/sergical/skill-studio/issues/572) the desktop
-has no Undo of its own: Activity runs the core's, so the model has one
-writer.
 
 ## Files
 

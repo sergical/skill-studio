@@ -15,6 +15,12 @@
         "$ref": "#/$defs/PackStep"
       }
     },
+    "up_to_date": {
+      "description": "Skills left out of `steps` because their source has nothing newer.",
+      "type": "integer",
+      "format": "uint",
+      "minimum": 0
+    },
     "summary": {
       "description": "One line for a person or agent.",
       "type": "string"

@@ -6,12 +6,9 @@
 //! Unit 4.2: `park` run once through each of the three surfaces - the real
 //! CLI binary, the MCP server's tool handler (called directly, in-process,
 //! per `apps/mcp/src/lib.rs::run_op_envelope`), and the desktop's own
-//! `park_with_runtime` seam - must leave byte-identical disk state. Unlike
-//! `fix_parity.rs`, which reasons that CLI parity stands in for MCP because
-//! both shared one runtime builder, `apps/mcp` now has its own `lib.rs`
-//! with its own env-var-driven runtime construction (`scope::resolve`), so
-//! this test drives all three independently rather than treating any pair
-//! as equivalent.
+//! `park_with_runtime` seam - must leave byte-identical disk state.
+//! `apps/mcp` builds its runtime from env vars (`scope::resolve`), so this
+//! test drives all three rather than treating any pair as equivalent.
 //!
 //! `SKILL_STUDIO_HOME`/`SKILL_STUDIO_FIXTURE`/`SKILL_STUDIO_PROJECT` are
 //! process-wide env vars `apps/mcp`'s `scope::resolve` reads at call time;

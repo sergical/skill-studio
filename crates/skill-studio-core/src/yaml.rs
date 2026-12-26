@@ -28,6 +28,24 @@ pub fn to_string<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_saphy
     serde_saphyr::to_string(&value)
 }
 
+/// Read a text key that agents also accept as a list, joined with `, `.
+pub fn deserialize_text_or_list<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum TextOrList {
+        Text(String),
+        List(Vec<String>),
+    }
+    Ok(
+        Option::<TextOrList>::deserialize(deserializer)?.map(|value| match value {
+            TextOrList::Text(text) => text,
+            TextOrList::List(items) => items.join(", "),
+        }),
+    )
+}
+
 /// Read metadata keys as text, including the YAML null key accepted by agents.
 pub fn deserialize_metadata<'de, D: serde::Deserializer<'de>>(
     deserializer: D,

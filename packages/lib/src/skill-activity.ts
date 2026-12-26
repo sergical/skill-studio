@@ -147,7 +147,9 @@ export function ranked<K extends string>(counts: Counts<K>): [K, number][] {
 }
 
 function bump<K extends string>(counts: Counts<K>, key: K, n: number): void {
-  counts[key] = (counts[key] ?? 0) + n;
+  // `counts` is a plain object, so a skill named `constructor` would read an inherited function.
+  const seen = Object.prototype.hasOwnProperty.call(counts, key);
+  counts[key] = (seen ? (counts[key] ?? 0) : 0) + n;
 }
 
 /** Per-local-day use totals over the whole 30-day history, for the heatmap. */

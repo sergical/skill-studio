@@ -3,7 +3,7 @@
 // same allow needs to be declared here too.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Unit 5.4 / issue #174: replays the nine `npx skills` runs recorded by
+//! Unit 5.4 / issue #174: replays the six `npx skills` runs recorded by
 //! `scripts/record-cli-traces.sh` under
 //! `crates/skill-studio-core/tests/fixtures/cli-traces/<nn>-<name>/` against
 //! `skill_studio_core::ops`, with no network.
@@ -314,25 +314,11 @@ const KNOWN_DIVERGENCES: &[Divergence] = &[
         reason: "the trace was recorded without a scope flag, which skills 1.7.0 reads as scope \"both\" and so also updates the global copy; `ops::update` names `--project`",
     },
     Divergence {
-        trace: "07-update-already-current",
-        field: "argv",
-        cli_value: "(no scope flag)",
-        core_value: "--project",
-        reason: "same as 06: a project update must not touch the global copy of the same name",
-    },
-    Divergence {
         trace: "06-update-newer-source",
         field: "on-disk path",
         cli_value: ".claude/skills/academy-guide -> ../../.agents/skills/academy-guide",
         core_value: ".claude/skills",
         reason: "`npx skills update` links the skill into Claude Code even when Claude Code had no copy; `ops::update` removes the links it added so an update never turns a harness on",
-    },
-    Divergence {
-        trace: "07-update-already-current",
-        field: "on-disk path",
-        cli_value: ".claude/skills/academy-guide -> ../../.agents/skills/academy-guide",
-        core_value: ".claude/skills",
-        reason: "same as 06: the update removes a harness link the CLI added for a harness that did not have the skill",
     },
 ];
 
@@ -756,26 +742,6 @@ fn cli_add_claude_code_and_cursor_passes_one_agent_token_each_or_names_the_diver
 }
 
 // ---------------------------------------------------------------------------
-// Trace 05: add with the shared root only, global scope.
-// ---------------------------------------------------------------------------
-#[test]
-fn cli_add_shared_root_only_matches_the_recorded_trace_or_names_the_diverging_field() {
-    let trace_name = "05-add-shared-root-only";
-    let tc = load_trace(trace_name, &RootScope::Global);
-    let req = install_request(
-        "web-artifacts-builder",
-        "anthropics/skills",
-        RootScope::Global,
-        Vec::new(),
-    );
-    let outcome = ops::install(&tc.rt, &ctx(), &req).unwrap();
-    assert!(matches!(outcome, InstallOutcome::Installed { .. }));
-    tc.assert_argv_matches(trace_name);
-    tc.assert_tree_matches_after(trace_name);
-    std::fs::remove_dir_all(&tc.home).ok();
-}
-
-// ---------------------------------------------------------------------------
 // Trace 06: update when the source changed - project scope.
 // ---------------------------------------------------------------------------
 #[test]
@@ -798,47 +764,6 @@ fn cli_update_newer_source_matches_the_recorded_trace_or_names_the_diverging_fie
     tc.assert_tree_matches_after(trace_name);
     std::fs::remove_dir_all(&tc.home).ok();
     std::fs::remove_dir_all(tc.project.as_ref().unwrap()).ok();
-}
-
-// ---------------------------------------------------------------------------
-// Trace 07: update when nothing changed - project scope.
-// ---------------------------------------------------------------------------
-#[test]
-fn cli_update_already_current_matches_the_recorded_trace_or_names_the_diverging_field() {
-    let trace_name = "07-update-already-current";
-    let project = ProjectRef(unique_temp_dir(&format!("cli_parity_{trace_name}_project")));
-    let scope = RootScope::Project(project.clone());
-    let tc = load_trace(trace_name, &scope);
-    let req = UpdateRequest {
-        skill: SkillName("academy-guide".to_string()),
-        method: InstallMethod::SkillsSh,
-        scope,
-        files: Vec::new(),
-        source: Some("/does/not/matter/for/a/fake/spawner".to_string()),
-        ref_pin: None,
-        expected_folders: None,
-    };
-    ops::update(&tc.rt, &ctx(), &req).unwrap();
-    tc.assert_argv_matches(trace_name);
-    tc.assert_tree_matches_after(trace_name);
-    std::fs::remove_dir_all(&tc.home).ok();
-    std::fs::remove_dir_all(tc.project.as_ref().unwrap()).ok();
-}
-
-// ---------------------------------------------------------------------------
-// Trace 08: remove naming one of two harnesses - the real CLI removes the
-// whole deployment regardless, matching `RemoveRequest`'s own lack of a
-// harness field, so this is a plain match, not a divergence.
-// ---------------------------------------------------------------------------
-#[test]
-fn cli_remove_one_named_harness_matches_the_recorded_trace_or_names_the_diverging_field() {
-    let trace_name = "08-remove-one-harness";
-    let tc = load_trace(trace_name, &RootScope::Global);
-    let deployment_id = resolve_deployment_id(&tc.rt, "academy-guide");
-    ops::remove(&tc.rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    tc.assert_argv_matches(trace_name);
-    tc.assert_tree_matches_after(trace_name);
-    std::fs::remove_dir_all(&tc.home).ok();
 }
 
 // ---------------------------------------------------------------------------

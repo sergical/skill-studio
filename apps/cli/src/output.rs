@@ -5,11 +5,11 @@ use std::process::ExitCode;
 
 use serde::Serialize;
 use skill_studio_core::dto::{
-    CommandHealth, ConflictReport, Diagnosis, DoctorReport, EventDto, FixSkillOutcome,
-    FrontmatterRepairPreview, InstallOutcome, InstallPreferences, Inventory, RemoveOutcome,
-    RepairOutcome, RestoreOutcome, ScanRequest, UpdateAllOutcome, UpdateOutcome,
+    ConflictReport, Diagnosis, DoctorReport, EventDto, FixSkillOutcome, FrontmatterRepairPreview,
+    InstallOutcome, Inventory, RemoveOutcome, RepairOutcome, RestoreOutcome, ScanRequest,
+    UpdateAllOutcome, UpdateOutcome,
 };
-use skill_studio_core::harness::{Capabilities, HarnessReport};
+use skill_studio_core::harness::Capabilities;
 use skill_studio_core::ops::{Outcome, ResultEnvelope};
 use skill_studio_core::view::ViewRequest;
 use std::collections::BTreeMap;
@@ -158,53 +158,6 @@ pub(super) fn view<T>(envelope: &ResultEnvelope<T>, limit: Option<usize>) -> Vie
     }
 }
 
-/// Prints `capabilities`'s table: one line per harness, one per tool.
-pub fn print_capabilities_table(envelope: &ResultEnvelope<Capabilities>) {
-    let Some(caps) = &envelope.data else {
-        return;
-    };
-    for report in &caps.harnesses {
-        let observed = report
-            .observed
-            .as_ref()
-            .map(|o| format!(", config_present={}", o.config_present))
-            .unwrap_or_default();
-        println!("{}{observed}", report.harness.as_str());
-    }
-    for tool in &caps.tools {
-        let path = tool
-            .path
-            .as_ref()
-            .map_or_else(|| "not found".into(), |p| p.display().to_string());
-        println!("{}: {path}", tool.name);
-    }
-}
-
-/// Prints `harnesses`'s table: one line per first-class harness, naming
-/// detected state, version, install method, and the evidence behind each.
-/// A fact the probe could not prove prints the literal word `Unknown`
-/// rather than an empty field.
-pub fn print_harnesses_table(envelope: &ResultEnvelope<HarnessReport>) {
-    let Some(report) = &envelope.data else {
-        return;
-    };
-    for row in &report.harnesses {
-        let executable = row
-            .executable
-            .as_ref()
-            .map_or_else(|| "not found".into(), |p| p.display().to_string());
-        let version = row.version.value.as_deref().unwrap_or("Unknown");
-        let install_method = row.install_method.value.as_deref().unwrap_or("Unknown");
-        println!(
-            "{}  [{:?}]  executable={executable}  version={version} ({})  install_method={install_method} ({})",
-            row.display_name,
-            row.state,
-            row.version.evidence.source,
-            row.install_method.evidence.source,
-        );
-    }
-}
-
 /// Prints `preview-repair`'s table: the proposal id, the reason, and a diff.
 pub fn print_repair_preview_table(envelope: &ResultEnvelope<FrontmatterRepairPreview>) {
     let Some(preview) = &envelope.data else {
@@ -220,57 +173,6 @@ pub fn print_doctor_report_table(envelope: &ResultEnvelope<DoctorReport>) {
         print!(
             "{}",
             crate::doctor_text::doctor_text(report, &envelope.scope.home)
-        );
-    }
-}
-
-/// Prints `install-preferences`'s table: the method and harnesses the next
-/// `add` pre-selects, and whether they were saved by an earlier install or
-/// derived from the environment.
-pub fn print_install_preferences_table(envelope: &ResultEnvelope<InstallPreferences>) {
-    let Some(preferences) = &envelope.data else {
-        return;
-    };
-    let harnesses = preferences
-        .harnesses
-        .iter()
-        .map(skill_studio_core::identity::AgentId::as_str)
-        .collect::<Vec<_>>()
-        .join(", ");
-    println!(
-        "method={:?}  harnesses={}  source={}",
-        preferences.method,
-        if harnesses.is_empty() {
-            "-"
-        } else {
-            &harnesses
-        },
-        if preferences.saved {
-            "saved"
-        } else {
-            "default"
-        },
-    );
-}
-
-/// Prints `health`'s table: `COMMAND COUNT FAILURES P50_MS P95_MS
-/// LAST_ERROR`, one row per command, in the rollup's own (command-name)
-/// order.
-pub fn print_health_table(rows: &[CommandHealth]) {
-    if rows.is_empty() {
-        println!("No commands recorded in the last 7 days.");
-        return;
-    }
-    println!("COMMAND COUNT FAILURES P50_MS P95_MS LAST_ERROR");
-    for row in rows {
-        println!(
-            "{} {} {} {} {} {}",
-            row.command,
-            row.count,
-            row.failures,
-            row.p50_ms,
-            row.p95_ms,
-            row.last_error.as_deref().unwrap_or("-"),
         );
     }
 }

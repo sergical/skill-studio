@@ -189,8 +189,6 @@ describe("skillRows lastUsed", () => {
   });
 });
 
-describe("dayTotals", () => {});
-
 describe("statsInRange", () => {
   it("keeps only the calendar's days, so menu counts and day totals match it", () => {
     const start = localDateKey(new Date((BASE_HOUR + 24) * 3_600_000));

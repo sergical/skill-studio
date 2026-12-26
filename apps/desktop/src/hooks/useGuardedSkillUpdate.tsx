@@ -70,7 +70,10 @@ interface UpdateRequestOptions {
  */
 export function useGuardedSkillUpdate() {
   const addToast = useAppStore((state) => state.addToast);
-  const [pending, setPending] = useState<PendingUpdate | null>(null);
+  // One question per edited skill: a second row's check can finish while the first is still asked.
+  const [questions, setQuestions] = useState<readonly PendingUpdate[]>([]);
+  const pending = questions[0] ?? null;
+  const nextQuestion = () => setQuestions((waiting) => waiting.slice(1));
   const [resolvingSkills, setResolvingSkills] = useState<ReadonlySet<string>>(new Set());
   const updating = useRef(new Set<string>());
   /** `pullLatest`'s callers waiting to hear how their update ended, by skill name. */
@@ -153,7 +156,8 @@ export function useGuardedSkillUpdate() {
     const checkedFolders = checked.folders();
     const overwrite = overwriteFor(skill, options, checkedFolders);
     if (edited.length > 0) {
-      setPending({ skill, overwrite, checkedFolders, scopeTarget, options });
+      const question = { skill, overwrite, checkedFolders, scopeTarget, options };
+      setQuestions((waiting) => [...waiting, question]);
       return;
     }
     await overwrite();
@@ -161,8 +165,8 @@ export function useGuardedSkillUpdate() {
 
   const resolve = async (title: string, run: (update: PendingUpdate) => Promise<void>) => {
     const update = pending;
-    setPending(null);
     if (!update) return;
+    nextQuestion();
     setResolvingSkills((names) => new Set(names).add(update.skill.name));
     updating.current.add(update.skill.name);
     try {
@@ -225,7 +229,7 @@ export function useGuardedSkillUpdate() {
       onOverwrite={() => void overwrite()}
       onCancel={() => {
         if (pending) settle(pending.skill.name, false);
-        setPending(null);
+        nextQuestion();
       }}
     />
   );

@@ -30,10 +30,6 @@ function AlertDialog({ busy = false, onOpenChange, ...props }: AlertDialogProps)
   );
 }
 
-function AlertDialogTrigger({ ...props }: AlertDialogPrimitive.Trigger.Props) {
-  return <AlertDialogPrimitive.Trigger data-slot="alert-dialog-trigger" {...props} />;
-}
-
 function AlertDialogPortal({ ...props }: AlertDialogPrimitive.Portal.Props) {
   return <AlertDialogPrimitive.Portal data-slot="alert-dialog-portal" {...props} />;
 }
@@ -133,5 +129,4 @@ export {
   AlertDialogHeader,
   AlertDialogPortal,
   AlertDialogTitle,
-  AlertDialogTrigger,
 };

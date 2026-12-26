@@ -302,7 +302,7 @@ describe("updateAllOutdatedSkills with edited skills", () => {
   };
   it("update_all_counts_an_edited_skill_whose_fork_fails_as_failed_and_never_updates_it_or_loses_the_edit", async () => {
     const tally = await updateAllOutdatedSkills(
-      [edited],
+      [twoOwners],
       async () => {
         throw new Error("pull must not run after a failed fork");
       },
@@ -319,24 +319,6 @@ describe("updateAllOutdatedSkills with edited skills", () => {
     );
 
     expect(tally.failures).toBe(1);
-    expect(tally.skillsSucceeded).toBe(0);
-    expect(tally.errors[0]).toBe("fork refused");
-  });
-  it("update_all_leaves_every_copy_alone_when_the_fork_fails_or_the_other_copy_is_overwritten", async () => {
-    const tally = await updateAllOutdatedSkills(
-      [twoOwners],
-      async () => pulled,
-      async () => {
-        throw new Error("no owner may be updated after a failed fork");
-      },
-      undefined,
-      {
-        names: new Set(["edited"]),
-        fork: async () => {
-          throw new Error("fork refused");
-        },
-      },
-    );
     expect(tally.skillsSucceeded).toBe(0);
     expect(tally.errors[0]).toBe("fork refused");
   });

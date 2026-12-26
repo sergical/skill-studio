@@ -28,12 +28,9 @@ export { RadioGroup, RadioGroupItem } from "./components/radio-group";
 export {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
   SelectScrollDownButton,
   SelectScrollUpButton,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 } from "./components/select";
@@ -46,14 +43,7 @@ export {
   createTooltipHandle,
 } from "./components/tooltip";
 export type { TooltipHandle } from "./components/tooltip";
-export {
-  Popover,
-  PopoverContent,
-  PopoverDescription,
-  PopoverHeader,
-  PopoverTitle,
-  PopoverTrigger,
-} from "./components/popover";
+export { Popover, PopoverContent, PopoverTrigger } from "./components/popover";
 export {
   Dialog,
   DialogClose,
@@ -76,46 +66,24 @@ export {
   AlertDialogHeader,
   AlertDialogPortal,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "./components/alert-dialog";
-export {
-  Drawer,
-  DrawerClose,
-  DrawerContent,
-  DrawerDescription,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerPortal,
-  DrawerTitle,
-  DrawerTrigger,
-} from "./components/drawer";
+export { Drawer, DrawerContent, DrawerPortal } from "./components/drawer";
 export {
   DropdownMenu,
-  DropdownMenuPortal,
   DropdownMenuTrigger,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuLabel,
   DropdownMenuItem,
-  DropdownMenuCheckboxItem,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
-  createDropdownMenuHandle,
 } from "./components/dropdown-menu";
-export type { DropdownMenuHandle } from "./components/dropdown-menu";
 export { Separator } from "./components/separator";
 export { ScrollArea, ScrollBar } from "./components/scroll-area";
-export {
-  Collapsible,
-  CollapsibleTrigger,
-  CollapsiblePanel,
-  CollapsibleContent,
-} from "./components/collapsible";
+export { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "./components/collapsible";
 export { RefreshIndicator } from "./components/refresh-indicator";
 export { Progress } from "./components/progress";
 export { Kbd } from "./components/kbd";

@@ -101,16 +101,6 @@ pub struct InstallCount {
     pub installs: Option<u32>,
 }
 
-/// How discovery requests reach skills.sh - see `api::resolve_skills_sh_access`.
-/// `"direct"` means a developer-override key is configured (`server_url` is
-/// `None`); `"server"` means requests go through the local Skill Studio
-/// server at `server_url`.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct SkillsShAccessInfo {
-    pub mode: String,
-    pub server_url: Option<String>,
-}
-
 // ============================================================================
 // Event Store Types
 // ============================================================================
@@ -623,30 +613,4 @@ impl BulkTargetResult {
             })
             .collect()
     }
-}
-
-/// Installation result
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
-pub struct InstallResult {
-    pub success: bool,
-    pub skill_name: String,
-    pub installed_path: Option<String>,
-    pub error: Option<String>,
-    /// Which CLI `update_skill` ran, for a toast that names it - "dotagents"
-    /// or "skills-sh". `None` for install/remove results, which never set it.
-    #[serde(default)]
-    pub tool: Option<String>,
-    /// The exact argv `update_skill` ran, joined with spaces, for the same
-    /// toast.
-    #[serde(default)]
-    pub command: Option<String>,
-}
-
-/// Installation progress update
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct InstallProgress {
-    pub stage: String,
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub percent: Option<u8>,
 }

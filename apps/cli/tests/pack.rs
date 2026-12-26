@@ -102,17 +102,17 @@ fn pack_update_caps_the_total_plan_over_mcp_only_before_running_owner_tools() {
         let cli = headless::cli_with_env(root, &args, &env);
         let mcp = headless::mcp_with_env(
             root,
-            "pack_update",
-            &json!({"all": true, "dry_run": dry_run}),
+            "update",
+            &json!({"all": true, "dry_run": dry_run, "detail": "full"}),
             &env,
         );
         (cli, mcp["result"]["structuredContent"].clone())
     };
     let (cli, _) = update(true);
-    let mcp = headless::mcp_with_env(root, "pack_update", &json!({"all": true}), &env);
+    let mcp = headless::mcp_with_env(root, "update", &json!({"all": true}), &env);
     let mcp = &mcp["result"]["structuredContent"];
-    assert_eq!(mcp["errors"][0]["code"], "invalid_request", "{mcp}");
-    assert!(mcp["errors"][0]["message"]
+    assert_eq!(mcp["error"]["code"], "invalid_request", "{mcp}");
+    assert!(mcp["error"]["message"]
         .as_str()
         .unwrap()
         .contains("101 skills"));
@@ -123,12 +123,11 @@ fn pack_update_caps_the_total_plan_over_mcp_only_before_running_owner_tools() {
 
     lock("project/", "project/skills-lock.json", 1, 50);
     let (cli, mcp) = update(true);
-    for result in [&cli, &mcp] {
-        assert_eq!(result["status"], "ok", "{}", result["errors"]);
-        let steps = result["data"]["steps"].as_array().unwrap();
-        assert_eq!(steps.len(), 100);
-        assert!(steps.iter().all(|step| step["state"]["state"] == "planned"));
-    }
+    let steps = cli["data"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 100, "{}", cli["errors"]);
+    assert!(steps.iter().all(|step| step["state"]["state"] == "planned"));
+    assert_eq!(mcp["changed"].as_array().unwrap().len(), 100, "{mcp}");
+    assert_eq!(mcp["dry_run"], true, "{mcp}");
     assert!(!root.join("bin/owner-called").exists());
 }
 
@@ -191,18 +190,6 @@ fn pack_dry_runs_give_the_same_plan_on_cli_and_mcp_and_change_nothing_or_the_sur
             json!([["fresh", "planned"], ["tracked", "skipped"]]),
         ),
         (
-            vec!["pack", "update", "owner/repo", "--dry-run"],
-            "pack_update",
-            json!({ "source": "owner/repo", "dry_run": true }),
-            json!([["tracked", "skipped"]]),
-        ),
-        (
-            vec!["update", "tracked", "--dry-run"],
-            "pack_update",
-            json!({ "skills": ["tracked"], "dry_run": true }),
-            json!([["tracked", "skipped"]]),
-        ),
-        (
             vec!["pack", "remove", "owner/repo", "--dry-run"],
             "pack_remove",
             json!({ "source": "owner/repo", "dry_run": true }),
@@ -234,6 +221,30 @@ fn pack_dry_runs_give_the_same_plan_on_cli_and_mcp_and_change_nothing_or_the_sur
             .map(|step| json!([step["skill"], step["state"]["state"]]))
             .collect();
         assert_eq!(json!(states), expected, "{tool}: {cli}");
+    }
+    // MCP's `update` answers in schema 2, with the skills grouped by reason.
+    for (args, arguments) in [
+        (
+            vec!["pack", "update", "owner/repo", "--dry-run"],
+            json!({ "pack": "owner/repo", "dry_run": true }),
+        ),
+        (
+            vec!["update", "tracked", "--dry-run"],
+            json!({ "skills": ["tracked"], "dry_run": true }),
+        ),
+    ] {
+        let cli = headless::cli(home.path(), &args);
+        let mcp = headless::mcp(home.path(), "update", &arguments);
+        let mcp = &mcp["result"]["structuredContent"];
+        let steps = cli["data"]["steps"].as_array().unwrap();
+        assert_eq!(steps.len(), 1, "{cli}");
+        assert_eq!(steps[0]["skill"], "tracked", "{cli}");
+        assert_eq!(
+            mcp["skipped"],
+            json!([{ "why": steps[0]["state"]["reason"], "total": 1, "skills": ["tracked"] }]),
+            "{mcp}"
+        );
+        assert_eq!(mcp["changed"], json!([]), "{mcp}");
     }
     assert!(home.path().join(".agents/skills/tracked/SKILL.md").exists());
     assert!(!home.path().join(".agents/skills/fresh").exists());

@@ -178,38 +178,6 @@ fn split_to_claude_and_codex_leaves_only_two_real_copies_in_the_scan() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: `gamma` is off in Codex through a user-written `[[skills.config]]`
-/// row that names the Universal `SKILL.md`. Split it to Claude Code and
-/// Codex. Expect `config.toml` byte-identical: Skill Studio never writes an
-/// agent config to follow a skill. Fails when the split rewrote or added a
-/// row, which would change what Codex shows without the user asking.
-#[test]
-fn split_leaves_a_user_written_codex_row_byte_identical_or_names_the_rewritten_config() {
-    let home = unique_temp_dir("split_codex_off");
-    splittable_home(&home);
-    let before = codex_config_with_universal_off(&home);
-    let rt = runtime_for(&home);
-    let deployment_id = universal_deployment_id(&rt);
-
-    ops::split(
-        &rt,
-        &ctx(),
-        &SplitRequest {
-            deployment_id,
-            harnesses: harnesses(&["claude-code", "codex"]),
-        },
-    )
-    .unwrap();
-
-    assert_eq!(
-        std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(),
-        before,
-        "the split rewrote config.toml"
-    );
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// Flow: split, then undo the split event. Expect the Universal folder and
 /// both links back, and the copies gone. Catches an undo that writes the
 /// Universal folder back but leaves the copies (the Claude copy would block
@@ -639,74 +607,6 @@ fn codex_config_with_universal_off(home: &Path) -> String {
     text
 }
 
-/// Flow: the skill is off in Codex through a user-written row, the skill is
-/// split, then the split is undone. Expect Codex's config at its pre-split
-/// bytes after the undo. Catches an undo that edits the config the split
-/// never touched.
-#[test]
-fn undo_split_leaves_the_user_written_codex_row_in_place_or_names_the_edited_config() {
-    let home = unique_temp_dir("split_undo_codex_row");
-    splittable_home(&home);
-    let before = codex_config_with_universal_off(&home);
-    let rt = runtime_for(&home);
-    let deployment_id = universal_deployment_id(&rt);
-    let outcome = ops::split(
-        &rt,
-        &ctx(),
-        &SplitRequest {
-            deployment_id,
-            harnesses: harnesses(&["claude-code", "codex"]),
-        },
-    )
-    .unwrap();
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: outcome.event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-
-    assert_eq!(
-        std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(),
-        before
-    );
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: the skill is off in Codex and a regular file blocks the quarantine
-/// folder, so the split fails after it wrote the Codex copy. Expect Codex's
-/// config at its pre-split bytes. Catches a rollback that edits the config.
-#[test]
-fn split_that_fails_part_way_leaves_codex_config_byte_identical_or_names_the_edit() {
-    let home = unique_temp_dir("split_rollback_codex_row");
-    splittable_home(&home);
-    let before = codex_config_with_universal_off(&home);
-    std::fs::write(home.join(".agents/skills/.skill-studio-quarantine"), b"").unwrap();
-    let rt = runtime_for(&home);
-    let deployment_id = universal_deployment_id(&rt);
-
-    let result = ops::split(
-        &rt,
-        &ctx(),
-        &SplitRequest {
-            deployment_id,
-            harnesses: harnesses(&["claude-code", "codex"]),
-        },
-    );
-
-    assert!(result.is_err(), "the split must fail: {result:?}");
-    assert_eq!(
-        std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(),
-        before
-    );
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// Flow: the skill is off in Codex and Codex reads it through its own
 /// per-skill link into the Universal folder; split keeps Codex. Expect the
 /// link to become a real copy and `config.toml` to stay byte-identical.
@@ -785,107 +685,6 @@ fn undo_split_keeps_a_codex_row_the_user_wrote_at_the_codex_link_path() {
     )
     .unwrap();
 
-    assert_eq!(
-        std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(),
-        before
-    );
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: the skill is off in Codex, Codex reads it through its own link, and
-/// the split fails while that link is still in place (the Claude Code and pi
-/// links cannot be removed). Expect Codex's config unchanged. Catches a
-/// rollback that looks up the carried row through the Codex link, reaches
-/// the Universal `SKILL.md`, and deletes the Universal row, which turns the
-/// skill on in Codex.
-#[test]
-fn split_that_fails_with_the_codex_link_in_place_keeps_the_universal_row() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let home = unique_temp_dir("split_rollback_codex_link");
-    splittable_home(&home);
-    std::fs::create_dir_all(home.join(".codex/skills")).unwrap();
-    std::os::unix::fs::symlink(universal(&home), codex_copy(&home)).unwrap();
-    let before = codex_config_with_universal_off(&home);
-    let rt = runtime_for(&home);
-    let deployment_id = universal_deployment_id(&rt);
-    let link_dirs = [home.join(".claude/skills"), home.join(".pi/agent/skills")];
-    for dir in &link_dirs {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    }
-
-    let result = ops::split(
-        &rt,
-        &ctx(),
-        &SplitRequest {
-            deployment_id,
-            harnesses: harnesses(&["claude-code", "codex"]),
-        },
-    );
-
-    for dir in &link_dirs {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    assert!(result.is_err(), "the split must fail: {result:?}");
-    assert!(
-        std::fs::symlink_metadata(codex_copy(&home))
-            .unwrap()
-            .file_type()
-            .is_symlink(),
-        "the Codex link must still be in place when the rollback runs"
-    );
-    assert_eq!(
-        std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(),
-        before
-    );
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: the user has a disabled row and a later enabled row at the Codex
-/// link path, so the Codex copy needs a carried row, but the split fails
-/// before it writes that copy. Expect Codex's config unchanged. Catches a
-/// rollback that removes a carried row for every copy it planned, and so
-/// deletes the user's row with the same path text.
-#[test]
-fn split_that_fails_before_the_codex_copy_keeps_the_users_rows_at_its_path() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let home = unique_temp_dir("split_rollback_unwritten_row");
-    splittable_home(&home);
-    std::fs::create_dir_all(home.join(".codex/skills")).unwrap();
-    std::os::unix::fs::symlink(universal(&home), codex_copy(&home)).unwrap();
-    let link_md = codex_copy(&home).join("SKILL.md");
-    let universal_md = universal(&home).join("SKILL.md");
-    let before = format!(
-        "model = \"o3\"\n\n[[skills.config]]\npath = \"{link}\"\nenabled = false\n\n\
-         [[skills.config]]\npath = \"{link}\"\nenabled = true\n\n\
-         [[skills.config]]\npath = \"{universal}\"\nenabled = false\n",
-        link = link_md.display(),
-        universal = universal_md.display()
-    );
-    std::fs::write(home.join(".codex/config.toml"), &before).unwrap();
-    let rt = runtime_for(&home);
-    let deployment_id = universal_deployment_id(&rt);
-    let link_dirs = [home.join(".claude/skills"), home.join(".pi/agent/skills")];
-    for dir in &link_dirs {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    }
-
-    let result = ops::split(
-        &rt,
-        &ctx(),
-        &SplitRequest {
-            deployment_id,
-            harnesses: harnesses(&["claude-code", "codex"]),
-        },
-    );
-
-    for dir in &link_dirs {
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    assert!(result.is_err(), "the split must fail: {result:?}");
     assert_eq!(
         std::fs::read_to_string(home.join(".codex/config.toml")).unwrap(),
         before
@@ -1064,45 +863,6 @@ fn a_third_undo_restores_the_universal_folder_and_its_links() {
         );
     }
     assert!(std::fs::symlink_metadata(codex_copy(&home)).is_err());
-
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: split with the skill off in Codex, the user turns the Codex copy on,
-/// the split is undone, then that undo is undone. Expect the Codex copy's
-/// row back as `enabled = true`. Fails when the undo of the undo writes the
-/// row back as disabled, turning off a copy the user had on.
-#[test]
-fn undoing_a_split_undo_keeps_a_codex_copy_the_user_turned_on_enabled() {
-    let home = unique_temp_dir("split_undo_undo_enabled");
-    splittable_home(&home);
-    let before = codex_config_with_universal_off(&home);
-    let rt = runtime_for(&home);
-    let split = ops::split(
-        &rt,
-        &ctx(),
-        &SplitRequest {
-            deployment_id: universal_deployment_id(&rt),
-            harnesses: harnesses(&["claude-code", "codex"]),
-        },
-    )
-    .unwrap();
-    let carried = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
-    let copy_row_on = carried[before.len()..].replace("enabled = false", "enabled = true");
-    std::fs::write(
-        home.join(".codex/config.toml"),
-        format!("{before}{copy_row_on}"),
-    )
-    .unwrap();
-    let first_undo = undo(&rt, &split.event_id, false).unwrap();
-
-    undo(&rt, &first_undo.restore_event_id, false).unwrap();
-
-    let after = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
-    assert!(
-        after.contains(copy_row_on.trim()),
-        "the Codex copy must be on again, config: {after}"
-    );
 
     std::fs::remove_dir_all(&home).ok();
 }

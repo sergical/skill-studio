@@ -210,9 +210,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master, 2026-11-09
         with:
           toolchain: 1.95.0
+      # Restores the cache that `contracts` in gate.yml saves on main: that job
+      # builds these same two packages. linux-test holds the whole-workspace
+      # test build, so most dependencies compiled again here.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          shared-key: linux-test
+          shared-key: contracts
           save-if: false
       # The runner reads only these two binaries, and neither links the
       # desktop crate, so the job needs no GTK packages or frontend folder.

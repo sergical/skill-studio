@@ -489,6 +489,31 @@ fn redirects_into_skill_md(command: &str) -> bool {
     false
 }
 
+/// Splits a shell command at each `;`, `&`, `|` and newline outside quotes.
+/// A quote with no partner, such as an apostrophe in a comment, quotes nothing.
+fn shell_segments(command: &str) -> Vec<&str> {
+    let mut segments = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while let Some(found) = command[at..].find(['\n', ';', '&', '|', '\'', '"', '\\']) {
+        let mark = at + found;
+        at = mark + 1;
+        match command.as_bytes()[mark] {
+            b'\\' => at += command[at..].chars().next().map_or(0, char::len_utf8),
+            quote @ (b'\'' | b'"') => {
+                if let Some(end) = command[at..].find(char::from(quote)) {
+                    at += end + 1;
+                }
+            }
+            _ => {
+                segments.push(&command[start..mark]);
+                start = at;
+            }
+        }
+    }
+    segments.push(&command[start..]);
+    segments
+}
+
 /// Names of the skills whose `SKILL.md` a shell command prints: the command
 /// is split into `;`/`&`/`|`/newline segments (covers `&&`, `||`, `2>&1`),
 /// and a segment counts as a read when its first word's verb (the text
@@ -501,7 +526,10 @@ pub fn skill_names_read_by_shell(command: &str) -> Vec<&str> {
         return Vec::new();
     }
     let mut out: Vec<&str> = Vec::new();
-    for segment in command.split(['\n', ';', '&', '|']) {
+    // Both ways to split: `bash -c "cd x && cat …"` hides its read from the
+    // quoted split, and `sed -n '1,9p;20,30p' …` hides it from the plain one.
+    let plain = command.split(['\n', ';', '&', '|']);
+    for segment in plain.chain(shell_segments(command)) {
         let words: Vec<&str> = segment
             .split_ascii_whitespace()
             .map(|w| w.trim_matches(|c| c == '\'' || c == '"' || c == '`' || c == '(' || c == ')'))
@@ -755,6 +783,14 @@ mod tests {
             vec!["foo"]
         );
         assert!(skill_names_read_by_shell("").is_empty());
+        for read in [
+            "sed -n '1,35p;99,131p' /x/skills/foo/SKILL.md",
+            "echo it\\'s; cat /x/skills/foo/SKILL.md",
+            "# don't skip\ncat /x/skills/foo/SKILL.md",
+            r#"bash -lc "cd /x && cat skills/foo/SKILL.md""#,
+        ] {
+            assert_eq!(skill_names_read_by_shell(read), vec!["foo"], "{read}");
+        }
     }
 
     fn filter<'a>(

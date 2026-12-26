@@ -31,8 +31,7 @@ cat > "$work/bin/gh" <<GH
 #!/usr/bin/env bash
 set -euo pipefail
 case "\$1 \$2" in
-  "release view")
-    if [[ " \$* " == *" --jq "* ]]; then jq -r '.assets[].name' "$work/assets.json"; else cat "$work/assets.json"; fi ;;
+  "release view") cat "$work/assets.json" ;;
   "release download")
     dir=""; while [[ \$# -gt 0 ]]; do [[ "\$1" == --dir ]] && dir="\$2"; shift; done
     cp "$work/latest.json" "\$dir/latest.json" ;;
@@ -68,5 +67,17 @@ manifest "$api/13" "$api/12"
 expect fail "a signature asset in place of the archive keeps the release a draft"
 manifest "$api/11" "$api/11"
 expect fail "one archive named for both architectures keeps the release a draft"
+
+tag="v0.5.5"
+manifest "$api/11" "$api/12"
+expect fail "the signed Mac check holds the complete draft until verified"
+receipt="$(grep '^<!-- skill-studio-native .* -->$' "$work/out")"
+jq --arg receipt "$receipt" '.body = ("Release notes\r\n" + $receipt + "\r\n") | .assets |= reverse' \
+  "$work/assets.json" > "$work/verified.json"
+cp "$work/verified.json" "$work/assets.json"
+expect pass "the receipt covers these downloads in any order"
+jq '(.assets[] | select(.name == "Skill-Studio-arm64.dmg").apiUrl) += "0"' \
+  "$work/verified.json" > "$work/assets.json"
+expect fail "replacing a DMG invalidates the receipt even if its name stays the same"
 
 [[ "$failures" -eq 0 ]]

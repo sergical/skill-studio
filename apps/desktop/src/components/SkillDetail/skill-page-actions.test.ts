@@ -8,8 +8,6 @@ import type { BulkTargetResult, Deployment, InstalledSkill } from "@skill-studio
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
 import { headerUpdateLabel, parkForEveryAgent, runHeaderUpdate } from "./skill-page-actions";
 
-describe("pullUpstreamToast", () => {});
-
 describe("headerUpdateLabel", () => {
   // The header is the page's only Update button, so a skill with an update must never lose it.
   it("offers Update for a plugin-kind skill whose skills.sh copy has an update", () => {

@@ -576,74 +576,6 @@ path = "skills/dual-skill"
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// Proves `Copy` classification: core reads `~/.agents/skill-studio.json`'s
-/// `copies` map through `ScopeFs` and matches a registered copy record by
-/// scope, destination, project, content hash, name, path, and disabled
-/// state.
-#[test]
-fn registered_copy_record_owns_the_copy() {
-    let dir = unique_temp_dir("copy-owner");
-    std::fs::create_dir_all(&dir).unwrap();
-    let home = dir.canonicalize().unwrap();
-
-    let copied_skill = write_universal_skill(&home, "copied-skill");
-
-    // First pass (no copy record yet) just to read back the real content
-    // hash core's own scan computed for this skill, the same way
-    // `skill_add`/`ops_independent_copy` record it at install time -
-    // reusing that value here instead of reimplementing the hash algorithm.
-    let before = run_core("copy-owner", &home);
-    let fingerprint = before["copied-skill"]
-        .iter()
-        .find(|row| {
-            row["path"].as_str()
-                == Some(normalize_path(&home, &copied_skill.to_string_lossy()).as_str())
-        })
-        .and_then(|row| row["fingerprint"].as_str())
-        .unwrap_or_else(|| panic!("copied-skill has no fingerprint yet"))
-        .to_string();
-    let content_hash = fingerprint
-        .strip_prefix("sha256:")
-        .unwrap_or(&fingerprint)
-        .to_string();
-
-    let deployment_id = skill_studio_lib::skill_deployment::deployment_id(
-        "copied-skill",
-        "global",
-        skill_studio_lib::skill_deployment::SkillDestination::Universal,
-        "universal",
-        None,
-        &copied_skill,
-    );
-
-    let mut registry = skill_studio_lib::skill_fork_registry::ForkRegistry::default();
-    registry.copies.insert(
-        deployment_id.clone(),
-        skill_studio_lib::skill_fork_registry::CopyDeploymentRecord {
-            deployment_id,
-            name: "copied-skill".to_string(),
-            path: copied_skill.clone(),
-            scope: skill_studio_lib::skill_dto::InstallScope::Global,
-            destination: skill_studio_lib::skill_deployment::SkillDestination::Universal,
-            slot: "universal".to_string(),
-            project_path: None,
-            content_hash,
-            disabled: false,
-            split_source: None,
-        },
-    );
-    write_fixture_fork_registry(&home, &registry).unwrap();
-
-    let core = run_core("copy-owner", &home);
-
-    assert_eq!(
-        owner_kind_at(&core, "copied-skill", &home, &copied_skill),
-        "copy"
-    );
-
-    std::fs::remove_dir_all(&dir).ok();
-}
-
 /// Proves `Fork` parity: a global, per-harness-free (Universal), non-link
 /// deployment whose name and directory match a `skill-studio.json` `forks`
 /// record is `Fork` on both sides - the desktop assigns it in a later
@@ -858,8 +790,7 @@ fn write_skill_content(dir: &Path, content: &str) {
 
 /// The bare hex of `skill`'s content fingerprint at `path`, for registering
 /// a `CopyDeploymentRecord`'s `content_hash` against the value core's own
-/// scan actually computed - the same "scan once to read back the real hash"
-/// approach `registered_copy_record_owns_the_copy` uses.
+/// scan actually computed.
 fn bare_fingerprint(
     inventory: &skill_studio_core::dto::Inventory,
     skill: &str,
@@ -1191,35 +1122,6 @@ fn copy_ownership_rejects_an_empty_legacy_content_hash() {
     let row = deployment_at(&inventory, "find-bugs", &home, &skill_dir);
     assert_eq!(row.owner_kind, LifecycleOwnerKind::Manual);
     assert_eq!(row.mutability, DeploymentMutability::ReadOnly);
-
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// Ports `named_dotagents_row_is_mutable_dotagents`: a universal-root skill
-/// with a full dotagents install (an `agents.lock` row *and* a matching
-/// `agents.toml` `[[skills]]` row) is `Dotagents`, mutable, with the
-/// expected `owner:v1/global/<name>` id.
-#[test]
-fn named_dotagents_row_is_mutable_dotagents() {
-    let dir = unique_temp_dir("named-dotagents-mutable");
-    std::fs::create_dir_all(&dir).unwrap();
-    let home = dir.canonicalize().unwrap();
-
-    let skill_dir = write_universal_skill(&home, "find-bugs");
-    write_dotagents_ledger(&home.join(".agents"), "find-bugs");
-
-    let inventory = core_scan(&home, &[], None);
-    let row = deployment_at(&inventory, "find-bugs", &home, &skill_dir);
-
-    assert_eq!(row.owner_kind, LifecycleOwnerKind::Dotagents);
-    assert_eq!(row.source_kind, SourceKind::Dotagents);
-    assert_eq!(
-        row.owner_id
-            .as_ref()
-            .map(skill_studio_core::identity::OwnerId::as_str),
-        Some("owner:v1/global/find-bugs")
-    );
-    assert_eq!(row.mutability, DeploymentMutability::Mutable);
 
     std::fs::remove_dir_all(&dir).ok();
 }

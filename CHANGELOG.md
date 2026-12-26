@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Fixed
+
+- "Update all" counts an edited copy that it kept as is. With one copy updated and one kept, it said "Updated 1 of 1 copies"; now it says "Updated 1 of 2 copies".
+- Activity shows the right counts for a skill named `constructor`.
+
+## v0.5.5
+
 ### Added
 
 - `skill-studio show <skill>` says everything about one skill: how often each agent used it, its copies and who reads them, its problems, the skills that mention it, and its last changes with the command that undoes each.
@@ -14,15 +21,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - `skill-studio --help` groups the commands by what you want to do, with a short line for each. Every option says what it does, and the options that all commands share come last. The questions about your library are in `library --help`. `enable` and `disable` still work as other names for `unpark` and `park`, but the help no longer lists them.
+- Setup opens sooner when you have a long agent history.
+- The CLI and MCP return usage reports faster, especially for skills with many supporting files.
+- MCP has one tool to update skills: `update`, with `skills`, a `pack` or `all`. It replaces `pack_update`, `update_all` and the old `update`. The answer names what changed, groups what it skipped by reason, fits in 4 KB, and has one undo handle for the whole call.
 - Every command that changes something ends with the command that undoes exactly that change. `undo` takes that change's ID; without one it still undoes your last change. For several skills parked or unparked together, the ID of any one of them undoes all of them.
-- `pack update` (MCP `pack_update`) reports a skill whose files did not change as `skipped`, with the recorded change in `unchanged_by`. It used to report it as `done`.
-- `update <skill>` finds the source itself: no `--method` needed. `update --all` updates every skill that has a source, `--dry-run` prints the plan, and `outdated` ends with the command that updates what it lists. MCP `pack_update` takes `skills` to update only those. An update no longer replaces local edits, a different copy in an agent's own folder, or, for dotagents, an edited skill beside it: it skips and says why. dotagents records no hash of a skill's files, so Skill Studio compares them with the source at the installed commit. `--overwrite-edits` (MCP `overwrite_edits`) updates them too, and undo puts the edits back. The CLI's `update --all` and `pack update --all` have no 100-skill limit now, like Update all in the app; MCP keeps it. When every update fails, the exit status is the first failure's.
+- `update --all`, `pack update --all`, MCP `update` with `all` and the app's Update all look for new versions first and leave alone the skills that have none; `up_to_date` counts them. On a computer with 563 skills that is 72 skills to update instead of 174, and few enough for MCP, which refuses more than 100.
+- `pack update` reports a skill whose files did not change as `skipped`, with the recorded change in `unchanged_by`. It used to report it as `done`.
+- `update <skill>` finds the source itself: no `--method` needed. `update --all` updates every skill with a newer version at its source, `--dry-run` prints the plan, and `outdated` ends with the command that updates what it lists. MCP `update` takes `skills` to update only those. An update no longer replaces local edits, a different copy in an agent's own folder, or, for dotagents, an edited skill beside it: it skips and says why. dotagents records no hash of a skill's files, so Skill Studio compares them with the source at the installed commit. `--overwrite-edits` (MCP `overwrite_edits`) updates them too, and undo puts the edits back. The CLI's `update --all` and `pack update --all` have no 100-skill limit now, like Update all in the app; MCP keeps it. When every update fails, the exit status is the first failure's.
+- `harnesses`, `capabilities`, `install-preferences` and `health` answer in words and tables: which agents are on this computer, where each loads skills from, what the next add starts with, and which app commands fail or are slow. `--json` is unchanged.
 - Errors start with `error:` and no longer print a correlation ID, except for an internal error.
 - `turn-off --check` answers in words and prints the command that does it. Use `--json` for the old output.
+- `pack list --remote` answers in less than half the time: 5.8 s instead of 12.7 s on a computer with 19 sources, and 4.9 s instead of 10.8 s for MCP `pack_list` with `remote`. It downloads only a source's skill folders when the server allows that, as GitHub does, and checks eight sources at once instead of four. `pack show --remote`, `check_updates` and the app's Packs page use the same check.
+- `outdated` and MCP `outdated` answer in about half the time: they ask GitHub about 16 things at once instead of four. On a computer with 563 skills, `outdated` went from 12.8 s to 6.0 s.
 - `links` and the MCP tools `skill` and `overview` answer sooner: they read the text of up to four skills at a time. On a computer with 563 skills, `skill` went from 6.1 s to 3.5 s.
+- The app shows your skills at once when it opens while a scan is running. It used to wait for that scan, 16 seconds in one recorded launch, to clean up after a crash even when there had been none.
+- Everything that runs `git`, `gh` or `npx` finishes sooner: Skill Studio no longer goes through every process on your computer after each one ends. On one computer, `update --all --dry-run` went from 12.3 s to 10.1 s.
+- MCP `overview` answers sooner: it takes the update count from checks saved in the last 6 hours, by the app or by an earlier `overview`, and asks GitHub only about skills they do not cover. `updates_from` says how old the check is. On the same computer it went from 12.6 s to 3.8 s.
 
 ### Fixed
 
+- Turning off agent history in Setup now excludes projects found only in that history and stops counting those uses, even after a restart. Projects you added yourself stay visible.
+- Continue and any save errors stay in view when the Setup window is small.
+- An open skill shows changes you save in another editor. If you also have a draft in Skill Studio, Save keeps your draft open and leaves the changes on disk intact.
+- When a skill runs twice in one session, its details show both uses and refresh the recommendation without reopening the skill.
 - `events --check-drift` also checks independent copies, split copies and removed links. MCP `skill` marks a change with `edited_since` when its files changed later, because `undo` refuses it.
 - MCP `skill` says `link` for a skill whose whole skills folder is a link, such as `~/.claude/skills` that points to `~/.agents/skills`. It said the copy had its own files.
 - `fix`, `links`, `conflicts` and `invocation` fail when no skill has the name you gave. They used to say there was nothing to fix, link, compare or show. Every command that takes a skill suggests the closest name: `Did you mean helper?`

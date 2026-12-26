@@ -501,7 +501,10 @@ export function useSkillPageActions(
     if (!confirmed) return;
     await runAction(addToast, setIsRemoving, "Remove failed", async () => {
       await removeSkill(choice.preview.target);
-      if (skillRemovalEmptiesSkill(skill, choice.selection)) onRemoveComplete();
+      // The user may have moved on to another page, with a draft in it, while this ran.
+      const shown = useAppStore.getState().activeView;
+      const isShown = shown.kind === "skill" && shown.name === skill.name;
+      if (isShown && skillRemovalEmptiesSkill(skill, choice.selection)) onRemoveComplete();
       addToast(removeSuccessToast(skill.name));
     });
   };

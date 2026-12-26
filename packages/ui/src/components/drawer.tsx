@@ -3,7 +3,6 @@
 // Vendored from shadcn's Base UI registry (`shadcn add drawer -b base`).
 // ============================================================================
 
-import type { ComponentProps } from "react";
 import { Drawer as DrawerPrimitive } from "@base-ui/react/drawer";
 import { XIcon } from "lucide-react";
 
@@ -14,16 +13,8 @@ function Drawer({ swipeDirection = "right", ...props }: DrawerPrimitive.Root.Pro
   return <DrawerPrimitive.Root data-slot="drawer" swipeDirection={swipeDirection} {...props} />;
 }
 
-function DrawerTrigger({ ...props }: DrawerPrimitive.Trigger.Props) {
-  return <DrawerPrimitive.Trigger data-slot="drawer-trigger" {...props} />;
-}
-
 function DrawerPortal({ ...props }: DrawerPrimitive.Portal.Props) {
   return <DrawerPrimitive.Portal data-slot="drawer-portal" {...props} />;
-}
-
-function DrawerClose({ ...props }: DrawerPrimitive.Close.Props) {
-  return <DrawerPrimitive.Close data-slot="drawer-close" {...props} />;
 }
 
 function DrawerBackdrop({ className, ...props }: DrawerPrimitive.Backdrop.Props) {
@@ -87,50 +78,4 @@ function DrawerContent({
   );
 }
 
-function DrawerHeader({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div data-slot="drawer-header" className={cn("flex flex-col gap-2", className)} {...props} />
-  );
-}
-
-function DrawerFooter({ className, ...props }: ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="drawer-footer"
-      className={cn("mt-auto flex flex-col gap-2", className)}
-      {...props}
-    />
-  );
-}
-
-function DrawerTitle({ className, ...props }: DrawerPrimitive.Title.Props) {
-  return (
-    <DrawerPrimitive.Title
-      data-slot="drawer-title"
-      className={cn("font-heading text-base leading-none font-medium", className)}
-      {...props}
-    />
-  );
-}
-
-function DrawerDescription({ className, ...props }: DrawerPrimitive.Description.Props) {
-  return (
-    <DrawerPrimitive.Description
-      data-slot="drawer-description"
-      className={cn("text-sm text-muted-foreground", className)}
-      {...props}
-    />
-  );
-}
-
-export {
-  Drawer,
-  DrawerClose,
-  DrawerContent,
-  DrawerDescription,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerPortal,
-  DrawerTitle,
-  DrawerTrigger,
-};
+export { Drawer, DrawerContent, DrawerPortal };

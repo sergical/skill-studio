@@ -151,11 +151,3 @@ describe("parseYamlFrontmatterError", () => {
     expect(parseYamlFrontmatterError("missing required frontmatter field: name")).toBeNull();
   });
 });
-
-describe("describeFrontmatterRepair", () => {
-  /**
-   * Flow: the page explains the example error.
-   * Expect: it names the key, the line, and the fragment around the column.
-   * Failure: the user sees no hint about what to edit.
-   */
-});

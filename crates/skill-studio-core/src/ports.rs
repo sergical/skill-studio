@@ -970,8 +970,8 @@ pub trait HistoryStore: Send {
     /// permission bits. Used only when [`Self::read_manifest`] names a
     /// directory entry: a restore of a directory reads the whole subtree
     /// this way and replays it with [`crate::fsops::stage_files`]. A symlink
-    /// inside the backed-up tree is an
-    /// [`crate::error::ErrorCode::Unsupported`] error.
+    /// inside the backed-up tree is listed as its target, with
+    /// [`crate::fsops::LINK_MODE`].
     fn read_backup_files(
         &self,
         backup_dir: &str,
@@ -1801,6 +1801,9 @@ impl OpContext {
 pub struct Runtime {
     /// Git transport for local forks, including Activity Undo.
     pub fork_remote: Option<Arc<dyn crate::ops_fork::ForkRemote>>,
+    /// Reads the packs' Git sources, so that updating every pack can leave out
+    /// the skills with nothing newer.
+    pub pack_remote: Option<Arc<dyn crate::pack::PackRemote>>,
     /// The scope every operation uses.
     pub scope: NormalizedScope,
     /// The ports every operation uses.
@@ -1821,6 +1824,7 @@ impl Runtime {
             scope,
             ports,
             fork_remote: None,
+            pack_remote: None,
         })
     }
 

@@ -57,6 +57,7 @@ mod pack_restore;
 pub use pack_restore::pack_restore;
 mod probe_cache;
 pub mod read_through_lease;
+mod saved_update_check;
 #[cfg(feature = "served-skills")]
 pub mod served_skills;
 mod sink;
@@ -69,10 +70,7 @@ mod test_scripts;
 mod tools;
 mod usage_report;
 
-pub use builder::{
-    default_ports, default_ports_for_scope, default_ports_with_discovery,
-    default_ports_with_history,
-};
+pub use builder::{default_ports, default_ports_for_scope, default_ports_with_history};
 /// Directory capability used by the host filesystem's confined operations.
 pub use cap_std::fs::Dir as ConfinedDir;
 pub use clock::SystemClock;
@@ -86,7 +84,7 @@ pub use discovery::{
     agent_home, agent_path, codex_home, discover_skill_projects, discovery_harnesses,
     opencode_config_dir, opencode_config_dir_under, resolve_agent_homes, HostProjectDiscovery,
 };
-pub use fork_remote::{fork, with_fork_remote};
+pub use fork_remote::{fork, with_remotes};
 pub use fs::{
     copy_confined_entry, open_confined_child, open_confined_dir, process_umask, set_process_umask,
     write_confined_file, RealFs,
@@ -106,6 +104,7 @@ pub use ids::UlidIds;
 pub use lease::FileLease;
 pub use opencode_db::opencode_databases;
 pub use pack_remote::GitPackRemote;
+pub use saved_update_check::{desktop_update_check_path, UPDATE_CHECK_VERSION};
 pub use sink::NoopSink;
 pub use skill_uses::{
     has_usage_reader, is_skill_use_change, is_skill_use_change_with_databases,

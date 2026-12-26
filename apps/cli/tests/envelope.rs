@@ -688,29 +688,26 @@ fn schema_2_scan_envelope_omits_scope_projects() {
 }
 
 #[test]
-fn harnesses_with_no_binaries_on_path_prints_unknown_for_every_row() {
+fn harnesses_with_no_binaries_on_path_finds_no_agent() {
     let home = materialized_fixture("basic");
     // Override the child's PATH to an empty directory so no harness
     // executable resolves; the test process's own PATH and HOME are left
     // untouched.
     let empty_path_dir = tempfile::tempdir().unwrap();
-    let test_home = test_home::TestHome::default();
-    let output = test_home
-        .command(bin())
-        .env("HOME", &home)
-        .args(["harnesses", "--fixture", home.to_str().unwrap()])
-        .env("PATH", empty_path_dir.path())
-        .output()
-        .expect("run skill-studio harnesses");
-    assert!(output.status.success(), "expected exit 0");
-    let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
-    let rows: Vec<&str> = stdout.lines().collect();
-    assert_eq!(rows.len(), 6, "one row per first-class harness:\n{stdout}");
-    for row in &rows {
-        assert!(
-            row.contains("Unknown"),
-            "row named no version/install-method evidence as Unknown:\n{row}"
-        );
+    let home_arg = home.to_str().unwrap();
+    let run = run_with_env(
+        &["harnesses", "--fixture", home_arg, "--json"],
+        &[
+            ("HOME", home_arg),
+            ("PATH", empty_path_dir.path().to_str().unwrap()),
+        ],
+    );
+    assert_eq!(run.status, 0, "{:?}", run.json);
+    let rows = run.json["data"]["harnesses"].as_array().unwrap();
+    assert_eq!(rows.len(), 6, "one row per agent: {rows:?}");
+    for row in rows {
+        assert!(row["executable"].is_null(), "{row}");
+        assert!(row["version"]["value"].is_null(), "{row}");
     }
     std::fs::remove_dir_all(&home).ok();
 }
