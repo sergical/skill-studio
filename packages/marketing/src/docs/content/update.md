@@ -31,6 +31,6 @@ The fixture command reported `updated fixture-greeting` with an event ID. A pack
 
 ## MCP
 
-Call `outdated`. Then call `update` with `{"skills":["fixture-greeting"]}`, or `{"all":true}` for every skill with a newer version. For a pack, pass its source from `pack_list`: `{"pack":"sergical/skill-studio-fixtures"}`. Add `"dry_run":true` to preview what will update. Verify the finished result, including any skipped or failed steps.
+Call `outdated`. Then call `update` with `{"skills":["fixture-greeting"]}`, or `{"all":true}` for every skill that is not known to be up to date. One call updates at most 100 skills; for more, name them in several calls. For a pack, pass its source from `pack_list`: `{"pack":"sergical/skill-studio-fixtures"}`. Add `"dry_run":true` to preview what will update. Verify the finished result, including any skipped or failed steps.
 
 Pack updates skip skills with local edits and plugin and npm packs. Use the plugin's own owner for plugin updates. If the check shows `unknown`, check `gh` sign-in and repository access. Restore an update from **Activity**, CLI `restore`, or `restore_event` with its event ID. A dotagents update can refresh multiple skills in the same scope under one event.
