@@ -6,8 +6,8 @@ Use an eligible shared Global skill installed from Git, with no independent agen
 
 ## Desktop
 
-1. Open the skill and choose **Fork**. Check that the skill shows its fork source and opens for editing.
-2. On **Home**, select **Check for updates**. This check needs signed-in `gh`. When the fork has an upstream update, open it and choose **Pull latest**. Review the files it changed. If both sides changed the same file, resolve the conflict markers and save the file.
+1. Open the skill and choose **Fork**. Check that the skill shows its fork source, then choose **Edit** to change it.
+2. For a fork of a GitHub skill, select **Check for updates** on **Home**. This check needs signed-in `gh`. When the fork has an upstream update, open it and choose **Pull latest**. Review the files it changed. If both sides changed the same file, resolve the conflict markers and save the file. For a skill from another Git host, pull with the CLI or MCP steps below.
 3. Back up any edits you want to keep before choosing **Un-fork**. Confirm that the skill is reinstalled from its original source.
 
 If Fork is missing, check that the skill is the shared Global copy and has a recorded Git source.
