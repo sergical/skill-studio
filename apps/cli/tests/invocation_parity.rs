@@ -391,3 +391,26 @@ fn invocation_frontmatter_preserves_comments_and_spacing() {
         md.replace("false", "true")
     );
 }
+
+/// `invocation` said "No agent can use gamma now" while Cursor and `OpenCode`
+/// still loaded it from Claude Code's folder.
+#[test]
+fn invocation_after_turn_off_for_one_agent_keeps_the_skill_usable_for_the_others() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join(".claude/skills/gamma");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("SKILL.md"), MD).unwrap();
+    let run = |args: &str| {
+        let line = format!("skill-studio {args} --home '{}'", home.path().display());
+        headless::run_printed(home.path(), &line)
+    };
+    run("turn-off gamma --agent claude-code --confirm");
+    let others_load_it = run("invocation gamma");
+    assert!(
+        !others_load_it.contains("No agent can use"),
+        "{others_load_it}"
+    );
+    run("park gamma");
+    let parked = run("invocation gamma");
+    assert!(parked.contains("no agent can use it"), "{parked}");
+}

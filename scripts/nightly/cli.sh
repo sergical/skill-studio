@@ -19,6 +19,11 @@ check_cli() {
     fi
   done
 }
+# Agents that load the skill now, as an agent reads it over MCP.
+loaded_by() {
+  "$control" mcp skills '{}' | tail -n +2 | python3 -c 'import json, sys
+print(*next(row["agents"] for row in json.load(sys.stdin)["skills"] if row["name"] == sys.argv[1]))' "$1"
+}
 skill=bench-skill-00
 installed="$run/home/.agents/skills/$skill/SKILL.md"
 check_cli pack add "$(cat "$run/pack-url")" --skill "$skill"
@@ -42,6 +47,17 @@ check_cli park "$skill"
 [[ ! -e "$installed" ]]
 check_cli unpark "$skill"
 grep -F 'Revision 1.' "$installed"
+before=$(cat "$installed")
+check_cli invocation "$skill" --manual
+grep -Fx 'disable-model-invocation: true' "$installed"
+check_cli undo
+[[ $(cat "$installed") == "$before" ]]
+on=$(loaded_by "$skill")
+[[ " $on " == *" codex "* ]]
+check_cli turn-off "$skill" --agent codex
+[[ $(loaded_by "$skill") == "$(sed 's/codex *//' <<< "$on")" ]]
+check_cli turn-on "$skill" --agent codex
+[[ $(loaded_by "$skill") == "$on" ]]
 check_cli remove "$skill"
 [[ ! -e "$installed" ]]
 check_cli pack add sergical/skill-studio-fixtures --ref v1.1.0 --skill fixture-greeting

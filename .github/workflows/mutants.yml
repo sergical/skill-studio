@@ -13,19 +13,12 @@ permissions:
   contents: read
 
 jobs:
-  # Full crate run. Sharded so each job stays inside the 6-hour GitHub
-  # Actions cap; increase SHARD_COUNT and the matrix together if a crate
-  # outgrows this. cargo-mutants shards are 0-indexed (`k/n` for k in
-  # 0..n-1), so the matrix runs 0 through SHARD_COUNT - 1.
   mutants-weekly:
     runs-on: ubuntu-latest
-    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
-    env:
-      SHARD_COUNT: 4
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,27 +32,15 @@ jobs:
         with:
           tool: cargo-mutants
       - run: mkdir -p apps/desktop/dist
+      # Below GitHub's 6-hour job limit, which cancels a job instead of failing it.
       - name: Run cargo mutants, full crate, this shard
-        continue-on-error: true
-        run: cargo mutants -p skill-studio-core -p skill-studio-host --all-features --no-shuffle --shard ${{ matrix.shard }}/${{ env.SHARD_COUNT }}
-      - name: Mutation score per file, this shard
-        if: always()
-        run: |
-          {
-            echo "### cargo-mutants weekly, shard ${{ matrix.shard }}/${{ env.SHARD_COUNT }}"
-            if [ -f mutants.out/outcomes.json ]; then
-              echo "| module | caught | missed | unviable |"
-              echo "| --- | --- | --- | --- |"
-              while IFS= read -r f; do
-                c=$(grep -c "^$f:" mutants.out/caught.txt 2>/dev/null || true)
-                m=$(grep -c "^$f:" mutants.out/missed.txt 2>/dev/null || true)
-                u=$(grep -c "^$f:" mutants.out/unviable.txt 2>/dev/null || true)
-                echo "| $f | ${c:-0} | ${m:-0} | ${u:-0} |"
-              done < <(cat mutants.out/caught.txt mutants.out/missed.txt mutants.out/unviable.txt 2>/dev/null | cut -d: -f1 | sort -u)
-            else
-              echo "cargo-mutants produced no report for this shard; see the run step's log for the missing wiring."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
+        timeout-minutes: 330
+        env:
+          CARGO_INCREMENTAL: "1"
+        run: cargo mutants -p skill-studio-core -p skill-studio-host --all-features --no-shuffle --shard ${{ matrix.shard }}/8
+      - name: List the mutants no test caught
+        if: failure()
+        run: cat mutants.out/missed.txt mutants.out/timeout.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
