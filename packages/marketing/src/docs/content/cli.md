@@ -171,4 +171,4 @@ Add `--json` to get output that a script can read:
 npx skill-studio@latest diagnose --json
 ```
 
-Commands such as `diagnose`, `conflicts`, `fix` and `doctor` exit with code 1 when they complete with findings. If only some items of a batch update fail, it exits with code 4. If every item fails, the first failure sets the code. Check `data.errors` for the batch update errors.
+Commands such as `diagnose`, `conflicts`, `fix` and `doctor` exit with code 1 when they complete with findings. A batch update exits with code 4 when some skills update and others fail. When no skill updates and at least one fails, the first failure sets the code, even if other skills were skipped. With `--json`, the top-level `errors` list has the batch update errors.
