@@ -20,18 +20,17 @@ npx -y skill-studio@latest pack update sergical/skill-studio-fixtures
 
 The update summary counts updated, skipped and failed skills.
 
-For one skill, name the skill and its recorded installer. For a skills.sh install, use:
+For one skill, or every skill that has a source:
 
 ```sh
-npx -y skill-studio@latest update --skill fixture-greeting --method skills-sh
+npx -y skill-studio@latest update fixture-greeting
+npx -y skill-studio@latest update --all
 ```
 
 The fixture command reported `updated fixture-greeting` with an event ID. A pack pinned at a tag updates from that tag. The fixture run reapplied v1.0.0.
 
 ## MCP
 
-Call `outdated`. To update a global skills.sh install, call `update` with `{"skill":"fixture-greeting","method":"skills_sh","scope":{"scope":"global"}}`. For a project, set the inner `scope` to `project` and add the absolute `project` path beside it.
-
-For a pack, call `pack_update` with the source from `pack_list`. Set `dry_run` to preview what will update. Verify the finished result, including any skipped or failed steps.
+Call `outdated`. Then call `update` with `{"skills":["fixture-greeting"]}`, or `{"all":true}` for every skill with a newer version. For a pack, pass its source from `pack_list`: `{"pack":"sergical/skill-studio-fixtures"}`. Add `"dry_run":true` to preview what will update. Verify the finished result, including any skipped or failed steps.
 
 Pack updates skip skills with local edits and plugin and npm packs. Use the plugin's own owner for plugin updates. If the check shows `unknown`, check `gh` sign-in and repository access. Restore an update from **Activity**, CLI `restore`, or `restore_event` with its event ID. A dotagents update can refresh multiple skills in the same scope under one event.

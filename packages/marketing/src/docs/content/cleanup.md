@@ -2,7 +2,7 @@
 
 You'll have fixed, parked or removed a skill and know how to recover it.
 
-You need write access to change files. Removing a managed skill needs its installer. For dotagents, parking and unparking also need dotagents.
+You need write access to change files. Removing a managed skill needs its installer. Parking a dotagents skill needs dotagents, or Node.js with `npx`.
 
 ## Desktop
 

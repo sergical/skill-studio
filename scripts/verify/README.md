@@ -28,11 +28,11 @@ mkdir -p .gate/out
 cargo test --workspace --all-features --no-run --message-format=json > .gate/out/artifacts.jsonl
 ```
 
-For rendered checks, use the existing Vite dev harness. Start it in a Rex terminal
-through portless as required by AGENTS.md, then pass its URL:
+For rendered checks, use the existing Vite dev harness. Start it with
+`pnpm run dev`, then pass its URL:
 
 ```sh
-scripts/verify/run.py --rust-artifacts .gate/out/artifacts.jsonl --ui-url https://skill-studio-verify.localhost
+scripts/verify/run.py --rust-artifacts .gate/out/artifacts.jsonl --ui-url http://localhost:1420
 ```
 
 Install the repo's Playwright Chromium runtime first if absent. Set

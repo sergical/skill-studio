@@ -5,7 +5,7 @@ Thank you for your interest in this project.
 ## Prerequisites
 
 - Node.js `^22.18.0` or `>=24.11.0` (see `engines` in `package.json`)
-- pnpm 12.28.0 (pinned in `packageManager` in `package.json`)
+- pnpm 12.30.1 (pinned in `packageManager` in `package.json`)
 - Rust `1.95.0` with `rustfmt` and `clippy` (see `.github/workflows/rust.yml`)
 - Tauri CLI prerequisites: https://tauri.app/start/prerequisites/
 
@@ -42,8 +42,8 @@ pnpm run format:check
 
 # Rust
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-features --all-targets -- -D warnings
+cargo test --workspace --all-features
 ```
 
 CI runs the same checks (job `test` from `rust.yml`, job `check` from
@@ -63,9 +63,8 @@ CI runs the same checks (job `test` from `rust.yml`, job `check` from
 
 ## Commit and pull request titles
 
-Use [Conventional Commits](https://www.conventionalcommits.org/), for
-example `feat(cli): add the outdated command` or `fix(desktop): repair the
-park toggle`. Run `git log` to see recent examples from this repository.
+Say in one plain sentence what changes for the user, for example `Suggest the
+right skill when a name is mistyped`. Run `git log` to see recent examples.
 
 ## Test rule
 
