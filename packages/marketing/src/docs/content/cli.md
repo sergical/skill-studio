@@ -140,10 +140,11 @@ Find skills that have a newer version:
 npx skill-studio@latest outdated
 ```
 
-Update a skill that you installed from skills.sh:
+Update one skill, or every skill that has a source. Add `--dry-run` to see the plan first:
 
 ```sh
-npx skill-studio@latest update --skill my-skill --method skills-sh
+npx skill-studio@latest update my-skill
+npx skill-studio@latest update --all
 ```
 
 ## Add and remove
@@ -170,4 +171,4 @@ Add `--json` to get output that a script can read:
 npx skill-studio@latest diagnose --json
 ```
 
-Commands such as `diagnose`, `conflicts`, `fix` and `doctor` exit with code 1 when they complete with findings. A batch update also exits with code 1 if every item fails. If only some items fail, it exits with code 4. Check `data.errors` for the batch update errors.
+Commands such as `diagnose`, `conflicts`, `fix` and `doctor` exit with code 1 when they complete with findings. When a skill in a batch update fails, the code depends on the other skills. If the update ran successfully for at least one of them, the code is 4, even if it changed nothing. If it did not, for example because the others were skipped for local edits, the first failure sets the code. With `--json`, the top-level `errors` list has the batch update errors.

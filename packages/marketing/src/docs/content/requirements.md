@@ -20,16 +20,17 @@ The command prints `skill-studio` and the version number. There is no global ins
 
 ## Tools for each job
 
-| Job                                                                 | What it needs                                                                                                                                                  |
-| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scan, inspect usage or estimate listing budgets                     | Read access to the skill folders, project folders and any local agent history you want included.                                                               |
-| Connect MCP from the app                                            | Working `npx` and your client's setup command, or the Grok Build Desktop install link.                                                                         |
-| Install or update via skills.sh or dotagents                        | Node and working `npx`, npm access or a warm cache, and access to the source. Git sources need Git and any required credentials.                               |
-| List a Git pack's skills, check upstream or preview a source switch | Git, source access and a writable temporary folder.                                                                                                            |
-| Check which skills have updates                                     | Signed-in GitHub CLI (`gh`) with access to the source repositories.                                                                                            |
-| Fork, pull upstream or copy from GitHub in the app                  | Signed-in `gh`, repository access and `tar`. Returning a fork to its installer also needs that installer.                                                      |
-| Save, park, remove or restore files                                 | Write access to the relevant skill and data folders. Removing a managed install needs its installer. Parking or unparking a dotagents install needs dotagents. |
-| Browse the Skill Store                                              | Network access. No personal sign-in is required.                                                                                                               |
+| Job                                                                 | What it needs                                                                                                                                              |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Scan, inspect usage or estimate listing budgets                     | Read access to the skill folders, project folders and any local agent history you want included.                                                           |
+| Connect MCP from the app                                            | Working `npx` and your client's setup command, or the Grok Build Desktop install link.                                                                     |
+| Install or update via skills.sh or dotagents                        | Node and working `npx`, npm access or a warm cache, and access to the source. Git sources need Git and any required credentials.                           |
+| List a Git pack's skills, check upstream or preview a source switch | Git, source access and a writable temporary folder.                                                                                                        |
+| Check which skills have updates                                     | Signed-in GitHub CLI (`gh`) with access to the source repositories.                                                                                        |
+| Fork or pull upstream                                               | Git with access to the source repository. Forking and returning a fork to its installer also need Node.js with `npx`.                                      |
+| Copy a skill from GitHub in the app                                 | Signed-in `gh`, repository access and `tar`.                                                                                                               |
+| Save, park, remove or restore files                                 | Write access to the relevant skill and data folders. Removing a managed install needs its installer. Parking a dotagents install needs dotagents or `npx`. |
+| Browse the Skill Store                                              | Network access. No personal sign-in is required.                                                                                                           |
 
 The welcome screen and `skill-studio doctor` (the `doctor` tool over MCP) check Node.js 18 or later, Git, a signed-in `gh`, and network access to npm and GitHub. Each one that is missing comes with the command that fixes it. A missing tool does not stop you from using the rest of the app.
 

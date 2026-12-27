@@ -22,7 +22,7 @@
 //! process umask would leave; the host reads that mask once and passes it in.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::io;
 use std::ops::Bound;
 use std::path::{Component, Path, PathBuf};
@@ -122,6 +122,9 @@ impl Entry {
 #[derive(Default)]
 struct Layer {
     nodes: BTreeMap<PathBuf, Node>,
+    /// For each folder above a node, the names in it that lead to a node, each
+    /// with how many nodes it leads to. Every path lookup asks for these.
+    names: HashMap<PathBuf, BTreeMap<OsString, usize>>,
     /// For a path a move put in place, the path it came from on disk.
     moved_from: BTreeMap<PathBuf, PathBuf>,
     next_inode: u64,
@@ -129,6 +132,49 @@ struct Layer {
 }
 
 impl Layer {
+    fn insert(&mut self, path: &Path, node: Node) {
+        if self.nodes.insert(path.to_path_buf(), node).is_some() {
+            return;
+        }
+        for at in path.ancestors() {
+            if let (Some(parent), Some(name)) = (at.parent(), at.file_name()) {
+                *self
+                    .names
+                    .entry(parent.to_path_buf())
+                    .or_default()
+                    .entry(name.to_os_string())
+                    .or_default() += 1;
+            }
+        }
+    }
+
+    fn remove(&mut self, path: &Path) {
+        if self.nodes.remove(path).is_none() {
+            return;
+        }
+        for at in path.ancestors() {
+            let (Some(parent), Some(name)) = (at.parent(), at.file_name()) else {
+                continue;
+            };
+            let Some(names) = self.names.get_mut(parent) else {
+                continue;
+            };
+            if let Some(count) = names.get_mut(name) {
+                *count -= 1;
+                if *count == 0 {
+                    names.remove(name);
+                }
+            }
+        }
+    }
+
+    fn names_in(&self, folder: &Path) -> impl Iterator<Item = &OsStr> {
+        self.names
+            .get(folder)
+            .into_iter()
+            .flat_map(|names| names.keys().map(OsString::as_os_str))
+    }
+
     /// True when no layer node above `path` hides the disk below it.
     fn disk_visible(&self, path: &Path) -> bool {
         path.ancestors()
@@ -158,6 +204,8 @@ pub struct DryRunFs {
     disk_lists: Arc<Mutex<DiskLists>>,
     /// Whether the volume of a device folds case, probed once.
     case_fold: Arc<Mutex<HashMap<u64, bool>>>,
+    /// The same answer per folder, so a lookup does not ask the disk again.
+    folder_case_fold: Arc<Mutex<HashMap<PathBuf, bool>>>,
     /// Process file-creation mask. New folders are `0o777 & !umask` and new
     /// files are `0o666 & !umask`, which is what `mkdir` and `open` leave.
     umask: u32,
@@ -176,6 +224,7 @@ impl DryRunFs {
             disk_kinds: Arc::new(Mutex::new(HashMap::new())),
             disk_lists: Arc::new(Mutex::new(HashMap::new())),
             case_fold: Arc::new(Mutex::new(HashMap::new())),
+            folder_case_fold: Arc::new(Mutex::new(HashMap::new())),
             umask: umask & 0o777,
         }
     }
@@ -188,6 +237,7 @@ impl DryRunFs {
             disk_kinds: Arc::clone(&self.disk_kinds),
             disk_lists: Arc::clone(&self.disk_lists),
             case_fold: Arc::clone(&self.case_fold),
+            folder_case_fold: Arc::clone(&self.folder_case_fold),
             umask: self.umask,
         }
     }
@@ -284,6 +334,24 @@ impl DryRunFs {
     /// True when the volume that holds `path` treats names that differ only
     /// in case as the same sibling.
     fn folds_case_at(&self, path: &Path) -> io::Result<bool> {
+        if let Some(known) = self
+            .folder_case_fold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(path)
+            .copied()
+        {
+            return Ok(known);
+        }
+        let folds = self.volume_folds_case(path)?;
+        self.folder_case_fold
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf(), folds);
+        Ok(folds)
+    }
+
+    fn volume_folds_case(&self, path: &Path) -> io::Result<bool> {
         let anchor = self.existing_dir(path)?;
         let device = self.disk.fsops_device_inode(&anchor)?.0;
         if let Some(known) = self
@@ -344,11 +412,7 @@ impl DryRunFs {
 
     /// The disk's spelling of `name` in `parent`, when the disk's own listing
     /// is still visible and holds that slot.
-    fn disk_slot_name(
-        &self,
-        parent: &Path,
-        name: &OsStr,
-    ) -> io::Result<Option<std::ffi::OsString>> {
+    fn disk_slot_name(&self, parent: &Path, name: &OsStr) -> io::Result<Option<OsString>> {
         {
             let layer = self.layer();
             // A layer node at `parent`, including a removal, hides the disk
@@ -361,11 +425,7 @@ impl DryRunFs {
     }
 
     /// The disk's spelling of `name` in `parent`, ignoring what the layer hides.
-    fn disk_listed_name(
-        &self,
-        parent: &Path,
-        name: &OsStr,
-    ) -> io::Result<Option<std::ffi::OsString>> {
+    fn disk_listed_name(&self, parent: &Path, name: &OsStr) -> io::Result<Option<OsString>> {
         let fold = self.folds_case_at(parent)?;
         match self.disk_children(parent) {
             Ok(None) => Ok(None),
@@ -409,7 +469,7 @@ impl DryRunFs {
 
     /// Spelling of the layer or disk sibling that already occupies `name`.
     /// The caller's spelling when the slot is free.
-    fn child_spelling(&self, parent: &Path, name: &OsStr) -> io::Result<std::ffi::OsString> {
+    fn child_spelling(&self, parent: &Path, name: &OsStr) -> io::Result<OsString> {
         let fold = self.folds_case_at(parent)?;
         let stored = {
             let layer = self.layer();
@@ -733,18 +793,18 @@ impl DryRunFs {
             .cloned()
             .collect();
         for key in remove {
-            layer.nodes.remove(&key);
+            layer.remove(&key);
             layer.moved_from.remove(&key);
         }
         if let Some(disk_name) = disk_name {
-            layer.nodes.insert(parent.join(disk_name), Node::Gone);
+            layer.insert(&parent.join(disk_name), Node::Gone);
         }
         Ok(())
     }
 
     fn put(&self, path: &Path, node: Node) -> io::Result<()> {
         self.clear(path)?;
-        self.layer().nodes.insert(path.to_path_buf(), node);
+        self.layer().insert(path, node);
         Ok(())
     }
 
@@ -757,7 +817,7 @@ impl DryRunFs {
             } else {
                 path.join(relative)
             };
-            layer.nodes.insert(at, node);
+            layer.insert(&at, node);
         }
         Ok(())
     }
@@ -1169,28 +1229,25 @@ fn layer_slot_key(layer: &Layer, parent: &Path, name: &OsStr, fold: bool) -> Opt
     let mut exact_gone = None;
     let mut folded_live = None;
     let mut folded_gone = None;
-    // Keys order by path component, so a folder's entries sit together in
-    // the map: read that run, not every change the preview has made.
-    for (key, node) in layer.below(parent) {
-        if key.parent() != Some(parent) {
+    for child in layer.names_in(parent) {
+        if child != name && !(fold && eq_ignore_case(child, name)) {
             continue;
         }
-        let Some(child) = key.file_name() else {
+        let key = parent.join(child);
+        let Some(node) = layer.nodes.get(&key) else {
             continue;
         };
         let gone = matches!(node, Node::Gone);
         if child == name {
             if gone {
-                exact_gone = Some(key.clone());
+                exact_gone = Some(key);
             } else {
-                return Some(key.clone());
+                return Some(key);
             }
-        } else if fold && eq_ignore_case(child, name) {
-            if gone {
-                folded_gone.get_or_insert_with(|| key.clone());
-            } else {
-                folded_live.get_or_insert_with(|| key.clone());
-            }
+        } else if gone {
+            folded_gone.get_or_insert(key);
+        } else {
+            folded_live.get_or_insert(key);
         }
     }
     // A removed name can sit beside the new spelling of that slot. A lookup
@@ -1251,20 +1308,11 @@ fn layer_descendant_spelling(
     parent: &Path,
     name: &OsStr,
     fold: bool,
-) -> Option<std::ffi::OsString> {
-    for (key, _) in layer.below(parent) {
-        let Ok(relative) = key.strip_prefix(parent) else {
-            continue;
-        };
-        let mut components = relative.components();
-        let Some(Component::Normal(child)) = components.next() else {
-            continue;
-        };
-        if child == name || (fold && eq_ignore_case(child, name)) {
-            return Some(child.to_os_string());
-        }
-    }
-    None
+) -> Option<OsString> {
+    layer
+        .names_in(parent)
+        .find(|child| *child == name || (fold && eq_ignore_case(child, name)))
+        .map(OsStr::to_os_string)
 }
 
 /// Canonical NFD pieces for Latin letters that have them, including
