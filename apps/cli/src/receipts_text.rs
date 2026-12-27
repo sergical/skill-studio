@@ -648,7 +648,11 @@ pub(super) fn invocation_set(
     for skill in &report.skills {
         let name = &skill.skill.0;
         let manual = policy == InvocationPolicy::UserOnly;
-        let _ = match (!skill.loaded, manual, report.event_ids.is_empty()) {
+        let _ = match (
+            skill.loaded_by.is_empty(),
+            manual,
+            report.event_ids.is_empty(),
+        ) {
             // The setting is saved, and says nothing until a copy is on.
             (true, true, _) => writeln!(
                 out,

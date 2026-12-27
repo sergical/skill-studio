@@ -1,8 +1,7 @@
 name: Mutants Weekly
 
 on:
-  # Weekly full mutation run (unit 5.2); workflow_dispatch lets a human
-  # trigger the same run between Mondays without waiting for the cron. Kept
+  # Weekly, or by hand between Mondays. Kept
   # out of rust.yml so its triggers don't also run the push/pull_request
   # `test` job on the cron.
   schedule:
@@ -32,12 +31,17 @@ jobs:
         with:
           tool: cargo-mutants
       - run: mkdir -p apps/desktop/dist
-      # Below GitHub's 6-hour job limit, which cancels a job instead of failing it.
-      - name: Run cargo mutants, full crate, this shard
+      # 12,688 mutants do not fit in one run: the slowest job tried 265 in 5 h 50.
+      # Each week runs another eighth, 198 per job. The limit stays below
+      # GitHub's 6 hours, which cancels a job instead of failing it.
+      - name: Run cargo mutants on this week's eighth of the crates
         timeout-minutes: 330
         env:
           CARGO_INCREMENTAL: "1"
-        run: cargo mutants -p skill-studio-core -p skill-studio-host --all-features --no-shuffle --shard ${{ matrix.shard }}/8
+          SHARD: ${{ matrix.shard }}
+        run: |
+          week=$(($(date +%s) / 604800 % 8))
+          cargo mutants -p skill-studio-core -p skill-studio-host --all-features --no-shuffle --shard "$((week * 8 + SHARD))/64"
       - name: List the mutants no test caught
         if: failure()
         run: cat mutants.out/missed.txt mutants.out/timeout.txt >> "$GITHUB_STEP_SUMMARY"

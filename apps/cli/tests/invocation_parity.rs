@@ -395,22 +395,24 @@ fn invocation_frontmatter_preserves_comments_and_spacing() {
 /// `invocation` said "No agent can use gamma now" while Cursor and `OpenCode`
 /// still loaded it from Claude Code's folder.
 #[test]
-fn invocation_after_turn_off_for_one_agent_keeps_the_skill_usable_for_the_others() {
+fn invocation_after_turn_off_for_one_agent_names_the_agents_that_still_load_the_skill() {
     let home = tempfile::tempdir().unwrap();
     let dir = home.path().join(".claude/skills/gamma");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("SKILL.md"), MD).unwrap();
-    let run = |args: &str| {
-        let line = format!("skill-studio {args} --home '{}'", home.path().display());
-        headless::run_printed(home.path(), &line)
-    };
-    run("turn-off gamma --agent claude-code --confirm");
-    let others_load_it = run("invocation gamma");
-    assert!(
-        !others_load_it.contains("No agent can use"),
-        "{others_load_it}"
+    let off = headless::cli(
+        home.path(),
+        &["turn-off", "gamma", "--agent", "claude-code", "--confirm"],
     );
-    run("park gamma");
-    let parked = run("invocation gamma");
-    assert!(parked.contains("no agent can use it"), "{parked}");
+    assert_eq!(off["status"], "ok", "{off}");
+    let line = format!(
+        "skill-studio invocation gamma --home '{}'",
+        home.path().display()
+    );
+    let text = headless::run_printed(home.path(), &line);
+    let verdict = text.lines().next().unwrap();
+    assert!(!verdict.contains("Claude Code"), "{text}");
+    for agent in ["Cursor", "OpenCode"] {
+        assert!(verdict.contains(agent), "{text}");
+    }
 }

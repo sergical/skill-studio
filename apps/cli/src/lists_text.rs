@@ -1316,7 +1316,7 @@ pub(super) fn mismatches_text(report: &InvocationReport, view: &View<'_>) -> Str
 
 /// Agents disagree on a skill that at least one of them can use.
 fn differs(skill: &SkillInvocationReport) -> bool {
-    skill.mismatch && skill.loaded
+    skill.mismatch && !skill.loaded_by.is_empty()
 }
 
 fn only_parked(skill: &SkillInvocationReport) -> bool {
@@ -1345,8 +1345,14 @@ fn skill_modes(skill: &SkillInvocationReport, view: &View<'_>) -> String {
     let name = &skill.skill.0;
     let verdict = if only_parked(skill) {
         format!("{name} is parked, so no agent can use it.")
-    } else if !skill.loaded {
+    } else if skill.loaded_by.is_empty() {
         format!("No agent can use {name} now.")
+    } else if skill.deployments.iter().all(|copy| copy.off.is_some()) {
+        let agents = skill.loaded_by.iter();
+        let names: Vec<_> = agents
+            .map(|id| agent_name(id.as_str()).to_owned())
+            .collect();
+        format!("{name} still loads in {}.", joined(&names))
     } else if skill.mismatch {
         format!("{name} differs between agents or copies.")
     } else {

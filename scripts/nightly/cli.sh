@@ -19,10 +19,12 @@ check_cli() {
     fi
   done
 }
-# Agents that load the skill now, as an agent reads it over MCP.
-loaded_by() {
-  "$control" mcp skills '{}' | tail -n +2 | python3 -c 'import json, sys
-print(*next(row["agents"] for row in json.load(sys.stdin)["skills"] if row["name"] == sys.argv[1]))' "$1"
+# Each agent that loads the skill now and its mode, one `agent mode` per line,
+# as an agent reads it over MCP.
+readers() {
+  "$control" mcp skill "{\"name\":\"$1\"}" | tail -n +2 | python3 -c 'import json, sys
+for copy in json.load(sys.stdin)["copies"]:
+    for agent, mode in copy["agents"].items(): print(agent, mode)'
 }
 skill=bench-skill-00
 installed="$run/home/.agents/skills/$skill/SKILL.md"
@@ -47,17 +49,16 @@ check_cli park "$skill"
 [[ ! -e "$installed" ]]
 check_cli unpark "$skill"
 grep -F 'Revision 1.' "$installed"
-before=$(cat "$installed")
+on=$(readers "$skill")
+grep -Fx 'codex auto' <<< "$on"
 check_cli invocation "$skill" --manual
-grep -Fx 'disable-model-invocation: true' "$installed"
+[[ $(readers "$skill") == "${on//auto/manual}" ]]
 check_cli undo
-[[ $(cat "$installed") == "$before" ]]
-on=$(loaded_by "$skill")
-[[ " $on " == *" codex "* ]]
+[[ $(readers "$skill") == "$on" ]]
 check_cli turn-off "$skill" --agent codex
-[[ $(loaded_by "$skill") == "$(sed 's/codex *//' <<< "$on")" ]]
+[[ $(readers "$skill") == "$(grep -v '^codex ' <<< "$on")" ]]
 check_cli turn-on "$skill" --agent codex
-[[ $(loaded_by "$skill") == "$on" ]]
+[[ $(readers "$skill") == "$on" ]]
 check_cli remove "$skill"
 [[ ! -e "$installed" ]]
 check_cli pack add sergical/skill-studio-fixtures --ref v1.1.0 --skill fixture-greeting
