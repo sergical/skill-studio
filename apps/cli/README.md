@@ -151,7 +151,7 @@ human-readable output prints that ID on stderr. Pass it to
 | 130  | `status: "error"`, `code: "cancelled"`.                                                                                                                                             |
 | 141  | The reader closed the output pipe first, as in `skill-studio scan \| head`. The command stops without an error message, like a Unix tool that SIGPIPE ends.                         |
 
-A batch that updates some skills and fails on others exits 4. When every update fails, the first failure determines the exit status. Each failed item has its own `error`. The envelope’s `errors` list names each failed skill.
+A batch with a failed skill exits 4 if the update ran successfully for at least one other skill, even if it changed nothing. If it did not, for example because the others were skipped for local edits, the first failure determines the exit status. Each failed item has its own `error`. The envelope’s `errors` list names each failed skill.
 
 See [result status](../../crates/skill-studio-core/src/ops.rs) and
 [error codes](../../crates/skill-studio-core/src/error.rs) for the full rules.
