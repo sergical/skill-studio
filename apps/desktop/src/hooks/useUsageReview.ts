@@ -21,9 +21,13 @@ export function inReview(group: ReviewGroup, answer: SkillCompare | undefined) {
 }
 
 // Home and Skills must invalidate the same cached comparison after a change to readers,
-// files, activity or history coverage, even when the change happened on another page.
+// files, history coverage, which skills are unused or their use by other agents, even when it
+// happened on another page. More uses of a used skill change no suggestion here, and the
+// comparison takes seconds on a large history.
 export function useUsageReview(snapshot: SkillSnapshot, active: boolean, agents?: string[]) {
   const indexing = Object.values(snapshot.history_status ?? {}).includes("indexing");
+  const unused = unusedSkills(snapshot.skills, snapshot, agents);
+  const uses = new Map(snapshot.invocations.map((s) => [s.skill, s]));
   const key =
     active && !indexing
       ? JSON.stringify([
@@ -36,7 +40,11 @@ export function useUsageReview(snapshot: SkillSnapshot, active: boolean, agents?
             s.health.readers,
             s.deployments.map((d) => [d.path, d.content_hash]),
           ]),
-          snapshot.invocations.map((s) => [s.skill, s.by_harness_30_days, s.by_trigger_30_days]),
+          unused.map((s) => [
+            s.name,
+            uses.get(s.name)?.by_harness_30_days,
+            uses.get(s.name)?.by_trigger_30_days,
+          ]),
         ])
       : null;
   const report = useUsageCompare(key, snapshot);
@@ -49,9 +57,7 @@ export function useUsageReview(snapshot: SkillSnapshot, active: boolean, agents?
     if (skill && compare) answers.set(skill, compare);
   }
   // A filter on the list must never restore Park when the comparison missed a skill.
-  const missing =
-    data &&
-    unusedSkills(snapshot.skills, snapshot, agents).some((s) => !s.parked && !answers.has(s.name));
+  const missing = data && unused.some((s) => !s.parked && !answers.has(s.name));
   if (partial || missing) {
     for (const [name, answer] of answers) if (answer.advice === "park") answers.delete(name);
   }

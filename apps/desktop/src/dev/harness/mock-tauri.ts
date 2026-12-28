@@ -120,8 +120,8 @@ interface HarnessControl {
   publish(next: SkillSnapshot): Promise<void>;
   /** Publishes new activity over the same skills, like the refresh after a transcript write. */
   publishActivity(activity: Pick<SkillSnapshot, "invocations">): Promise<void>;
-  /** How many times the app has read the agents' skill lists. */
-  listingReads(): number;
+  /** How many times the app has read the agents' skill lists and compared how they use skills. */
+  homeReads(): { listing: number; compare: number };
   /** Publishes `snapshot` with one skill replaced by `transform`'s result. */
   updateSkill(name: string, transform: (skill: InstalledSkill) => InstalledSkill): Promise<void>;
   /** Replaces the background status and emits `skills://background-status`, like a worker starting or finishing. */
@@ -467,7 +467,7 @@ export function installMockTauri(
     await emit("skills://background-status", currentBackgroundStatus);
   }
 
-  let listingReads = 0;
+  const homeReads = { listing: 0, compare: 0 };
 
   async function publishActivity(activity: Pick<SkillSnapshot, "invocations">): Promise<void> {
     currentSnapshot = {
@@ -1494,7 +1494,7 @@ export function installMockTauri(
           return [];
 
         case "skill_listing": {
-          listingReads += 1;
+          homeReads.listing += 1;
           const request = z
             .object({
               claude_budget_fraction: z.number().nullish(),
@@ -1519,6 +1519,7 @@ export function installMockTauri(
           return;
         }
         case "skill_usage_compare":
+          homeReads.compare += 1;
           return mockUsageCompare(
             currentSnapshot,
             new URLSearchParams(location.search).get("persona") === "unused-pile",
@@ -2404,7 +2405,7 @@ export function installMockTauri(
     updateSkill,
     publishBackgroundStatus,
     publishActivity,
-    listingReads: () => listingReads,
+    homeReads: () => ({ ...homeReads }),
     asked: () => [...askedDialogs],
     answerNextAsk: (answer) => {
       askAnswers.push(answer);

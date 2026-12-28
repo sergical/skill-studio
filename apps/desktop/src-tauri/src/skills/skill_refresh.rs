@@ -1479,8 +1479,8 @@ pub(crate) fn rebuild_invocations_at(
             state.invocations_dirty.store(true, Ordering::SeqCst);
             return persistence;
         }
-        // Most transcript writes hold no skill use. Publishing would send the
-        // whole snapshot to the webview and rerun Home's skill listing. A new
+        // Most transcript writes hold no skill use, and publishing sends the
+        // whole snapshot (megabytes on a large setup) to the webview. A new
         // hour still publishes: Home and Activity read "today" from `scanned_at`.
         if !state.is_hour_stale(now)
             && snapshot.invocations == invocations
