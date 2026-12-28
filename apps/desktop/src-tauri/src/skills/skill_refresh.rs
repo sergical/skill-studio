@@ -96,6 +96,10 @@ pub struct SkillSnapshot {
     /// from older serialized data that predates revisions.
     #[serde(default)]
     pub revision: u64,
+    /// The `revision` that last read or edited the skills. An activity refresh
+    /// keeps it, so a report about the skills is not read again for a use.
+    #[serde(default)]
+    pub skills_revision: u64,
     pub skills: Vec<InstalledSkill>,
     pub projects: Vec<String>,
     pub invocations: Vec<SkillInvocationStats>,
@@ -1107,7 +1111,15 @@ fn merge_partial_scan_skills(
 
 fn store_skill_snapshot(
     state: &SkillRefreshState,
+    built: SkillSnapshot,
+) -> Result<SkillSnapshot, String> {
+    store_snapshot(state, built, true)
+}
+
+fn store_snapshot(
+    state: &SkillRefreshState,
     mut built: SkillSnapshot,
+    skills_read: bool,
 ) -> Result<SkillSnapshot, String> {
     let mut guard = state
         .snapshot
@@ -1120,6 +1132,9 @@ fn store_skill_snapshot(
             .ok_or("snapshot revision exhausted")?,
         None => 1,
     };
+    if skills_read {
+        built.skills_revision = built.revision;
+    }
     skill_assembly::settle_snapshot_health(&mut built.skills);
     *guard = Some(built.clone());
     Ok(built)
@@ -1372,7 +1387,8 @@ fn sort_snapshot_skills(skills: &mut [InstalledSkill]) {
 /// `skills`/`projects` from the current snapshot rather than rescanning skill
 /// directories. Cheaper than `rebuild_snapshot_now`, used for the frequent
 /// case of "a transcript changed" so a burst of agent activity doesn't
-/// trigger a full directory rescan every few seconds.
+/// trigger a full directory rescan every few seconds. Publishes only when the
+/// usage data changed or a new hour began.
 fn rebuild_invocations_only(app: &AppHandle, state: &SkillRefreshState) -> Result<(), String> {
     super::background_work::run(
         app,
@@ -1470,6 +1486,17 @@ pub(crate) fn rebuild_invocations_at(
             state.invocations_dirty.store(true, Ordering::SeqCst);
             return persistence;
         }
+        // Most transcript writes hold no skill use, and publishing sends the
+        // whole snapshot (megabytes on a large setup) to the webview. A new
+        // hour still publishes: Home and Activity read "today" from `scanned_at`.
+        if !state.is_hour_stale(now)
+            && snapshot.invocations == invocations
+            && snapshot.agents_with_history.as_ref() == Some(&agents_with_history)
+            && snapshot.history_status == report.history_status
+            && snapshot.heatmap == heatmap
+        {
+            return persistence;
+        }
         let mut built = snapshot.clone();
         built.invocations = invocations;
         built.agents_with_history = Some(agents_with_history);
@@ -1478,7 +1505,7 @@ pub(crate) fn rebuild_invocations_at(
         built.scanned_at = now.to_rfc3339();
         built
     };
-    let built = store_skill_snapshot(state, built)?;
+    let built = store_snapshot(state, built, false)?;
     publish(&built)?;
     state.mark_built_at(now);
     persistence
@@ -3207,6 +3234,7 @@ fn build_snapshot_releasing(
 
     let snapshot = SkillSnapshot {
         revision: 0,
+        skills_revision: 0,
         skills,
         projects: project_paths
             .into_iter()
@@ -5309,6 +5337,7 @@ mod tests {
 
         SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![InstalledSkill {
                 name: "foo".to_string(),
                 source: "manual".to_string(),
@@ -6476,6 +6505,7 @@ resolved_commit = "old"
         use skill_studio_core::identity::CorrelationId;
         use skill_studio_core::ports::{OpContext, Runtime};
         use skill_studio_core::RuntimeScope;
+        use std::io::Write as _;
 
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../fixtures/removed-skill-usage.json"
@@ -6548,6 +6578,16 @@ resolved_commit = "old"
             Ok(())
         };
         rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        // Transcript lines without a skill use must add nothing to `published`.
+        let append = |line: &str| {
+            let mut log = fs::OpenOptions::new()
+                .append(true)
+                .open(logs.join("session.jsonl"))
+                .unwrap();
+            writeln!(log, "{line}").unwrap();
+        };
+        append(r#"{"type":"system","text":"no skill use"}"#);
+        rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
         let restarted = SkillRefreshState {
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::load_or_empty(
                 &state.cache_path,
@@ -6597,6 +6637,22 @@ resolved_commit = "old"
             skill_studio_core::ops::scan(&runtime, &ctx, &ScanRequest::default()).unwrap();
         let usage = skill_studio_host::usage_report(&home, &inventory, 30, None);
         assert_eq!(json!(usage.unused), fixture["unused"]);
+
+        // A real use is published, but does not count as a new read of the skills.
+        append(&read.to_string().replace("skills/removed", "skills/idle"));
+        let mut idle_uses = Vec::new();
+        rebuild_invocations_at(
+            &home,
+            &state,
+            || {},
+            |next| {
+                let idle = next.invocations.iter().find(|row| row.skill == "idle");
+                idle_uses.push((idle.map(|row| row.last_30_days), next.skills_revision));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(idle_uses, [(Some(1), snapshot.skills_revision)]);
     }
 
     fn snapshot_for_home(tmp: &Path, home: &Path) -> SkillSnapshot {

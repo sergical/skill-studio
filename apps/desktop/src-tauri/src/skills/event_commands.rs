@@ -1090,6 +1090,7 @@ mod tests {
 
         SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![InstalledSkill {
                 name: "find-bugs".to_string(),
                 source: "manual".to_string(),

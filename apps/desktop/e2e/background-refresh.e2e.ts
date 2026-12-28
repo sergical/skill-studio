@@ -4,15 +4,20 @@
 // ============================================================================
 
 import { expect, test } from "@playwright/test";
-import type { BackgroundStatus } from "@skill-studio/lib";
+import type { BackgroundStatus, BackgroundWorker } from "@skill-studio/lib";
 import { openApp, setLatency } from "./app-harness";
 
-function status(revision: number, running: boolean, lastError: string | null): BackgroundStatus {
+function status(
+  revision: number,
+  running: boolean,
+  lastError: string | null,
+  worker: BackgroundWorker = "invocations",
+): BackgroundStatus {
   return {
     revision,
     tasks: [
       {
-        worker: "invocations",
+        worker,
         running,
         last_started_at: "2026-01-01T00:00:00Z",
         last_finished_at: running ? null : "2026-01-01T00:00:01Z",
@@ -31,13 +36,29 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("grid", { name: "Skills" })).toBeVisible();
 });
 
-test("a running background refresh leaves the Skills list where it is", async ({ page }) => {
+test("a running background refresh leaves the Skills list where it is and shows no progress", async ({
+  page,
+}) => {
   const grid = page.getByRole("grid", { name: "Skills" });
+  const progress = page.getByRole("navigation").getByRole("status");
+  await page.clock.install();
 
+  // An update check does show progress, so an absent status below is not a wrong locator.
   await page.evaluate(
     (next) => window.__harness?.publishBackgroundStatus(next),
-    status(1, true, null),
+    status(1, true, null, "update_check"),
   );
+  await page.clock.runFor(2_000);
+  await expect(progress).toBeVisible();
+
+  for (const [index, worker] of (["invocations", "scan"] as const).entries()) {
+    await page.evaluate(
+      (next) => window.__harness?.publishBackgroundStatus(next),
+      status(index + 2, true, null, worker),
+    );
+    await page.clock.runFor(2_000);
+    await expect(progress).toHaveCount(0);
+  }
 
   await expect(page.getByRole("button", { name: "Sync installed skills" })).toBeVisible();
   await expect(grid).toBeVisible();
