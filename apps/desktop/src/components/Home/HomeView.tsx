@@ -113,9 +113,10 @@ export function HomeView({
       reading.push(agentDisplayName(id));
     }
   }
-  // Read the agent lists on first paint and completion, not for each batch of uses.
+  // Read the agent lists on first paint, when history completes and after each read of the
+  // skills, not for each batch of uses: with 500 skills that read takes about half a second.
   const { load, retry } = useHomeListing(
-    reading.length ? -1 : (snapshot?.revision ?? 0),
+    reading.length ? -1 : (snapshot?.skills_revision ?? 0),
     active && snapshot !== undefined && Boolean(kept?.length),
   );
   const { connected } = useMcpConnections();

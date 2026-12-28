@@ -118,6 +118,10 @@ interface HarnessControl {
   snapshot(): SkillSnapshot;
   /** Bumps `revision` and emits `skills://snapshot`, exactly like a real background rebuild. */
   publish(next: SkillSnapshot): Promise<void>;
+  /** Publishes new activity over the same skills, like the refresh after a transcript write. */
+  publishActivity(activity: Pick<SkillSnapshot, "invocations">): Promise<void>;
+  /** How many times the app has read the agents' skill lists. */
+  listingReads(): number;
   /** Publishes `snapshot` with one skill replaced by `transform`'s result. */
   updateSkill(name: string, transform: (skill: InstalledSkill) => InstalledSkill): Promise<void>;
   /** Replaces the background status and emits `skills://background-status`, like a worker starting or finishing. */
@@ -463,10 +467,24 @@ export function installMockTauri(
     await emit("skills://background-status", currentBackgroundStatus);
   }
 
+  let listingReads = 0;
+
+  async function publishActivity(activity: Pick<SkillSnapshot, "invocations">): Promise<void> {
+    currentSnapshot = {
+      ...currentSnapshot,
+      ...activity,
+      revision: currentSnapshot.revision + 1,
+      scanned_at: new Date().toISOString(),
+    };
+    await emit("skills://snapshot", currentSnapshot);
+  }
+
   async function publish(next: SkillSnapshot): Promise<void> {
+    const revision = currentSnapshot.revision + 1;
     currentSnapshot = {
       ...withScannedHealth(next),
-      revision: currentSnapshot.revision + 1,
+      revision,
+      skills_revision: revision,
       scanned_at: new Date().toISOString(),
     };
     await emit("skills://snapshot", currentSnapshot);
@@ -1476,6 +1494,7 @@ export function installMockTauri(
           return [];
 
         case "skill_listing": {
+          listingReads += 1;
           const request = z
             .object({
               claude_budget_fraction: z.number().nullish(),
@@ -2384,6 +2403,8 @@ export function installMockTauri(
     publish,
     updateSkill,
     publishBackgroundStatus,
+    publishActivity,
+    listingReads: () => listingReads,
     asked: () => [...askedDialogs],
     answerNextAsk: (answer) => {
       askAnswers.push(answer);

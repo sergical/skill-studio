@@ -362,6 +362,24 @@ test("Home shows activity as it arrives and waits for history before offering un
   await expect(home.getByRole("button", { name: /unused skills?$/ })).toBeVisible();
 });
 
+test("a skill use shows on Home without reading the agents' lists again, and a scan reads them", async ({
+  page,
+}) => {
+  const home = await openHome(page, "one-dominant");
+  const used = home.getByRole("region", { name: "Most used this week" });
+  await expect(used).toBeVisible();
+  const reads = () => page.evaluate(() => window.__harness!.listingReads());
+  await expect.poll(reads).toBeGreaterThan(0);
+  const before = await reads();
+
+  await page.evaluate(() => window.__harness!.publishActivity({ invocations: [] }));
+  await expect(used).toHaveCount(0);
+  expect(await reads()).toBe(before);
+
+  await page.evaluate(() => window.__harness!.publish(window.__harness!.snapshot()));
+  await expect.poll(reads).toBe(before + 1);
+});
+
 test("a returning user sees progress until the first scan arrives", async ({ page }) => {
   await page.goto("/?returning&await-scan");
   const progress = page
