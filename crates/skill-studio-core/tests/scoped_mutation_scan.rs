@@ -254,13 +254,26 @@ fn set_manual(rt: &Runtime, skill: &str) {
     assert_eq!(report.event_ids.len(), 1);
 }
 
-/// Given a home with 25 skills, when one skill's invocation mode is set,
-/// expect only that skill's `SKILL.md` to be read. Fails if the write scans
-/// every skill again, which a `set_mode` call pays once per skill it names.
+/// Given a home with 25 skills and a plugin's skill, when one skill's
+/// invocation mode is set, expect only that skill's `SKILL.md` to be read.
+/// Fails if the write scans every skill or every plugin's skills again, which a `set_mode` call pays once per skill it names.
 #[test]
 fn setting_invocation_reads_only_that_skills_skill_md() {
     let home = unique_temp_dir("scoped_invocation");
     crowded_home(&home);
+    let plugin = home.join(".claude/plugins/cache/market/tools/1.0.0");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name":"tools"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(plugin.join("skills/plugin-skill")).unwrap();
+    std::fs::write(
+        plugin.join("skills/plugin-skill/SKILL.md"),
+        "---\nname: plugin-skill\ndescription: from a plugin\n---\nBody.\n",
+    )
+    .unwrap();
     let log = Arc::new(SkillMdReadLog::wrap(Arc::new(RealFs::new())));
     let rt = runtime_over(&home, log.clone());
 

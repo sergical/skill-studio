@@ -1582,15 +1582,11 @@ fn scan_one_plugin_target(
         return Ok(());
     }
     let walk_start = sc.rt.ports.clock.monotonic();
-    let plugin_skills = enumerate_plugin_skills(sc.fs, target);
+    let plugin_skills = enumerate_plugin_skills(sc.fs, target, &sc.req.skills);
     ScanTimings::add(
         &sc.timings.plugin_cache_walk,
         sc.rt.ports.clock.monotonic().saturating_sub(walk_start),
     );
-    let plugin_skills: Vec<_> = plugin_skills
-        .into_iter()
-        .filter(|skill| sc.req.skills.is_empty() || sc.req.skills.iter().any(|s| s.0 == skill.name))
-        .collect();
     let folders = plugin_skills
         .iter()
         .map(|skill| (skill.skill_dir.as_path(), skill.name.as_str()))
@@ -2777,8 +2773,13 @@ fn plugin_manifest_present(fs: &dyn ScopeFs, plugin_dir: &Path) -> bool {
 /// directly), then lists each plugin's `skills/<name>` directories.
 /// `marketplace`/`plugin`/`version` come from the plugin root's path
 /// relative to `target.path`, per the agent-plugins.org
-/// `<cache>/<marketplace>/<plugin>/<version>/` layout.
-fn enumerate_plugin_skills(fs: &dyn ScopeFs, target: &PluginCacheTarget) -> Vec<PluginSkillDir> {
+/// `<cache>/<marketplace>/<plugin>/<version>/` layout. Skips a folder that
+/// `names` leaves out before opening its `SKILL.md`; no names means all.
+fn enumerate_plugin_skills(
+    fs: &dyn ScopeFs,
+    target: &PluginCacheTarget,
+    names: &[SkillName],
+) -> Vec<PluginSkillDir> {
     let mut plugin_roots = Vec::new();
     walk_for_plugin_roots(fs, &target.path, PLUGIN_CACHE_MAX_DEPTH, &mut plugin_roots);
     if target.harness.as_str() == AgentId::CLAUDE_CODE {
@@ -2793,7 +2794,9 @@ fn enumerate_plugin_skills(fs: &dyn ScopeFs, target: &PluginCacheTarget) -> Vec<
             continue;
         };
         for entry in entries {
-            if !matches!(entry.kind, FileKind::Dir) {
+            if !matches!(entry.kind, FileKind::Dir)
+                || !(names.is_empty() || names.iter().any(|name| name.0 == entry.name))
+            {
                 continue;
             }
             let skill_dir = skills_dir.join(&entry.name);
