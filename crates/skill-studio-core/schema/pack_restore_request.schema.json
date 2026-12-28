@@ -9,7 +9,7 @@
       "type": "string"
     },
     "agents": {
-      "description": "Agent folders to link. Empty selects the shared folder used by Universal agents.",
+      "description": "Agent folders to link (`claude-code`, `codex`, ...). Empty selects the shared folder used by Universal agents.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/AgentIdentity"

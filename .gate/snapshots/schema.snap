@@ -6671,7 +6671,7 @@
     "properties": {
       "agents": {
         "default": [],
-        "description": "Agent folders to link. Empty selects the shared folder used by Universal agents.",
+        "description": "Agent folders to link (`claude-code`, `codex`, ...). Empty selects the shared folder used by Universal agents.",
         "items": {
           "$ref": "#/$defs/AgentIdentity"
         },
@@ -8357,7 +8357,7 @@
           }
         ],
         "default": null,
-        "description": "Only this agent's view."
+        "description": "Only this agent's view (`claude-code`, `codex`, ...)."
       },
       "include_unverified": {
         "default": false,

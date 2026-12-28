@@ -2367,7 +2367,7 @@ export interface PackRestoreRequest {
    */
   project_path: string;
   /**
-   * Agent folders to link. Empty selects the shared folder used by Universal agents.
+   * Agent folders to link (`claude-code`, `codex`, ...). Empty selects the shared folder used by Universal agents.
    */
   agents: AgentIdentity[];
   /**

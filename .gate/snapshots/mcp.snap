@@ -22,7 +22,6 @@
           "default": [],
           "description": "`Copy` only: the folder's files, staged then swapped into place.",
           "items": {
-            "description": "One file `InstallMethod::Copy` stages into the new skill's folder, path\nrelative to the folder root (for example `SKILL.md` or\n`scripts/run.sh`).",
             "properties": {
               "contents": {
                 "description": "The file's bytes.",
@@ -60,7 +59,6 @@
           "default": [],
           "description": "The harness set to install for, as the `skills` CLI's `--agent` list:\nharness ids plus the pseudo id `universal` for the shared\n`.agents/skills` folder alone. Empty means `universal` only. Codex,\n`OpenCode`, Cursor, and `universal` read the shared folder; Claude\nCode, pi, and Grok Build get their own folder (see `link_mode`).",
           "items": {
-            "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
             "type": "string"
           },
           "type": "array"
@@ -232,7 +230,6 @@
         "copy_status": {
           "anyOf": [
             {
-              "description": "How an agent copy compares with the library copy in its scope.",
               "oneOf": [
                 {
                   "const": "link",
@@ -296,7 +293,6 @@
         "root": {
           "anyOf": [
             {
-              "description": "A scan root filter.",
               "oneOf": [
                 {
                   "const": "library",
@@ -315,7 +311,6 @@
           "default": [],
           "description": "Restrict to these skill names; empty means all.",
           "items": {
-            "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
             "type": "string",
             "x-untrusted": true
           },
@@ -376,7 +371,6 @@
           "default": [],
           "description": "Only these skills; empty means all.",
           "items": {
-            "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
             "type": "string",
             "x-untrusted": true
           },
@@ -536,7 +530,6 @@
         "deployment_id": {
           "anyOf": [
             {
-              "description": "Opaque deployment id.",
               "type": "string"
             },
             {
@@ -640,7 +633,6 @@
         "deployment_id": {
           "anyOf": [
             {
-              "description": "Opaque deployment id.",
               "type": "string"
             },
             {
@@ -669,7 +661,6 @@
         "policy": {
           "anyOf": [
             {
-              "description": "The three invocation-control states a skill's frontmatter can express.",
               "oneOf": [
                 {
                   "const": "both",
@@ -697,7 +688,6 @@
         "skill": {
           "anyOf": [
             {
-              "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
               "type": "string",
               "x-untrusted": true
             },
@@ -762,7 +752,6 @@
         "copy_status": {
           "anyOf": [
             {
-              "description": "Copy severity, from a link to a changed independent folder.",
               "oneOf": [
                 {
                   "const": "link",
@@ -834,7 +823,6 @@
         },
         "modes": {
           "additionalProperties": {
-            "description": "Effective model invocation support for one harness.",
             "oneOf": [
               {
                 "const": "manual",
@@ -882,7 +870,6 @@
         "sort": {
           "anyOf": [
             {
-              "description": "Supported library row order.",
               "oneOf": [
                 {
                   "const": "name",
@@ -936,7 +923,6 @@
         "after": {
           "anyOf": [
             {
-              "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
               "type": "string"
             },
             {
@@ -960,7 +946,6 @@
         "skill": {
           "anyOf": [
             {
-              "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
               "type": "string",
               "x-untrusted": true
             },
@@ -1070,7 +1055,6 @@
         "copy_status": {
           "anyOf": [
             {
-              "description": "How an agent copy compares with the library copy in its scope.",
               "oneOf": [
                 {
                   "const": "link",
@@ -1134,7 +1118,6 @@
         "root": {
           "anyOf": [
             {
-              "description": "A scan root filter.",
               "oneOf": [
                 {
                   "const": "library",
@@ -1153,7 +1136,6 @@
           "default": [],
           "description": "Restrict to these skill names; empty means all.",
           "items": {
-            "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
             "type": "string",
             "x-untrusted": true
           },
@@ -1220,7 +1202,6 @@
           "default": [],
           "description": "Agents to link, in the `skills` CLI's `--agent` spelling. Every skill\nalso gets the shared `.agents/skills` copy that update and remove use.\nEmpty: the shared copy only.",
           "items": {
-            "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
             "type": "string"
           },
           "type": "array"
@@ -1384,9 +1365,8 @@
       "properties": {
         "agents": {
           "default": [],
-          "description": "Agent folders to link. Empty selects the shared folder used by Universal agents.",
+          "description": "Agent folders to link (`claude-code`, `codex`, ...). Empty selects the shared folder used by Universal agents.",
           "items": {
-            "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
             "type": "string"
           },
           "type": "array"
@@ -1608,7 +1588,6 @@
         "deployment_id": {
           "anyOf": [
             {
-              "description": "Opaque deployment id.",
               "type": "string"
             },
             {
@@ -1800,7 +1779,6 @@
         "copy_status": {
           "anyOf": [
             {
-              "description": "How an agent copy compares with the library copy in its scope.",
               "oneOf": [
                 {
                   "const": "link",
@@ -1864,7 +1842,6 @@
         "root": {
           "anyOf": [
             {
-              "description": "A scan root filter.",
               "oneOf": [
                 {
                   "const": "library",
@@ -1883,7 +1860,6 @@
           "default": [],
           "description": "Restrict to these skill names; empty means all.",
           "items": {
-            "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
             "type": "string",
             "x-untrusted": true
           },
@@ -2068,14 +2044,13 @@
         "agent": {
           "anyOf": [
             {
-              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
               "type": "string"
             },
             {
               "type": "null"
             }
           ],
-          "description": "Only this agent's view."
+          "description": "Only this agent's view (`claude-code`, `codex`, ...)."
         },
         "count_by": {
           "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
@@ -2137,7 +2112,6 @@
         "agent": {
           "anyOf": [
             {
-              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
               "type": "string"
             },
             {
@@ -2339,7 +2313,6 @@
         "agent": {
           "anyOf": [
             {
-              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
               "type": "string"
             },
             {
@@ -2391,7 +2364,6 @@
         "mode": {
           "anyOf": [
             {
-              "description": "A mode filter: how an agent loads the skill.",
               "oneOf": [
                 {
                   "const": "manual",
@@ -2421,7 +2393,6 @@
         "sort": {
           "anyOf": [
             {
-              "description": "How `skills` sorts its rows.",
               "oneOf": [
                 {
                   "const": "uses",
@@ -2451,7 +2422,6 @@
         "status": {
           "anyOf": [
             {
-              "description": "A status a skill can have; the `skills` tool filters on it.",
               "oneOf": [
                 {
                   "const": "broken",
@@ -2708,7 +2678,6 @@
         "deployment_id": {
           "anyOf": [
             {
-              "description": "Opaque deployment id.",
               "type": "string"
             },
             {
@@ -2832,7 +2801,6 @@
         "agent": {
           "anyOf": [
             {
-              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
               "type": "string"
             },
             {
@@ -2919,14 +2887,13 @@
         "not_used_by": {
           "anyOf": [
             {
-              "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
               "type": "string"
             },
             {
               "type": "null"
             }
           ],
-          "description": "With `compare` and this agent: skills it did not use."
+          "description": "With `compare` and this agent (`claude-code`, `codex`, ...): skills it\ndid not use."
         },
         "project": {
           "description": "Only uses in this project folder.",

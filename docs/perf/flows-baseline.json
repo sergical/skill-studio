@@ -1,5 +1,5 @@
 {
-  "label": "show",
+  "label": "connect-nested-descriptions",
   "skills_cli": "skills@1.8.1",
   "fixture_version": "realistic-home-v1",
   "home_skills": 190,
@@ -58,8 +58,8 @@
     "cli.unpark.npx_calls": 0,
     "cli.unpark.journal_events": 1,
     "cli.unpark.answer_bytes": 573,
-    "mcp.connect.tools": 53,
-    "mcp.connect.tools_list_bytes": 147258,
+    "mcp.connect.tools": 51,
+    "mcp.connect.tools_list_bytes": 136430,
     "mcp.connect.instructions_bytes": 1099,
     "mcp.library.npx_calls": 0,
     "mcp.library.journal_events": 0,

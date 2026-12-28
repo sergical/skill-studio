@@ -19,7 +19,7 @@ use crate::ports::{FileKind, MutationSession, OpContext, ProcessSpec, Runtime};
 pub struct PackRestoreRequest {
     /// A project in the runtime scope.
     pub project_path: PathBuf,
-    /// Agent folders to link. Empty selects the shared folder used by Universal agents.
+    /// Agent folders to link (`claude-code`, `codex`, ...). Empty selects the shared folder used by Universal agents.
     #[serde(default)]
     pub agents: Vec<AgentId>,
     /// Preview without writing to the selected project or recording an event.
