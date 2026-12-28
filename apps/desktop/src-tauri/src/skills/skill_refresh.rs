@@ -81,6 +81,13 @@ const WATCHED_REBUILD_WAIT_FACTOR: u32 = 4;
 /// change made outside the app must still show within this time.
 const WATCHED_REBUILD_MAX_WAIT: Duration = Duration::from_mins(2);
 
+/// How long the refresh loop waits for macOS to start watching the skill
+/// folders. It normally takes under 100 ms, but `fseventsd` answers slowly on a
+/// busy Mac: 302 folders took 0.05 to 8 s, and once 153 s (measured 2026-12-28).
+/// Past this wait the loop scans anyway, and scans once more when the watch is
+/// live, because it may have missed a change.
+const WATCH_START_WAIT: Duration = Duration::from_millis(250);
+
 /// Everything the frontend needs about installed skills, discovered
 /// projects, and invocation history, built together in one background pass.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -1551,7 +1558,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
 
     let (tx, rx) = mpsc::channel();
     let config = DebounceConfig::default().with_timeout(DEBOUNCE);
-    let mut debouncer = match new_debouncer_opt::<_, SkillWatcher>(config, tx) {
+    let debouncer = match new_debouncer_opt::<_, SkillWatcher>(config, tx) {
         Ok(d) => d,
         Err(e) => {
             super::background_work::report_watcher_start_failure(
@@ -1564,17 +1571,12 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             return;
         }
     };
-    let mut watches = SkillWatches::default();
+    let mut watcher = FolderWatcher::spawn(watch_folders(app.clone(), debouncer));
 
-    // Start watching before the initial scan so a change made while the
+    // Ask for the watch before the initial scan so a change made while the
     // first scan is running is never missed.
     let initial_projects = effective_project_paths(&home).unwrap_or_default();
-    reconcile_watchers(
-        &app,
-        &mut debouncer,
-        &mut watches,
-        &desired_watch_paths(&home, &initial_projects),
-    );
+    watcher.watch(desired_watch_paths(&home, &initial_projects));
 
     // Unit 3.9b: the sweep runs once, right after the first scan, on this
     // loop's own background thread (never the UI task) - `ops::remove`'s own
@@ -1616,7 +1618,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     );
                 }
                 watched_rebuild.finish(started, Instant::now());
-                reconcile_watchers_from_snapshot(&app, &home, &state, &mut debouncer, &mut watches);
+                watch_snapshot_folders(&home, &state, &mut watcher);
                 result.map(|_| ())
             },
             super::core_runtime::build_runtime_write,
@@ -1730,13 +1732,6 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
         }
 
         let now = Instant::now();
-        if watches.restart_at.is_some_and(|at| now >= at) {
-            watches.commit(&app, debouncer.watcher().paths_mut());
-            if watches.restart_at.is_none() {
-                // A change may have landed while the stream was down.
-                watched_rebuild.queue();
-            }
-        }
         let wall = Utc::now();
         // On macOS the uptime clock stops during sleep. Time spent on a
         // long scan advances both clocks and does not request another scan.
@@ -1766,7 +1761,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             invocations_due: now.duration_since(last_invocations_rebuild) >= state.history_delay(),
             hour_stale: state.is_hour_stale(wall),
             retry_due: retry_not_before.is_none_or(|at| now >= at),
-            watched_change_due: watched_rebuild.is_due(now),
+            watched_change_due: watcher.rebuild_due(&mut watched_rebuild, now),
         });
 
         let failed = match step {
@@ -1801,13 +1796,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                             eprintln!("skill refresh: full check found changes missing from the published snapshot");
                         }
                     }
-                    reconcile_watchers_from_snapshot(
-                        &app,
-                        &home,
-                        &state,
-                        &mut debouncer,
-                        &mut watches,
-                    );
+                    watch_snapshot_folders(&home, &state, &mut watcher);
                     false
                 } else {
                     if full_check || requested {
@@ -2160,16 +2149,10 @@ impl Watcher for SkillWatcher {
     }
 }
 
-/// Reconcile the watch set against the paths implied by the current
-/// snapshot's projects (falling back to a fresh discovery pass if there's no
-/// snapshot yet, which only happens before the very first rebuild).
-fn reconcile_watchers_from_snapshot(
-    app: &AppHandle,
-    home: &Path,
-    state: &SkillRefreshState,
-    debouncer: &mut Debouncer<SkillWatcher>,
-    watches: &mut SkillWatches,
-) {
+/// Watches the folders the current snapshot's projects imply (falling back to
+/// a fresh discovery pass if there's no snapshot yet, which only happens
+/// before the very first rebuild).
+fn watch_snapshot_folders(home: &Path, state: &SkillRefreshState, watcher: &mut FolderWatcher) {
     let projects: Vec<PathBuf> = match state
         .snapshot
         .read()
@@ -2182,12 +2165,96 @@ fn reconcile_watchers_from_snapshot(
             Err(_) => return,
         },
     };
-    reconcile_watchers(
-        app,
-        debouncer,
-        watches,
-        &desired_watch_paths(home, &projects),
-    );
+    watcher.watch(desired_watch_paths(home, &projects));
+}
+
+/// One step of the watch thread.
+enum WatchStep {
+    /// Watch exactly these folders.
+    Folders(Vec<WatchPath>),
+    /// Start a stream that failed to start, once its backoff is over.
+    Retry,
+}
+
+/// Owns the thread that starts and stops folder watching, so a slow
+/// `fseventsd` never holds up a scan.
+struct FolderWatcher {
+    requests: mpsc::Sender<(Vec<WatchPath>, mpsc::Sender<bool>)>,
+    retried: mpsc::Receiver<()>,
+    /// Requests still running when `watch` stopped waiting for them.
+    late: Vec<mpsc::Receiver<bool>>,
+}
+
+impl FolderWatcher {
+    /// `step` returns whether it restarted the watch.
+    fn spawn(mut step: impl FnMut(WatchStep) -> bool + Send + 'static) -> Self {
+        let (requests, incoming) = mpsc::channel::<(Vec<WatchPath>, mpsc::Sender<bool>)>();
+        let (retry_done, retried) = mpsc::channel();
+        std::thread::spawn(move || loop {
+            match incoming.recv_timeout(POLL_INTERVAL) {
+                Ok((folders, done)) => {
+                    let _ = done.send(step(WatchStep::Folders(folders)));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if step(WatchStep::Retry) {
+                        let _ = retry_done.send(());
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        });
+        Self {
+            requests,
+            retried,
+            late: Vec::new(),
+        }
+    }
+
+    /// Asks for a watch on `folders` and waits at most `WATCH_START_WAIT`.
+    fn watch(&mut self, folders: Vec<WatchPath>) {
+        let (reply, done) = mpsc::channel();
+        if self.requests.send((folders, reply)).is_ok()
+            && done.recv_timeout(WATCH_START_WAIT) == Err(mpsc::RecvTimeoutError::Timeout)
+        {
+            self.late.push(done);
+        }
+    }
+
+    /// Whether a full rebuild is due. Queues one first when the watch restarted
+    /// while nobody waited for it, because a change may have been missed.
+    fn rebuild_due(&mut self, rebuild: &mut WatchedRebuildGate, now: Instant) -> bool {
+        let mut missed = self.retried.try_iter().count() > 0;
+        self.late.retain(|done| match done.try_recv() {
+            Ok(restarted) => {
+                missed |= restarted;
+                false
+            }
+            Err(error) => error == mpsc::TryRecvError::Empty,
+        });
+        if missed {
+            rebuild.queue();
+        }
+        rebuild.is_due(now)
+    }
+}
+
+fn watch_folders(
+    app: AppHandle,
+    mut debouncer: Debouncer<SkillWatcher>,
+) -> impl FnMut(WatchStep) -> bool + Send {
+    let mut watches = SkillWatches::default();
+    move |step| match step {
+        WatchStep::Folders(folders) => {
+            reconcile_watchers(&app, &mut debouncer, &mut watches, &folders)
+        }
+        WatchStep::Retry => {
+            let due = watches.restart_at.is_some_and(|at| Instant::now() >= at);
+            if due {
+                watches.commit(&app, debouncer.watcher().paths_mut());
+            }
+            due && watches.restart_at.is_none()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -2221,17 +2288,18 @@ impl SkillWatches {
 /// unwatch every currently-watched path that's no longer in `desired` (it
 /// vanished, or the project it belonged to left the desired set). Notify
 /// errors are logged, never propagated: a watch failure on one path
-/// shouldn't stop the others from being (un)watched.
+/// shouldn't stop the others from being (un)watched. Returns whether the watch
+/// was restarted and is live.
 fn reconcile_watchers(
     app: &AppHandle,
     debouncer: &mut Debouncer<SkillWatcher>,
     watches: &mut SkillWatches,
     desired: &[WatchPath],
-) {
-    // The refresh loop restarts the stream after backoff and queues a full
-    // scan to catch both missed changes and new folders.
+) -> bool {
+    // `WatchStep::Retry` restarts the stream after backoff, and the refresh
+    // loop then queues a full scan to catch both missed changes and new folders.
     if watches.restart_at.is_some() {
-        return;
+        return false;
     }
     let mut first_error = None;
     let desired_paths: BTreeSet<&PathBuf> = desired.iter().map(|w| &w.path).collect();
@@ -2247,7 +2315,7 @@ fn reconcile_watchers(
         .filter(|wp| !watches.registered.contains(&wp.path) && wp.path.exists())
         .collect();
     if stale.is_empty() && added.is_empty() {
-        return;
+        return false;
     }
 
     // Opening a batch stops the FSEvents stream. Finish the filesystem checks
@@ -2285,6 +2353,7 @@ fn reconcile_watchers(
             CoreError::new(ErrorCode::Io, error),
         );
     }
+    watches.restart_at.is_none()
 }
 
 /// The on-disk paths `build_snapshot` reads from, grouped so the function
@@ -3645,6 +3714,33 @@ mod tests {
             })
         );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Flow: `fseventsd` takes long to start the watch while the app opens.
+    /// Expectation: the refresh loop goes on to its scan before the watch is
+    /// live, and has one more scan due when it is.
+    /// Fails if a scan waits for the watch, or if a change made in between
+    /// stays hidden until the next full check.
+    #[test]
+    fn a_slow_watch_start_holds_no_scan_and_makes_one_more_due_when_it_is_live() {
+        let limit = Duration::from_secs(10);
+        let (go_live, live) = mpsc::channel::<()>();
+        let mut watcher = FolderWatcher::spawn(move |step| {
+            matches!(step, WatchStep::Folders(_)) && live.recv_timeout(limit).is_ok()
+        });
+        let mut rebuild = WatchedRebuildGate::default();
+
+        watcher.watch(Vec::new());
+        assert!(!watcher.rebuild_due(&mut rebuild, Instant::now()));
+
+        go_live.send(()).unwrap();
+        let deadline = Instant::now() + limit;
+        while !watcher.rebuild_due(&mut rebuild, Instant::now()) {
+            assert!(Instant::now() < deadline, "the late watch caused no scan");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        rebuild.start();
+        assert!(!watcher.rebuild_due(&mut rebuild, Instant::now()));
     }
 
     #[test]
