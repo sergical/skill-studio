@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 /// Check a scope or set invocation for one skill.
 pub struct InvocationRequest {
-    /// Name filter; required for writes.
+    /// The name of the folder that holds `SKILL.md`; required for writes.
     pub skill: Option<SkillName>,
     /// Absent checks only. A policy writes all copies of the named skill.
     pub policy: Option<InvocationPolicy>,

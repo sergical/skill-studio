@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "skill": {
-      "description": "Restrict to one skill.",
+      "description": "Restrict to one skill, by the name of the folder that holds `SKILL.md`.",
       "anyOf": [
         {
           "$ref": "#/$defs/SkillName"

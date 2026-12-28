@@ -416,7 +416,8 @@ pub struct ScanRequest {
     pub source: Option<String>,
     /// Restrict to the global shared library folder.
     pub root: Option<ScanRoot>,
-    /// Restrict to these skill names; empty means all.
+    /// Restrict to these skills, by the name of the folder that holds
+    /// `SKILL.md`; empty means all.
     pub skills: Vec<SkillName>,
     /// Keep only the agent copies with this copy status.
     pub copy_status: Option<CopyStatus>,
@@ -720,7 +721,8 @@ pub struct FixSkillOutcome {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct DiagnoseConflictRequest {
-    /// Only these skills; empty means all.
+    /// Only these skills, by the name of the folder that holds `SKILL.md`;
+    /// empty means all.
     pub skills: Vec<SkillName>,
 }
 
@@ -870,7 +872,7 @@ pub struct EventDto {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ListEventsRequest {
-    /// Restrict to one skill.
+    /// Restrict to one skill, by the name of the folder that holds `SKILL.md`.
     pub skill: Option<SkillName>,
     /// Maximum rows; `0` means the core default.
     pub limit: u32,

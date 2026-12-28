@@ -822,7 +822,7 @@
     "properties": {
       "skills": {
         "default": [],
-        "description": "Only these skills; empty means all.",
+        "description": "Only these skills, by the name of the folder that holds `SKILL.md`;\nempty means all.",
         "items": {
           "$ref": "#/$defs/SkillName"
         },
@@ -4923,7 +4923,7 @@
             "type": "null"
           }
         ],
-        "description": "Name filter; required for writes."
+        "description": "The name of the folder that holds `SKILL.md`; required for writes."
       }
     },
     "title": "InvocationRequest",
@@ -4978,7 +4978,7 @@
           }
         ],
         "default": null,
-        "description": "Restrict to one skill."
+        "description": "Restrict to one skill, by the name of the folder that holds `SKILL.md`."
       }
     },
     "title": "ListEventsRequest",
@@ -8038,7 +8038,7 @@
       },
       "skills": {
         "default": [],
-        "description": "Restrict to these skill names; empty means all.",
+        "description": "Restrict to these skills, by the name of the folder that holds\n`SKILL.md`; empty means all.",
         "items": {
           "$ref": "#/$defs/SkillName"
         },
