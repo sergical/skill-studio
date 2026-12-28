@@ -4,7 +4,7 @@
 // ============================================================================
 
 import { expect, test } from "@playwright/test";
-import type { BackgroundStatus } from "@skill-studio/lib";
+import type { BackgroundStatus, BackgroundWorker } from "@skill-studio/lib";
 import { openApp, setLatency } from "./app-harness";
 
 function status(
