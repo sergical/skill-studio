@@ -432,15 +432,15 @@ export function Sidebar({
 
   const indexing = Object.values(snapshot?.history_status ?? {}).includes("indexing");
   const running = backgroundStatus?.tasks.filter((task) => task.running);
+  // Agents write transcripts all day, so the app rescans and rereads activity every few seconds.
+  // Once there is a list to use, that work shows nothing; Sync has its own spinner.
   const progress = indexing
     ? "Reading history"
     : running?.some((task) => task.worker === "update_check")
       ? "Checking for updates"
-      : running?.some((task) => task.worker === "scan")
+      : !snapshot && running?.some((task) => task.worker === "scan")
         ? "Scanning skills"
-        : running?.some((task) => task.worker === "invocations")
-          ? "Refreshing activity"
-          : null;
+        : null;
 
   const { spinning, handleRefresh } = useSidebarRescan(
     snapshot?.revision,

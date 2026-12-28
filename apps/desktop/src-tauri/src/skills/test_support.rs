@@ -62,6 +62,7 @@ pub(crate) fn fixture_snapshot_owning(dep_dir: &Path) -> SkillSnapshot {
 
     SkillSnapshot {
         revision: 0,
+        skills_revision: 0,
         skills: vec![InstalledSkill {
             name: "foo".to_string(),
             source: "manual".to_string(),

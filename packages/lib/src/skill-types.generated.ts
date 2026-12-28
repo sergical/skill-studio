@@ -1170,6 +1170,11 @@ export interface SkillSnapshot {
    * from older serialized data that predates revisions.
    */
   revision: number;
+  /**
+   * The `revision` that last read or edited the skills. An activity refresh
+   * keeps it, so a report about the skills is not read again for a use.
+   */
+  skills_revision: number;
   skills: InstalledSkill[];
   projects: string[];
   invocations: SkillInvocationStats[];

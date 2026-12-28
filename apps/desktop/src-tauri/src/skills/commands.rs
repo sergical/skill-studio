@@ -364,6 +364,7 @@ mod tests {
 
         skill_refresh::SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![InstalledSkill {
                 name: "foo".to_string(),
                 source: "manual".to_string(),
@@ -843,6 +844,7 @@ mod tests {
         assert!(skill.has_update);
         let snapshot = skill_refresh::SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![skill],
             projects: Vec::new(),
             invocations: Vec::new(),

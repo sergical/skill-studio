@@ -187,7 +187,7 @@ pub struct SkillUseHour {
 }
 
 /// Per-skill use summary sent to the frontend.
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SkillInvocationStats {
     /// The skill's name.
     pub skill: String,
@@ -216,7 +216,7 @@ pub struct SkillInvocationStats {
 
 /// Per-day use counts for the heatmap (date "YYYY-MM-DD" -> count), over
 /// the last 30 days.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct InvocationHeatmap {
     /// Counted uses per day.
     pub days: BTreeMap<String, u32>,

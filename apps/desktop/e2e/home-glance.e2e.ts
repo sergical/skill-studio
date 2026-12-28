@@ -362,6 +362,43 @@ test("Home shows activity as it arrives and waits for history before offering un
   await expect(home.getByRole("button", { name: /unused skills?$/ })).toBeVisible();
 });
 
+test("Home reads the agents' lists again only after a scan, and compares skills again only when the unused ones change", async ({
+  page,
+}) => {
+  const home = await openHome(page, "unused-pile");
+  const used = home.getByRole("region", { name: "Most used this week" });
+  const reads = () => page.evaluate(() => window.__harness!.homeReads());
+  await expect.poll(async () => (await reads()).listing).toBeGreaterThan(0);
+  await expect.poll(async () => (await reads()).compare).toBeGreaterThan(0);
+  const before = await reads();
+
+  const name = await page.evaluate(async () => {
+    const [first, ...rest] = window.__harness!.snapshot().invocations;
+    const more = {
+      ...first,
+      by_harness_30_days: { "claude-code": 900 },
+      by_hour: first.by_hour.map((hour) => ({ ...hour, count: 300 })),
+    };
+    await window.__harness!.publishActivity({ invocations: [more, ...rest] });
+    return first.skill;
+  });
+  await expect(used.getByRole("button").first()).toHaveAccessibleName(
+    new RegExp(`^${name} [\\d,.]+K? uses$`),
+  );
+  expect(await reads()).toEqual(before);
+
+  // Its last use is now over 30 days old, so Home lists it as unused and needs advice for it.
+  await page.evaluate(() =>
+    window.__harness!.publishActivity({
+      invocations: window.__harness!.snapshot().invocations.slice(1),
+    }),
+  );
+  await expect.poll(reads).toEqual({ listing: before.listing, compare: before.compare + 1 });
+
+  await page.evaluate(() => window.__harness!.publish(window.__harness!.snapshot()));
+  await expect.poll(async () => (await reads()).listing).toBe(before.listing + 1);
+});
+
 test("a returning user sees progress until the first scan arrives", async ({ page }) => {
   await page.goto("/?returning&await-scan");
   const progress = page
