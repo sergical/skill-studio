@@ -34,7 +34,7 @@ const MAX_DEPTH: usize = 16;
 pub struct SkillLinksRequest {
     /// Only links from or to this skill.
     pub skill: Option<String>,
-    /// Only this agent's view.
+    /// Only this agent's view (`claude-code`, `codex`, ...).
     pub agent: Option<AgentId>,
     /// Only Needs and Hands off links that do not work for some agent.
     pub missing_only: bool,

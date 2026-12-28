@@ -103,7 +103,7 @@ pub struct WriteAnswer {
     /// A dry run: nothing changed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
-    /// Dry run only.
+    /// Dry run only: the paths it would change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileChange>,
     /// How many paths, when `files` was cut to fit the size limit.

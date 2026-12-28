@@ -1423,12 +1423,53 @@ type JsonObject = serde_json::Map<String, serde_json::Value>;
 /// ([`inline_schema_refs`]), without the root `$schema` (since MCP
 /// 2025-11-25 a schema without one is JSON Schema 2020-12, the dialect
 /// schemars names) and without `"default": null`, which says no more than
-/// leaving the field out of `required`.
+/// leaving the field out of `required`, and with each field's own
+/// description winning over the description of the type it lists or makes
+/// optional ([`drop_wrapped_type_descriptions`]).
 fn published_schema(schema: &JsonObject) -> JsonObject {
     let mut published = inline_schema_refs(schema);
     published.remove("$schema");
     drop_null_defaults(&mut published);
+    drop_wrapped_type_descriptions(&mut published);
     published
+}
+
+/// [`inline_object`] lets a field's description win over its type's. A
+/// `Vec<T>`, `Option<T>` or map field puts its description one level above
+/// `T`, so without this both would be published: the field's, and `T`'s doc
+/// comment (often written for Rust readers) once per field that uses `T`.
+fn drop_wrapped_type_descriptions(object: &mut JsonObject) {
+    if object
+        .get("description")
+        .is_some_and(serde_json::Value::is_string)
+    {
+        for key in ["items", "additionalProperties"] {
+            if let Some(serde_json::Value::Object(wrapped)) = object.get_mut(key) {
+                wrapped.remove("description");
+            }
+        }
+        if let Some(serde_json::Value::Array(branches)) = object.get_mut("anyOf") {
+            let null = serde_json::json!({"type": "null"});
+            if branches.contains(&null) {
+                branches
+                    .iter_mut()
+                    .filter_map(serde_json::Value::as_object_mut)
+                    .for_each(|branch| {
+                        branch.remove("description");
+                    });
+            }
+        }
+    }
+    for value in object.values_mut() {
+        match value {
+            serde_json::Value::Object(child) => drop_wrapped_type_descriptions(child),
+            serde_json::Value::Array(items) => items
+                .iter_mut()
+                .filter_map(serde_json::Value::as_object_mut)
+                .for_each(drop_wrapped_type_descriptions),
+            _ => {}
+        }
+    }
 }
 
 fn drop_null_defaults(object: &mut JsonObject) {

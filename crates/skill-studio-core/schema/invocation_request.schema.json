@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "skill": {
-      "description": "Name filter; required for writes.",
+      "description": "The name of the folder that holds `SKILL.md`; required for writes.",
       "anyOf": [
         {
           "$ref": "#/$defs/SkillName"

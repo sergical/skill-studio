@@ -25,7 +25,7 @@
       "default": null
     },
     "skills": {
-      "description": "Restrict to these skill names; empty means all.",
+      "description": "Restrict to these skills, by the name of the folder that holds\n`SKILL.md`; empty means all.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/SkillName"

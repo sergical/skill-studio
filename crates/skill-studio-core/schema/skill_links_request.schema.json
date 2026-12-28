@@ -13,7 +13,7 @@
       "default": null
     },
     "agent": {
-      "description": "Only this agent's view.",
+      "description": "Only this agent's view (`claude-code`, `codex`, ...).",
       "anyOf": [
         {
           "$ref": "#/$defs/AgentIdentity"
