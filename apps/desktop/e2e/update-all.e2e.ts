@@ -417,7 +417,11 @@ test("Update all hands only the forks it could not update to an agent", async ({
       .map((item) => item.name);
     for (const name of names) {
       harness.holdPull(name, true);
-      await harness.updateSkill(name, (item) => ({ ...item, source_kind: "fork" }));
+      await harness.updateSkill(name, (item) => ({
+        ...item,
+        source_kind: "fork",
+        deployments: item.deployments.map((copy) => ({ ...copy, owner_kind: "fork" })),
+      }));
     }
     return names;
   });
