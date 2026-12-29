@@ -480,10 +480,8 @@ fn claude_code() -> HarnessFacts {
             // Nested `<subdir>/.claude/skills` folders are discovered up to
             // the repo root (see `CLAUDE_SKILLS_DOC_2026_09_16`), but that is
             // a host discovery job that finds more `.claude/skills` roots
-            // elsewhere in the repo (the same shape as the pi nested-project
-            // walk in `crates/skill-studio-host/src/discovery.rs`), not a
-            // reader that walks inside this one root. `recursive` stays
-            // `false`.
+            // elsewhere in the repo, not a reader that walks inside this one
+            // root. `recursive` stays `false`.
             root(
                 ScopeLevel::Project,
                 CatalogAgent::ClaudeCode.project_path(),

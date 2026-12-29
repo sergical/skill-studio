@@ -56,6 +56,18 @@ pub fn step(clock: &dyn Clock, name: &'static str, since: Duration) -> StepTimin
     }
 }
 
+/// `steps` of a nested call as sub-steps of the caller's step named
+/// `parent`. A step that already has a parent keeps it.
+pub fn steps_inside(
+    parent: &'static str,
+    steps: Vec<StepTiming>,
+) -> impl Iterator<Item = StepTiming> {
+    steps.into_iter().map(move |mut step| {
+        step.parent.get_or_insert_with(|| parent.to_string());
+        step
+    })
+}
+
 /// Builds the whole-call [`OpTiming`]: `since` is the `clock.monotonic()`
 /// reading taken when the op started.
 pub fn op_timing(clock: &dyn Clock, op: &str, since: Duration, steps: Vec<StepTiming>) -> OpTiming {
