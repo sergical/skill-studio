@@ -159,7 +159,7 @@ const AGENTS: &[(&str, Option<&str>, &str)] = &[
     ("openclaw", Some(".moltbot/skills"), "skills"),
 ];
 
-/// Whether `path` is in an OpenClaw home the CLI does not pick, so leaves alone: it picks the
+/// Whether `path` is in an `OpenClaw` home the CLI does not pick, so leaves alone: it picks the
 /// first of these that exists.
 pub(crate) fn in_unpicked_openclaw_home(
     fs: &dyn crate::ports::ScopeFs,
