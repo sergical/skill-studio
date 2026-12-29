@@ -641,6 +641,10 @@ pub async fn apply_skill_frontmatter_repair(
                 });
             if result.is_ok() {
                 store.retain_backups(write_guard.as_exclusive_guard());
+                // The core saw only the fork; the repair is written here.
+                skill_studio_host::telemetry::record_feature_used(
+                    skill_studio_core::ops::Operation::ApplyFrontmatterRepair,
+                );
             }
             drop(guard);
             let affected_projects: Vec<PathBuf> = deployment

@@ -159,7 +159,9 @@ fn run_agent_write(
         Arc::new(NeverCancel),
         |rt, ctx| {
             let answer = write(rt, ctx)?;
-            if !answer.dry_run && !answer.changed.is_empty() {
+            // A long answer can drop its rows and keep only their number.
+            let changed = !answer.changed.is_empty() || answer.changed_total.is_some();
+            if changed && !answer.dry_run {
                 skill_studio_host::telemetry::record_feature_used(operation);
             }
             Ok(answer)
