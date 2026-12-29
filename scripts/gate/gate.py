@@ -430,8 +430,9 @@ def lock_adds_outside_code(base, head, path):
             return True
         if not text.strip() or text == '---' or re.fullmatch(rf' *{LOCK_KEY}:( \{{\}})?', text) or re.fullmatch(rf' *- {LOCK_KEY}', text):
             continue
-        # An override for a range of versions: `ws@>=8.0.0 <8.23.0: 8.23.0`.
-        if re.fullmatch(r"  '?[\w@/.-]+@[\w.^~<>=|* +-]+'?: \d[\w.+-]*", text):
+        # An override for a range of versions: `ws@>=8.0.0 <8.23.0: ^8.23.0`.
+        override = re.fullmatch(r"  '?[\w@/.-]+@[\w.^~<>=|* +-]+'?: (\S.*)", text)
+        if override and version_range(override[1]):
             continue
         entry = re.fullmatch(rf' *({LOCK_KEY}): (\S.*)', text)
         if not entry:

@@ -42,7 +42,7 @@ def review(args, cfg):
         if finding.get('severity') not in ['low', 'medium', 'high', 'critical'] or not isinstance(finding.get('resolved'), bool):
             raise ValueError('Each finding needs severity and boolean resolved')
     answer = str(data.get('weakens_checks', '')).strip()
-    if args.verdict == 'pass' and not re.fullmatch(r'no|yes: \S.*', answer):
+    if args.verdict == 'pass' and not re.fullmatch(r'no|yes: [^\s:]+:\d+\b.*\w.*', answer):
         raise ValueError(f'The reviewer must answer: {QUESTION} Put "weakens_checks": "no" or "yes: <file:line, and what is lost>" in the findings')
     author = local_state().get('author_model') or data.get('author_model')
     if author and author.strip().casefold() == args.reviewer.strip().casefold():

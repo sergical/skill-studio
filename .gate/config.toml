@@ -41,7 +41,7 @@ why = "A release reaches everyone who installs or updates Skill Studio, and it c
 
 [owner.version]
 ask = "Set a new version number for the next release?"
-why = "The version starts a public release. You may want to use the app yourself first."
+why = "A new version number is the first step of a public release. You may want to use the app yourself first."
 
 [owner.dependencies]
 ask = "Trust an outside package or code source that Skill Studio has not used before?"
@@ -72,14 +72,14 @@ id = "release"
 tier = "stop"
 paths = ["**/release.yml", "packages/npm/**", "**/tauri.release.conf.json", "scripts/release/**"]
 # npm publishes only what the `files` list in package.json names: no .cjs file.
-except = ["*.md", "packages/npm/*.cjs"]
+except = ["*.md", "packages/npm/*.cjs", "scripts/release/*.test.sh"]
 
 # How the app is packaged and signed, and where installed apps look for updates.
 [[rules]]
 id = "release"
 tier = "stop"
 paths = ["**/tauri*.json"]
-keys = ["productName", "mainBinaryName", "identifier", "bundle", "plugins"]
+keys = ["build", "productName", "mainBinaryName", "identifier", "bundle", "plugins"]
 
 # Install hooks, patches and registry settings can swap in or change outside
 # code without a package.json change. gate.py reads pnpm-workspace.yaml and the
@@ -153,11 +153,12 @@ paths = [
 id = "workflow-access"
 tier = "stop"
 paths = [".github/workflows/**", ".github/actions/**"]
-adds = '''(?x) ^(?!\s*\#) .* (?:
-  \bsecrets\s*(?:\.(?!GITHUB_TOKEN\b)|[\[:)])
-  | \b(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write\b
-  | \b(?:pull_request_target|workflow_run)\b
-)'''
+adds = '''(?x)
+  ^(?!\s*\#) .* \bsecrets\s*(?:\.(?!GITHUB_TOKEN\b)|[\[:)])
+  | ^(?!\s*\#) .* \b(?:pull_request_target|workflow_run)\b
+  | ^\s*['"]?(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write(?:-all)?['"]?\s*(?:\#.*)?$
+  | ^[^\#]*\{(?:[^}\#]*[\s,{])?['"]?(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write\b
+'''
 
 [[rules]]
 id = "deploy-secrets"
@@ -175,7 +176,7 @@ paths = [
 id = "deploy-secrets"
 tier = "stop"
 paths = ["apps/server/package.json"]
-adds = '"deploy[^"]*":'
+adds = "deploy"
 
 [[rules]]
 id = "public-contract"
