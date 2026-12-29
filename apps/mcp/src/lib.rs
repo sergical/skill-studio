@@ -918,7 +918,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Merge upstream into a fork. If edits overlap, nothing changes: resolve `draft.folder` and call again.",
+        description = "Merge upstream. Resolve conflicts in draft.folder, then call again. Undo via restore_event(event_id).",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn pull_upstream(
