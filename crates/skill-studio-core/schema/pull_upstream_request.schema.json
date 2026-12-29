@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PullUpstreamRequest",
+  "description": "Pull a fork's upstream into the local copy.",
+  "type": "object",
+  "properties": {
+    "skill": {
+      "description": "Name of the installed skill.",
+      "$ref": "#/$defs/SkillName"
+    },
+    "deployment_id": {
+      "description": "Exact deployment to act on.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeploymentId"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "keep_mine": {
+      "description": "Where edits overlap, keep the local side.",
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": [
+    "skill"
+  ],
+  "$defs": {
+    "SkillName": {
+      "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
+      "type": "string",
+      "x-untrusted": true
+    },
+    "DeploymentId": {
+      "description": "Opaque deployment id.",
+      "type": "string"
+    }
+  }
+}
