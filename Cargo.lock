@@ -4658,7 +4658,6 @@ dependencies = [
  "skill-studio-host",
  "skill-studio-mcp",
  "tempfile",
- "toml",
  "ulid",
 ]
 

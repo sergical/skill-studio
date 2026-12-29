@@ -161,15 +161,17 @@ fn codex_settings(
 /// Manual-only for an agent that keeps the switch in `SKILL.md`.
 fn manual_only_in_frontmatter(deployment: &DeploymentDto, harness: &str) -> bool {
     match harness {
-        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => match &deployment.frontmatter {
-            Some(f) => f.disable_model_invocation == Some(true),
-            // YAML that does not parse strictly (a duplicate key) still
-            // carries the field; Claude Code honors it.
-            None => deployment
-                .frontmatter_fields
-                .get("disable-model-invocation")
-                .is_some_and(|v| v.trim() == "true"),
-        },
+        id if crate::ops_invocation::manual_only_is_a_header_flag(id) => {
+            match &deployment.frontmatter {
+                Some(f) => f.disable_model_invocation == Some(true),
+                // YAML that does not parse strictly (a duplicate key) still
+                // carries the field; Claude Code honors it.
+                None => deployment
+                    .frontmatter_fields
+                    .get("disable-model-invocation")
+                    .is_some_and(|v| v.trim() == "true"),
+            }
+        }
         AgentId::OPEN_CODE => crate::ops_invocation::opencode_manual_only(deployment),
         _ => false,
     }

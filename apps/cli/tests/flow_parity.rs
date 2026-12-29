@@ -523,7 +523,8 @@ esac
         flow,
         "Pull fork upstream" | "Update a pack with a local fork"
     ) {
-        let theirs = Fixture::md("editable", "New upstream instructions");
+        let theirs = Fixture::md("editable", "New upstream instructions")
+            .replace("a parity fixture", "a new upstream description");
         std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
         std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
         for args in [
@@ -661,9 +662,30 @@ esac
             "{repeated}"
         );
         assert_eq!(repeated["data"]["to_commit"], pulled["data"]["to_commit"]);
-        // Un-fork reinstalls the pulled version, not the one pinned before.
+        // Keep mine settles the overlap at once, but never drops an edited draft.
+        let keep_mine = || {
+            f.raw_with_env(
+                &["fork", "pull", "editable", "--keep-mine"],
+                "pull_upstream",
+                "pull_upstream",
+                &json!({"skill":"editable","keep_mine":true}),
+                &env,
+            )
+        };
+        let waiting = std::fs::read_to_string(&draft).unwrap();
         std::fs::write(&draft, &resolved).unwrap();
-        assert_eq!(pull()["data"]["conflicts"], json!([]));
+        assert_eq!(keep_mine()["status"], "error");
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
+        std::fs::write(&draft, waiting).unwrap();
+        let kept = keep_mine();
+        assert!(kept["event_id"].is_string(), "{kept}");
+        assert_eq!(kept["data"]["conflicts"], json!(["SKILL.md"]), "{kept}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            edits.replace("a parity fixture", "a new upstream description")
+        );
+        assert!(guide.exists() && !draft.exists());
+        // Un-fork reinstalls the pulled version, not the one pinned before.
         let reinstalled = f.raw_with_env(
             &["fork", "undo", "editable"],
             "unfork",
@@ -1337,7 +1359,7 @@ esac
                     let settings: Value = if agent == "pi" {
                         serde_json::from_str(&text).unwrap()
                     } else {
-                        toml::from_str(&text).unwrap()
+                        skill_studio_core::testing::toml_as_json(&text)
                     };
                     let expected = off.then(|| json!([entry]));
                     assert_eq!(

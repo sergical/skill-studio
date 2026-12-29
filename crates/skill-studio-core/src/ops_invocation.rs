@@ -366,6 +366,16 @@ pub fn invocation(
     .map_err(|error| error.with_completed_events(event_ids))
 }
 
+/// Agents whose manual-only switch is `disable-model-invocation: true` in
+/// `SKILL.md` and nothing else. Grok Build: measured with 2.0.31, where an
+/// open session drops the skill from the model's list and `/name` still runs it.
+pub(crate) fn manual_only_is_a_header_flag(harness: &str) -> bool {
+    matches!(
+        harness,
+        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR | AgentId::GROK_BUILD
+    )
+}
+
 pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {
     let manual = d
         .frontmatter
@@ -425,7 +435,7 @@ fn invocation_for_reader(
     harness: AgentId,
 ) -> Result<InvocationDeployment, CoreError> {
     let manual = match harness.as_str() {
-        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => Some(
+        id if manual_only_is_a_header_flag(id) => Some(
             d.frontmatter
                 .as_ref()
                 .is_some_and(|f| f.disable_model_invocation == Some(true)),

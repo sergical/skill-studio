@@ -288,7 +288,9 @@ function outdatedSkillsSh(name: string): InstalledSkill {
 function pullResult(conflicts: string[]): PullResult {
   return {
     draft:
-      conflicts.length > 0 ? { folder: "/d", old_upstream: "/o", new_upstream: "/n" } : undefined,
+      conflicts.length > 0
+        ? { folder: "/d", old_upstream: "/o", new_upstream: "/n", how_to_resolve: "" }
+        : undefined,
     from_commit: "a",
     to_commit: "b",
     merged: [],

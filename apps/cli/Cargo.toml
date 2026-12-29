@@ -34,4 +34,3 @@ rusqlite = { version = "0.41", features = ["bundled"] }
 skill-studio-core = { path = "../../crates/skill-studio-core", features = ["testing"] }
 tempfile = "3"
 similar = "3.2.1"
-toml = "1"
