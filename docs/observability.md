@@ -1,6 +1,6 @@
 # Launch monitoring
 
-[Skill Studio launch dashboard](https://sergtech.sentry.io/dashboards/10949005/) covers the four Skill Studio projects in production. It shows crash-free sessions, errors per minute, p75 and p95 latency for user operations, MCP calls and child processes, npx failure rate, time to usable inventory, and MCP response sizes. Empty widgets need traffic on a version that emits their signal. The [dashboard definition](observability/launch-dashboard.json) can be reapplied with `sentry api /organizations/sergtech/dashboards/10949005/ -X PUT --input docs/observability/launch-dashboard.json`.
+[Skill Studio launch dashboard](https://sergtech.sentry.io/dashboards/10949005/) covers the four Skill Studio projects in production. It shows crash-free sessions, errors per minute, p75 and p95 latency for user operations, MCP calls and child processes, npx and skills CLI failure rate, time to usable inventory, and MCP response sizes. Empty widgets need traffic on a version that emits their signal. The [dashboard definition](observability/launch-dashboard.json) can be reapplied with `sentry api /organizations/sergtech/dashboards/10949005/ -X PUT --input docs/observability/launch-dashboard.json`.
 
 ## Coverage
 

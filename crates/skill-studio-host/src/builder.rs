@@ -8,6 +8,7 @@ use skill_studio_core::ports::Ports;
 use skill_studio_core::scope::{RuntimeScope, ScopeKind};
 
 use crate::clock::SystemClock;
+use crate::codex_reload::CodexSharedServer;
 use crate::discovery::HostProjectDiscovery;
 use crate::fs::RealFs;
 use crate::history::{NoHistoryOpener, SqliteHistoryOpener};
@@ -59,6 +60,7 @@ fn ports_with_file_lease(lease: FileLease, catalog: Arc<HarnessCatalog>) -> Port
         catalog,
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: Some(Arc::new(CodexSharedServer)),
     }
 }
 

@@ -10,8 +10,8 @@
 use std::path::{Path, PathBuf};
 
 use crate::dto::{
-    DeploymentDto, Inventory, ParkRequest, RestoreCapability, RestoreOutcome, RestoreRequest,
-    ScanRequest, UnparkRequest,
+    AgentSwitched, DeploymentDto, Inventory, OpenSessions, ParkRequest, RestoreCapability,
+    RestoreOutcome, RestoreRequest, ScanRequest, UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventFilter, EventKind, EventRecord, EventStatus};
@@ -40,6 +40,8 @@ pub enum MoveBack {
         event: EventId,
         /// Where the copy is now.
         path: PathBuf,
+        /// Set when the folder belongs to one agent.
+        switched: Option<AgentSwitched>,
     },
     /// The agent's own setting was set back.
     Switched {
@@ -47,6 +49,8 @@ pub enum MoveBack {
         event: EventId,
         /// The settings file.
         path: PathBuf,
+        /// What that did for the agent.
+        switched: Option<AgentSwitched>,
     },
     /// The change is already reversed.
     AlreadyBack,
@@ -313,12 +317,34 @@ fn find_by_path<'a>(
         .find(|copy| copy.path == path && (copy.root.kind == RootKind::Parked) == parked)
 }
 
+/// What moving a copy to or from the folder `kind` did for the one agent
+/// that owns the folder; `None` for a folder of no single agent.
+fn switched_by_move(
+    kind: &RootKind,
+    on: bool,
+    open_sessions: Option<OpenSessions>,
+) -> Option<AgentSwitched> {
+    let (RootKind::Harness(agent) | RootKind::Legacy(agent)) = kind else {
+        return None;
+    };
+    Some(AgentSwitched {
+        agent: agent.clone(),
+        plugin: None,
+        on,
+        open_sessions: open_sessions?,
+    })
+}
+
 /// Moves the copy that the park or unpark `row` moved back where it came
 /// from. The caller checked [`undo_capability`] first.
 pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<MoveBack, CoreError> {
     if is_switch(row) {
         return Ok(match crate::ops_agent_switch::reverse(rt, ctx, row)? {
-            Some((event, path)) => MoveBack::Switched { event, path },
+            Some((event, path, switched)) => MoveBack::Switched {
+                event,
+                path,
+                switched: Some(switched),
+            },
             None => MoveBack::AlreadyBack,
         });
     }
@@ -352,17 +378,32 @@ pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Mov
     let deployment_id = copy.id.clone();
     let moved = if parked {
         let outcome = crate::ops::unpark(rt, ctx, &UnparkRequest { deployment_id })?;
-        Some((outcome.event_id, outcome.restored_path))
+        Some((
+            outcome.event_id,
+            outcome.restored_path,
+            outcome.open_sessions,
+        ))
     } else {
         let outcome = crate::ops::park(rt, ctx, &ParkRequest { deployment_id })?;
-        outcome.event_id.map(|event| (event, outcome.parked_path))
+        outcome
+            .event_id
+            .map(|event| (event, outcome.parked_path, outcome.open_sessions))
     };
     Ok(match moved {
-        Some((event, path)) => MoveBack::Moved {
-            copy: Box::new(copy.clone()),
-            event,
-            path,
-        },
+        Some((event, path, open_sessions)) => {
+            let folder = if parked {
+                copy.parked_origin.as_ref()
+            } else {
+                Some(&copy.root)
+            };
+            MoveBack::Moved {
+                switched: folder
+                    .and_then(|folder| switched_by_move(&folder.kind, parked, open_sessions)),
+                copy: Box::new(copy.clone()),
+                event,
+                path,
+            }
+        }
         None => MoveBack::AlreadyBack,
     })
 }
@@ -398,6 +439,7 @@ pub(crate) fn restore_move(
                     reverted_event_id: row.id,
                     restored_paths: Vec::new(),
                     also_reverted: Vec::new(),
+                    agent_switch: None,
                 }))
             }
             RestoreCapability::NotCompleted { status } => {
@@ -436,16 +478,25 @@ pub(crate) fn restore_move(
         }
     };
     match move_back(rt, ctx, &row)? {
-        MoveBack::Moved { event, path, .. } | MoveBack::Switched { event, path } => {
-            Ok(Some(RestoreOutcome {
-                pinned_commit: None,
-                already_restored: false,
-                restore_event_id: event,
-                reverted_event_id: row.id.clone(),
-                restored_paths: vec![path],
-                also_reverted: Vec::new(),
-            }))
+        MoveBack::Moved {
+            event,
+            path,
+            switched,
+            ..
         }
+        | MoveBack::Switched {
+            event,
+            path,
+            switched,
+        } => Ok(Some(RestoreOutcome {
+            pinned_commit: None,
+            already_restored: false,
+            restore_event_id: event,
+            reverted_event_id: row.id.clone(),
+            restored_paths: vec![path],
+            also_reverted: Vec::new(),
+            agent_switch: switched,
+        })),
         // No recorded move put it back (a hand move, or a quit before the
         // move's row finished), so the receipt names the change itself.
         MoveBack::AlreadyBack => Ok(Some(RestoreOutcome {
@@ -455,6 +506,7 @@ pub(crate) fn restore_move(
             reverted_event_id: row.id,
             restored_paths: Vec::new(),
             also_reverted: Vec::new(),
+            agent_switch: None,
         })),
     }
 }

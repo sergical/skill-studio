@@ -16,6 +16,17 @@
       "description": "Where the directory now lives: the folder it was parked from.",
       "type": "string",
       "x-untrusted": true
+    },
+    "open_sessions": {
+      "description": "What the open sessions of the agent whose folder it is do now. Absent\nfor the Universal folder, which many agents read, and when the agent's\nown settings still turn the skill off.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenSessions"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -31,6 +42,68 @@
     "DeploymentId": {
       "description": "Opaque deployment id.",
       "type": "string"
+    },
+    "OpenSessions": {
+      "description": "What a session that is already open does after a skill is turned off or on.",
+      "oneOf": [
+        {
+          "description": "It uses the change from its next message.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "updated"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "It does so when it runs in the agent's own terminal app. A session that\nanother app runs must be restarted there.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "terminal_updated"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The person types `command` in it first.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "command"
+            },
+            "command": {
+              "description": "Such as `/reload`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "command"
+          ]
+        },
+        {
+          "description": "The agent must be restarted.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "restart"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
     }
   }
 }

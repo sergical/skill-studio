@@ -17,6 +17,7 @@ import {
 import { homeRelativePath } from "./skill-path-format";
 import { describeSpecViolations, isUnquotedColonYaml } from "./skill-violation-text";
 import type { Deployment, InstalledSkill } from "./skill-types";
+import { HARNESS_CATALOG } from "./skill-types.generated";
 import type { HealthProblem } from "./skill-types.generated";
 
 /**
@@ -133,17 +134,14 @@ export const FIRST_CLASS_AGENTS = [
   "Grok Build",
 ] as const;
 
-/**
- * Agents that natively discover the shared `.agents/skills` root without a
- * symlink (Claude Code does not), so a "shared" deployment counts as
- * coverage for each of them. See docs/agent-skill-conventions.md.
- */
-const SHARED_ROOT_READERS = ["Codex", "OpenCode", "pi", "Cursor", "Grok Build"] as const;
-
-/** Which first-class agents one deployment gives coverage for. */
+/** The labels of the agents that read the folder of the agent labelled `agent`, or the shared one. */
 export function agentsCoveredByDeployment(agent: string): readonly string[] {
-  if (agent === "shared") return SHARED_ROOT_READERS;
-  return FIRST_CLASS_AGENTS.some((first) => first === agent) ? [agent] : [];
+  const owner = agentIdFromDeploymentLabel(agent);
+  return HARNESS_CATALOG.filter((row) =>
+    owner === "shared"
+      ? row.readsSharedFolder
+      : row.id === owner || row.readsFoldersOf.some((id) => id === owner),
+  ).map((row) => row.label);
 }
 
 /**

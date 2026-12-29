@@ -19,8 +19,21 @@ function defaultDuration({ type, action }: Omit<Toast, "id">): number {
 }
 
 /** Sonner's own id type is `string | number`; ours is always a string. */
+const newToastId = () => `toast_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+
 export function addToast(input: Omit<Toast, "id">): string {
-  const id = `toast_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+  return showToast(newToastId(), input);
+}
+
+/** Says that work runs behind the page, on screen and to a screen reader. Call the result with
+ * the outcome, which takes the place of `title`. */
+export function addProgressToast(title: string): (outcome: Omit<Toast, "id">) => void {
+  const id = newToastId();
+  toast.loading(title, { id });
+  return (outcome) => void showToast(id, outcome);
+}
+
+function showToast(id: string, input: Omit<Toast, "id">): string {
   const { type, title, message, action, cancel } = input;
   const duration = input.duration ?? defaultDuration(input);
 

@@ -282,6 +282,7 @@ pub fn run_stdio() -> anyhow::Result<Stopped> {
             result = handler.serve(stdio()) => result?,
             stopped = &mut shutdown => return Ok(stopped),
         };
+        std::thread::spawn(keep_own_skills_cli);
         let stop = service.cancellation_token();
         let waiting = service.waiting();
         tokio::pin!(waiting);
@@ -304,6 +305,21 @@ pub fn run_stdio() -> anyhow::Result<Stopped> {
     // The client may keep stdin open after the transport stops.
     runtime.shutdown_background();
     result
+}
+
+/// Gives later installs, updates and removals a skills CLI that starts without
+/// `npx`. Waits first: a client that only checks its servers stops them within
+/// seconds, and agent start-up needs the machine more.
+fn keep_own_skills_cli() {
+    std::thread::sleep(std::time::Duration::from_secs(10));
+    let (runtime_scope, _) = scope::resolve();
+    if let Some(data_root) = &runtime_scope.data_root {
+        skill_studio_host::keep_own_skills_cli(
+            data_root,
+            &skill_studio_host::PathToolLookup::new(),
+            &scope::process_spawner(&runtime_scope.home_root),
+        );
+    }
 }
 
 /// Builds the `Runtime` with a history version guard before read leases.

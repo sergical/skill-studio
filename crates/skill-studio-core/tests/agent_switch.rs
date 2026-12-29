@@ -6,12 +6,12 @@
 //! real disk, in the layout dotfiles users have: every skill in
 //! `~/.agents/skills`, and `~/.claude/skills` a link to that folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
-use skill_studio_core::dto::{DeploymentDto, RestoreRequest, ScanRequest};
+use skill_studio_core::dto::{DeploymentDto, OpenSessions, RestoreRequest, ScanRequest};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops;
@@ -25,9 +25,12 @@ const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
 const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
 const OPENCODE: &str =
     "{\n  \"permission\": {\n    \"skill\": {\n      \"*\": \"ask\"\n    },\n    \"bash\": \"ask\"\n  }\n}\n";
+const PI: &str =
+    "{\n  \"theme\": \"dark\",\n  \"skills\": [\n    \"~/more-skills\",\n    \"!beta\"\n  ]\n}\n";
+const GROK: &str = "# mine\n[skills]\ndisabled = [\"beta\"] # too long\n\n[ui]\ntheme = \"dark\"\n";
 
 /// Agent, its settings file, what the file holds, and a later edit to it.
-const AGENTS: [(&str, &str, &str, (&str, &str)); 3] = [
+const AGENTS: [(&str, &str, &str, (&str, &str)); 5] = [
     ("codex", ".codex/config.toml", CODEX, ("\"x\"", "\"y\"")),
     (
         "claude-code",
@@ -41,10 +44,28 @@ const AGENTS: [(&str, &str, &str, (&str, &str)); 3] = [
         OPENCODE,
         ("\"bash\": \"ask\"", "\"bash\": \"deny\""),
     ),
+    (
+        "pi",
+        ".pi/agent/settings.json",
+        PI,
+        ("\"dark\"", "\"light\""),
+    ),
+    (
+        "grok-build",
+        ".grok/config.toml",
+        GROK,
+        ("\"dark\"", "\"light\""),
+    ),
 ];
 
 fn home(tag: &str) -> std::path::PathBuf {
     let home = unique_temp_dir(tag);
+    fill_home(&home);
+    std::fs::canonicalize(home).unwrap()
+}
+
+/// Two shared skills and each agent's settings.
+fn fill_home(home: &Path) {
     for name in ["alpha", "beta"] {
         let dir = home.join(".agents/skills").join(name);
         std::fs::create_dir_all(&dir).unwrap();
@@ -60,12 +81,15 @@ fn home(tag: &str) -> std::path::PathBuf {
         std::fs::write(path, text).unwrap();
     }
     std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
-    std::fs::canonicalize(home).unwrap()
 }
 
 fn runtime(home: &Path) -> Runtime {
+    runtime_with(home, Vec::new())
+}
+
+fn runtime_with(home: &Path, projects: Vec<PathBuf>) -> Runtime {
     let mut scope = RuntimeScope::fixture(home);
-    scope.projects = ProjectSelection::Explicit { paths: Vec::new() };
+    scope.projects = ProjectSelection::Explicit { paths: projects };
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
         clock: Arc::new(FakeClock::at(0)),
@@ -81,6 +105,7 @@ fn runtime(home: &Path) -> Runtime {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope, ports).unwrap()
 }
@@ -96,11 +121,15 @@ fn request(agent: &str) -> AgentWriteRequest {
 
 /// The agents whose own settings hide `alpha`, as a scan reports them.
 fn hidden_from(rt: &Runtime) -> Vec<String> {
+    skill_hidden_from(rt, "alpha")
+}
+
+fn skill_hidden_from(rt: &Runtime, name: &str) -> Vec<String> {
     let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
     let copies: Vec<DeploymentDto> = inventory
         .skills
         .into_iter()
-        .filter(|skill| skill.name.0 == "alpha")
+        .filter(|skill| skill.name.0 == name)
         .flat_map(|skill| skill.deployments)
         .collect();
     let mut agents: Vec<String> = copies
@@ -139,6 +168,15 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
 
         let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
         assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}: {off:?}");
+        // No Codex server runs in this home.
+        let open_sessions = Some(match agent {
+            "codex" | "grok-build" => OpenSessions::Restart,
+            "pi" => OpenSessions::Command {
+                command: "/reload".into(),
+            },
+            _ => OpenSessions::Updated,
+        });
+        assert_eq!(off.open_sessions, open_sessions, "{agent}: {off:?}");
         assert!(home.join(".agents/skills/alpha/SKILL.md").is_file());
         assert!(home.join(".claude/skills").is_symlink());
 
@@ -163,11 +201,131 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
 
         std::fs::write(&path, text).unwrap();
         agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
-        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        let on = agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(on.open_sessions, open_sessions, "{agent}: {on:?}");
         assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}: turn on");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{agent}");
         std::fs::remove_dir_all(&home).ok();
     }
+}
+
+/// A stand-in for Codex's shared server, in `home`'s own Codex folder. For
+/// each connection it answers like Codex does, with a ping and news about a
+/// session in between, and sends on what `config.toml` held when the reload
+/// request came. It refuses the reload once `config.toml` says `refuse`.
+fn codex_server(home: &Path) -> std::sync::mpsc::Receiver<String> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let config = home.join(".codex/config.toml");
+    let folder = home.join(".codex/app-server-control");
+    std::fs::create_dir_all(&folder).unwrap();
+    let listener =
+        std::os::unix::net::UnixListener::bind(folder.join("app-server-control.sock")).unwrap();
+    let (send, reloads) = std::sync::mpsc::channel();
+    let text_frame = |text: &str| {
+        let mut frame = vec![0x81, 126];
+        frame.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+        frame.extend(text.as_bytes());
+        frame
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = BufReader::new(stream.unwrap());
+            while {
+                let mut line = String::new();
+                stream.read_line(&mut line).unwrap();
+                !line.trim().is_empty()
+            } {}
+            let head = b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n";
+            stream.get_mut().write_all(head).unwrap();
+            let mut greeted = Vec::new();
+            let mut frame = [0; 2];
+            while stream.read_exact(&mut frame).is_ok() {
+                let mut length = usize::from(frame[1] & 0x7f);
+                if length == 126 {
+                    let mut long = [0; 2];
+                    stream.read_exact(&mut long).unwrap();
+                    length = u16::from_be_bytes(long).into();
+                }
+                let mut masked = vec![0; 4 + length];
+                stream.read_exact(&mut masked).unwrap();
+                let (mask, text) = masked.split_at(4);
+                let text: Vec<u8> = text
+                    .iter()
+                    .zip(mask.iter().cycle())
+                    .map(|(byte, mask)| byte ^ mask)
+                    .collect();
+                let Ok(request) = serde_json::from_slice::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                if request["method"] != "config/batchWrite" {
+                    greeted.push(request["method"].clone());
+                }
+                let Some(id) = request.get("id") else {
+                    continue;
+                };
+                let mut answer = serde_json::json!({ "id": id, "result": {} });
+                if request["method"] == "config/batchWrite" {
+                    assert_eq!(greeted, ["initialize", "initialized"]);
+                    assert_eq!(
+                        request["params"],
+                        serde_json::json!({ "edits": [], "reloadUserConfig": true })
+                    );
+                    let settings = std::fs::read_to_string(&config).unwrap();
+                    if settings.contains("refuse") {
+                        answer = serde_json::json!({ "id": id, "error": { "code": 1 } });
+                    }
+                    send.send(settings).unwrap();
+                }
+                let mut bytes = vec![0x89, 0];
+                bytes.extend(text_frame(r#"{"method":"thread/started","params":{}}"#));
+                bytes.extend(text_frame(&answer.to_string()));
+                stream.get_mut().write_all(&bytes).unwrap();
+            }
+        }
+    });
+    reloads
+}
+
+/// Codex sessions that are open read their settings again only when asked.
+/// Turning a skill off, on, and undo each ask once the settings are saved. A
+/// Codex that refuses leaves the switch saved and the person to restart it.
+#[test]
+fn open_codex_sessions_get_each_switch() {
+    // A socket path holds about 100 characters, fewer than the usual test
+    // folder takes.
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    let home = std::fs::canonicalize(short.path()).unwrap();
+    fill_home(&home);
+    let mut rt = runtime(&home);
+    rt.ports.codex_reload = Some(Arc::new(skill_studio_host::CodexSharedServer));
+    let reloads = codex_server(&home);
+    let hides_alpha = |settings: &str| settings.contains("name = \"alpha\"");
+
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(hides_alpha(&reloads.try_recv().unwrap()));
+
+    let undo = UndoRequest {
+        handle: undo_id(&off),
+        detail: Default::default(),
+        force: false,
+        dry_run: false,
+    };
+    let undone = writes::undo(&rt, &ctx(), &undo).unwrap();
+    assert_eq!(undone.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(!hides_alpha(&reloads.try_recv().unwrap()));
+
+    agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(hides_alpha(&reloads.try_recv().unwrap()));
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(on.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(!hides_alpha(&reloads.try_recv().unwrap()));
+
+    let config = home.join(".codex/config.toml");
+    std::fs::write(&config, format!("# refuse\n{CODEX}")).unwrap();
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off.open_sessions, Some(OpenSessions::Restart));
+    assert_eq!(hidden_from(&rt), ["codex"]);
 }
 
 /// Undo puts back the choice the user had made for the skill, not the default.
@@ -221,6 +379,174 @@ fn a_linked_skill_goes_off_and_comes_back() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: `alpha` lies only in Cursor's folder, which Grok Build reads too.
+/// Turning it off for Cursor alone would take it from Grok Build, so that is
+/// refused. Grok Build's own setting hides it there and leaves Cursor's copy.
+#[test]
+fn a_skill_only_in_cursors_folder_goes_off_for_grok_build_but_not_for_cursor_alone() {
+    let home = home("agent_switch_cursor_folder");
+    let copy = home.join(".cursor/skills/alpha");
+    std::fs::create_dir_all(home.join(".cursor/skills")).unwrap();
+    std::fs::rename(home.join(".agents/skills/alpha"), &copy).unwrap();
+    let rt = runtime(&home);
+
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("cursor")).unwrap_err();
+    assert!(refused.message.contains("Grok Build"), "{refused:?}");
+
+    agent_writes::turn_off(&rt, &ctx(), &request("grok-build")).unwrap();
+    assert_eq!(hidden_from(&rt), ["grok-build"]);
+    assert!(copy.join("SKILL.md").is_file());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Two skills with crossed names: folder `alpha` says `beta` in its header,
+/// and folder `beta` says `alpha`. Codex and Grok Build go by the header, the
+/// others by the folder. Only the skill asked for goes off, for each of them.
+/// A third skill that Codex knows by the same name makes it refuse.
+#[test]
+fn of_two_skills_with_crossed_names_only_the_one_asked_for_goes_off() {
+    let home = home("agent_switch_crossed");
+    let skill = |folder: &str, header: &str| {
+        let dir = home.join(".agents/skills").join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!("---\nname: {header}\ndescription: a skill\n---\nBody.\n");
+        std::fs::write(dir.join("SKILL.md"), text).unwrap();
+    };
+    skill("alpha", "beta");
+    skill("beta", "alpha");
+    for (_, file, ..) in AGENTS {
+        std::fs::remove_file(home.join(file)).unwrap();
+    }
+    let rt = runtime(&home);
+    for (agent, ..) in AGENTS {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        assert_eq!(skill_hidden_from(&rt, "beta"), [] as [&str; 0], "{agent}");
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+    }
+
+    skill("gamma", "beta");
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap_err();
+    assert!(
+        refused.message.contains("alpha and gamma as beta"),
+        "{}",
+        refused.message
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Undo after the settings changed. While the list is as the switch left it,
+/// it gets back what it held, in the old order. Once the list changed too,
+/// only the switch's own entry goes back. And when the person set this very
+/// entry since, nothing changes and the error says what to put back.
+#[test]
+fn undo_puts_back_only_what_is_still_as_the_switch_left_it() {
+    let settings =
+        |list: &str, model: &str| format!(r#"{{"model":"{model}","skillOverrides":{{{list}}}}}"#);
+    let before = r#""alpha":"name-only","beta":"off""#;
+    for (since, undone) in [
+        (r#""beta":"off","alpha":"off""#, Some(before)),
+        (
+            r#""beta":"off","alpha":"off","gamma":"off""#,
+            Some(r#""beta":"off","gamma":"off","alpha":"name-only""#),
+        ),
+        (r#""beta":"off","alpha":"user-invocable-only""#, None),
+    ] {
+        let home = home("agent_switch_undo_steps");
+        let file = home.join(".claude/settings.json");
+        std::fs::write(&file, settings(before, "opus")).unwrap();
+        let rt = runtime(&home);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap();
+        std::fs::write(&file, settings(since, "sonnet")).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&off)),
+            force: false,
+        };
+        let answer = ops::restore_event(&rt, &ctx(), &restore);
+        // As text, because the order counts.
+        let now: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let expected = settings(undone.unwrap_or(since), "sonnet");
+        assert_eq!(now.to_string(), expected, "{answer:?}");
+        match answer {
+            Ok(_) => assert!(undone.is_some()),
+            Err(error) => assert!(
+                undone.is_none()
+                    && error
+                        .message
+                        .contains(r#"Add "skillOverrides": {"alpha": "name-only"}"#),
+                "{error:?}"
+            ),
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// `permission` in `OpenCode` also guards the shell. After a switch, the
+/// person denies everything there. Undo of "Turn on" may not bring the old
+/// `bash` choice back with the skill's, and undo of "Turn off" may not say it
+/// is done while the skill is denied. Both change nothing and say what to do
+/// by hand.
+#[test]
+fn undo_leaves_a_permission_the_person_set_around_the_skill_rules() {
+    let on = r#"{"permission":{"bash":"allow"}}"#;
+    let off = r#"{"permission":{"bash":"allow","skill":{"alpha":"deny"}}}"#;
+    for (before, turn_off, verb) in [(off, false, "Add"), (on, true, "Remove")] {
+        let home = home("agent_switch_undo_permission");
+        let file = home.join(".config/opencode/opencode.json");
+        std::fs::write(&file, before).unwrap();
+        let rt = runtime(&home);
+        let switch = if turn_off {
+            agent_writes::turn_off
+        } else {
+            agent_writes::turn_on
+        };
+        let answer = switch(&rt, &ctx(), &request("open-code")).unwrap();
+        let denied = r#"{"permission":"deny"}"#;
+        std::fs::write(&file, denied).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&answer)),
+            force: false,
+        };
+        let refused = ops::restore_event(&rt, &ctx(), &restore).unwrap_err();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), denied);
+        let by_hand = format!(r#"{verb} "permission": {{"skill": {{"alpha": "deny"}}}}"#);
+        assert!(refused.message.contains(&by_hand), "{}", refused.message);
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Entries the user or an earlier Skill Studio wrote: the scan shows the
+/// skill as hidden, and turning it on takes the entry out. Codex rows used
+/// to name the file.
+#[test]
+fn entries_already_in_the_settings_count_as_off_and_turn_on() {
+    let home = home("agent_switch_by_hand");
+    let path_row = format!(
+        "[[skills.config]]\npath = \"{}/.agents/skills/alpha/SKILL.md\"\nenabled = false\n",
+        home.display()
+    );
+    let rt = runtime(&home);
+    for (agent, file, text) in [
+        ("codex", ".codex/config.toml", path_row.as_str()),
+        ("pi", ".pi/agent/settings.json", r#"{"skills":["!alpha"]}"#),
+        (
+            "grok-build",
+            ".grok/config.toml",
+            "[skills]\ndisabled = [\"alpha\"]\n",
+        ),
+    ] {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        std::fs::write(home.join(file), text).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// The desktop and the CLI undo through `restore_event`, which must run the
 /// same opposite edit.
 #[test]
@@ -232,13 +558,66 @@ fn restore_event_turns_the_skill_back_on() {
         event_id: EventId(undo_id(&off)),
         force: false,
     };
-    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let switch = undone.agent_switch.unwrap();
+    assert_eq!((switch.agent.as_str(), switch.on), ("codex", true));
+    assert_eq!(Some(switch.open_sessions), off.open_sessions);
     assert_eq!(hidden_from(&rt), [] as [&str; 0]);
     assert!(
         ops::restore_event(&rt, &ctx(), &restore)
             .unwrap()
             .already_restored
     );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// An earlier Skill Studio hid one copy from Codex by its path. Undo of
+/// "Turn on" puts that row back as it was. A row by name in its place would
+/// hide every project's copy too.
+#[test]
+fn undo_of_turn_on_puts_back_the_row_that_was_there() {
+    let home = home("agent_switch_undo_on");
+    let config = home.join(".codex/config.toml");
+    let text = format!(
+        "{CODEX}\n# too long\n[[skills.config]]\npath = \"{}/.agents/skills/alpha/SKILL.md\"\nenabled = false\n",
+        home.display()
+    );
+    std::fs::write(&config, &text).unwrap();
+    let rt = runtime(&home);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&on)),
+        force: false,
+    };
+    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A tracked project and the global folder both hold `alpha`. Codex's one
+/// row by name decides both, so turning it off and on by name sets one row.
+#[test]
+fn a_skill_in_a_project_too_goes_off_for_codex_and_comes_back() {
+    let home = home("agent_switch_project_too");
+    let project = home.join("work/app");
+    let copy = project.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(
+        home.join(".agents/skills/alpha/SKILL.md"),
+        copy.join("SKILL.md"),
+    )
+    .unwrap();
+    let rt = runtime_with(&home, vec![project]);
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(off.failed.is_none(), "{off:?}");
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(on.failed.is_none(), "{on:?}");
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    let config = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+    assert_eq!(config, CODEX);
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -269,5 +648,123 @@ fn a_chezmoi_template_is_refused_and_a_modify_script_is_not() {
     );
     agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
     assert_eq!(hidden_from(&rt), ["codex"]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `gamma` in version `version` of the plugin `plug`, in `agent`'s cache.
+fn install_plugin(home: &Path, agent: &str, version: &str) {
+    let versions = home.join(format!(".{agent}/plugins/cache/mk/plug"));
+    std::fs::remove_dir_all(&versions).ok();
+    let root = versions.join(version);
+    let skill = root.join("skills/gamma");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir_all(root.join(format!(".{agent}-plugin"))).unwrap();
+    std::fs::write(
+        root.join(format!(".{agent}-plugin/plugin.json")),
+        r#"{"name":"plug"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: gamma\ndescription: a plugin's skill\n---\nBody.\n",
+    )
+    .unwrap();
+}
+
+/// Flow: the user turns off one skill of a Codex plugin, the plugin updates to
+/// a new version folder, and the user undoes the change. Only that skill goes
+/// off: the user's own `gamma` stays on in Codex, and its changes undo apart
+/// from the plugin's. Claude Code has no such setting, so its copy is refused
+/// with the command that disables the plugin, and then enables it.
+#[test]
+fn a_codex_plugin_skill_goes_off_alone_and_stays_off_when_the_plugin_updates() {
+    let home = home("agent_switch_plugin");
+    install_plugin(&home, "codex", "1.0.0");
+    install_plugin(&home, "claude", "1.0.0");
+    let own = home.join(".agents/skills/gamma");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(
+        own.join("SKILL.md"),
+        "---\nname: gamma\ndescription: the user's own\n---\nBody.\n",
+    )
+    .unwrap();
+    let rt = runtime(&home);
+    let copies = || {
+        let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+        let skill = inventory.skills.into_iter().find(|s| s.name.0 == "gamma");
+        skill.unwrap().deployments
+    };
+    let plugin_of = |agent: &str| {
+        let id = AgentId::parse_harness(agent).unwrap();
+        copies()
+            .into_iter()
+            .find(|copy| copy.plugin.is_some() && copy.harness.as_ref() == Some(&id))
+            .unwrap()
+    };
+    let off_in_codex = || -> Vec<bool> {
+        let codex = AgentId::from(AgentId::CODEX);
+        let mut off: Vec<_> = copies()
+            .into_iter()
+            .filter(|copy| copy.harness.as_ref() != Some(&AgentId::from(AgentId::CLAUDE_CODE)))
+            .map(|copy| {
+                (
+                    copy.plugin.is_some(),
+                    copy.disabled_readers.contains(&codex),
+                )
+            })
+            .collect();
+        off.sort_unstable();
+        off.into_iter().map(|(_, off)| off).collect()
+    };
+    let request = |agent: &str| AgentWriteRequest {
+        skills: vec![plugin_of(agent).id.as_str().to_owned()],
+        ..request(agent)
+    };
+
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off_in_codex(), [false, true], "own copy, plugin copy");
+    install_plugin(&home, "codex", "2.0.0");
+    assert_eq!(off_in_codex(), [false, true], "after the plugin update");
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&off)),
+        force: false,
+    };
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(undone.agent_switch.unwrap().plugin.as_deref(), Some("plug"));
+    assert_eq!(off_in_codex(), [false, false], "after undo");
+
+    // The user's own `gamma` has a change of its own to undo.
+    let own_copy = copies().into_iter().find(|copy| copy.path == own);
+    let own_request = AgentWriteRequest {
+        skills: vec![own_copy.unwrap().id.as_str().to_owned()],
+        ..request("codex")
+    };
+    let own_off = agent_writes::turn_off(&rt, &ctx(), &own_request).unwrap();
+    agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off_in_codex(), [true, false], "only the plugin copy is on");
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&own_off)),
+        force: false,
+    };
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(undone.agent_switch.unwrap().plugin, None);
+    assert_eq!(off_in_codex(), [false, false], "after undo of the own copy");
+
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap_err();
+    assert!(
+        refused.message.contains("claude plugin disable plug@mk"),
+        "{}",
+        refused.message
+    );
+    // The user runs that command, then asks for the skill back.
+    let settings = home.join(".claude/settings.json");
+    std::fs::write(&settings, r#"{"enabledPlugins":{"plug@mk":false}}"#).unwrap();
+    let refused = agent_writes::turn_on(&rt, &ctx(), &request("claude-code")).unwrap_err();
+    assert!(
+        refused.message.contains("claude plugin enable plug@mk"),
+        "{}",
+        refused.message
+    );
     std::fs::remove_dir_all(&home).ok();
 }

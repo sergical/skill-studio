@@ -21,10 +21,10 @@ use sha2::{Digest, Sha256};
 use tiktoken_rs::CoreBPE;
 
 use crate::dto::{
-    CapabilitiesRequest, Completeness, CopyStatus, DeploymentDto, Diagnosis, DriftState, EventDto,
-    FrontmatterRepairPreview, HarnessesRequest, InstalledSkillDto, Inventory, Issue, IssueKind,
-    ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest, ParkOutcome,
-    ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
+    AgentSwitched, CapabilitiesRequest, Completeness, CopyStatus, DeploymentDto, Diagnosis,
+    DriftState, EventDto, FrontmatterRepairPreview, HarnessesRequest, InstalledSkillDto, Inventory,
+    Issue, IssueKind, ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest,
+    ParkOutcome, ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
     RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, Timing,
     UnparkOutcome, UnparkRequest,
 };
@@ -722,8 +722,29 @@ fn scan_report_inventory(
     ctx: &OpContext,
     mode: ScanMode,
 ) -> Result<Inventory, CoreError> {
+    let clock = rt.ports.clock.as_ref();
+    let start = clock.monotonic();
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
-    scan_inventory(rt, ctx, &ScanRequest::default(), mode, None)
+    let mut steps = vec![crate::timing::step(clock, "data_folder_wait", start)];
+    let inventory = scan_inventory(rt, ctx, &ScanRequest::default(), mode, None);
+    steps.extend(ctx.take_steps());
+    ctx.record_timing(crate::timing::op_timing(clock, "scan", start, steps));
+    inventory
+}
+
+/// [`scan_for_report`] that reads only the skills in `names`; no names means
+/// all. A link to a skill folder with another name gets no owner from it.
+pub(crate) fn scan_named_for_report(
+    rt: &Runtime,
+    ctx: &OpContext,
+    names: impl Iterator<Item = String>,
+) -> Result<Inventory, CoreError> {
+    let _folder_guard = rt.ports.history.guard_read_data_folder()?;
+    let req = ScanRequest {
+        skills: names.map(SkillName).collect(),
+        ..ScanRequest::default()
+    };
+    scan_inventory(rt, ctx, &req, ScanMode::Report, None)
 }
 
 /// Reads listing metadata for the home and only the requested project.
@@ -824,15 +845,18 @@ fn scan_inventory(
     let fs = rt.ports.fs.as_ref();
     let home = &rt.scope.home.lexical;
 
-    let home_lease = mode.read_lease(rt, &rt.scope.home)?;
+    // A busy lease ends the scan, so the steps up to it are filed first.
+    let file_steps = |steps: Vec<crate::timing::StepTiming>| {
+        ctx.record_timing(crate::timing::op_timing(clock, "scan", start, steps));
+    };
+    let home_lease = mode.read_lease(rt, &rt.scope.home);
+    // A full scan takes one lease before it gets here, not one per root.
+    if mode != ScanMode::Full {
+        op_steps.push(crate::timing::step(clock, "home_lease_wait", start));
+    }
+    let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
-    let disable_sources = DisableSources::read(
-        fs,
-        home,
-        rt.scope.opencode_config_root.as_deref(),
-        &rt.scope.codex_home,
-        &rt.scope.global_root_path(Path::new(".claude")),
-    );
+    let disable_sources = DisableSources::read(rt);
 
     // Full ownership classification needs the dotagents and skills.sh
     // ledgers for every scope this scan covers (the home's `.agents` plus
@@ -954,7 +978,17 @@ fn scan_inventory(
         let mut project_ledgers = HashMap::new();
         for project in &rt.scope.projects {
             ctx.checkpoint()?;
-            let _lease = mode.read_lease(rt, project)?;
+            let lease_start = clock.monotonic();
+            let lease = mode.read_lease(rt, project);
+            ScanTimings::add(
+                &timings.project_lease_wait,
+                clock.monotonic().saturating_sub(lease_start),
+            );
+            let _lease = lease.inspect_err(|_| {
+                let mut steps = op_steps.clone();
+                steps.extend(timings.roots_walk_steps(clock, step_start, mode));
+                file_steps(steps);
+            })?;
             let scope = RootScope::Project(ProjectRef(project.lexical.clone()));
             let ledger = HashMap::from([(scope.clone(), project_ledger(fs, home, project))]);
             let project_scan = ScanCtx {
@@ -973,49 +1007,7 @@ fn scan_inventory(
         }
         scope_ledgers.extend(project_ledgers);
     }
-    op_steps.push(crate::timing::step(clock, "roots_walk", step_start));
-    // These are cumulative sub-times already counted inside
-    // `roots_walk`, not additional wall-clock time - `parent` says so.
-    op_steps.push(crate::timing::StepTiming {
-        name: "dir_walk".to_string(),
-        elapsed_ms: timings.dir_walk.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "skill_md_read".to_string(),
-        elapsed_ms: timings.skill_md_read.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "frontmatter_parse".to_string(),
-        elapsed_ms: timings.frontmatter_parse.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "plugin_cache_walk".to_string(),
-        elapsed_ms: timings.plugin_cache_walk.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "scan_memo_stamp".to_string(),
-        elapsed_ms: timings.memo_stamp.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "folder_facts_walk".to_string(),
-        elapsed_ms: timings.folder_facts_walk.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "folder_content_hash".to_string(),
-        elapsed_ms: timings.folder_content_hash.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "folder_token_count".to_string(),
-        elapsed_ms: timings.folder_token_count.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
+    op_steps.extend(timings.roots_walk_steps(clock, step_start, mode));
 
     let ScanAccum {
         mut skills,
@@ -1044,47 +1036,53 @@ fn scan_inventory(
     // reader has disabled: Claude Code only ever reads a universal skill
     // through an explicit `~/.claude/skills/<name>` link, never the shared
     // root directly (`reads_universal_root: Support::No` in `harness.rs`).
+    let lease_start = clock.monotonic();
+    let home_lease = mode.read_lease(rt, &rt.scope.home);
+    if mode != ScanMode::Full {
+        op_steps.push(crate::timing::step(
+            clock,
+            "home_lease_second_wait",
+            lease_start,
+        ));
+    }
+    let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
-    let home_lease = mode.read_lease(rt, &rt.scope.home)?;
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
-    let opencode = rt.ports.catalog.get(&AgentId::from(AgentId::OPEN_CODE));
+    // Claude Code reads the shared folder through its own links, whose
+    // copies carry its setting as `disabled_by`.
+    let readers: Vec<&HarnessFacts> = [
+        AgentId::OPEN_CODE,
+        AgentId::CODEX,
+        AgentId::PI,
+        AgentId::GROK_BUILD,
+    ]
+    .into_iter()
+    .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
+    .collect();
     for skill in skills.values_mut() {
+        // An agent's setting names a skill wherever the agent reads it.
+        // Its own folder got `disabled_by`; a folder it also reads, such
+        // as the shared one or Claude Code's, gets it as a disabled reader.
+        let mut hidden = Vec::new();
+        for facts in &readers {
+            for (index, deployment) in skill.deployments.iter().enumerate() {
+                let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
+                if !own
+                    && crate::harness::deployment_visible_to(deployment, facts)
+                    && disable_sources.settings.hides(
+                        fs,
+                        facts.id.as_str(),
+                        &skill_copy(&skill.deployments, deployment, facts),
+                    )
+                {
+                    hidden.push((index, facts.id.clone()));
+                }
+            }
+        }
+        for (index, reader) in hidden {
+            skill.deployments[index].disabled_readers.push(reader);
+        }
         for deployment in &mut skill.deployments {
-            // OpenCode's deny names a skill wherever OpenCode reads it. Its
-            // own folder got `disabled_by`; a folder it also reads, such as
-            // Claude Code's, gets it as a disabled reader.
-            if !matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE)
-                && opencode
-                    .is_some_and(|facts| crate::harness::deployment_visible_to(deployment, facts))
-                && disable_sources
-                    .opencode_skill_rules
-                    .is_denied(&skill.name.0)
-            {
-                deployment
-                    .disabled_readers
-                    .push(AgentId::from(AgentId::OPEN_CODE));
-            }
-            if deployment.disabled_by.is_none()
-                && (deployment.root.kind == RootKind::Universal
-                    || deployment
-                        .harness
-                        .as_ref()
-                        .is_some_and(|id| id.as_str() == AgentId::CODEX))
-                && codex_skill_disabled(
-                    fs,
-                    &disable_sources,
-                    &deployment.path,
-                    deployment
-                        .frontmatter
-                        .as_ref()
-                        .and_then(|fm| fm.name.as_deref())
-                        .unwrap_or(&skill.name.0),
-                )
-            {
-                deployment
-                    .disabled_readers
-                    .push(AgentId::from(AgentId::CODEX));
-            }
             let is_global_universal = matches!(deployment.root.kind, RootKind::Universal)
                 && matches!(deployment.root.scope, RootScope::Global);
             if is_global_universal
@@ -1343,11 +1341,47 @@ struct ScanTimings {
     folder_content_hash: Cell<Duration>,
     /// Time the cl100k tokenizer spent counting each `SKILL.md`'s tokens.
     folder_token_count: Cell<Duration>,
+    /// Time spent waiting for each project's shared lease.
+    project_lease_wait: Cell<Duration>,
 }
 
 impl ScanTimings {
     fn add(cell: &Cell<Duration>, elapsed: Duration) {
         cell.set(cell.get() + elapsed);
+    }
+
+    /// The `roots_walk` step and the sub-times already counted inside it,
+    /// which are not additional wall-clock time - `parent` says so.
+    fn roots_walk_steps(
+        &self,
+        clock: &dyn Clock,
+        since: Duration,
+        mode: ScanMode,
+    ) -> Vec<crate::timing::StepTiming> {
+        let mut inside = vec![
+            ("dir_walk", &self.dir_walk),
+            ("skill_md_read", &self.skill_md_read),
+            ("frontmatter_parse", &self.frontmatter_parse),
+            ("plugin_cache_walk", &self.plugin_cache_walk),
+            ("scan_memo_stamp", &self.memo_stamp),
+            ("folder_facts_walk", &self.folder_facts_walk),
+            ("folder_content_hash", &self.folder_content_hash),
+            ("folder_token_count", &self.folder_token_count),
+        ];
+        if mode != ScanMode::Full {
+            inside.push(("project_lease_wait", &self.project_lease_wait));
+        }
+        let mut steps = vec![crate::timing::step(clock, "roots_walk", since)];
+        steps.extend(
+            inside
+                .into_iter()
+                .map(|(name, elapsed)| crate::timing::StepTiming {
+                    name: name.to_string(),
+                    elapsed_ms: elapsed.get().as_millis() as u64,
+                    parent: Some("roots_walk".to_string()),
+                }),
+        );
+        steps
     }
 
     /// The steps [`read_skill_md`] times.
@@ -2170,18 +2204,15 @@ fn process_entries(
         let disabled_by = cx.forced_disabled_by.or_else(|| {
             native_disabled_by(
                 cx.fs,
-                cx.disable_sources,
+                &cx.disable_sources.settings,
                 &cx.target.kind,
-                &skill_dir,
-                if matches!(&cx.target.kind, RootKind::Harness(id) if id.as_str() == AgentId::CODEX)
-                {
-                    facts
-                        .frontmatter
-                        .as_ref()
-                        .and_then(|fm| fm.name.as_deref())
-                        .unwrap_or(&entry.name)
-                } else {
-                    &entry.name
+                &crate::harness_switch::SkillCopy {
+                    dir: &skill_dir,
+                    header: facts.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+                    global: cx.target.scope == RootScope::Global,
+                    // An agent reads its own folder first.
+                    one_of_several: false,
+                    plugin: None,
                 },
             )
         });
@@ -2948,51 +2979,53 @@ fn walk_for_plugin_roots(
     }
 }
 
-/// Codex and `OpenCode`'s own per-skill disable switches, read once per
+/// The agents' own settings that turn a skill or a plugin off, read once per
 /// `scan` call (they are global config files, not per-root).
 struct DisableSources {
-    /// Ordered Codex name and path rules.
-    codex_config: Option<toml_edit::DocumentMut>,
-    /// `permission.skill` (v1) and `permissions[]` (v2) skill rules
-    /// `opencode.json` holds, from [`crate::opencode_config::read_skill_rules`]
-    /// - the same read the write path and every adapter use, so a scan and
-    ///   a deny write always agree on what "denied" means.
-    opencode_skill_rules: crate::opencode_config::OpencodeSkillRules,
+    settings: crate::harness_switch::AgentSettings,
     /// Claude Code `settings.json` `enabledPlugins["<plugin>@<marketplace>"]`,
     /// keyed by that same `<plugin>@<marketplace>` id.
     claude_enabled_plugins: HashMap<String, bool>,
-    /// Skill names whose Claude Code `settings.json` `skillOverrides` value
-    /// is `"off"`.
-    claude_skill_overrides_off: HashSet<String>,
 }
 
 impl DisableSources {
-    fn read(
-        fs: &dyn ScopeFs,
-        home: &Path,
-        opencode_config_root: Option<&Path>,
-        codex_home: &Path,
-        claude_home: &Path,
-    ) -> Self {
-        let opencode_config_dir = opencode_config_root
-            .map_or_else(|| home.join(".config").join("opencode"), Path::to_path_buf);
+    fn read(rt: &Runtime) -> Self {
+        let fs = rt.ports.fs.as_ref();
         DisableSources {
-            codex_config: read_codex_skill_config(fs, codex_home),
-            opencode_skill_rules: crate::opencode_config::read_skill_rules(
+            settings: crate::harness_switch::AgentSettings::read(fs, |file| {
+                rt.scope.global_root_path(file)
+            }),
+            claude_enabled_plugins: read_claude_enabled_plugins(
                 fs,
-                &opencode_config_dir,
+                &rt.scope.global_root_path(Path::new(".claude")),
             ),
-            claude_enabled_plugins: read_claude_enabled_plugins(fs, claude_home),
-            claude_skill_overrides_off: crate::harness::read_claude_skill_overrides(
-                fs,
-                home,
-                Some(claude_home),
-            )
-            .into_iter()
-            .filter(|(_, v)| v.as_str() == Some(crate::harness_switch::CLAUDE_SKILL_OVERRIDE_OFF))
-            .map(|(name, _)| name)
-            .collect(),
         }
+    }
+}
+
+/// `copy`, one of the `deployments` of its skill, as the settings of
+/// `facts`'s agent name it.
+pub(crate) fn skill_copy<'a>(
+    deployments: &[DeploymentDto],
+    copy: &'a DeploymentDto,
+    facts: &HarnessFacts,
+) -> crate::harness_switch::SkillCopy<'a> {
+    let files = |copy: &DeploymentDto| {
+        let files = copy.resolved_path.as_ref();
+        files.unwrap_or(&copy.path).clone()
+    };
+    crate::harness_switch::SkillCopy {
+        dir: &copy.path,
+        header: copy.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+        global: copy.root.scope == RootScope::Global,
+        one_of_several: deployments.iter().any(|other| {
+            other.root.scope == copy.root.scope
+                && other.root.kind != RootKind::Parked
+                && other.plugin.is_none()
+                && files(other) != files(copy)
+                && crate::harness::deployment_visible_to(other, facts)
+        }),
+        plugin: copy.plugin.as_ref().map(|from| from.plugin.as_str()),
     }
 }
 
@@ -3017,18 +3050,6 @@ fn read_codex_skill_config(fs: &dyn ScopeFs, codex_home: &Path) -> Option<toml_e
         .read_capped(&codex_config_path(codex_home), SKILL_MD_MAX_BYTES)
         .ok()?;
     String::from_utf8(bytes).ok()?.parse().ok()
-}
-
-fn codex_skill_disabled(
-    fs: &dyn ScopeFs,
-    sources: &DisableSources,
-    dir: &Path,
-    name: &str,
-) -> bool {
-    let Some(doc) = &sources.codex_config else {
-        return false;
-    };
-    codex_disables(fs, doc, &dir.join("SKILL.md"), name)
 }
 
 /// Whether the `[[skills.config]]` rows of `doc` turn off the skill at
@@ -3172,27 +3193,22 @@ fn claude_plugin_enabled(
 
 fn native_disabled_by(
     fs: &dyn ScopeFs,
-    sources: &DisableSources,
+    settings: &crate::harness_switch::AgentSettings,
     kind: &RootKind,
-    skill_dir: &Path,
-    name: &str,
+    copy: &crate::harness_switch::SkillCopy<'_>,
 ) -> Option<DisabledBy> {
-    match kind {
-        RootKind::Harness(id) if id.as_str() == AgentId::CODEX => {
-            codex_skill_disabled(fs, sources, skill_dir, name).then_some(DisabledBy::CodexConfig)
-        }
-        RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE => {
-            sources
-                .opencode_skill_rules
-                .is_denied(name)
-                .then_some(DisabledBy::OpencodePermission)
-        }
-        RootKind::Harness(id) if id.as_str() == AgentId::CLAUDE_CODE => sources
-            .claude_skill_overrides_off
-            .contains(name)
-            .then_some(DisabledBy::ClaudeSkillOverrides),
-        _ => None,
-    }
+    let (RootKind::Harness(id) | RootKind::Legacy(id)) = kind else {
+        return None;
+    };
+    let by = match id.as_str() {
+        AgentId::CODEX => DisabledBy::CodexConfig,
+        AgentId::OPEN_CODE => DisabledBy::OpencodePermission,
+        AgentId::CLAUDE_CODE => DisabledBy::ClaudeSkillOverrides,
+        AgentId::PI => DisabledBy::PiSettings,
+        AgentId::GROK_BUILD => DisabledBy::GrokConfig,
+        _ => return None,
+    };
+    settings.hides(fs, id.as_str(), copy).then_some(by)
 }
 
 /// True when `path`'s components contain a contiguous `[".agents",
@@ -6218,16 +6234,27 @@ fn prepare_invocation_parent(rt: &Runtime, file: &Path) -> Result<(), CoreError>
     Ok(())
 }
 
+/// Removes a policy file that the setting made, and the `agents` folder made for it. An empty
+/// folder left there would count as a change to the skill and block Undo of an earlier update.
 fn remove_invocation_file(
     fs: &dyn ScopeFs,
     guard: &ExclusiveGuard,
     file: &ScopedPath,
 ) -> Result<(), CoreError> {
     match fs.remove_file(guard, file) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(CoreError::io(file.as_path(), error)),
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(CoreError::io(file.as_path(), error)),
     }
+    let path = file.as_path();
+    if let Some(agents) = path
+        .parent()
+        .filter(|_| path.ends_with("agents/openai.yaml"))
+    {
+        // Fails, as it should, when the folder holds anything else.
+        let _ = fs.fsops_remove_dir(agents);
+    }
+    Ok(())
 }
 
 enum BackupContent {
@@ -6378,7 +6405,7 @@ fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
 }
 
 /// Reverses the change `request` picks. When that change was one skill of
-/// a park or unpark of several skills, reverses every change of that batch
+/// a park, unpark or remove of several skills, reverses every change of that batch
 /// still in effect instead, newest first. The opposite moves form a batch of
 /// their own, so the next undo reverses all of them again.
 pub fn restore_event_and_batch(
@@ -6411,8 +6438,9 @@ fn restore_one(
 }
 
 /// Reverses each row, newest first. The answer's receipt is the first row
-/// that this call moved back. A failure stops there and names the skills
-/// not undone; the ones before it stay undone.
+/// that this call moved back. A row that cannot be reversed does not stop the
+/// others; the error names each one and why. Only a cancel or another
+/// write's lease ends the run, since every later row would fail the same.
 fn restore_rows(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6420,46 +6448,59 @@ fn restore_rows(
     force: bool,
 ) -> Result<RestoreOutcome, CoreError> {
     let mut outcomes = Vec::new();
-    for (index, (event_id, _)) in rows.iter().enumerate() {
+    let mut not_undone = Vec::new();
+    let mut first_error: Option<CoreError> = None;
+    let mut stopped = false;
+    for (event_id, skill) in rows {
+        if stopped {
+            not_undone.push(skill.0.clone());
+            continue;
+        }
         let request = RestoreRequest {
             event_id: event_id.clone(),
             force,
         };
         match restore_one(rt, ctx, &request) {
             Ok(outcome) => outcomes.push(outcome),
-            Err(mut error) => {
-                let left: Vec<&str> = rows[index..]
-                    .iter()
-                    .map(|(_, skill)| skill.0.as_str())
-                    .collect();
-                // An earlier undo may have moved some of them back already.
-                let undone: Vec<EventId> = outcomes
-                    .into_iter()
-                    .filter(|outcome| !outcome.already_restored)
-                    .map(|outcome| outcome.restore_event_id)
-                    .collect();
-                error.message = format!(
-                    "Undid {} of the {} skills that change moved, then stopped: {}. Not undone: {}.",
-                    undone.len(),
-                    rows.len(),
-                    error.message.trim_end_matches('.'),
-                    left.join(", ")
-                );
-                return Err(error.with_completed_events(undone));
+            Err(error) => {
+                let why = error.message.trim_end_matches('.');
+                not_undone.push(format!("{} ({why})", skill.0));
+                stopped = matches!(error.code, ErrorCode::Cancelled | ErrorCode::ScopeBusy);
+                first_error.get_or_insert(error);
             }
         }
+    }
+    if let Some(mut error) = first_error {
+        // An earlier undo may have moved some of them back already.
+        let undone: Vec<EventId> = outcomes
+            .into_iter()
+            .filter(|outcome| !outcome.already_restored)
+            .map(|outcome| outcome.restore_event_id)
+            .collect();
+        error.message = format!(
+            "Undid {} of the {} skills of that change. Not undone: {}.",
+            undone.len(),
+            rows.len(),
+            not_undone.join(", ")
+        );
+        return Err(error.with_completed_events(undone));
     }
     if outcomes.is_empty() {
         return Err(CoreError::new(
             ErrorCode::NotFound,
-            "No skill of that change is still moved, so there is nothing to undo.",
+            "Every skill of that change is already back, so there is nothing to undo.",
         ));
     }
     let receipt = outcomes
         .iter()
         .position(|outcome| !outcome.already_restored)
         .unwrap_or(0);
+    let agent_switch = outcomes
+        .iter()
+        .filter_map(|outcome| outcome.agent_switch.clone())
+        .max_by_key(|switched| switched.open_sessions.clone());
     let mut answer = outcomes.remove(receipt);
+    answer.agent_switch = agent_switch;
     for outcome in outcomes {
         answer.restored_paths.extend(outcome.restored_paths);
         answer.also_reverted.push(outcome.reverted_event_id);
@@ -6531,7 +6572,9 @@ pub fn undo_effects<'a>(
                 let mut rows = Vec::new();
                 for row in store.batch(batch)? {
                     let undo = crate::ops_undo_move::undo_capability(store.as_ref(), &row)?;
-                    if undo == crate::dto::RestoreCapability::Yes {
+                    if undo == crate::dto::RestoreCapability::Yes
+                        && undone_with_batch(rt, store.as_ref(), &row)
+                    {
                         rows.push(row);
                     }
                 }
@@ -6572,8 +6615,25 @@ fn rewritten(
         .collect())
 }
 
-/// The changes of the park or unpark batch that recorded `event_id`, newest
-/// first, that finished and are not undone yet; `None` when `event_id` was
+/// Whether Undo of a batch reverses `row`: it is in effect, or it is a remove
+/// that failed or was cut off after it had deleted something.
+fn undone_with_batch(
+    rt: &Runtime,
+    store: &dyn crate::ports::HistoryStore,
+    row: &crate::events::EventRecord,
+) -> bool {
+    row.in_effect()
+        || (row.kind() == Some(crate::events::EventKind::Remove)
+            && row.reverted_by.is_none()
+            // The remove itself recorded that nothing changed; a later edit is not its work.
+            && row.payload.get(crate::events::ROLLED_BACK_PAYLOAD_KEY).is_none()
+            // A row this cannot read is tried, so its error is shown.
+            && crate::ops_remove::removal_progress(rt, store, row)
+                .map_or(true, |progress| progress.changed))
+}
+
+/// The changes of the park, unpark or remove batch that recorded `event_id`,
+/// newest first, that Undo can still reverse; `None` when `event_id` was
 /// not part of a batch. Any change of the batch finds all of them.
 fn batch_rows(
     rt: &Runtime,
@@ -6592,7 +6652,7 @@ fn batch_rows(
     let rows = store.batch(&batch)?;
     Ok(Some(
         rows.into_iter()
-            .filter(crate::events::EventRecord::in_effect)
+            .filter(|row| undone_with_batch(rt, store.as_ref(), row))
             .map(|row| (row.id, row.skill))
             .collect(),
     ))
@@ -6733,6 +6793,7 @@ fn completed_restore_receipt(
             .map(str::to_owned),
         restored_paths: Vec::new(),
         also_reverted: Vec::new(),
+        agent_switch: None,
     }))
 }
 
@@ -6752,9 +6813,8 @@ fn restore_event_body(
         }
     }
 
-    let session = crate::ports::MutationSession::begin_with_hold(rt, ctx, &[], hold);
-    ctx.take_timing();
-    let mut session = session?;
+    let mut session = crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?;
+    ctx.checkpoint()?;
     // Recovery can release an unfinished claim or retention can expire its backup.
     let target = session
         .store
@@ -6825,15 +6885,18 @@ fn restore_event_body(
         return Ok(outcome);
     }
     let mut recovered_inverse = inverse.clone();
+    let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
+        && target.status != crate::events::EventStatus::Done;
     if target.status == crate::events::EventStatus::Interrupted
-        && target.payload["split_copies"] == true
+        && (stopped_remove || target.payload["split_copies"] == true)
     {
         let fs = rt.ports.fs.as_ref();
         if let Some(backup) = &target.backup_dir {
             let manifest = session.store.read_manifest(backup)?;
             for entry in &manifest.entries {
                 let live = crate::events::fingerprint_path(fs, &entry.original)?;
-                if live != entry.fingerprint {
+                // A remove that was cut off had only deleted, so a missing path is its work.
+                if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
                     continue;
                 }
                 let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
@@ -6866,7 +6929,7 @@ fn restore_event_body(
         if !edit.is_null() {
             let live = crate::lock_file::read_lock_entry_value(
                 fs,
-                &crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+                Path::new(edit["path"].as_str().unwrap_or_default()),
                 edit["skill"].as_str().unwrap_or_default(),
             )?;
             if live.as_ref() == Some(&edit["previous"]) {
@@ -7413,6 +7476,9 @@ fn restore_event_body(
             None => manifest.backup_dir.clone(),
         }),
     };
+    if let Some(batch) = ctx.batch() {
+        draft.payload["batch"] = serde_json::json!(batch.0);
+    }
     let repair_output = repair_write.as_ref().map(|_| match &original_content {
         Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
         _ => None,
@@ -7560,6 +7626,16 @@ fn restore_event_body(
                     .map_err(|e| CoreError::io(&path, e)),
                 Err(_) => Ok(()),
             },
+            // A folder a stopped remove left whole. Only for that: a fingerprint
+            // has no file modes, which another change may have to put back.
+            (None, Some(_), _)
+                if stopped_remove
+                    && crate::events::fingerprint_path(fs, &path).is_ok_and(|live| {
+                        live.as_ref().map(Fingerprint::bare_hex) == pre.as_deref()
+                    }) =>
+            {
+                Ok(())
+            }
             (None, Some(content), _) => {
                 apply_backup_content(rt, &session.guard, &path, &scoped, &content)
             }
@@ -7739,6 +7815,19 @@ fn restore_event_body(
                 continue;
             }
         }
+        let saved = original_manifest
+            .iter()
+            .flat_map(|manifest| &manifest.entries)
+            .find(|entry| &entry.original == other_path)
+            .and_then(|entry| entry.fingerprint.as_ref());
+        // A copy a stopped remove left whole: a write could only fail, such as in a read-only folder.
+        if stopped_remove
+            && saved.is_some()
+            && crate::events::fingerprint_path(fs, other_path)
+                .is_ok_and(|live| live.as_ref() == saved)
+        {
+            continue;
+        }
         let result: Result<(), CoreError> =
             match crate::ports::confine_write_through(&rt.scope, fs, other_path) {
                 Err(e) => Err(e),
@@ -7824,12 +7913,9 @@ fn restore_event_body(
     let _ = session
         .store
         .patch_inverse(&session.guard, &restore_id, mirror_patch);
-    // The `.skill-lock.json` row `ops::remove` saved before the real CLI
-    // dropped it (`SkillsSh` only - see `restore_backup_inverse_with_links_and_lock`'s
-    // own doc), put back the same best-effort way as the harness links
-    // above: an event with no saved row (an old event, or `Dotagents`, whose
-    // row lives in `agents.toml`/`agents.lock` instead) parses to `None`
-    // here and writes nothing.
+    // A remove recorded before removes used `lock_row_undo` saved its global
+    // lock row here; put it back the same best-effort way as the harness links
+    // above. Every other event has none.
     if let Some((skill_name, entry)) = crate::events::parse_restore_lock_entry(inverse) {
         let lock_path = crate::lock_file::lock_file_path(&rt.scope.home.lexical);
         if let Err(error) = crate::lock_file::restore_lock_entry(
@@ -7907,6 +7993,18 @@ fn restore_event_body(
         op_start,
         vec![begin_step, restore_step],
     ));
+    // Undo of a turn-off that parked the agent's copy, or a redo of it.
+    let turned_off = target.payload["agent_off"].is_object();
+    let agent_switch = target
+        .harness
+        .filter(|_| turned_off)
+        .map(|agent| AgentSwitched {
+            open_sessions: crate::ops_agent_off::after_folder_move(rt, &agent),
+            agent,
+            plugin: None,
+            on: agent_off_parked
+                .is_none_or(|parked| rt.ports.fs.symlink_metadata(&parked).is_err()),
+        });
     Ok(RestoreOutcome {
         already_restored: false,
         restore_event_id: restore_id,
@@ -7922,6 +8020,7 @@ fn restore_event_body(
             )
             .collect(),
         also_reverted: Vec::new(),
+        agent_switch,
     })
 }
 
@@ -8003,12 +8102,13 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences, install_revision_copy};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
-pub use crate::ops_remove::{remove, remove_with_request, sweep_quarantine};
+pub use crate::ops_remove::{remove, remove_batch, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};
 /// Pack read operations shared by CLI and MCP.
 pub use crate::pack::{pack_list, pack_show};
+pub use crate::pack_action::update_losses;
 pub use crate::pack_action::{pack_add, pack_remove, pack_switch_source, pack_update};
 pub use crate::pack_export::pack_export;
 
@@ -8634,6 +8734,7 @@ fn park_body(
             deployment_id: req.deployment_id.clone(),
             parked_path: deployment.path,
             warnings: Vec::new(),
+            open_sessions: None,
         });
     }
     refuse_unparkable(&deployment)?;
@@ -8661,6 +8762,7 @@ fn park_body(
         deployment_id: deployment.id,
         parked_path: parked.parked_dir,
         warnings: warning.into_iter().collect(),
+        open_sessions: crate::ops_agent_off::after_owner_folder_move(rt, &deployment.root.kind),
     })
 }
 
@@ -9299,6 +9401,27 @@ fn unpark_body(
         .store
         .finish(&session.guard, &id, crate::events::EventStatus::Done, None)?;
     session.finish(rt, ctx);
+    let open_sessions =
+        crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
+            native_disabled_by(
+                fs,
+                &crate::harness_switch::AgentSettings::read(fs, |file| {
+                    rt.scope.global_root_path(file)
+                }),
+                origin_kind,
+                &crate::harness_switch::SkillCopy {
+                    dir: &restored_dir,
+                    header: deployment
+                        .frontmatter
+                        .as_ref()
+                        .and_then(|fm| fm.name.as_deref()),
+                    global: *origin_scope == RootScope::Global,
+                    plugin: None,
+                    one_of_several: false,
+                },
+            )
+            .is_none()
+        });
     let write_step = crate::timing::step(clock, "rename_and_relink", step_start);
     ctx.record_timing(crate::timing::op_timing(
         clock,
@@ -9310,6 +9433,7 @@ fn unpark_body(
         event_id: id,
         deployment_id: restored_id,
         restored_path: restored_dir,
+        open_sessions,
     })
 }
 
@@ -10052,6 +10176,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let ctx = OpContext::uncancellable(CorrelationId("c4".into()));
 
@@ -10116,6 +10241,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
         let ctx = OpContext::uncancellable(CorrelationId("c5".into()));
@@ -10188,6 +10314,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
         let ctx = OpContext::uncancellable(CorrelationId("c6".into()));
@@ -10705,6 +10832,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             Runtime::new(scope, ports).unwrap()
         }
@@ -10739,6 +10867,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
@@ -10972,6 +11101,7 @@ mod tests {
                     catalog: Arc::new(HarnessCatalog::builtin()),
                     telemetry: Arc::new(crate::ports::NoopTelemetry),
                     scan_memo: None,
+                    codex_reload: None,
                 },
             )
             .unwrap();
@@ -11050,6 +11180,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
@@ -11107,6 +11238,7 @@ mod tests {
                 catalog: Arc::new(HarnessCatalog::builtin()),
                 telemetry,
                 scan_memo: None,
+                codex_reload: None,
             };
             Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap()
         }
@@ -11304,6 +11436,7 @@ mod tests {
                 catalog: Arc::new(HarnessCatalog::builtin()),
                 telemetry: Arc::clone(&telemetry) as Arc<dyn crate::ports::Telemetry>,
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let ctx = OpContext::uncancellable(CorrelationId("c-noop".into()));

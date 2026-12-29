@@ -24,6 +24,7 @@ export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId) {
         const reason = err instanceof Error ? err.message : String(err);
         setCheck({
           refusal: { reason, off_everywhere: false },
+          way: "setting",
           settings_file: null,
           git_tracked: null,
           project: null,
@@ -35,9 +36,7 @@ export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId) {
     };
   }, [target, agent]);
 
-  const turnOff = async () => {
-    await turnOffForAgent(target, agent);
-  };
+  const turnOff = () => turnOffForAgent(target, agent);
 
   return { check, turnOff };
 }

@@ -205,21 +205,22 @@ impl RealProcessSpawner {
         child_path(&self.search_dirs)
     }
 
-    /// For a failed `npx` run, appends one `Ran:` line naming the program,
+    /// For a failed `npx` or skills CLI run, appends one `Ran:` line naming the program,
     /// its argv, and the `node` on the child's `PATH`, so a wrong Node
     /// (Homebrew's instead of the user's mise) shows in the error. When that
     /// `node` cannot start at all, the output says so instead of passing on
     /// npx's raw dyld text. Never reads environment values or tokens.
-    fn describe_failed_npx(
+    fn describe_failed_installer(
         &self,
         spec: &ProcessSpec,
         program: &Path,
         mut output: ProcessOutput,
     ) -> ProcessOutput {
-        let is_npx = Path::new(&spec.program)
+        let is_installer = Path::new(&spec.program)
             .file_name()
-            .is_some_and(|n| n == "npx");
-        if !is_npx || output.status == Some(0) {
+            .is_some_and(|n| n == "npx")
+            || crate::own_skills_cli::is_own_skills_cli(&spec.args);
+        if !is_installer || output.status == Some(0) {
             return output;
         }
         let path = self.effective_path(spec);
@@ -700,7 +701,7 @@ impl ProcessSpawner for RealProcessSpawner {
         }
         let stdout = join_killed_reader(stdout_reader, self.reader_grace);
         let stderr = join_killed_reader(stderr_reader, self.reader_grace);
-        let output = self.describe_failed_npx(
+        let output = self.describe_failed_installer(
             spec,
             &program,
             ProcessOutput {

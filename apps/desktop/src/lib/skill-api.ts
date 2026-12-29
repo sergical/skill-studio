@@ -76,6 +76,7 @@ import type {
   AgentOffCheck,
   AgentOffOutcome,
   AgentOnOutcome,
+  RestoreOutcome,
   TrackedProjects,
   UnparkOutcome,
   UpdateAllOutcome,
@@ -376,6 +377,15 @@ export async function importTrackedProjects(
  */
 export async function removeSkill(target: LifecycleTarget): Promise<RemoveOutcome> {
   return callCommand("remove_skill", { target });
+}
+
+/**
+ * `removeSkill` for many targets in one call, with one `npx skills remove` per scope and one list
+ * refresh. One result per target, in order: `error` is `null` when it was removed, and `event_id`
+ * is the Activity event an Undo reverses.
+ */
+export async function removeSkills(targets: LifecycleTarget[]): Promise<BulkTargetResult[]> {
+  return callCommand("remove_skills", { targets });
 }
 
 /**
@@ -811,9 +821,8 @@ export async function parkSkills(targets: LifecycleTarget[]): Promise<BulkTarget
 }
 
 /**
- * Whether each update target's installed folder differs from what the install
- * recorded, in the order sent. `checked: false` means the check could not run;
- * treat it as not edited. Each verdict lists the folders an update replaces,
+ * Whether an update of each target would replace edits, in the order sent.
+ * `checked: false` means Update refuses the target itself. Each verdict lists the folders an update replaces,
  * which Update takes back.
  */
 export async function skillLocalEdits(targets: LifecycleTarget[]): Promise<LocalEditsDto[]> {
@@ -851,10 +860,9 @@ export async function splitSkillTargets(
 }
 
 /**
- * Turn the skill off for one agent that reads the shared folder: in the
- * agent's own settings, or, when it has no switch there, by a split into a
- * copy per agent and a park of that agent's copy. `target` names the shared
- * (Universal) deployment. One Activity event holds the undo.
+ * Turn the skill off for one agent that reads the copy `target` names: in the
+ * agent's own settings, or, when it has no switch there, by a park of its own
+ * copy or a split of the shared folder. One Activity event holds the undo.
  */
 export async function turnOffForAgent(
   target: LifecycleTarget,
@@ -971,13 +979,12 @@ export async function listSkillEvents(limit?: number, skill?: string): Promise<S
  * path unless `force` is set, in which case the current (drifted) content is
  * itself backed up and restorable before the inverse is applied.
  */
-/** `false` when the change was already undone and nothing moved. */
-export async function restoreSkillEvent(eventId: string, force: boolean): Promise<boolean> {
+export async function restoreSkillEvent(eventId: string, force: boolean): Promise<RestoreOutcome> {
   return callCommand("restore_skill_event", { eventId, force });
 }
 
 /**
- * Undoes many park or unpark events in one call, for a toast's Undo. One result
+ * Undoes many park, unpark or remove events in one call, for a toast's Undo. One result
  * per event, in order: `error` is `null` when it was undone.
  */
 export async function restoreSkillEvents(eventIds: string[]): Promise<BulkTargetResult[]> {
