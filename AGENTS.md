@@ -262,6 +262,8 @@ an issue:
    workflow changed. Fix what fails. Do not use `--no-verify`. The hook runs no
    Rust tests: run the ones for what you changed yourself, and leave the full
    suite and the contract snapshots to CI, which blocks the merge if they fail.
+   CI runs that suite on Linux, so run a macOS-only test
+   (`cfg(target_os = "macos")`) yourself when you change what it covers.
 3. Open the PR with `.github/PULL_REQUEST_TEMPLATE.md`. Run
    `scripts/gate/gate risk --json` locally before enabling auto-merge, **and
    re-run it after every subsequent push**:

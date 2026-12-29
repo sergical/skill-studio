@@ -19,7 +19,8 @@ pnpm run tauri dev
 ## Local gate
 
 Before you open a pull request, run the quick checks and the Rust tests for
-what you changed. CI runs the full suite on every pull request.
+what you changed. CI runs the full suite on every pull request, on Linux, so
+run a macOS-only test yourself when you change what it covers.
 
 ```bash
 pnpm run check:fast
