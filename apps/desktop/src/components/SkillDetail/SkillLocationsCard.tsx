@@ -21,7 +21,6 @@ import type { RemovalPage } from "../SkillList/skill-removal";
 import { SkillInvocationFooter } from "./SkillInvocationFooter";
 import { SkillLocationScope } from "./SkillLocationScope";
 import { SplitSkillDialog } from "./SplitSkillDialog";
-import { agentsWithOwnCopy } from "./skill-split-model";
 import { TurnOffForAgentDialog } from "./TurnOffForAgentDialog";
 import { UninstallPluginDialog } from "./UninstallPluginDialog";
 import { useLocationActions } from "./skill-location-actions";
@@ -199,9 +198,10 @@ export function SkillLocationsCard({ skill, onCompareCopies, page }: SkillLocati
             target={actions.splitRequest.target}
             projectPath={actions.splitRequest.projectPath}
             readers={actions.splitRequest.readers}
-            withOwnCopy={agentsWithOwnCopy(
-              groups.find((g) => (g.projectPath ?? null) === actions.splitRequest?.projectPath),
-            )}
+            rows={
+              groups.find((g) => (g.projectPath ?? null) === actions.splitRequest?.projectPath)
+                ?.rows ?? []
+            }
             onClose={actions.closeSplitRequest}
           />
         )}

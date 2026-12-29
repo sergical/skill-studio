@@ -9536,7 +9536,7 @@
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "Request to split one Universal deployment into per-harness copies.\n\nEvery harness in `harnesses` gets a real folder copy; every other\nharness that read the Universal folder loses the skill, unless it also\nreads a chosen harness's folder.",
+    "description": "Request to split one Universal deployment into per-harness copies.\n\nEvery harness in `harnesses` gets a real folder copy; every other\nharness that read the Universal folder loses the skill, unless it has a\nseparate copy of its own or reads another harness's folder with one.",
     "properties": {
       "deployment_id": {
         "$ref": "#/$defs/DeploymentId",

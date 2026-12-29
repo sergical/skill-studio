@@ -594,7 +594,7 @@ fn installed_from(
             }
             entry.edited = local_edits(&fs, global_lock.as_ref(), entry);
         }
-        plugin_entries(&inventory, &scope, &mut entries);
+        plugin_entries(rt, &inventory, &scope, &mut entries);
     }
     let mut grouped: BTreeMap<PackKey, (PackKey, Vec<Entry>)> = BTreeMap::new();
     for entry in entries {
@@ -1194,7 +1194,12 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .map(|d| d.resolved_path.clone().unwrap_or_else(|| d.path.clone()));
 }
 
-fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<Entry>) {
+fn plugin_entries(
+    rt: &Runtime,
+    inventory: &Inventory,
+    scope: &RootScope,
+    entries: &mut Vec<Entry>,
+) {
     for skill in &inventory.skills {
         for deployment in skill.deployments.iter().filter(|d| &d.root.scope == scope) {
             let (Some(plugin), RootKind::PluginCache(agent)) =
@@ -1223,7 +1228,10 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 installed_commit: None,
                 source_changed: false,
                 path: Some(deployment.path.clone()),
-                agents: vec![agent.as_str().to_string()],
+                agents: (rt.ports.catalog.get(agent).into_iter())
+                    .filter(|facts| crate::ops_skill_links::agent_loads_copy(deployment, facts))
+                    .map(|facts| facts.id.to_string())
+                    .collect(),
                 update_command,
                 edited: None,
                 forked: false,

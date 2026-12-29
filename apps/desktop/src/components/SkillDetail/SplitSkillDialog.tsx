@@ -26,6 +26,7 @@ import {
   splitFolderRows,
   splitKeepers,
 } from "./skill-split-model";
+import type { LocationRow } from "./skill-location-status";
 
 interface SplitSkillDialogProps {
   skillName: string;
@@ -35,8 +36,8 @@ interface SplitSkillDialogProps {
   projectPath: string | null;
   /** Harnesses that read the Universal folder now - checked when the dialog opens. */
   readers: AgentId[];
-  /** Agents with a real copy in this scope already. */
-  withOwnCopy: AgentId[];
+  /** The scope's rows on the Locations card. */
+  rows: readonly LocationRow[];
   onClose: () => void;
 }
 
@@ -45,7 +46,7 @@ export function SplitSkillDialog({
   target,
   projectPath,
   readers,
-  withOwnCopy,
+  rows,
   onClose,
 }: SplitSkillDialogProps) {
   const addToast = useAppStore((state) => state.addToast);
@@ -53,7 +54,7 @@ export function SplitSkillDialog({
   const [isSplitting, setIsSplitting] = useState(false);
   const { targets, split } = useSkillSplit(skillName, projectPath, SPLIT_HARNESSES);
 
-  const keepers = splitKeepers(checked, withOwnCopy).map(agentDisplayName);
+  const keepers = splitKeepers(checked, rows).map(agentDisplayName);
   const folders = targets ? splitFolderRows(targets, checked) : [];
 
   const toggle = (harness: AgentId, on: boolean) => {

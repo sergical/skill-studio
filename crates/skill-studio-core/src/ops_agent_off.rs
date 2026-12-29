@@ -281,9 +281,10 @@ pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
 
 /// The copies that a skill's name can mean when it is turned `off`, or on,
 /// for `agent`: the ones its ID works for. One setting by name covers every
-/// global copy, and for most agents the project copies too, so those count as
-/// one. Turning on means the copies parked
-/// from the agent's folder and the ones its settings hide, if there are any.
+/// global copy, so those count as one. So does a project copy it covers too,
+/// unless that copy can change alone: then the name could mean either.
+/// Turning on means the copies parked from the agent's folder and the ones its
+/// settings hide, if there are any.
 /// A plugin's skill has a setting of its own, so the name means that one only
 /// when the agent reads no other copy; its ID always works, if only to say
 /// what turns the plugin off.
@@ -311,9 +312,15 @@ pub fn copies_to_switch<'a>(
             let mut settings = SwitchPlan::new(off);
             // A refused setting leaves the plan as it was; the change says why.
             let _ = settings.add(rt, &switch);
+            // Another agent's folder is the one place `agent` cannot change alone.
+            let can_change_alone = |copy: &DeploymentDto| {
+                turn_off_way(agent, copy) != TurnOffWay::Park
+                    || copy.harness.as_ref() == Some(agent)
+            };
             copies.retain(|copy| {
                 copy.id == named.id
-                    || !is_global(copy) && settings.hides(rt, skill, copy, facts) != off
+                    || !is_global(copy)
+                        && (can_change_alone(copy) || settings.hides(rt, skill, copy, facts) != off)
             });
         }
     }

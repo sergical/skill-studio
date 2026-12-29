@@ -1101,8 +1101,8 @@ pub struct UnparkOutcome {
 /// Request to split one Universal deployment into per-harness copies.
 ///
 /// Every harness in `harnesses` gets a real folder copy; every other
-/// harness that read the Universal folder loses the skill, unless it also
-/// reads a chosen harness's folder.
+/// harness that read the Universal folder loses the skill, unless it has a
+/// separate copy of its own or reads another harness's folder with one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SplitRequest {
     /// The Universal deployment to split.

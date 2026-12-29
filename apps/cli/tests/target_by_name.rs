@@ -588,3 +588,43 @@ fn turn_off_by_name_picks_the_one_setting_that_hides_the_project_copy_too() {
     }
     assert!(!turn(&["turn-on", "gamma"]).contains("gamma"));
 }
+
+/// Flow: Codex's folder holds `gamma` in the home and in a project, and the
+/// user names the project. `turn-off gamma --agent codex`.
+/// Expectation: the command asks which copy and writes nothing, because Codex
+/// can turn the project's copy off alone; that copy's ID then does so.
+/// A failure means a change meant for one project turns the skill off in all.
+#[test]
+fn turn_off_by_name_asks_when_codex_can_turn_the_project_copy_off_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (home, project) = (root.join("home"), root.join("project"));
+    for place in [&home, &project] {
+        let copy = place.join(".codex/skills/gamma");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(
+            copy.join("SKILL.md"),
+            "---\nname: gamma\ndescription: A test skill.\n---\nBody.\n",
+        )
+        .unwrap();
+    }
+    let project = project.to_str().unwrap();
+    let scope = ["--agent", "codex", "--project", project];
+    let config = home.join(".codex/config.toml");
+
+    let asked = run(
+        &home,
+        &[&["turn-off", "gamma", "--confirm"], &scope[..]].concat(),
+    );
+    let error = text(&asked.stderr);
+    assert!(error.contains("more than one copy"), "{error}");
+    assert!(!config.exists());
+
+    let id = error.lines().find(|line| line.contains("dep:v1/project/"));
+    let id = id.and_then(|line| line.split_whitespace().last()).unwrap();
+    let off = run(&home, &[&["turn-off", "--id", id], &scope[..]].concat());
+    assert_eq!(off.status.code(), Some(0), "{}", text(&off.stderr));
+    let config = std::fs::read_to_string(config).unwrap();
+    assert!(config.contains(project), "{config}");
+    assert!(!config.contains("name = "), "{config}");
+}
