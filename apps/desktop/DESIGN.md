@@ -12,7 +12,8 @@ Read this before you add a page, a card or a string.
   from the layout that is there now.
 - Reuse the cells, chips and markers of the sibling pages. The dashboard, the
   lists and the matrix share one vocabulary. Let color and icons carry the
-  meaning, with the words in tooltips.
+  meaning, and keep what a person needs in order to act on the page (see
+  Tooltips below).
 - Judge each screenshot by eye: is it centred, balanced and aligned with its
   neighbours? Measurements that pass do not answer that.
 - Never ask for a skills.sh API key in the app. The store works through the
