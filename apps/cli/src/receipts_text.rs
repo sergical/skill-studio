@@ -583,7 +583,24 @@ fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
 
-pub(super) fn pulled(outcome: &PullResult, _view: &View<'_>) -> Receipt {
+pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
+    if let Some(draft) = &outcome.draft {
+        let mut text = format!(
+            "Upstream changed the same lines as your edits, so nothing changed yet.\n{} to resolve:\n",
+            counted(outcome.conflicts.len(), "file")
+        );
+        for path in &outcome.conflicts {
+            let _ = writeln!(text, "  {path}");
+        }
+        let _ = writeln!(
+            text,
+            "\nEdit the draft, then run the same command again to finish.\n  Draft: {}\n  Upstream before: {}\n  Upstream now: {}",
+            shown(&draft.folder, view),
+            shown(&draft.old_upstream, view),
+            shown(&draft.new_upstream, view)
+        );
+        return Receipt::one(text, None);
+    }
     let mut text = if outcome.event_id.is_none() {
         format!(
             "Already up to date with the source, at {}.\n",
@@ -602,7 +619,7 @@ pub(super) fn pulled(outcome: &PullResult, _view: &View<'_>) -> Receipt {
     if !outcome.conflicts.is_empty() {
         let _ = writeln!(
             text,
-            "{} for you to resolve:",
+            "Both sides changed {} that could not be merged. Check:",
             counted(outcome.conflicts.len(), "file")
         );
         for path in &outcome.conflicts {
@@ -761,8 +778,22 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
             // The error names the skill and says why.
             PackStepState::Failed { .. } => {}
         }
-        for path in &step.conflicts {
-            let _ = writeln!(text, "\nResolve in {}: {path}", label(step));
+        if !step.conflicts.is_empty() {
+            let files = step.conflicts.join(", ");
+            if not_run(step) {
+                let pull = command(&format!("fork pull {}", shell_word(&step.skill)));
+                let _ = writeln!(
+                    text,
+                    "\nResolve in {}: {files}\n  To see the draft to edit: {pull}",
+                    label(step)
+                );
+            } else {
+                let _ = writeln!(
+                    text,
+                    "\nBoth sides changed, check in {}: {files}",
+                    label(step)
+                );
+            }
         }
     }
     let updates = report

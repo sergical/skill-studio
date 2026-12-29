@@ -13,7 +13,7 @@ import { invokeErrorMessage } from "../../lib/skill-command-error";
 import {
   isLiveCopy,
   lifecycleTargetForDeployment,
-  lifecycleTargetForSkill,
+  lifecycleTargetForPark,
   parkEveryAgentPlan,
   skillRemovalBlockedReason,
   skillRemovalChoices,
@@ -465,7 +465,7 @@ export function useSkillPageActions(
     );
     if (!confirmed) return;
     await runAction(addToast, setIsUnforking, "Un-fork failed", async () => {
-      await unforkSkill(lifecycleTargetForSkill(skill, "global"));
+      await unforkSkill(lifecycleTargetForPark(skill));
       addToast({
         type: "success",
         title: "Un-forked",
@@ -481,7 +481,7 @@ export function useSkillPageActions(
     runAction(addToast, setIsPulling, "Pull upstream failed", () =>
       pullForkAndUpdatePlugins(
         skill,
-        () => pullForkUpstream(lifecycleTargetForSkill(skill, "global")),
+        () => pullForkUpstream(lifecycleTargetForPark(skill)),
         addToast,
         updatePluginInstall,
       ),

@@ -32,7 +32,7 @@
       "x-untrusted": true
     },
     "conflicts": {
-      "description": "Relative files that need a person's attention.",
+      "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nboth sides changed that Pull could not merge, such as an image.",
       "type": "array",
       "items": {
         "type": "string"
@@ -61,6 +61,17 @@
       "format": "uint",
       "minimum": 0
     },
+    "draft": {
+      "description": "Set when edits overlap. The skill is unchanged until the draft is\nresolved and pulled again.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PullDraft"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "message": {
       "description": "An already-current result or desktop editor error.",
       "type": [
@@ -82,6 +93,32 @@
     "EventId": {
       "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
       "type": "string"
+    },
+    "PullDraft": {
+      "description": "The three versions to resolve a pull from.",
+      "type": "object",
+      "properties": {
+        "folder": {
+          "description": "The merged skill. Resolve the conflict markers in this folder.",
+          "type": "string",
+          "x-untrusted": true
+        },
+        "old_upstream": {
+          "description": "Upstream as this fork last took it.",
+          "type": "string",
+          "x-untrusted": true
+        },
+        "new_upstream": {
+          "description": "Upstream now.",
+          "type": "string",
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "folder",
+        "old_upstream",
+        "new_upstream"
+      ]
     }
   }
 }
