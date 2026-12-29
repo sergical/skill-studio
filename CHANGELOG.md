@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Added
+
+- A fork remembers where it came from in its own folder, in a small `.skill-upstream.json` file. Copy the folder to another computer, for example with your dotfiles, and the skill is a fork there too, with its updates.
+
 ### Changed
 
 - Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.

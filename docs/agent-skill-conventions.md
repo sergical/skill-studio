@@ -466,7 +466,8 @@ user meant to edit. "Fork" in `skill-studio-core::ops_fork` detaches a
 skill from its owner. It saves the installed Git tree and the local edits,
 removes the skill from its ledger (`npx @sentry/dotagents remove` or
 `npx skills remove`), restores the folder if the removal deleted it, and
-records a `ForkRecord` in `~/.agents/skill-studio.json`. For a wildcard row,
+records a `ForkRecord` in `~/.agents/skill-studio.json` and in the skill's own
+folder (see [The note in the skill folder](#the-note-in-the-skill-folder)). For a wildcard row,
 dotagents adds the skill to its exclusions. Fork checks the manifest and lock
 before it reports success. Un-fork adds a named declaration with the saved
 source and pin. Later changes to the wildcard's pin affect its other skills.
@@ -506,6 +507,24 @@ upstream folder and commit. An already-current pull writes no event.
 Un-fork reinstalls the skill through its original installer at its recorded
 source and ref. Activity Undo restores the editable copy, its saved upstream
 folder and the fork record. The CLI and MCP return the event ID.
+
+### The note in the skill folder
+
+Fork and Pull write `.skill-upstream.json` into the skill folder: the fork record
+without this machine's paths and pull time. It travels with the text, for example
+through a dotfiles repo, so another machine knows the skill is a fork.
+
+- The note describes the text beside it. The row in `skill-studio.json` describes
+  the upstream folder this machine saved. When they name different commits, the
+  note is right about the skill, and the next Pull downloads the saved folder again
+  at the note's commit. It does the same when the folder is missing.
+- A note counts as a fork without a row only when neither dotagents nor skills.sh
+  lists the skill. Someone can publish a skill folder that is a fork, note included,
+  and the people who install it did not fork it.
+- Pull never merges the note, and takes none from upstream.
+- No note is written when the source address holds a login, because the folder can
+  end up in a public repo. That fork stays on this machine.
+- A fork made before this note existed gets one at its next pull that changes it.
 
 ## Lifecycle targets and safety
 
