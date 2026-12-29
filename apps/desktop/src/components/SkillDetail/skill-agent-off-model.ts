@@ -4,11 +4,20 @@
 // confirm text, and what the dialog shows once the backend check answers.
 // ============================================================================
 
-import type { AgentOffCheck, AgentOffOutcome } from "@skill-studio/lib";
+import { agentDisplayName, deploymentDisplayName } from "@skill-studio/lib";
+import type {
+  AgentOffCheck,
+  AgentOffOutcome,
+  AgentOnOutcome,
+  Deployment,
+  OpenSessions,
+  Toast,
+} from "@skill-studio/lib";
 import { SPLIT_HARNESSES } from "./skill-split-model";
 import type { LocationAction, LocationRow, ScopeGroup } from "./skill-location-status";
 
 export type TurnOffAction = Extract<LocationAction, { kind: "turn-off-agent" }>;
+type TurnOnAction = Extract<LocationAction, { kind: "turn-on-agent" }>;
 
 /** The folder that holds the files a row shows: a link's target, or its own. */
 function filesOf(row: LocationRow | null): string | undefined {
@@ -89,10 +98,98 @@ export function turnOffView(check: AgentOffCheck): TurnOffView {
   };
 }
 
-/** The toast after a successful turn-off. Activity holds the one undo. */
-export function turnOffSuccessMessage(agentLabel: string, done: AgentOffOutcome): string {
-  if (done.settings_file)
-    return `Takes effect in new ${agentLabel} sessions. Other agents keep it.`;
-  if (done.copies.length === 0) return `Parked the ${agentLabel} copy. Undo it from Activity.`;
-  return `Parked the ${agentLabel} copy. Every other agent keeps its own copy. Undo it from Activity.`;
+/** Long enough to read what to do in the agent. */
+const TO_DO_TOAST_MS = 8000;
+
+/** Whether the agent's open sessions use the change, or the one thing the person does first. */
+function openSessionsText(state: OpenSessions, agentLabel: string, now: "Off" | "On"): string {
+  switch (state.state) {
+    case "updated":
+      return `${now} from the next message in open sessions.`;
+    case "command":
+      return `Type ${state.command} in open ${agentLabel} sessions to apply this.`;
+    case "restart":
+      return `Restart open ${agentLabel} sessions to apply this.`;
+  }
+}
+
+function switchedToast(
+  title: string,
+  message: string | undefined,
+  state: OpenSessions | null,
+): Omit<Toast, "id"> {
+  const toDo = state !== null && state.state !== "updated";
+  return { type: "success", title, message, ...(toDo && { duration: TO_DO_TOAST_MS }) };
+}
+
+/** The skill, and the plugin when its copy came with one: a copy of your own can have the same name. */
+function switchedSkillName(skillName: string, plugin: Deployment["plugin"]): string {
+  return plugin ? `${skillName} from the ${plugin.name} plugin` : skillName;
+}
+
+/**
+ * The toast after a successful turn-off. Activity holds the one undo. A parked copy is named, not
+ * the skill: the agent can still read the skill from another folder.
+ */
+export function turnedOffToast(
+  skillName: string,
+  { agentLabel, shared }: Pick<TurnOffAction, "agentLabel" | "shared">,
+  { copies, open_sessions, settings_file }: AgentOffOutcome,
+): Omit<Toast, "id"> {
+  const sessions = openSessionsText(open_sessions, agentLabel, "Off");
+  if (settings_file) {
+    const title = `${switchedSkillName(skillName, shared.plugin)} is off for ${agentLabel}`;
+    return switchedToast(title, `${sessions} Other agents keep it.`, open_sessions);
+  }
+  const kept = copies.length > 0 ? "Every other agent keeps its own copy. " : "";
+  return switchedToast(
+    `Parked the ${agentLabel} copy of ${skillName}`,
+    `${kept}${sessions} Undo it from Activity.`,
+    open_sessions,
+  );
+}
+
+/** The toast after the agent's own switch turned the skill back on. */
+export function turnedOnToast(
+  skillName: string,
+  { agentLabel, plugin }: Pick<TurnOnAction, "agentLabel" | "plugin">,
+  { open_sessions }: AgentOnOutcome,
+): Omit<Toast, "id"> {
+  const message = open_sessions ? openSessionsText(open_sessions, agentLabel, "On") : undefined;
+  const title = `${switchedSkillName(skillName, plugin)} is on for ${agentLabel}`;
+  return switchedToast(title, message, open_sessions);
+}
+
+/**
+ * The toast after a copy in one agent's own folder was parked, or `null` for the Universal folder.
+ * It names the copy: the agent can still read the skill from another folder.
+ */
+export function parkedCopyToast(
+  skillName: string,
+  copy: Deployment,
+  open_sessions: OpenSessions | null | undefined,
+): Omit<Toast, "id"> | null {
+  if (!open_sessions) return null;
+  const agentLabel = deploymentDisplayName(copy.agent);
+  const sessions = openSessionsText(open_sessions, agentLabel, "Off");
+  return switchedToast(
+    `Parked the ${agentLabel} copy of ${skillName}`,
+    `${sessions} Undo it from Activity.`,
+    open_sessions,
+  );
+}
+
+/** The toast after a parked copy went back to one agent's own folder, or `null` for the Universal folder. */
+export function unparkedCopyToast(
+  skillName: string,
+  parked: Deployment,
+  open_sessions: OpenSessions | null | undefined,
+): Omit<Toast, "id"> | null {
+  if (!open_sessions || !parked.parked_origin) return null;
+  const agentLabel = agentDisplayName(parked.parked_origin.kind);
+  return switchedToast(
+    `The ${agentLabel} copy of ${skillName} is on`,
+    openSessionsText(open_sessions, agentLabel, "On"),
+    open_sessions,
+  );
 }

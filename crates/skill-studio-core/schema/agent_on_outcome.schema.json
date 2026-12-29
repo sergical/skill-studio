@@ -38,6 +38,17 @@
         "null"
       ],
       "x-untrusted": true
+    },
+    "open_sessions": {
+      "description": "What the agent's sessions that are already open do now. `None` when\nthe skill was already on, or the agent's settings still turn it off.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenSessions"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -57,6 +68,55 @@
     "AgentIdentity": {
       "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
       "type": "string"
+    },
+    "OpenSessions": {
+      "description": "What a session that is already open does after a skill is turned off or on.",
+      "oneOf": [
+        {
+          "description": "It uses the change from its next message.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "updated"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The person types `command` in it first.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "command"
+            },
+            "command": {
+              "description": "Such as `/reload`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "command"
+          ]
+        },
+        {
+          "description": "The agent must be restarted.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "restart"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
     }
   }
 }

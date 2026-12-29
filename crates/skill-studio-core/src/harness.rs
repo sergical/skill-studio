@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::dto::OpenSessions;
 use crate::identity::{AgentId, RootKind};
 use crate::ports::{CancelToken, NeverCancel, ProcessSpawner, ProcessSpec, ScopeFs, ToolLookup};
 
@@ -224,6 +225,19 @@ pub struct RunnerSpec {
     pub support: Support,
 }
 
+/// What an open session of the harness does after a skill changes, by the
+/// kind of change. `Restart` where it was not measured: a new start always
+/// reads the disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OpenSessionsSpec {
+    /// After an edit of the harness's own off/on setting.
+    pub after_setting: OpenSessions,
+    /// After a skill folder was moved or added.
+    pub after_folder: OpenSessions,
+    /// Evidence.
+    pub evidence: Evidence,
+}
+
 /// All facts about one harness.
 ///
 /// Invariant: discovery facts (`roots`, `reads_universal_root`) say only what
@@ -254,6 +268,8 @@ pub struct HarnessFacts {
     pub skips_hidden_entries: Support,
     /// Native per-skill disable, when one exists.
     pub native_disable: Option<NativeDisableSpec>,
+    /// When a session that is already open uses a change.
+    pub open_sessions: OpenSessionsSpec,
     /// A switch that turns every skill (or the skill tool) off at once.
     /// Recorded from the capability matrix; no operation uses it yet.
     pub all_skills_disable: Support,
@@ -439,6 +455,8 @@ const PI_PACKAGES_DOC: &str =
 const CURSOR_SKILLS_DOC: &str = "https://cursor.com/docs/context/skills";
 const GROK_SKILLS_DOC: &str = "https://docs.x.ai/build/features/skills-plugins-marketplaces";
 const GROK_SKILL_FIELDS_DOC: &str = "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md";
+const OPEN_SESSIONS_MEASURED: &str =
+    "docs/agent-skill-conventions.md, \"When an open session uses a change\"";
 const CODE_SURVEY: &str = "apps/desktop/src-tauri/src/skills/agents.rs";
 const CLAUDE_TRANSCRIPT_READER: &str = "crates/skill-studio-host/src/skill_uses.rs";
 const CODEX_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/codex.rs";
@@ -449,6 +467,14 @@ const OPENCODE_USE_READER: &str = "crates/skill-studio-core/src/skill_uses/openc
 const OPENCODE_CONFIG_WRITER: &str = "crates/skill-studio-core/src/opencode_config.rs";
 const ONE_LEVEL_READER: &str =
     "one-level readers never reach <root>/.skill-studio-disabled/<skill>/SKILL.md";
+
+fn open_sessions(after_setting: OpenSessions, after_folder: OpenSessions) -> OpenSessionsSpec {
+    OpenSessionsSpec {
+        after_setting,
+        after_folder,
+        evidence: Evidence::inferred(OPEN_SESSIONS_MEASURED),
+    }
+}
 
 fn root(level: ScopeLevel, path: &str, role: RootRole, recursive: bool, ev: Evidence) -> RootSpec {
     RootSpec {
@@ -501,6 +527,7 @@ fn claude_code() -> HarnessFacts {
         follows_per_skill_link: Support::Yes(Evidence::verified(CLAUDE_SKILLS_DOC_2026_09_16)),
         follows_whole_dir_link: Support::Yes(Evidence::verified(CLAUDE_SKILLS_DOC_2026_09_16)),
         skips_hidden_entries: Support::Yes(Evidence::inferred(ONE_LEVEL_READER)),
+        open_sessions: open_sessions(OpenSessions::Updated, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::ClaudeSkillOverrides,
@@ -577,6 +604,7 @@ fn codex() -> HarnessFacts {
         follows_per_skill_link: Support::Yes(ev()),
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Yes(Evidence::inferred(ONE_LEVEL_READER)),
+        open_sessions: open_sessions(OpenSessions::Restart, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::CodexSkillsConfig,
@@ -679,6 +707,7 @@ fn open_code() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Yes(Evidence::inferred(ONE_LEVEL_READER)),
+        open_sessions: open_sessions(OpenSessions::Updated, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::OpencodePermission,
@@ -764,6 +793,12 @@ fn pi() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
+        open_sessions: {
+            let reload = OpenSessions::Command {
+                command: "/reload".into(),
+            };
+            open_sessions(reload.clone(), reload)
+        },
         // `--no-skills` is a CLI flag only, no settings key.
         all_skills_disable: Support::Partial(ev()),
         native_disable: Some(NativeDisableSpec {
@@ -846,6 +881,14 @@ fn cursor() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
+        open_sessions: OpenSessionsSpec {
+            after_setting: OpenSessions::Restart,
+            after_folder: OpenSessions::Restart,
+            evidence: Evidence {
+                source: "not measured".into(),
+                confidence: Confidence::Unknown,
+            },
+        },
         all_skills_disable: Support::Unknown,
         // The docs name no per-skill off switch, only
         // `disable-model-invocation`; Park is the off path.
@@ -923,6 +966,7 @@ fn grok_build() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
+        open_sessions: open_sessions(OpenSessions::Restart, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::GrokSkillsConfig,

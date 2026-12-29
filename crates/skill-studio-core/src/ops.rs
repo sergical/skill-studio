@@ -8703,6 +8703,7 @@ fn park_body(
             deployment_id: req.deployment_id.clone(),
             parked_path: deployment.path,
             warnings: Vec::new(),
+            open_sessions: None,
         });
     }
     refuse_unparkable(&deployment)?;
@@ -8730,6 +8731,7 @@ fn park_body(
         deployment_id: deployment.id,
         parked_path: parked.parked_dir,
         warnings: warning.into_iter().collect(),
+        open_sessions: crate::ops_agent_off::after_owner_folder_move(rt, &deployment.root.kind),
     })
 }
 
@@ -9368,6 +9370,27 @@ fn unpark_body(
         .store
         .finish(&session.guard, &id, crate::events::EventStatus::Done, None)?;
     session.finish(rt, ctx);
+    let open_sessions =
+        crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
+            native_disabled_by(
+                fs,
+                &crate::harness_switch::AgentSettings::read(fs, |file| {
+                    rt.scope.global_root_path(file)
+                }),
+                origin_kind,
+                &crate::harness_switch::SkillCopy {
+                    dir: &restored_dir,
+                    header: deployment
+                        .frontmatter
+                        .as_ref()
+                        .and_then(|fm| fm.name.as_deref()),
+                    global: *origin_scope == RootScope::Global,
+                    plugin: None,
+                    one_of_several: false,
+                },
+            )
+            .is_none()
+        });
     let write_step = crate::timing::step(clock, "rename_and_relink", step_start);
     ctx.record_timing(crate::timing::op_timing(
         clock,
@@ -9379,6 +9402,7 @@ fn unpark_body(
         event_id: id,
         deployment_id: restored_id,
         restored_path: restored_dir,
+        open_sessions,
     })
 }
 

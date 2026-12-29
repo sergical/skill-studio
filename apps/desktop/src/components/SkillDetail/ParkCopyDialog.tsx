@@ -19,6 +19,7 @@ import { homeRelativePath } from "@skill-studio/lib";
 import type { Deployment } from "@skill-studio/lib";
 import { useGitWarning } from "../../hooks/useGitWarning";
 import { useAppStore } from "../../store/appStore";
+import { parkedCopyToast } from "./skill-agent-off-model";
 
 export function ParkCopyDialog({
   skillName,
@@ -46,7 +47,11 @@ export function ParkCopyDialog({
   const handlePark = () => {
     setIsParking(true);
     parkSkill({ deployment_id: deployment.id })
-      .then(onParked)
+      .then(({ open_sessions }) => {
+        const toast = parkedCopyToast(skillName, deployment, open_sessions);
+        if (toast) addToast(toast);
+        onParked();
+      })
       .catch((err) => {
         addToast({
           type: "error",

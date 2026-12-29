@@ -103,6 +103,55 @@
         "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
         "type": "string"
       },
+      "OpenSessions": {
+        "description": "What a session that is already open does after a skill is turned off or on.",
+        "oneOf": [
+          {
+            "description": "It uses the change from its next message.",
+            "properties": {
+              "state": {
+                "const": "updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The person types `command` in it first.",
+            "properties": {
+              "command": {
+                "description": "Such as `/reload`.",
+                "type": "string"
+              },
+              "state": {
+                "const": "command",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "command"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The agent must be restarted.",
+            "properties": {
+              "state": {
+                "const": "restart",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "SkillName": {
         "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
         "type": "string",
@@ -150,6 +199,10 @@
         "$ref": "#/$defs/EventId",
         "description": "The one event Activity can undo. For a split, it puts the shared\nfolder back and removes the per-agent copies and the parked copy."
       },
+      "open_sessions": {
+        "$ref": "#/$defs/OpenSessions",
+        "description": "What the agent's sessions that are already open do now."
+      },
       "parked_path": {
         "description": "Where `agent`'s copy now lives, under the parked root, if it was\nparked.",
         "type": [
@@ -183,7 +236,8 @@
       "deployment_id",
       "skill",
       "agent",
-      "copies"
+      "copies",
+      "open_sessions"
     ],
     "title": "AgentOffOutcome",
     "type": "object"
@@ -228,6 +282,55 @@
         "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
         "type": "string"
       },
+      "OpenSessions": {
+        "description": "What a session that is already open does after a skill is turned off or on.",
+        "oneOf": [
+          {
+            "description": "It uses the change from its next message.",
+            "properties": {
+              "state": {
+                "const": "updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The person types `command` in it first.",
+            "properties": {
+              "command": {
+                "description": "Such as `/reload`.",
+                "type": "string"
+              },
+              "state": {
+                "const": "command",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "command"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The agent must be restarted.",
+            "properties": {
+              "state": {
+                "const": "restart",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "SkillName": {
         "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
         "type": "string",
@@ -251,6 +354,17 @@
           }
         ],
         "description": "The event Activity can undo. `None` when the skill was already on."
+      },
+      "open_sessions": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OpenSessions"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What the agent's sessions that are already open do now. `None` when\nthe skill was already on, or the agent's settings still turn it off."
       },
       "restored_path": {
         "description": "Where the copy parked from the agent's folder is again, when an\nearlier turn-off had parked it.",
@@ -6882,6 +6996,55 @@
       "EventId": {
         "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
         "type": "string"
+      },
+      "OpenSessions": {
+        "description": "What a session that is already open does after a skill is turned off or on.",
+        "oneOf": [
+          {
+            "description": "It uses the change from its next message.",
+            "properties": {
+              "state": {
+                "const": "updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The person types `command` in it first.",
+            "properties": {
+              "command": {
+                "description": "Such as `/reload`.",
+                "type": "string"
+              },
+              "state": {
+                "const": "command",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "command"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The agent must be restarted.",
+            "properties": {
+              "state": {
+                "const": "restart",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6905,6 +7068,17 @@
           }
         ],
         "description": "The event written by this request. A copy that already lives in the\nparked folder needs no new event."
+      },
+      "open_sessions": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OpenSessions"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What the open sessions of the agent whose folder it is do now. Absent\nfor the Universal folder, which many agents read, and when nothing moved."
       },
       "parked_path": {
         "description": "Where the directory now lives, under the parked root.",
@@ -9309,6 +9483,55 @@
       "EventId": {
         "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
         "type": "string"
+      },
+      "OpenSessions": {
+        "description": "What a session that is already open does after a skill is turned off or on.",
+        "oneOf": [
+          {
+            "description": "It uses the change from its next message.",
+            "properties": {
+              "state": {
+                "const": "updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The person types `command` in it first.",
+            "properties": {
+              "command": {
+                "description": "Such as `/reload`.",
+                "type": "string"
+              },
+              "state": {
+                "const": "command",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "command"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The agent must be restarted.",
+            "properties": {
+              "state": {
+                "const": "restart",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          }
+        ]
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -9321,6 +9544,17 @@
       "event_id": {
         "$ref": "#/$defs/EventId",
         "description": "The `unpark` event."
+      },
+      "open_sessions": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OpenSessions"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "What the open sessions of the agent whose folder it is do now. Absent\nfor the Universal folder, which many agents read, and when the agent's\nown settings still turn the skill off."
       },
       "restored_path": {
         "description": "Where the directory now lives: the folder it was parked from.",

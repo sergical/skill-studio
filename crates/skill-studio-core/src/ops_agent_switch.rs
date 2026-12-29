@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::agent::agent_writes::label;
 use crate::agent_settings_entries::{lines, CodexRow, Edits, Entry, SettingsEntries};
-use crate::dto::{DeploymentDto, InstalledSkillDto};
+use crate::dto::{DeploymentDto, InstalledSkillDto, OpenSessions};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventRecord};
 use crate::harness::{deployment_visible_to, root_visible_to, HarnessFacts};
@@ -222,6 +222,16 @@ impl Switch {
         rt.scope.global_root_path(Path::new(
             harness_switch::settings_file(&self.agent).unwrap_or_default(),
         ))
+    }
+
+    /// What the agent's open sessions do after this switch was set.
+    pub(crate) fn open_sessions(&self, rt: &Runtime) -> OpenSessions {
+        rt.ports
+            .catalog
+            .get(&self.agent)
+            .map_or(OpenSessions::Restart, |facts| {
+                facts.open_sessions.after_setting.clone()
+            })
     }
 
     fn skill_mds(&self) -> impl Iterator<Item = PathBuf> + '_ {

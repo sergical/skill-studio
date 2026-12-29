@@ -18,7 +18,7 @@ import {
 import { useSkillTurnOff } from "../../hooks/useSkillTurnOff";
 import { useAppStore } from "../../store/appStore";
 import { gitWarningText } from "./skill-location-helpers";
-import { turnOffConfirmText, turnOffSuccessMessage, turnOffView } from "./skill-agent-off-model";
+import { turnedOffToast, turnOffConfirmText, turnOffView } from "./skill-agent-off-model";
 import type { TurnOffAction } from "./skill-agent-off-model";
 
 interface TurnOffForAgentDialogProps {
@@ -45,12 +45,8 @@ export function TurnOffForAgentDialog({
   const handleTurnOff = () => {
     setIsRunning(true);
     turnOff()
-      .then((done) => {
-        addToast({
-          type: "success",
-          title: `${skillName} is off for ${agentLabel}`,
-          message: turnOffSuccessMessage(agentLabel, done),
-        });
+      .then((outcome) => {
+        addToast(turnedOffToast(skillName, request, outcome));
         onTurnedOff();
       })
       .catch((err) => {

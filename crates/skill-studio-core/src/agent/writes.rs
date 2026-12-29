@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
-use crate::dto::{DeploymentDto, Inventory, RestoreRequest};
+use crate::dto::{DeploymentDto, Inventory, OpenSessions, RestoreRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventKind, EventRecord};
 use crate::identity::{DeploymentId, EventId, RootKind};
@@ -96,6 +96,10 @@ pub struct WriteAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub not_tried: Vec<String>,
+    /// For `turn_off` and `turn_on`: what the agent's sessions that are
+    /// already open do now. Tell the person when they must do something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<OpenSessions>,
     /// Things to tell the person, such as a moved folder that git tracks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]

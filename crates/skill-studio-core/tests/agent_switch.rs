@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
-use skill_studio_core::dto::{DeploymentDto, RestoreRequest, ScanRequest};
+use skill_studio_core::dto::{DeploymentDto, OpenSessions, RestoreRequest, ScanRequest};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops;
@@ -162,6 +162,14 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
 
         let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
         assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}: {off:?}");
+        let open_sessions = Some(match agent {
+            "codex" | "grok-build" => OpenSessions::Restart,
+            "pi" => OpenSessions::Command {
+                command: "/reload".into(),
+            },
+            _ => OpenSessions::Updated,
+        });
+        assert_eq!(off.open_sessions, open_sessions, "{agent}: {off:?}");
         assert!(home.join(".agents/skills/alpha/SKILL.md").is_file());
         assert!(home.join(".claude/skills").is_symlink());
 
@@ -186,7 +194,8 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
 
         std::fs::write(&path, text).unwrap();
         agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
-        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        let on = agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(on.open_sessions, open_sessions, "{agent}: {on:?}");
         assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}: turn on");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{agent}");
         std::fs::remove_dir_all(&home).ok();

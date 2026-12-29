@@ -15,8 +15,8 @@ use std::sync::Arc;
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest, SetModeRequest, SkillMode};
 use skill_studio_core::agent::skill_writes::{self, SplitSkillsRequest};
 use skill_studio_core::dto::{
-    AgentOffRequest, DeploymentDto, ListEventsRequest, RestoreCapability, RestoreRequest,
-    ScanRequest, UnparkRequest,
+    AgentOffRequest, DeploymentDto, ListEventsRequest, OpenSessions, ParkRequest,
+    RestoreCapability, RestoreRequest, ScanRequest, UnparkRequest,
 };
 use skill_studio_core::error::ErrorCode;
 use skill_studio_core::harness::HarnessCatalog;
@@ -530,6 +530,12 @@ fn turning_off_pi_keeps_every_other_agent_live_and_parks_the_pi_copy_in_one_even
 
     let parked = parked_pi_slot(&home, &project).join("gamma");
     assert_eq!(outcome.parked_path.as_ref(), Some(&parked));
+    assert_eq!(
+        outcome.open_sessions,
+        OpenSessions::Command {
+            command: "/reload".into()
+        }
+    );
     assert_eq!(std::fs::read(parked.join("SKILL.md")).unwrap(), SKILL_MD);
     assert_eq!(
         std::fs::read_to_string(parked_pi_slot(&home, &project).join(".origin/gamma"))
@@ -823,6 +829,36 @@ fn a_park_step_that_fails_rolls_the_split_back() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: pi's settings hide its global copy; park that copy, then unpark it.
+/// Expect no word on open sessions. Catches "On from the next message" for a
+/// skill that the settings still turn off.
+#[test]
+fn unparking_a_copy_that_pi_settings_hide_does_not_say_it_is_on() {
+    let home = unique_temp_dir("agent_off_unpark_hidden");
+    let copy = home.join(".pi/agent/skills/gamma");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::write(copy.join("SKILL.md"), SKILL_MD).unwrap();
+    std::fs::write(
+        home.join(".pi/agent/settings.json"),
+        r#"{"skills":["-skills/gamma"]}"#,
+    )
+    .unwrap();
+    let rt = runtime(&home, &[]);
+    let copy_id = || {
+        let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+        inventory.skills[0].deployments[0].id.clone()
+    };
+    let deployment_id = copy_id();
+    ops::park(&rt, &ctx(), &ParkRequest { deployment_id }).unwrap();
+
+    let deployment_id = copy_id();
+    let back = ops::unpark(&rt, &ctx(), &UnparkRequest { deployment_id }).unwrap();
+
+    assert_eq!(back.restored_path, copy);
+    assert_eq!(back.open_sessions, None);
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Flow: turn `gamma` off for pi, then unpark the pi copy. Expect the
 /// copy back in pi's folder, a real folder with the original bytes, read by
 /// pi again, and the parked copy gone. Catches a parked copy that Unpark
@@ -843,7 +879,7 @@ fn unparking_the_turned_off_copy_gives_pi_its_skill_back() {
         .find(|d| d.root.kind == RootKind::Parked && Some(&d.path) == outcome.parked_path.as_ref())
         .unwrap();
 
-    ops::unpark(
+    let back = ops::unpark(
         &rt,
         &ctx(),
         &UnparkRequest {
@@ -852,6 +888,7 @@ fn unparking_the_turned_off_copy_gives_pi_its_skill_back() {
     )
     .unwrap();
 
+    assert_eq!(back.open_sessions, Some(outcome.open_sessions));
     let pi_copy = project.join(".pi/skills/gamma");
     assert!(is_real_dir(&pi_copy));
     assert_eq!(std::fs::read(pi_copy.join("SKILL.md")).unwrap(), SKILL_MD);
