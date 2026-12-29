@@ -156,7 +156,7 @@ paths = [".github/workflows/**", ".github/actions/**"]
 adds = '''(?x)
   ^(?!\s*\#) .* \bsecrets\s*(?:\.(?!GITHUB_TOKEN\b)|[\[:)])
   | ^(?!\s*\#) .* \b(?:pull_request_target|workflow_run)\b
-  | ^\s*['"]?(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write(?:-all)?['"]?\s*(?:\#.*)?$
+  | ^\s*['"]?(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write(?:-all)?['"]?\s*[,}]*\s*(?:\#.*)?$
   | ^[^\#]*\{(?:[^}\#]*[\s,{])?['"]?(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write\b
 '''
 

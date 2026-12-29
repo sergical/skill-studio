@@ -452,6 +452,7 @@ class GateTests(GitRepoFixture, unittest.TestCase):
             ('stop', rust, job, job + '        env:\n          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n'),
             ('stop', rust, job, job.replace('contents: read', 'contents: write')),
             ('stop', rust, job, job.replace('\n  contents: read\n  statuses: none', ' {issues: write, contents: write}')),
+            ('stop', rust, job, job.replace('\n  contents: read\n  statuses: none', ' {\n    contents: write, # publish docs\n    issues: write\n  }')),
             ('show', rust, job, job.replace('contents: read', 'contents: read # no contents: write needed') + '      - name: write step summary\n'),
             ('stop', rust, job, 'on: pull_request_target\n' + job),
             ('stop', rust, job, job + '      - uses: someone/new-action@aaa\n'),

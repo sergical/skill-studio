@@ -36,7 +36,7 @@ class ProofTests(GitRepoFixture, unittest.TestCase):
             with patch.object(proof, 'gh') as api:
                 proof.review(args, {'repository': 'example/repo'})
             return api.call_args.args[2]['state']
-        for answer in [{}, {'weakens_checks': 'yes'}, {'weakens_checks': 'maybe'}, {'weakens_checks': 'yes: removes tests'}]:
+        for answer in [{}, {'weakens_checks': 'yes'}, {'weakens_checks': 'maybe'}, {'weakens_checks': 'yes: removes tests'}, {'weakens_checks': 'yes: web.yml:12-14'}]:
             with self.assertRaisesRegex(ValueError, 'remove, skip or weaken'):
                 post(answer)
         weaker = {'weakens_checks': 'yes: .github/workflows/web.yml:12 stops running the browser tests'}
