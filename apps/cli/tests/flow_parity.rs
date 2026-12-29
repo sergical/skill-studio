@@ -897,10 +897,14 @@ fn follow_a_repo(f: &Fixture) {
     // Only what upstream changes from now on arrives.
     git(&["branch", "next"]);
     assert_eq!(follow("fixture/pack/skills/theirs#next")["status"], "ok");
+    // The repo has a newer commit, but not for this skill.
+    git(&["checkout", "-q", "next"]);
+    std::fs::write(upstream.join("skills/other/guide.md"), "Not for theirs").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Change another skill"]);
     let nothing_new = act("pull", "pull_upstream");
     assert_eq!(nothing_new["status"], "ok", "{nothing_new}");
     assert!(nothing_new["event_id"].is_null(), "{nothing_new}");
-    git(&["checkout", "-q", "next"]);
     std::fs::write(theirs.join("guide.md"), "A new guide").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "Add a guide"]);

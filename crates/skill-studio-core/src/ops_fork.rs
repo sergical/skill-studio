@@ -1303,6 +1303,11 @@ fn stage_files(files: Vec<InstallFile>) -> Vec<StageFile> {
         .collect()
 }
 
+/// Whether two folders hold the same files, in any order.
+fn same_files(one: &[StageFile], other: &[StageFile]) -> bool {
+    one.len() == other.len() && one.iter().all(|file| other.contains(file))
+}
+
 /// Makes the saved upstream copy match the version the skill's text was last
 /// synced from, and returns this machine's row for it. Another machine can
 /// have pulled a newer version since, or this one never had a copy.
@@ -1821,12 +1826,16 @@ pub fn pull_upstream(
                 ctx.cancel.as_ref(),
             )?;
             result.to_commit.clone_from(&tree.commit);
-            if result.from_commit == result.to_commit {
+            // Packs compare the saved copy with upstream, so it keeps upstream's own note.
+            let upstream = stage_files(tree.files);
+            // A newer commit can be about another folder in the repo. A draft
+            // from an earlier pull still needs the merge below to replace it.
+            if result.from_commit == result.to_commit
+                || (untouched.is_none() && same_files(&upstream, &base_files))
+            {
                 result.message = Some("Already up to date".into());
                 return Ok(result);
             }
-            // Packs compare the saved copy with upstream, so it keeps upstream's own note.
-            let upstream = stage_files(tree.files);
             let theirs = without_note(upstream.clone());
             let merged = merge_files(&base, &local, &theirs, *keep_mine, &mut result);
             if *keep_mine && !result.conflicts.is_empty() {
