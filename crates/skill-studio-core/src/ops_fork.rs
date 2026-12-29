@@ -17,6 +17,7 @@ use crate::ports::{
     ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, ProcessSpec,
     Runtime, ScopeFs,
 };
+use crate::pulled_dotfiles::dotfiles_steps;
 use crate::{dotagents_ledger, fork_note, lock_file, ops, ops_install, ops_remove};
 
 fn path_is_empty(path: &Path) -> bool {
@@ -1143,6 +1144,11 @@ pub struct PullResult {
     /// resolved and pulled again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<PullDraft>,
+    /// Set when the skill changed and chezmoi keeps it: the commands that bring
+    /// the update into its source, and the templates to edit by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub dotfiles_steps: Option<String>,
     /// An already-current result, what `keep_mine` did, or a desktop editor error.
     pub message: Option<String>,
 }
@@ -1970,6 +1976,7 @@ pub fn pull_upstream(
         }
         session.finish(rt, ctx);
         result.event_id = Some(id);
+        result.dotfiles_steps = dotfiles_steps(rt, &target.live, &live_files, &merged);
         Ok(result)
     })
 }

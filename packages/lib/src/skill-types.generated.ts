@@ -2131,6 +2131,11 @@ export interface PullResult {
    */
   draft?: PullDraft | null;
   /**
+   * Set when the skill changed and chezmoi keeps it: the commands that bring
+   * the update into its source, and the templates to edit by hand.
+   */
+  dotfiles_steps?: string | null;
+  /**
    * An already-current result, what `keep_mine` did, or a desktop editor error.
    */
   message: string | null;

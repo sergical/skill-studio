@@ -28,6 +28,8 @@ Your text stays as it is, and only later changes in that folder arrive. A link t
 
 A fork keeps a small `.skill-upstream.json` file in its folder, with the repository and version it came from. Copy or sync the whole folder to `~/.agents/skills` on the other computer, for example with your dotfiles, and Skill Studio shows it as a fork there and can pull its updates. If your dotfiles tool lists files one by one, add this file. Forks made with an older version get the file at their next pull that brings changes.
 
+If chezmoi manages the skill, a pull changes only the installed copy. Skill Studio then shows the `chezmoi` commands that bring the update into your dotfiles, and names any template to edit by hand. In the app, choose **Copy prompt** in the message and paste it into your agent. Do this before the next `chezmoi apply`, which can put the old text back.
+
 ## CLI
 
 ```sh

@@ -912,8 +912,17 @@ fn follow_a_repo(f: &Fixture) {
     git(&["add", "."]);
     git(&["commit", "-qm", "Add a guide"]);
     git(&["checkout", "-q", "main"]);
+    // The skill lives in dotfiles, so the answer says what to update there.
+    let dotfiles = home.join(".local/share/chezmoi/dot_agents/skills/mine");
+    std::fs::create_dir_all(&dotfiles).unwrap();
+    let chezmoi_adds_the_guide = |pull: &Value| {
+        let steps = pull["data"]["dotfiles_steps"].as_str().unwrap();
+        let add = steps.lines().find(|line| line.contains("chezmoi add"));
+        add.unwrap().contains("guide.md")
+    };
     let pulled = act("pull", "pull_upstream");
     assert_eq!(pulled["data"]["added"], json!(["guide.md"]), "{pulled}");
+    assert!(chezmoi_adds_the_guide(&pulled), "{pulled}");
     assert_eq!(text(), mine);
 
     // No installer has the skill, so Un-fork only stops following.
@@ -931,7 +940,10 @@ fn follow_a_repo(f: &Fixture) {
     git(&["merge", "-q", "next"]);
     let copied = format!("fixture/pack/skills/theirs#{}", commit.trim());
     assert_eq!(follow(&copied)["status"], "ok");
+    // `chezmoi add` would replace a template with its result.
+    std::fs::write(dotfiles.join("guide.md.tmpl"), "{{ .name }}").unwrap();
     let caught_up = act("pull", "pull_upstream");
+    assert!(!chezmoi_adds_the_guide(&caught_up), "{caught_up}");
     assert_eq!(
         caught_up["data"]["added"],
         json!(["guide.md"]),

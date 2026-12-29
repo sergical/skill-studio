@@ -750,6 +750,9 @@ pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
     {
         let _ = writeln!(text, "{message}");
     }
+    if let Some(steps) = &outcome.dotfiles_steps {
+        let _ = writeln!(text, "\n{steps}");
+    }
     Receipt::one(text, outcome.event_id.as_ref())
 }
 

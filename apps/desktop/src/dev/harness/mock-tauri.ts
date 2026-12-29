@@ -153,6 +153,8 @@ interface HarnessControl {
   releaseUpdateCommands(): void;
   /** Makes a fork's pulls wait in a draft until it is resolved. */
   holdPull(skill: string, held: boolean): void;
+  /** Makes a fork's pull say that chezmoi still has the old version. */
+  keepInChezmoi(skill: string): void;
   /** Makes every removal of the skill fail with `reason`, as a folder the CLI cannot delete does.
    * With `partly`, the links to the folder are gone by then, and Undo can bring them back. */
   refuseRemoval(skill: string, reason: string, partly?: boolean): void;
@@ -902,6 +904,7 @@ export function installMockTauri(
 
   /** Forks whose pull waits in a draft. */
   const heldPulls = new Set<string>();
+  const chezmoiSkills = new Set<string>();
 
   function updateCopy(target: z.infer<typeof lifecycleTarget>, name: string) {
     const copies = currentSnapshot.skills.find((s) => s.name === name)?.deployments ?? [];
@@ -2393,7 +2396,10 @@ export function installMockTauri(
               update_commit: null,
               update_commit_at: null,
             }));
-            return { ...pull, ...commits, merged: ["SKILL.md"] };
+            const source = `${HARNESS_HOME}/.local/share/chezmoi/dot_agents/skills/${name}`;
+            const steps = `chezmoi keeps this skill in ${source}. Run:\n  chezmoi add ${HARNESS_HOME}/.agents/skills/${name}/SKILL.md`;
+            const dotfiles_steps = chezmoiSkills.has(name) ? steps : null;
+            return { ...pull, ...commits, merged: ["SKILL.md"], dotfiles_steps };
           }
           return {
             added: [],
@@ -2658,6 +2664,9 @@ export function installMockTauri(
     snapshot: () => currentSnapshot,
     publish,
     updateSkill,
+    keepInChezmoi: (skill) => {
+      chezmoiSkills.add(skill);
+    },
     holdPull: (skill, held) => {
       if (held) heldPulls.add(skill);
       else heldPulls.delete(skill);

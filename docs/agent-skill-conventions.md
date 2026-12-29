@@ -536,6 +536,11 @@ through a dotfiles repo, so another machine knows the skill is a fork.
 - No note is written when the source address holds a login, because the folder can
   end up in a public repo. That fork stays on this machine.
 - A fork made before this note existed gets one at its next pull that changes it.
+- When chezmoi keeps the skill, a pull that changes it also returns
+  `dotfiles_steps`: the `chezmoi` commands that bring the update there. Without them
+  the next `chezmoi apply` puts the old text back while the fork counts as updated.
+  Skill Studio does not run them. It names a templated file to edit by hand, because
+  `chezmoi add` would replace the template with its result.
 
 ## Lifecycle targets and safety
 
