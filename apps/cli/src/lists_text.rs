@@ -1067,6 +1067,7 @@ pub(super) fn events_text(
             RestoreCapability::Reverted { .. } => "undone".to_owned(),
             RestoreCapability::BackupExpired { .. } => "too old to undo".to_owned(),
             RestoreCapability::NotCompleted { status } => status.clone(),
+            RestoreCapability::NoInverse if event.status == "failed" => event.status.clone(),
             RestoreCapability::NoInverse | RestoreCapability::UnknownKind => "-".to_owned(),
         };
         let undo = match also(event) {

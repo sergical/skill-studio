@@ -19,6 +19,13 @@ check_cli() {
     fi
   done
 }
+# Each agent that loads the skill now and its mode, one `agent mode` per line,
+# as an agent reads it over MCP.
+readers() {
+  "$control" mcp skill "{\"name\":\"$1\"}" | tail -n +2 | python3 -c 'import json, sys
+for copy in json.load(sys.stdin)["copies"]:
+    for agent, mode in copy["agents"].items(): print(agent, mode)'
+}
 skill=bench-skill-00
 installed="$run/home/.agents/skills/$skill/SKILL.md"
 check_cli pack add "$(cat "$run/pack-url")" --skill "$skill"
@@ -42,6 +49,16 @@ check_cli park "$skill"
 [[ ! -e "$installed" ]]
 check_cli unpark "$skill"
 grep -F 'Revision 1.' "$installed"
+on=$(readers "$skill")
+grep -Fx 'codex auto' <<< "$on"
+check_cli invocation "$skill" --manual
+[[ $(readers "$skill") == "${on//auto/manual}" ]]
+check_cli undo
+[[ $(readers "$skill") == "$on" ]]
+check_cli turn-off "$skill" --agent codex
+[[ $(readers "$skill") == "$(grep -v '^codex ' <<< "$on")" ]]
+check_cli turn-on "$skill" --agent codex
+[[ $(readers "$skill") == "$on" ]]
 check_cli remove "$skill"
 [[ ! -e "$installed" ]]
 check_cli pack add sergical/skill-studio-fixtures --ref v1.1.0 --skill fixture-greeting

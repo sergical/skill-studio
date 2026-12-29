@@ -447,7 +447,7 @@ fn run_op_envelope_with_cancel<T: Outcome + serde::Serialize + schemars::JsonSch
             rt.ports.scan_memo = scan_memo;
             let ctx = OpContext::with_cancel(correlation_id, cancel);
             let result = call(&rt, &ctx);
-            if result.as_ref().is_ok_and(Outcome::changed) {
+            if T::reports_change(&result) {
                 skill_studio_host::telemetry::record_feature_used(operation);
             }
             ResultEnvelope::from_result(operation, &rt.scope, &ctx, result)

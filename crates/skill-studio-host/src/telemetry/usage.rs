@@ -208,7 +208,39 @@ fn feature(operation: Operation) -> Option<&'static str> {
         Operation::FixSkill | Operation::ApplyFrontmatterRepair => Some("fix"),
         Operation::RestoreEvent => Some("undo"),
         Operation::Fork => Some("fork"),
-        _ => None,
+        // No `_`: a new operation compiles only once it is in one of the lists.
+        Operation::Scan
+        | Operation::Diagnose
+        | Operation::Status
+        | Operation::Show
+        | Operation::Capabilities
+        | Operation::Harnesses
+        | Operation::PreviewFrontmatterRepair
+        | Operation::ListEvents
+        | Operation::DiagnoseConflict
+        | Operation::InstallPreferences
+        | Operation::Doctor
+        | Operation::Outdated
+        | Operation::SweepQuarantine
+        | Operation::Split
+        | Operation::SkillUsage
+        | Operation::Library
+        | Operation::Extras
+        | Operation::SkillLinks
+        | Operation::Listing
+        | Operation::SkillSessions
+        | Operation::Invocation
+        | Operation::ReportProblem
+        | Operation::Review
+        | Operation::ReviewDue
+        | Operation::PackList
+        | Operation::PackShow
+        | Operation::PackRestore
+        | Operation::Unfork
+        | Operation::PackSwitchSource
+        | Operation::PackExport
+        | Operation::RecoveryList
+        | Operation::RecoveryDrop => None,
     }
 }
 

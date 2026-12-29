@@ -2755,7 +2755,8 @@ fn run_restore(
 
 /// Reverses the change `event_id` names, or else the last user change, and the rest of its park or unpark when
 /// that change parked or turned on several skills. Automatic rows and already-reverted rows
-/// do not select an older change over a newer user action without an inverse.
+/// do not select an older change over a newer user action without an inverse. A failed run
+/// that changed nothing is passed over.
 fn run_undo(
     scope: &ScopeArgs,
     event_id: Option<String>,
@@ -2799,7 +2800,13 @@ fn latest_undo_request(
         let events = ops::list_events(rt, ctx, &list_req)?;
         let page_len = events.len();
         let last_id = events.last().map(|event| event.id.clone());
-        if let Some(found) = events.into_iter().find(|event| {
+        // A failed run that changed nothing: the last change is an older one.
+        let changed_nothing = |event: &skill_studio_core::dto::EventDto| {
+            event.status == "failed"
+                && event.restore == skill_studio_core::dto::RestoreCapability::NoInverse
+        };
+        let mut changes = events.into_iter().filter(|event| !changed_nothing(event));
+        if let Some(found) = changes.find(|event| {
             use skill_studio_core::dto::RestoreCapability;
             use skill_studio_core::events::EventKind;
             !matches!(
@@ -3300,7 +3307,11 @@ fn run_outdated(
 /// `.agents/skills` quarantine directory is swept the next time that
 /// project's own `remove` runs.
 fn run_sweep_quarantine(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
-    let rt = match build_runtime_write::<()>(scope, Operation::SweepQuarantine, json) {
+    let rt = match build_runtime_write::<ops::QuarantineSwept>(
+        scope,
+        Operation::SweepQuarantine,
+        json,
+    ) {
         Ok(rt) => rt,
         Err(code) => return code,
     };

@@ -213,6 +213,9 @@ pub enum OpStatus {
 ///
 /// Invariant: a `Partial` outcome maps to exit status 4 even though no
 /// error was raised.
+///
+/// `()` does not implement it, on purpose: an operation that answers nothing
+/// could change a skill without anyone counting it.
 pub trait Outcome {
     /// Lists in the serialized value and their stable row keys.
     /// A view pages, projects and counts the first list by default.
@@ -240,6 +243,18 @@ pub trait Outcome {
     /// calls answers for them.
     fn changed(&self) -> bool {
         self.event_id().is_some() || !self.event_ids().is_empty()
+    }
+
+    /// [`Self::changed`] for a finished call. A failed one changed something
+    /// only when it is a batch and some of its items worked.
+    fn reports_change(result: &Result<Self, CoreError>) -> bool
+    where
+        Self: Sized,
+    {
+        match result {
+            Ok(value) => value.changed(),
+            Err(error) => error.some_items_changed(),
+        }
     }
 
     /// All undoable events when this operation can write one event per skill copy.
@@ -547,10 +562,20 @@ impl Outcome for OutdatedReport {
         self.completeness.into()
     }
 }
-/// `sweep_quarantine` has no outcome payload of its own - it either prunes
-/// the cap or returns an error - so it wraps in an envelope over `()`,
-/// taking every `Outcome` default (always `Ok`, no event).
-impl Outcome for () {}
+/// Whether a batch changed something, when its items stay outside
+/// [`Runtime::run`] so that a failure keeps the ones that worked.
+pub(crate) struct BatchChanged(pub bool);
+impl Outcome for BatchChanged {
+    fn changed(&self) -> bool {
+        self.0
+    }
+}
+/// The Activity event of a change that answers nothing else.
+impl Outcome for EventId {
+    fn event_id(&self) -> Option<EventId> {
+        Some(self.clone())
+    }
+}
 /// Answers read from sources and the review dates kept for skills.
 impl<K, V> Outcome for std::collections::BTreeMap<K, V> {}
 /// Skills handled together, each with its own result.
@@ -2216,6 +2241,7 @@ fn process_entries(
         let studio_disabled = cx.forced_disabled_by == Some(DisabledBy::StudioMoved);
 
         let (owner_kind, owner_id) = classify_owner(&OwnerClassifyContext {
+            fs: cx.fs,
             home: cx.home,
             kind: &cx.target.kind,
             scope: &cx.target.scope,
@@ -3268,6 +3294,7 @@ fn path_is_under_universal_skills(path: &Path) -> bool {
 /// its freshly derived id, and its freshly computed content fingerprint),
 /// not just the root it was found in.
 struct OwnerClassifyContext<'a> {
+    fs: &'a dyn ScopeFs,
     /// Scope home, for the fork registry's default path
     /// (`<home>/.agents/skills/<name>`).
     home: &'a Path,
@@ -3303,8 +3330,8 @@ struct OwnerClassifyContext<'a> {
 /// content-matched deployment the Copy installer recorded) > `Ambiguous`
 /// (both the dotagents ledger and the skills.sh lock file claim the same
 /// name) > `Dotagents` / `WildcardDotagents` (named vs. wildcard
-/// `agents.toml` row) > `SkillsSh` > `InRepo` (a `.git` ancestor) >
-/// `Manual`.
+/// `agents.toml` row) > `SkillsSh` > `Fork` (known only from the note in its
+/// folder) > `InRepo` (a `.git` ancestor) > `Manual`.
 ///
 /// The dotagents and skills.sh ledgers only ever apply to a deployment
 /// rooted directly in the universal or parked root: a per-harness
@@ -3454,6 +3481,18 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
             cx.skill_name,
         );
         return (LifecycleOwnerKind::SkillsSh, Some(owner));
+    }
+
+    // A fork from another machine has no registry row here, only the note in
+    // its folder. It counts after the ledgers: a skill that an installer lists
+    // is no fork, its publisher shipped the note.
+    if matches!(cx.scope, RootScope::Global)
+        && !cx.is_link
+        && cx.skill_dir == cx.home.join(".agents/skills").join(cx.skill_name)
+        && crate::fork_note::read_note(cx.fs, cx.skill_dir).is_some()
+    {
+        let owner = owner_id("global", None, cx.skill_name);
+        return (LifecycleOwnerKind::Fork, Some(owner));
     }
 
     // A universal folder that no ledger names stays `Manual`: dotagents
@@ -6519,7 +6558,10 @@ fn restore_rows(
             rows.len(),
             not_undone.join(", ")
         );
-        return Err(error.with_completed_events(undone));
+        let changed = !undone.is_empty();
+        return Err(error
+            .with_completed_events(undone)
+            .after_batch_changes(changed));
     }
     if outcomes.is_empty() {
         return Err(CoreError::new(
@@ -6662,7 +6704,7 @@ fn undone_with_batch(
         || (row.kind() == Some(crate::events::EventKind::Remove)
             && row.reverted_by.is_none()
             // The remove itself recorded that nothing changed; a later edit is not its work.
-            && row.payload.get(crate::events::ROLLED_BACK_PAYLOAD_KEY).is_none()
+            && !row.changed_nothing()
             // A row this cannot read is tried, so its error is shown.
             && crate::ops_remove::removal_progress(rt, store, row)
                 .map_or(true, |progress| progress.changed))
@@ -6868,6 +6910,17 @@ fn restore_event_body(
             return Err(CoreError::new(
                 ErrorCode::AlreadyReverted,
                 format!("Event {} was already undone", target.id.0),
+            ))
+        }
+        crate::dto::RestoreCapability::NoInverse if target.changed_nothing() => {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "The {} of {} did not go through. {}",
+                    target.kind,
+                    target.skill,
+                    crate::events::CHANGED_NOTHING_REASON
+                ),
             ))
         }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
@@ -8140,6 +8193,7 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences, install_revision_copy};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
+pub use crate::ops_remove::QuarantineSwept;
 pub use crate::ops_remove::{remove, remove_batch, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
@@ -8220,7 +8274,7 @@ pub fn unpark_batch(
 
 type BatchProgress<T> = (Vec<T>, Option<crate::dto::BatchFailure>, Vec<SkillName>);
 
-fn run_batch<T>(
+fn run_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
@@ -8242,7 +8296,7 @@ fn run_batch<T>(
 /// Runs `run` on each resolved copy in order, inside one operation trace.
 /// A failure after resolution keeps the earlier results and names the
 /// failed item and the items not tried.
-fn run_resolved_batch<T>(
+fn run_resolved_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
@@ -8260,13 +8314,20 @@ fn run_resolved_batch<T>(
     let result = rt.run(operation, ctx, || {
         resolved = resolve()?;
         for (index, (_, id)) in resolved.iter().enumerate() {
-            items.push(run(id.clone()).inspect_err(|_| failed_item = Some(index))?);
+            match run(id.clone()) {
+                Ok(item) => items.push(item),
+                Err(error) => {
+                    failed_item = Some(index);
+                    let changed = items.iter().any(Outcome::changed);
+                    return Err(error.after_batch_changes(changed));
+                }
+            }
         }
-        Ok(())
+        Ok(BatchChanged(items.iter().any(Outcome::changed)))
     });
     ctx.set_batch(None);
     match result {
-        Ok(()) => Ok((items, None, Vec::new())),
+        Ok(_) => Ok((items, None, Vec::new())),
         Err(error) => {
             let Some(index) = failed_item else {
                 return Err(error);
@@ -8323,7 +8384,7 @@ pub(crate) fn unpark_targets(
     })
 }
 
-fn run_target_batch<T>(
+fn run_target_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
@@ -8813,7 +8874,7 @@ pub fn unlist_parked_dotagents(
     rt: &Runtime,
     ctx: &OpContext,
     deployment_id: &DeploymentId,
-) -> Result<(), CoreError> {
+) -> Result<TakenOutOfDotagents, CoreError> {
     rt.run(Operation::Remove, ctx, || {
         ctx.checkpoint()?;
         let session = crate::ports::MutationSession::begin_for_deployment(rt, ctx, deployment_id);
@@ -8872,8 +8933,19 @@ pub fn unlist_parked_dotagents(
             return Err(CoreError::new(e.code, message).at(&deployment.path));
         }
         session.finish(rt, ctx);
-        Ok(())
+        Ok(TakenOutOfDotagents)
     })
+}
+
+/// [`unlist_parked_dotagents`] changed `agents.toml`. It names no event,
+/// because it writes none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TakenOutOfDotagents;
+
+impl Outcome for TakenOutOfDotagents {
+    fn changed(&self) -> bool {
+        true
+    }
 }
 
 /// What [`park_found_copy`] left behind.
@@ -11478,10 +11550,11 @@ mod tests {
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let ctx = OpContext::uncancellable(CorrelationId("c-noop".into()));
 
-            let result: Result<(), crate::error::CoreError> = rt.run(Operation::Scan, &ctx, || {
-                fake_clock.advance(Duration::from_millis(42));
-                Ok(())
-            });
+            let result: Result<BatchChanged, crate::error::CoreError> =
+                rt.run(Operation::Scan, &ctx, || {
+                    fake_clock.advance(Duration::from_millis(42));
+                    Ok(BatchChanged(false))
+                });
             result.unwrap();
 
             let records = telemetry.records();
@@ -11705,7 +11778,8 @@ mod tests {
             // A body that files no timing of its own: without the fix,
             // `Runtime::run` would leave the planted `install` timing in
             // `ctx` untouched and attribute it to this `doctor` call.
-            rt.run(Operation::Doctor, &ctx, || Ok(())).unwrap();
+            rt.run(Operation::Doctor, &ctx, || Ok(BatchChanged(false)))
+                .unwrap();
 
             let records = telemetry.records();
             assert_eq!(records.len(), 1);
@@ -11733,8 +11807,8 @@ mod tests {
                     elapsed_ms: step.elapsed_ms,
                     steps: vec![step],
                 });
-                rt.run(Operation::Scan, &ctx, || Ok(()))?;
-                Ok(())
+                rt.run(Operation::Scan, &ctx, || Ok(BatchChanged(false)))?;
+                Ok(BatchChanged(false))
             })
             .unwrap();
 

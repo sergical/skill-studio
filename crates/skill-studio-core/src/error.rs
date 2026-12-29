@@ -153,6 +153,7 @@ pub struct CoreError {
 
 #[derive(Debug, Clone, Default)]
 struct BatchErrorDetails {
+    some_items_changed: bool,
     completed_event_ids: Vec<crate::identity::EventId>,
     errors: Vec<ErrorEntry>,
 }
@@ -237,6 +238,25 @@ impl CoreError {
                 .completed_event_ids = ids;
         }
         self
+    }
+
+    /// Says whether other items of the batch this error ended did change. One
+    /// operation's own failure never sets it: `completed_events` can name an
+    /// event that only keeps an Undo backup.
+    pub(crate) fn after_batch_changes(mut self, changed: bool) -> Self {
+        if changed {
+            self.batch
+                .get_or_insert_with(Default::default)
+                .some_items_changed = true;
+        }
+        self
+    }
+
+    /// True when a batch changed some items and failed on another.
+    pub fn some_items_changed(&self) -> bool {
+        self.batch
+            .as_deref()
+            .is_some_and(|details| details.some_items_changed)
     }
 
     /// The changes written before this error, oldest first.

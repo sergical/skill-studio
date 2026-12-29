@@ -1535,7 +1535,7 @@ pub struct OpRecord {
     pub correlation_id: CorrelationId,
     /// Whether it succeeded, and the error code if not.
     pub outcome: OpOutcome,
-    /// Whether its result reports a change ([`crate::ops::Outcome::changed`]).
+    /// Whether it changed something ([`crate::ops::Outcome::reports_change`]).
     pub changed: bool,
     /// Elapsed time and step timings, as filed through [`OpContext::record_timing`].
     /// Empty `steps` when the op failed before recording them.
@@ -1852,6 +1852,10 @@ pub struct Runtime {
     pub scope: NormalizedScope,
     /// The ports every operation uses.
     pub ports: Ports,
+    /// Per folder already asked, the Node.js version there when it is too
+    /// old for the skills CLI, so a batch asks once.
+    pub(crate) too_old_node_in:
+        Arc<std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<String>>>>,
 }
 
 impl Runtime {
@@ -1869,6 +1873,7 @@ impl Runtime {
             ports,
             fork_remote: None,
             pack_remote: None,
+            too_old_node_in: Arc::default(),
         })
     }
 
@@ -1949,7 +1954,7 @@ impl Runtime {
                 operation,
                 correlation_id: ctx.correlation_id.clone(),
                 outcome,
-                changed: result.as_ref().is_ok_and(crate::ops::Outcome::changed),
+                changed: T::reports_change(&result),
                 timing: timing.clone(),
                 nested,
                 scanned_skill_counts,

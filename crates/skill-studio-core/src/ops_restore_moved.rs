@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use crate::events::{EventDraft, EventKind, EventStatus};
 use crate::harness::DisabledBy;
-use crate::identity::{DeploymentId, LifecycleOwnerKind, RootScope, MOVE_ASIDE_DIR_NAME};
+use crate::identity::{DeploymentId, EventId, LifecycleOwnerKind, RootScope, MOVE_ASIDE_DIR_NAME};
+use crate::ops::{Operation, Outcome};
 use crate::ports::{confine, ExclusiveGuard, FileKind, MutationSession};
 use crate::{CoreError, ErrorCode, OpContext, Runtime};
 
@@ -15,6 +16,22 @@ pub fn restore_moved_deployment(
     ctx: &OpContext,
     id: &DeploymentId,
 ) -> Result<PathBuf, CoreError> {
+    rt.run(Operation::TurnOnForAgent, ctx, || move_back(rt, ctx, id))
+        .map(|moved| moved.path)
+}
+
+struct MovedBack {
+    event_id: EventId,
+    path: PathBuf,
+}
+
+impl Outcome for MovedBack {
+    fn event_id(&self) -> Option<EventId> {
+        Some(self.event_id.clone())
+    }
+}
+
+fn move_back(rt: &Runtime, ctx: &OpContext, id: &DeploymentId) -> Result<MovedBack, CoreError> {
     let mut session = MutationSession::begin_for_deployment(rt, ctx, id)?;
     let copy = session.resolve_exact(id)?;
     let source = copy.path.clone();
@@ -79,7 +96,10 @@ pub fn restore_moved_deployment(
         .finish(&session.guard, &event_id, status, None)?;
     result?;
     session.finish(rt, ctx);
-    Ok(destination)
+    Ok(MovedBack {
+        event_id,
+        path: destination,
+    })
 }
 
 fn restore_path(

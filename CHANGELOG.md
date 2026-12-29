@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Added
+
+- A fork remembers where it came from in its own folder, in a small `.skill-upstream.json` file. Copy the folder to another computer, for example with your dotfiles, and the skill is a fork there too, with its updates.
+
 ### Changed
 
 - Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.
@@ -14,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- An update that fails and changes nothing, for example with no network, no longer offers Undo. Before, Undo refused and said the file had changed. `skill-studio undo` now takes back the last change before it.
 - The app asks before an update replaces your edits in a dotagents skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
 - Skill Studio reads OpenCode's rules about skills as OpenCode does: rules for one of its agents, such as Build, `opencode.json` files in the folders above a project, both permission formats, `opencode.jsonc`, and `.opencode` folders. When you turn a skill off or on, Skill Studio names each repo and each OpenCode agent where that does not hold, and the file that decides. Before, it could say "Turned off" while OpenCode still loaded the skill.
 - A skill goes off for OpenCode also when your settings are in `opencode.jsonc`: Skill Studio writes an `opencode.json` beside it and leaves your file as it is. It refuses only when rules in other files would win everywhere, and names those files.
