@@ -5,6 +5,19 @@ it, did the agent see its description, and is anything broken. Every page
 answers one of them, in the same words and the same shapes as the others.
 Read this before you add a page, a card or a string.
 
+## Before you design
+
+- Write one line for the page's or list's purpose and one for what a person must
+  see at a glance. Derive the spacing and the variants from those lines, not
+  from the layout that is there now.
+- Reuse the cells, chips and markers of the sibling pages. The dashboard, the
+  lists and the matrix share one vocabulary. Let color and icons carry the
+  meaning, with the words in tooltips.
+- Judge each screenshot by eye: is it centred, balanced and aligned with its
+  neighbours? Measurements that pass do not answer that.
+- Never ask for a skills.sh API key in the app. The store works through the
+  hosted proxy; `skills_sh_api_key` in the settings file is for developers.
+
 ## Words
 
 Use these words in every string a person reads. Code identifiers may keep

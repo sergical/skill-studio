@@ -55,7 +55,9 @@ full set locally; `--file <path>` with `--all-features` checks one module.
 
 Parallel worktree builds once filled 156 GB in a night. These rules are firm:
 
-- **One build folder per worktree, outside the checkout.** Set once per machine
+- **One build folder per worktree, outside the checkout.** If `mbx doctor` says
+  its Cargo shim is active, mbx already does this and prunes old builds (`mbx gc`
+  does it at once), so leave `build-dir` unset. Without mbx, set once per machine
   in `~/.cargo/config.toml`:
 
   ```toml
@@ -71,7 +73,7 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
   `docs/perf/README.md`): worktrees that share a `target/` overwrite each
   other's binaries.
 
-- **Old build folders go automatically.** Cargo never deletes them;
+- **Without mbx, a job removes old build folders.** Cargo never deletes them;
   `tools/cargo-build-gc.pl` does, and its header gives the limits and what it
   leaves alone. Run it every 15 minutes from launchd, or once with
   `pnpm run clean:target`.
@@ -90,8 +92,8 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
   `--workspace --all-features` and narrow with `--test <file>` or a test-name
   filter. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
 - **Stay above the free-disk floor.** Do not start a build below 30 GB free.
-  Run `pnpm run clean:target` yourself first; it only empties build folders
-  that nobody uses, so it needs no approval. If less than 30 GB is free after
+  Run `mbx gc`, or `pnpm run clean:target` without mbx, yourself first; it only
+  empties build folders that nobody uses, so it needs no approval. If less than 30 GB is free after
   the cleanup, start no build: finish the work that needs none, and say which
   checks did not run and why. Do not ask the owner to free space.
   Run at most 2 Rust builds at once.
@@ -218,6 +220,9 @@ Do not add these tests:
     the rules above and put the script in the PR. A new flow compares with
     the way users reached the same result before, or says that its first
     numbers are the baseline.
+  - The product goal is about 100 times less time and tokens than doing the job
+    by hand, counted for a correct, finished job with its retries. "About the
+    same" and "2 times faster" do not count as value.
   - A cost that goes up needs a reason in the PR. A cost that can go down
     without losing what the user sees is a review finding, not a follow-up.
 - Undo: a model checker tries every order of Undo's steps, with a crash
@@ -306,6 +311,9 @@ an issue:
    `Needed from you and why` section.
 
 ## Reference docs
+
+Do not add a document for the decision behind one feature or component. Put the
+reason in the PR description; `docs/` holds what applies across the system.
 
 - [Machine requirements](docs/capabilities.md) lists what each feature needs
   and what users see when a requirement is missing.
