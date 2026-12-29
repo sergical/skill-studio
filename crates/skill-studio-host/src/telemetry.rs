@@ -94,7 +94,7 @@ impl Consent {
     /// `env` can force the process off for its whole life; a saved off still
     /// wins on each check, and a missing choice does not.
     pub fn for_server(home: std::path::PathBuf, env: &TelemetryProcessEnv) -> Self {
-        Self::with_home(headless_consent(true, env), home)
+        Self::with_home(consent_with_env(true, env), home)
     }
 
     /// The current value.
@@ -1125,7 +1125,7 @@ Skill Studio sends crash reports and anonymized traces. They leave out skill nam
 Agents can also send written feedback about Skill Studio through Sentry without a separate prompt. \
 Turn this off with `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0, or DO_NOT_TRACK=1.";
 
-/// The process environment that can force CLI and MCP telemetry off.
+/// The process environment that can force telemetry off.
 /// Passed in, not read here, so a test does not depend on the machine's `CI`.
 #[derive(Debug, Clone, Default)]
 pub struct TelemetryProcessEnv {
@@ -1148,9 +1148,10 @@ impl TelemetryProcessEnv {
     }
 }
 
-/// Whether this CLI or MCP process sends. A saved off wins. `DO_NOT_TRACK=1`,
-/// a set `CI`, and `SKILL_STUDIO_TELEMETRY=0` each force off.
-pub fn headless_consent(registry_allows: bool, env: &TelemetryProcessEnv) -> bool {
+/// Whether this process sends: the CLI, the MCP server or the desktop app. A
+/// saved off wins. `DO_NOT_TRACK=1`, a set `CI`, and `SKILL_STUDIO_TELEMETRY=0`
+/// each force off.
+pub fn consent_with_env(registry_allows: bool, env: &TelemetryProcessEnv) -> bool {
     env_block(env).is_none() && registry_allows
 }
 
@@ -2105,7 +2106,7 @@ mod tests {
         let leases = tempfile::tempdir().expect("leases");
         let env = TelemetryProcessEnv::default();
         assert_eq!(telemetry_status_line(home.path(), &env), "on");
-        assert!(headless_consent(true, &env));
+        assert!(consent_with_env(true, &env));
 
         let blocked = [
             (
@@ -2131,7 +2132,7 @@ mod tests {
             ),
         ];
         for (env, line) in blocked {
-            assert!(!headless_consent(true, &env), "{line}");
+            assert!(!consent_with_env(true, &env), "{line}");
             assert_eq!(telemetry_status_line(home.path(), &env), line);
         }
 
@@ -2790,18 +2791,20 @@ mod tests {
     }
 
     #[test]
-    fn a_headless_doctor_scan_reports_its_count_on_the_doctor_trace() {
+    fn a_headless_doctor_scan_reports_its_rounded_count_on_the_doctor_trace() {
         use sentry::protocol::ItemContainer;
         use skill_studio_core::ports::{OpContext, Runtime};
 
         let home = tempfile::tempdir().expect("fixture home");
-        let skill = home.path().join(".agents/skills/fixture-skill");
-        std::fs::create_dir_all(&skill).expect("create fixture skill folder");
-        std::fs::write(
-            skill.join("SKILL.md"),
-            "---\nname: fixture-skill\ndescription: A fixture skill.\n---\n",
-        )
-        .expect("write fixture skill");
+        for name in ["first-skill", "second-skill"] {
+            let skill = home.path().join(".agents/skills").join(name);
+            std::fs::create_dir_all(&skill).expect("create fixture skill folder");
+            std::fs::write(
+                skill.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: A fixture skill.\n---\n"),
+            )
+            .expect("write fixture skill");
+        }
         let options = client_options(
             "https://examplePublicKey@o0.ingest.sentry.io/0"
                 .parse()
@@ -2846,9 +2849,40 @@ mod tests {
             .filter(|metric| metric.name == "skill_studio.scan.skills")
             .collect();
         assert_eq!(counts.len(), 1);
+        // Two skills, sent as the start of the range 1 to 9.
         assert!((counts[0].value - 1.0).abs() < f64::EPSILON);
         assert_eq!(counts[0].trace_id, trace.trace_id);
         assert_eq!(counts[0].span_id, Some(trace.span_id));
+    }
+
+    #[test]
+    fn desktop_startup_sends_rounded_skill_and_project_counts() {
+        use sentry::protocol::ItemContainer;
+
+        let options = client_options(
+            "https://examplePublicKey@o0.ingest.sentry.io/0"
+                .parse()
+                .expect("fixture DSN"),
+            Surface::Desktop,
+            "9.9.9",
+            Consent::new(true),
+        );
+        let envelopes = sentry::test::with_captured_envelopes_options(
+            || record_desktop_startup(std::time::Duration::from_millis(5), 371, 5, 12),
+            options,
+        );
+        let log = envelopes
+            .iter()
+            .flat_map(Envelope::items)
+            .find_map(|item| match item {
+                EnvelopeItem::ItemContainer(ItemContainer::Logs(logs)) => logs
+                    .iter()
+                    .find(|log| log.body == "Desktop inventory loaded"),
+                _ => None,
+            })
+            .expect("startup log");
+        assert_eq!(log.attributes["skills"], 200_u64.into());
+        assert_eq!(log.attributes["projects"], 10_u64.into());
     }
 
     #[test]
