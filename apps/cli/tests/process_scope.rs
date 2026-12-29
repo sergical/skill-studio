@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 
 use headless::{cli, cli_with_env, mcp, mcp_with_env};
 use serde_json::{json, Value};

@@ -8,6 +8,7 @@ license = "MIT"
 # `tauri dev` runs plain `cargo run`; with two bins (this one and `schema`)
 # cargo needs to be told which one is the app.
 default-run = "skill-studio-desktop"
+autotests = false
 
 # The CLI at apps/cli also publishes a binary called `skill-studio`.
 # Both crates write into the one workspace target directory, so without
@@ -119,3 +120,15 @@ proptest = "1"
 skill-studio-mcp = { path = "../../mcp" }
 similar = "3.2.1"
 tokio = { version = "1", features = ["test-util"] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "core_scan_parity"
+path = "tests/core_scan_parity.rs"
+
+[[test]]
+name = "park_parity"
+path = "tests/park_parity.rs"

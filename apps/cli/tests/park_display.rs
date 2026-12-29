@@ -1,16 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-#[path = "support/park_display.rs"]
-mod fixture;
+use crate::park_display_fixture as fixture;
 
 fn command(home: &Path) -> Command {
     let mut cmd = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home);

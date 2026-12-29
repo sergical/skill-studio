@@ -50,7 +50,7 @@ jobs:
       - name: Repeat isolated CLI and MCP home tests
         run: |
           for attempt in $(seq 1 10); do
-            cargo test --workspace --all-features home_flag_writes_nothing_outside_the_given_directory -- --exact
+            cargo test --workspace --all-features envelope::home_flag_writes_nothing_outside_the_given_directory -- --exact
             cargo test --workspace --all-features skill_studio_home_env_var_never_touches_the_real_data_root -- --exact
           done
       # The generated TypeScript wire types come from the `schema` Rust binary,

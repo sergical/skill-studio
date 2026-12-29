@@ -20,6 +20,7 @@
 //! the two sides actually share one database rather than merely agreeing on
 //! a schema.
 
+#[path = "cli_binary/mod.rs"]
 mod cli_binary;
 
 use std::path::{Path, PathBuf};
