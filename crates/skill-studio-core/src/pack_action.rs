@@ -754,10 +754,14 @@ impl ReplacedFolders {
         };
         let shared = hash(&self.shared)?;
         let home = &rt.scope.home.lexical;
+        let fs = rt.ports.fs.as_ref();
+        let untouched_eve = |copy| {
+            crate::skills_cli_agents::is_untouched_eve_copy(fs, &self.shared, copy) == Some(true)
+        };
         let differing: Vec<String> = self
             .copies
             .iter()
-            .filter(|copy| hash(copy) != Some(shared))
+            .filter(|copy| hash(copy) != Some(shared) && !untouched_eve(copy))
             .map(|copy| {
                 copy.strip_prefix(home).map_or_else(
                     |_| copy.display().to_string(),

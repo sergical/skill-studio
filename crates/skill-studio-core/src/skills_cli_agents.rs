@@ -4,6 +4,7 @@
 //! not. `ops::remove` backs up each of these before the CLI runs, so Undo can bring back a
 //! folder or link Skill Studio does not scan.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::identity::RootScope;
@@ -298,4 +299,59 @@ fn recorded_eve_subagent_folders(
             folder.join(cli_sanitize_name(subagent)).join("skills")
         })
         .collect()
+}
+
+/// A header value; every number is a float, since the CLI writes `1.0` back as `1`.
+#[derive(PartialEq, serde::Deserialize)]
+#[serde(untagged)]
+enum HeaderValue {
+    Null,
+    Bool(bool),
+    Number(f64),
+    Text(String),
+    List(Vec<Self>),
+    Map(BTreeMap<String, Self>),
+}
+
+/// `Some(true)` when `copy` is an Eve folder's copy of `shared` as the CLI wrote it. For Eve it
+/// keeps six header keys of `SKILL.md`, writes them again as YAML, and drops one blank line
+/// before the body (`stripIgnoredEveFrontmatter` in skills CLI 1.8.1).
+pub(crate) fn is_untouched_eve_copy(
+    fs: &dyn crate::ports::ScopeFs,
+    shared: &Path,
+    copy: &Path,
+) -> Option<bool> {
+    let project = shared.ancestors().nth(3)?;
+    let folder = copy.parent()?.strip_prefix(project).ok()?.to_str()?;
+    let folder: Vec<&str> = folder.split('/').collect();
+    if !matches!(
+        folder[..],
+        ["agent", "skills"] | ["agent", "subagents", _, "skills"]
+    ) {
+        return None;
+    }
+    let without_line = |text: &str| {
+        let rest = text.strip_prefix("\r\n").or(text.strip_prefix('\n'));
+        rest.unwrap_or(text).to_string()
+    };
+    let read = |dir: &Path| {
+        let bytes = fs.read_capped(&dir.join("SKILL.md"), crate::ops::SKILL_MD_MAX_BYTES);
+        let text = String::from_utf8(bytes.ok()?).ok()?;
+        let fenced = text.trim_start_matches('\u{feff}').strip_prefix("---");
+        let Some((header, body)) = fenced.and_then(|rest| rest.split_once("\n---")) else {
+            return Some((BTreeMap::new(), text));
+        };
+        let header: Option<BTreeMap<String, HeaderValue>> = crate::yaml::from_str(header).ok()?;
+        Some((header.unwrap_or_default(), without_line(body)))
+    };
+    let (mut header, body) = read(shared)?;
+    header.retain(|key, value| match key.as_str() {
+        "name" | "description" | "license" => matches!(value, HeaderValue::Text(_)),
+        "version" => matches!(value, HeaderValue::Text(_) | HeaderValue::Number(_)),
+        "metadata" => matches!(value, HeaderValue::Map(_)),
+        key => key == "compatibility",
+    });
+    let no_skill_md = [("SKILL.md".into(), None)].into();
+    let others = |dir| crate::tree_hash::tree_hash_with_stand_ins(fs, dir, &no_skill_md).ok();
+    Some(read(copy)? == (header, without_line(&body)) && others(shared)? == others(copy)?)
 }
