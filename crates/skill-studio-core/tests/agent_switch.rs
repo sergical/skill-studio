@@ -492,3 +492,119 @@ fn a_chezmoi_template_is_refused_and_a_modify_script_is_not() {
     assert_eq!(hidden_from(&rt), ["codex"]);
     std::fs::remove_dir_all(&home).ok();
 }
+
+/// `gamma` in version `version` of the plugin `plug`, in `agent`'s cache.
+fn install_plugin(home: &Path, agent: &str, version: &str) {
+    let versions = home.join(format!(".{agent}/plugins/cache/mk/plug"));
+    std::fs::remove_dir_all(&versions).ok();
+    let root = versions.join(version);
+    let skill = root.join("skills/gamma");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir_all(root.join(format!(".{agent}-plugin"))).unwrap();
+    std::fs::write(
+        root.join(format!(".{agent}-plugin/plugin.json")),
+        r#"{"name":"plug"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: gamma\ndescription: a plugin's skill\n---\nBody.\n",
+    )
+    .unwrap();
+}
+
+/// Flow: the user turns off one skill of a Codex plugin, the plugin updates to
+/// a new version folder, and the user undoes the change. Only that skill goes
+/// off: the user's own `gamma` stays on in Codex, and its changes undo apart
+/// from the plugin's. Claude Code has no such setting, so its copy is refused
+/// with the command that disables the plugin, and then enables it.
+#[test]
+fn a_codex_plugin_skill_goes_off_alone_and_stays_off_when_the_plugin_updates() {
+    let home = home("agent_switch_plugin");
+    install_plugin(&home, "codex", "1.0.0");
+    install_plugin(&home, "claude", "1.0.0");
+    let own = home.join(".agents/skills/gamma");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(
+        own.join("SKILL.md"),
+        "---\nname: gamma\ndescription: the user's own\n---\nBody.\n",
+    )
+    .unwrap();
+    let rt = runtime(&home);
+    let copies = || {
+        let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+        let skill = inventory.skills.into_iter().find(|s| s.name.0 == "gamma");
+        skill.unwrap().deployments
+    };
+    let plugin_of = |agent: &str| {
+        let id = AgentId::parse_harness(agent).unwrap();
+        copies()
+            .into_iter()
+            .find(|copy| copy.plugin.is_some() && copy.harness.as_ref() == Some(&id))
+            .unwrap()
+    };
+    let off_in_codex = || -> Vec<bool> {
+        let codex = AgentId::from(AgentId::CODEX);
+        let mut off: Vec<_> = copies()
+            .into_iter()
+            .filter(|copy| copy.harness.as_ref() != Some(&AgentId::from(AgentId::CLAUDE_CODE)))
+            .map(|copy| {
+                (
+                    copy.plugin.is_some(),
+                    copy.disabled_readers.contains(&codex),
+                )
+            })
+            .collect();
+        off.sort_unstable();
+        off.into_iter().map(|(_, off)| off).collect()
+    };
+    let request = |agent: &str| AgentWriteRequest {
+        skills: vec![plugin_of(agent).id.as_str().to_owned()],
+        ..request(agent)
+    };
+
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off_in_codex(), [false, true], "own copy, plugin copy");
+    install_plugin(&home, "codex", "2.0.0");
+    assert_eq!(off_in_codex(), [false, true], "after the plugin update");
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&off)),
+        force: false,
+    };
+    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(off_in_codex(), [false, false], "after undo");
+
+    // The user's own `gamma` has a change of its own to undo.
+    let own_copy = copies().into_iter().find(|copy| copy.path == own);
+    let own_request = AgentWriteRequest {
+        skills: vec![own_copy.unwrap().id.as_str().to_owned()],
+        ..request("codex")
+    };
+    let own_off = agent_writes::turn_off(&rt, &ctx(), &own_request).unwrap();
+    agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off_in_codex(), [true, false], "only the plugin copy is on");
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&own_off)),
+        force: false,
+    };
+    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(off_in_codex(), [false, false], "after undo of the own copy");
+
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap_err();
+    assert!(
+        refused.message.contains("claude plugin disable plug@mk"),
+        "{}",
+        refused.message
+    );
+    // The user runs that command, then asks for the skill back.
+    let settings = home.join(".claude/settings.json");
+    std::fs::write(&settings, r#"{"enabledPlugins":{"plug@mk":false}}"#).unwrap();
+    let refused = agent_writes::turn_on(&rt, &ctx(), &request("claude-code")).unwrap_err();
+    assert!(
+        refused.message.contains("claude plugin enable plug@mk"),
+        "{}",
+        refused.message
+    );
+    std::fs::remove_dir_all(&home).ok();
+}

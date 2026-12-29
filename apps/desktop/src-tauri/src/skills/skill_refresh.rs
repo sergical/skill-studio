@@ -2481,7 +2481,14 @@ pub(crate) fn apply_skill_snapshot_overlays(
         skill.parked = false;
         skill.parked_at = None;
         for deployment in &mut skill.deployments {
-            if deployment.disabled_by != Some(super::skill_dto::DisabledBy::StudioMoved) {
+            // The scan sets these two; the overlays below set the others.
+            if !matches!(
+                deployment.disabled_by,
+                Some(
+                    super::skill_dto::DisabledBy::StudioMoved
+                        | super::skill_dto::DisabledBy::ClaudePluginDisabled
+                )
+            ) {
                 deployment.disabled = false;
                 deployment.disabled_by = None;
             }
@@ -2746,8 +2753,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
                 };
                 // Claude Code reads the shared folder through a row of its own.
                 let reads = deployment.agent == label || shared && agent != "claude-code";
-                // Only Codex's setting covers a plugin's copy.
-                if !reads || deployment.plugin.is_some() && agent != "codex" {
+                if !reads {
                     continue;
                 }
                 let copy = SkillCopy {
@@ -2758,6 +2764,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
                         && grok_files
                             .iter()
                             .any(|other| other.0 == own_files.0 && *other != own_files),
+                    plugin: deployment.plugin.as_ref().map(|from| from.name.as_str()),
                 };
                 if !settings.hides(&real_fs, agent, &copy) {
                     continue;
@@ -6704,7 +6711,8 @@ resolved_commit = "old"
     /// rescan, or a restart, which reads the same files).
     /// Expectation: in every layout that gives Claude Code a row, that row is
     /// off with `disabled_by: claude-skill-overrides`, so the switch still
-    /// shows off.
+    /// shows off. A skill of a plugin that Claude Code has disabled is off
+    /// with `claude-plugin-disabled`, so its menu offers to enable the plugin.
     #[test]
     fn snapshot_shows_the_claude_code_row_off_from_skill_overrides_in_every_layout_or_names_the_layout_shown_on(
     ) {
@@ -6753,6 +6761,33 @@ resolved_commit = "old"
                 "{layout:?}: the Claude Code row names the wrong off reason"
             );
         }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let plugin = home.join(".claude/plugins/cache/mk/plug/1.0.0");
+        fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+        fs::write(
+            plugin.join(".claude-plugin/plugin.json"),
+            r#"{"name":"plug"}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(plugin.join("skills/alpha")).unwrap();
+        fs::write(
+            plugin.join("skills/alpha/SKILL.md"),
+            "---\nname: alpha\ndescription: A test skill.\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(
+            home.join(".claude/settings.json"),
+            r#"{"enabledPlugins":{"plug@mk":false}}"#,
+        )
+        .unwrap();
+        let snapshot = snapshot_for_home(tmp.path(), &home);
+        assert_eq!(
+            snapshot.skills[0].deployments[0].disabled_by,
+            Some(super::super::skill_dto::DisabledBy::ClaudePluginDisabled),
+            "the row of a disabled plugin offers to disable it again"
+        );
     }
 
     /// Flow: a global Universal skill that Claude Code cannot see, because

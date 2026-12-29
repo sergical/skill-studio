@@ -30,4 +30,6 @@ Run `scan` to check the parked copy and the active ones. For a skill that alread
 
 Call `turn_off` with `skills` (names or copy refs from `skill`) and `agent`. It applies at once: the answer lists what moved and, in `kept_by`, the agents that still read the skill, or refuses with the reason. Pass its `undo` handle to `undo` to reverse it, or call `turn_on` with the same skills and agent.
 
-The split refuses dotagents-managed skills, plugin skills and whole-folder links. Use the owning tool for managed skills. After a split, the original installer may update only the shared copy. Check the copies before assuming an upstream update reached each agent.
+Codex can turn off one skill that came with a plugin, and it stays off when the plugin updates. Claude Code can only turn off a whole plugin: run `claude plugin disable` with the plugin's name, then type `/reload-plugins` in open sessions.
+
+The split refuses dotagents-managed skills and whole-folder links. Use the owning tool for managed skills. After a split, the original installer may update only the shared copy. Check the copies before assuming an upstream update reached each agent.

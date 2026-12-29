@@ -370,6 +370,12 @@ function offCondition(deployment: Deployment): Condition {
         what: "Off for Claude Code — the link under ~/.claude/skills was removed.",
         menu: [],
       };
+    case "claude-plugin-disabled":
+      return {
+        ...base,
+        what: `Off because the ${deployment.plugin?.name ?? "plugin"} plugin is disabled in Claude Code.`,
+        menu: [],
+      };
     case "studio-moved":
     default: {
       const parent = homeRelativePath(parentDirectory(deployment.path));
@@ -696,7 +702,8 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     });
 
     if (shared) {
-      const covered = new Set(rows.map((r) => r.harness));
+      // A plugin's skill is another skill: the agent reads the folder's one too.
+      const covered = new Set(rows.flatMap((r) => (r.kind === "plugin" ? [] : [r.harness])));
       const disabledReaders = new Set(sharedDeployment?.disabled_readers ?? []);
       for (const agent of AGENTS_READING_SHARED_ROOT) {
         if (covered.has(agent)) continue;
@@ -1014,7 +1021,7 @@ export function turnOnActionFor(
   row: LocationRow,
   projectPath: string | null,
 ): Extract<LocationAction, { kind: "turn-on-agent" }> | null {
-  if (row.kind === "shared" || row.kind === "parked" || row.kind === "plugin") return null;
+  if (row.kind === "shared" || row.kind === "parked") return null;
   if (!row.conditions.some((c) => c.agentSetting)) return null;
   if (projectPath !== null && row.harness !== "codex") return null;
   return {

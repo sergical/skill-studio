@@ -708,24 +708,33 @@ export function installMockTauri(
     ["grok-build", { file: `${HARNESS_HOME}/.grok/config.toml`, disabledBy: "grok-config" }],
   ]);
 
-  /** The agent's switch for `copy`, or nothing: only Codex has one for a project copy. */
+  /** The agent's switch for `copy`, or nothing: only Codex has one for a project's or a plugin's copy. */
   function agentSwitch(copy: Deployment, agent: AgentId) {
-    return copy.scope === "global" || agent === "codex" ? AGENT_SWITCH_FILES.get(agent) : undefined;
+    if (copy.plugin && agentIdFromDeploymentLabel(copy.agent) !== agent) return undefined;
+    return (copy.scope === "global" && !copy.plugin) || agent === "codex"
+      ? AGENT_SWITCH_FILES.get(agent)
+      : undefined;
   }
 
-  /** Sets the agent's switch for the skill on its own folder, or as a reader of the shared one. */
-  async function setAgentSwitch(item: InstalledSkill, agent: AgentId, off: boolean) {
+  /** Sets the agent's switch for the skill on its own folder, or as a reader of the shared one. A
+   * plugin's copy has a switch of its own. */
+  async function setAgentSwitch(
+    item: InstalledSkill,
+    copy: Deployment,
+    agent: AgentId,
+    off: boolean,
+  ) {
     const found = AGENT_SWITCH_FILES.get(agent);
     if (!found) throw new Error(`harness: ${agent} has no switch`);
     const own = item.deployments.some(
-      (d) => d.scope === "global" && agentIdFromDeploymentLabel(d.agent) === agent,
+      (d) => d.scope === "global" && !d.plugin && agentIdFromDeploymentLabel(d.agent) === agent,
     );
     const next: InstalledSkill = {
       ...item,
       deployments: item.deployments.map((d) => {
-        if (d.scope !== "global") return d;
+        if (copy.plugin ? d.id !== copy.id : d.plugin || d.scope !== "global") return d;
         const config = off ? [{ agent, path: found.file }] : [];
-        if (own && agentIdFromDeploymentLabel(d.agent) === agent) {
+        if (copy.plugin || (own && agentIdFromDeploymentLabel(d.agent) === agent)) {
           return {
             ...d,
             disabled: off,
@@ -1795,7 +1804,7 @@ export function installMockTauri(
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
           if (agentSwitch(shared, agent) && readsCopy(item, shared, agent)) {
-            const { event, file } = await setAgentSwitch(item, agent, true);
+            const { event, file } = await setAgentSwitch(item, shared, agent, true);
             return {
               event_id: event.id,
               deployment_id: shared.id,
@@ -1857,8 +1866,8 @@ export function installMockTauri(
         case "turn_on_for_agent": {
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
-          const { item } = findCopy(deployment_id ?? "");
-          const { event, file } = await setAgentSwitch(item, agent, false);
+          const { item, copy } = findCopy(deployment_id ?? "");
+          const { event, file } = await setAgentSwitch(item, copy, agent, false);
           return {
             event_id: event.id,
             skill: item.name,

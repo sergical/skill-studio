@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSidebarPage, openSkillPage, toasts } from "./app-harness";
+import { openApp, openSidebarPage, openSkillPage, shipInPlugins, toasts } from "./app-harness";
 
 // Global Universal folder, a Claude Code link to it, and Codex and OpenCode copies of their own.
 const SKILL = "test-flake-hunt";
@@ -104,6 +104,34 @@ test("Turn off for pi is one entry in pi's own settings, so the Universal folder
 
   await pi.click();
   await expect(pi).toBeChecked();
+});
+
+// Codex can hide one skill of a plugin; Claude Code can turn off only the whole plugin.
+test("Codex has one switch for its plugin's skill and one for the Universal folder's of the same name, and Claude Code's plugin row has no switch", async ({
+  page,
+}) => {
+  await shipInPlugins(page, SKILL);
+  await page.getByRole("button", { name: "Global", exact: true }).click();
+  const plugin = page.getByRole("switch", { name: "Global · Codex plugin" });
+  const universal = page.getByRole("switch", { name: "Global · Codex", exact: true });
+  const turnOff = async (row: typeof plugin) => {
+    await row.click();
+    const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for Codex?` });
+    await dialog.getByRole("button", { name: "Turn off for Codex" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row).not.toBeChecked();
+  };
+
+  await turnOff(plugin);
+  await expect(universal).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Global · Claude Code plugin" })).toHaveCount(0);
+
+  await plugin.click();
+  await expect(plugin).toBeChecked();
+
+  await turnOff(universal);
+  await expect(plugin).toBeChecked();
 });
 
 test("Split from the Universal folder's menu gives each chosen agent its own copy and leaves no shared copy", async ({
