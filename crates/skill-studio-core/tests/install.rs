@@ -921,7 +921,7 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
 /// Flow: the user adds `core-test` and `Review` from a pack whose own names give the folders
 /// `core_test` and `review`, then undoes each add. Fails if an add that worked is reported as
 /// failed, or if Undo leaves the folder or Claude Code's link, or does not put the lock back:
-/// it can hold a row for `core_test` already, from a copy of another agent.
+/// it can hold rows for both spellings already, from copies of another agent.
 #[test]
 fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
     /// Writes what the real CLI writes for each `--skill`: the pack's folder, a link, a lock row.
@@ -973,7 +973,10 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
         let lock_path = home.join(".agents/.skill-lock.json");
         let lock = serde_json::json!({
             "version": 3,
-            "skills": { "core_test": { "source": "acme/pack", "ref": "v1" } },
+            "skills": {
+                "core-test": { "source": "other/pack" },
+                "core_test": { "source": "acme/pack", "ref": "v1" },
+            },
         });
         std::fs::write(&lock_path, lock.to_string()).unwrap();
         let spawner = Arc::new(PackNamesSpawner(home.clone()));
@@ -992,7 +995,7 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
             else {
                 panic!("expected Installed");
             };
-            assert!(skill.0.eq_ignore_ascii_case(folder), "{skill:?}");
+            assert_eq!(deployment_path.file_name().unwrap(), skill.0.as_str());
             assert!(deployment_path.join("SKILL.md").exists());
             assert_eq!(left(folder), [true, true], "{folder} is installed");
             let force = false;

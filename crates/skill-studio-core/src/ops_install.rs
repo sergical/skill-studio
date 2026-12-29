@@ -46,6 +46,7 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -637,6 +638,8 @@ enum InstallPreparation {
     AlreadyInstalled(PathBuf),
 }
 
+type LockRows = Rc<BTreeMap<String, serde_json::Value>>;
+
 /// What [`prepare_install`] decided for one request before its first
 /// write: the plan, every path it writes, and its journal row.
 struct PreparedInstall {
@@ -650,8 +653,8 @@ struct PreparedInstall {
     written_paths: Vec<PathBuf>,
     /// The lock row the skills CLI writes for this skill, as it was before.
     lock_undo: Option<LockRowUndo>,
-    /// Every row of that lock, as it was before.
-    lock_rows: BTreeMap<String, serde_json::Value>,
+    /// Every row of that lock, as it was before; a batch shares them.
+    lock_rows: LockRows,
 }
 
 impl PreparedInstall {
@@ -860,10 +863,17 @@ fn prepare_install(
     let lock_undo = (req.method == InstallMethod::SkillsSh)
         .then(|| LockRowUndo::before_write(fs, &rt.scope.home.lexical, &req.scope, &req.skill.0))
         .transpose()?;
-    let lock_rows = lock_undo.as_ref().map_or_else(
-        || Ok(BTreeMap::new()),
-        |lock| crate::lock_file::read_project_lock_entries(fs, &lock.path),
-    )?;
+    let lock_rows = match &lock_undo {
+        Some(lock) => checks
+            .lock_rows
+            .get_or_init(|| {
+                crate::lock_file::read_project_lock_entries(fs, &lock.path).map(Rc::new)
+            })
+            .as_ref()
+            .map_err(CoreError::for_each_item)?
+            .clone(),
+        None => Rc::default(),
+    };
     let mut payload = serde_json::json!({
         "method": method_wire_name(req.method),
         "destination": destination,
@@ -1090,6 +1100,7 @@ fn receipt_source(fs: &dyn ScopeFs, req: &InstallRequest) -> Option<String> {
 #[derive(Default)]
 struct InstallChecks {
     node: OnceCell<Result<(), CoreError>>,
+    lock_rows: OnceCell<Result<LockRows, CoreError>>,
     origins: InstallerOrigins,
 }
 

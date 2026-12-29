@@ -220,9 +220,9 @@ impl LockRowUndo {
         })
     }
 
-    /// Moves to the row of the skill in `folder` when the skills CLI wrote no row under the name
-    /// it was asked for: it keys the row by the `name` in the pack's `SKILL.md`. `before` holds
-    /// the lock's rows from before the CLI ran: another agent's copy can have that row already.
+    /// Moves to the row that the skills CLI wrote for the skill in `folder`: it keys the row by
+    /// the `name` in the pack's `SKILL.md`, not by the name it was asked for. `before` holds the
+    /// lock's rows from before the CLI ran: another agent's copy can have that row already.
     pub fn follow_the_cli(
         &mut self,
         fs: &dyn ScopeFs,
@@ -231,14 +231,12 @@ impl LockRowUndo {
     ) {
         let rows = read_project_lock_entries::<serde_json::Value>(fs, &self.path);
         let rows = rows.unwrap_or_default();
-        if rows.contains_key(&self.skill) {
+        let folder = cli_sanitize_name(folder);
+        let is_its_row = |name: &String| cli_sanitize_name(name) == folder;
+        if is_its_row(&self.skill) && rows.contains_key(&self.skill) {
             return;
         }
-        let folder = cli_sanitize_name(folder);
-        if let Some(name) = rows
-            .into_keys()
-            .find(|name| cli_sanitize_name(name) == folder)
-        {
+        if let Some(name) = rows.into_keys().find(is_its_row) {
             self.previous = before.get(&name).cloned();
             self.skill = name;
         }
