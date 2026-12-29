@@ -146,10 +146,10 @@ takes `skills`: up to 100 skill names, copy refs or full ids (`update` takes
 names only).
 
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
-  it for the others. Codex, Claude Code and OpenCode get a line in their own
-  settings (`to` is `off/<agent>`) and no file moves. For other agents a
-  shared folder copy is split into a copy for each other agent that reads
-  it, and the agent's own copy is parked. The `changed` row names the
+  it for the others. For a global skill, every agent but Cursor gets a line in
+  its own settings (`to` is `off/<agent>`) and no file moves; Codex also has
+  one for a project skill. Otherwise a shared folder copy is split into a
+  copy for each other agent that reads it, and the agent's own copy is parked. The `changed` row names the
   agents that keep it in `kept_by`. A copy another agent also
   reads that cannot be split, or a plugin's copy, is refused with the
   reason. It applies at once: there is no separate check, and `undo`

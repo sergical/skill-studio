@@ -84,26 +84,22 @@ test("Turn off for Claude Code changes only Claude Code, its switch turns it bac
   await expect(claude).toBeChecked();
 });
 
-test("Turn off for pi, which has no setting for it, gives every other agent its own copy", async ({
+test("Turn off for pi is one entry in pi's own settings, so the Universal folder stays and its switch turns it back on", async ({
   page,
 }) => {
   await page.getByRole("button", { name: "Global", exact: true }).click();
-  await page.getByRole("switch", { name: "Global · pi" }).click();
+  const pi = page.getByRole("switch", { name: "Global · pi" });
+  await pi.click();
   const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for pi?` });
   await dialog.getByRole("button", { name: "Turn off for pi" }).click();
 
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("switch", { name: /^Global · pi/ })).not.toBeChecked();
-  // Codex and OpenCode had their own copies; the other readers now have one each.
-  for (const agent of [
-    "Codex",
-    "OpenCode",
-    "Claude Code",
-    "Grok Build Desktop",
-    "Grok Build Terminal",
-  ]) {
-    await expect(page.getByRole("switch", { name: `Global · ${agent} copy` })).toBeChecked();
-  }
+  await expect(pi).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Global · Claude Code" })).toBeChecked();
+
+  await pi.click();
+  await expect(pi).toBeChecked();
 });
 
 test("Split from the Universal folder's menu gives each chosen agent its own copy and leaves no shared copy", async ({

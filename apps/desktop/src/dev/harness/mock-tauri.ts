@@ -679,6 +679,8 @@ export function installMockTauri(
         disabledBy: "opencode-permission",
       },
     ],
+    ["pi", { file: `${HARNESS_HOME}/.pi/agent/settings.json`, disabledBy: "pi-settings" }],
+    ["grok-build", { file: `${HARNESS_HOME}/.grok/config.toml`, disabledBy: "grok-config" }],
   ]);
 
   /** The agent's switch for `copy`, or nothing: only Codex has one for a project copy. */

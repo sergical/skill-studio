@@ -47,7 +47,7 @@ pub mod frontmatter;
 pub mod frontmatter_repair;
 pub mod fsops;
 pub mod harness;
-mod harness_switch;
+pub mod harness_switch;
 pub mod health;
 mod hidden_code;
 pub mod identity;

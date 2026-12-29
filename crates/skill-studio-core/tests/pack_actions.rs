@@ -613,12 +613,12 @@ fn pack_update_skips_a_parked_skill_instead_of_failing_it() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Given a pack with one skill turned off for Codex (its shared folder split
-/// into per-agent copies, the lock row kept), when the pack updates, then
+/// Given a pack with one skill split into per-agent copies (as turning it off
+/// for one agent used to do, the lock row kept), when the pack updates, then
 /// that skill is skipped with a reason before any process runs and the run
 /// is not a partial failure; on failure the assert names the state it got.
 #[test]
-fn pack_update_skips_a_skill_turned_off_for_one_agent_instead_of_failing_it() {
+fn pack_update_skips_a_skill_split_into_agent_copies_instead_of_failing_it() {
     let home = home("pack_update_turned_off");
     installed_from_pack(&home, "clean", "deadbeef");
     installed_from_pack(&home, "off", "deadbeef");
@@ -634,12 +634,12 @@ fn pack_update_skips_a_skill_turned_off_for_one_agent_instead_of_failing_it() {
         .into_iter()
         .find(|d| d.root.kind == skill_studio_core::identity::RootKind::Universal)
         .unwrap();
-    skill_studio_core::ops_agent_off::turn_off_for_agent(
+    ops::split(
         &rt,
         &ctx(),
-        &skill_studio_core::dto::AgentOffRequest {
+        &skill_studio_core::dto::SplitRequest {
             deployment_id: shared.id,
-            agent: AgentId::parse("pi").unwrap(),
+            harnesses: vec![AgentId::parse("codex").unwrap()],
         },
     )
     .unwrap();
@@ -655,7 +655,7 @@ fn pack_update_skips_a_skill_turned_off_for_one_agent_instead_of_failing_it() {
         !cli.calls()
             .iter()
             .any(|call| call.iter().any(|arg| arg == "off")),
-        "Update ran the CLI for a skill turned off for one agent: {:?}",
+        "Update ran the CLI for a skill split into agent copies: {:?}",
         cli.calls()
     );
     assert!(!home.join(".agents/skills/off").exists());

@@ -20,7 +20,7 @@ use crate::dto::{
 };
 use crate::error::{CoreError, ErrorCode, FixCall};
 use crate::frontmatter::InvocationPolicy;
-use crate::harness::{DisabledBy, HarnessFacts};
+use crate::harness::HarnessFacts;
 use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
@@ -476,7 +476,6 @@ fn plan_turn_off(
     let kept_by = keepers(rt, skill, agent);
     let mut steps = Vec::new();
     let mut switches: Vec<Switch> = Vec::new();
-    let by_path = agent.as_str() == AgentId::CODEX;
     // The shared folder: every copy the agent reads there, directly or
     // through a link, is turned off by one setting or one split.
     for copy in skill.deployments.iter().filter(|copy| {
@@ -525,12 +524,12 @@ fn plan_turn_off(
         .into_iter()
         .filter(|copy| !is_shared_folder_copy(copy))
     {
-        // The agent's own setting already covers these files, or, when it
-        // goes by name, every copy.
+        // The agent's own setting already covers these files: one setting
+        // covers every global copy.
         let switch = Switch::find(rt, skill, copy, agent);
         if switch
             .as_ref()
-            .is_some_and(|switch| switches.iter().any(|set| set == switch || !by_path))
+            .is_some_and(|switch| switches.contains(switch))
         {
             continue;
         }
@@ -676,7 +675,7 @@ fn plan_turn_on(
         .iter()
         .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
         .filter_map(|copy| Some((copy, Switch::find(rt, skill, copy, agent)?)))
-        .filter(|(_, switch)| switch.is_off(rt) || switch.only_jsonc(rt))
+        .filter(|(_, switch)| switch.hides_a_copy(rt) || switch.only_jsonc(rt))
         .collect();
     hidden.sort_by_key(|(copy, _)| copy.is_symlink);
     let mut seen: Vec<Switch> = Vec::new();
@@ -700,10 +699,6 @@ fn plan_turn_on(
                 ..Change::default()
             },
         ));
-        // Claude Code and OpenCode go by name, so one line covers every copy.
-        if agent.as_str() != AgentId::CODEX {
-            break;
-        }
     }
     if !steps.is_empty() {
         return Ok(Plan::Steps(steps));
@@ -739,9 +734,9 @@ fn plan_turn_on(
     )))
 }
 
-/// Marks a restored place with the same per-skill off switch scan would
-/// set once the folder or link is back, so a deny does not count as a
-/// gainer for `turn_on`. `load_name` is the name that agent would load
+/// Marks a restored place with the agents whose own settings hide it, as a
+/// scan would once the folder or link is back, so such an agent does not
+/// count as a gainer for `turn_on`. `load_name` is the name that agent would load
 /// there: the parked skill's name in its own folder, or a link's name
 /// when the restore brings an alias back.
 fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) -> DeploymentDto {
@@ -749,21 +744,22 @@ fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) 
     if place.disabled_by.is_some() {
         return place;
     }
-    let open_code = matches!(
-        &place.root.kind,
-        RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE
-    );
-    if open_code {
-        let fs = rt.ports.fs.as_ref();
-        let config_dir = rt
-            .scope
-            .opencode_config_root
-            .clone()
-            .unwrap_or_else(|| rt.scope.home.lexical.join(".config").join("opencode"));
-        if crate::opencode_config::read_skill_rules(fs, &config_dir).is_denied(load_name) {
-            place.disabled_by = Some(DisabledBy::OpencodePermission);
-        }
-    }
+    let fs = rt.ports.fs.as_ref();
+    let dir = place.path.with_file_name(load_name);
+    let settings =
+        crate::harness_switch::AgentSettings::read(fs, |file| rt.scope.global_root_path(file));
+    let hidden: Vec<AgentId> = {
+        let copy = crate::harness_switch::SkillCopy {
+            dir: &dir,
+            ..ops::skill_copy(&place)
+        };
+        crate::harness_switch::AGENT_SETTINGS_FILES
+            .iter()
+            .filter(|(agent, _)| settings.hides(fs, agent, &copy))
+            .map(|(agent, _)| AgentId::from(*agent))
+            .collect()
+    };
+    place.disabled_readers.extend(hidden);
     place
 }
 

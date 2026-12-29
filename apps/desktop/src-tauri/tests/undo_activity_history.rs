@@ -42,7 +42,8 @@ use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 use skill_studio_lib::open_event_store_at;
 use skill_studio_lib::skills::core_runtime::{
-    build_runtime_write_at_with_search_dirs, history_db_path, process_path_search_dirs,
+    build_runtime_for_projects_at, build_runtime_write_at_with_search_dirs, history_db_path,
+    process_path_search_dirs,
 };
 use skill_studio_lib::skills::event_commands::{
     activity_at, restore_event_with_runtime, restore_events_with_runtime,
@@ -481,8 +482,16 @@ fn activity_hides_restore_and_points_to_turn_off_on_a_turn_offs_park_row() {
     std::fs::create_dir_all(&home).unwrap();
     let data_root = data_root_for(&home);
     let skill = "zeta-turnoff";
-    parkable_skill(&home, skill);
-    let rt = build_runtime_write_at_with_search_dirs(&home, &data_root, Vec::new()).unwrap();
+    // pi has no setting for one project's copy, so its copy is parked.
+    let project = home.join("work");
+    parkable_skill(&project, skill);
+    let rt = build_runtime_for_projects_at(
+        &home,
+        &data_root,
+        Vec::new(),
+        std::slice::from_ref(&project),
+    )
+    .unwrap();
     let deployment_id = resolve_universal_deployment_id(&rt, skill);
     let outcome = skill_studio_core::ops_agent_off::turn_off_for_agent(
         &rt,

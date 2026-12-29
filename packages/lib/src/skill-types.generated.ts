@@ -55,7 +55,7 @@ export type InvocationPolicy = "both" | "user-only" | "model-only";
 export type DeploymentId = string;
 /**
  * Which mechanism `Deployment.disabled` came from - see
- * `skill_harness_disable`. The first three are native per-harness switches;
+ * `skill_harness_disable`. Most are an agent's own setting;
  * `StudioMoved` is the universal fallback that renames the deployment's
  * directory aside into a `.skill-studio-disabled/` holding directory in its
  * skills root, for harnesses with no native switch.
@@ -64,7 +64,9 @@ export type DisabledBy =
   | ("codex-config" | "opencode-permission" | "studio-moved")
   | "claude-link-removed"
   | "claude-skill-overrides"
-  | "claude-plugin-disabled";
+  | "claude-plugin-disabled"
+  | "pi-settings"
+  | "grok-config";
 /**
  * Which CLI a forked skill was originally managed by.
  */
@@ -1466,7 +1468,7 @@ export interface Deployment {
   /**
    * For a shared-root deployment (`agent == "shared"`) only: agent ids among
    * the native shared-root readers whose own mechanism disables this skill
-   * (Codex config / `OpenCode` permission deny) - `"codex"`, `"opencode"`.
+   * (its own config file) - `"codex"`, `"opencode"`, `"pi"`, `"grok-build"`.
    * Always empty for other deployments.
    */
   disabled_readers?: string[];
@@ -1537,7 +1539,7 @@ export interface PluginInfo {
  */
 export interface DisablingConfigFile {
   /**
-   * Agent id as in `AgentId`: `"codex"`, `"opencode"` or `"claude-code"`.
+   * Agent id as in `AgentId`, of an agent whose settings can hide a skill.
    */
   agent: string;
   path: string;

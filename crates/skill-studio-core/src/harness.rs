@@ -141,6 +141,8 @@ pub enum DisableMechanism {
     /// pi `settings.json` `skills` exclusions (`!pattern`, `-path`), also
     /// written by `pi config`.
     PiSettings,
+    /// Grok Build `config.toml` `[skills] disabled`.
+    GrokSkillsConfig,
     /// Skill Studio removes the per-skill link under `~/.claude/skills`.
     ClaudeLinkRemoved,
     /// Skill Studio moves the folder into `.skill-studio-disabled`.
@@ -149,8 +151,7 @@ pub enum DisableMechanism {
 
 /// Why a deployment is off, as shown to the user.
 ///
-/// Invariant: the first four names match the desktop wire today; the last
-/// two are new and only appear once the matching mechanism is supported.
+/// Invariant: the names match the desktop wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DisabledBy {
@@ -164,8 +165,10 @@ pub enum DisabledBy {
     StudioMoved,
     /// Claude Code `skillOverrides` set to `off`.
     ClaudeSkillOverrides,
-    /// pi per-skill toggle.
+    /// pi `settings.json` `skills` exclusion.
     PiSettings,
+    /// Grok Build `[skills] disabled`.
+    GrokConfig,
 }
 
 /// Native disable facts for one harness.
@@ -435,6 +438,7 @@ const PI_PACKAGES_DOC: &str =
     "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/packages.md";
 const CURSOR_SKILLS_DOC: &str = "https://cursor.com/docs/context/skills";
 const GROK_SKILLS_DOC: &str = "https://docs.x.ai/build/features/skills-plugins-marketplaces";
+const GROK_SKILLS_GUIDE: &str = "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md";
 const CODE_SURVEY: &str = "apps/desktop/src-tauri/src/skills/agents.rs";
 const CLAUDE_TRANSCRIPT_READER: &str = "crates/skill-studio-host/src/skill_uses.rs";
 const CODEX_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/codex.rs";
@@ -767,11 +771,9 @@ fn pi() -> HarnessFacts {
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::PiSettings,
             scopes: vec![ScopeLevel::Global, ScopeLevel::Project],
-            // The `settings.json` `skills` array accepts `!pattern` and
-            // `-path` exclusions, but the exact entry the interactive
-            // `pi config` writes is undocumented, so Skill Studio writes
-            // none: Park is the off path.
-            writable: Support::Unknown,
+            // The user's `skills` array hides global skills; a project's
+            // own settings hide that project's.
+            writable: Support::Yes(Evidence::verified(PI_PACKAGES_DOC)),
             disabled_by: DisabledBy::PiSettings,
             evidence: Evidence::verified(PI_PACKAGES_DOC),
         }),
@@ -924,9 +926,13 @@ fn grok_build() -> HarnessFacts {
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
         all_skills_disable: Support::Unknown,
-        // The docs name no per-skill off switch, only the `user-invocable`
-        // frontmatter field; Park is the off path.
-        native_disable: None,
+        native_disable: Some(NativeDisableSpec {
+            mechanism: DisableMechanism::GrokSkillsConfig,
+            scopes: vec![ScopeLevel::Global],
+            writable: Support::Yes(Evidence::verified(GROK_SKILLS_GUIDE)),
+            disabled_by: DisabledBy::GrokConfig,
+            evidence: Evidence::verified(GROK_SKILLS_GUIDE),
+        }),
         invocation_control: InvocationControlSpec {
             model_invocation: Support::Unknown,
             user_invocation: Support::Unknown,

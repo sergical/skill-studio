@@ -2698,98 +2698,71 @@ pub(crate) fn apply_skill_snapshot_overlays(
     }
 
     // Per-harness disable: each harness's own config says whether it is off
-    // - Codex's `config.toml`, OpenCode's `opencode.json`, and Claude Code's
-    // `settings.json` `skillOverrides` (global, so it covers project rows
-    // too). Claude links an older build removed as its off switch leave no
+    // (`harness_switch`). The files are global, so most cover project rows
+    // too. Claude links an older build removed as its off switch leave no
     // Claude Code row; the Universal row lists `claude-code` as a disabled
     // reader instead, like any skill Claude Code cannot see.
+    use super::skill_dto::DisabledBy;
+    use skill_studio_core::harness_switch::{AgentSettings, SkillCopy, AGENT_SETTINGS_FILES};
     let real_fs = skill_studio_host::RealFs::new();
-    let codex_disabled_paths = skill_studio_core::ops::codex_disabled_skill_md_paths(
-        &real_fs,
-        &skill_studio_host::codex_home(home),
-    );
-    let codex_disables = |deployment_path: &str| {
-        let skill_md = PathBuf::from(deployment_path).join("SKILL.md");
-        codex_disabled_paths.contains(&skill_studio_core::ops::codex_path_form(
-            &real_fs, &skill_md,
-        ))
+    let config_file = |file: &Path| {
+        if let Ok(rest) = file.strip_prefix(".codex") {
+            skill_studio_host::codex_home(home).join(rest)
+        } else if let Ok(rest) = file.strip_prefix(".config/opencode") {
+            opencode_config_root(home).join(rest)
+        } else {
+            skill_studio_host::agent_path(home, &file.to_string_lossy())
+        }
     };
-    let opencode_config_dir = opencode_config_root(home);
-    let config_file = |agent: &str, path: PathBuf| super::skill_dto::DisablingConfigFile {
-        agent: agent.to_string(),
-        path: path.to_string_lossy().into_owned(),
-    };
-    let codex_config_file = config_file(
-        "codex",
-        skill_studio_host::codex_home(home).join("config.toml"),
-    );
-    let opencode_config_file = config_file(
-        "opencode",
-        skill_studio_core::opencode_config::opencode_json_path(&opencode_config_dir),
-    );
-    let claude_config_file = config_file(
-        "claude-code",
-        skill_studio_host::agent_path(home, ".claude").join("settings.json"),
-    );
-    let opencode_rules =
-        skill_studio_core::opencode_config::read_skill_rules(&real_fs, &opencode_config_dir);
-    let claude_overrides = skill_studio_core::harness::read_claude_skill_overrides(
-        &real_fs,
-        home,
-        Some(&skill_studio_host::agent_home(home, ".claude")),
-    );
+    let settings = AgentSettings::read(&real_fs, config_file);
     let claude_skills_dir = skill_studio_host::agent_path(home, ".claude").join("skills");
     for skill in skills.iter_mut() {
-        let claude_off = claude_overrides
-            .get(&skill.name)
-            .and_then(|value| value.as_str())
-            == Some("off");
         let claude_cannot_see =
             std::fs::symlink_metadata(claude_skills_dir.join(&skill.name)).is_err();
+        let header = skill.frontmatter_fields.get("name").cloned();
         for deployment in &mut skill.deployments {
-            if deployment.agent == "Codex" {
-                if codex_disables(&deployment.path) {
-                    deployment.disabled = true;
-                    deployment.disabled_by = Some(super::skill_dto::DisabledBy::CodexConfig);
-                    deployment
-                        .disabling_config_files
-                        .push(codex_config_file.clone());
+            let shared = deployment.agent == "shared";
+            if shared && deployment.scope == "global" && claude_cannot_see {
+                deployment.disabled_readers.push("claude-code".to_string());
+            }
+            for (agent, file) in AGENT_SETTINGS_FILES {
+                let (label, by) = match agent {
+                    "claude-code" => ("Claude Code", DisabledBy::ClaudeSkillOverrides),
+                    "codex" => ("Codex", DisabledBy::CodexConfig),
+                    "opencode" => ("OpenCode", DisabledBy::OpencodePermission),
+                    "pi" => ("pi", DisabledBy::PiSettings),
+                    _ => ("Grok Build", DisabledBy::GrokConfig),
+                };
+                // Claude Code reads the shared folder through a row of its own.
+                let reads = deployment.agent == label || shared && agent != "claude-code";
+                // Only Codex's setting covers a plugin's copy.
+                if !reads || deployment.plugin.is_some() && agent != "codex" {
+                    continue;
                 }
+                let copy = SkillCopy {
+                    dir: Path::new(&deployment.path),
+                    header: header.as_deref(),
+                    global: deployment.scope == "global",
+                };
+                if !settings.hides(&real_fs, agent, &copy) {
+                    continue;
+                }
+                if shared {
+                    deployment.disabled_readers.push(agent.to_string());
+                } else {
+                    deployment.disabled = true;
+                    deployment.disabled_by = Some(by);
+                }
+                deployment
+                    .disabling_config_files
+                    .push(super::skill_dto::DisablingConfigFile {
+                        agent: agent.to_string(),
+                        path: config_file(Path::new(file)).to_string_lossy().into_owned(),
+                    });
+            }
+            if deployment.agent == "Codex" {
                 deployment.codex_implicit_invocation =
                     read_codex_allow_implicit_invocation(&PathBuf::from(&deployment.path));
-            } else if deployment.agent == "OpenCode" {
-                if opencode_rules.is_denied(&skill.name) {
-                    deployment.disabled = true;
-                    deployment.disabled_by = Some(super::skill_dto::DisabledBy::OpencodePermission);
-                    deployment
-                        .disabling_config_files
-                        .push(opencode_config_file.clone());
-                }
-            } else if deployment.agent == "Claude Code" {
-                if claude_off && deployment.plugin.is_none() {
-                    deployment.disabled = true;
-                    deployment.disabled_by =
-                        Some(super::skill_dto::DisabledBy::ClaudeSkillOverrides);
-                    deployment
-                        .disabling_config_files
-                        .push(claude_config_file.clone());
-                }
-            } else if deployment.agent == "shared" {
-                if deployment.scope == "global" && claude_cannot_see {
-                    deployment.disabled_readers.push("claude-code".to_string());
-                }
-                if codex_disables(&deployment.path) {
-                    deployment.disabled_readers.push("codex".to_string());
-                    deployment
-                        .disabling_config_files
-                        .push(codex_config_file.clone());
-                }
-                if opencode_rules.is_denied(&skill.name) {
-                    deployment.disabled_readers.push("opencode".to_string());
-                    deployment
-                        .disabling_config_files
-                        .push(opencode_config_file.clone());
-                }
             }
         }
     }

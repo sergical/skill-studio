@@ -359,9 +359,9 @@ enum Command {
     #[allow(clippy::doc_markdown)] // Backticks would show in --help.
     /// Turn a skill off for one agent.
     ///
-    /// Codex, Claude Code and OpenCode have a setting for this. For other agents this splits a
-    /// shared skill into copies and parks one, which needs --confirm and stops source
-    /// updates for the copies.
+    /// Every agent but Cursor has a setting that hides a global skill, and Codex one for a
+    /// project skill. Otherwise this splits a shared skill into copies and parks one, which
+    /// needs --confirm and stops source updates for the copies.
     TurnOff {
         #[command(flatten)]
         scope: ScopeArgs,

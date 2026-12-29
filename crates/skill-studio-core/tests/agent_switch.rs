@@ -25,9 +25,12 @@ const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
 const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
 const OPENCODE: &str =
     "{\n  \"permission\": {\n    \"skill\": {\n      \"*\": \"ask\"\n    },\n    \"bash\": \"ask\"\n  }\n}\n";
+const PI: &str =
+    "{\n  \"theme\": \"dark\",\n  \"skills\": [\n    \"~/more-skills\",\n    \"!beta\"\n  ]\n}\n";
+const GROK: &str = "# mine\n[skills]\ndisabled = [\"beta\"] # too long\n\n[ui]\ntheme = \"dark\"\n";
 
 /// Agent, its settings file, what the file holds, and a later edit to it.
-const AGENTS: [(&str, &str, &str, (&str, &str)); 3] = [
+const AGENTS: [(&str, &str, &str, (&str, &str)); 5] = [
     ("codex", ".codex/config.toml", CODEX, ("\"x\"", "\"y\"")),
     (
         "claude-code",
@@ -40,6 +43,18 @@ const AGENTS: [(&str, &str, &str, (&str, &str)); 3] = [
         ".config/opencode/opencode.json",
         OPENCODE,
         ("\"bash\": \"ask\"", "\"bash\": \"deny\""),
+    ),
+    (
+        "pi",
+        ".pi/agent/settings.json",
+        PI,
+        ("\"dark\"", "\"light\""),
+    ),
+    (
+        "grok-build",
+        ".grok/config.toml",
+        GROK,
+        ("\"dark\"", "\"light\""),
     ),
 ];
 
@@ -214,6 +229,62 @@ fn a_linked_skill_goes_off_and_comes_back() {
     for (agent, ..) in AGENTS {
         let id = AgentId::parse_harness(agent).unwrap().to_string();
         agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A skill whose header names it otherwise than its folder. Codex and Grok
+/// Build go by the header, the others by the folder, so each file gets both.
+#[test]
+fn a_skill_with_two_names_goes_off_and_comes_back() {
+    let home = home("agent_switch_two_names");
+    std::fs::write(
+        home.join(".agents/skills/alpha/SKILL.md"),
+        "---\nname: first-letter\ndescription: a skill\n---\nBody.\n",
+    )
+    .unwrap();
+    let rt = runtime(&home);
+    for (agent, file, text, _) in AGENTS {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        let off = std::fs::read_to_string(home.join(file)).unwrap();
+        assert!(
+            off.contains("alpha") && off.contains("first-letter"),
+            "{off}"
+        );
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+        assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), text);
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Entries the user or an earlier Skill Studio wrote: the scan shows the
+/// skill as hidden, and turning it on takes the entry out. Codex rows used
+/// to name the file.
+#[test]
+fn entries_already_in_the_settings_count_as_off_and_turn_on() {
+    let home = home("agent_switch_by_hand");
+    let path_row = format!(
+        "[[skills.config]]\npath = \"{}/.agents/skills/alpha/SKILL.md\"\nenabled = false\n",
+        home.display()
+    );
+    let rt = runtime(&home);
+    for (agent, file, text) in [
+        ("codex", ".codex/config.toml", path_row.as_str()),
+        ("pi", ".pi/agent/settings.json", r#"{"skills":["!alpha"]}"#),
+        (
+            "grok-build",
+            ".grok/config.toml",
+            "[skills]\ndisabled = [\"alpha\"]\n",
+        ),
+    ] {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        std::fs::write(home.join(file), text).unwrap();
         assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
         agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
         assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
