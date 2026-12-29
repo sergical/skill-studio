@@ -13,9 +13,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::RootScope;
+use crate::invocation_setting::is_source_apart_from_setting;
 use crate::ports::{confine, ExclusiveGuard, FileKind, ScopeFs};
 use crate::scope::NormalizedScope;
-use crate::tree_hash::{is_install_junk, tree_hash_ignoring_junk};
+use crate::tree_hash::is_install_junk;
 
 /// Largest lock file the core will read. Larger is treated as corrupt
 /// rather than silently truncated.
@@ -409,7 +410,8 @@ pub fn read_project_lock_skill_names(fs: &dyn ScopeFs, path: &Path) -> HashSet<S
 /// installed, as [`local_edits`] decides it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalEdits {
-    /// The folder's tree hash equals the lock entry's `skillFolderHash`.
+    /// The folder's tree hash equals the lock entry's `skillFolderHash`,
+    /// leaving out the manual or automatic setting.
     Unedited,
     /// The folder's tree hash differs from the lock entry's hash.
     Edited,
@@ -424,7 +426,8 @@ pub enum LocalEdits {
 const TREE_SHA_HEX_LEN: usize = 40;
 
 /// Compares the git tree hash of `folder` - the installed copy an update
-/// would replace - with `skill_name`'s `skillFolderHash` in `lock`.
+/// would replace - with `skill_name`'s `skillFolderHash` in `lock`. Only a
+/// changed manual or automatic setting is not an edit: an update keeps it.
 ///
 /// The recorded hash is GitHub's tree SHA, which includes upstream files
 /// the CLI never copies (`metadata.json`). A mismatch alone therefore does
@@ -443,9 +446,9 @@ pub fn local_edits(
     if entry.skill_folder_hash.len() != TREE_SHA_HEX_LEN {
         return LocalEdits::Unknown;
     }
-    match tree_hash_ignoring_junk(fs, folder) {
-        Ok(hash) if hash == entry.skill_folder_hash => LocalEdits::Unedited,
-        Ok(_) => {
+    match is_source_apart_from_setting(fs, folder, &entry.skill_folder_hash) {
+        Ok(true) => LocalEdits::Unedited,
+        Ok(false) => {
             let installed = chrono::DateTime::parse_from_rfc3339(&entry.updated_at).ok();
             // A per-agent link's own mtime is when it was linked, not when
             // the skill changed; walk the folder it points to.

@@ -10,6 +10,13 @@ fn key_value(line: &str, key: &str) -> Option<usize> {
     (parsed == key).then_some(name.len() + 1)
 }
 
+/// Where the scalar is in `rest`, the part of a line after its key.
+fn value_span(rest: &str) -> std::ops::Range<usize> {
+    let start = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+    let len = rest[start..].find(|c: char| c.is_whitespace() || c == '#');
+    start..len.map_or(rest.len(), |len| start + len)
+}
+
 fn parse_yaml(content: &str) -> Result<Value, String> {
     if content.trim().is_empty() {
         Ok(Value::Object(serde_json::Map::new()))
@@ -87,23 +94,19 @@ fn patch_block(content: &str, keys: &[&str], flag: bool) -> Result<String, Strin
         let colon = key_value(line, key).ok_or("invocation key has no editable span")?;
         let rest = &line[colon..];
         if depth + 1 == keys.len() {
-            let leading = rest.len() - rest.trim_start_matches([' ', '\t']).len();
-            let value = rest.trim_start_matches([' ', '\t']);
-            let len = value
-                .find(|c: char| c.is_whitespace() || c == '#')
-                .unwrap_or(value.len());
-            if !matches!(&value[..len], "true" | "false" | "0" | "1") {
+            let value = value_span(rest);
+            if !matches!(&rest[value.clone()], "true" | "false" | "0" | "1") {
                 return Err(
                     "unsupported invocation YAML layout; use a block mapping with boolean values"
                         .into(),
                 );
             }
-            let at = offset + colon + leading;
+            let at = offset + colon;
             return Ok(format!(
                 "{}{}{}",
-                &content[..at],
+                &content[..at + value.start],
                 flag,
-                &content[at + len..]
+                &content[at + value.end..]
             ));
         }
         if !rest.trim().is_empty() && !rest.trim_start().starts_with('#') {
@@ -218,4 +221,110 @@ pub fn rewrite_codex_yaml(content: &str, manual: bool) -> Result<String, String>
         }
     }
     patch_flag(content, &["policy", "allow_implicit_invocation"], !manual)
+}
+
+/// What the two files of a skill held before an invocation edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BeforeInvocationEdit {
+    /// `SKILL.md`.
+    pub skill_md: String,
+    /// `agents/openai.yaml`; `None` when there was no such file.
+    pub codex_yaml: Option<String>,
+    /// These files said something else than the edited ones.
+    pub other_setting: bool,
+}
+
+/// `content`, and guesses at what it was before an edit wrote the line of
+/// `key`: another of `values` there, or no such line.
+fn guesses_before_edit(content: &str, key: &str, nested: bool, values: &[&str]) -> Vec<String> {
+    let lines: Vec<_> = content.split_inclusive('\n').collect();
+    let found = lines.iter().enumerate().find_map(|(i, line)| {
+        let name = line.trim_start_matches(' ');
+        let indent = line.len() - name.len();
+        let colon = key_value(name, key).filter(|_| (indent > 0) == nested)?;
+        Some((i, indent + colon))
+    });
+    let mut guesses = vec![content.to_owned()];
+    let Some((i, colon)) = found else {
+        return guesses;
+    };
+    let (before, line, after) = (lines[..i].concat(), lines[i], lines[i + 1..].concat());
+    let value = value_span(&line[colon..]);
+    let (name, rest) = (&line[..colon + value.start], &line[colon + value.end..]);
+    guesses.extend(
+        values
+            .iter()
+            .map(|value| format!("{before}{name}{value}{rest}{after}")),
+    );
+    guesses.push(format!("{before}{after}"));
+    if i > 0 && lines[i - 1].trim_end() == "policy:" {
+        guesses.push(lines[..i - 1].concat() + &after);
+    }
+    guesses
+}
+
+/// Every state of a skill's two files that invocation edits turn into exactly
+/// `skill_md` and `codex_yaml`, these two included. The functions that write
+/// the setting decide it: any other difference, also a comment on the
+/// setting's own line, is a person's edit.
+pub fn before_invocation_edit(
+    skill_md: &str,
+    codex_yaml: Option<&str>,
+) -> Vec<BeforeInvocationEdit> {
+    use InvocationPolicy::{Both, ModelOnly, UserOnly};
+    let policy = invocation_policy(parse_frontmatter(skill_md).as_frontmatter()).0;
+    let mut skill_mds = vec![skill_md.to_owned()];
+    for (key, nested, values) in [
+        ("disable-model-invocation", false, &["true", "false"][..]),
+        ("user-invocable", false, &["true", "false"]),
+        ("opencode/autoinvoke", true, &["true", "false", "0", "1"]),
+    ] {
+        skill_mds = skill_mds
+            .iter()
+            .flat_map(|text| guesses_before_edit(text, key, nested, values))
+            .collect();
+    }
+    let codex_text = codex_yaml.unwrap_or_default();
+    let key = "allow_implicit_invocation";
+    let mut codex_yamls = Vec::new();
+    // The edit ends the file's last line before it adds its own.
+    for guess in guesses_before_edit(codex_text, key, true, &["true", "false"]) {
+        if let Some(text) = guess.strip_suffix('\n') {
+            codex_yamls.push(text.trim_end_matches('\r').to_owned());
+        }
+        codex_yamls.push(guess);
+    }
+    let write_md = |text: &str, policy| rewrite_invocation_frontmatter(text, policy);
+    let write_codex = |text: &str, policy| rewrite_codex_yaml(text, policy == UserOnly);
+
+    let mut before = Vec::new();
+    // Two edits: the first can add a key that the second changes.
+    for first in [Both, UserOnly, ModelOnly] {
+        let makes = |write: &dyn Fn(&str, InvocationPolicy) -> Result<String, String>,
+                     text: &str,
+                     now: &str| {
+            write(text, first)
+                .and_then(|text| write(&text, policy))
+                .is_ok_and(|text| text == now)
+        };
+        for skill_md in skill_mds.iter().filter(|t| makes(&write_md, t, skill_md)) {
+            for codex in codex_yamls
+                .iter()
+                .filter(|t| makes(&write_codex, t, codex_text))
+            {
+                let state = BeforeInvocationEdit {
+                    skill_md: skill_md.clone(),
+                    codex_yaml: codex_yaml
+                        .is_some_and(|now| !codex.is_empty() || now.is_empty())
+                        .then(|| codex.clone()),
+                    other_setting: write_md(skill_md, policy).as_ref() != Ok(skill_md)
+                        || write_codex(codex, policy).as_ref() != Ok(codex),
+                };
+                if !before.contains(&state) {
+                    before.push(state);
+                }
+            }
+        }
+    }
+    before
 }

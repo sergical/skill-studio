@@ -656,7 +656,7 @@ impl InstalledPacks {
                     None
                 };
                 pack(
-                    &fs,
+                    rt,
                     key,
                     entries,
                     install_command,
@@ -1254,15 +1254,42 @@ fn local_edits(
             LocalEdits::Unedited => Some(false),
             LocalEdits::Unknown => None,
         },
-        (64, _) => skills_cli_folder_hash(fs, folder)
+        (64, _) => crate::invocation_setting::is_source_apart_from_setting(fs, folder, hash)
             .ok()
-            .map(|local| local != hash),
+            .map(|same| !same),
         _ => None,
     }
 }
 
+/// Whether the source has other files for `entry` now than when it was
+/// installed. dotagents records no hash, so the installed folder answers.
+/// One that differs from the source only in the manual or automatic setting
+/// does not: that is a person's choice or the author's change, and the source
+/// at the installed commit tells which.
+fn differs_from(
+    rt: &Runtime,
+    entry: &Entry,
+    url: &str,
+    now: &RemoteSkill,
+    cancel: &dyn CancelToken,
+) -> Option<bool> {
+    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+    let path = entry.path.as_deref()?;
+    if skills_cli_folder_hash(&fs, path).ok()? == now.folder_hash {
+        return Some(false);
+    }
+    let commit = entry.installed_commit.as_deref();
+    let only_setting = crate::invocation_setting::is_source_apart_from_setting;
+    if commit.is_none() || !only_setting(&fs, path, &now.folder_hash).ok()? {
+        return Some(true);
+    }
+    let remote = rt.fork_remote.as_ref()?;
+    let then = remote.trees_at(url, &[&now.dir], commit?, cancel).ok()?;
+    Some(then.first() != Some(&now.tree_hash))
+}
+
 fn pack(
-    fs: &dyn ScopeFs,
+    rt: &Runtime,
     key: PackKey,
     entries: Vec<Entry>,
     install_command: Option<String>,
@@ -1323,10 +1350,8 @@ fn pack(
                 Some(match recorded.map(str::len) {
                     Some(40) => recorded != Some(upstream.tree_hash.as_str()),
                     Some(_) => recorded != Some(upstream.folder_hash.as_str()),
-                    None => {
-                        let path = entry.path.as_deref()?;
-                        skills_cli_folder_hash(fs, path).ok()? != upstream.folder_hash
-                    }
+                    None if entry.installed_commit.as_ref() == Some(&up.commit) => false,
+                    None => differs_from(rt, &entry, git_url.as_deref()?, upstream, cancel)?,
                 })
             },
         );
@@ -1557,15 +1582,28 @@ fn skill_folders(fs: &dyn ScopeFs, dir: &Path) -> Vec<String> {
 /// only when its target is inside the folder, and a folder already open on
 /// the current path is skipped, so a link loop ends.
 pub fn skills_cli_folder_hash(fs: &dyn ScopeFs, dir: &Path) -> Result<String, CoreError> {
+    skills_cli_folder_hash_with_stand_ins(fs, dir, &crate::tree_hash::StandIns::new())
+}
+
+/// [`skills_cli_folder_hash`] of `dir` as it would be with `stand_ins`.
+pub(crate) fn skills_cli_folder_hash_with_stand_ins(
+    fs: &dyn ScopeFs,
+    dir: &Path,
+    stand_ins: &crate::tree_hash::StandIns,
+) -> Result<String, CoreError> {
     let root = fs.canonicalize(dir).map_err(|e| CoreError::io(dir, e))?;
     let mut files = Vec::new();
     collect_files(fs, &root, &root, "", &mut files, &mut vec![root.clone()])?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut data = Vec::new();
     for (relative, path) in files {
-        let mut bytes = fs
-            .read_capped(&path, SKILL_FILE_MAX_BYTES)
-            .map_err(|e| CoreError::io(&path, e))?;
+        let mut bytes = match stand_ins.get(Path::new(&relative)) {
+            Some(None) => continue,
+            Some(Some(bytes)) => bytes.clone(),
+            None => fs
+                .read_capped(&path, SKILL_FILE_MAX_BYTES)
+                .map_err(|e| CoreError::io(&path, e))?,
+        };
         if !bytes.contains(&0) && bytes.windows(2).any(|w| w == b"\r\n") {
             let mut normalized = Vec::with_capacity(bytes.len());
             let mut iter = bytes.iter().peekable();
