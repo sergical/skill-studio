@@ -38,8 +38,9 @@ core.
 ## Install
 
 Skill Studio needs a Mac (macOS 13 or later for the app), and for most jobs
-Node.js 18 or later, Git, a signed-in GitHub CLI (`gh`), and network access to
-npm and GitHub. The app's welcome screen and `skill-studio doctor` check each
+Node.js 22.20 or later, Git, a signed-in GitHub CLI (`gh`), and network access
+to npm and GitHub. The CLI and MCP server start on Node.js 18 or later, but
+adding, updating and removing skills.sh skills needs 22.20. The app's welcome screen and `skill-studio doctor` check each
 one and say how to fix what is missing. See
 [machine requirements](docs/capabilities.md) for what each feature needs.
 

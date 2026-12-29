@@ -319,7 +319,11 @@ fn remove_via_cli(
             "this host build has no process spawner; dotagents/skills.sh removal is not available",
         )
     })?;
-    crate::install_tools::require_node(rt)?;
+    if owner_kind == LifecycleOwnerKind::SkillsSh {
+        crate::install_tools::require_skills_cli(rt, crate::install_tools::change_cwd(rt, scope))?;
+    } else {
+        crate::install_tools::require_node(rt)?;
+    }
     let (args, cwd) = remove_cli_args_and_cwd(owner_kind, names, scope, &rt.scope.home.lexical);
     let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;

@@ -796,7 +796,13 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
         Default::default()
     });
     let fork_names: std::collections::BTreeSet<String> =
-        fork_registry.forks.keys().cloned().collect();
+        skill_studio_core::fork_note::forks_with_notes(
+            &skill_studio_host::RealFs::new(),
+            home,
+            &fork_registry.forks,
+        )
+        .into_keys()
+        .collect();
     let mut candidates: Vec<ForkCandidate> = Vec::new();
     let mut unverified_ids: std::collections::BTreeSet<String> = Default::default();
     let mut ledger_names: std::collections::BTreeSet<String> = Default::default();

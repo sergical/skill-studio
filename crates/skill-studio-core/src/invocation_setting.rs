@@ -67,15 +67,22 @@ fn folder_hash(
 }
 
 /// Whether `folder` holds the files that hash to `source_hash`, leaving out
-/// the manual or automatic setting. A 64-digit hash is the skills CLI's
-/// folder hash, any other a Git tree hash.
+/// the manual or automatic setting and a fork's note. A 64-digit hash is the
+/// skills CLI's folder hash, any other a Git tree hash.
 pub(crate) fn is_source_apart_from_setting(
     fs: &dyn ScopeFs,
     folder: &Path,
     source_hash: &str,
 ) -> Result<bool, CoreError> {
-    let is_source = |stand_ins: &StandIns| {
+    let hash_is_source = |stand_ins: &StandIns| {
         folder_hash(fs, folder, source_hash.len(), stand_ins).map(|hash| hash == source_hash)
+    };
+    let note = PathBuf::from(crate::fork_note::FORK_NOTE);
+    let has_note = fs.symlink_metadata(&folder.join(&note)).is_ok();
+    let is_source = |stand_ins: &StandIns| {
+        let mut without_note = stand_ins.clone();
+        without_note.insert(note.clone(), None);
+        Ok(hash_is_source(stand_ins)? || (has_note && hash_is_source(&without_note)?))
     };
     if is_source(&StandIns::new())? {
         return Ok(true);

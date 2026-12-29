@@ -50,6 +50,18 @@ const IN_APP_PREFIX: &str = "skill_studio";
 /// so a slow client-side flush attempt and the caller's own patience agree.
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
 
+/// How long one request, and the wait for it at exit or in a crash, may take:
+/// [`SHUTDOWN_FLUSH`]. With `SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS=1` a debug
+/// build waits for the answer instead, so a test does not race a clock.
+fn send_budget() -> Duration {
+    if cfg!(debug_assertions)
+        && std::env::var_os("SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS").is_some_and(|v| v == "1")
+    {
+        return Duration::MAX;
+    }
+    SHUTDOWN_FLUSH
+}
+
 /// One tag value per binary - the only thing that tells two otherwise
 /// identical panics apart in Sentry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,7 +244,7 @@ fn client_options(
     options.in_app_include = vec![IN_APP_PREFIX];
     options.auto_session_tracking = surface == Surface::Desktop && consent.enabled();
     options.max_breadcrumbs = 0;
-    options.shutdown_timeout = SHUTDOWN_FLUSH;
+    options.shutdown_timeout = send_budget();
     options.before_send = Some(Arc::new(move |event| Some(redact_event(event, surface))));
     let log_consent = consent.clone();
     options.before_send_log = Some(Arc::new(move |mut log| {
@@ -440,7 +452,7 @@ fn prepare_and_maybe_send(
 }
 
 impl TransportFactory for ConsentTransportFactory {
-    /// Bounds the HTTP client to [`SHUTDOWN_FLUSH`]: `sentry`'s own reqwest
+    /// Bounds the HTTP client to [`send_budget`]: `sentry`'s own reqwest
     /// client has no timeout, and `TransportThread::drop` joins the worker,
     /// which waits for any in-flight request - so an unbounded client could
     /// hang quit on a stalled network. A client that fails to build (a
@@ -460,7 +472,7 @@ impl TransportFactory for ConsentTransportFactory {
             ..
         } = options;
         let client = reqwest::Client::builder()
-            .timeout(SHUTDOWN_FLUSH)
+            .timeout(send_budget())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let auth = dsn.to_auth(Some(&user_agent)).to_string();
@@ -565,7 +577,7 @@ fn panic_hook(
             sentry::end_session_with_status(sentry::protocol::SessionStatus::Crashed);
         }
         if let Some(client) = sentry::Hub::current().client() {
-            client.flush(Some(SHUTDOWN_FLUSH));
+            client.flush(Some(send_budget()));
         }
         next(info);
     })

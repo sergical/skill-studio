@@ -14,6 +14,10 @@ A fork of a skill that was pinned to one commit takes updates from the default b
 
 If Fork is missing, check that the skill is the shared Global copy and has a recorded Git source.
 
+## Use a fork on another computer
+
+A fork keeps a small `.skill-upstream.json` file in its folder, with the repository and version it came from. Copy or sync the whole folder to `~/.agents/skills` on the other computer, for example with your dotfiles, and Skill Studio shows it as a fork there and can pull its updates. If your dotfiles tool lists files one by one, add this file. Forks made with an older version get the file at their next pull that brings changes.
+
 ## CLI
 
 ```sh
