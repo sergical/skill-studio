@@ -81,12 +81,12 @@ fn sessions_flag_a_skill_used_while_name_only_and_one_listed_every_time_but_neve
     claude_session(home, "s1", Some("helper"));
     claude_session(home, "s2", None);
     claude_session(home, "s3", None);
-    // The newest session is the largest, so its read ends last.
+    // The newest session is the largest, so its read most likely ends last.
     let now = std::time::SystemTime::now();
-    for (hours_ago, id) in ["s1", "s2", "s3"].into_iter().enumerate() {
+    for (hours_ago, id) in ["s3", "s1", "s2"].into_iter().enumerate() {
         let file = home.join(format!(".claude/projects/-work/{id}.jsonl"));
         let mut file = std::fs::File::options().append(true).open(file).unwrap();
-        if id == "s1" {
+        if hours_ago == 0 {
             file.write_all("{\"type\":\"progress\"}\n".repeat(200_000).as_bytes())
                 .unwrap();
         }
@@ -101,7 +101,7 @@ fn sessions_flag_a_skill_used_while_name_only_and_one_listed_every_time_but_neve
         .iter()
         .map(|s| s["id"].clone())
         .collect();
-    assert_eq!(newest_first, ["s1", "s2", "s3"]);
+    assert_eq!(newest_first, ["s3", "s1", "s2"]);
     let claude = data["agents"]
         .as_array()
         .unwrap()
