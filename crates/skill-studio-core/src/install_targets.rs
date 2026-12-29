@@ -233,6 +233,23 @@ impl InstallPlan {
         }
         out
     }
+
+    /// Points every path of the skill at `folder`, the name its folder got on disk.
+    pub fn rename_folder(&mut self, folder: &str) {
+        if let Some(path) = &mut self.shared {
+            path.set_file_name(folder);
+        }
+        for step in &mut self.steps {
+            match &mut step.action {
+                StepAction::ReadsShared { path }
+                | StepAction::Link { link: path, .. }
+                | StepAction::Copy { path, .. } => {
+                    path.set_file_name(folder);
+                }
+                StepAction::Skip { .. } => {}
+            }
+        }
+    }
 }
 
 /// Builds the plan for `harnesses` (already passed through
