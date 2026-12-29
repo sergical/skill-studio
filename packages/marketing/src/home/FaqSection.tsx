@@ -50,7 +50,7 @@ const questions: ReadonlyArray<{ question: string; answer: ReactNode }> = [
   {
     question: "What leaves my Mac?",
     answer:
-      "Skill Studio scans agent settings, logs and skill folders locally. No account needed. Browsing, installs and update checks use the network. You can disable crash reports and performance telemetry in Settings. Your MCP client may send tool results to its model provider.",
+      "Skill Studio scans agent settings, logs and skill folders locally. No account needed. Browsing, installs and update checks use the network. Crash reports, performance timings and anonymous usage counts can be turned off in Settings. Your MCP client may send tool results to its model provider.",
   },
   {
     question: "So it really was a skill issue?",

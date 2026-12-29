@@ -148,3 +148,10 @@ export const reactErrorHandler = Sentry.reactErrorHandler((error) => {
   // eslint-disable-next-line no-console
   if (import.meta.env.DEV) console.error(error);
 });
+
+/** Counts the app as used this week. The backend counts each week once. Not timed like the
+ * commands in `skill-api.ts`: a timing would report the use also while the usage counts notice
+ * waits for an answer. */
+export async function recordUsageActive(): Promise<void> {
+  return invoke("record_usage_active");
+}

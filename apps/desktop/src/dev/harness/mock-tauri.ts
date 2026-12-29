@@ -320,7 +320,9 @@ export function installMockTauri(
   const parkedFrom = new Map<string, Deployment[]>();
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
-  let telemetryEnabled = false;
+  // `?usage-notice` starts as someone who turned telemetry on before it included usage counts.
+  let usageNoticeDue = new URLSearchParams(location.search).has("usage-notice");
+  let telemetryEnabled = usageNoticeDue;
   let feedbackFailOnceUsed = false;
   const feedbackSends: string[] = [];
   // `null` until the welcome screen or Settings saves a choice. The welcome
@@ -1444,7 +1446,15 @@ export function installMockTauri(
         case "set_telemetry_enabled":
           telemetryEnabled = z.boolean().parse(payload.enabled);
           savedTelemetryChoice = telemetryEnabled;
+          usageNoticeDue = false;
           return telemetryEnabled;
+        case "usage_notice_due":
+          return usageNoticeDue;
+        case "save_usage_notice_shown":
+          usageNoticeDue = false;
+          return undefined;
+        case "record_usage_active":
+          return undefined;
         case "feedback_available":
           return true;
         case "send_feedback": {

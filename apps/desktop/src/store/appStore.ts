@@ -266,6 +266,9 @@ interface AppState extends SkillCommands {
   // kept on the store so every existing call site
   // (`useAppStore((state) => state.addToast)`) stayed untouched.
   addToast: (toast: Omit<Toast, "id">) => string;
+  /** Goes up when the Telemetry setting is saved, so Settings and the usage counts notice agree. */
+  telemetryRevision: number;
+  telemetryChanged: () => void;
 
   // === Shell Route State ===
   activeView: ActiveView;
@@ -533,6 +536,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => ({ harnessDetection: { ...state.harnessDetection, ...update } })),
   addToast,
   ...skillCommands,
+  telemetryRevision: 0,
+  telemetryChanged: () => set((state) => ({ telemetryRevision: state.telemetryRevision + 1 })),
 
   activeView: { kind: "home" },
   // Leaving the list (a view change or opening a skill) ends selection mode,

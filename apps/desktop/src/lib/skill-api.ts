@@ -491,6 +491,16 @@ export async function getTelemetryEnabled(): Promise<boolean> {
   return callCommand("get_telemetry_enabled");
 }
 
+/** Whether to tell this person that telemetry now includes usage counts. */
+export async function usageNoticeDue(): Promise<boolean> {
+  return callCommand("usage_notice_due");
+}
+
+/** Remembers that this person has seen the notice about usage counts. */
+export async function saveUsageNoticeShown(): Promise<void> {
+  return callCommand("save_usage_notice_shown");
+}
+
 /** Whether this build can deliver a message from Settings. */
 export async function feedbackAvailable(): Promise<boolean> {
   return callCommand("feedback_available");

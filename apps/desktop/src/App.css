@@ -439,6 +439,29 @@ details[open] > summary:not([data-own-marker])::before {
   font-size: var(--text-small);
   transition: background-color 150ms var(--ease-out-quint);
 }
+/* The second choice is quieter, and beside the first, not across the toast from it. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button][data-cancel] {
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+/* `data-sonner-theme` outranks Sonner's own dark fill for this button. */
+[data-sonner-toaster][data-sonner-theme]
+  [data-sonner-toast][data-styled="true"]
+  [data-button][data-cancel]:not(:hover) {
+  background: transparent;
+}
+[data-sonner-toaster][data-sonner-theme]
+  [data-sonner-toast][data-styled="true"]
+  [data-button][data-cancel]:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-button][data-cancel]
+  + [data-button] {
+  margin-left: 0;
+}
 [data-sonner-toaster]
   [data-sonner-toast][data-styled="true"]:not(:has([data-description]))
   [data-button] {
