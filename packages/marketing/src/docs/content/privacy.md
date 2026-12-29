@@ -37,7 +37,7 @@ With telemetry on, the app, the CLI and the MCP server send anonymous usage coun
 
 To see whether people keep using Skill Studio, your Mac remembers the day it was first used and sends how many weeks ago that was: 0, 1, 2, 3, 4 to 7, or 8 and more. A count has no ID, so it does not say which count last week came from the same Mac. The first time a job such as an install works, one count says about how many days that took: 0, 1 to 6, 7 to 27, or 28 and more. The dates stay on your Mac, in `~/.local/share/skill-studio/usage.json`.
 
-No usage count is sent before you have been told. If you turned telemetry on before it included usage counts, the app shows a notice and waits for your answer, and the CLI prints its notice again. When an agent runs the CLI, the notice is in the output that the agent gets. The MCP server sends none until you have seen the notice in the app or the CLI. Every switch that turns telemetry off turns usage counts off too.
+No usage count is sent before a notice was shown. If you turned telemetry on before it included usage counts, the app shows a notice and waits for your answer, and the CLI prints its notice again. When an agent runs the CLI, the notice is in the output that the agent gets, and counts start after it. The MCP server sends none until the app or the CLI has shown its notice. Every switch that turns telemetry off turns usage counts off too.
 
 ## This website
 
