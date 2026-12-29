@@ -761,6 +761,26 @@ fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_st
     assert!(root.join("delta/SKILL.md").is_file());
 }
 
+/// An `npx skills update` run outside Skill Studio puts back the link of a
+/// turned-off skill. Undo of the turn-off still works without force: it takes
+/// that link out before it checks whether the link changed.
+#[test]
+fn undo_of_a_turn_off_works_after_an_outside_update_put_the_link_back() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let link = home.join(".claude/skills/alpha");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    std::os::unix::fs::symlink("../../.agents/skills/alpha", &link).unwrap();
+
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+
+    assert!(link.join("SKILL.md").is_file());
+    assert!(
+        skills_off(&rt, &home.join(".claude/skills")).is_empty(),
+        "the skill must be on again"
+    );
+}
+
 /// Puts the split folder's write bit back when the test ends, including
 /// after a panic, so the temp home can be removed.
 struct RestoreWrite(PathBuf);

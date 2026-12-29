@@ -132,8 +132,9 @@ GoTo(next) ==
 (***************************************************************************)
 
 (***************************************************************************)
-(* A core write session starts.  ports.rs `MutationSession::begin_with_hold`:    *)
+(* A core write session starts.  ports.rs `MutationSession::begin_inner`:  *)
 (* recover_interrupted, then reconcile_scope_journal, then the write.      *)
+(* Undo enters through `begin_undo_with_hold`, which adds no scan.         *)
 (***************************************************************************)
 
 \* Someone asks to undo T: Activity > Undo, `skill-studio restore`, or the

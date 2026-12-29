@@ -6795,9 +6795,8 @@ fn restore_event_body(
         }
     }
 
-    let session = crate::ports::MutationSession::begin_with_hold(rt, ctx, &[], hold);
-    ctx.take_timing();
-    let mut session = session?;
+    let mut session = crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?;
+    ctx.checkpoint()?;
     // Recovery can release an unfinished claim or retention can expire its backup.
     let target = session
         .store
