@@ -6,8 +6,7 @@
 //! `skill-studio --version` prints the crate version and the build commit
 //! hash on one line, so a bug report can quote a single line.
 
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_skill-studio")

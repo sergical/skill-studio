@@ -7,8 +7,7 @@
 //! pipe first, and the panic went to Sentry as a crash. The reader here has
 //! closed the pipe before the CLI starts, so its first write fails.
 
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 #[test]
 fn output_to_a_closed_pipe_ends_quietly_with_the_sigpipe_status() {
