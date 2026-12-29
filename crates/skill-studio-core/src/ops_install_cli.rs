@@ -10,7 +10,7 @@ use crate::dto::{InstallLinkMode, InstallMethod, InstallRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, RootScope, SkillName, UNIVERSAL_ROOT_RELATIVE};
 use crate::install_targets;
-use crate::ports::{FileKind, OpContext, ProcessSpec, Runtime};
+use crate::ports::{FileKind, OpContext, Runtime};
 
 /// The `npx` package an [`InstallMethod`] shells out to, or `None` for
 /// `Copy` (which never calls `npx`). A plain lookup rather than an
@@ -223,13 +223,7 @@ pub(crate) fn install_via_cli_batch(
             RootScope::Global => None,
         })
         .collect();
-    let spec = ProcessSpec {
-        program: "npx".to_string(),
-        args,
-        cwd,
-        env: crate::skills_cli_agents::cli_environment(&rt.scope),
-        timeout_ms: 120_000,
-    };
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     // skills prints one of these codes, on stdout, when access is denied or
     // the repository does not exist.
@@ -242,7 +236,14 @@ pub(crate) fn install_via_cli_batch(
         ));
     }
     if output.timed_out || output.status != Some(0) {
-        return Err(crate::ops_update::cli_failure("npx", &output));
+        return Err(crate::ops_update::cli_failure(
+            if req.method == InstallMethod::SkillsSh {
+                "skills add"
+            } else {
+                "dotagents add"
+            },
+            &output,
+        ));
     }
     Ok(targets
         .iter()
