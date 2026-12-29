@@ -3,7 +3,10 @@
 The local MCP server uses stdio. Each call builds a fresh core runtime and
 resolves its scope again. The server keeps no conversation state. Reads that
 count uses save the parsed session history to `cli-skill-uses.json`, so the
-next call, in this server or another, parses only what changed.
+next call, in this server or another, parses only what changed. The server
+also keeps the facts of each skill folder in memory for its read tools, so a
+later read opens only the skill folders that changed. Writes and dry runs do
+not use those facts: they read the folders from disk.
 
 ## Tools
 

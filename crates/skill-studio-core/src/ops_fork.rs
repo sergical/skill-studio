@@ -146,9 +146,20 @@ pub trait ForkRemote: Send + Sync {
 pub struct ForkRequest {
     /// Name of the installed skill.
     pub skill: SkillName,
-    /// Exact deployment selected when the user opened the action.
+    /// Exact deployment to act on.
     #[serde(default)]
     pub deployment_id: Option<DeploymentId>,
+}
+
+/// Pull a fork's upstream into the local copy.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PullUpstreamRequest {
+    /// The fork to pull into.
+    #[serde(flatten)]
+    pub fork: ForkRequest,
+    /// Where edits overlap, keep the local side.
+    #[serde(default)]
+    pub keep_mine: bool,
 }
 
 /// The saved merge base and the Activity event that can undo the fork.
@@ -973,7 +984,8 @@ pub struct PullResult {
     #[schemars(extend("x-untrusted" = true))]
     pub merged: Vec<String>,
     /// Relative files to resolve: in `draft` when it is set, otherwise files
-    /// both sides changed that Pull could not merge, such as an image.
+    /// both sides changed that Pull could not fully merge, such as an image or
+    /// one where `keep_mine` chose the local lines.
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,
     /// Files introduced upstream.
@@ -988,7 +1000,7 @@ pub struct PullResult {
     /// resolved and pulled again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<PullDraft>,
-    /// An already-current result or desktop editor error.
+    /// An already-current result, what `keep_mine` did, or a desktop editor error.
     pub message: Option<String>,
 }
 
@@ -1004,7 +1016,19 @@ pub struct PullDraft {
     /// Upstream now.
     #[schemars(extend("x-untrusted" = true))]
     pub new_upstream: PathBuf,
+    /// Instructions for the agent or person who resolves the draft.
+    pub how_to_resolve: String,
 }
+
+/// An agent that did not make the edits resolves the draft from this text and
+/// the folders beside it.
+const HOW_TO_RESOLVE: &str = "Edit only the draft folder. Each conflict shows the local text (mine), upstream before and upstream now. \
+The local edit is only what differs between mine and upstream before; the rest of mine is old upstream text. \
+In each conflict, start from the upstream now block, put the local edit back in, and leave out what upstream removed. Delete the marker lines. \
+A listed file without markers is a SKILL.md whose header does not parse: fix the header. \
+Then pull again without keep_mine to apply the draft, and tell the user what you kept and what upstream changed. \
+If the edit and upstream contradict each other, ask the user. \
+To keep each mine block whole, old upstream text included, leave the draft alone and pull with keep_mine (--keep-mine in the CLI).";
 
 impl ops::Outcome for PullResult {
     fn event_id(&self) -> Option<EventId> {
@@ -1155,13 +1179,36 @@ fn marker_size(texts: [&str; 3]) -> usize {
 
 /// Merges both sides line by line. An overlap keeps mine, the old upstream
 /// text and the new one between conflict markers.
-fn merge_text(base: &str, mine: &str, theirs: &str) -> String {
+fn merge_text(base: &str, mine: &str, theirs: &str) -> (String, bool) {
     let mut merge = similar::TextMerge::from_lines(base, mine, theirs);
     merge
         .conflict_style(similar::ConflictStyle::Diff3)
         .conflict_marker_size(marker_size([base, mine, theirs]))
         .labels("upstream before", "mine", "upstream now");
-    merge.to_string()
+    (merge.to_string(), merge.is_conflicted())
+}
+
+/// Merges both sides line by line. An overlap keeps only my lines.
+fn merge_text_keeping_mine(base: &str, mine: &str, theirs: &str) -> (String, bool) {
+    let merge = similar::TextMerge::from_lines(base, mine, theirs);
+    let mut text = String::new();
+    for region in merge.regions() {
+        let lines: Vec<&str> = if region.resolution() == similar::MergeResolution::Theirs {
+            let range = region.theirs_range();
+            range.filter_map(|line| merge.theirs_line(line)).collect()
+        } else {
+            let range = region.ours_range();
+            range.filter_map(|line| merge.ours_line(line)).collect()
+        };
+        for line in lines {
+            // The last line of either file can lack its line ending.
+            if !text.is_empty() && !text.ends_with(['\n', '\r']) {
+                text.push('\n');
+            }
+            text.push_str(line);
+        }
+    }
+    (text, merge.is_conflicted())
 }
 
 /// A pull that waits for someone to resolve it. It sits beside the saved
@@ -1280,6 +1327,7 @@ fn merge_files(
     base: &[StageFile],
     mine: &[StageFile],
     theirs: &[StageFile],
+    keep_mine: bool,
     result: &mut PullResult,
 ) -> Vec<StageFile> {
     use std::collections::BTreeMap;
@@ -1323,8 +1371,18 @@ fn merge_files(
                 if let (Some(original), Some(mine), Some(theirs)) =
                     (original, text(local), text(upstream))
                 {
-                    let text = merge_text(&original, &mine, &theirs);
-                    result.merged.push(name);
+                    let merge = if keep_mine {
+                        merge_text_keeping_mine
+                    } else {
+                        merge_text
+                    };
+                    let (text, overlaps) = merge(&original, &mine, &theirs);
+                    if keep_mine && overlaps {
+                        result.conflicts.push(name.clone());
+                    }
+                    if text != mine {
+                        result.merged.push(name);
+                    }
                     merged.push(StageFile {
                         relative: local.relative.clone(),
                         bytes: text.into_bytes(),
@@ -1338,7 +1396,7 @@ fn merge_files(
             }
             (_, local, upstream) => {
                 result.conflicts.push(name);
-                local.or(upstream)
+                local.or(upstream.filter(|_| !keep_mine))
             }
         };
         if let Some(file) = selected {
@@ -1414,11 +1472,16 @@ fn write_draft(
 ///
 /// When edits overlap, the skill stays as it is and the merge waits in a
 /// draft folder. A pull after the markers are gone applies the draft.
+/// `keep_mine` settles every overlap for the local side instead.
 pub fn pull_upstream(
     rt: &Runtime,
     ctx: &OpContext,
-    req: &ForkRequest,
+    request: &PullUpstreamRequest,
 ) -> Result<PullResult, CoreError> {
+    let PullUpstreamRequest {
+        fork: req,
+        keep_mine,
+    } = request;
     rt.run(Operation::PullUpstream, ctx, || {
         let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
         let target = recorded_fork(rt, ctx, &session, req)?;
@@ -1449,6 +1512,7 @@ pub fn pull_upstream(
                 folder: merged_dir.clone(),
                 old_upstream: target.base.clone(),
                 new_upstream: draft.join(DRAFT_UPSTREAM),
+                how_to_resolve: HOW_TO_RESOLVE.into(),
             }),
             ..PullResult::default()
         };
@@ -1474,6 +1538,13 @@ pub fn pull_upstream(
             saved => (saved, None),
         };
         let (merged, upstream) = if let Some((files, note)) = edited {
+            if *keep_mine {
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "The draft has edits that keep mine would skip. Pull without it to use them, or delete the draft folder first.",
+                )
+                .at(&draft));
+            }
             if note.live != before[0] || note.from_commit != target.record.base_commit {
                 return Err(CoreError::new(
                     ErrorCode::DriftConflict,
@@ -1536,7 +1607,10 @@ pub fn pull_upstream(
                     mode: file.mode,
                 })
                 .collect::<Vec<_>>();
-            let merged = merge_files(&base, &local, &upstream, &mut result);
+            let merged = merge_files(&base, &local, &upstream, *keep_mine, &mut result);
+            if *keep_mine && !result.conflicts.is_empty() {
+                result.message = Some("Kept the local side where both changed.".into());
+            }
             let open = unresolved(&base, &local, &upstream, &merged);
             draft_still_as_read()?;
             if !open.is_empty() {
@@ -1666,7 +1740,10 @@ pub fn pull_upstream(
             .store
             .finish(&session.guard, &id, EventStatus::Done, primary)?;
         if draft_still_as_read().is_ok() {
-            ops_remove::remove_tree_best_effort(fs, &draft);
+            // Moved, not deleted: an open editor can still save into it. The
+            // swap of the saved upstream above created this folder.
+            let quarantine = draft.with_file_name(crate::doctor::QUARANTINE_DIR_NAME);
+            let _ = fs.fsops_rename_new(&draft, &quarantine.join(format!("draft-{}", id.0)));
         }
         session.finish(rt, ctx);
         result.event_id = Some(id);
@@ -1714,12 +1791,13 @@ mod pull_tests {
                 !unresolved(&file(&base), &file(&mine), &file(&theirs), &file(draft)).is_empty()
             };
             prop_assert!(!waits(&mine) && !waits(&theirs));
-            let merged = merge_text(&base, &mine, &theirs);
+            let (merged, conflicted) = merge_text(&base, &mine, &theirs);
             let own: Vec<_> = [&base, &mine, &theirs].iter().flat_map(|t| t.lines()).collect();
             let markers: Vec<_> = merged.lines().filter(|line| !own.contains(line)).collect();
-            let conflicted =
-                similar::TextMerge::from_lines(&*base, &*mine, &*theirs).is_conflicted();
             prop_assert_eq!(markers.is_empty(), !conflicted);
+            let (kept, _) = merge_text_keeping_mine(&base, &mine, &theirs);
+            prop_assert!(!waits(&kept), "{}", kept);
+            prop_assert!(conflicted || kept == merged);
             for marker in markers {
                 prop_assert!(waits(&format!("# Install\n{marker}\n")), "{}", marker);
             }
@@ -1746,6 +1824,7 @@ mod pull_tests {
                 &[base],
                 &[local],
                 std::slice::from_ref(&upstream),
+                false,
                 &mut clean
             ),
             [upstream]
@@ -1783,7 +1862,8 @@ mod pull_tests {
                     .collect::<Vec<_>>()
             };
             let mut report = PullResult::default();
-            let merged = merge_files(&files(base), &files(mine), &files(upstream), &mut report);
+            let [base_files, mine_files, theirs] = [base, mine, upstream].map(files);
+            let merged = merge_files(&base_files, &mine_files, &theirs, false, &mut report);
             assert_eq!(merged, files(expected), "{base:?}, {mine:?}, {upstream:?}");
             assert_eq!(!report.conflicts.is_empty(), conflict);
         }

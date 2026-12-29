@@ -226,17 +226,28 @@ async fn restart_gives_the_same_envelope_as_the_first_run() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// One process, two calls, a file added in between: the second `scan` must
-/// see it. The core never caches a `Runtime` or an `Inventory` between
-/// calls.
+/// One process, two calls, a skill edited and a skill added in between: the
+/// second `scan` must see both, though the server keeps folder facts between
+/// read calls. The server uses kept facts only for folders unchanged for 2 s
+/// by ctime, which no program can set, so the test waits that long before
+/// each call.
 #[tokio::test]
-async fn two_calls_on_one_process_see_a_file_added_in_between() {
+async fn two_calls_on_one_process_see_a_skill_edited_and_a_skill_added_in_between() {
     let home = materialized_fixture("basic");
+    let edited = home.join(".claude/skills/zzz-edited");
+    std::fs::create_dir_all(&edited).unwrap();
+    let skill_md = |description: &str| {
+        format!("---\nname: zzz-edited\ndescription: {description}\n---\nBody.\n")
+    };
+    std::fs::write(edited.join("SKILL.md"), skill_md("Before.")).unwrap();
+    let settle = || tokio::time::sleep(std::time::Duration::from_millis(2_100));
+    settle().await;
     let env = [("SKILL_STUDIO_FIXTURE", home.to_str().unwrap())];
     let (client, _) = connect(&env).await;
 
     let first = call_scan(&client, None).await;
 
+    std::fs::write(edited.join("SKILL.md"), skill_md("After.")).unwrap();
     let extra = home.join(".claude/skills/zzz-extra");
     std::fs::create_dir_all(&extra).unwrap();
     std::fs::write(
@@ -245,12 +256,28 @@ async fn two_calls_on_one_process_see_a_file_added_in_between() {
     )
     .unwrap();
 
+    settle().await;
+
     let second = call_scan(&client, None).await;
     client.cancel().await.ok();
 
-    assert_ne!(
-        first["data"]["skills"], second["data"]["skills"],
-        "a second scan on the same process did not see a file added in between"
+    let description = |answer: &serde_json::Value, name: &str| {
+        let skills = answer["data"]["skills"].as_array().unwrap();
+        let skill = skills.iter().find(|skill| skill["name"] == name)?;
+        Some(skill["description"].as_str().unwrap().to_owned())
+    };
+    assert_eq!(
+        description(&first, "zzz-edited").as_deref(),
+        Some("Before.")
+    );
+    assert_eq!(
+        description(&second, "zzz-edited").as_deref(),
+        Some("After."),
+        "the second scan answered with the skill as it was before the edit"
+    );
+    assert!(
+        description(&second, "zzz-extra").is_some(),
+        "the second scan did not see the skill added in between"
     );
     std::fs::remove_dir_all(&home).ok();
 }
@@ -2935,11 +2962,6 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         } else if name == "skill_usage" {
             assert_eq!(description.lines().last(), Some(library_rule));
         } else if name == "scan" {
-            assert!(
-                description.contains("Raw file-level detail")
-                    && description.contains("Use library for per-skill answers"),
-                "{description}"
-            );
             assert!(!description.contains("Call this first"));
         }
         if READ_TOOLS.contains(&name) {

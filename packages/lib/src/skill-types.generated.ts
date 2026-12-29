@@ -2074,7 +2074,8 @@ export interface PullResult {
   merged: string[];
   /**
    * Relative files to resolve: in `draft` when it is set, otherwise files
-   * both sides changed that Pull could not merge, such as an image.
+   * both sides changed that Pull could not fully merge, such as an image or
+   * one where `keep_mine` chose the local lines.
    */
   conflicts: string[];
   /**
@@ -2095,7 +2096,7 @@ export interface PullResult {
    */
   draft?: PullDraft | null;
   /**
-   * An already-current result or desktop editor error.
+   * An already-current result, what `keep_mine` did, or a desktop editor error.
    */
   message: string | null;
 }
@@ -2115,6 +2116,10 @@ export interface PullDraft {
    * Upstream now.
    */
   new_upstream: string;
+  /**
+   * Instructions for the agent or person who resolves the draft.
+   */
+  how_to_resolve: string;
 }
 export interface FrontmatterRepairPreview {
   deployment_id: string;

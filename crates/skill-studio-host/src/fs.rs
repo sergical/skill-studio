@@ -852,6 +852,29 @@ impl ScopeFs for BoundFs {
         // with EBADF.
         self.dir.open(self.relative(path)?)?.sync_all()
     }
+    fn fsops_write_out_dir(&self, path: &Path) -> io::Result<()> {
+        // `sync_all` sends F_FULLFSYNC on macOS. fcntl(2) says of it: "data
+        // that had been fsync'd on the same device before is guaranteed to be
+        // persisted when this call returns". On Linux both are `fsync`.
+        Ok(rustix::fs::fsync(self.dir.open(self.relative(path)?)?)?)
+    }
+    fn fsops_write_out_new_file(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        mode: Option<u32>,
+    ) -> io::Result<()> {
+        use std::io::Write;
+        let mut file = self.create_new(path, mode)?;
+        file.write_all(bytes)?;
+        if let Some(mode) = mode {
+            // The umask already masked the create mode above.
+            file.set_permissions(cap_std::fs::Permissions::from_mode(mode))?;
+        }
+        // On this descriptor: a failed write can surface only when it closes,
+        // where Rust drops the error, and a reopened file may not report it.
+        Ok(rustix::fs::fsync(&file)?)
+    }
     fn fsops_create_dir(&self, path: &Path) -> io::Result<()> {
         self.dir.create_dir(self.relative(path)?)
     }

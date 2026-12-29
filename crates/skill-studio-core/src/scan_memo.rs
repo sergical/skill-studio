@@ -28,8 +28,10 @@
 //! time; only a clock under someone's control does that.) This bounds any
 //! wrong result the stamp misses.
 //!
-//! Only a long-lived host gains from this (the desktop app). The host puts
-//! one memo in [`crate::ports::Ports::scan_memo`]; `None` scans as before.
+//! Only a long-lived host gains from this: the desktop app, and the MCP
+//! server for its read tools. The host puts one memo in
+//! [`crate::ports::Ports::scan_memo`]; `None` scans as before. A runtime for
+//! a write gets `None`, so a change is planned on facts read from disk.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

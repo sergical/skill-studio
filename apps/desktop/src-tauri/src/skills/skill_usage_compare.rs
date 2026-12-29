@@ -26,6 +26,7 @@ pub async fn skill_usage_compare(
         // The projects the skill list shows, so every skill in it gets advice.
         let projects = super::skill_refresh::effective_project_paths(&home)?;
         let rt = super::core_runtime::build_runtime_for_projects(&projects)?;
+        let rt = super::core_runtime::for_read_only_command(rt);
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
         let request = UsageRequest {
             compare: true,
