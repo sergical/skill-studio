@@ -258,7 +258,9 @@ pub(crate) fn cli_agent_folder_backups(
             _ => path,
         };
         // Before any fs call: the caller's link loop reads these paths next.
-        if links.contains(&path) {
+        if links.contains(&path)
+            || crate::skills_cli_agents::in_unpicked_openclaw_home(fs, home, &path)
+        {
             continue;
         }
         let facts = match fs.symlink_metadata(&path) {
