@@ -177,6 +177,9 @@ pub struct SkillRefreshState {
     /// `SkillInvocationIndex::stats_at` (24h/7d/14d/30d, `by_day`) get rebuilt on
     /// an hour boundary even when nothing on disk changed.
     last_built_hour: Arc<Mutex<Option<(NaiveDate, u32)>>>,
+    /// The hour of the last successful save of `invocation_index`. `None` at
+    /// launch and after a failed save, so the next history pass saves.
+    last_saved_hour: Arc<Mutex<Option<(NaiveDate, u32)>>>,
     cache_path: PathBuf,
     /// `<app data dir>/skill-studio/update-check.json`, where
     /// `skill_update_check` persists its result - read on every full rebuild
@@ -264,6 +267,7 @@ impl SkillRefreshState {
             catching_up: Arc::default(),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
             last_built_hour: Arc::new(Mutex::new(None)),
+            last_saved_hour: Arc::default(),
             cache_path: PathBuf::new(),
             update_check_path: PathBuf::new(),
         }
@@ -296,6 +300,7 @@ pub fn init(app: &AppHandle, launched: Instant) -> SkillRefreshState {
         catching_up: Arc::default(),
         invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
         last_built_hour: Arc::new(Mutex::new(None)),
+        last_saved_hour: Arc::default(),
         cache_path,
         update_check_path: skill_update_check::update_check_path(
             &app.path()
@@ -1419,9 +1424,6 @@ pub(crate) fn rebuild_invocations_at(
         .map_err(|e| format!("invocation index lock poisoned: {e}"))?;
     before_indexing();
     let report = invocation_index.refresh(home, &sources);
-    let persistence = invocation_index
-        .save(&state.cache_path)
-        .map_err(|error| format!("failed to save invocation cache: {error}"));
 
     // Captured once and threaded through stats/heatmap/scanned_at/mark_built_at
     // below, so a rebuild that straddles an hour boundary doesn't record the
@@ -1433,6 +1435,33 @@ pub(crate) fn rebuild_invocations_at(
     };
     let (invocations, agents_with_history) = invocation_index.stats_with_history_at(now, &filter);
     let heatmap = invocation_index.heatmap_at(now, &filter);
+    let same_counts = state
+        .snapshot
+        .read()
+        .map_err(|error| format!("snapshot lock poisoned: {error}"))?
+        .as_ref()
+        .is_some_and(|snapshot| {
+            snapshot.invocations == invocations
+                && snapshot.agents_with_history.as_ref() == Some(&agents_with_history)
+                && snapshot.history_status == report.history_status
+                && snapshot.heatmap == heatmap
+        });
+    // Saving writes the whole cache (megabytes), and a restart reads unsaved
+    // transcript lines again. The hourly save limits how many. An incomplete
+    // pass is progress through a long history, so keep it.
+    let mut last_saved_hour = state
+        .last_saved_hour
+        .lock()
+        .map_err(|error| format!("saved hour lock poisoned: {error}"))?;
+    let hour = Some(hour_key(now));
+    let persistence = if same_counts && !report.incomplete && *last_saved_hour == hour {
+        Ok(())
+    } else {
+        let saved = invocation_index.save(&state.cache_path);
+        *last_saved_hour = hour.filter(|_| saved.is_ok());
+        saved.map_err(|error| format!("failed to save invocation cache: {error}"))
+    };
+    drop(last_saved_hour);
     drop(invocation_index);
 
     state.catching_up.store(
@@ -1467,12 +1496,7 @@ pub(crate) fn rebuild_invocations_at(
         // Most transcript writes hold no skill use, and publishing sends the
         // whole snapshot (megabytes on a large setup) to the webview. A new
         // hour still publishes: Home and Activity read "today" from `scanned_at`.
-        if !state.is_hour_stale(now)
-            && snapshot.invocations == invocations
-            && snapshot.agents_with_history.as_ref() == Some(&agents_with_history)
-            && snapshot.history_status == report.history_status
-            && snapshot.heatmap == heatmap
-        {
+        if !state.is_hour_stale(now) && same_counts {
             return persistence;
         }
         let mut built = snapshot.clone();
@@ -5448,6 +5472,7 @@ mod tests {
             catching_up: Arc::default(),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
             last_built_hour: Arc::new(Mutex::new(None)),
+            last_saved_hour: Arc::default(),
             cache_path: PathBuf::from("/dev/null"),
             update_check_path: PathBuf::from("/dev/null"),
         }
@@ -6573,9 +6598,18 @@ resolved_commit = "old"
                 .unwrap();
             writeln!(log, "{line}").unwrap();
         };
+        // They must not write the whole cache again either.
+        let saved = fs::read(&state.cache_path).unwrap();
         append(r#"{"type":"system","text":"no skill use"}"#);
         rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        assert!(
+            fs::read(&state.cache_path).unwrap() == saved,
+            "a transcript line without a skill use rewrote the saved uses"
+        );
+        let blocked = tmp.path().join("blocked");
+        fs::write(&blocked, "").unwrap();
         let restarted = SkillRefreshState {
+            cache_path: blocked.join("invocations.json"),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::load_or_empty(
                 &state.cache_path,
             ))),
@@ -6640,6 +6674,22 @@ resolved_commit = "old"
         )
         .unwrap();
         assert_eq!(idle_uses, [(Some(1), snapshot.skills_revision)]);
+
+        // The restarted app reads on from its older cache and counts the same uses.
+        // A save that fails, as on a full disk, is tried again on the next pass.
+        rebuild_invocations_at(&home, &restarted, || {}, |_| Ok(())).unwrap_err();
+        let counts = |state: &SkillRefreshState| {
+            let snapshot = state.snapshot.read().unwrap();
+            json!(snapshot.as_ref().unwrap().invocations)
+        };
+        assert_eq!(counts(&restarted), counts(&state));
+        fs::remove_file(&blocked).unwrap();
+        rebuild_invocations_at(&home, &restarted, || {}, |_| Ok(())).unwrap();
+        assert!(
+            SkillInvocationIndex::load_or_empty(&restarted.cache_path)
+                == *restarted.invocation_index.lock().unwrap(),
+            "the uses of a failed save were not saved by the next pass"
+        );
     }
 
     fn snapshot_for_home(tmp: &Path, home: &Path) -> SkillSnapshot {
