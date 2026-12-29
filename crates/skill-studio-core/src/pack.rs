@@ -1157,6 +1157,7 @@ fn local_forks(
             .and_then(|row| serde_json::from_value::<ForkRecord>(row.clone()).ok());
         let live = home.join(".agents/skills").join(name);
         let note = crate::fork_note::read_note(fs, &live);
+        let saved_commit = row.as_ref().map(|row| row.base_commit.clone());
         let Some(fork) = crate::fork_note::with_note(row, note) else {
             continue;
         };
@@ -1177,6 +1178,8 @@ fn local_forks(
             .canonicalize(&base_root.join(name).join("base"))
             .ok()
             .filter(|base| rt.scope.contains(base))
+            // Another computer can have pulled since this one saved its copy.
+            .filter(|_| saved_commit.as_ref() == Some(&fork.base_commit))
             .and_then(|base| skills_cli_folder_hash(fs, &base).ok());
         entries.push(Entry {
             key: PackKey {
@@ -1303,7 +1306,8 @@ fn local_edits(
 /// installed. dotagents records no hash, so the installed folder answers.
 /// One that differs from the source only in the manual or automatic setting
 /// does not: that is a person's choice or the author's change, and the source
-/// at the installed commit tells which.
+/// at the installed commit tells which. A fork holds edits, so only its commit
+/// can answer.
 fn differs_from(
     rt: &Runtime,
     entry: &Entry,
@@ -1313,13 +1317,15 @@ fn differs_from(
 ) -> Option<bool> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let path = entry.path.as_deref()?;
-    if skills_cli_folder_hash(&fs, path).ok()? == now.folder_hash {
-        return Some(false);
-    }
     let commit = entry.installed_commit.as_deref();
-    let only_setting = crate::invocation_setting::is_source_apart_from_setting;
-    if commit.is_none() || !only_setting(&fs, path, &now.folder_hash).ok()? {
-        return Some(true);
+    if !entry.forked {
+        if skills_cli_folder_hash(&fs, path).ok()? == now.folder_hash {
+            return Some(false);
+        }
+        let only_setting = crate::invocation_setting::is_source_apart_from_setting;
+        if commit.is_none() || !only_setting(&fs, path, &now.folder_hash).ok()? {
+            return Some(true);
+        }
     }
     let remote = rt.fork_remote.as_ref()?;
     let then = remote.trees_at(url, &[&now.dir], commit?, cancel).ok()?;

@@ -524,6 +524,11 @@ esac
             .replace("a parity fixture", "a new upstream description");
         std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
         std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
+        if flow == "Pull fork upstream" {
+            // Upstream can be a fork too, with a note of its own.
+            let their_note = r#"{"version":1,"repo":"them/theirs"}"#;
+            std::fs::write(package.join(".skill-upstream.json"), their_note).unwrap();
+        }
         for args in [
             &["add", "."][..],
             &[
@@ -543,14 +548,22 @@ esac
                 .unwrap()
                 .success());
         }
-        if flow == "Update a pack with a local fork" {
-            let shown = f.raw_with_env(
-                &["pack", "show", source],
+        let show_pack = || {
+            f.raw_with_env(
+                &["pack", "show", source, "--remote"],
                 "pack_show",
                 "pack_show",
-                &json!({"source":source}),
+                &json!({"source":source,"remote":true}),
                 &env,
-            );
+            )
+        };
+        if flow == "Update a pack with a local fork" {
+            std::fs::write(f.path("editable"), &original).unwrap();
+            let shown = show_pack();
+            let skill = &shown["data"]["packs"][0]["skills"][0];
+            assert_eq!(skill["edited"], false, "{shown}");
+            std::fs::write(f.path("editable"), &edits).unwrap();
+            let shown = show_pack();
             let pack = &shown["data"]["packs"][0];
             assert_eq!(pack["skills"][0]["forked"], true, "{shown}");
             assert!(pack["install_command"].is_null(), "{shown}");
@@ -669,6 +682,9 @@ esac
         std::fs::write(&registry_file, &before_pull[0]).unwrap();
         std::fs::write(base.join("SKILL.md"), &before_pull[1]).unwrap();
         std::fs::remove_file(base.join("guide.md")).unwrap();
+        let shown = show_pack();
+        let skill = &shown["data"]["packs"][0]["skills"][0];
+        assert_eq!(skill["behind"], false, "{shown}");
         let elsewhere = pull();
         assert_eq!(
             elsewhere["data"]["from_commit"],
@@ -713,7 +729,10 @@ esac
         assert_eq!(keep_mine()["status"], "error");
         assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
         std::fs::write(&draft, waiting).unwrap();
+        // A fork made before the note existed gets one from its next pull.
+        std::fs::remove_file(agents.join("skills/editable/.skill-upstream.json")).unwrap();
         let kept = keep_mine();
+        assert_eq!(note()["base_commit"], kept["data"]["to_commit"], "{kept}");
         assert!(kept["event_id"].is_string(), "{kept}");
         assert_eq!(kept["data"]["conflicts"], json!(["SKILL.md"]), "{kept}");
         assert_eq!(

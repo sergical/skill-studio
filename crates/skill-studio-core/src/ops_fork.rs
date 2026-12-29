@@ -1169,10 +1169,13 @@ fn save_base(
     let fs = rt.ports.fs.as_ref();
     let saved = target
         .original
-        .as_ref()
-        .and_then(|row| row.get("base_commit"))
-        .and_then(serde_json::Value::as_str);
-    let current = saved == Some(target.record.base_commit.as_str())
+        .clone()
+        .and_then(|row| serde_json::from_value::<ForkRecord>(row).ok())
+        .map(|row| ForkRecord {
+            skill_dir: target.live.clone(),
+            ..row
+        });
+    let current = saved.as_ref() == Some(&target.record)
         && fs
             .symlink_metadata(&target.base)
             .is_ok_and(|facts| facts.kind == FileKind::Dir);
@@ -1630,7 +1633,7 @@ pub fn pull_upstream(
                 .at(&draft));
             }
             let upstream = read_files(fs, &draft.join(DRAFT_UPSTREAM))?;
-            let open = unresolved(&base, &local, &upstream, &files);
+            let open = unresolved(&base, &local, &without_note(upstream.clone()), &files);
             if !open.is_empty() {
                 return Ok(hold(&note.to_commit, open));
             }
@@ -1675,12 +1678,14 @@ pub fn pull_upstream(
                 result.message = Some("Already up to date".into());
                 return Ok(result);
             }
-            let upstream = without_note(stage_files(tree.files));
-            let merged = merge_files(&base, &local, &upstream, *keep_mine, &mut result);
+            // Packs compare the saved copy with upstream, so it keeps upstream's own note.
+            let upstream = stage_files(tree.files);
+            let theirs = without_note(upstream.clone());
+            let merged = merge_files(&base, &local, &theirs, *keep_mine, &mut result);
             if *keep_mine && !result.conflicts.is_empty() {
                 result.message = Some("Kept the local side where both changed.".into());
             }
-            let open = unresolved(&base, &local, &upstream, &merged);
+            let open = unresolved(&base, &local, &theirs, &merged);
             draft_still_as_read()?;
             if !open.is_empty() {
                 let note = DraftNote {
