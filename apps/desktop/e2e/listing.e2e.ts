@@ -54,22 +54,21 @@ test("the Codex listing gives the tier and how far the budget is from the next o
   await expect(page.getByText(/tokens are left before Codex drops all descriptions/)).toBeVisible();
 });
 
-test("a Grok Build Desktop-only setup can follow a scanned skill from Home and back", async ({
-  page,
-}) => {
+test("a Grok Build-only setup can follow a scanned skill from Home and back", async ({ page }) => {
   test.slow();
   await openFirstRun(page);
-  const cursor = page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true });
-  await cursor.waitFor();
-  await expect(cursor).toBeChecked();
-  const others = page.getByRole("checkbox", { name: /^(?!Grok Build Desktop$).+/, checked: true });
+  const grok = page.getByRole("checkbox", { name: "Grok Build", exact: true });
+  await grok.waitFor();
+  await expect(grok).toBeChecked();
+  const others = page.getByRole("checkbox", { name: /^(?!Grok Build$).+/, checked: true });
   for (let count = await others.count(); count > 0; count--) {
     await others.first().press("Space");
     await expect(others).toHaveCount(count - 1);
   }
   await continueToHome(page);
   const agents = homeAgents(page);
-  await expect(agents.getByRole("button")).toHaveCount(1);
+  // One choice keeps both Grok Build apps, which read different folders.
+  await expect(agents.getByRole("button")).toHaveCount(2);
   await agents.getByRole("button", { name: /^Grok Build Desktop/ }).click();
   const agent = page.getByRole("combobox", { name: "Agent", exact: true });
   await expect(agent).toContainText("Grok Build Desktop");
