@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -104,7 +105,8 @@ def skills_folder_hashes(home, names):
     taken from the skills package in `home`'s npm cache, so it cannot drift
     from the CLI's own rule."""
     chunks = [p for p in (home / ".npm" / "_npx").glob("*/node_modules/skills/dist/_chunks/*.mjs")
-              if "computeSkillFolderHash," in p.read_text(errors="ignore")]
+              if re.search(r"^export \{[^}]*\bcomputeSkillFolderHash\b", p.read_text(errors="ignore"),
+                           re.MULTILINE)]
     if not chunks:
         sys.exit(f"no {SKILLS_CLI} with computeSkillFolderHash in {home / '.npm'}")
     script = ("const { computeSkillFolderHash } = await import(process.argv[1]);"
