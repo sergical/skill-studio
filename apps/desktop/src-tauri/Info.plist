@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tauri merges this file into the built app's Info.plist. macOS shows each
+     text in its one-time permission prompt for that folder. -->
+<plist version="1.0">
+<dict>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Skill Studio looks for skills in your projects here, so you can see and manage them.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Skill Studio looks for skills in your projects here, so you can see and manage them.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Skill Studio looks for skills in your projects here, so you can see and manage them.</string>
+</dict>
+</plist>
