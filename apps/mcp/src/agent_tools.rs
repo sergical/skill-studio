@@ -78,7 +78,7 @@ fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Valu
         // Writes never page; the fields of some writes only where `fields` lists them.
         properties.retain(|name, _| match name.as_str() {
             "page" => false,
-            "left" | "warnings" | "skipped" | "skipped_total" | "up_to_date" => {
+            "left" | "open_sessions" | "warnings" | "skipped" | "skipped_total" | "up_to_date" => {
                 fields.contains(&name.as_str())
             }
             _ => true,
@@ -604,10 +604,10 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills off for one agent",
-        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. Every agent but Cursor hides a global skill by name in its own settings; all but pi hide it in projects too. Otherwise a shared-folder skill becomes one copy per agent, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. Every agent but Cursor hides a global skill by name in its own settings; all but pi hide it in projects too. Only Codex can hide one skill of a plugin. Otherwise a shared-folder skill becomes one copy per agent, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, open_sessions (whether sessions already open use the change, or need a command or a restart first), and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
-        output_schema = write_schema(&["from", "to", "kept_by", "warnings"])
+        output_schema = write_schema(&["from", "to", "kept_by", "open_sessions", "warnings"])
     )]
     async fn turn_off(
         &self,
@@ -627,10 +627,10 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills back on for one agent",
-        description = "Turn skills back on for one agent: brings back what turn_off hid in that agent's settings or parked from its folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Turn skills back on for one agent: brings back what turn_off hid in that agent's settings or parked from its folder. Takes up to 100 skill names, or parked copy refs, and a required agent. A skill parked for every agent comes back with unpark. Answer: what changed, open_sessions as in turn_off, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
-        output_schema = write_schema(&["from", "to"])
+        output_schema = write_schema(&["from", "to", "open_sessions"])
     )]
     async fn turn_on(
         &self,
@@ -791,10 +791,10 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Undo a change",
-        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone, open_sessions as in turn_off when that changed, and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
-        output_schema = write_schema(&["from", "to", "where", "undid"])
+        output_schema = write_schema(&["from", "to", "where", "undid", "open_sessions"])
     )]
     async fn undo(
         &self,

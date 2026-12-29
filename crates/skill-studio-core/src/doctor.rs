@@ -378,6 +378,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let scope = scope_for("doctor", &home());
         let rt = Runtime::new(&scope, ports).expect("runtime");

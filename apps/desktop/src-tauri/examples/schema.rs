@@ -105,6 +105,7 @@ struct WireTypes {
     agent_off_outcome: skill_studio_core::dto::AgentOffOutcome,
     agent_off_check: skill_studio_core::dto::AgentOffCheck,
     agent_on_outcome: skill_studio_core::dto::AgentOnOutcome,
+    restore_outcome: skill_studio_core::dto::RestoreOutcome,
     remove_outcome: RemoveOutcome,
     update_outcome: UpdateOutcome,
     update_all_outcome: UpdateAllOutcome,

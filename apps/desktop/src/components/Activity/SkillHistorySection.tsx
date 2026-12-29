@@ -41,6 +41,7 @@ import {
   restoreUnavailableReason,
 } from "./skill-history-restore-policy";
 import { PageSection } from "../Shell/PageSection";
+import { undoneSwitchToast } from "../SkillDetail/skill-agent-off-model";
 import { CappedList } from "./ActivityParts";
 
 /** Kinds whose label already says which agent changed. */
@@ -129,12 +130,13 @@ function useRestoreEvent(event: SkillEvent, onRestored: () => void) {
   const runRestore = async (force: boolean) => {
     setIsRestoring(true);
     try {
-      const changed = await restoreSkillEvent(event.id, force);
-      addToast(
-        changed
-          ? { type: "success", title: "Restored", message: restoreDescription(event) }
-          : { type: "info", title: "Already undone", message: "Nothing needed to change." },
-      );
+      const { already_restored, agent_switch } = await restoreSkillEvent(event.id, force);
+      if (already_restored)
+        addToast({ type: "info", title: "Already undone", message: "Nothing needed to change." });
+      else if (agent_switch && event.skill) {
+        const movedCopy = event.kind === "park" || event.kind === "unpark";
+        addToast(undoneSwitchToast(event.skill, agent_switch, movedCopy));
+      } else addToast({ type: "success", title: "Restored", message: restoreDescription(event) });
       onRestored();
       setIsRestoring(false);
     } catch (err) {

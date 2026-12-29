@@ -48,11 +48,11 @@ function storeBatchApi(): BatchApi {
  * skill target `i` belongs to; a skill fails on its first failing target. A
  * skill in `earlyFailures` never reached the batch.
  */
-function bulkBatchResult(
+export function bulkBatchResult(
   skills: InstalledSkill[],
   owners: InstalledSkill[],
   results: BulkTargetResult[],
-  earlyFailures: Map<InstalledSkill, string>,
+  earlyFailures: ReadonlyMap<InstalledSkill, string> = new Map(),
 ): BatchRunResult {
   const errors = new Map(earlyFailures);
   const undoable: UndoableMove[] = [];
@@ -109,7 +109,12 @@ export async function runBatchAction(
   const targets = skills.map((skill) => lifecycleTargetForPark(skill));
   const results =
     action.kind === "park" ? await api.parkSkills(targets) : await api.unparkSkills(targets);
-  return bulkBatchResult(skills, skills, results, new Map());
+  return bulkBatchResult(skills, skills, results);
+}
+
+/** The result of a batch that rejected as a whole: every skill in it failed. */
+export function failedRun(skills: InstalledSkill[], reason: string): BulkRunResult {
+  return { succeeded: [], failed: skills.map((skill) => ({ skill, error: reason })) };
 }
 
 /**
@@ -122,5 +127,5 @@ export async function undoMoves(
 ): Promise<BulkRunResult> {
   const skills = moves.map((move) => move.skill);
   const results = await api.restoreSkillEvents(moves.map((move) => move.eventId));
-  return bulkBatchResult(skills, skills, results, new Map());
+  return bulkBatchResult(skills, skills, results);
 }

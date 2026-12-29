@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSidebarPage, openSkillPage, toasts } from "./app-harness";
+import { openApp, openSidebarPage, openSkillPage, shipInPlugins, toasts } from "./app-harness";
 
 // Global Universal folder, a Claude Code link to it, and Codex and OpenCode copies of their own.
 const SKILL = "test-flake-hunt";
@@ -25,6 +25,7 @@ test("Space on Codex's own copy turns it off in Codex's settings and keeps focus
   await expect(codex).not.toBeChecked();
   await expect(codex).toBeFocused();
   await expect(openCode).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
 
   await page.keyboard.press("Space");
 
@@ -82,6 +83,8 @@ test("Turn off for Claude Code changes only Claude Code, its switch turns it bac
   await toasts(page).getByRole("listitem").first().waitFor({ state: "detached" });
   await history.getByText("Turned off for Claude Code", { exact: true }).first().hover();
   await history.getByRole("button", { name: "Restore" }).first().click();
+  const undone = toasts(page).getByRole("listitem").filter({ hasText: "on for Claude Code" });
+  await expect(undone).toContainText("open sessions");
   await expect(history.getByText("Restored", { exact: true })).toBeVisible();
 
   await openSkillPage(page, SKILL);
@@ -99,11 +102,41 @@ test("Turn off for pi is one entry in pi's own settings, so the Universal folder
 
   await expect(dialog).toHaveCount(0);
   await expect(pi).not.toBeChecked();
+  await expect(toasts(page)).toContainText("/reload");
   await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
   await expect(page.getByRole("switch", { name: "Global · Claude Code" })).toBeChecked();
 
   await pi.click();
   await expect(pi).toBeChecked();
+});
+
+// Codex can hide one skill of a plugin; Claude Code can turn off only the whole plugin.
+test("Codex has one switch for its plugin's skill and one for the Universal folder's of the same name, and Claude Code's plugin row has no switch", async ({
+  page,
+}) => {
+  await shipInPlugins(page, SKILL);
+  await page.getByRole("button", { name: "Global", exact: true }).click();
+  const plugin = page.getByRole("switch", { name: "Global · Codex plugin" });
+  const universal = page.getByRole("switch", { name: "Global · Codex", exact: true });
+  const turnOff = async (row: typeof plugin) => {
+    await row.click();
+    const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for Codex?` });
+    await dialog.getByRole("button", { name: "Turn off for Codex" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row).not.toBeChecked();
+  };
+
+  await turnOff(plugin);
+  await expect(toasts(page)).toContainText(/\bplug\b/);
+  await expect(universal).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
+  await expect(page.getByRole("switch", { name: "Global · Claude Code plugin" })).toHaveCount(0);
+
+  await plugin.click();
+  await expect(plugin).toBeChecked();
+
+  await turnOff(universal);
+  await expect(plugin).toBeChecked();
 });
 
 test("Split from the Universal folder's menu gives each chosen agent its own copy and leaves no shared copy", async ({
@@ -169,4 +202,21 @@ test("Turn off for a project copy asks first: Claude Code's stays, because other
   await expect(confirm).toHaveCount(0);
   await expect(pi).not.toBeChecked();
   await expect(claude).toBeChecked();
+  await expect(toasts(page)).toContainText(/park.*pi copy/i);
+  await expect(toasts(page)).toContainText("/reload");
+
+  await pi.click();
+  await expect(pi).toBeChecked();
+  await expect(toasts(page)).toContainText(/pi copy.* on/i);
+
+  await openSidebarPage(page, "Activity");
+  const history = page.getByRole("main");
+  // The notifications above name the pi copy too, and can cover Restore.
+  await toasts(page).getByRole("listitem").first().waitFor({ state: "detached" });
+  await history.getByText("Unparked", { exact: true }).first().hover();
+  await history.getByRole("button", { name: "Restore" }).first().click();
+  const undone = toasts(page)
+    .getByRole("listitem")
+    .filter({ hasText: /park.*pi copy/i });
+  await expect(undone).toContainText("/reload");
 });

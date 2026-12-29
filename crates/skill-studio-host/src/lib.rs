@@ -40,6 +40,7 @@ pub mod agent_reads;
 pub mod agent_report_reads;
 mod builder;
 mod clock;
+mod codex_reload;
 mod data_folder_version;
 mod discovery;
 mod fork_remote;
@@ -74,6 +75,7 @@ pub use builder::{default_ports, default_ports_for_scope, default_ports_with_his
 /// Directory capability used by the host filesystem's confined operations.
 pub use cap_std::fs::Dir as ConfinedDir;
 pub use clock::SystemClock;
+pub use codex_reload::CodexSharedServer;
 pub use data_folder_version::{
     check_compatible, guard_read_data_folder, lock_data_folders, migrate,
     newer_data_folder_message, read_version, with_data_folder, with_data_folders, DataFolderGuard,

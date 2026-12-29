@@ -21,10 +21,10 @@ use sha2::{Digest, Sha256};
 use tiktoken_rs::CoreBPE;
 
 use crate::dto::{
-    CapabilitiesRequest, Completeness, CopyStatus, DeploymentDto, Diagnosis, DriftState, EventDto,
-    FrontmatterRepairPreview, HarnessesRequest, InstalledSkillDto, Inventory, Issue, IssueKind,
-    ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest, ParkOutcome,
-    ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
+    AgentSwitched, CapabilitiesRequest, Completeness, CopyStatus, DeploymentDto, Diagnosis,
+    DriftState, EventDto, FrontmatterRepairPreview, HarnessesRequest, InstalledSkillDto, Inventory,
+    Issue, IssueKind, ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest,
+    ParkOutcome, ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
     RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, Timing,
     UnparkOutcome, UnparkRequest,
 };
@@ -1067,10 +1067,7 @@ fn scan_inventory(
         for facts in &readers {
             for (index, deployment) in skill.deployments.iter().enumerate() {
                 let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
-                // pi's own list is for skill folders, not for its packages.
-                let pi_package = facts.id.as_str() == AgentId::PI && deployment.plugin.is_some();
                 if !own
-                    && !pi_package
                     && crate::harness::deployment_visible_to(deployment, facts)
                     && disable_sources.settings.hides(
                         fs,
@@ -2215,6 +2212,7 @@ fn process_entries(
                     global: cx.target.scope == RootScope::Global,
                     // An agent reads its own folder first.
                     one_of_several: false,
+                    plugin: None,
                 },
             )
         });
@@ -3027,6 +3025,7 @@ pub(crate) fn skill_copy<'a>(
                 && files(other) != files(copy)
                 && crate::harness::deployment_visible_to(other, facts)
         }),
+        plugin: copy.plugin.as_ref().map(|from| from.plugin.as_str()),
     }
 }
 
@@ -6485,7 +6484,12 @@ fn restore_rows(
         .iter()
         .position(|outcome| !outcome.already_restored)
         .unwrap_or(0);
+    let agent_switch = outcomes
+        .iter()
+        .filter_map(|outcome| outcome.agent_switch.clone())
+        .max_by_key(|switched| switched.open_sessions.clone());
     let mut answer = outcomes.remove(receipt);
+    answer.agent_switch = agent_switch;
     for outcome in outcomes {
         answer.restored_paths.extend(outcome.restored_paths);
         answer.also_reverted.push(outcome.reverted_event_id);
@@ -6778,6 +6782,7 @@ fn completed_restore_receipt(
             .map(str::to_owned),
         restored_paths: Vec::new(),
         also_reverted: Vec::new(),
+        agent_switch: None,
     }))
 }
 
@@ -6913,7 +6918,7 @@ fn restore_event_body(
         if !edit.is_null() {
             let live = crate::lock_file::read_lock_entry_value(
                 fs,
-                &crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+                Path::new(edit["path"].as_str().unwrap_or_default()),
                 edit["skill"].as_str().unwrap_or_default(),
             )?;
             if live.as_ref() == Some(&edit["previous"]) {
@@ -7897,12 +7902,9 @@ fn restore_event_body(
     let _ = session
         .store
         .patch_inverse(&session.guard, &restore_id, mirror_patch);
-    // The `.skill-lock.json` row `ops::remove` saved before the real CLI
-    // dropped it (`SkillsSh` only - see `restore_backup_inverse_with_links_and_lock`'s
-    // own doc), put back the same best-effort way as the harness links
-    // above: an event with no saved row (an old event, or `Dotagents`, whose
-    // row lives in `agents.toml`/`agents.lock` instead) parses to `None`
-    // here and writes nothing.
+    // A remove recorded before removes used `lock_row_undo` saved its global
+    // lock row here; put it back the same best-effort way as the harness links
+    // above. Every other event has none.
     if let Some((skill_name, entry)) = crate::events::parse_restore_lock_entry(inverse) {
         let lock_path = crate::lock_file::lock_file_path(&rt.scope.home.lexical);
         if let Err(error) = crate::lock_file::restore_lock_entry(
@@ -7980,6 +7982,18 @@ fn restore_event_body(
         op_start,
         vec![begin_step, restore_step],
     ));
+    // Undo of a turn-off that parked the agent's copy, or a redo of it.
+    let turned_off = target.payload["agent_off"].is_object();
+    let agent_switch = target
+        .harness
+        .filter(|_| turned_off)
+        .map(|agent| AgentSwitched {
+            open_sessions: crate::ops_agent_off::after_folder_move(rt, &agent),
+            agent,
+            plugin: None,
+            on: agent_off_parked
+                .is_none_or(|parked| rt.ports.fs.symlink_metadata(&parked).is_err()),
+        });
     Ok(RestoreOutcome {
         already_restored: false,
         restore_event_id: restore_id,
@@ -7995,6 +8009,7 @@ fn restore_event_body(
             )
             .collect(),
         also_reverted: Vec::new(),
+        agent_switch,
     })
 }
 
@@ -8707,6 +8722,7 @@ fn park_body(
             deployment_id: req.deployment_id.clone(),
             parked_path: deployment.path,
             warnings: Vec::new(),
+            open_sessions: None,
         });
     }
     refuse_unparkable(&deployment)?;
@@ -8734,6 +8750,7 @@ fn park_body(
         deployment_id: deployment.id,
         parked_path: parked.parked_dir,
         warnings: warning.into_iter().collect(),
+        open_sessions: crate::ops_agent_off::after_owner_folder_move(rt, &deployment.root.kind),
     })
 }
 
@@ -9372,6 +9389,27 @@ fn unpark_body(
         .store
         .finish(&session.guard, &id, crate::events::EventStatus::Done, None)?;
     session.finish(rt, ctx);
+    let open_sessions =
+        crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
+            native_disabled_by(
+                fs,
+                &crate::harness_switch::AgentSettings::read(fs, |file| {
+                    rt.scope.global_root_path(file)
+                }),
+                origin_kind,
+                &crate::harness_switch::SkillCopy {
+                    dir: &restored_dir,
+                    header: deployment
+                        .frontmatter
+                        .as_ref()
+                        .and_then(|fm| fm.name.as_deref()),
+                    global: *origin_scope == RootScope::Global,
+                    plugin: None,
+                    one_of_several: false,
+                },
+            )
+            .is_none()
+        });
     let write_step = crate::timing::step(clock, "rename_and_relink", step_start);
     ctx.record_timing(crate::timing::op_timing(
         clock,
@@ -9383,6 +9421,7 @@ fn unpark_body(
         event_id: id,
         deployment_id: restored_id,
         restored_path: restored_dir,
+        open_sessions,
     })
 }
 
@@ -10125,6 +10164,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let ctx = OpContext::uncancellable(CorrelationId("c4".into()));
 
@@ -10189,6 +10229,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
         let ctx = OpContext::uncancellable(CorrelationId("c5".into()));
@@ -10261,6 +10302,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
         let ctx = OpContext::uncancellable(CorrelationId("c6".into()));
@@ -10778,6 +10820,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             Runtime::new(scope, ports).unwrap()
         }
@@ -10812,6 +10855,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
@@ -11045,6 +11089,7 @@ mod tests {
                     catalog: Arc::new(HarnessCatalog::builtin()),
                     telemetry: Arc::new(crate::ports::NoopTelemetry),
                     scan_memo: None,
+                    codex_reload: None,
                 },
             )
             .unwrap();
@@ -11123,6 +11168,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
@@ -11180,6 +11226,7 @@ mod tests {
                 catalog: Arc::new(HarnessCatalog::builtin()),
                 telemetry,
                 scan_memo: None,
+                codex_reload: None,
             };
             Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap()
         }
@@ -11377,6 +11424,7 @@ mod tests {
                 catalog: Arc::new(HarnessCatalog::builtin()),
                 telemetry: Arc::clone(&telemetry) as Arc<dyn crate::ports::Telemetry>,
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let ctx = OpContext::uncancellable(CorrelationId("c-noop".into()));

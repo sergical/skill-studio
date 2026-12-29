@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
-    ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome, TurnOffWay,
-    UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
+    OpenSessions, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome,
+    TurnOffWay, UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::identity::{EventId, RootScope, SkillName};
@@ -408,6 +408,15 @@ pub(super) fn restored(outcome: &RestoreOutcome, also: &[SkillName], view: &View
             short(commit)
         );
     }
+    if let Some(switch) = &outcome.agent_switch {
+        let agent = agent_name(switch.agent.as_str());
+        let now = if switch.on { "On" } else { "Off" };
+        let _ = writeln!(
+            text,
+            "{}",
+            open_sessions_text(&switch.open_sessions, agent, now)
+        );
+    }
     Receipt {
         redo: true,
         ..Receipt::one(text, Some(&outcome.restore_event_id))
@@ -491,6 +500,21 @@ pub(super) fn split(outcome: &SplitOutcome, view: &View<'_>) -> Receipt {
     Receipt::one(text, Some(&outcome.event_id))
 }
 
+/// Whether the agent's open sessions use the change, or what the person does
+/// first.
+fn open_sessions_text(state: &OpenSessions, agent: &str, now: &str) -> String {
+    match state {
+        OpenSessions::Updated => format!("{now} from the next message in open sessions."),
+        OpenSessions::TerminalUpdated => format!(
+            "{now} from the next message in open {agent} terminal sessions. Restart {agent} in other apps."
+        ),
+        OpenSessions::Command { command } => {
+            format!("Type {command} in open {agent} sessions to apply this.")
+        }
+        OpenSessions::Restart => format!("Restart open {agent} sessions to apply this."),
+    }
+}
+
 pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let mut text = format!("Turned off {} for {agent}.\n", outcome.skill.0);
@@ -506,6 +530,11 @@ pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt 
     if let Some(note) = &outcome.update_note {
         let _ = writeln!(text, "{note}");
     }
+    let _ = writeln!(
+        text,
+        "{} A session that already used the skill may keep following it.",
+        open_sessions_text(&outcome.open_sessions, agent, "Off")
+    );
     Receipt::one(text, Some(&outcome.event_id))
 }
 
@@ -560,17 +589,30 @@ pub(super) fn turn_off_check(
 
 pub(super) fn turned_on(outcome: &AgentOnOutcome, view: &View<'_>) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
-    let verb = if outcome.event_id.is_some() {
-        format!("Turned on {} for {agent}.", outcome.skill.0)
+    let skill = &outcome.skill.0;
+    let still_off = outcome.restored_path.is_some() && outcome.open_sessions.is_none();
+    let verb = if still_off {
+        format!("Put back the {agent} copy of {skill}, but {agent}'s settings still turn the skill off.")
+    } else if outcome.event_id.is_some() {
+        format!("Turned on {skill} for {agent}.")
     } else {
-        format!("{} is already on for {agent}.", outcome.skill.0)
+        format!("{skill} is already on for {agent}.")
     };
     let place = outcome
         .restored_path
         .as_ref()
         .or(outcome.settings_file.as_ref());
     let place = place.map_or_else(String::new, |path| format!("  {}\n", shown(path, view)));
-    Receipt::one(format!("{verb}\n{place}"), outcome.event_id.as_ref())
+    let mut text = format!("{verb}\n{place}");
+    if still_off {
+        let id = outcome.agent.as_str();
+        let again = command(&format!("turn-on {} --agent {id}", shell_word(skill)));
+        let _ = writeln!(text, "Turn it on: {again}");
+    }
+    if let Some(state) = &outcome.open_sessions {
+        let _ = writeln!(text, "{}", open_sessions_text(state, agent, "On"));
+    }
+    Receipt::one(text, outcome.event_id.as_ref())
 }
 
 pub(super) fn forked(outcome: &ForkOutcome, view: &View<'_>) -> Receipt {

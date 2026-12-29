@@ -137,7 +137,7 @@ describe("lifecycleTargetForSkill", () => {
       expect(preview.target).toEqual({ deployment_id: "global-universal" });
       expect(preview.linkedDeployments).toEqual([]);
       expect(skillRemovalDescription(preview)).toBe(
-        `This removes 1 folder and 0 links to it. The separate copy at ~/.claude/skills/motion stays. This cannot be undone.`,
+        `This removes 1 folder and 0 links to it. The separate copy at ~/.claude/skills/motion stays. You can undo this.`,
       );
     });
 
@@ -321,7 +321,7 @@ describe("lifecycleTargetForSkill", () => {
     expect(preview.managedDeployments.map(({ id }) => id)).toEqual(["canonical"]);
     expect(preview.linkedDeployments.map(({ id }) => id)).toEqual(["linked"]);
     expect(skillRemovalDescription(preview)).toBe(
-      "This removes 1 folder and 1 link to it. The separate copies at ~/.agents/skills/x, ~/.agents/skills/x stay. This cannot be undone.",
+      "This removes 1 folder and 1 link to it. The separate copies at ~/.agents/skills/x, ~/.agents/skills/x stay. You can undo this.",
     );
   });
 
@@ -506,9 +506,9 @@ describe("skill page header removal and park choices", () => {
   it("keeps the page open when a project removal leaves the global install behind", () => {
     const [globalChoice, projectChoice] = skillRemovalChoices(view([global, project]));
 
-    expect(skillRemovalEmptiesSkill(view([global, project]), projectChoice.selection)).toBe(false);
-    expect(skillRemovalEmptiesSkill(view([project]), projectChoice.selection)).toBe(true);
-    expect(skillRemovalEmptiesSkill(view([global]), globalChoice.selection)).toBe(true);
+    expect(skillRemovalEmptiesSkill(view([global, project]), [projectChoice])).toBe(false);
+    expect(skillRemovalEmptiesSkill(view([project]), [projectChoice])).toBe(true);
+    expect(skillRemovalEmptiesSkill(view([global]), [globalChoice])).toBe(true);
   });
 
   it("offers Park only where the core's park can move a folder, so the button never errors", () => {
@@ -891,7 +891,7 @@ describe("removing a skills.sh skill that has other real folders", () => {
     expect(preview.linkedDeployments).toEqual([]);
     expect(preview.staying).toEqual([]);
     expect(skillRemovalDescription(preview)).toBe(
-      "This removes 1 folder and 0 links to it. It also deletes the link at ~/.cursor/skills/x. The folder it points to, ~/dotfiles/x, stays. Separate copies elsewhere stay. This cannot be undone.",
+      "This removes 1 folder and 0 links to it. It also deletes the link at ~/.cursor/skills/x. The folder it points to, ~/dotfiles/x, stays. Separate copies elsewhere stay. You can undo this.",
     );
   });
 

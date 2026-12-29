@@ -902,6 +902,7 @@ describe("rowMenu", () => {
     const menu = rowMenu(row, global.label);
 
     expect(menu.entries.map((e) => e.label)).toContain("Enable the codex plugin for Claude Code");
+    expect(menu.entries.map((e) => e.action.kind)).not.toContain("restore-moved");
   });
 
   it("offers no plugin actions and a /plugins hint for a Codex plugin row", () => {

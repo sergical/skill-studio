@@ -1,7 +1,7 @@
 // ============================================================================
-// useSkillBulkActions - Runs one bulk action from the selection bar: park,
-// unpark and invocation go to the backend as one batched call, remove goes
-// skill by skill, and one toast reports the outcome. Each row it touches holds
+// useSkillBulkActions - Runs one bulk action from the selection bar as one
+// batched backend call, and one toast reports the outcome. Remove clears the
+// selection and runs behind the page (`skill-removal.ts`). Each row it touches holds
 // its place, spins while the action runs and then shows the past tense, as a
 // single-row fix does; see `rowActs`. Park and unpark toast with an Undo. The
 // selection stays only when a skill failed, so the user can retry.
@@ -15,8 +15,10 @@ import {
   editCheckFailed,
   partitionForkableSkills,
   recordCheckedFolders,
+  skillRemovalChoices,
   skillsWithLocalEdits,
 } from "../../lib/skill-lifecycle-target";
+import { invokeErrorMessage } from "../../lib/skill-command-error";
 import { useAppStore } from "../../store/appStore";
 import type { UpdatePrompt } from "../SkillDetail/UpdateOverwritesEditsDialog";
 import {
@@ -25,23 +27,13 @@ import {
   bulkProgressLabel,
   bulkRowPastTense,
   bulkUpdateProgressLabel,
-  bulkRemovalTargets,
   planBulkAction,
-  runBulkSequentially,
   withoutRunningRows,
 } from "./skill-bulk-actions";
 import type { BulkAction, BulkPlan, BulkRunResult } from "./skill-bulk-actions";
-import { runBatchAction, undoMoves } from "./skill-bulk-run";
+import { failedRun, runBatchAction, undoMoves } from "./skill-bulk-run";
 import type { UndoableMove } from "./skill-bulk-run";
-
-async function runRemoval(skill: InstalledSkill): Promise<void> {
-  const targets = bulkRemovalTargets(skill);
-  if (targets.length === 0) throw new Error("No removable copy.");
-  for (const target of targets) {
-    // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each core op takes an exclusive lease, so the calls must not overlap
-    await useAppStore.getState().removeSkill(target);
-  }
-}
+import { removeSkillsBehindPage } from "./skill-removal";
 
 interface UseSkillBulkActions {
   /** The kind of the action running, otherwise `null`. */
@@ -62,9 +54,11 @@ interface PendingEditedUpdate {
   checkedFolders: ExpectedFolder[];
 }
 
-/** `onFinished(hadFailures)` lets the caller clear the selection unless something failed. */
+/** `onFinished(hadFailures)` lets the caller clear the selection unless something failed.
+ * `readerSkill` finds the skill with its plugin copies, which the rows leave out. */
 export function useSkillBulkActions(
   onFinished: (hadFailures: boolean) => void,
+  readerSkill?: (name: string) => InstalledSkill | undefined,
 ): UseSkillBulkActions {
   const addToast = useAppStore((state) => state.addToast);
   const skillLocalEdits = useAppStore((state) => state.skillLocalEdits);
@@ -82,13 +76,7 @@ export function useSkillBulkActions(
     const free = freeMoves.map(({ skill }) => skill);
     if (free.length === 0) return;
     void undoMoves(freeMoves)
-      .catch((error) => ({
-        succeeded: [],
-        failed: free.map((skill) => ({
-          skill,
-          error: error instanceof Error ? error.message : "Unknown error",
-        })),
-      }))
+      .catch((error) => failedRun(free, invokeErrorMessage(error)))
       .then((result) => {
         // Undone, a skill is back where it was, so its row has nothing left to say.
         store.releaseSkills(result.succeeded.map((skill) => skill.name));
@@ -102,7 +90,7 @@ export function useSkillBulkActions(
   };
 
   const execute = async (
-    action: BulkAction,
+    action: Exclude<BulkAction, { kind: "remove" }>,
     requested: BulkPlan,
     forkNames: ReadonlySet<string> = new Set(),
     checkedFolders: ExpectedFolder[] = [],
@@ -117,7 +105,7 @@ export function useSkillBulkActions(
       return;
     }
     setRunning(action.kind);
-    setProgress(bulkProgressLabel(action, 1, plan.applicable.length));
+    setProgress(bulkProgressLabel(action, plan.applicable.length));
     let result: BulkRunResult;
     let undoable: UndoableMove[] = [];
     try {
@@ -125,35 +113,22 @@ export function useSkillBulkActions(
         result = await runListUpdate(plan.applicable, checkedFolders, forkNames, (done, total) =>
           setProgress(bulkUpdateProgressLabel(done, total)),
         );
-      else if (action.kind === "remove")
-        result = await runBulkSequentially(plan.applicable, runRemoval, (current, total) =>
-          setProgress(bulkProgressLabel(action, current, total)),
-        );
       else {
         const batch = await runBatchAction(action, plan.applicable);
         undoable = batch.undoable;
         result = batch;
       }
     } catch (error) {
-      // A batched call can reject as a whole; every skill in it failed.
-      const message = error instanceof Error ? error.message : "Unknown error";
-      result = {
-        succeeded: [],
-        failed: plan.applicable.map((skill) => ({ skill, error: message })),
-      };
+      result = failedRun(plan.applicable, invokeErrorMessage(error));
     }
-    // A removed skill has no row left to hold; it leaves the list as the user confirmed.
-    if (action.kind === "remove") store.releaseSkills(names);
-    else {
-      store.settleSkills(
-        result.succeeded.map((skill) => skill.name),
-        bulkRowPastTense(action),
-      );
-      store.releaseSkills([
-        ...result.failed.map(({ skill }) => skill.name),
-        ...(result.conflicted ?? []),
-      ]);
-    }
+    store.settleSkills(
+      result.succeeded.map((skill) => skill.name),
+      bulkRowPastTense(action),
+    );
+    store.releaseSkills([
+      ...result.failed.map(({ skill }) => skill.name),
+      ...(result.conflicted ?? []),
+    ]);
     setRunning(null);
     setProgress(null);
     const toast = bulkActionToast(action, plan, result);
@@ -168,6 +143,11 @@ export function useSkillBulkActions(
   const run = async (action: BulkAction, skills: InstalledSkill[]) => {
     const plan = planBulkAction(skills, action);
     if (plan.applicable.length === 0) return;
+    if (action.kind === "remove") {
+      onFinished(false);
+      await removeSkillsBehindPage(plan, skillRemovalChoices, readerSkill);
+      return;
+    }
     if (action.kind === "update") {
       setRunning(action.kind);
       const checked = recordCheckedFolders(skillLocalEdits);
@@ -194,7 +174,7 @@ export function useSkillBulkActions(
     await execute(action, plan);
   };
 
-  const updateAction: BulkAction = { kind: "update" };
+  const updateAction = { kind: "update" } as const;
   const editedChoices = partitionForkableSkills(pending?.edited ?? []);
   const updatePrompt: UpdatePrompt | null = pending && {
     skillNames: pending.edited.map((skill) => skill.name),

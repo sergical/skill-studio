@@ -571,7 +571,10 @@ export function ListingView({ snapshot, initialHarness, initialScope }: ListingV
   const refreshListing = useAppStore((s) => s.refreshListing);
   const base = listingRequest(scope);
   const comparison = tryRequest && { ...base, ...tryRequest };
-  const current = useListingReport(scope === GLOBAL ? null : scope);
+  const current = useListingReport(
+    scope === GLOBAL ? null : scope,
+    String(snapshot?.skills_revision ?? ""),
+  );
   const compared = useAppStore((s) =>
     comparison ? s.listingReports[listingReportKey(comparison)] : undefined,
   );

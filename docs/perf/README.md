@@ -226,17 +226,21 @@ Find the cause before updating the baseline.
 desktop app on the dev harness, in WebKit (the engine of the Tauri window on
 macOS) and Chromium:
 
-| Interaction        | From                              | To (first painted frame that shows it)    |
-| ------------------ | --------------------------------- | ----------------------------------------- |
-| `app-open`         | navigation start                  | Home's "Your skills at a glance"          |
-| `skills-open`      | click Skills in the sidebar       | the Skills heading and a skill row        |
-| `skills-search`    | press `v` in empty Filter skills  | the list with its new, shorter row count  |
-| `row-fix`          | click Fix on a Skills row         | the "Fixed" toast                         |
-| `selection-park`   | click Park 5 in the selection bar | all 5 rows show Parked                    |
-| `activity-undo`    | click Restore in Activity         | the "Restored" toast, and no Restore left |
-| `skill-page-open`  | click a skill row                 | the skill page title                      |
-| `packs-open`       | click Packs in the sidebar        | the `getsentry/skills` pack row           |
-| `pack-update-plan` | click Update on that pack         | the plan's "N to update" count            |
+| Interaction         | From                                        | To (first painted frame that shows it)    |
+| ------------------- | ------------------------------------------- | ----------------------------------------- |
+| `app-open`          | navigation start                            | Home's "Your skills at a glance"          |
+| `skills-open`       | click Skills in the sidebar                 | the Skills heading and a skill row        |
+| `skills-search`     | press `v` in empty Filter skills            | the list with its new, shorter row count  |
+| `row-fix`           | click Fix on a Skills row                   | the "Fixed" toast                         |
+| `selection-park`    | click Park 5 in the selection bar           | all 5 rows show Parked                    |
+| `remove-N-rows`     | confirm Remove for N selected               | the N rows gone, N = 1 and 10             |
+| `remove-N-done`     | confirm Remove for N selected               | the "Removed" toast                       |
+| `activity-undo`     | click Restore in Activity                   | the "Restored" toast, and no Restore left |
+| `skill-page-open`   | click a skill row                           | the skill page title                      |
+| `packs-open`        | click Packs in the sidebar                  | the `getsentry/skills` pack row           |
+| `pack-update-plan`  | click Update on that pack                   | the plan's "N to update" count            |
+| `agent-switch-off`  | confirm Turn off for pi                     | pi's switch is off                        |
+| `plugin-switch-off` | confirm Turn off for a Codex plugin's skill | that row's switch is off                  |
 
 The app opens as a returning user (`?returning=1`, a saved agent choice), so
 `app-open` is one interval from navigation start to Home, with no first-run
@@ -270,6 +274,9 @@ interactions need: a broken frontmatter for Fix, outdated skills and packs for
 the update plan, and `code-review` to remove and restore. The largest persona,
 `hoarder` (250 skills), keeps only healthy skills, so it has nothing to fix or
 update.
+
+For `remove-N`, the harness holds each remove call for 600 ms, about one real
+`npx skills remove`, so the time to "Removed" follows the number of calls.
 
 Each flow runs on a new page in a new browser context, one at a time. The
 first run of each flow is a warm-up and is not counted; then `--runs` runs

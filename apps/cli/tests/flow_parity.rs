@@ -1325,19 +1325,27 @@ esac
             let id = f.deployment("universal");
             // One entry in the agent's own settings, by the skill's name, so
             // nothing moves and every global copy goes.
-            for (agent, file, list, entry) in [
+            for (agent, file, list, entry, open_sessions) in [
                 (
                     "codex",
                     ".codex/config.toml",
                     "/skills/config",
                     json!({"name": "gamma", "enabled": false}),
+                    json!({"state": "restart"}),
                 ),
-                ("pi", ".pi/agent/settings.json", "/skills", json!("!gamma")),
+                (
+                    "pi",
+                    ".pi/agent/settings.json",
+                    "/skills",
+                    json!("!gamma"),
+                    json!({"state": "command", "command": "/reload"}),
+                ),
                 (
                     "grok-build",
                     ".grok/config.toml",
                     "/skills/disabled",
                     json!("gamma"),
+                    json!({"state": "restart"}),
                 ),
             ] {
                 let input = json!({"skills":["gamma"],"agent":agent});
@@ -1346,12 +1354,17 @@ esac
                     ("turn-off", "turn_off", "turn_off_for_agent", true),
                     ("turn-on", "turn_on", "turn_on_for_agent", false),
                 ] {
-                    f.write(
+                    let answer = f.write(
                         &[args, "--id", &id, "--agent", agent],
                         tool,
                         operation,
                         &input,
                     );
+                    let said = match f.surface {
+                        Surface::Cli => &answer["data"]["open_sessions"],
+                        Surface::Mcp => &answer["open_sessions"],
+                    };
+                    assert_eq!(*said, open_sessions, "{agent} {args}: {answer}");
                     let text = std::fs::read_to_string(&config).unwrap();
                     let settings: Value = if agent == "pi" {
                         serde_json::from_str(&text).unwrap()

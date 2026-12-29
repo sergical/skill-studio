@@ -17,6 +17,7 @@ import { MakeIndependentCopyDialog } from "./MakeIndependentCopyDialog";
 import { ParkCopyDialog } from "./ParkCopyDialog";
 import { TooltipControl } from "../ui/TooltipControl";
 import { RemoveDeploymentsDialog } from "./RemoveDeploymentsDialog";
+import type { RemovalPage } from "../SkillList/skill-removal";
 import { SkillInvocationFooter } from "./SkillInvocationFooter";
 import { SkillLocationScope } from "./SkillLocationScope";
 import { SplitSkillDialog } from "./SplitSkillDialog";
@@ -37,6 +38,7 @@ interface SkillLocationsCardProps {
   skill: InstalledSkill;
   /** Opens `SkillCompareDialog` - shown as a "Compare copies" title link only when a copy has drifted. */
   onCompareCopies?: () => void;
+  page: RemovalPage;
 }
 
 interface LocationActionForTitle {
@@ -64,7 +66,7 @@ function PendingSpinner() {
  * its own rollup dot until opened, plus the Invocation footer. A dotagents/skills.sh-managed
  * skill's shared file forks first, same rule as the SKILL.md editor, so an invocation change sticks.
  */
-export function SkillLocationsCard({ skill, onCompareCopies }: SkillLocationsCardProps) {
+export function SkillLocationsCard({ skill, onCompareCopies, page }: SkillLocationsCardProps) {
   const root = useRef<HTMLDivElement>(null);
   const focused = useRef<{ element: Element; key: string } | null>(null);
   useLayoutEffect(() => {
@@ -187,6 +189,7 @@ export function SkillLocationsCard({ skill, onCompareCopies }: SkillLocationsCar
             projectPath={actions.removeRequest.projectPath}
             deployment={actions.removeRequest.deployment}
             onClose={actions.closeRemoveRequest}
+            page={page}
           />
         )}
         {actions.splitRequest && (

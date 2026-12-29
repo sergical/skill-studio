@@ -349,6 +349,7 @@ mod tests {
             catalog: Arc::new(HarnessCatalog::builtin()),
             telemetry: Arc::new(crate::ports::NoopTelemetry),
             scan_memo: None,
+            codex_reload: None,
         };
         Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap()
     }

@@ -5,7 +5,9 @@
 //!
 //! A global skill goes off by the name that agent knows it by
 //! (`SkillCopy::names_for`), so every global copy of it goes. A project copy
-//! has a switch only in Codex, by path.
+//! has a switch only in Codex, by path. So does a plugin's skill, by a name
+//! that leaves the user's own skill on; the other agents turn off only a
+//! whole plugin ([`plugin_refusal`]).
 //!
 //! Agents and people write these files too, so an undo ([`reverse`]) puts
 //! back as much as is still as the switch left it: the file, or the list the
@@ -17,7 +19,7 @@ use serde_json::Value;
 
 use crate::agent::agent_writes::label;
 use crate::agent_settings_entries::{lines, CodexRow, Edits, Entry, SettingsEntries};
-use crate::dto::{DeploymentDto, InstalledSkillDto};
+use crate::dto::{AgentSwitched, DeploymentDto, InstalledSkillDto, OpenSessions};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventRecord};
 use crate::harness::{deployment_visible_to, root_visible_to, HarnessFacts};
@@ -50,6 +52,7 @@ struct SwitchCopy {
     header: Option<String>,
     global: bool,
     one_of_several: bool,
+    plugin: Option<String>,
 }
 
 impl SwitchCopy {
@@ -59,6 +62,7 @@ impl SwitchCopy {
             header: copy.header.map(str::to_owned),
             global: copy.global,
             one_of_several: copy.one_of_several,
+            plugin: copy.plugin.map(str::to_owned),
         }
     }
 
@@ -68,6 +72,7 @@ impl SwitchCopy {
             header: self.header.as_deref(),
             global: self.global,
             one_of_several: self.one_of_several,
+            plugin: self.plugin.as_deref(),
         }
     }
 
@@ -124,6 +129,7 @@ fn shared_name(
                 header: header.as_deref(),
                 global: true,
                 one_of_several: false,
+                plugin: None,
             };
             let known = copy.names_for(agent.as_str());
             if let Some(name) = known.iter().find(|name| names.contains(name)) {
@@ -153,7 +159,8 @@ fn header_of(rt: &Runtime, dir: &Path) -> std::io::Result<Option<String>> {
 impl Switch {
     /// The switch that hides `copy` from `agent`, or `None` when that agent
     /// has no switch of its own or does not read the copy. The agents but
-    /// Codex go by name only, so for them a project copy has none.
+    /// Codex go by the skill's plain name only, so for them a project copy
+    /// and a plugin's have none.
     pub(crate) fn find(
         rt: &Runtime,
         skill: &InstalledSkillDto,
@@ -161,19 +168,20 @@ impl Switch {
         agent: &AgentId,
     ) -> Option<Self> {
         let global = copy.root.scope == RootScope::Global;
-        if !harness_switch::has_setting_for(agent, global) {
+        let plugin_of = |copy: &DeploymentDto| copy.plugin.as_ref().map(|from| from.plugin.clone());
+        let plugin = plugin_of(copy);
+        if !harness_switch::has_setting_for(agent, global, plugin.is_some()) {
             return None;
         }
         let facts = rt.ports.catalog.get(agent)?;
         let reads = |other: &&DeploymentDto| {
-            other.plugin.is_none()
+            plugin_of(other) == plugin
                 && other.root.kind != RootKind::Parked
                 && !other.symlink_is_broken
                 && deployment_visible_to(other, facts)
         };
         let files = files_of(copy);
-        if copy.plugin.is_some()
-            || copy.root.kind == RootKind::Parked
+        if copy.root.kind == RootKind::Parked
             || !skill
                 .deployments
                 .iter()
@@ -330,13 +338,14 @@ impl Switch {
         })
     }
 
-    /// Turns the skill off or on for the agent. `None` when it already is.
+    /// Turns the skill off or on for the agent, and says what the agent's
+    /// open sessions do now. `None` when it already is.
     pub(crate) fn set(
         &self,
         rt: &Runtime,
         ctx: &OpContext,
         off: bool,
-    ) -> Result<Option<EventId>, CoreError> {
+    ) -> Result<Option<(EventId, OpenSessions)>, CoreError> {
         let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
         let file = self.file(rt);
         if self.is_set_in(rt, &current_text(rt, &file), off) && !only_jsonc(rt, &self.agent, &file)
@@ -369,6 +378,7 @@ impl Switch {
             payload: serde_json::json!({
                 "file": file,
                 "skill_md": self.skill_mds().next(),
+                "plugin": self.copies.first().and_then(|copy| copy.plugin.as_ref()),
                 "edits": edits,
             }),
             inverse: None,
@@ -475,8 +485,8 @@ fn only_jsonc(rt: &Runtime, agent: &AgentId, file: &Path) -> bool {
         })
 }
 
-/// Records `draft` and writes `next` over `file`, which held `old`. `None`
-/// is no file.
+/// Records `draft`, writes `next` over `file`, which held `old`, and says what
+/// the agent's open sessions do now. `None` is no file.
 fn write_change(
     rt: &Runtime,
     ctx: &OpContext,
@@ -485,7 +495,7 @@ fn write_change(
     file: &Path,
     old: Option<&[u8]>,
     next: Option<&[u8]>,
-) -> Result<EventId, CoreError> {
+) -> Result<(EventId, OpenSessions), CoreError> {
     let id = rt.ports.ids.next_event_id();
     session.store.record(&session.guard, &id, draft)?;
     match (next, old) {
@@ -493,7 +503,24 @@ fn write_change(
         (None, old) => settings::remove(rt, &mut session, &id, file, old.unwrap_or_default())?,
     }
     session.finish(rt, ctx);
-    Ok(id)
+    Ok((id, reach_open_sessions(rt, draft.harness.as_ref(), file)))
+}
+
+/// Asks the agent's open sessions to use `file` as it is now, where the agent
+/// takes such a request, and says what those sessions do now. The change is
+/// already saved, so a refusal does not fail it.
+fn reach_open_sessions(rt: &Runtime, agent: Option<&AgentId>, file: &Path) -> OpenSessions {
+    let Some(facts) = agent.and_then(|agent| rt.ports.catalog.get(agent)) else {
+        return OpenSessions::Restart;
+    };
+    if facts.id.as_str() == AgentId::CODEX {
+        if let (Some(codex), Some(codex_home)) = (&rt.ports.codex_reload, file.parent()) {
+            if codex.reload_settings(codex_home) {
+                return OpenSessions::TerminalUpdated;
+            }
+        }
+    }
+    facts.open_sessions.after_setting.clone()
 }
 
 /// Whether `row` is one of this module's changes.
@@ -546,6 +573,8 @@ pub(crate) fn reverses(row: &EventRecord, newer: &EventRecord) -> bool {
         && newer.kind != row.kind
         && newer.skill == row.skill
         && newer.project_path == row.project_path
+        // A plugin's skill and the user's own of the same name go off apart.
+        && newer.payload["plugin"] == row.payload["plugin"]
         && recorded(newer).zip(recorded(row)).is_some_and(
             |((agent, file, edits), (row_agent, row_file, row_edits))| {
                 agent == row_agent && file == row_file && edits.overlaps(&row_edits)
@@ -560,7 +589,7 @@ pub(crate) fn reverse(
     rt: &Runtime,
     ctx: &OpContext,
     row: &EventRecord,
-) -> Result<Option<(EventId, PathBuf)>, CoreError> {
+) -> Result<Option<(EventId, PathBuf, AgentSwitched)>, CoreError> {
     let (agent, file, made) = recorded(row).ok_or_else(|| {
         CoreError::new(
             ErrorCode::Unsupported,
@@ -601,12 +630,14 @@ pub(crate) fn reverse(
         payload: serde_json::json!({
             "file": file,
             "skill_md": row.payload["skill_md"],
+            "plugin": row.payload["plugin"],
             "edits": made.inverse(),
         }),
         inverse: None,
         backup_dir: None,
     };
-    let id = write_change(
+    let on = draft.kind == EventKind::AgentSwitchOn;
+    let (id, open_sessions) = write_change(
         rt,
         ctx,
         session,
@@ -615,7 +646,13 @@ pub(crate) fn reverse(
         old.as_deref(),
         next.as_deref(),
     )?;
-    Ok(Some((id, file)))
+    let switched = AgentSwitched {
+        agent: agent.clone(),
+        plugin: row.payload["plugin"].as_str().map(str::to_owned),
+        on,
+        open_sessions,
+    };
+    Ok(Some((id, file, switched)))
 }
 
 /// What the settings file holds once a switch is undone.
@@ -664,6 +701,7 @@ fn undone(
                 header: header_of(rt, dir).ok()?,
                 global: row.project_path.is_none(),
                 one_of_several: false,
+                plugin: row.payload["plugin"].as_str().map(str::to_owned),
             })
         })
         .into_iter()
@@ -684,6 +722,40 @@ fn undone(
         return Err(why);
     }
     Ok(Undone::To(Some(next)))
+}
+
+/// Why `agent` cannot turn `skill` off (or on) in `copy` alone, and what does
+/// it instead. `None` when the copy did not come with a plugin.
+pub(crate) fn plugin_refusal(
+    rt: &Runtime,
+    skill: &SkillName,
+    copy: &DeploymentDto,
+    agent: &AgentId,
+    off: bool,
+) -> Option<String> {
+    let from = copy.plugin.as_ref()?;
+    let (plugin, agent_label) = (&from.plugin, label(rt, agent));
+    if let Some(owner) = copy.harness.as_ref().filter(|owner| *owner != agent) {
+        return Some(format!(
+            "This copy of {skill} comes with the {plugin} plugin of {}. {agent_label} does not read it.",
+            label(rt, owner)
+        ));
+    }
+    let word = if off { "disable" } else { "enable" };
+    let how = if agent.as_str() == AgentId::CLAUDE_CODE {
+        format!(
+            "To {word} the plugin, run `claude plugin {word} {plugin}@{}`, then type `/reload-plugins` in open sessions.",
+            from.marketplace
+        )
+    } else {
+        format!(
+            "{} the plugin in {agent_label}.",
+            if off { "Disable" } else { "Enable" }
+        )
+    };
+    Some(format!(
+        "{skill} comes with the {plugin} plugin, and {agent_label} can only turn a whole plugin off or on. {how}"
+    ))
 }
 
 fn files_of(copy: &DeploymentDto) -> &Path {

@@ -22,8 +22,8 @@ use crate::agent::agent_writes::{
 };
 use crate::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOffRefusal, AgentOffRequest, AgentOnOutcome,
-    DeploymentDto, InstalledSkillDto, Inventory, ParkCheckRequest, ParkRequest, ScanRequest,
-    SplitRequest, TurnOffWay, UnparkRequest,
+    DeploymentDto, InstalledSkillDto, Inventory, OpenSessions, ParkCheckRequest, ParkRequest,
+    ScanRequest, SplitRequest, TurnOffWay, UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::harness::{deployment_visible_to, RootRole, ScopeLevel};
@@ -32,7 +32,7 @@ use crate::identity::{
     PARKED_ROOT_RELATIVE,
 };
 use crate::ops::{self, Operation, Outcome, ParkedCopy};
-use crate::ops_agent_switch::Switch;
+use crate::ops_agent_switch::{plugin_refusal, Switch};
 use crate::ops_split::{is_whole_folder_link, split_body, split_target_root, AgentOffHook};
 use crate::ports::{MutationSession, OpContext, Runtime};
 
@@ -53,7 +53,8 @@ impl Outcome for AgentOnOutcome {
 /// How `agent` loses `copy`, which it reads: in its own settings when they can
 /// hide it, else by parking the copy in its own folder, else by a split.
 pub fn turn_off_way(agent: &AgentId, copy: &DeploymentDto) -> TurnOffWay {
-    if crate::harness_switch::has_setting_for(agent, copy.root.scope == RootScope::Global) {
+    let global = copy.root.scope == RootScope::Global;
+    if crate::harness_switch::has_setting_for(agent, global, copy.plugin.is_some()) {
         TurnOffWay::Setting
     } else if is_link(copy) || is_shared_folder_copy(copy) {
         TurnOffWay::Split
@@ -140,13 +141,15 @@ pub fn turn_off_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
     })
 }
 
-/// The [`turn_off_way`] for the copy `req` names, without the checks.
+/// The [`turn_off_way`] for the copy `req` names, without the checks. Fails
+/// for a plugin's copy that has none.
 pub fn way_for(
     rt: &Runtime,
     ctx: &OpContext,
     req: &AgentOffRequest,
 ) -> Result<TurnOffWay, CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
+    refuse_plugin_copy(rt, &inventory, req, true)?;
     way_in(rt, &inventory, req)
 }
 
@@ -243,8 +246,10 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
                 agent: req.agent.clone(),
                 settings_file: None,
                 restored_path: Some(back.restored_path),
+                open_sessions: back.open_sessions,
             });
         }
+        refuse_plugin_copy(rt, &targets.inventory, req, false)?;
         let switch = switch_in(rt, &targets.inventory, req)?.ok_or_else(|| {
             CoreError::new(
                 ErrorCode::Unsupported,
@@ -254,8 +259,10 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
                 ),
             )
         })?;
+        let (event_id, open_sessions) = switch.set(rt, ctx, false)?.unzip();
         Ok(AgentOnOutcome {
-            event_id: switch.set(rt, ctx, false)?,
+            open_sessions,
+            event_id,
             skill: switch.skill.clone(),
             agent: req.agent.clone(),
             settings_file: Some(switch.file(rt)),
@@ -276,6 +283,9 @@ pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
 /// for `agent`: the ones its ID works for. One setting by name covers every
 /// global copy, so those count as one. Turning on means the copies parked
 /// from the agent's folder and the ones its settings hide, if there are any.
+/// A plugin's skill has a setting of its own, so the name means that one only
+/// when the agent reads no other copy; its ID always works, if only to say
+/// what turns the plugin off.
 pub fn copies_to_switch<'a>(
     rt: &Runtime,
     skill: &'a InstalledSkillDto,
@@ -283,9 +293,15 @@ pub fn copies_to_switch<'a>(
     off: bool,
 ) -> Vec<&'a DeploymentDto> {
     let mut copies = copies_read(rt, skill, agent, None);
-    copies.retain(|copy| copy.plugin.is_none());
-    let is_global = |copy: &DeploymentDto| copy.root.scope == RootScope::Global;
-    if crate::harness_switch::has_setting_for(agent, true) {
+    if copies.iter().any(|copy| copy.plugin.is_none()) {
+        copies.retain(|copy| copy.plugin.is_none());
+    } else if copies.is_empty() {
+        copies = skill.deployments.iter().collect();
+        copies.retain(|copy| copy.plugin.is_some());
+    }
+    let is_global =
+        |copy: &DeploymentDto| copy.root.scope == RootScope::Global && copy.plugin.is_none();
+    if crate::harness_switch::has_setting_for(agent, true, false) {
         let named = copies.iter().find(|copy| is_global(copy));
         let named = named.map(|copy| copy.id.clone());
         copies.retain(|copy| !is_global(copy) || Some(&copy.id) == named.as_ref());
@@ -352,6 +368,26 @@ fn switch_in(
         .and_then(|copy| Switch::find(rt, skill, copy, &req.agent)))
 }
 
+/// Fails with what to do instead when the copy `req` names came with a plugin
+/// and the agent has no switch for it: it can be neither split nor unparked.
+fn refuse_plugin_copy(
+    rt: &Runtime,
+    inventory: &Inventory,
+    req: &AgentOffRequest,
+    off: bool,
+) -> Result<(), CoreError> {
+    let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
+    let refused = skill
+        .deployments
+        .iter()
+        .find(|copy| copy.id == req.deployment_id)
+        .filter(|copy| Switch::find(rt, skill, copy, &req.agent).is_none())
+        .and_then(|copy| plugin_refusal(rt, &skill.name, copy, &req.agent, off));
+    refused.map_or(Ok(()), |reason| {
+        Err(CoreError::new(ErrorCode::Unsupported, reason))
+    })
+}
+
 fn already_off(rt: &Runtime, switch: &Switch) -> Option<String> {
     switch.is_off(rt).then(|| {
         format!(
@@ -392,7 +428,7 @@ fn turn_off_for_agent_body(
         if let Some(why) = already_off(rt, &switch) {
             return Err(CoreError::new(ErrorCode::Unsupported, why));
         }
-        let event_id = switch.set(rt, ctx, true)?.ok_or_else(|| {
+        let (event_id, open_sessions) = switch.set(rt, ctx, true)?.ok_or_else(|| {
             CoreError::new(
                 ErrorCode::DriftConflict,
                 "another change turned it off first",
@@ -402,6 +438,7 @@ fn turn_off_for_agent_body(
             event_id,
             deployment_id: req.deployment_id.clone(),
             settings_file: Some(switch.file(rt)),
+            open_sessions,
             skill: switch.skill,
             agent: req.agent.clone(),
             copies: Vec::new(),
@@ -409,6 +446,7 @@ fn turn_off_for_agent_body(
             update_note: None,
         });
     }
+    refuse_plugin_copy(rt, &inventory, req, true)?;
     let targets = Targets::of(inventory);
     if let Some((skill, copy)) = own_folder_copy(rt, &targets.inventory, req)? {
         refuse_shared_park(rt, &targets, skill, copy, &req.agent)?;
@@ -431,6 +469,7 @@ fn turn_off_for_agent_body(
             copies: Vec::new(),
             parked_path: Some(parked.parked_path),
             update_note: None,
+            open_sessions: after_folder_move(rt, &req.agent),
         });
     }
     // Plan after `MutationSession::begin` reconciles split folders. A plan
@@ -470,7 +509,27 @@ fn turn_off_for_agent_body(
         copies: split.copies,
         parked_path: Some(parked_path),
         update_note: Some(split.update_note),
+        open_sessions: after_folder_move(rt, &req.agent),
     })
+}
+
+/// [`after_folder_move`] for the agent that owns the folder `kind`; `None`
+/// for a folder that belongs to no single agent.
+pub(crate) fn after_owner_folder_move(rt: &Runtime, kind: &RootKind) -> Option<OpenSessions> {
+    match kind {
+        RootKind::Harness(owner) | RootKind::Legacy(owner) => Some(after_folder_move(rt, owner)),
+        _ => None,
+    }
+}
+
+/// What `agent`'s open sessions do after a skill folder it reads moved.
+pub(crate) fn after_folder_move(rt: &Runtime, agent: &AgentId) -> OpenSessions {
+    rt.ports
+        .catalog
+        .get(agent)
+        .map_or(OpenSessions::Restart, |facts| {
+            facts.open_sessions.after_folder.clone()
+        })
 }
 
 fn harness_label(rt: &Runtime, id: &AgentId) -> String {
@@ -773,11 +832,8 @@ fn plan_from_inventory(
     let fs = rt.ports.fs.as_ref();
     let agent_label = harness_label(rt, &req.agent);
 
-    if deployment.plugin.is_some() || deployment.owner_kind == LifecycleOwnerKind::Plugin {
-        return Ok(Err(refusal(
-            "a plugin copy cannot be turned off for one agent; turn it off with /plugin in the agent",
-            false,
-        )));
+    if let Some(reason) = plugin_refusal(rt, &skill.name, deployment, &req.agent, true) {
+        return Ok(Err(refusal(reason, false)));
     }
     if deployment.root.kind != RootKind::Universal
         || deployment.backing != BackingRelationship::Canonical
