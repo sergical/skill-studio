@@ -214,8 +214,18 @@ a source and scope cost one `npx` call: `npx skills add <source> --skill a
 --skill b` for add, and `npx skills update a b --global|--project` for each run of
 consecutive skills.sh updates of one scope in `update_all` (#687). Requests
 keep their order, and cancel is checked before each run. Each skill still
-gets its own backup and event before the call, and a failed call fails each
-skill it covered.
+gets its own backup and event before the call, and a failed add or update
+fails each skill it covered.
+
+`pack remove` runs `ops::remove_batch`: one lease, one scan and one
+`npx skills remove a b c` for each scope (#1118). `remove` is the same call with one skill.
+The CLI exits 0 even when it leaves files, so `removal_progress` compares
+every path the call may delete with its backup: the folder, the agent copies,
+the links and the lock row. All gone is done. Anything left is failed, and
+Undo reverses it only when something changed; a remove that was cut off is
+judged the same way. A skill that is refused or left does not stop the others.
+The events share a batch: `skill-studio undo` brings back every skill of it
+and goes on past one it cannot bring back, and `restore` brings back one.
 `crates/skill-studio-core/tests/write_spawn_count.rs` counts the calls. One exception:
 `dotagents install` refreshes every declared skill in its scope, so the
 dotagents skills of one scope share one event, and restoring it undoes all of
