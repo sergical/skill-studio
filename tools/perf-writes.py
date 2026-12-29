@@ -21,6 +21,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import statistics
 import subprocess
@@ -29,7 +30,7 @@ import tempfile
 import threading
 import time
 
-SKILLS_CLI = "skills@1.8.1"
+SKILLS_CLI = "skills@1.12.2"
 
 
 def clean_env(home):
@@ -99,12 +100,13 @@ def bump_pack(root, names, revision):
 
 
 def skills_folder_hashes(home, names):
-    """Each installed skill folder's hash as `npx skills@1.8.1` computes it
+    """Each installed skill folder's hash as `npx skills@1.12.2` computes it
     for a git source (`computeSkillFolderHash`, which `update` compares),
     taken from the skills package in `home`'s npm cache, so it cannot drift
     from the CLI's own rule."""
     chunks = [p for p in (home / ".npm" / "_npx").glob("*/node_modules/skills/dist/_chunks/*.mjs")
-              if "computeSkillFolderHash," in p.read_text(errors="ignore")]
+              if re.search(r"^export \{[^}]*\bcomputeSkillFolderHash\b", p.read_text(errors="ignore"),
+                           re.MULTILINE)]
     if not chunks:
         sys.exit(f"no {SKILLS_CLI} with computeSkillFolderHash in {home / '.npm'}")
     script = ("const { computeSkillFolderHash } = await import(process.argv[1]);"
@@ -193,7 +195,7 @@ def warm_cache(home, template, env):
 
 
 def write_lock_rows(home, names, source, hashes):
-    """`npx skills@1.8.1` writes no lock row for a loopback git URL (checked for
+    """`npx skills@1.12.2` writes no lock row for a loopback git URL (checked for
     both 127.0.0.1 and localhost), so nothing would track the pack. Writes the
     rows it writes for a remote git source, with each folder's hash as skills
     computes it: skills skips a row whose hash is empty instead of checking

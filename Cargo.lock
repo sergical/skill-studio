@@ -4674,6 +4674,7 @@ dependencies = [
  "memchr",
  "percent-encoding",
  "proptest",
+ "regex",
  "schemars 1.2.3",
  "serde",
  "serde-saphyr",

@@ -46,6 +46,9 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::dto::{
     InstallFile, InstallHarnessResult, InstallMethod, InstallOutcome, InstallPreferences,
@@ -644,6 +647,104 @@ struct PreparedInstall {
     lock_undo: Option<LockRowUndo>,
 }
 
+/// Refuses a skill whose folder the skills CLI would name differently, or a pattern such as
+/// `core-*`, which it takes for every skill that matches: it would then write folders that were
+/// not checked for a copy of the user's or backed up. Case alone is no other folder on a Mac.
+fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
+    let folder = crate::ops_remove::cli_sanitize_name(&skill.0);
+    if folder.eq_ignore_ascii_case(&skill.0) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorCode::InvalidRequest,
+        format!(
+            "\"{}\" cannot be a skill's folder name, so nothing was installed. Name one skill by its folder name.",
+            skill.0
+        ),
+    ))
+}
+
+/// A folder beside a planned path whose name the CLI takes for `skill`. It ignores case and reads
+/// a run of `_` and `-` as one `-`, then writes the folder that the pack's own name gives: `core_test` for `core-test`.
+fn folder_the_cli_takes_for(
+    fs: &dyn ScopeFs,
+    planned: &[PathBuf],
+    skill: &SkillName,
+) -> Option<PathBuf> {
+    let as_the_cli_reads = |name: &str| {
+        let words: Vec<&str> = name
+            .split(['_', '-'])
+            .filter(|word| !word.is_empty())
+            .collect();
+        words.join("-").to_lowercase()
+    };
+    let wanted = as_the_cli_reads(&skill.0);
+    planned
+        .iter()
+        .filter_map(|path| path.parent())
+        .find_map(|dir| {
+            let entries = fs.read_dir(dir).ok()?;
+            let mut names = entries.into_iter().map(|entry| entry.name);
+            Some(dir.join(names.find(|name| as_the_cli_reads(name) == wanted)?))
+        })
+}
+
+fn a_copy_exists(path: &Path) -> CoreError {
+    CoreError::new(
+        ErrorCode::InvalidRequest,
+        "a different copy already exists at this destination; install does not overwrite one",
+    )
+    .at(path)
+}
+
+/// The skill that `source` itself names, as in `owner/repo@core-test`, read the way the skills
+/// CLI reads it: the CLI installs it as well as the skills in `--skill`. A version or a commit
+/// after the `@` is a pin, not a skill.
+#[allow(clippy::expect_used)]
+fn skill_in_the_source(source: &str) -> Option<String> {
+    static SHORTHAND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[^/:]+/[^/@:]+@([^:]+)$").expect("a fixed pattern"));
+    static PIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(v?[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?|[0-9a-fA-F]{40})$")
+            .expect("a fixed pattern")
+    });
+    if source.starts_with(['.', '/']) {
+        return None;
+    }
+    let (address, fragment) = source.split_once('#').unwrap_or((source, ""));
+    if let Some((_, skill)) = fragment
+        .split_once('@')
+        .filter(|(_, skill)| !skill.is_empty())
+    {
+        let decoded = percent_encoding::percent_decode_str(skill).decode_utf8();
+        return Some(decoded.map_or_else(|_| skill.to_string(), Into::into));
+    }
+    let named = SHORTHAND.captures(address.trim_start_matches("github:"))?;
+    let is_pin = fragment.is_empty() && PIN.is_match(&named[1]);
+    (!is_pin).then(|| named[1].to_string())
+}
+
+/// The skill or pattern that `source` names when it is not `skill`: the CLI would write folders
+/// that were not checked for a copy of the user's or backed up.
+pub(crate) fn another_skill_in_the_source(source: &str, skill: &str) -> Option<String> {
+    skill_in_the_source(source).filter(|named| !named.eq_ignore_ascii_case(skill))
+}
+
+fn refuse_another_skill_in_the_source(req: &InstallRequest) -> Result<(), CoreError> {
+    let source = req.source.as_deref();
+    let Some(named) = source.and_then(|source| another_skill_in_the_source(source, &req.skill.0))
+    else {
+        return Ok(());
+    };
+    Err(CoreError::new(
+        ErrorCode::InvalidRequest,
+        format!(
+            "The source address names \"{named}\", not \"{}\", so nothing was installed. Remove \"@{named}\" from the address.",
+            req.skill.0
+        ),
+    ))
+}
+
 /// Plans `req` under the held lease, refuses an existing copy or a path out
 /// of the scope, and records its journal row - the backup of every path the
 /// plan writes and the inverse - before the first byte moves (F7).
@@ -656,6 +757,10 @@ fn prepare_install(
     checks: &InstallChecks,
     verified_revision: bool,
 ) -> Result<InstallPreparation, CoreError> {
+    if req.method == InstallMethod::SkillsSh {
+        refuse_a_name_the_cli_changes(&req.skill)?;
+        refuse_another_skill_in_the_source(req)?;
+    }
     let plan = plan_install_request(rt, fs, root, req)?;
     let mode = plan.mode;
     let (destination, written_paths) = checked_install_paths(rt, fs, &plan)?;
@@ -676,11 +781,12 @@ fn prepare_install(
                 return Ok(InstallPreparation::AlreadyInstalled(destination));
             }
         }
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "a different copy already exists at this destination; install does not overwrite one",
-        )
-        .at(existing));
+        return Err(a_copy_exists(existing));
+    }
+    if req.method == InstallMethod::SkillsSh {
+        if let Some(existing) = folder_the_cli_takes_for(fs, &written_paths, &req.skill) {
+            return Err(a_copy_exists(&existing));
+        }
     }
 
     if req.method != InstallMethod::Copy {

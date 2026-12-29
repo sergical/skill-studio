@@ -681,7 +681,7 @@ fn cli_add_skillssh_slug_global_matches_the_recorded_trace_or_names_the_divergin
 // ---------------------------------------------------------------------------
 // Trace 03: add a local folder, project scope. PR #296 (`origin/main` commit
 // a044254) set the process cwd to the project path for a project-scope
-// SkillsSh install instead of pushing a `--cwd` argv token `skills@1.8.1`'s
+// SkillsSh install instead of pushing a `--cwd` argv token `skills@1.12.2`'s
 // `add` silently ignores - `ops::install` now writes to the same place the
 // real CLI does, and this trace asserts full argv/cwd/tree parity like every
 // other trace, with no KNOWN_DIVERGENCES entry.
