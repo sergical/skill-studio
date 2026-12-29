@@ -918,12 +918,12 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Merge upstream. Resolve conflicts in draft.folder, then call again. Undo via restore_event(event_id).",
+        description = "Merge upstream. For a draft, follow how_to_resolve. Undo via restore_event(event_id).",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn pull_upstream(
         &self,
-        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::PullUpstreamRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         run_op(Operation::PullUpstream, true, &context, |rt, ctx| {
