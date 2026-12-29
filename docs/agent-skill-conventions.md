@@ -99,6 +99,16 @@ Grok Build follows the same flag. Measured with 2.0.31: an open session drops th
 skill from the model's list, and `/name` still runs it. An agent without a known
 control reports unsupported. The setter does not change harness config files.
 
+An update by skills.sh or dotagents replaces these files, so Skill Studio writes the
+setting back into the new ones, inside the update's own event
+([code](../crates/skill-studio-core/src/invocation_setting.rs)). It does so only for a
+person's choice: a setting that differs from what the source said at the installed
+version. A copy that still says what its source said takes the author's new setting. The
+setting is also left out when a copy is compared with its source for local edits. Nothing
+extra is stored: the old source is recognized by its recorded hash or commit. When that
+gives no answer, because the text was edited too, the last setting made in Skill Studio
+counts. Split copies are not covered: a changed setting still counts as an edit there.
+
 ### Other Claude Code frontmatter fields
 
 `allowed-tools`, `disallowed-tools`, `context: fork`, `agent`, `background`, `paths`

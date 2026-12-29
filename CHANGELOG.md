@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- An update keeps the manual or automatic setting you chose for a skill. Before, the update skipped the skill as edited, or put the setting back to the author's. A dotagents skill with a changed setting also held back all the others. One undo takes back the update and the setting.
 - When `npx skills remove` stops part way, each skill it did remove is recorded as removed.
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.

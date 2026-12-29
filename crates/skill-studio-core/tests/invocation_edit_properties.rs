@@ -10,13 +10,18 @@
 //! - setting the same policy again changes no byte, so it records no second
 //!   change, and neither does setting the policy already in force (#907);
 //! - only the lines that hold the setting change; the rest stay as they were,
-//!   in order, and a CRLF file stays CRLF.
+//!   in order, and a CRLF file stays CRLF;
+//! - the text before the edits is one of the texts Skill Studio compares with
+//!   the source, so a changed setting never reads as a local edit (#1047).
 
 use std::fmt::Write as _;
 
 use proptest::prelude::*;
 use skill_studio_core::frontmatter::{invocation_policy, parse_frontmatter, InvocationPolicy};
-use skill_studio_core::invocation::{rewrite_codex_yaml, rewrite_invocation_frontmatter};
+use skill_studio_core::invocation::{
+    codex_yaml_before_invocation_edit, rewrite_codex_yaml, rewrite_invocation_frontmatter,
+    skill_md_before_invocation_edit,
+};
 
 const SETTING_KEYS: [&str; 4] = [
     "disable-model-invocation",
@@ -182,6 +187,15 @@ proptest! {
         prop_assert!(text.ends_with(&tail), "the body changed: {:?}", text);
         prop_assert_eq!(user_lines(&text), user_lines(&original));
         prop_assert!(has_one_line_ending(&text, crlf), "mixed line endings: {:?}", text);
+        // An edit writes `true` or `false` over a `0` or `1`.
+        let before = original
+            .replace("autoinvoke: 0", "autoinvoke: false")
+            .replace("autoinvoke: 1", "autoinvoke: true");
+        let known = skill_md_before_invocation_edit(&text);
+        prop_assert!(
+            known.contains(&original) || known.contains(&before),
+            "{:?} not found from {:?}", original, text
+        );
     }
 
     #[test]
@@ -208,5 +222,12 @@ proptest! {
             text = edited;
         }
         prop_assert_eq!(user_lines(&text), user_lines(&original));
+        let before = Some(original).filter(|text| !text.is_empty());
+        if !text.is_empty() {
+            prop_assert!(
+                codex_yaml_before_invocation_edit(&text).contains(&before),
+                "{:?} not found from {:?}", before, text
+            );
+        }
     }
 }

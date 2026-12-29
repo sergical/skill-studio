@@ -10,10 +10,12 @@ use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::RestoreRequest;
 use skill_studio_core::dto::{InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest};
+use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, RootScope, SkillDestination, SkillName};
 use skill_studio_core::install_tools;
 use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
+use skill_studio_core::ops_invocation::{self, InvocationRequest};
 use skill_studio_core::pack::{PackRemote, RemoteError, RemotePack, RemoteSkill};
 use skill_studio_core::pack::{PackShowRequest, RemoteState};
 use skill_studio_core::pack_action::{
@@ -1822,4 +1824,202 @@ fn pack_switch_source_a_failed_or_undone_second_move_keeps_the_first_original() 
         Some("owner/pack")
     );
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// One published version of three skills: `asks` and `follows` start on their
+/// own at v1, `starts` only when asked, and v2 also changes `follows`.
+fn publish(root: &Path, version: u8, wanted: &dyn Fn(&str) -> bool) {
+    for (skill, manual) in [("asks", false), ("starts", true), ("follows", version == 2)] {
+        if !wanted(skill) {
+            continue;
+        }
+        write_skill(root, skill);
+        let dir = root.join(".agents/skills").join(skill);
+        let key = if manual {
+            "disable-model-invocation: true\n"
+        } else {
+            ""
+        };
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {skill}\ndescription: A pack skill.\n{key}---\nText {version}.\n"),
+        )
+        .unwrap();
+        // As a tool that replaces the whole folder.
+        std::fs::remove_dir_all(dir.join("agents")).ok();
+    }
+}
+
+/// Both installers with v2 at their source.
+struct SecondVersion(PathBuf);
+
+impl ProcessSpawner for SecondVersion {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        _: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        // dotagents updates every skill, the skills CLI the ones it names.
+        let every = spec.args.iter().any(|arg| arg == "install");
+        publish(&self.0, 2, &|skill| {
+            every || spec.args.iter().any(|arg| arg == skill)
+        });
+        let lock = self.0.join(".agents/agents.lock");
+        if let Ok(text) = std::fs::read_to_string(&lock) {
+            std::fs::write(&lock, text.replace("\"abc\"", "\"def\"")).unwrap();
+        }
+        Ok(ProcessOutput {
+            status: Some(0),
+            stdout: String::new(),
+            stderr: String::new(),
+            timed_out: false,
+        })
+    }
+}
+
+/// What the source has at the installed commit: v1.
+struct FirstVersion;
+
+impl ForkRemote for FirstVersion {
+    fn tree_at(
+        &self,
+        _: &str,
+        path: &str,
+        commit: &str,
+        _: &dyn CancelToken,
+    ) -> Result<String, skill_studio_core::CoreError> {
+        assert_eq!(commit, "abc");
+        let temp = tempfile::tempdir().unwrap();
+        publish(temp.path(), 1, &|_| true);
+        let name = path.rsplit('/').next().unwrap();
+        tree_hash_ignoring_junk(
+            &RealFs::new(),
+            &temp.path().join(".agents/skills").join(name),
+        )
+    }
+
+    fn fetch_dir(
+        &self,
+        _: &str,
+        _: &str,
+        _: ForkRevision<'_>,
+        _: &dyn CancelToken,
+    ) -> Result<ForkTree, skill_studio_core::CoreError> {
+        unreachable!("an update reads no file from the source")
+    }
+}
+
+/// Every file of the home's shared skills, by path.
+fn skill_files(home: &Path) -> std::collections::BTreeMap<PathBuf, String> {
+    let mut files = std::collections::BTreeMap::new();
+    for skill in ["asks", "starts", "follows"] {
+        for file in ["SKILL.md", "agents/openai.yaml"] {
+            let path = home.join(".agents/skills").join(skill).join(file);
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                files.insert(path, text);
+            }
+        }
+    }
+    files
+}
+
+/// Flow: a person sets `asks` to "only when I ask" and `starts` to automatic,
+/// then updates, with each installer. Expectation: every skill gets the new
+/// text, both choices stay for Claude Code and Codex, `follows` takes the
+/// author's new setting, and undo brings back the exact files. With a line of
+/// the person's own in `asks` the update waits, and when told to overwrite it
+/// replaces the line and keeps the choice.
+/// Failure means an update loses the setting, is held back by it, or treats
+/// an edit to the text as if it were the setting.
+#[test]
+fn an_update_keeps_the_manual_or_automatic_setting_a_person_chose() {
+    for dotagents in [false, true] {
+        let home = home("pack_update_keeps_setting");
+        write_skill(&home, "asks");
+        if dotagents {
+            let rows = ["asks", "starts", "follows"].map(|name| (name, "other/pack"));
+            dotagents_owns(&home, &rows);
+        }
+        publish(&home, 1, &|_| true);
+        if !dotagents {
+            for skill in ["asks", "starts", "follows"] {
+                let folder = home.join(".agents/skills").join(skill);
+                let hash = tree_hash_ignoring_junk(&RealFs::new(), &folder).unwrap();
+                installed_from_pack(&home, skill, &hash);
+            }
+            publish(&home, 1, &|_| true);
+        }
+        let mut rt = runtime(&home, FakeSkillsCli::new(&home));
+        rt.ports.spawner = Some(Arc::new(SecondVersion(home.clone())));
+        rt.fork_remote = Some(Arc::new(FirstVersion));
+        for (skill, policy) in [
+            ("asks", InvocationPolicy::UserOnly),
+            ("starts", InvocationPolicy::Both),
+        ] {
+            let request = InvocationRequest {
+                skill: Some(SkillName(skill.into())),
+                policy: Some(policy),
+                deployment_id: None,
+            };
+            ops_invocation::invocation(&rt, &ctx(), &request).unwrap();
+        }
+        let update = |overwrite_edits: bool| {
+            let request = PackUpdateRequest {
+                skills: vec!["asks".into(), "starts".into(), "follows".into()],
+                overwrite_edits,
+                ..PackUpdateRequest::default()
+            };
+            ops::pack_update(&rt, &ctx(), &request).unwrap()
+        };
+        let assert_updated = || {
+            let files = skill_files(&home);
+            let text = |skill: &str, file: &str| {
+                files[&home.join(".agents/skills").join(skill).join(file)].clone()
+            };
+            for (skill, manual) in [("asks", true), ("starts", false), ("follows", true)] {
+                let skill_md = text(skill, "SKILL.md");
+                assert!(skill_md.ends_with("Text 2.\n"), "{skill}: {skill_md}");
+                assert_eq!(
+                    skill_md.contains("disable-model-invocation: true"),
+                    manual,
+                    "dotagents {dotagents}, {skill}: {skill_md}"
+                );
+            }
+            assert!(text("asks", "agents/openai.yaml").contains("allow_implicit_invocation: false"));
+        };
+
+        let before = skill_files(&home);
+        let report = update(false);
+        assert_updated();
+        let mut events: Vec<_> = report
+            .steps
+            .iter()
+            .filter_map(|step| match &step.state {
+                PackStepState::Done { event_id } => Some(event_id.clone()),
+                _ => None,
+            })
+            .collect();
+        // One dotagents install records one event for all its skills.
+        events.dedup();
+        assert_eq!(events.len(), if dotagents { 1 } else { 3 });
+        for event_id in events.into_iter().rev() {
+            let request = RestoreRequest {
+                event_id,
+                force: false,
+            };
+            ops::restore_event(&rt, &ctx(), &request).unwrap();
+        }
+        assert_eq!(skill_files(&home), before, "undo, dotagents {dotagents}");
+
+        let asks = home.join(".agents/skills/asks/SKILL.md");
+        std::fs::write(&asks, before[&asks].clone() + "Mine.\n").unwrap();
+        let waits = update(false);
+        assert!(
+            matches!(&waits.steps[0].state, PackStepState::Skipped { reason } if reason.contains("local edits")),
+            "{waits:?}"
+        );
+        update(true);
+        assert_updated();
+        std::fs::remove_dir_all(&home).ok();
+    }
 }

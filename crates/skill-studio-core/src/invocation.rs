@@ -1,7 +1,9 @@
 //! Invocation edits preserve all bytes outside the requested scalar values.
 use serde_json::Value;
 
-use crate::frontmatter::{invocation_policy, parse_frontmatter, InvocationPolicy};
+use crate::frontmatter::{
+    invocation_policy, parse_frontmatter, InvocationPolicy, SkillFrontmatter,
+};
 use crate::yaml;
 
 fn key_value(line: &str, key: &str) -> Option<usize> {
@@ -218,4 +220,126 @@ pub fn rewrite_codex_yaml(content: &str, manual: bool) -> Result<String, String>
         }
     }
     patch_flag(content, &["policy", "allow_implicit_invocation"], !manual)
+}
+
+/// `metadata["opencode/autoinvoke"]`, which `OpenCode` reads before
+/// `disable-model-invocation`.
+pub(crate) fn opencode_autoinvoke(frontmatter: &SkillFrontmatter) -> Option<bool> {
+    let metadata = frontmatter.metadata.as_ref()?;
+    match metadata.get("opencode/autoinvoke")? {
+        yaml::Value::Bool(b) => Some(*b),
+        yaml::Value::U64(n @ (0 | 1)) => Some(*n == 1),
+        yaml::Value::I64(n @ (0 | 1)) => Some(*n == 1),
+        _ => None,
+    }
+}
+
+/// Whether Codex, with `content` as `agents/openai.yaml`, starts the skill
+/// only when asked. An empty text is a missing file.
+pub(crate) fn codex_yaml_is_manual(content: &str) -> Result<bool, String> {
+    let codex = parse_yaml(content)?;
+    Ok(codex
+        .get("policy")
+        .and_then(|policy| policy.get("allow_implicit_invocation"))
+        .and_then(Value::as_bool)
+        == Some(false))
+}
+
+/// `lines` joined, without the ones in `drop`.
+fn without_lines(lines: &[&str], drop: std::ops::RangeInclusive<usize>) -> String {
+    lines
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| !drop.contains(i))
+        .map(|(_, line)| *line)
+        .collect()
+}
+
+/// The line of `key` at the top level of `lines`.
+fn top_level_line(lines: &[&str], key: &str) -> Option<usize> {
+    lines
+        .iter()
+        .position(|line| !line.starts_with(' ') && key_value(line, key).is_some())
+}
+
+/// `block` first, then as it can have been before an invocation edit wrote
+/// the value at `keys`: with the other value and, when an edit adds the key
+/// where it was missing, without its line.
+fn block_before_flag_edit(block: &str, keys: &[&str], edit_adds_key: bool) -> Vec<String> {
+    let mut forms = vec![block.to_owned()];
+    let Ok(parsed) = parse_yaml(block) else {
+        return forms;
+    };
+    let value = keys.iter().try_fold(&parsed, |node, key| node.get(*key));
+    let Some(flag) = value.and_then(Value::as_bool) else {
+        return forms;
+    };
+    forms.extend(patch_flag(block, keys, !flag));
+    if let (true, [key]) = (edit_adds_key, keys) {
+        let lines: Vec<_> = block.split_inclusive('\n').collect();
+        if let Some(i) = top_level_line(&lines, key) {
+            forms.push(without_lines(&lines, i..=i));
+        }
+    }
+    forms
+}
+
+/// Every text `SKILL.md` can have had before [`rewrite_invocation_frontmatter`]
+/// made it `content`, `content` first.
+pub fn skill_md_before_invocation_edit(content: &str) -> Vec<String> {
+    let lines: Vec<_> = content.split_inclusive('\n').collect();
+    let close = lines.iter().skip(1).position(|l| l.trim() == "---");
+    let (Some("---"), Some(close)) = (lines.first().map(|l| l.trim()), close) else {
+        return vec![content.to_owned()];
+    };
+    let (head, rest) = (lines[0], lines[close + 1..].concat());
+    let mut blocks = vec![lines[1..=close].concat()];
+    for (keys, edit_adds_key) in [
+        (&["disable-model-invocation"][..], true),
+        (&["user-invocable"], true),
+        (&["metadata", "opencode/autoinvoke"], false),
+    ] {
+        blocks = blocks
+            .iter()
+            .flat_map(|block| block_before_flag_edit(block, keys, edit_adds_key))
+            .collect();
+    }
+    blocks
+        .into_iter()
+        .map(|block| format!("{head}{block}{rest}"))
+        .collect()
+}
+
+/// Every text `agents/openai.yaml` can have had before [`rewrite_codex_yaml`]
+/// made it `content`, `content` first. `None`: there was no file.
+pub fn codex_yaml_before_invocation_edit(content: &str) -> Vec<Option<String>> {
+    const KEYS: [&str; 2] = ["policy", "allow_implicit_invocation"];
+    let mut forms = block_before_flag_edit(content, &KEYS, false);
+    if forms.len() == 1 {
+        return forms.into_iter().map(Some).collect();
+    }
+    let lines: Vec<_> = content.split_inclusive('\n').collect();
+    let policy = top_level_line(&lines, KEYS[0]);
+    let key = policy.and_then(|policy| {
+        (policy + 1..lines.len()).find(|&i| key_value(lines[i].trim_start(), KEYS[1]).is_some())
+    });
+    let (Some(policy), Some(key)) = (policy, key) else {
+        return forms.into_iter().map(Some).collect();
+    };
+    let only_key = parse_yaml(content).is_ok_and(|yaml| {
+        yaml["policy"]
+            .as_object()
+            .is_some_and(|policy| policy.len() == 1)
+    });
+    let removed = without_lines(&lines, if only_key { policy } else { key }..=key);
+    if removed.trim().is_empty() {
+        return forms.into_iter().map(Some).chain([None]).collect();
+    }
+    if key + 1 == lines.len() {
+        // The edit ends the last line before it adds its own.
+        let unended = removed.trim_end_matches('\n').trim_end_matches('\r');
+        forms.push(unended.to_owned());
+    }
+    forms.push(removed);
+    forms.into_iter().map(Some).collect()
 }

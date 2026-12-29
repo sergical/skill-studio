@@ -1247,9 +1247,9 @@ fn local_edits(
             LocalEdits::Unedited => Some(false),
             LocalEdits::Unknown => None,
         },
-        (64, _) => skills_cli_folder_hash(fs, folder)
+        (64, _) => crate::invocation_setting::is_source_apart_from_setting(fs, folder, hash)
             .ok()
-            .map(|local| local != hash),
+            .map(|same| !same),
         _ => None,
     }
 }
@@ -1318,7 +1318,12 @@ fn pack(
                     Some(_) => recorded != Some(upstream.folder_hash.as_str()),
                     None => {
                         let path = entry.path.as_deref()?;
-                        skills_cli_folder_hash(fs, path).ok()? != upstream.folder_hash
+                        !crate::invocation_setting::is_source_apart_from_setting(
+                            fs,
+                            path,
+                            &upstream.folder_hash,
+                        )
+                        .ok()?
                     }
                 })
             },
@@ -1550,15 +1555,28 @@ fn skill_folders(fs: &dyn ScopeFs, dir: &Path) -> Vec<String> {
 /// only when its target is inside the folder, and a folder already open on
 /// the current path is skipped, so a link loop ends.
 pub fn skills_cli_folder_hash(fs: &dyn ScopeFs, dir: &Path) -> Result<String, CoreError> {
+    skills_cli_folder_hash_with_stand_ins(fs, dir, &crate::tree_hash::StandIns::new())
+}
+
+/// [`skills_cli_folder_hash`] of `dir` as it would be with `stand_ins`.
+pub(crate) fn skills_cli_folder_hash_with_stand_ins(
+    fs: &dyn ScopeFs,
+    dir: &Path,
+    stand_ins: &crate::tree_hash::StandIns,
+) -> Result<String, CoreError> {
     let root = fs.canonicalize(dir).map_err(|e| CoreError::io(dir, e))?;
     let mut files = Vec::new();
     collect_files(fs, &root, &root, "", &mut files, &mut vec![root.clone()])?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut data = Vec::new();
     for (relative, path) in files {
-        let mut bytes = fs
-            .read_capped(&path, SKILL_FILE_MAX_BYTES)
-            .map_err(|e| CoreError::io(&path, e))?;
+        let mut bytes = match stand_ins.get(Path::new(&relative)) {
+            Some(None) => continue,
+            Some(Some(bytes)) => bytes.clone(),
+            None => fs
+                .read_capped(&path, SKILL_FILE_MAX_BYTES)
+                .map_err(|e| CoreError::io(&path, e))?,
+        };
         if !bytes.contains(&0) && bytes.windows(2).any(|w| w == b"\r\n") {
             let mut normalized = Vec::with_capacity(bytes.len());
             let mut iter = bytes.iter().peekable();
