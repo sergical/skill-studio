@@ -379,6 +379,26 @@ fn a_linked_skill_goes_off_and_comes_back() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: `alpha` lies only in Cursor's folder, which Grok Build reads too.
+/// Turning it off for Cursor alone would take it from Grok Build, so that is
+/// refused. Grok Build's own setting hides it there and leaves Cursor's copy.
+#[test]
+fn a_skill_only_in_cursors_folder_goes_off_for_grok_build_but_not_for_cursor_alone() {
+    let home = home("agent_switch_cursor_folder");
+    let copy = home.join(".cursor/skills/alpha");
+    std::fs::create_dir_all(home.join(".cursor/skills")).unwrap();
+    std::fs::rename(home.join(".agents/skills/alpha"), &copy).unwrap();
+    let rt = runtime(&home);
+
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("cursor")).unwrap_err();
+    assert!(refused.message.contains("Grok Build"), "{refused:?}");
+
+    agent_writes::turn_off(&rt, &ctx(), &request("grok-build")).unwrap();
+    assert_eq!(hidden_from(&rt), ["grok-build"]);
+    assert!(copy.join("SKILL.md").is_file());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Two skills with crossed names: folder `alpha` says `beta` in its header,
 /// and folder `beta` says `alpha`. Codex and Grok Build go by the header, the
 /// others by the folder. Only the skill asked for goes off, for each of them.
