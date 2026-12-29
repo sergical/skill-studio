@@ -575,6 +575,9 @@ fn reverse_of(
         crate::dto::RestoreCapability::NotCompleted { status } => {
             Err(refused(&format!("it did not finish ({status}).")))
         }
+        crate::dto::RestoreCapability::NoInverse if row.changed_nothing() => {
+            Err(refused(crate::events::CHANGED_NOTHING_REASON))
+        }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
             Err(refused("this build has no undo for it."))
         }

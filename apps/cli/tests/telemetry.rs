@@ -118,12 +118,18 @@ impl Sink {
         cvar.notify_all();
     }
 
-    fn wait_for_in_flight(&self, timeout: Duration) -> bool {
-        let started = std::time::Instant::now();
-        while self.in_flight.load(Ordering::Relaxed) == 0 && started.elapsed() < timeout {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        self.in_flight.load(Ordering::Relaxed) > 0
+    /// Returns once every request that reached the sink before this call is
+    /// counted. The sink answers one connection at a time, in the order they
+    /// came, so its answer here means that it is done with the earlier ones.
+    /// Call it after the sending process exits.
+    fn drain(&self) {
+        let mut stream = TcpStream::connect(("127.0.0.1", self.port)).expect("connect to the sink");
+        stream
+            .write_all(b"GET /drained HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+            .expect("ask the sink");
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).expect("the sink answers");
+        assert!(!answer.is_empty(), "the sink must answer");
     }
 
     fn dsn(&self) -> String {
@@ -131,18 +137,18 @@ impl Sink {
     }
 
     fn hits(&self) -> usize {
-        std::thread::sleep(Duration::from_millis(300));
+        self.drain();
         self.hits.load(Ordering::Relaxed)
     }
 
     fn traces(&self) -> usize {
-        std::thread::sleep(Duration::from_millis(300));
+        self.drain();
         self.traces.load(Ordering::Relaxed)
     }
 
     /// `(weeks_since_first_use, first_this_week)` of each `week_active` count.
     fn weeks_active(&self) -> Vec<(String, bool)> {
-        std::thread::sleep(Duration::from_millis(300));
+        self.drain();
         self.metrics
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -159,6 +165,7 @@ impl Sink {
     }
 
     fn crashes(&self) -> usize {
+        self.drain();
         self.crashes.load(Ordering::Relaxed)
     }
 
@@ -231,9 +238,8 @@ fn count_post(
     // macOS inherits the listener's nonblocking mode. Without a blocking read
     // the receiver can reply before the client sends its first byte.
     stream.set_nonblocking(false).expect("blocking reads");
-    // Read the body by Content-Length so a held response is acknowledged as
-    // in flight before the client's two-second timeout starts another POST.
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    // Read the body by Content-Length: the client keeps the connection open
+    // while it waits for a held response. One that exits closes it.
     let mut buf = Vec::new();
     let mut tmp = [0_u8; 4096];
     let mut header_end = None;
@@ -247,9 +253,6 @@ fn count_post(
                     if let Some(end) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
                         header_end = Some(end + 4);
                         content_length = content_length_of(&buf[..end + 4]);
-                        if content_length.is_none() {
-                            let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
-                        }
                     }
                 }
                 if let (Some(end), Some(length)) = (header_end, content_length) {
@@ -322,12 +325,95 @@ fn body_has_item_type(body: &[u8], item_type: &str) -> bool {
     String::from_utf8_lossy(body).contains(&needle)
 }
 
+/// The CLI gives a request two seconds, then drops it, and a busy machine can
+/// take longer. With this set it waits for the sink's answer, however late.
+const WAIT_FOR_SENDS: (&str, &str) = ("SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS", "1");
+
+/// Turns a `watch` that never scans or never sends into a failure instead of a
+/// hang. No passing test comes near it.
+const HANG: Duration = Duration::from_mins(5);
+
+/// A running `watch`. The test interrupts it once it has seen the scans it
+/// needs, and a failed test kills it.
+struct Watch {
+    child: std::process::Child,
+    scans: std::sync::mpsc::Receiver<()>,
+}
+
+impl Watch {
+    fn start(home: &Path, dsn: &str) -> Self {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("HOME", home)
+            .env("SKILL_STUDIO_SENTRY_DSN", dsn)
+            .env(WAIT_FOR_SENDS.0, WAIT_FOR_SENDS.1)
+            .args(["watch", "--json", "--time"])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("spawn watch");
+        let stderr = child.stderr.take().expect("piped stderr");
+        let (scan_done, scans) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+                if line.starts_with("scan ") && line.contains("....") {
+                    let _ = scan_done.send(());
+                }
+            }
+        });
+        Self { child, scans }
+    }
+
+    /// `--time` prints one `scan .... N ms` line per finished scan. Fails when
+    /// `watch` exits first.
+    fn wait_for_scans(&self, count: usize) {
+        for scan in 1..=count {
+            assert!(
+                self.scans.recv_timeout(HANG).is_ok(),
+                "watch exited or hung before it finished scan {scan} of {count}"
+            );
+        }
+    }
+
+    fn wait_for_open_request(&mut self, sink: &Sink) {
+        let started = std::time::Instant::now();
+        while sink.in_flight.load(Ordering::Relaxed) == 0 {
+            assert!(
+                self.child.try_wait().expect("poll watch").is_none(),
+                "watch exited before it opened a request"
+            );
+            assert!(started.elapsed() < HANG, "watch opened no request");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Ctrl-C, then waits until `watch` has sent what it still had to send.
+    fn interrupt(mut self) {
+        let sent = std::process::Command::new("/bin/kill")
+            .args(["-INT", &self.child.id().to_string()])
+            .status()
+            .expect("interrupt watch");
+        assert!(sent.success());
+        let status = self.child.wait().expect("wait for watch");
+        assert_eq!(status.code(), Some(130), "Ctrl-C ends watch with 130");
+    }
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
 fn run(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"));
     command
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
+        .env(WAIT_FOR_SENDS.0, WAIT_FOR_SENDS.1)
         .args(args)
         .current_dir(home);
     for (key, value) in env {
@@ -419,10 +505,6 @@ fn default_telemetry_notifies_once_and_a_saved_off_stays_off() {
         "the crash self-test must panic: {}",
         text(&crashed.stderr)
     );
-    let crash_deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while sink.crashes() == before_crash && std::time::Instant::now() < crash_deadline {
-        std::thread::sleep(Duration::from_millis(50));
-    }
     assert!(
         sink.crashes() > before_crash,
         "a fresh-home panic must send a fatal crash envelope"
@@ -632,40 +714,11 @@ fn a_rate_limit_response_stops_later_sends() {
         let home = test_home::TestHome::default();
         let home = home.0.path();
         let dsn = sink.dsn();
-        // One process, many scans. The limit lives in that process.
-        let mut watch = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
-            .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", home)
-            .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
-            .args(["watch", "--max-seconds", "8", "--json", "--time"])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn watch");
-        let stderr = watch.stderr.take().expect("piped stderr");
-        // Drive off completed scans so a slow first envelope is not read as
-        // "rate limiting blocked everything". Two scans are enough for the
-        // limiter to have applied after the first POST.
-        let (scan_done, scan_rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stderr);
-            let mut line = String::new();
-            while reader.read_line(&mut line).ok().is_some_and(|n| n > 0) {
-                if line.starts_with("scan ") && line.contains("....") {
-                    let _ = scan_done.send(());
-                }
-                line.clear();
-            }
-        });
-        for which in ["first", "second"] {
-            assert!(
-                scan_rx.recv_timeout(Duration::from_secs(7)).is_ok(),
-                "{reply:?} {which} watch scan must finish"
-            );
-        }
-        let status = watch.wait().expect("wait for watch");
-        assert!(status.success(), "watch should exit after max-seconds");
+        // One process, many scans. The limit lives in that process. The
+        // second scan's envelope queues behind the first, limited, one.
+        let watch = Watch::start(home, &dsn);
+        watch.wait_for_scans(2);
+        watch.interrupt();
         assert_eq!(
             sink.hits(),
             1,
@@ -706,43 +759,12 @@ fn telemetry_off_stops_a_running_watch() {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
     }
 
-    let mut watch = std::process::Command::new(env!("CARGO_BIN_EXE_skill-studio"))
-        .env_clear()
-        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-        .env("HOME", home)
-        .env("SKILL_STUDIO_SENTRY_DSN", &dsn)
-        .args(["watch", "--max-seconds", "8", "--json", "--time"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn watch");
-    let stderr = watch.stderr.take().expect("piped stderr");
-    // `--time` prints one `scan .... N ms` line per completed poll. The first
-    // opens the held request; the second queues behind it. Wait for that
-    // second line so opt-out lands after an envelope is already queued.
-    let (scan_done, scan_rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut reader = BufReader::new(stderr);
-        let mut line = String::new();
-        while reader.read_line(&mut line).ok().is_some_and(|n| n > 0) {
-            if line.starts_with("scan ") && line.contains("....") {
-                let _ = scan_done.send(());
-            }
-            line.clear();
-        }
-    });
-
-    assert!(
-        sink.wait_for_in_flight(Duration::from_secs(5)),
-        "a running watch must open at least one envelope request"
-    );
+    // The first scan opens the held request; the second queues behind it. Wait
+    // for both so opt-out lands after an envelope is already queued.
+    let mut watch = Watch::start(home, &dsn);
+    watch.wait_for_open_request(&sink);
     let hits_while_held = sink.hits.load(Ordering::Relaxed);
-    for which in ["first", "second"] {
-        assert!(
-            scan_rx.recv_timeout(Duration::from_secs(5)).is_ok(),
-            "{which} watch scan must finish before opt-out"
-        );
-    }
+    watch.wait_for_scans(2);
     // Same lease directory `telemetry off` uses when HOME is this fixture:
     // `~/.local/share/skill-studio/leases`.
     let leases = home.join(".local/share/skill-studio/leases");
@@ -750,9 +772,8 @@ fn telemetry_off_stops_a_running_watch() {
         .expect("save telemetry off");
     sink.release_hold();
 
-    let status = watch.wait().expect("wait for watch");
-    assert!(status.success(), "watch should exit after max-seconds");
-    std::thread::sleep(Duration::from_millis(500));
+    // `watch` queues its closing trace after the opt-out, so that is held to it too.
+    watch.interrupt();
     assert_eq!(
         sink.hits(),
         hits_while_held,

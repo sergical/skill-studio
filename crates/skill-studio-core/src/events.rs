@@ -286,9 +286,13 @@ pub fn active_restore_target<'a>(
     }
 }
 
-/// Payload key an op sets on a row it rolled back itself, after which
-/// [`EventRecord::restore_capability`] reports no inverse.
+/// Payload key an op sets on a row that left everything as it was: the op
+/// failed before it changed anything, or put it back itself.
+/// [`EventRecord::restore_capability`] then reports no inverse.
 pub const ROLLED_BACK_PAYLOAD_KEY: &str = "rolled_back";
+
+/// Why Undo is not offered for a row with [`ROLLED_BACK_PAYLOAD_KEY`].
+pub const CHANGED_NOTHING_REASON: &str = "Nothing was changed, so there is nothing to undo.";
 
 /// One row of the `events` table.
 ///
@@ -342,6 +346,12 @@ impl EventRecord {
     #[must_use]
     pub fn in_effect(&self) -> bool {
         self.status == EventStatus::Done && self.reverted_by.is_none()
+    }
+
+    /// Whether the op recorded that it left everything as it was.
+    #[must_use]
+    pub fn changed_nothing(&self) -> bool {
+        self.payload.get(ROLLED_BACK_PAYLOAD_KEY).is_some()
     }
 
     /// Typed kind, when known.
@@ -409,11 +419,9 @@ impl EventRecord {
                     | EventKind::MoveAsideRestore,
                 ),
             ) => RestoreCapability::NoInverse,
-            // The op put everything back itself before it gave up, so the
-            // inverse it kept has nothing left to undo.
-            (None, _, _, _) if self.payload.get(ROLLED_BACK_PAYLOAD_KEY).is_some() => {
-                RestoreCapability::NoInverse
-            }
+            // Everything is as it was, so the inverse it kept has nothing
+            // to undo.
+            (None, _, _, _) if self.changed_nothing() => RestoreCapability::NoInverse,
             (None, false, _, _) | (None, true, None, _) => RestoreCapability::NoInverse,
             (None, true, Some(_), None) => RestoreCapability::UnknownKind,
             (None, true, Some(_), Some(_)) => RestoreCapability::Yes,

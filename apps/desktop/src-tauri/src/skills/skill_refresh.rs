@@ -2458,10 +2458,19 @@ pub(crate) fn opencode_config_root(home: &Path) -> PathBuf {
 }
 
 /// Whether a fork took a newer upstream after an update check ran.
-fn pulled_after(fork: &super::skill_fork_registry::ForkRecord, checked_at: &str) -> bool {
+fn pulled_since(
+    fork: &super::skill_fork_registry::ForkRecord,
+    state: &skill_update_check::SkillUpdateState,
+) -> bool {
     let time = |text: &str| DateTime::parse_from_rfc3339(text).ok();
+    let Some(checked) = time(&state.checked_at) else {
+        return false;
+    };
+    // Before the fork, the check looked at the installer's version, not at `base_commit`.
+    let checked_fork = time(&fork.forked_at).is_some_and(|forked| forked <= checked);
+    let other_version = state.installed_commit.as_deref() != Some(fork.base_commit.as_str());
     let pulled = fork.pulled_at.as_deref().and_then(time);
-    matches!((pulled, time(checked_at)), (Some(pulled), Some(checked)) if pulled > checked)
+    pulled.is_some_and(|pulled| pulled > checked) || (checked_fork && other_version)
 }
 
 /// Recompute registry, update, settings file, and invocation fields on freshly
@@ -2493,13 +2502,18 @@ pub(crate) fn apply_skill_snapshot_overlays(
         }
     }
 
+    let forks = skill_studio_core::fork_note::forks_with_notes(
+        &skill_studio_host::RealFs::new(),
+        home,
+        &fork_registry.forks,
+    );
     // A forked skill is no longer in any ledger, so `classify_source_kind`
     // (which only sees on-disk facts) can't tell it apart from a plain
-    // manual directory - the fork registry is the only source of truth for
-    // it. Forking only ever applies to the shared `.agents/skills` root, so
-    // a same-named project-scoped skill is left alone.
+    // manual directory - only the fork registry and the skill's own note say
+    // so. Forking only ever applies to the shared `.agents/skills` root, so a
+    // same-named project-scoped skill is left alone.
     for skill in skills.iter_mut() {
-        let Some(record) = fork_registry.forks.get(&skill.name) else {
+        let Some(record) = forks.get(&skill.name) else {
             continue;
         };
         let expected_path = if record.skill_dir.as_os_str().is_empty() {
@@ -2591,13 +2605,13 @@ pub(crate) fn apply_skill_snapshot_overlays(
             let Some(state) =
                 skill_update_check::state_for_owner(update_store, owner_id, current_owner_ids)
                     .filter(|state| skill_update_check::has_update(state))
-                    // A check says nothing about a fork pulled since, here or by an agent.
+                    // A check says nothing about a fork pulled since, here, by an agent
+                    // or on another computer.
                     .filter(|state| {
                         deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::Fork
-                            || !fork_registry
-                                .forks
+                            || !forks
                                 .get(&skill.name)
-                                .is_some_and(|fork| pulled_after(fork, &state.checked_at))
+                                .is_some_and(|fork| pulled_since(fork, state))
                     })
             else {
                 continue;
@@ -4826,7 +4840,7 @@ mod tests {
         let now = Utc::now();
         let has_update = |pulled_at: Option<DateTime<Utc>>| {
             let fork = serde_json::json!({ "version": 4, "forks": { "foo": {
-                "forked_at": "2026-01-01T00:00:00Z", "origin_tool": "dotagents",
+                "forked_at": now + chrono::Duration::hours(1), "origin_tool": "dotagents",
                 "origin_source": "someorg/foo", "repo": "someorg/foo", "path": "skills/foo",
                 "declared_ref": null, "base_commit": "c".repeat(40), "pulled_at": pulled_at,
             }}});
@@ -4843,6 +4857,29 @@ mod tests {
         assert!(has_update(None));
         assert!(has_update(Some(now - chrono::Duration::days(1))));
         assert!(!has_update(Some(now + chrono::Duration::seconds(1))));
+
+        // On another Mac the fork is known only from the note in its folder. One
+        // pulled elsewhere has another version than the check looked at.
+        let mut rows = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        let mut note = serde_json::to_value(rows.forks.remove("foo").unwrap()).unwrap();
+        note["version"] = 1.into();
+        note["forked_at"] = "2026-01-01T00:00:00Z".into();
+        fs::remove_file(home.join(".agents/skill-studio.json")).unwrap();
+        for (version, has_update) in [("a", true), ("c", false)] {
+            note["base_commit"] = version.repeat(40).into();
+            fs::write(skill.join(".skill-upstream.json"), note.to_string()).unwrap();
+            let paths = BuildPaths {
+                cache_path: &tmp.path().join("cache.json"),
+                update_check_path: &update_check_path,
+            };
+            let mut index = SkillInvocationIndex::default();
+            let (snapshot, _) = build_snapshot(&home, &mut index, paths, Utc::now()).unwrap();
+            assert_eq!(
+                snapshot.skills[0].source_kind,
+                super::super::SourceKind::Fork
+            );
+            assert_eq!(snapshot.skills[0].has_update, has_update);
+        }
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code

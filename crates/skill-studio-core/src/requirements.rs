@@ -11,11 +11,9 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::install_tools::{GIT_MISSING, NODE_MISSING};
+use crate::install_tools::{node_too_old, node_version, GIT_MISSING, NODE_MISSING};
 use crate::ports::{OpContext, ProcessSpawner, ProcessSpec, Runtime, ToolLookup};
-
-/// The oldest Node.js major version `npx skills` and the npm launcher support.
-pub const MIN_NODE_MAJOR: u32 = 18;
+use crate::skills_cli_agents::node_runs_skills_cli;
 
 const PROBE_TIMEOUT_MS: u64 = 10_000;
 
@@ -164,28 +162,29 @@ impl Probe<'_> {
             "Node.js",
             "Installing, updating and removing skills, and the MCP server",
         );
-        let Some(version) = self
-            .run_found("node", &["--version"])
-            .map(|out| out.trim().trim_start_matches('v').to_string())
-        else {
+        let Some(version) = self.tools.find_binary("node").and_then(|node| {
+            node_version(
+                self.spawner,
+                self.ctx.cancel.as_ref(),
+                &node,
+                Path::new("."),
+            )
+        }) else {
             return Found::without_network(check.failed(RequirementState::Missing, NODE_MISSING));
         };
-        let major = version
-            .split('.')
-            .next()
-            .and_then(|major| major.parse::<u32>().ok());
+        let too_old =
+            (node_runs_skills_cli(&version) != Some(true)).then(|| node_too_old(&version));
         check.version = Some(version);
-        if major.is_none_or(|major| major < MIN_NODE_MAJOR) {
-            return Found::without_network(check.failed(
-                RequirementState::TooOld,
-                format!("Update Node.js to {MIN_NODE_MAJOR} or later from nodejs.org."),
-            ));
-        }
         if self.run_found("npx", &["--version"]).is_none() {
             return Found::without_network(check.failed(
                 RequirementState::Missing,
                 "npx did not run. Install Node.js again from nodejs.org; it includes npx.",
             ));
+        }
+        if let Some(fix) = too_old {
+            // The MCP server and dotagents run on an older Node.
+            check.needed_for = "Installing, updating and removing skills.sh skills".to_string();
+            check = check.failed(RequirementState::TooOld, fix);
         }
         // `npm ping` uses the registry npm is set up with, the one npx uses.
         Found {
@@ -365,7 +364,11 @@ mod tests {
     impl ProcessSpawner for Machine {
         fn run(&self, spec: &ProcessSpec, _: &dyn CancelToken) -> Result<ProcessOutput, CoreError> {
             let key = format!("{} {}", spec.program, spec.args.join(" "));
-            let answer = self.0.get(&key).map_or("!", String::as_str);
+            let mut answer = self.0.get(&key).map_or("!", String::as_str);
+            // Without a folder, the host can answer with the Node of another project.
+            if key == "/bin/node --version" && spec.cwd.is_none() {
+                answer = "v18.0.0";
+            }
             let (status, stdout, stderr) = match answer.strip_prefix('!') {
                 Some(stderr) => (1, "", stderr),
                 None => (0, answer, ""),
@@ -386,7 +389,7 @@ mod tests {
             "/bin/xcode-select -p",
             "/Library/Developer/CommandLineTools",
         ),
-        ("/bin/node --version", "v22.11.0\n"),
+        ("/bin/node --version", "v22.20.0\n"),
         ("/bin/npx --version", "10.9.0\n"),
         ("/bin/npm ping", ""),
         ("/bin/git --version", "git version 2.47.1\n"),
@@ -436,7 +439,7 @@ mod tests {
         assert!(checks
             .iter()
             .all(|check| check.state == RequirementState::Ready && check.fix.is_none()));
-        assert_eq!(checks[0].version.as_deref(), Some("22.11.0"));
+        assert_eq!(checks[0].version.as_deref(), Some("22.20.0"));
         assert_eq!(checks[1].version.as_deref(), Some("2.47.1"));
     }
 
@@ -495,7 +498,7 @@ mod tests {
             &with(&[("/bin/npx --version", "!dyld: missing")]),
         );
         assert_eq!(checks[0].state, RequirementState::Missing);
-        assert_eq!(checks[0].version.as_deref(), Some("22.11.0"));
+        assert_eq!(checks[0].version.as_deref(), Some("22.20.0"));
         assert!(checks[0]
             .fix
             .as_deref()
@@ -504,10 +507,13 @@ mod tests {
     }
 
     #[test]
-    fn node_older_than_18_is_too_old() {
-        let checks = check_on(ALL_TOOLS, &with(&[("/bin/node --version", "v16.20.2\n")]));
+    fn node_too_old_for_the_skills_cli_says_which_version_it_found() {
+        let checks = check_on(ALL_TOOLS, &with(&[("/bin/node --version", "v22.19.0\n")]));
         assert_eq!(checks[0].state, RequirementState::TooOld);
-        assert_eq!(checks[0].version.as_deref(), Some("16.20.2"));
+        assert_eq!(checks[0].version.as_deref(), Some("22.19.0"));
+        let fix = checks[0].fix.as_deref().unwrap();
+        assert!(fix.contains("22.20") && fix.contains("22.19.0"), "{fix}");
+        assert_eq!(checks[3].state, RequirementState::Ready, "npm still works");
     }
 
     #[test]

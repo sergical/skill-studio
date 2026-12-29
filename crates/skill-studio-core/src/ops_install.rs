@@ -768,7 +768,13 @@ fn prepare_install(
     if req.method != InstallMethod::Copy {
         checks
             .node
-            .get_or_init(|| crate::install_tools::require_node(rt))
+            .get_or_init(|| {
+                crate::install_tools::require_installer(
+                    rt,
+                    req.method,
+                    crate::install_tools::add_cwd(&req.scope),
+                )
+            })
             .as_ref()
             .map_err(CoreError::for_each_item)?;
     }

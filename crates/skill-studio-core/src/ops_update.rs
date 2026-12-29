@@ -69,6 +69,7 @@ use std::path::{Path, PathBuf};
 use crate::dto::{InstallMethod, UpdateAllItem, UpdateAllOutcome, UpdateOutcome, UpdateRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{fingerprint_path, EventDraft, EventKind, EventStatus};
+use crate::files_before::{FilesBefore, Look};
 use crate::fsops::{self, Root};
 use crate::identity::{EventId, PlanId, RootScope, SkillName, UNIVERSAL_ROOT_RELATIVE};
 use crate::invocation_setting::SettingsBeforeUpdate;
@@ -530,7 +531,11 @@ fn validate_cli_request(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreErr
             "this host build has no process spawner; dotagents/skills.sh updates are not available",
         ));
     }
-    crate::install_tools::require_node(rt)
+    crate::install_tools::require_installer(
+        rt,
+        req.method,
+        crate::install_tools::change_cwd(rt, &req.scope),
+    )
 }
 
 /// `Dotagents`/`SkillsSh`: runs `req.method`'s argv (see
@@ -1295,6 +1300,8 @@ struct PreparedUpdate {
     settings: SettingsBeforeUpdate,
     /// The fingerprint of each of `backup_targets` before the write.
     backed_up: BTreeMap<PathBuf, Option<crate::identity::Fingerprint>>,
+    /// What else the tool may write.
+    files_before: FilesBefore,
 }
 
 /// Checks `req` under the held lease and records its journal row - the
@@ -1453,9 +1460,18 @@ fn prepare_update(
         backup_dir: Some(manifest.backup_dir.clone()),
     };
     session.store.record(&session.guard, &id, &draft)?;
+    let watched = files_the_tool_may_write(
+        rt,
+        req,
+        &universal_root,
+        &backup_targets,
+        dotagents.as_ref(),
+    );
+    let files_before = FilesBefore::read(fs, watched);
 
     Ok(PreparedUpdate {
         id,
+        files_before,
         universal_root,
         destination,
         tree_hash_before,
@@ -1473,6 +1489,63 @@ fn prepare_update(
             .map(|entry| (entry.original, entry.fingerprint))
             .collect(),
     })
+}
+
+/// What tells whether a failed update of `req` left everything as it was.
+/// `backup_targets` are the files it backed up.
+fn files_the_tool_may_write(
+    rt: &Runtime,
+    req: &UpdateRequest,
+    universal_root: &Path,
+    backup_targets: &[PathBuf],
+    dotagents: Option<&DotagentsPlan>,
+) -> Vec<(PathBuf, Look)> {
+    let agent_folders = crate::ops::harness_own_skill_roots(rt, &req.scope).into_iter();
+    let look = |path: &PathBuf| match dotagents {
+        // `dotagents install` writes this file before it writes anything in
+        // an agent's own folders, such as its settings, links and skills. So
+        // a run that did not write it touched none of them.
+        Some(plan) if *path == plan.lock => Look::AnyWrite,
+        // A swap can put the same bytes there, and then the registry changes.
+        None if req.method == InstallMethod::Copy => Look::AnyWrite,
+        _ => Look::Tree,
+    };
+    let mut watched: Vec<_> = backup_targets
+        .iter()
+        .map(|path| (path.clone(), look(path)))
+        .collect();
+    match req.method {
+        InstallMethod::Copy => {}
+        InstallMethod::SkillsSh => {
+            let name = crate::ops_remove::cli_sanitize_name(&req.skill.0);
+            let fs = rt.ports.fs.as_ref();
+            let written =
+                crate::skills_cli_agents::cli_update_targets(fs, &rt.scope, &req.scope, &name);
+            let known = agent_folders.map(|folder| folder.join(&req.skill.0));
+            watched.extend(written.into_iter().chain(known).map(|p| (p, Look::Names)));
+        }
+        InstallMethod::Dotagents => {
+            watched.push((universal_root.to_path_buf(), Look::Names));
+            // A `*` source can bring a skill of any name, so the install can
+            // write over each folder there, also one that it never installed.
+            let others = rt.ports.fs.read_dir(universal_root).unwrap_or_default();
+            let others = others
+                .into_iter()
+                .filter(|entry| entry.kind == FileKind::Dir);
+            watched.extend(
+                others
+                    .map(|entry| universal_root.join(entry.name))
+                    .filter(|folder| !backup_targets.contains(folder))
+                    .map(|folder| (folder, Look::AnyWrite)),
+            );
+            watched.extend(agent_folders.map(|folder| (folder, Look::Names)));
+            // Plugins and subagents, which it writes before `agents.lock`.
+            for name in ["plugins", "agents"] {
+                watched.push((universal_root.with_file_name(name), Look::AnyWrite));
+            }
+        }
+    }
+    watched
 }
 
 /// Records what only a finished update knows (lock row, fingerprints, tree
@@ -1499,6 +1572,7 @@ fn finish_update(
         dotagents,
         siblings,
         backed_up,
+        files_before,
         ..
     } = prepared;
     let mut moved_from = may_move;
@@ -1534,6 +1608,20 @@ fn finish_update(
                     fingerprint_path(fs, path).is_ok_and(|now| now != *before)
                 });
             if !replaced {
+                let same_contents = backed_up.iter().all(|(path, before)| {
+                    fingerprint_path(fs, path).is_ok_and(|now| now == *before)
+                });
+                let same_lock_row = lock_undo.as_ref().is_none_or(|lock| {
+                    crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)
+                        .is_ok_and(|row| row == lock.previous)
+                });
+                if same_contents && same_lock_row && files_before.are_unchanged(fs) {
+                    let _ = session.store.patch_payload(
+                        &session.guard,
+                        &id,
+                        serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
+                    );
+                }
                 let _ = session
                     .store
                     .finish(&session.guard, &id, EventStatus::Failed, None);

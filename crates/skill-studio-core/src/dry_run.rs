@@ -100,6 +100,7 @@ impl DryRun {
             ports,
             fork_remote: None,
             pack_remote: None,
+            too_old_node_in: rt.too_old_node_in.clone(),
         };
         let home = scope.home.canonical.clone();
         (

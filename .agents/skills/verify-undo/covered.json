@@ -34,7 +34,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "1b4393030d1ed3023cacc4523e1ded1540f43e6975f4a8bb1e1b4174b5c59703"
+      "sha256": "51ee2c4eb93b5a082e573be640a4d3f49e5d8debedc2a0db80a50d6476eafa28"
     },
     {
       "file": "crates/skill-studio-core/src/ops_materialize.rs",
