@@ -15,8 +15,12 @@
         }
       ]
     },
+    "way": {
+      "description": "How it would turn the skill off.",
+      "$ref": "#/$defs/TurnOffWay"
+    },
     "settings_file": {
-      "description": "The agent's settings file the turn-off would edit. `None` when it\nwould split the shared folder instead.",
+      "description": "The agent's settings file the turn-off would edit.",
       "type": [
         "string",
         "null"
@@ -39,6 +43,9 @@
       "x-untrusted": true
     }
   },
+  "required": [
+    "way"
+  ],
   "$defs": {
     "AgentOffRefusal": {
       "description": "Why `turn_off_for_agent` would write nothing.",
@@ -57,6 +64,26 @@
       "required": [
         "reason",
         "off_everywhere"
+      ]
+    },
+    "TurnOffWay": {
+      "description": "How a copy goes off for one agent alone.",
+      "oneOf": [
+        {
+          "description": "One entry in the agent's own settings; no file moves.",
+          "type": "string",
+          "const": "setting"
+        },
+        {
+          "description": "The shared folder is split into a copy per agent, and this agent's\ncopy is parked.",
+          "type": "string",
+          "const": "split"
+        },
+        {
+          "description": "The copy in the agent's own folder is parked.",
+          "type": "string",
+          "const": "park"
+        }
       ]
     }
   }

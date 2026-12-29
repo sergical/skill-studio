@@ -20,7 +20,9 @@ use skill_studio_core::dto::{
 };
 use skill_studio_core::error::ErrorCode;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, DeploymentId, LifecycleOwnerKind, RootKind, SkillName};
+use skill_studio_core::identity::{
+    sha256_hex, AgentId, DeploymentId, LifecycleOwnerKind, RootKind, SkillName,
+};
 use skill_studio_core::ops;
 use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent};
 use skill_studio_core::ops_materialize::{convert_root_then_turn_off, ConvertThenTurnOffRequest};
@@ -75,6 +77,28 @@ fn global_home(home: &Path) {
         &home.join(".agents/skills"),
         &[home.join(".claude/skills"), home.join(".pi/agent/skills")],
     );
+}
+
+/// `gamma` in a project's shared folder, linked from Claude Code and pi. pi
+/// has no setting that hides one project's copy, so turning it off there
+/// still splits the folder and parks pi's copy.
+fn project_in(home: &Path) -> PathBuf {
+    let project = home.join("work/app");
+    shared_skill(
+        &project.join(".agents/skills"),
+        &[project.join(".claude/skills"), project.join(".pi/skills")],
+    );
+    project
+}
+
+/// Where a parked pi copy from `project` goes.
+fn parked_pi_slot(home: &Path, project: &Path) -> PathBuf {
+    let project = std::fs::canonicalize(project).unwrap();
+    let digest = sha256_hex(project.to_string_lossy().as_bytes());
+    let hex = &digest[..12];
+    home.join(".agents/skills-parked/projects")
+        .join(format!("app-{hex}"))
+        .join("pi")
 }
 
 fn shared_deployment(rt: &Runtime) -> DeploymentDto {
@@ -133,12 +157,12 @@ fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     out
 }
 
-/// Every agent but pi that reads `global_home`'s shared folder: Claude
+/// Every agent but pi that reads `project_in`'s shared folder: Claude
 /// Code and pi by link, the rest by reading the folder.
 const READERS_BESIDES_PI: [&str; 5] = [
     ".claude/skills/gamma",
     ".codex/skills/gamma",
-    ".config/opencode/skills/gamma",
+    ".opencode/skills/gamma",
     ".cursor/skills/gamma",
     ".grok/skills/gamma",
 ];
@@ -155,34 +179,35 @@ fn first_turn_off_succeeds_when_an_outside_install_awaits_another_agents_split_f
     let home = unique_temp_dir("agent_off_outside_reconcile");
     std::fs::create_dir_all(&home).unwrap();
     let home = std::fs::canonicalize(&home).unwrap();
-    let alpha = home.join(".agents/skills/alpha");
+    let project = home.join("work/app");
+    let alpha = project.join(".agents/skills/alpha");
     std::fs::create_dir_all(&alpha).unwrap();
     std::fs::write(
         alpha.join("SKILL.md"),
         b"---\nname: alpha\ndescription: d\n---\n",
     )
     .unwrap();
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
-    let rt = runtime(&home, &[]);
-    let claude_root = home.join(".claude/skills");
+    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", project.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, std::slice::from_ref(&project));
+    let claude_root = project.join(".claude/skills");
     convert_root_then_turn_off(
         &rt,
         &ctx(),
         &ConvertThenTurnOffRequest {
             deployment_path: claude_root.join("alpha"),
             root: claude_root,
-            shared_root: home.join(".agents/skills"),
+            shared_root: project.join(".agents/skills"),
             skill: skill_studio_core::identity::SkillName("alpha".into()),
             harness: AgentId::parse("claude-code").unwrap(),
             deployment_id: "test:alpha".into(),
-            scope: "global".into(),
-            project_path: None,
+            scope: "project".into(),
+            project_path: Some(project.clone()),
         },
     )
     .unwrap();
 
-    let delta = home.join(".agents/skills/delta");
+    let delta = project.join(".agents/skills/delta");
     std::fs::create_dir_all(&delta).unwrap();
     std::fs::write(
         delta.join("SKILL.md"),
@@ -190,7 +215,7 @@ fn first_turn_off_succeeds_when_an_outside_install_awaits_another_agents_split_f
     )
     .unwrap();
     assert!(
-        std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err(),
+        std::fs::symlink_metadata(project.join(".claude/skills/delta")).is_err(),
         "the outside install must still be missing from Claude's split folder"
     );
 
@@ -208,11 +233,11 @@ fn first_turn_off_succeeds_when_an_outside_install_awaits_another_agents_split_f
     turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap();
 
     assert!(
-        is_real_dir(&home.join(".claude/skills/delta")),
+        is_real_dir(&project.join(".claude/skills/delta")),
         "Claude must get a real delta copy once the turn-off includes it as a reader"
     );
-    assert!(std::fs::symlink_metadata(home.join(".agents/skills/delta")).is_err());
-    assert!(std::fs::symlink_metadata(home.join(".pi/agent/skills/delta")).is_err());
+    assert!(std::fs::symlink_metadata(project.join(".agents/skills/delta")).is_err());
+    assert!(std::fs::symlink_metadata(project.join(".pi/skills/delta")).is_err());
 
     std::fs::remove_dir_all(&home).ok();
 }
@@ -486,7 +511,8 @@ fn turn_off_kept_by_names_an_agent_that_already_has_its_own_copy() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: `gamma` sits in the shared folder, linked from Claude Code and pi.
+/// Flow: `gamma` sits in a project's shared folder, linked from Claude Code
+/// and pi.
 /// Turn it off for pi. Expect a real copy for every other reader
 /// (Claude Code, pi, `OpenCode`, Cursor, Grok Build), no copy at pi's
 /// folder, the pi copy parked with its `.origin` note, no shared folder,
@@ -496,29 +522,29 @@ fn turn_off_kept_by_names_an_agent_that_already_has_its_own_copy() {
 #[test]
 fn turning_off_pi_keeps_every_other_agent_live_and_parks_the_pi_copy_in_one_event() {
     let home = unique_temp_dir("agent_off_pi");
-    global_home(&home);
-    let rt = runtime(&home, &[]);
+    let project = project_in(&home);
+    let rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
 
     let outcome = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap();
 
-    let parked = home.join(".agents/skills-parked/pi/gamma");
+    let parked = parked_pi_slot(&home, &project).join("gamma");
     assert_eq!(outcome.parked_path.as_ref(), Some(&parked));
     assert_eq!(std::fs::read(parked.join("SKILL.md")).unwrap(), SKILL_MD);
     assert_eq!(
-        std::fs::read_to_string(home.join(".agents/skills-parked/pi/.origin/gamma"))
+        std::fs::read_to_string(parked_pi_slot(&home, &project).join(".origin/gamma"))
             .unwrap()
             .lines()
             .next(),
-        Some(".pi/agent/skills")
+        Some(".pi/skills")
     );
-    assert!(std::fs::symlink_metadata(home.join(".pi/agent/skills/gamma")).is_err());
+    assert!(std::fs::symlink_metadata(project.join(".pi/skills/gamma")).is_err());
     for live in READERS_BESIDES_PI {
-        let live = home.join(live);
+        let live = project.join(live);
         assert!(is_real_dir(&live), "{} must be a real copy", live.display());
         assert_eq!(std::fs::read(live.join("SKILL.md")).unwrap(), SKILL_MD);
     }
-    assert!(std::fs::symlink_metadata(home.join(".agents/skills/gamma")).is_err());
+    assert!(std::fs::symlink_metadata(project.join(".agents/skills/gamma")).is_err());
     let mut kinds = kinds(&rt);
     kinds.sort();
     assert_eq!(kinds, vec!["park".to_string(), "split".to_string()]);
@@ -540,9 +566,9 @@ fn turning_off_pi_keeps_every_other_agent_live_and_parks_the_pi_copy_in_one_even
 #[test]
 fn undo_after_turning_off_pi_restores_the_shared_folder_and_removes_every_new_copy() {
     let home = unique_temp_dir("agent_off_undo");
-    global_home(&home);
-    let before = tree(&home.join(".agents/skills/gamma"));
-    let rt = runtime(&home, &[]);
+    let project = project_in(&home);
+    let before = tree(&project.join(".agents/skills/gamma"));
+    let rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
     let outcome = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap();
 
@@ -556,17 +582,17 @@ fn undo_after_turning_off_pi_restores_the_shared_folder_and_removes_every_new_co
     )
     .unwrap();
 
-    assert_eq!(tree(&home.join(".agents/skills/gamma")), before);
-    for link in [".claude/skills/gamma", ".pi/agent/skills/gamma"] {
-        assert!(is_link(&home.join(link)), "{link} must be a link again");
+    assert_eq!(tree(&project.join(".agents/skills/gamma")), before);
+    for link in [".claude/skills/gamma", ".pi/skills/gamma"] {
+        assert!(is_link(&project.join(link)), "{link} must be a link again");
     }
     for copy in READERS_BESIDES_PI.iter().skip(2) {
-        assert!(std::fs::symlink_metadata(home.join(copy)).is_err());
+        assert!(std::fs::symlink_metadata(project.join(copy)).is_err());
     }
-    assert!(std::fs::symlink_metadata(home.join(".codex/skills/gamma")).is_err());
-    assert!(std::fs::symlink_metadata(home.join(".agents/skills-parked/pi/gamma")).is_err());
+    assert!(std::fs::symlink_metadata(project.join(".codex/skills/gamma")).is_err());
+    assert!(std::fs::symlink_metadata(parked_pi_slot(&home, &project).join("gamma")).is_err());
     assert!(
-        std::fs::symlink_metadata(home.join(".agents/skills-parked/pi/.origin/gamma")).is_err()
+        std::fs::symlink_metadata(parked_pi_slot(&home, &project).join(".origin/gamma")).is_err()
     );
 
     std::fs::remove_dir_all(&home).ok();
@@ -578,11 +604,11 @@ fn undo_after_turning_off_pi_restores_the_shared_folder_and_removes_every_new_co
 #[test]
 fn undo_refuses_when_a_copy_changed_since_and_force_restores() {
     let home = unique_temp_dir("agent_off_undo_drift");
-    global_home(&home);
-    let rt = runtime(&home, &[]);
+    let project = project_in(&home);
+    let rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
     let outcome = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap();
-    let edited = home.join(".claude/skills/gamma/SKILL.md");
+    let edited = project.join(".claude/skills/gamma/SKILL.md");
     std::fs::write(&edited, b"edited\n").unwrap();
     let restore = |force| RestoreRequest {
         event_id: outcome.event_id.clone(),
@@ -597,7 +623,7 @@ fn undo_refuses_when_a_copy_changed_since_and_force_restores() {
     );
     assert_eq!(std::fs::read(&edited).unwrap(), b"edited\n");
     ops::restore_event(&rt, &ctx(), &restore(true)).unwrap();
-    assert!(is_link(&home.join(".claude/skills/gamma")));
+    assert!(is_link(&project.join(".claude/skills/gamma")));
 
     std::fs::remove_dir_all(&home).ok();
 }
@@ -616,7 +642,7 @@ fn write_dotagents_ledger(home: &Path) {
     .unwrap();
 }
 
-/// Flow: dotagents manages `gamma`; turn it off for pi. Expect a refusal
+/// Flow: dotagents manages `gamma`; turn it off for Cursor. Expect a refusal
 /// that names "Off everywhere", the check saying the same with the way out
 /// offered, and nothing written (shared folder and links intact, no copy, no
 /// journal row). Catches a change that dotagents `install` would undo.
@@ -628,11 +654,11 @@ fn a_dotagents_skill_is_refused_with_off_everywhere_and_nothing_is_written() {
     let rt = runtime(&home, &[]);
     let id = shared_deployment(&rt).id;
 
-    let error = turn_off_for_agent(&rt, &ctx(), &request(id.clone(), "pi")).unwrap_err();
-    let check = turn_off_check(&rt, &ctx(), &request(id, "pi")).unwrap();
+    let error = turn_off_for_agent(&rt, &ctx(), &request(id.clone(), "cursor")).unwrap_err();
+    let check = turn_off_check(&rt, &ctx(), &request(id, "cursor")).unwrap();
 
     assert!(
-        error.message.contains("for every agent"),
+        error.message.contains("dotagents manages"),
         "{}",
         error.message
     );
@@ -645,7 +671,7 @@ fn a_dotagents_skill_is_refused_with_off_everywhere_and_nothing_is_written() {
 }
 
 /// Flow: `gamma` has an `agents.toml` row and a `.skill-lock.json` entry, so
-/// its owner is ambiguous; turn it off for pi. Expect the dotagents refusal
+/// its owner is ambiguous; turn it off for Cursor. Expect the dotagents refusal
 /// naming "Off everywhere" and nothing written. Catches an ambiguous owner
 /// that slips past the dotagents check and gets a copy `dotagents install`
 /// or the skills CLI would undo.
@@ -663,10 +689,10 @@ fn an_ambiguous_owner_is_refused_with_off_everywhere_and_nothing_is_written() {
     let deployment = shared_deployment(&rt);
     assert_eq!(deployment.owner_kind, LifecycleOwnerKind::Ambiguous);
 
-    let error = turn_off_for_agent(&rt, &ctx(), &request(deployment.id, "pi")).unwrap_err();
+    let error = turn_off_for_agent(&rt, &ctx(), &request(deployment.id, "cursor")).unwrap_err();
 
     assert!(
-        error.message.contains("for every agent"),
+        error.message.contains("dotagents manages"),
         "{}",
         error.message
     );
@@ -694,7 +720,7 @@ fn assert_nothing_written(home: &Path) {
 }
 
 /// Flow: `~/.claude/skills` is a link to the whole shared folder; turn
-/// `gamma` off for pi. Expect a refusal that offers "Off everywhere" and
+/// `gamma` off for Cursor. Expect a refusal that offers "Off everywhere" and
 /// nothing written. Catches a split that would put Claude Code's copy inside
 /// the folder it is splitting.
 #[test]
@@ -713,8 +739,8 @@ fn a_whole_folder_claude_link_is_refused_with_off_everywhere_and_nothing_is_writ
     let rt = runtime(&home, &[]);
     let id = shared_deployment(&rt).id;
 
-    let error = turn_off_for_agent(&rt, &ctx(), &request(id.clone(), "pi")).unwrap_err();
-    let check = turn_off_check(&rt, &ctx(), &request(id, "pi")).unwrap();
+    let error = turn_off_for_agent(&rt, &ctx(), &request(id.clone(), "cursor")).unwrap_err();
+    let check = turn_off_check(&rt, &ctx(), &request(id, "cursor")).unwrap();
 
     assert!(
         error.message.contains("link to the shared folder"),
@@ -768,22 +794,22 @@ fn an_agent_that_does_not_read_the_shared_folder_is_refused() {
 #[test]
 fn a_park_step_that_fails_rolls_the_split_back() {
     let home = unique_temp_dir("agent_off_rollback");
-    global_home(&home);
-    let before = tree(&home.join(".agents/skills/gamma"));
-    let parked_pi = home.join(".agents/skills-parked/pi");
+    let project = project_in(&home);
+    let before = tree(&project.join(".agents/skills/gamma"));
+    let parked_pi = parked_pi_slot(&home, &project);
     std::fs::create_dir_all(&parked_pi).unwrap();
     std::fs::write(parked_pi.join(".origin"), b"").unwrap();
-    let rt = runtime(&home, &[]);
+    let rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
 
     let result = turn_off_for_agent(&rt, &ctx(), &request(id, "pi"));
 
     assert!(result.is_err(), "the park step must fail: {result:?}");
-    assert_eq!(tree(&home.join(".agents/skills/gamma")), before);
-    for link in [".claude/skills/gamma", ".pi/agent/skills/gamma"] {
-        assert!(is_link(&home.join(link)), "{link} must be a link again");
+    assert_eq!(tree(&project.join(".agents/skills/gamma")), before);
+    for link in [".claude/skills/gamma", ".pi/skills/gamma"] {
+        assert!(is_link(&project.join(link)), "{link} must be a link again");
     }
-    assert!(std::fs::symlink_metadata(home.join(".codex/skills/gamma")).is_err());
+    assert!(std::fs::symlink_metadata(project.join(".codex/skills/gamma")).is_err());
     assert!(std::fs::symlink_metadata(parked_pi.join("gamma")).is_err());
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
     assert!(
@@ -805,8 +831,8 @@ fn a_park_step_that_fails_rolls_the_split_back() {
 #[test]
 fn unparking_the_turned_off_copy_gives_pi_its_skill_back() {
     let home = unique_temp_dir("agent_off_unpark");
-    global_home(&home);
-    let rt = runtime(&home, &[]);
+    let project = project_in(&home);
+    let rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
     let outcome = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap();
     let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
@@ -826,7 +852,7 @@ fn unparking_the_turned_off_copy_gives_pi_its_skill_back() {
     )
     .unwrap();
 
-    let pi_copy = home.join(".pi/agent/skills/gamma");
+    let pi_copy = project.join(".pi/skills/gamma");
     assert!(is_real_dir(&pi_copy));
     assert_eq!(std::fs::read(pi_copy.join("SKILL.md")).unwrap(), SKILL_MD);
     assert!(std::fs::symlink_metadata(outcome.parked_path.as_deref().unwrap()).is_err());
@@ -843,7 +869,12 @@ fn unparking_the_turned_off_copy_gives_pi_its_skill_back() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-fn refused(rt: &Runtime, home: &Path, agent: &str) -> skill_studio_core::dto::AgentOffRefusal {
+fn refused(
+    rt: &Runtime,
+    home: &Path,
+    base: &Path,
+    agent: &str,
+) -> skill_studio_core::dto::AgentOffRefusal {
     let id = shared_deployment(rt).id;
     let error = turn_off_for_agent(rt, &ctx(), &request(id.clone(), agent)).unwrap_err();
     let refusal = turn_off_check(rt, &ctx(), &request(id, agent))
@@ -852,7 +883,7 @@ fn refused(rt: &Runtime, home: &Path, agent: &str) -> skill_studio_core::dto::Ag
         .unwrap_or_else(|| panic!("the check must refuse too: {}", error.message));
     assert_eq!(refusal.reason, error.message);
     assert_eq!(
-        std::fs::read(home.join(".agents/skills/gamma/SKILL.md")).unwrap(),
+        std::fs::read(base.join(".agents/skills/gamma/SKILL.md")).unwrap(),
         SKILL_MD
     );
     assert!(std::fs::symlink_metadata(home.join(".agents/skills-parked")).is_err());
@@ -870,7 +901,7 @@ fn cursor_is_refused_because_it_also_reads_the_codex_and_claude_folders() {
     global_home(&home);
     let rt = runtime(&home, &[]);
 
-    let refusal = refused(&rt, &home, "cursor");
+    let refusal = refused(&rt, &home, &home, "cursor");
 
     assert!(refusal.off_everywhere);
     assert!(refusal.reason.contains("Codex"), "{}", refusal.reason);
@@ -887,19 +918,19 @@ fn cursor_is_refused_because_it_also_reads_the_codex_and_claude_folders() {
 #[test]
 fn a_reader_with_the_skill_off_in_its_own_settings_blocks_the_split() {
     let home = unique_temp_dir("agent_off_config_off");
-    global_home(&home);
+    let project = project_in(&home);
     std::fs::create_dir_all(home.join(".codex")).unwrap();
     std::fs::write(
         home.join(".codex/config.toml"),
         format!(
             "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
-            home.join(".agents/skills/gamma/SKILL.md").display()
+            project.join(".agents/skills/gamma/SKILL.md").display()
         ),
     )
     .unwrap();
-    let rt = runtime(&home, &[]);
+    let rt = runtime(&home, std::slice::from_ref(&project));
 
-    let refusal = refused(&rt, &home, "pi");
+    let refusal = refused(&rt, &home, &project, "pi");
 
     assert!(refusal.off_everywhere);
     assert!(refusal.reason.contains("Codex"), "{}", refusal.reason);
@@ -917,11 +948,11 @@ fn a_reader_with_the_skill_off_in_its_own_settings_blocks_the_split() {
 #[test]
 fn a_parked_copy_already_in_the_slot_is_refused_before_any_write() {
     let home = unique_temp_dir("agent_off_slot_taken");
-    global_home(&home);
-    let taken = home.join(".agents/skills-parked/pi/gamma");
+    let project = project_in(&home);
+    let taken = parked_pi_slot(&home, &project).join("gamma");
     std::fs::create_dir_all(&taken).unwrap();
     std::fs::write(taken.join("SKILL.md"), SKILL_MD).unwrap();
-    let rt = runtime(&home, &[]);
+    let rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
 
     let error = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap_err();
@@ -931,8 +962,8 @@ fn a_parked_copy_already_in_the_slot_is_refused_before_any_write() {
         "{}",
         error.message
     );
-    assert!(is_link(&home.join(".claude/skills/gamma")));
-    assert!(std::fs::symlink_metadata(home.join(".codex/skills/gamma")).is_err());
+    assert!(is_link(&project.join(".claude/skills/gamma")));
+    assert!(std::fs::symlink_metadata(project.join(".codex/skills/gamma")).is_err());
     assert_eq!(std::fs::read(taken.join("SKILL.md")).unwrap(), SKILL_MD);
     std::fs::remove_dir_all(&home).ok();
 }
@@ -999,23 +1030,23 @@ fn project_scope_parks_under_the_project_key_and_undo_restores_the_project_folde
 fn linked_agent_folders_refuse_preview_and_apply_without_losing_the_shared_skill() {
     for root_exists in [true, false] {
         let home = unique_temp_dir("agent_off_linked_roots");
-        global_home(&home);
-        let codex = home.join(".pi/agent/skills");
+        let project = project_in(&home);
+        let pi = project.join(".pi/skills");
         if root_exists {
-            std::fs::create_dir_all(&codex).unwrap();
+            std::fs::create_dir_all(&pi).unwrap();
         }
-        std::fs::create_dir_all(home.join(".cursor")).unwrap();
-        std::os::unix::fs::symlink(&codex, home.join(".cursor/skills")).unwrap();
-        let before = tree(&home.join(".agents/skills/gamma"));
-        let rt = runtime(&home, &[]);
+        std::fs::create_dir_all(project.join(".cursor")).unwrap();
+        std::os::unix::fs::symlink(&pi, project.join(".cursor/skills")).unwrap();
+        let before = tree(&project.join(".agents/skills/gamma"));
+        let rt = runtime(&home, std::slice::from_ref(&project));
         let req = request(shared_deployment(&rt).id, "pi");
         let preview = turn_off_check(&rt, &ctx(), &req).unwrap();
         let result = turn_off_for_agent(&rt, &ctx(), &req);
         assert!(
-            home.join(".agents/skills/gamma/SKILL.md").exists(),
+            project.join(".agents/skills/gamma/SKILL.md").exists(),
             "shared skill lost: {result:?}"
         );
-        assert_eq!(tree(&home.join(".agents/skills/gamma")), before);
+        assert_eq!(tree(&project.join(".agents/skills/gamma")), before);
         let refused = preview
             .refusal
             .expect("linked roots must be refused in preview");
@@ -1026,10 +1057,10 @@ fn linked_agent_folders_refuse_preview_and_apply_without_losing_the_shared_skill
             result.unwrap_err().code,
             skill_studio_core::ErrorCode::Unsupported
         );
-        assert!(!home.join(".agents/skills-parked/pi/gamma").exists());
+        assert!(!parked_pi_slot(&home, &project).join("gamma").exists());
         assert_eq!(
-            std::fs::read_link(home.join(".cursor/skills")).unwrap(),
-            codex
+            std::fs::read_link(project.join(".cursor/skills")).unwrap(),
+            pi
         );
     }
 }
@@ -1042,40 +1073,43 @@ fn registration_failure_after_park_restores_shared_files_links_and_registry_and_
         Some(b"{\"write_version\":7,\"unrelated\":{\"sentinel\":true}}\n".as_slice()),
     ] {
         let home = unique_temp_dir("agent_off_registration_rollback");
-        global_home(&home);
+        let project = project_in(&home);
         let registry = home.join(".agents/skill-studio.json");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
         if let Some(bytes) = registry_before {
             std::fs::write(&registry, bytes).unwrap();
         }
-        let before = tree(&home.join(".agents/skills/gamma"));
-        let mut rt = runtime(&home, &[]);
+        let before = tree(&project.join(".agents/skills/gamma"));
+        let mut rt = runtime(&home, std::slice::from_ref(&project));
         let req = request(shared_deployment(&rt).id, "pi");
         let fs = Arc::new(skill_studio_core::testing::FailingFs::wrap(
             rt.ports.fs.clone(),
         ));
         fs.fail_read_when_present(
             home.join(".agents/skill-studio.json"),
-            home.join(".agents/skills-parked/pi/gamma"),
+            parked_pi_slot(&home, &project).join("gamma"),
         );
         rt.ports.fs = fs;
         let error = turn_off_for_agent(&rt, &ctx(), &req).unwrap_err();
         assert!(
-            home.join(".agents/skills/gamma/SKILL.md").exists(),
+            project.join(".agents/skills/gamma/SKILL.md").exists(),
             "{}",
             error.message
         );
-        assert_eq!(tree(&home.join(".agents/skills/gamma")), before);
-        for link in [".claude/skills/gamma", ".pi/agent/skills/gamma"] {
-            assert!(is_link(&home.join(link)));
+        assert_eq!(tree(&project.join(".agents/skills/gamma")), before);
+        for link in [".claude/skills/gamma", ".pi/skills/gamma"] {
+            assert!(is_link(&project.join(link)));
         }
         for path in [
             ".codex/skills/gamma",
             ".cursor/skills/gamma",
-            ".config/opencode/skills/gamma",
-            ".agents/skills-parked/pi/gamma",
-            ".agents/skills-parked/pi/.origin/gamma",
+            ".opencode/skills/gamma",
         ] {
-            assert!(!home.join(path).exists(), "rollback left {path}");
+            assert!(!project.join(path).exists(), "rollback left {path}");
+        }
+        for path in ["gamma", ".origin/gamma"] {
+            let parked = parked_pi_slot(&home, &project).join(path);
+            assert!(!parked.exists(), "rollback left {}", parked.display());
         }
         assert_eq!(std::fs::read(&registry).ok().as_deref(), registry_before);
         assert!(error.message.contains("rolled back"), "{}", error.message);
@@ -1089,6 +1123,7 @@ fn registration_failure_after_park_restores_shared_files_links_and_registry_and_
 struct ChangeSettingsAtLease {
     inner: FileLease,
     home: PathBuf,
+    project: PathBuf,
     changed: std::sync::atomic::AtomicBool,
 }
 
@@ -1102,7 +1137,7 @@ impl skill_studio_core::ports::LeaseProvider for ChangeSettingsAtLease {
         if mode == skill_studio_core::ports::LeaseMode::Exclusive
             && !self.changed.swap(true, std::sync::atomic::Ordering::SeqCst)
         {
-            std::fs::write(self.home.join(".codex/config.toml"), format!("[[skills.config]]\npath = \"{}/.agents/skills/gamma/SKILL.md\"\nenabled = false\n", self.home.display())).unwrap();
+            std::fs::write(self.home.join(".codex/config.toml"), format!("[[skills.config]]\npath = \"{}/.agents/skills/gamma/SKILL.md\"\nenabled = false\n", self.project.display())).unwrap();
         }
         skill_studio_core::ports::LeaseProvider::acquire(&self.inner, keys, mode, wait)
     }
@@ -1111,13 +1146,14 @@ impl skill_studio_core::ports::LeaseProvider for ChangeSettingsAtLease {
 #[test]
 fn turning_off_pi_rechecks_settings_under_the_lease_or_reenables_codex() {
     let home = unique_temp_dir("agent_off_settings_at_lease");
-    global_home(&home);
+    let project = project_in(&home);
     std::fs::create_dir_all(home.join(".codex")).unwrap();
-    let mut rt = runtime(&home, &[]);
+    let mut rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
     rt.ports.leases = Arc::new(ChangeSettingsAtLease {
         inner: FileLease::new(home.join(".leases")),
         home: home.clone(),
+        project: project.clone(),
         changed: std::sync::atomic::AtomicBool::new(false),
     });
     let error = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap_err();
@@ -1126,8 +1162,8 @@ fn turning_off_pi_rechecks_settings_under_the_lease_or_reenables_codex() {
         "{}",
         error.message
     );
-    assert!(home.join(".agents/skills/gamma/SKILL.md").exists());
-    assert!(!home.join(".codex/skills/gamma").exists());
+    assert!(project.join(".agents/skills/gamma/SKILL.md").exists());
+    assert!(!project.join(".codex/skills/gamma").exists());
     std::fs::remove_dir_all(home).ok();
 }
 
@@ -1216,7 +1252,8 @@ fn turning_off_pi_ignores_a_pending_claude_link_reconcile_could_not_write() {
     let home = unique_temp_dir("agent_off_readonly_claude");
     std::fs::create_dir_all(&home).unwrap();
     let home = std::fs::canonicalize(&home).unwrap();
-    let shared = home.join(".agents/skills");
+    let project = home.join("work/app");
+    let shared = project.join(".agents/skills");
     let alpha = shared.join("alpha");
     std::fs::create_dir_all(&alpha).unwrap();
     std::fs::write(
@@ -1224,21 +1261,21 @@ fn turning_off_pi_ignores_a_pending_claude_link_reconcile_could_not_write() {
         b"---\nname: alpha\ndescription: d\n---\n",
     )
     .unwrap();
-    std::fs::create_dir_all(home.join(".claude")).unwrap();
-    std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
-    let rt = runtime(&home, &[]);
+    std::fs::create_dir_all(project.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", project.join(".claude/skills")).unwrap();
+    let rt = runtime(&home, std::slice::from_ref(&project));
     convert_root_then_turn_off(
         &rt,
         &ctx(),
         &ConvertThenTurnOffRequest {
-            deployment_path: home.join(".claude/skills/alpha"),
-            root: home.join(".claude/skills"),
+            deployment_path: project.join(".claude/skills/alpha"),
+            root: project.join(".claude/skills"),
             shared_root: shared.clone(),
             skill: SkillName("alpha".into()),
             harness: AgentId::parse("claude-code").unwrap(),
             deployment_id: "test:alpha".into(),
-            scope: "global".into(),
-            project_path: None,
+            scope: "project".into(),
+            project_path: Some(project.clone()),
         },
     )
     .unwrap();
@@ -1250,9 +1287,9 @@ fn turning_off_pi_ignores_a_pending_claude_link_reconcile_could_not_write() {
         b"---\nname: delta\ndescription: outside\n---\n",
     )
     .unwrap();
-    assert!(std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err());
+    assert!(std::fs::symlink_metadata(project.join(".claude/skills/delta")).is_err());
 
-    let claude = home.join(".claude/skills");
+    let claude = project.join(".claude/skills");
     let _restore = RestoreWrite(claude.clone());
     let mut perms = std::fs::metadata(&claude).unwrap().permissions();
     perms.set_mode(0o555);

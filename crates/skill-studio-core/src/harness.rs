@@ -141,6 +141,8 @@ pub enum DisableMechanism {
     /// pi `settings.json` `skills` exclusions (`!pattern`, `-path`), also
     /// written by `pi config`.
     PiSettings,
+    /// Grok Build `config.toml` `[skills] disabled`.
+    GrokSkillsConfig,
     /// Skill Studio removes the per-skill link under `~/.claude/skills`.
     ClaudeLinkRemoved,
     /// Skill Studio moves the folder into `.skill-studio-disabled`.
@@ -149,8 +151,7 @@ pub enum DisableMechanism {
 
 /// Why a deployment is off, as shown to the user.
 ///
-/// Invariant: the first four names match the desktop wire today; the last
-/// two are new and only appear once the matching mechanism is supported.
+/// Invariant: the names match the desktop wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DisabledBy {
@@ -164,8 +165,10 @@ pub enum DisabledBy {
     StudioMoved,
     /// Claude Code `skillOverrides` set to `off`.
     ClaudeSkillOverrides,
-    /// pi per-skill toggle.
+    /// pi `settings.json` `skills` exclusion.
     PiSettings,
+    /// Grok Build `[skills] disabled`.
+    GrokConfig,
 }
 
 /// Native disable facts for one harness.
@@ -766,11 +769,9 @@ fn pi() -> HarnessFacts {
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::PiSettings,
             scopes: vec![ScopeLevel::Global, ScopeLevel::Project],
-            // The `settings.json` `skills` array accepts `!pattern` and
-            // `-path` exclusions, but the exact entry the interactive
-            // `pi config` writes is undocumented, so Skill Studio writes
-            // none: Park is the off path.
-            writable: Support::Unknown,
+            // The user's `skills` array hides global skills; a project's
+            // own settings hide that project's.
+            writable: Support::Yes(Evidence::verified(PI_PACKAGES_DOC)),
             disabled_by: DisabledBy::PiSettings,
             evidence: Evidence::verified(PI_PACKAGES_DOC),
         }),
@@ -923,9 +924,13 @@ fn grok_build() -> HarnessFacts {
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
         all_skills_disable: Support::Unknown,
-        // The docs name no per-skill off switch, only the `user-invocable`
-        // frontmatter field; Park is the off path.
-        native_disable: None,
+        native_disable: Some(NativeDisableSpec {
+            mechanism: DisableMechanism::GrokSkillsConfig,
+            scopes: vec![ScopeLevel::Global],
+            writable: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
+            disabled_by: DisabledBy::GrokConfig,
+            evidence: Evidence::verified(GROK_SKILL_FIELDS_DOC),
+        }),
         invocation_control: InvocationControlSpec {
             model_invocation: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
             user_invocation: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
@@ -1533,12 +1538,20 @@ pub(crate) fn deployment_visible_to(
     deployment: &crate::dto::DeploymentDto,
     facts: &HarnessFacts,
 ) -> bool {
-    deployment.harness.as_ref() == Some(&facts.id)
-        || deployment.root.kind == RootKind::Universal && facts.reads_universal_root.is_yes()
-        || matches!(&deployment.root.kind, RootKind::Harness(owner) if facts.roots.iter().any(|root| {
+    deployment.harness.as_ref() == Some(&facts.id) || root_visible_to(&deployment.root.kind, facts)
+}
+
+/// Whether `facts`'s harness reads skills folders of `kind`.
+pub(crate) fn root_visible_to(kind: &RootKind, facts: &HarnessFacts) -> bool {
+    match kind {
+        RootKind::Universal => facts.reads_universal_root.is_yes(),
+        RootKind::Harness(owner) | RootKind::Legacy(owner) if *owner == facts.id => true,
+        RootKind::Harness(owner) => facts.roots.iter().any(|root| {
             root.role == RootRole::CrossHarness
                 && cross_root_owner(&root.relative_path) == Some(owner.as_str())
-        }))
+        }),
+        _ => false,
+    }
 }
 
 /// The harness whose own skills folder a cross-harness root is.
