@@ -34,6 +34,10 @@ upstream. Use **Pull latest**, `skill-studio fork pull NAME`, or MCP
 the new guide. Undo the returned event and confirm the local edit and previous
 base are back. Run with both skills.sh and dotagents.
 
+When `~/.local/share/chezmoi/dot_agents/skills/NAME` exists in the disposable home,
+the result also has `dotfiles_steps`. Run its `chezmoi` commands with `HOME` set to that
+home. `chezmoi status` then lists only files that come from a template.
+
 ## Un-fork
 
 Choose **Un-fork** on a forked skill, run `skill-studio fork undo NAME`, or

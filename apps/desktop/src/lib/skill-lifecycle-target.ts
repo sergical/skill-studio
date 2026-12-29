@@ -19,6 +19,7 @@ import type {
 } from "@skill-studio/lib";
 import type { PluginUpdateResult } from "./skill-api";
 import { forkConflictHandOver } from "./fork-conflict-prompt";
+import { behindDotfiles, dotfilesToast } from "./pulled-dotfiles";
 
 type SkillLifecycleView = Pick<InstalledSkill, "name" | "deployments" | "source_kind">;
 
@@ -213,7 +214,11 @@ export async function pullForkAndUpdatePlugins(
 ): Promise<void> {
   if (skillHasManagedUpdate(skill)) {
     try {
-      addToast(pullUpstreamToast(skill.name, await pull()));
+      const pulled = await pull();
+      addToast(pullUpstreamToast(skill.name, pulled));
+      const behind = behindDotfiles(skill.name, pulled);
+      const dotfiles = dotfilesToast(behind && [behind]);
+      if (dotfiles) addToast(dotfiles);
     } catch (error) {
       addToast({
         type: "error",

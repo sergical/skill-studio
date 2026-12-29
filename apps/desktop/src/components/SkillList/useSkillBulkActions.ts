@@ -21,6 +21,7 @@ import {
   skillRemovalChoices,
   skillsWithLocalEdits,
 } from "../../lib/skill-lifecycle-target";
+import { dotfilesToast } from "../../lib/pulled-dotfiles";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
 import { useAppStore } from "../../store/appStore";
 import type { UpdatePrompt } from "../SkillDetail/UpdateOverwritesEditsDialog";
@@ -141,6 +142,8 @@ export function useSkillBulkActions(
         ? { ...toast, action: { label: "Undo", onClick: () => undoPark(action, undoable) } }
         : toast,
     );
+    const dotfiles = dotfilesToast(result.dotfiles);
+    if (dotfiles) addToast(dotfiles);
     onFinished(result.failed.length > 0 || result.conflicted !== undefined);
   };
 

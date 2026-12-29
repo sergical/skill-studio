@@ -912,8 +912,18 @@ fn follow_a_repo(f: &Fixture) {
     git(&["add", "."]);
     git(&["commit", "-qm", "Add a guide"]);
     git(&["checkout", "-q", "main"]);
+    // The skill lives in dotfiles, so the answer says what to update there.
+    let dotfiles = home.join(".local/share/chezmoi/dot_agents/skills/mine");
+    std::fs::create_dir_all(&dotfiles).unwrap();
+    // The step for the guide.
+    let guide_step = |pull: &Value| {
+        let steps = pull["data"]["dotfiles_steps"].as_str().unwrap();
+        let step = steps.lines().find(|line| line.contains("guide.md"));
+        step.unwrap().to_owned()
+    };
     let pulled = act("pull", "pull_upstream");
     assert_eq!(pulled["data"]["added"], json!(["guide.md"]), "{pulled}");
+    assert!(guide_step(&pulled).contains("chezmoi add"), "{pulled}");
     assert_eq!(text(), mine);
 
     // No installer has the skill, so Un-fork only stops following.
@@ -931,12 +941,25 @@ fn follow_a_repo(f: &Fixture) {
     git(&["merge", "-q", "next"]);
     let copied = format!("fixture/pack/skills/theirs#{}", commit.trim());
     assert_eq!(follow(&copied)["status"], "ok");
+    // `chezmoi add` would replace a template with its result, and `chezmoi forget` delete it.
+    std::fs::write(dotfiles.join("guide.md.tmpl"), "{{ .name }}").unwrap();
     let caught_up = act("pull", "pull_upstream");
+    let edit = guide_step(&caught_up);
+    assert!(edit.contains("guide.md.tmpl"), "{caught_up}");
+    assert!(edit.contains("chezmoi diff"), "{caught_up}");
     assert_eq!(
         caught_up["data"]["added"],
         json!(["guide.md"]),
         "{caught_up}"
     );
+
+    git(&["rm", "-q", "skills/theirs/guide.md"]);
+    git(&["commit", "-qm", "Remove the guide"]);
+    let removed = act("pull", "pull_upstream");
+    assert_eq!(removed["data"]["removed"], json!(["guide.md"]), "{removed}");
+    let look = guide_step(&removed);
+    assert!(look.contains("guide.md.tmpl"), "{removed}");
+    assert!(!look.contains("chezmoi forget"), "{removed}");
 
     // One skill at the repo's root needs no folder, and its pack finds it again.
     assert_eq!(act("undo", "unfork")["status"], "ok");

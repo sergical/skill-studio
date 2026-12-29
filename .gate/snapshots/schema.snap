@@ -7483,6 +7483,14 @@
         "type": "array",
         "x-untrusted": true
       },
+      "dotfiles_steps": {
+        "description": "Set when the skill changed and chezmoi keeps it: the commands that bring\nthe update into its source, and the templates to edit by hand.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true
+      },
       "draft": {
         "anyOf": [
           {

@@ -37,6 +37,8 @@ import {
   updatePluginTargets,
 } from "../../lib/skill-lifecycle-target";
 import { forkConflictHandOver } from "../../lib/fork-conflict-prompt";
+import { behindDotfiles } from "../../lib/pulled-dotfiles";
+import type { BehindDotfiles } from "../../lib/pulled-dotfiles";
 import { updateFailureText } from "../../lib/skill-command-error";
 import type { PluginInstallUpdater } from "../../lib/skill-lifecycle-target";
 import {
@@ -73,6 +75,8 @@ export interface BulkRunResult {
   copies?: { attempted: number; succeeded: number };
   /** Names of forked skills whose pull waits in a draft; set only for an update. */
   conflicted?: string[];
+  /** Pulled skills that chezmoi still has the old version of; set only for an update. */
+  dotfiles?: BehindDotfiles[];
 }
 
 /** Why `skill` cannot take `action`, or `null` when it can. */
@@ -252,6 +256,8 @@ export async function runBulkUpdate(
     try {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each fork and pull takes an exclusive lease, so the calls must not overlap
       const pull = await pullSkillFork(skill, deps.pullFork, deps.fork);
+      const behind = behindDotfiles(skill.name, pull);
+      if (behind) (result.dotfiles ??= []).push(behind);
       if (pull.draft) conflicted.add(skill.name);
       else result.succeeded.push(skill);
     } catch (error) {
