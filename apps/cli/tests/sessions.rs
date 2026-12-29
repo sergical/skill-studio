@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 use headless::test_home;
+use std::io::Write;
 
 #[allow(dead_code)]
 #[path = "support/headless.rs"]
@@ -80,8 +81,27 @@ fn sessions_flag_a_skill_used_while_name_only_and_one_listed_every_time_but_neve
     claude_session(home, "s1", Some("helper"));
     claude_session(home, "s2", None);
     claude_session(home, "s3", None);
+    // The newest session is the largest, so its read most likely ends last.
+    let now = std::time::SystemTime::now();
+    for (hours_ago, id) in ["s3", "s1", "s2"].into_iter().enumerate() {
+        let file = home.join(format!(".claude/projects/-work/{id}.jsonl"));
+        let mut file = std::fs::File::options().append(true).open(file).unwrap();
+        if hours_ago == 0 {
+            file.write_all("{\"type\":\"progress\"}\n".repeat(200_000).as_bytes())
+                .unwrap();
+        }
+        file.set_modified(now - std::time::Duration::from_secs(3600 * hours_ago as u64))
+            .unwrap();
+    }
 
     let data = sessions(home);
+    let newest_first: Vec<_> = data["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["id"].clone())
+        .collect();
+    assert_eq!(newest_first, ["s3", "s1", "s2"]);
     let claude = data["agents"]
         .as_array()
         .unwrap()
