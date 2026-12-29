@@ -1,6 +1,6 @@
 //! Registration of built-in harnesses and legacy desktop installation targets.
 use super::{HarnessAdapter, HarnessFacts};
-use crate::identity::AgentId;
+use crate::identity::{AgentId, RootKind};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 /// Destination for a Universal install. A per-harness copy always uses its own folder.
@@ -142,6 +142,20 @@ impl HarnessRegistration {
             self.universal_install,
             Some(UniversalInstall::Own | UniversalInstall::OwnExceptSkillsCli)
         )
+    }
+
+    /// The other harnesses whose own skills folder this one reads too.
+    pub fn reads_folders_of(&self) -> Vec<&'static str> {
+        let facts = self.facts();
+        let own = self.agent.cli_name();
+        BUILTIN_HARNESSES
+            .iter()
+            .map(|row| row.agent.cli_name())
+            .filter(|owner| {
+                let folder = RootKind::Harness(AgentId::from(*owner));
+                *owner != own && super::root_visible_to(&folder, &facts)
+            })
+            .collect()
     }
 }
 

@@ -16,11 +16,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@skill-studio/ui";
-import { agentDisplayName, homeRelativePath } from "@skill-studio/lib";
+import { agentDisplayName, homeRelativePath, joinNames } from "@skill-studio/lib";
 import type { AgentId, LifecycleTarget } from "@skill-studio/lib";
 import { useSkillSplit } from "../../hooks/useSkillSplit";
 import { useAppStore } from "../../store/appStore";
-import { SPLIT_HARNESSES, SPLIT_UPDATE_NOTE, splitFolderRows } from "./skill-split-model";
+import {
+  SPLIT_HARNESSES,
+  SPLIT_UPDATE_NOTE,
+  splitFolderRows,
+  splitKeepers,
+} from "./skill-split-model";
+import type { LocationRow } from "./skill-location-status";
 
 interface SplitSkillDialogProps {
   skillName: string;
@@ -30,6 +36,8 @@ interface SplitSkillDialogProps {
   projectPath: string | null;
   /** Harnesses that read the Universal folder now - checked when the dialog opens. */
   readers: AgentId[];
+  /** The scope's rows on the Locations card. */
+  rows: readonly LocationRow[];
   onClose: () => void;
 }
 
@@ -38,6 +46,7 @@ export function SplitSkillDialog({
   target,
   projectPath,
   readers,
+  rows,
   onClose,
 }: SplitSkillDialogProps) {
   const addToast = useAppStore((state) => state.addToast);
@@ -45,6 +54,7 @@ export function SplitSkillDialog({
   const [isSplitting, setIsSplitting] = useState(false);
   const { targets, split } = useSkillSplit(skillName, projectPath, SPLIT_HARNESSES);
 
+  const keepers = splitKeepers(checked, rows).map(agentDisplayName);
   const folders = targets ? splitFolderRows(targets, checked) : [];
 
   const toggle = (harness: AgentId, on: boolean) => {
@@ -80,8 +90,10 @@ export function SplitSkillDialog({
           <DialogTitle>Split {skillName} into agent folders?</DialogTitle>
           <DialogDescription>
             Each agent you pick gets its own copy of {skillName}. The Universal folder and its links
-            are removed. Agents you don't pick lose this skill. Activity records this change and
-            provides the undo action.
+            are removed. Agents you don't pick lose this skill
+            {keepers.length > 0 &&
+              `, except ${joinNames(keepers)}, which still ${keepers.length === 1 ? "reads" : "read"} it in another folder`}
+            . Activity records this change and provides the undo action.
           </DialogDescription>
         </DialogHeader>
         <ul className="flex flex-col gap-2">

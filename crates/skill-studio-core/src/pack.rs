@@ -619,7 +619,7 @@ fn installed_from(
             }
             entry.edited = local_edits(&fs, global_lock.as_ref(), entry);
         }
-        plugin_entries(&inventory, &scope, &mut entries);
+        plugin_entries(rt, &inventory, &scope, &mut entries);
     }
     let mut grouped: BTreeMap<PackKey, (PackKey, Vec<Entry>)> = BTreeMap::new();
     for entry in entries {
@@ -1209,20 +1209,18 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .iter()
         .filter(|d| d.root.scope == entry.scope && d.plugin.is_none())
         .collect();
-    let mut agents = BTreeSet::new();
-    for deployment in &deployments {
-        match &deployment.root.kind {
-            RootKind::Harness(agent) | RootKind::Legacy(agent) => {
-                agents.insert(agent.as_str().to_string());
-            }
-            RootKind::Universal => agents.extend(
-                crate::ops_agent_off::readers(rt, skill, deployment)
-                    .iter()
-                    .map(|agent| agent.as_str().to_string()),
-            ),
-            RootKind::Parked | RootKind::PluginCache(_) => {}
-        }
-    }
+    let agents: BTreeSet<_> = rt
+        .ports
+        .catalog
+        .facts
+        .iter()
+        .filter(|facts| {
+            deployments
+                .iter()
+                .any(|copy| crate::ops_skill_links::agent_loads_copy(copy, facts))
+        })
+        .map(|facts| facts.id.to_string())
+        .collect();
     entry.agents = agents.into_iter().collect();
     entry.path = deployments
         .iter()
@@ -1231,7 +1229,12 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .map(|d| d.resolved_path.clone().unwrap_or_else(|| d.path.clone()));
 }
 
-fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<Entry>) {
+fn plugin_entries(
+    rt: &Runtime,
+    inventory: &Inventory,
+    scope: &RootScope,
+    entries: &mut Vec<Entry>,
+) {
     for skill in &inventory.skills {
         for deployment in skill.deployments.iter().filter(|d| &d.root.scope == scope) {
             let (Some(plugin), RootKind::PluginCache(agent)) =
@@ -1260,7 +1263,11 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 installed_commit: None,
                 source_changed: false,
                 path: Some(deployment.path.clone()),
-                agents: vec![agent.as_str().to_string()],
+                agents: (rt.ports.catalog.get(agent).into_iter())
+                    .filter(|facts| crate::ops_skill_links::agent_loads_copy(deployment, facts))
+                    .filter(|_| plugin.enabled != Some(false))
+                    .map(|facts| facts.id.to_string())
+                    .collect(),
                 update_command,
                 edited: None,
                 forked: false,

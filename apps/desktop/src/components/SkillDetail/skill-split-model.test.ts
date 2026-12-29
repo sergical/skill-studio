@@ -3,11 +3,15 @@
 // ============================================================================
 
 import { describe, expect, it } from "vitest";
-import type { AgentId, SplitCopy } from "@skill-studio/lib";
-import { perSkillLinkDeployment, universalDeployment } from "../../dev/harness/scanned-deployment";
+import type { AgentId, Deployment, SplitCopy } from "@skill-studio/lib";
+import {
+  perSkillLinkDeployment,
+  realCopyDeployment,
+  universalDeployment,
+} from "../../dev/harness/scanned-deployment";
 import { skill } from "../../dev/harness/skill-fixture";
 import { buildScopeGroups, rowMenu } from "./skill-location-status";
-import { SPLIT_HARNESSES, splitFolderRows, splitReaders } from "./skill-split-model";
+import { SPLIT_HARNESSES, splitFolderRows, splitKeepers, splitReaders } from "./skill-split-model";
 
 const UNIVERSAL = "/home/.agents/skills/find-bugs";
 
@@ -49,6 +53,27 @@ describe("split dialog model", () => {
     const readers = split?.action.kind === "split" ? split.action.readers : [];
     expect(readers).toContain("claude-code");
     expect(readers.every((harness) => SPLIT_HARNESSES.includes(harness))).toBe(true);
+  });
+
+  it("agents_not_picked_that_read_a_folder_with_a_copy_are_named_or_the_dialog_says_they_lose_the_skill", () => {
+    const keepers = (checked: AgentId, ...deployments: Deployment[]) => {
+      const installed = skill({ name: "find-bugs", deployments });
+      return splitKeepers(new Set([checked]), buildScopeGroups(installed)[0].rows);
+    };
+    const shared = universalDeployment({ universalPath: UNIVERSAL });
+    const codexCopy = realCopyDeployment({
+      agent: "Codex",
+      path: "/home/.codex/skills/find-bugs",
+    });
+
+    expect(keepers("claude-code", shared)).toEqual(["opencode", "cursor", "grok-build"]);
+    expect(keepers("pi", shared)).toEqual([]);
+    expect(keepers("pi", shared, codexCopy)).toEqual(["codex", "cursor"]);
+    // Off in its own settings, so OpenCode has not got the skill in any folder.
+    expect(keepers("claude-code", { ...shared, disabled_readers: ["opencode"] })).toEqual([
+      "cursor",
+      "grok-build",
+    ]);
   });
 
   it("split_is_not_offered_on_a_per_skill_link_row_or_the_user_could_split_from_a_link", () => {

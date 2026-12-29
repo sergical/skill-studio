@@ -54,25 +54,34 @@ export function isUnresolvedDeployment(deployment: Deployment): boolean {
   return deployment.symlink_is_broken || deployment.symlink_error != null;
 }
 
-/**
- * A deployment counts toward visibility only when its symlink (if any)
- * resolves and it isn't disabled for its harness (see `Deployment.disabled`)
- * or parked (see `InstalledSkill.parked`) - either way the harness doesn't
- * actually see it.
- */
-function isOwnDirDeployment(skill: InstalledSkill, agent: AgentId): boolean {
+/** Whether `reader` loads a copy of `skill` from `owner`'s own folder. */
+function readsFolderOf(skill: InstalledSkill, owner: AgentId, reader: AgentId): boolean {
   return ownDeployments(skill).some(
     (d) =>
-      agentIdFromDeploymentLabel(d.agent) === agent &&
+      agentIdFromDeploymentLabel(d.agent) === owner &&
       (d.scope === "global" || d.scope === "project") &&
-      isCopyReadByAgent(skill, d, agent),
+      isCopyReadByAgent(skill, d, reader),
+  );
+}
+
+/**
+ * Whether the copy is off for `agent`. `disabled` is the setting of the folder's own agent, so
+ * another reader still loads the copy, unless Skill Studio moved it aside; the readers with a
+ * setting of their own are in `disabled_readers`.
+ */
+export function isCopyOffForAgent(deployment: Deployment, agent: AgentId): boolean {
+  const offForAll = deployment.disabled_by == null || deployment.disabled_by === "studio-moved";
+  return (
+    (deployment.disabled &&
+      (offForAll || agentIdFromDeploymentLabel(deployment.agent) === agent)) ||
+    (deployment.disabled_readers ?? []).includes(agent)
   );
 }
 
 /**
  * Whether `agent` reads `deployment`, a copy of `skill` in a folder it reads: not when the skill
- * is parked, the copy is disabled or its link does not resolve, or a shared copy switches `agent`
- * off (`disabled_readers`). The per-copy half of `skillReadByAgent`.
+ * is parked, the copy's link does not resolve, or it is off for `agent`. The per-copy half of
+ * `skillReadByAgent`.
  */
 export function isCopyReadByAgent(
   skill: InstalledSkill,
@@ -80,10 +89,7 @@ export function isCopyReadByAgent(
   agent: AgentId,
 ): boolean {
   return (
-    !skill.parked &&
-    !deployment.disabled &&
-    !isUnresolvedDeployment(deployment) &&
-    (deployment.agent !== SHARED_AGENT_ID || !(deployment.disabled_readers ?? []).includes(agent))
+    !skill.parked && !isUnresolvedDeployment(deployment) && !isCopyOffForAgent(deployment, agent)
   );
 }
 
@@ -152,16 +158,17 @@ function isSharedRootDeployment(skill: InstalledSkill, reader: AgentId): boolean
 }
 
 /** The agents whose own folder each agent reads too: Cursor reads Claude Code's and Codex's. */
-const FOLDERS_ALSO_READ = new Map<AgentId, readonly AgentId[]>(
-  HARNESS_CATALOG.map((row) => [row.id, row.readsFoldersOf]),
-);
+export const FOLDERS_ALSO_READ: ReadonlyMap<AgentId, readonly AgentId[]> = new Map<
+  AgentId,
+  readonly AgentId[]
+>(HARNESS_CATALOG.map((row) => [row.id, row.readsFoldersOf]));
 
 /**
  * The agent whose folder gives `reader` its copy of `skill`, when `reader` has none of its own
  * and none in the shared root: Cursor reads a skill that sits only in Claude Code's folder.
  */
 export function folderOwnerReadBy(skill: InstalledSkill, reader: AgentId): AgentId | undefined {
-  return (FOLDERS_ALSO_READ.get(reader) ?? []).find((owner) => isOwnDirDeployment(skill, owner));
+  return (FOLDERS_ALSO_READ.get(reader) ?? []).find((owner) => readsFolderOf(skill, owner, reader));
 }
 
 /**
@@ -178,7 +185,7 @@ export function skillVisibleToAgent(
   skill: InstalledSkill,
   agent: AgentId,
 ): "own" | "shared" | "cross" | "none" {
-  if (isOwnDirDeployment(skill, agent)) return "own";
+  if (readsFolderOf(skill, agent, agent)) return "own";
   if (AGENTS_READING_SHARED_ROOT.includes(agent) && isSharedRootDeployment(skill, agent)) {
     return "shared";
   }

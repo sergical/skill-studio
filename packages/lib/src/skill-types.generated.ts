@@ -1486,10 +1486,10 @@ export interface Deployment {
    */
   disabled_by: DisabledBy | null;
   /**
-   * For a shared-root deployment (`agent == "shared"`) only: agent ids among
-   * the native shared-root readers whose own mechanism disables this skill
-   * (its own config file) - `"codex"`, `"opencode"`, `"pi"`, `"grok-build"`.
-   * Always empty for other deployments.
+   * Ids of the other agents that read this folder and have the skill off
+   * (`"grok-build"` for a copy in Claude Code's folder), and `"claude-code"`
+   * for a global shared copy it has no link to. The folder's own agent is
+   * in `disabled_by`.
    */
   disabled_readers?: string[];
   /**
@@ -3941,6 +3941,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: false,
     readsFoldersOf: [],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,
@@ -3967,6 +3968,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: [],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -3992,6 +3994,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: ["claude-code"],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -4017,6 +4020,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: [],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,
@@ -4040,6 +4044,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: ["claude-code", "codex"],
+    hasSkillSetting: false,
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -4066,6 +4071,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: ["claude-code"],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,

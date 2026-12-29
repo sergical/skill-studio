@@ -550,3 +550,96 @@ fn turn_off_by_name_reaches_a_plugin_skill_or_names_the_command_for_the_plugin()
         "claude plugin enable plug@mk",
     );
 }
+
+/// Flow: Claude Code's folder holds `gamma` in the home and in a project, and
+/// Grok Build reads both. `turn-off gamma --agent grok-build`, then `turn-on`.
+/// Expectation: the name is enough each time, and one entry in Grok Build's
+/// settings hides both copies.
+/// A failure means the command asks which copy, though one setting covers them.
+#[test]
+fn turn_off_by_name_picks_the_one_setting_that_hides_the_project_copy_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (home, project) = (root.join("home"), root.join("project"));
+    for place in [&home, &project] {
+        let copy = place.join(".claude/skills/gamma");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(
+            copy.join("SKILL.md"),
+            "---\nname: gamma\ndescription: A test skill.\n---\nBody.\n",
+        )
+        .unwrap();
+    }
+    let project = project.to_str().unwrap();
+    let turn = |args: &[&str]| {
+        let args = [args, &["--agent", "grok-build", "--project", project]].concat();
+        let turned = run(&home, &args);
+        assert_eq!(turned.status.code(), Some(0), "{}", text(&turned.stderr));
+        std::fs::read_to_string(home.join(".grok/config.toml")).unwrap()
+    };
+
+    assert!(turn(&["turn-off", "gamma", "--confirm"]).contains("gamma"));
+    let scan = run(&home, &["scan", "--json", "--project", project]);
+    let scan: serde_json::Value = serde_json::from_slice(&scan.stdout).unwrap();
+    let copies = scan["data"]["skills"][0]["deployments"].as_array().unwrap();
+    assert_eq!(copies.len(), 2, "{scan}");
+    for copy in copies {
+        assert_eq!(copy["disabled_readers"], serde_json::json!(["grok-build"]));
+    }
+    assert!(!turn(&["turn-on", "gamma"]).contains("gamma"));
+}
+
+/// Flow: Codex's folder holds `gamma` in the home and in a project, and the
+/// user names the project. `turn-off gamma --agent codex`.
+/// Expectation: the command asks which copy and writes nothing, because Codex
+/// can turn the project's copy off alone; that copy's ID then does so. A copy
+/// that pi has only in the project goes off and comes back by name, and no
+/// receipt calls it the global copy.
+/// A failure means a change meant for one project turns the skill off in all.
+#[test]
+fn turn_off_by_name_asks_when_codex_can_turn_the_project_copy_off_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let (home, project) = (root.join("home"), root.join("project"));
+    for place in [&home, &project] {
+        let copy = place.join(".codex/skills/gamma");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(
+            copy.join("SKILL.md"),
+            "---\nname: gamma\ndescription: A test skill.\n---\nBody.\n",
+        )
+        .unwrap();
+    }
+    let project = project.to_str().unwrap();
+    let scope = ["--agent", "codex", "--project", project];
+    let config = home.join(".codex/config.toml");
+
+    let asked = run(
+        &home,
+        &[&["turn-off", "gamma", "--confirm"], &scope[..]].concat(),
+    );
+    let error = text(&asked.stderr);
+    assert!(error.contains("more than one copy"), "{error}");
+    assert!(!config.exists());
+
+    let id = error.lines().find(|line| line.contains("dep:v1/project/"));
+    let id = id.and_then(|line| line.split_whitespace().last()).unwrap();
+    let off = run(&home, &[&["turn-off", "--id", id], &scope[..]].concat());
+    assert_eq!(off.status.code(), Some(0), "{}", text(&off.stderr));
+    let config = std::fs::read_to_string(config).unwrap();
+    assert!(config.contains(project), "{config}");
+    assert!(!config.contains("name = "), "{config}");
+
+    // pi parks its project copy, and what comes back is that copy only.
+    let pi_copy = root.join("project/.pi/skills/gamma");
+    std::fs::create_dir_all(pi_copy.parent().unwrap()).unwrap();
+    std::fs::rename(root.join("project/.codex/skills/gamma"), &pi_copy).unwrap();
+    for command in ["turn-off", "turn-on"] {
+        let args = [command, "gamma", "--agent", "pi", "--project", project];
+        let turned = run(&home, &args);
+        assert_eq!(turned.status.code(), Some(0), "{}", text(&turned.stderr));
+        assert_eq!(pi_copy.exists(), command == "turn-on");
+        let receipt = text(&turned.stdout);
+        assert!(!receipt.contains("global copy"), "{receipt}");
+    }
+}

@@ -8,8 +8,9 @@ import {
   realCopyDeployment,
   universalDeployment,
 } from "../../dev/harness/scanned-deployment";
+import type { Deployment } from "@skill-studio/lib";
 import { skill } from "../../dev/harness/skill-fixture";
-import { buildScopeGroups } from "./skill-location-status";
+import { buildScopeGroups, turnOnActionFor } from "./skill-location-status";
 import { turnOffActionFor } from "./skill-agent-off-model";
 
 const UNIVERSAL = "/home/.agents/skills/find-bugs";
@@ -115,5 +116,38 @@ describe("turn off for one agent: which rows offer it", () => {
 
     expect(actions["reader:codex"]).toBeNull();
     expect(actions["link:claude-code"]).toMatchObject({ kind: "turn-off-agent" });
+  });
+
+  it("readers_of_claude_codes_folder_get_a_switch_where_they_have_a_setting_or_the_page_hides_who_reads_it", () => {
+    const only = (extra: Partial<Deployment> = {}) =>
+      skill({
+        name: "find-bugs",
+        deployments: [
+          realCopyDeployment(
+            { agent: "Claude Code", path: "/home/.claude/skills/find-bugs" },
+            extra,
+          ),
+        ],
+      });
+    const actions = actionsByAgent(only());
+    const copyId = only().deployments[0].id;
+
+    expect(actions["reader:grok-build"]).toMatchObject({
+      agent: "grok-build",
+      target: { deployment_id: copyId },
+    });
+    expect(actions["reader:opencode"]).toMatchObject({ agent: "opencode" });
+    // Cursor has no setting for one skill, so its row shows it on with no way to change it.
+    expect(actions).toHaveProperty("reader:cursor", null);
+
+    const [off] = buildScopeGroups(only({ disabled_readers: ["grok-build"] }));
+    const grok = off.rows.find((row) => row.harness === "grok-build")!;
+    expect(grok.switchOn).toBe(false);
+    expect(turnOnActionFor(grok, null)).toMatchObject({
+      kind: "turn-on-agent",
+      agent: "grok-build",
+      target: { deployment_id: copyId },
+    });
+    expect(off.rows.find((row) => row.harness === "opencode")?.switchOn).toBe(true);
   });
 });
