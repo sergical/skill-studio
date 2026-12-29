@@ -11,12 +11,16 @@ use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
-use skill_studio_core::dto::{DeploymentDto, OpenSessions, RestoreRequest, ScanRequest};
+use skill_studio_core::dto::{
+    AgentOffRequest, DeploymentDto, OpenSessions, RestoreRequest, ScanRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops;
+use skill_studio_core::ops_agent_off::turn_off_check;
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
+use skill_studio_core::skill_health;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
@@ -757,14 +761,228 @@ fn a_codex_plugin_skill_goes_off_alone_and_stays_off_when_the_plugin_updates() {
         "{}",
         refused.message
     );
-    // The user runs that command, then asks for the skill back.
+    // The user runs that command, so Claude Code stops loading the plugin's
+    // copy, then asks for the skill back.
+    let plugin_readers =
+        || skill_health::readers_of_copies(&[&plugin_of("claude-code")], &rt.ports.catalog);
+    let claude = AgentId::from(AgentId::CLAUDE_CODE);
+    assert_eq!(plugin_readers(), [claude].into(), "plugin on");
     let settings = home.join(".claude/settings.json");
     std::fs::write(&settings, r#"{"enabledPlugins":{"plug@mk":false}}"#).unwrap();
+    assert_eq!(plugin_readers(), [].into(), "plugin off");
     let refused = agent_writes::turn_on(&rt, &ctx(), &request("claude-code")).unwrap_err();
     assert!(
         refused.message.contains("claude plugin enable plug@mk"),
         "{}",
         refused.message
     );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+const OPENCODE_DIR: &str = ".config/opencode";
+const OPENCODE_ALLOWS: &str = r#"{"permission":{"skill":{"alpha":"allow"}}}"#;
+
+fn write_in(dir: &Path, file: &str, text: &str) {
+    let path = dir.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+/// Flow: a person turns `alpha` off for `OpenCode`, twice, while another
+/// file `OpenCode` reads allows it: for its `build` agent alone, or for the
+/// whole git repository above the project, also when the person opened that
+/// project through a link to a folder elsewhere, or when the project's own
+/// settings file is a link to the person's.
+/// Expectation: both answers name who still loads it, where, and the file,
+/// as real `OpenCode` 2.6.7 does; the scan calls it off only when none of
+/// its agents loads it.
+/// A failure means the app says "off" for a skill `OpenCode` still loads.
+#[test]
+fn turning_off_for_opencode_names_its_agent_or_the_repo_that_still_has_the_skill() {
+    let build = r#"{"agent":{"build":{"permission":{"skill":{"alpha":"allow"}}}}}"#;
+    let build_file = "---\npermission:\n  skill:\n    alpha: allow\n---\nYou build.\n";
+    for (file, text, who, place, scan_says_off) in [
+        (
+            "repo/opencode.json",
+            build,
+            "OpenCode's build agent",
+            "repo/pkg",
+            true,
+        ),
+        (
+            ".config/opencode/agent/build.md",
+            build_file,
+            "OpenCode's build agent",
+            "",
+            false,
+        ),
+        (
+            "repo/opencode.json",
+            OPENCODE_ALLOWS,
+            "OpenCode",
+            "repo/pkg",
+            true,
+        ),
+        (
+            "repo/opencode.json",
+            build,
+            "OpenCode's build agent",
+            "link/pkg",
+            true,
+        ),
+        (
+            "repo/opencode.json",
+            OPENCODE_ALLOWS,
+            "OpenCode",
+            "repo/linked",
+            true,
+        ),
+    ] {
+        let home = home("agent_switch_opencode_agents");
+        std::fs::create_dir_all(home.join("repo/pkg")).unwrap();
+        std::fs::create_dir_all(home.join("link")).unwrap();
+        std::os::unix::fs::symlink("../repo/pkg", home.join("link/pkg")).unwrap();
+        // This project's settings file is a link to the person's own.
+        std::fs::create_dir_all(home.join("repo/linked")).unwrap();
+        let own = home.join(OPENCODE_DIR).join("opencode.json");
+        std::os::unix::fs::symlink(own, home.join("repo/linked/opencode.json")).unwrap();
+        let project = home.join(if place.is_empty() { "repo/pkg" } else { place });
+        write_in(&home, file, text);
+        let rt = runtime_with(&home, vec![project]);
+
+        let first = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+        let second = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+
+        let path = home.join(file).display().to_string();
+        let expected = if place.is_empty() {
+            format!("{who} still loads alpha: {path} turns it on.")
+        } else {
+            let place = home.join(place).display().to_string();
+            format!("{who} still loads alpha in {place}: {path} turns it on there.")
+        };
+        assert_eq!(first.warnings, [expected.as_str()], "{file}");
+        assert!(second.unchanged[0].why.contains(&expected), "{second:?}");
+        assert_eq!(!hidden_from(&rt).is_empty(), scan_says_off, "{file}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: a person turns `alpha` off for `OpenCode` while another settings
+/// file has rules too: an `opencode.jsonc` with others, one that allows
+/// `alpha`, or `~/.opencode` that does, for the projects under the home. Then
+/// a person turns `alpha` on while each of `OpenCode`'s agents denies it.
+/// Expectation: the denial goes in `opencode.json`, and the other file keeps
+/// every byte. Only when the change would hold nowhere, nothing is written
+/// and the refusal names the file and the agents its rules are for.
+/// A failure means the switch refuses a change that works, or says "off" or
+/// "on" for one that does nothing.
+#[test]
+fn a_rule_in_another_opencode_file_stops_a_change_only_when_the_change_would_hold_nowhere() {
+    let mine = "// mine\n{\"permission\": {\"bash\": \"ask\"},}\n";
+    let jsonc = ".config/opencode/opencode.jsonc";
+    for (file, text, works, scan_says_off) in [
+        (jsonc, mine, true, true),
+        (jsonc, OPENCODE_ALLOWS, false, false),
+        (".opencode/opencode.json", OPENCODE_ALLOWS, true, false),
+    ] {
+        let home = home("agent_switch_opencode_files");
+        let elsewhere = unique_temp_dir("agent_switch_opencode_elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let settings = home.join(".config/opencode/opencode.json");
+        std::fs::remove_file(&settings).unwrap();
+        write_in(&home, file, text);
+        let rt = runtime_with(&home, vec![elsewhere.canonicalize().unwrap()]);
+
+        let answer = agent_writes::turn_off(&rt, &ctx(), &request("open-code"));
+
+        assert_eq!(settings.exists(), works, "{answer:?}");
+        assert_eq!(!hidden_from(&rt).is_empty(), scan_says_off, "{file}");
+        assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), text);
+        let said = match answer {
+            Ok(answer) => answer.warnings.join(" "),
+            Err(error) => error.message,
+        };
+        assert_eq!(said.contains(file), text == OPENCODE_ALLOWS, "{said}");
+        std::fs::remove_dir_all(&home).ok();
+        std::fs::remove_dir_all(&elsewhere).ok();
+    }
+
+    let home = home("agent_switch_opencode_all_deny");
+    let rule = r#"{"permission":{"skill":{"alpha":"deny"}}}"#;
+    let text = format!(r#"{{"agent":{{"build":{rule},"plan":{rule},"general":{rule}}}}}"#);
+    write_in(&home, ".config/opencode/opencode.json", &text);
+    let rt = runtime(&home);
+    let refused = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap_err();
+    let rules = "opencode.json for build, plan, general";
+    assert!(refused.message.contains(rules), "{}", refused.message);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `~/.opencode` is a link to `~/.config/opencode`, which `OpenCode`
+/// reads once, before the repo's file that allows `alpha`. A person previews a
+/// turn-off of `alpha`, turns it off, and on again.
+/// Expectation: the preview and the answer both name the repo, where
+/// `OpenCode` still loads it, and the turn-on works.
+/// A failure means the link is read as a second file: the answer then says
+/// "off" for a repo that has the skill, or the turn-on refuses its own file.
+#[test]
+fn a_linked_opencode_folder_counts_as_the_one_settings_file_it_is() {
+    let home = home("agent_switch_opencode_link");
+    std::os::unix::fs::symlink(".config/opencode", home.join(".opencode")).unwrap();
+    write_in(&home, "repo/opencode.json", OPENCODE_ALLOWS);
+    let rt = runtime_with(&home, vec![home.join("repo")]);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.into_iter();
+    let alpha = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+    let check = AgentOffRequest {
+        deployment_id: alpha.deployments[0].id.clone(),
+        agent: AgentId::from("open-code"),
+    };
+
+    let preview = turn_off_check(&rt, &ctx(), &check).unwrap();
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
+
+    assert_eq!(preview.refusal, None);
+    assert_eq!(preview.exceptions.len(), 1, "{preview:?}");
+    assert_eq!(preview.exceptions[0].project, Some(home.join("repo")));
+    assert_eq!(off.warnings.len(), 1, "{off:?}");
+    let place = home.join("repo").display().to_string();
+    assert!(off.warnings[0].contains(&place), "{off:?}");
+    assert_eq!(on.warnings, [""; 0]);
+    assert!(hidden_from(&rt).is_empty());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a person turns `alpha` off and on for `OpenCode`, then allows it in
+/// an `opencode.jsonc`, and undoes the turn-on.
+/// Expectation: the answer says `OpenCode` still loads it and names that
+/// file, and says nothing about open sessions, for which nothing changed.
+/// A failure means undo says "Off from the next message" for a skill that
+/// stays on.
+#[test]
+fn undo_says_what_the_settings_do_after_it_not_what_it_meant_to_do() {
+    let home = home("agent_switch_undo_truth");
+    let rt = runtime(&home);
+    agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
+    write_in(&home.join(OPENCODE_DIR), "opencode.jsonc", OPENCODE_ALLOWS);
+
+    let undone = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: EventId(undo_id(&on)),
+            force: false,
+        },
+    )
+    .unwrap();
+
+    let switched = undone.agent_switch.unwrap();
+    assert!(switched.on);
+    assert!(switched.exceptions[0].is_everywhere());
+    let file = home.join(OPENCODE_DIR).join("opencode.jsonc");
+    assert_eq!(switched.exceptions[0].file, Some(file));
+    assert!(hidden_from(&rt).is_empty());
     std::fs::remove_dir_all(&home).ok();
 }

@@ -138,7 +138,7 @@ describe("agent rows", () => {
         is_symlink: false,
         disabled: true,
         disabled_by: "claude-skill-overrides",
-        disabling_config_files: [{ agent: "claude-code", path: "/home/.claude/settings.json" }],
+        agent_settings: [{ agent: "claude-code", file: "/home/.claude/settings.json" }],
       }),
     });
     const groups = buildScopeGroups(skillWithDeployments([projectClaude]));

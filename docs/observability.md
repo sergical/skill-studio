@@ -83,3 +83,7 @@ The CLI also installed a local test skill and tried an offline source. Both call
 ### Production marketing maps
 
 The Vite client build reads `SENTRY_AUTH_TOKEN` from **Workers Builds → skill-studio-site → production build environment**. This is a build secret: an organization token, since declaring the code mapping needs `org:ci`. Without it the production build fails. The [marketing source maps](https://sergtech.sentry.io/settings/projects/skill-studio-marketing/source-maps/) had zero bundles before the browser smoke test and one test bundle afterward. After the next production deploy, run `sentry api /projects/sergtech/skill-studio-marketing/files/artifact-bundles/ | jq length`: look for an increased count and a new bundle matching that deploy's commit or debug IDs.
+
+### Marketing site preview builds
+
+Cloudflare builds a site preview when a push changes `packages/marketing/`, the root `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`. It also builds one for any push of 20 or more commits, [whatever the paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/). The path setting is in Cloudflare: **skill-studio-site → Settings → Build → Build watch paths**. A push that merges `main` into a branch counts as changing the site if main's new commits did, so a PR that never touched the site can still get a preview comment. [#1161](https://github.com/sergical/skill-studio/pull/1161) removes the job that makes those merges automatically, `gate-update.yml`.
