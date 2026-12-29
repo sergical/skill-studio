@@ -968,7 +968,7 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
     dotagents_owns(&home, &rows);
     write_skill(&project, "beta");
     let beta = project.join(".agents/skills/beta");
-    std::fs::write(beta.join("SKILL.md"), "---\nname: beta\ndescription: >-\n  A pack\n  skill.\nuser-invocable: true\nmetadata:\n  version: 1.0\n---\n\nBody.\n").unwrap();
+    std::fs::write(beta.join("SKILL.md"), "---\nname: beta\ndescription: >-\n  A pack\n  skill.\nuser-invocable: true\nmetadata:\n  version: 1.0\n  build: 007\n---\n\nBody.\n").unwrap();
     let hash = skill_studio_core::pack::skills_cli_folder_hash(&RealFs::new(), &beta).unwrap();
     let row = serde_json::json!({"source": "owner/pack", "sourceType": "github", "computedHash": hash, "subagents": ["", "Eve Helper"]});
     let lock = serde_json::json!({"version": 1, "skills": {"beta": row}});
@@ -976,7 +976,7 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
     let eve = project.join("agent/subagents/eve-helper/skills/beta");
     std::fs::create_dir_all(&eve).unwrap();
     let as_written =
-        "---\nname: beta\ndescription: A pack skill.\nmetadata:\n  version: 1\n---\nBody.\n";
+        "---\nname: beta\ndescription: A pack skill.\nmetadata:\n  version: 1\n  build: 7\n---\nBody.\n";
     std::fs::write(eve.join("SKILL.md"), as_written).unwrap();
     std::fs::write(project.join("skills-lock.json"), lock.to_string()).unwrap();
     let mut scope = RuntimeScope::fixture(&home);
@@ -1015,6 +1015,7 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
         ("Body.", "Mine."),
         ("A pack", "My"),
         ("version: 1", "version: 2"),
+        ("build: 7", "build: \"007\""),
         ("name: beta", "name: beta\nuser-invocable: true"),
     ] {
         std::fs::write(eve.join("SKILL.md"), as_written.replace(theirs, mine)).unwrap();

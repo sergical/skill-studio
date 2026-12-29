@@ -307,10 +307,21 @@ fn recorded_eve_subagent_folders(
 enum HeaderValue {
     Null,
     Bool(bool),
+    #[serde(deserialize_with = "exact_number")]
     Number(f64),
     Text(String),
     List(Vec<Self>),
     Map(BTreeMap<String, Self>),
+}
+
+/// Fails for a number so large that two different ones are the same float.
+fn exact_number<'de, D: serde::Deserializer<'de>>(value: D) -> Result<f64, D::Error> {
+    let number = <f64 as serde::Deserialize>::deserialize(value)?;
+    if number.abs() < 9_007_199_254_740_992.0 {
+        Ok(number)
+    } else {
+        Err(serde::de::Error::custom("not an exact number"))
+    }
 }
 
 /// `Some(true)` when `copy` is an Eve folder's copy of `shared` as the CLI wrote it. For Eve it
@@ -338,10 +349,12 @@ pub(crate) fn is_untouched_eve_copy(
         let bytes = fs.read_capped(&dir.join("SKILL.md"), crate::ops::SKILL_MD_MAX_BYTES);
         let text = String::from_utf8(bytes.ok()?).ok()?;
         let fenced = text.trim_start_matches('\u{feff}').strip_prefix("---");
+        let fenced = fenced.filter(|rest| rest.starts_with('\n') || rest.starts_with("\r\n"));
         let Some((header, body)) = fenced.and_then(|rest| rest.split_once("\n---")) else {
             return Some((BTreeMap::new(), text));
         };
-        let header: Option<BTreeMap<String, HeaderValue>> = crate::yaml::from_str(header).ok()?;
+        let header: Option<BTreeMap<String, HeaderValue>> =
+            crate::yaml::from_str_as_skills_cli(header).ok()?;
         Some((header.unwrap_or_default(), without_line(body)))
     };
     let (mut header, body) = read(shared)?;
@@ -351,6 +364,11 @@ pub(crate) fn is_untouched_eve_copy(
         "metadata" => matches!(value, HeaderValue::Map(_)),
         key => key == "compatibility",
     });
+    // The CLI writes the file anew, so it never runs.
+    let mode = fs.symlink_metadata(&copy.join("SKILL.md")).ok()?.mode;
+    if mode.is_some_and(|mode| mode & 0o111 != 0) {
+        return Some(false);
+    }
     let no_skill_md = [("SKILL.md".into(), None)].into();
     let others = |dir| crate::tree_hash::tree_hash_with_stand_ins(fs, dir, &no_skill_md).ok();
     Some(read(copy)? == (header, without_line(&body)) && others(shared)? == others(copy)?)
