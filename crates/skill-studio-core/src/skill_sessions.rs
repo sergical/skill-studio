@@ -337,9 +337,7 @@ pub fn skill_sessions_filtered(
         let scope = scopes.last().cloned().unwrap_or(RootScope::Global);
         let _folder_guard = rt.ports.history.guard_read_data_folder()?;
         let inputs = ListingInputs::read(rt, ctx, std::slice::from_ref(&scope), &listing_req)?;
-        let mut steps = ctx
-            .take_timing()
-            .map_or_else(Vec::new, |timing| timing.steps);
+        let mut steps = ctx.take_steps();
         let listing_started = clock.monotonic();
         let report = listing_rows(rt, ctx, &inputs, std::slice::from_ref(&scope), &listing_req)?;
         steps.push(step(clock, "listing_prediction", listing_started));
@@ -875,17 +873,20 @@ fn read_claude_sessions(
     for dir in dirs {
         jsonl_files(rt, &dir, &mut files);
     }
-    let mut out = Vec::new();
-    for path in newest(files, since, limit) {
-        ctx.checkpoint()?;
-        let mut parser = ClaudeSessionParser::default();
-        if read_lines(rt, &path, |line| parser.line_bytes(line)) {
-            let mut session = parser.finish();
-            session.transcript = path;
-            out.push(session);
-        }
-    }
-    Ok(out)
+    let sessions = crate::skill_update_check::run_pooled(
+        newest(files, since, limit),
+        ctx.cancel.as_ref(),
+        |path| {
+            let mut parser = ClaudeSessionParser::default();
+            read_lines(rt, &path, |line| parser.line_bytes(line)).then(|| {
+                let mut session = parser.finish();
+                session.transcript = path;
+                session
+            })
+        },
+    );
+    ctx.checkpoint()?;
+    Ok(sessions.into_iter().flatten().flatten().collect())
 }
 
 /// Folders the system clears: one-off runs such as evals, not the owner's

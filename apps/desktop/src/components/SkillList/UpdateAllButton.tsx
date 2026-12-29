@@ -56,6 +56,7 @@ export function UpdateAllButton({ updates }: UpdateAllButtonProps) {
         isBulk
         canFork={editsPrompt.canFork}
         unforkableSkillNames={editsPrompt.unforkableSkillNames}
+        losses={editsPrompt.losses}
         onFork={editsPrompt.fork}
         onOverwrite={editsPrompt.overwrite}
         onCancel={editsPrompt.cancel}

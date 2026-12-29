@@ -108,4 +108,19 @@ describe("deploymentForScope", () => {
       "/home/.claude/plugins/cache/m/p/skills/find-bugs",
     );
   });
+
+  it("a_project_and_an_agent_that_reads_claude_codes_folder_open_the_projects_file_not_the_global_one", () => {
+    const skill = fixtureSkill([
+      fixtureDeployment({ path: "/home/.agents/skills/find-bugs" }),
+      fixtureDeployment({
+        agent: "Claude Code",
+        scope: "project",
+        project_path: "/p",
+        path: "/p/.claude/skills/find-bugs",
+      }),
+    ]);
+    expect(deploymentForScope(skill, { project: "/p" }, "Cursor")).toBe(
+      "/p/.claude/skills/find-bugs",
+    );
+  });
 });

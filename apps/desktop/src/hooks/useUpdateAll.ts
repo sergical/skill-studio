@@ -6,13 +6,16 @@
 // ============================================================================
 
 import { useState } from "react";
+import type { EditLosses } from "../lib/skill-lifecycle-target";
 import type { ExpectedFolder, InstalledSkill } from "@skill-studio/lib";
 import { skillLocalEdits } from "../lib/skill-api";
 import {
   EditCheckFailed,
+  NO_EDIT_LOSSES,
   conflictedSkillsNote,
   editCheckFailed,
   editedUpdateCopies,
+  namedEditLosses,
   partitionForkableSkills,
   recordCheckedFolders,
   updateCopyKeys,
@@ -37,6 +40,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     edited: ReadonlySet<string>;
     skills: InstalledSkill[];
     checkedFolders: ExpectedFolder[];
+    losses: EditLosses;
   } | null>(null);
   const [isCheckingEdits, setIsCheckingEdits] = useState(false);
   const activeBatch = useActiveUpdateAll();
@@ -121,6 +125,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
           [...updateCopyKeys([skill])].some((key) => edited.has(key)),
         ),
         checkedFolders: checked.folders(),
+        losses: checked.losses(),
       });
       return;
     }
@@ -131,7 +136,8 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
 
   const closeEditsDialog = () => setPrompt(null);
   const editedSkills = prompt?.skills ?? [];
-  const editedChoices = partitionForkableSkills(editedSkills);
+  const losses = prompt?.losses ?? NO_EDIT_LOSSES;
+  const editedChoices = partitionForkableSkills(editedSkills, losses);
   const forkNames = editedChoices.forkable.map((skill) => skill.name);
   const unforkableNames = editedChoices.unforkable.map((skill) => skill.name);
 
@@ -161,6 +167,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
       skillNames: editedSkills.map((skill) => skill.name),
       canFork: forkNames.length > 0,
       unforkableSkillNames: unforkableNames,
+      losses: namedEditLosses(editedSkills, losses),
       fork: (choice: "skip" | "overwrite") =>
         void confirm({
           fork: new Set(forkNames),

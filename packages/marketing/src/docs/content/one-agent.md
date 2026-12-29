@@ -8,6 +8,10 @@ Use a shared skill you can write to, or an independent copy for the agent you wa
 
 Open the skill and find the agent in its locations. Turn that agent off and review the confirmation. For a shared skill in Codex, Claude Code or OpenCode, Skill Studio turns it off in that agent's own settings and moves no files. Turn the switch on again to take it back. Claude Code and OpenCode apply this to every project. For any other agent, Skill Studio splits the shared skill into agent copies and parks the selected agent's copy. For an independent copy, park just that location. Check the other agents' locations are still active. Turn the parked location on again to keep the split, or restore the split event from **Activity** to get the shared layout back.
 
+## Sessions that are already open
+
+After each change, Skill Studio says whether open sessions use it. Claude Code, OpenCode and Codex in a terminal use it from the next message. Restart Codex in other apps. In pi, type `/reload` in the open session. Restart Grok Build Terminal when Skill Studio asks for it. A session that already used the skill may keep following it.
+
 ## CLI
 
 Replace the name and agent with yours.
@@ -30,4 +34,6 @@ Run `scan` to check the parked copy and the active ones. For a skill that alread
 
 Call `turn_off` with `skills` (names or copy refs from `skill`) and `agent`. It applies at once: the answer lists what moved and, in `kept_by`, the agents that still read the skill, or refuses with the reason. Pass its `undo` handle to `undo` to reverse it, or call `turn_on` with the same skills and agent.
 
-The split refuses dotagents-managed skills, plugin skills and whole-folder links. Use the owning tool for managed skills. After a split, the original installer may update only the shared copy. Check the copies before assuming an upstream update reached each agent.
+Codex can turn off one skill that came with a plugin, and it stays off when the plugin updates. Claude Code can only turn off a whole plugin: run `claude plugin disable` with the plugin's name, then type `/reload-plugins` in open sessions.
+
+The split refuses dotagents-managed skills and whole-folder links. Use the owning tool for managed skills. After a split, the original installer may update only the shared copy. Check the copies before assuming an upstream update reached each agent.

@@ -32,11 +32,22 @@
       "x-untrusted": true
     },
     "also_reverted": {
-      "description": "The other changes of the same park or unpark of several skills that\nthis undo also reverted, newest first. Their paths are in\n`restored_paths`.",
+      "description": "The other changes of the same park, unpark or remove of several skills\nthat this undo also reverted, newest first. Their paths are in\n`restored_paths`.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/EventId"
       }
+    },
+    "agent_switch": {
+      "description": "Set when the undo turned a skill off or on for one agent. Of several\nagents, the one whose open sessions need the most from the person.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AgentSwitched"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
@@ -48,6 +59,103 @@
     "EventId": {
       "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
       "type": "string"
+    },
+    "AgentSwitched": {
+      "description": "What an undo of a turn-off or turn-on left for the agent.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "The agent.",
+          "$ref": "#/$defs/AgentIdentity"
+        },
+        "plugin": {
+          "description": "The plugin whose copy it is. The user's own copy of the same name is\nnot changed.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
+        "on": {
+          "description": "Whether the skill is on for it now.",
+          "type": "boolean"
+        },
+        "open_sessions": {
+          "description": "What the agent's sessions that are already open do now.",
+          "$ref": "#/$defs/OpenSessions"
+        }
+      },
+      "required": [
+        "agent",
+        "on",
+        "open_sessions"
+      ]
+    },
+    "AgentIdentity": {
+      "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+      "type": "string"
+    },
+    "OpenSessions": {
+      "description": "What a session that is already open does after a skill is turned off or on.",
+      "oneOf": [
+        {
+          "description": "It uses the change from its next message.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "updated"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "It does so when it runs in the agent's own terminal app. A session that\nanother app runs must be restarted there.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "terminal_updated"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The person types `command` in it first.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "command"
+            },
+            "command": {
+              "description": "Such as `/reload`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "command"
+          ]
+        },
+        {
+          "description": "The agent must be restarted.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "restart"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
     }
   }
 }

@@ -465,6 +465,7 @@ pub fn run() {
             skills::commands::get_install_counts,
             skills::commands::get_installed_skills,
             skills::commands::remove_skill,
+            skills::commands::remove_skills,
             skills::commands::update_skill,
             skills::commands::update_all_skills,
             skills::commands::cancel_update_all,

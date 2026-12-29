@@ -68,6 +68,8 @@ import {
 import type { ResolvedTheme, Theme } from "../lib/theme";
 import { skillCommands } from "./skillCommands";
 import type { SkillCommands } from "./skillCommands";
+import { actsAfterScan, isRunningAct, unfinishedActs } from "./row-acts";
+import type { REMOVING, RowActs } from "./row-acts";
 
 // ============================================================================
 // Route State
@@ -430,14 +432,18 @@ interface AppState extends SkillCommands {
   // A list keeps these rows where they were until the user leaves the view, syncs, or asks for a
   // new order (filter, sort), so an action never moves rows under the cursor. `null` = the action
   // runs; a string = the past-tense verb it finished with ("Updated"). Leaving or clearing forgets
-  // the finished ones; a running action stays until it settles.
-  rowActs: ReadonlyMap<string, string | null>;
+  // the finished ones; a running action stays until it settles. A removal hides its skill from
+  // every view instead, from the confirm on; see `row-acts.ts`.
+  rowActs: RowActs;
   /** Holds the rows that no action is running on and returns their names; a running row stays
-   * with its own action, so each action settles or releases only the rows it holds. */
-  holdSkills: (names: readonly string[]) => string[];
+   * with its own action, so each action settles or releases only the rows it holds. `REMOVING`
+   * hides them while the action runs. */
+  holdSkills: (names: readonly string[], act?: null | typeof REMOVING) => string[];
   settleSkills: (names: readonly string[], verb: string) => void;
   releaseSkills: (names: readonly string[]) => void;
   clearRowActs: () => void;
+  /** A new scanned list is in, so the skills a removal took out no longer need hiding. */
+  forgetRemovedSkills: () => void;
 }
 
 // ============================================================================
@@ -498,7 +504,7 @@ function navigateHistory(
       activeView: result.view,
       navHistory: result.history,
       selectedSkillPaths: new Set(),
-      rowActs: runningActs(get().rowActs),
+      rowActs: unfinishedActs(get().rowActs),
       // Leaving a skill page for a list restores that list's row cursor, as Escape does.
       lastClosedSkillName: left.kind === "skill" && result.view.kind !== "skill" ? left.name : null,
     });
@@ -524,12 +530,6 @@ const initialTheme = loadStoredTheme();
 // Store Creation
 // ============================================================================
 
-/** `rowActs` without the finished acts; the same map when every act is still running. */
-function runningActs(acts: ReadonlyMap<string, string | null>): ReadonlyMap<string, string | null> {
-  if ([...acts.values()].every((act) => act === null)) return acts;
-  return new Map([...acts].filter(([, act]) => act === null));
-}
-
 export const useAppStore = create<AppState>((set, get) => ({
   harnessDetection: { report: null, choice: null, error: null, saving: false },
   setHarnessDetection: (update) =>
@@ -552,7 +552,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         historyDefaults(state),
       ),
       selectedSkillPaths: new Set(),
-      rowActs: runningActs(state.rowActs),
+      rowActs: unfinishedActs(state.rowActs),
       lastClosedSkillName: null,
     })),
   openSkill: (name, deploymentPath, intent, origin) => {
@@ -568,7 +568,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         historyDefaults(state),
       ),
       selectedSkillPaths: new Set(),
-      rowActs: runningActs(state.rowActs),
+      rowActs: unfinishedActs(state.rowActs),
       // A fresh open resolves the default copy again; only back/forward keep the pin.
       pinnedDeployment: { skillName: undefined, path: undefined },
     }));
@@ -584,7 +584,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           current.from,
           historyDefaults(state),
         ),
-        rowActs: runningActs(state.rowActs),
+        rowActs: unfinishedActs(state.rowActs),
         lastClosedSkillName: current.name,
       }));
     }
@@ -788,11 +788,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectSkills: (paths) => set({ selectedSkillPaths: new Set(paths) }),
 
   rowActs: new Map(),
-  holdSkills: (names) => {
+  holdSkills: (names, act = null) => {
     const { rowActs } = get();
-    const free = names.filter((name) => rowActs.get(name) !== null);
+    const free = names.filter((name) => !isRunningAct(rowActs.get(name)));
     const next = new Map(rowActs);
-    for (const name of free) next.set(name, null);
+    for (const name of free) next.set(name, act);
     set({ rowActs: next });
     return free;
   },
@@ -807,7 +807,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ rowActs: next });
   },
   clearRowActs: () => {
-    const rowActs = runningActs(get().rowActs);
+    const rowActs = unfinishedActs(get().rowActs);
+    if (rowActs !== get().rowActs) set({ rowActs });
+  },
+  forgetRemovedSkills: () => {
+    const rowActs = actsAfterScan(get().rowActs);
     if (rowActs !== get().rowActs) set({ rowActs });
   },
 }));

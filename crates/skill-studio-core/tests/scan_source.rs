@@ -53,6 +53,7 @@ fn runtime(fixture: FixtureBuilder, scope: &str) -> Runtime {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope_for(scope, Path::new("/home")), ports).unwrap()
 }

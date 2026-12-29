@@ -23,13 +23,13 @@ use super::SourceKind;
 /// never writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DisablingConfigFile {
-    /// Agent id as in `AgentId`: `"codex"`, `"opencode"` or `"claude-code"`.
+    /// Agent id as in `AgentId`, of an agent whose settings can hide a skill.
     pub agent: String,
     pub path: String,
 }
 
 /// Which mechanism `Deployment.disabled` came from - see
-/// `skill_harness_disable`. The first three are native per-harness switches;
+/// `skill_harness_disable`. Most are an agent's own setting;
 /// `StudioMoved` is the universal fallback that renames the deployment's
 /// directory aside into a `.skill-studio-disabled/` holding directory in its
 /// skills root, for harnesses with no native switch.
@@ -47,6 +47,10 @@ pub enum DisabledBy {
     /// Claude Code `settings.json` `enabledPlugins["<plugin>@<marketplace>"]`
     /// set to `false`.
     ClaudePluginDisabled,
+    /// pi `settings.json` `skills` exclusion.
+    PiSettings,
+    /// Grok Build `config.toml` `[skills] disabled`.
+    GrokConfig,
 }
 
 // ============================================================================
@@ -224,10 +228,10 @@ pub struct Deployment {
     /// Which mechanism `disabled` came from, `None` when not disabled.
     #[serde(default)]
     pub disabled_by: Option<DisabledBy>,
-    /// For a shared-root deployment (`agent == "shared"`) only: agent ids among
-    /// the native shared-root readers whose own mechanism disables this skill
-    /// (Codex config / `OpenCode` permission deny) - `"codex"`, `"opencode"`.
-    /// Always empty for other deployments.
+    /// Ids of the other agents that read this folder and have the skill off
+    /// (`"grok-build"` for a copy in Claude Code's folder), and `"claude-code"`
+    /// for a global shared copy it has no link to. The folder's own agent is
+    /// in `disabled_by`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_readers: Vec<String>,
     /// The agent config files that hide this skill, with the path Skill
@@ -566,15 +570,24 @@ pub struct LifecycleTarget {
     pub owner_id: Option<String>,
 }
 
-/// Whether one update target's installed folder differs from what the
-/// install recorded, so the UI can warn before Update overwrites the edit.
+/// Whether an update of one target would replace edits, so the UI can ask
+/// first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LocalEditsDto {
-    /// True only when the check ran and the folder differs from the lock hash.
+    /// True when the update would replace edits, or files that could not be
+    /// compared with their source.
     pub edited: bool,
-    /// False when the check could not run (no lock hash, project scope, a
-    /// dotagents or other owner, an unreadable folder); `edited` is then false.
+    /// False when Update does not take this target, so nothing was compared;
+    /// `edited` is then false.
     pub checked: bool,
+    /// Everything the update would replace, without a final period. Set when
+    /// that is more than edits to the skill itself: a dotagents update
+    /// rewrites all its skills.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// True when no edit was found but some files could not be compared.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
     /// The folders an update of this target replaces, as they are now. Update
     /// takes them back as its `approved_folders` and refuses a folder that is
     /// not among them or differs by then.
@@ -587,7 +600,8 @@ pub struct LocalEditsDto {
 pub struct BulkTargetResult {
     /// `None` when the target was written; otherwise why it was not.
     pub error: Option<String>,
-    /// The Activity event a park or unpark wrote, which an Undo reverses.
+    /// The Activity event the change wrote, which an Undo reverses. A removal
+    /// that failed after it deleted something has one too.
     pub event_id: Option<String>,
 }
 

@@ -1597,6 +1597,15 @@ pub trait ProcessSpawner: Send + Sync {
         -> Result<ProcessOutput, CoreError>;
 }
 
+/// Tells open Codex sessions to use the settings now on disk.
+pub trait CodexReload: Send + Sync {
+    /// Returns true when Codex accepted, so the terminal sessions on its shared
+    /// server use `codex_home/config.toml` from their next message. False when there is
+    /// no such server, or it refused or did not answer in time. Never starts
+    /// a server, and never adds to a conversation.
+    fn reload_settings(&self, codex_home: &Path) -> bool;
+}
+
 /// Cooperative cancellation.
 pub trait CancelToken: Send + Sync {
     /// True once the caller asked to stop.
@@ -1653,6 +1662,9 @@ pub struct Ports {
     /// Skill folder facts kept between scans; `None` reads each folder in
     /// full on each scan. See [`crate::scan_memo`].
     pub scan_memo: Option<Arc<crate::scan_memo::ScanMemo>>,
+    /// Reaches open Codex sessions after a settings change; `None` leaves
+    /// them to a restart.
+    pub codex_reload: Option<Arc<dyn CodexReload>>,
 }
 
 /// Per-call context.
@@ -1678,7 +1690,7 @@ pub struct OpContext {
     /// Warnings a mutation's commit recorded for the answer, such as a
     /// converted agent folder the reconcile pass could not update.
     warnings: std::sync::Mutex<Vec<String>>,
-    /// The park or unpark batch in progress. Each item's history row
+    /// The park, unpark or undo batch in progress. Each item's history row
     /// records it, so `undo` can reverse the whole batch.
     batch: std::sync::Mutex<Option<EventId>>,
     /// What git checks in this request already learned, so a batch of
@@ -1727,12 +1739,12 @@ impl OpContext {
         }
     }
 
-    /// The park or unpark batch in progress, if any.
+    /// The batch in progress, if any.
     pub(crate) fn batch(&self) -> Option<EventId> {
         self.batch_slot().clone()
     }
 
-    /// Starts or ends a park or unpark batch.
+    /// Starts or ends a batch.
     pub(crate) fn set_batch(&self, batch: Option<EventId>) {
         *self.batch_slot() = batch;
     }
@@ -1816,6 +1828,13 @@ impl OpContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
+    }
+
+    /// The steps of [`Self::take_timing`], for a caller that lists them with
+    /// its own. Empty when nothing filed a timing.
+    pub fn take_steps(&self) -> Vec<crate::timing::StepTiming> {
+        self.take_timing()
+            .map_or_else(Vec::new, |timing| timing.steps)
     }
 }
 
@@ -2034,6 +2053,18 @@ impl WriteHold {
     }
 }
 
+/// What [`MutationSession::begin_inner`] does after recovery, before the
+/// caller reads the disk.
+#[derive(Clone, Copy)]
+enum BeginStep<'a> {
+    /// Nothing more: `finish` runs the one converted-folder pass.
+    RecoverOnly,
+    /// Brings converted agent folders in step with the shared folder.
+    ReconcileLinks,
+    /// The same, then scans the named skills; an empty slice scans them all.
+    ReconcileLinksAndScan(&'a [crate::identity::SkillName]),
+}
+
 /// The state a mutation holds from lease to commit.
 ///
 /// Invariant: `fresh` was built after the exclusive lease was taken, so a
@@ -2070,29 +2101,40 @@ impl MutationSession {
         ctx: &OpContext,
         skills: &[crate::identity::SkillName],
     ) -> Result<Self, CoreError> {
-        Self::begin_with_hold(rt, ctx, skills, WriteHold::take(rt, ctx)?)
+        Self::begin_inner(
+            rt,
+            ctx,
+            BeginStep::ReconcileLinksAndScan(skills),
+            WriteHold::take(rt, ctx)?,
+        )
     }
 
-    pub(crate) fn begin_with_hold(
+    /// Recovers and links split agent folders like [`Self::begin`], under a
+    /// hold already taken, but scans nothing. For Undo, which finds its files
+    /// in the history row; `fresh` is empty and marked partial.
+    ///
+    /// Undo needs the link pass that [`Self::begin_without_scan`] skips: an
+    /// outside `npx skills update` can put back the link a turn-off removed,
+    /// and Undo of that turn-off refuses while the link is there.
+    pub(crate) fn begin_undo_with_hold(
         rt: &Runtime,
         ctx: &OpContext,
-        skills: &[crate::identity::SkillName],
         hold: WriteHold,
     ) -> Result<Self, CoreError> {
-        Self::begin_inner(rt, ctx, Some(skills), hold)
+        Self::begin_inner(rt, ctx, BeginStep::ReconcileLinks, hold)
     }
 
     /// Takes the lease and recovers like [`Self::begin`] but scans nothing.
     /// For a write that checks its own paths on disk; `fresh` is empty and
     /// marked partial, so nothing can resolve a target against it.
     pub(crate) fn begin_without_scan(rt: &Runtime, ctx: &OpContext) -> Result<Self, CoreError> {
-        Self::begin_inner(rt, ctx, None, WriteHold::take(rt, ctx)?)
+        Self::begin_inner(rt, ctx, BeginStep::RecoverOnly, WriteHold::take(rt, ctx)?)
     }
 
     fn begin_inner(
         rt: &Runtime,
         ctx: &OpContext,
-        skills: Option<&[crate::identity::SkillName]>,
+        step: BeginStep<'_>,
         mut hold: WriteHold,
     ) -> Result<Self, CoreError> {
         let recovery = crate::events::recover_interrupted(
@@ -2119,55 +2161,56 @@ impl MutationSession {
             || !reconciliation.reversed.is_empty()
             || !reconciliation.interrupted.is_empty()
             || !reconciliation.resolved_without_steps.is_empty();
-        let Some(skills) = skills else {
-            // `begin_without_scan` callers (desktop refresh, convert) rely on
-            // `finish` for the one reconcile pass. Running it here too would
-            // walk every converted folder twice.
-            return Ok(MutationSession {
-                guard: hold.guard,
-                store: hold.store,
-                fresh: Inventory {
-                    lock_only: Vec::new(),
-                    skills: Vec::new(),
+        // `begin_without_scan` callers (desktop refresh, convert) rely on
+        // `finish` for the one reconcile pass. Running it here too would
+        // walk every converted folder twice.
+        if !matches!(step, BeginStep::RecoverOnly) {
+            // An outside install into the shared folder is linked into each split
+            // agent folder before this write reads the disk. A read-only scan does
+            // not do this. `finish` reconciles again for changes this write makes.
+            // Folder warnings stay on `ctx` when the write fails before `finish`.
+            let (relinked, left) = crate::ops_materialize::reconcile_converted_roots(
+                rt,
+                &hold.guard,
+                hold.store.as_mut(),
+            );
+            note_reconcile_folder_warnings(rt, ctx, left);
+            if !relinked.is_empty() {
+                rt.ports.sink.notify(CoreNotice::Invalidated {
+                    skills: relinked,
                     projects: Vec::new(),
-                    completeness: crate::dto::Completeness::Partial,
-                    observations: Vec::new(),
-                    unread_roots: Vec::new(),
-                    timings: Vec::new(),
-                },
-                _folder_guard: hold.folder_guard,
-            });
-        };
-        // An outside install into the shared folder is linked into each split
-        // agent folder before this write reads the disk. A read-only scan does
-        // not do this. `finish` reconciles again for changes this write makes.
-        // Folder warnings stay on `ctx` when the write fails before `finish`.
-        let (relinked, left) =
-            crate::ops_materialize::reconcile_converted_roots(rt, &hold.guard, hold.store.as_mut());
-        note_reconcile_folder_warnings(rt, ctx, left);
-        if !relinked.is_empty() {
-            rt.ports.sink.notify(CoreNotice::Invalidated {
-                skills: relinked,
-                projects: Vec::new(),
-            });
+                });
+            }
         }
-        let scanned_skills = if repaired {
-            Vec::new()
+        let fresh = if let BeginStep::ReconcileLinksAndScan(skills) = step {
+            let scanned_skills = if repaired {
+                Vec::new()
+            } else {
+                skills.to_vec()
+            };
+            // Scan under the exclusive lease already held: `crate::ops::scan`
+            // would try to acquire a second (shared) lease over the same keys,
+            // and an advisory file lock does not nest within one process.
+            crate::ops::scan_inner(
+                rt,
+                ctx,
+                &crate::dto::ScanRequest {
+                    skills: scanned_skills,
+                    timings: false,
+                    ..Default::default()
+                },
+            )?
         } else {
-            skills.to_vec()
+            Inventory {
+                lock_only: Vec::new(),
+                skills: Vec::new(),
+                projects: Vec::new(),
+                completeness: crate::dto::Completeness::Partial,
+                observations: Vec::new(),
+                unread_roots: Vec::new(),
+                timings: Vec::new(),
+            }
         };
-        // Scan under the exclusive lease already held: `crate::ops::scan`
-        // would try to acquire a second (shared) lease over the same keys,
-        // and an advisory file lock does not nest within one process.
-        let fresh = crate::ops::scan_inner(
-            rt,
-            ctx,
-            &crate::dto::ScanRequest {
-                skills: scanned_skills,
-                timings: false,
-                ..Default::default()
-            },
-        )?;
         Ok(MutationSession {
             guard: hold.guard,
             store: hold.store,

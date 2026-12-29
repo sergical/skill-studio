@@ -540,9 +540,15 @@ fn report_only(
     include_commands: bool,
 ) -> Result<PackReport, CoreError> {
     let inventory = crate::ops::scan_metadata_for_report(rt, ctx)?;
-    installed_from(rt, ctx, inventory, project_path, source)?
-        .report(rt, ctx, sources, include_commands)
-        .map(|(report, _)| report)
+    installed_from(
+        rt,
+        ctx,
+        inventory,
+        selected_scopes(rt, project_path)?,
+        source,
+    )?
+    .report(rt, ctx, sources, include_commands)
+    .map(|(report, _)| report)
 }
 
 /// The packs and the full scan they came from.
@@ -570,19 +576,38 @@ pub(crate) fn read_installed(
     project_path: Option<&Path>,
     source: Option<&str>,
 ) -> Result<InstalledPacks, CoreError> {
-    installed_from(rt, ctx, scan(rt, ctx)?, project_path, source)
+    let scopes = selected_scopes(rt, project_path)?;
+    installed_from(rt, ctx, scan(rt, ctx)?, scopes, source)
+}
+
+/// [`read_installed`] of `scopes` alone, so a broken lock file in another
+/// project does not matter.
+pub(crate) fn read_installed_in(
+    rt: &Runtime,
+    ctx: &OpContext,
+    scopes: BTreeSet<RootScope>,
+) -> Result<InstalledPacks, CoreError> {
+    let with_root = |scope| match scope {
+        RootScope::Global => (RootScope::Global, None),
+        RootScope::Project(project) => {
+            let root = project.0.clone();
+            (RootScope::Project(project), Some(root))
+        }
+    };
+    let scopes = scopes.into_iter().map(with_root).collect();
+    installed_from(rt, ctx, scan(rt, ctx)?, scopes, None)
 }
 
 fn installed_from(
     rt: &Runtime,
     ctx: &OpContext,
     inventory: Inventory,
-    project_path: Option<&Path>,
+    scopes: Vec<(RootScope, Option<PathBuf>)>,
     source: Option<&str>,
 ) -> Result<InstalledPacks, CoreError> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let mut entries = Vec::new();
-    for (scope, root) in selected_scopes(rt, project_path)? {
+    for (scope, root) in scopes {
         ctx.checkpoint()?;
         let (global_lock, _) = ledger_entries(rt, &fs, &scope, root.as_deref(), &mut entries)?;
         if scope == RootScope::Global {
@@ -594,7 +619,7 @@ fn installed_from(
             }
             entry.edited = local_edits(&fs, global_lock.as_ref(), entry);
         }
-        plugin_entries(&inventory, &scope, &mut entries);
+        plugin_entries(rt, &inventory, &scope, &mut entries);
     }
     let mut grouped: BTreeMap<PackKey, (PackKey, Vec<Entry>)> = BTreeMap::new();
     for entry in entries {
@@ -628,6 +653,16 @@ impl InstalledPacks {
             .map(|entry| (entry.name.as_str(), &entry.scope))
     }
 
+    /// Scope and name of each skill whose files differ from the recorded ones.
+    pub(crate) fn edited(&self) -> BTreeSet<(RootScope, String)> {
+        self.packs
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .filter(|entry| entry.edited == Some(true))
+            .map(|entry| (entry.scope.clone(), entry.name.clone()))
+            .collect()
+    }
+
     /// The report, with what each source has when `sources` can ask it.
     pub(crate) fn report(
         self,
@@ -656,7 +691,7 @@ impl InstalledPacks {
                     None
                 };
                 pack(
-                    &fs,
+                    rt,
                     key,
                     entries,
                     install_command,
@@ -1174,20 +1209,18 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .iter()
         .filter(|d| d.root.scope == entry.scope && d.plugin.is_none())
         .collect();
-    let mut agents = BTreeSet::new();
-    for deployment in &deployments {
-        match &deployment.root.kind {
-            RootKind::Harness(agent) | RootKind::Legacy(agent) => {
-                agents.insert(agent.as_str().to_string());
-            }
-            RootKind::Universal => agents.extend(
-                crate::ops_agent_off::readers(rt, skill, deployment)
-                    .iter()
-                    .map(|agent| agent.as_str().to_string()),
-            ),
-            RootKind::Parked | RootKind::PluginCache(_) => {}
-        }
-    }
+    let agents: BTreeSet<_> = rt
+        .ports
+        .catalog
+        .facts
+        .iter()
+        .filter(|facts| {
+            deployments
+                .iter()
+                .any(|copy| crate::ops_skill_links::agent_loads_copy(copy, facts))
+        })
+        .map(|facts| facts.id.to_string())
+        .collect();
     entry.agents = agents.into_iter().collect();
     entry.path = deployments
         .iter()
@@ -1196,7 +1229,12 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .map(|d| d.resolved_path.clone().unwrap_or_else(|| d.path.clone()));
 }
 
-fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<Entry>) {
+fn plugin_entries(
+    rt: &Runtime,
+    inventory: &Inventory,
+    scope: &RootScope,
+    entries: &mut Vec<Entry>,
+) {
     for skill in &inventory.skills {
         for deployment in skill.deployments.iter().filter(|d| &d.root.scope == scope) {
             let (Some(plugin), RootKind::PluginCache(agent)) =
@@ -1225,7 +1263,11 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 installed_commit: None,
                 source_changed: false,
                 path: Some(deployment.path.clone()),
-                agents: vec![agent.as_str().to_string()],
+                agents: (rt.ports.catalog.get(agent).into_iter())
+                    .filter(|facts| crate::ops_skill_links::agent_loads_copy(deployment, facts))
+                    .filter(|_| plugin.enabled != Some(false))
+                    .map(|facts| facts.id.to_string())
+                    .collect(),
                 update_command,
                 edited: None,
                 forked: false,
@@ -1247,15 +1289,42 @@ fn local_edits(
             LocalEdits::Unedited => Some(false),
             LocalEdits::Unknown => None,
         },
-        (64, _) => skills_cli_folder_hash(fs, folder)
+        (64, _) => crate::invocation_setting::is_source_apart_from_setting(fs, folder, hash)
             .ok()
-            .map(|local| local != hash),
+            .map(|same| !same),
         _ => None,
     }
 }
 
+/// Whether the source has other files for `entry` now than when it was
+/// installed. dotagents records no hash, so the installed folder answers.
+/// One that differs from the source only in the manual or automatic setting
+/// does not: that is a person's choice or the author's change, and the source
+/// at the installed commit tells which.
+fn differs_from(
+    rt: &Runtime,
+    entry: &Entry,
+    url: &str,
+    now: &RemoteSkill,
+    cancel: &dyn CancelToken,
+) -> Option<bool> {
+    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+    let path = entry.path.as_deref()?;
+    if skills_cli_folder_hash(&fs, path).ok()? == now.folder_hash {
+        return Some(false);
+    }
+    let commit = entry.installed_commit.as_deref();
+    let only_setting = crate::invocation_setting::is_source_apart_from_setting;
+    if commit.is_none() || !only_setting(&fs, path, &now.folder_hash).ok()? {
+        return Some(true);
+    }
+    let remote = rt.fork_remote.as_ref()?;
+    let then = remote.trees_at(url, &[&now.dir], commit?, cancel).ok()?;
+    Some(then.first() != Some(&now.tree_hash))
+}
+
 fn pack(
-    fs: &dyn ScopeFs,
+    rt: &Runtime,
     key: PackKey,
     entries: Vec<Entry>,
     install_command: Option<String>,
@@ -1316,10 +1385,8 @@ fn pack(
                 Some(match recorded.map(str::len) {
                     Some(40) => recorded != Some(upstream.tree_hash.as_str()),
                     Some(_) => recorded != Some(upstream.folder_hash.as_str()),
-                    None => {
-                        let path = entry.path.as_deref()?;
-                        skills_cli_folder_hash(fs, path).ok()? != upstream.folder_hash
-                    }
+                    None if entry.installed_commit.as_ref() == Some(&up.commit) => false,
+                    None => differs_from(rt, &entry, git_url.as_deref()?, upstream, cancel)?,
                 })
             },
         );
@@ -1550,15 +1617,28 @@ fn skill_folders(fs: &dyn ScopeFs, dir: &Path) -> Vec<String> {
 /// only when its target is inside the folder, and a folder already open on
 /// the current path is skipped, so a link loop ends.
 pub fn skills_cli_folder_hash(fs: &dyn ScopeFs, dir: &Path) -> Result<String, CoreError> {
+    skills_cli_folder_hash_with_stand_ins(fs, dir, &crate::tree_hash::StandIns::new())
+}
+
+/// [`skills_cli_folder_hash`] of `dir` as it would be with `stand_ins`.
+pub(crate) fn skills_cli_folder_hash_with_stand_ins(
+    fs: &dyn ScopeFs,
+    dir: &Path,
+    stand_ins: &crate::tree_hash::StandIns,
+) -> Result<String, CoreError> {
     let root = fs.canonicalize(dir).map_err(|e| CoreError::io(dir, e))?;
     let mut files = Vec::new();
     collect_files(fs, &root, &root, "", &mut files, &mut vec![root.clone()])?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let mut data = Vec::new();
     for (relative, path) in files {
-        let mut bytes = fs
-            .read_capped(&path, SKILL_FILE_MAX_BYTES)
-            .map_err(|e| CoreError::io(&path, e))?;
+        let mut bytes = match stand_ins.get(Path::new(&relative)) {
+            Some(None) => continue,
+            Some(Some(bytes)) => bytes.clone(),
+            None => fs
+                .read_capped(&path, SKILL_FILE_MAX_BYTES)
+                .map_err(|e| CoreError::io(&path, e))?,
+        };
         if !bytes.contains(&0) && bytes.windows(2).any(|w| w == b"\r\n") {
             let mut normalized = Vec::with_capacity(bytes.len());
             let mut iter = bytes.iter().peekable();

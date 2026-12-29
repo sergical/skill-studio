@@ -12,6 +12,7 @@
 //! `blob <len>\0<bytes>` and `tree <len>\0<entries>`, both sha1'd - purely
 //! against [`ScopeFs`], with no `git` binary involved.
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -50,7 +51,7 @@ pub fn tree_hash_with_evidence(
     fs: &dyn ScopeFs,
     dir: &Path,
 ) -> Result<TreeHashEvidence, CoreError> {
-    tree_hash_with(fs, dir, false)
+    tree_hash_with(fs, dir, false, &StandIns::new())
 }
 
 /// The git tree SHA-1 of `dir`, hex-encoded - the same value `git
@@ -70,7 +71,20 @@ pub fn tree_hash(fs: &dyn ScopeFs, dir: &Path) -> Result<String, CoreError> {
 /// that `.DS_Store` or `__pycache__` does not make an untouched install
 /// look edited.
 pub fn tree_hash_ignoring_junk(fs: &dyn ScopeFs, dir: &Path) -> Result<String, CoreError> {
-    tree_hash_with(fs, dir, true).map(|evidence| evidence.hash)
+    tree_hash_with_stand_ins(fs, dir, &StandIns::new())
+}
+
+/// Other bytes to hash for some files of a folder, by path relative to it;
+/// `None` hashes the folder as if it had no such file.
+pub(crate) type StandIns = BTreeMap<PathBuf, Option<Vec<u8>>>;
+
+/// [`tree_hash_ignoring_junk`] of `dir` as it would be with `stand_ins`.
+pub(crate) fn tree_hash_with_stand_ins(
+    fs: &dyn ScopeFs,
+    dir: &Path,
+    stand_ins: &StandIns,
+) -> Result<String, CoreError> {
+    tree_hash_with(fs, dir, true, stand_ins).map(|evidence| evidence.hash)
 }
 
 /// Names `npx skills` leaves out of an install (`EXCLUDE_DIRS` in the CLI:
@@ -89,12 +103,14 @@ fn tree_hash_with(
     fs: &dyn ScopeFs,
     dir: &Path,
     skip_junk: bool,
+    stand_ins: &StandIns,
 ) -> Result<TreeHashEvidence, CoreError> {
     let mut excluded_git_directories = Vec::new();
     let sha = hash_dir(
         fs,
         dir,
         skip_junk,
+        stand_ins,
         Path::new(""),
         &mut excluded_git_directories,
     )?
@@ -130,6 +146,7 @@ fn hash_dir(
     fs: &dyn ScopeFs,
     dir: &Path,
     skip_junk: bool,
+    stand_ins: &StandIns,
     relative: &Path,
     excluded_git_directories: &mut Vec<PathBuf>,
 ) -> Result<Option<[u8; 20]>, CoreError> {
@@ -150,6 +167,7 @@ fn hash_dir(
                     fs,
                     &path,
                     skip_junk,
+                    stand_ins,
                     &relative.join(&item.name),
                     excluded_git_directories,
                 )? {
@@ -175,9 +193,13 @@ fn hash_dir(
                 let facts = fs
                     .symlink_metadata(&path)
                     .map_err(|e| CoreError::io(&path, e))?;
-                let bytes = fs
-                    .read_capped(&path, MAX_BLOB_BYTES)
-                    .map_err(|e| CoreError::io(&path, e))?;
+                let bytes = match stand_ins.get(&relative.join(&item.name)) {
+                    Some(None) => continue,
+                    Some(Some(bytes)) => bytes.clone(),
+                    None => fs
+                        .read_capped(&path, MAX_BLOB_BYTES)
+                        .map_err(|e| CoreError::io(&path, e))?,
+                };
                 let mode = if facts.mode.is_some_and(|m| m & 0o111 != 0) {
                     MODE_EXEC
                 } else {

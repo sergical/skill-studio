@@ -1,8 +1,9 @@
 //! `split`: replaces one Universal skill folder with a real copy in each
 //! chosen harness's own skills folder.
 //!
-//! Harnesses the caller does not choose lose the skill: the Universal folder
-//! and every per-skill link into it go away. Codex's config turns a skill off
+//! Harnesses the caller does not choose lose the skill, unless they also read
+//! a chosen harness's folder: the Universal folder and every per-skill link
+//! into it go away. Codex's config turns a skill off
 //! by path, so a Codex copy of a skill it had off is on again: the op writes
 //! no harness config. It never
 //! touches `.skill-lock.json`, so `npx skills update` keeps pointing at a

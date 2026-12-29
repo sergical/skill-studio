@@ -782,7 +782,7 @@ impl ForkRecord {
             }
             args
         } else {
-            ops_remove::remove_cli_args_and_cwd(owner_kind, name, &RootScope::Global, home).0
+            ops_remove::remove_cli_args_and_cwd(owner_kind, &[name], &RootScope::Global, home).0
         };
         if !managed && self.origin_tool == OriginTool::Dotagents {
             args.push("-y".into());
@@ -794,17 +794,11 @@ impl ForkRecord {
             .as_ref()
             .ok_or_else(|| unsupported("Fork needs the install tool on this host"))?;
         let output = spawner.run(
-            &ProcessSpec {
-                program: "npx".into(),
-                args,
-                cwd: Some(home.clone()),
-                env: crate::skills_cli_agents::cli_environment(&rt.scope),
-                timeout_ms: 120_000,
-            },
+            &crate::skills_cli_agents::owner_tool_process(rt, args, Some(home.clone())),
             ctx.cancel.as_ref(),
         )?;
         if output.status != Some(0) || output.timed_out {
-            return Err(crate::ops_update::cli_failure("npx", &output));
+            return Err(crate::ops_update::cli_failure("The install tool", &output));
         }
         match self.origin_tool {
             OriginTool::Dotagents if !managed => dotagents_ledger::verify_detached(

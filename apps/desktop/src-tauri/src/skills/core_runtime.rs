@@ -236,6 +236,14 @@ pub fn build_runtime_detect() -> Result<Runtime, String> {
     Ok(runtime)
 }
 
+/// Gives later installs, updates and removals a skills CLI that starts without
+/// `npx`. The refresh loop starts it once, on its own thread, after the first scan.
+pub(super) fn keep_own_skills_cli() {
+    let tools = skill_studio_host::LoginShellToolLookup::new();
+    let spawner = skill_studio_host::RealProcessSpawner::with_search_path(tools.dirs().to_vec());
+    skill_studio_host::keep_own_skills_cli(&data_root(), &tools, &spawner);
+}
+
 /// Keeps the core code until the timed command sends its fixed telemetry fields.
 pub(crate) fn finish_core_command<T: Outcome>(
     operation: Operation,

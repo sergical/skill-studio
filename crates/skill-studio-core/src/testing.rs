@@ -1646,6 +1646,12 @@ impl Normalizer {
     }
 }
 
+/// The TOML in `text` as JSON, so a test can check an agent's settings file
+/// without a TOML package of its own.
+pub fn toml_as_json(text: &str) -> serde_json::Value {
+    toml::from_str(text).unwrap()
+}
+
 /// Named [`FixtureBuilder`]s covering the scanner scenarios the core and its
 /// adapters test against: a clean home, ordinary per-harness and shared
 /// deployments, broken and whole-directory symlinks, spec violations,
@@ -1901,6 +1907,7 @@ pub mod golden {
             catalog: Arc::new(HarnessCatalog::builtin()),
             telemetry: Arc::new(crate::ports::NoopTelemetry),
             scan_memo: None,
+            codex_reload: None,
         }
     }
 

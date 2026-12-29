@@ -517,6 +517,7 @@ const COMMAND_NAMES: &[&str] = &[
     "register_skill_projects",
     "remove_skill",
     "remove_skill_project",
+    "remove_skills",
     "repair_skill_link",
     "request_skill_rescan",
     "rescan_skills_now",
