@@ -408,6 +408,15 @@ pub(super) fn restored(outcome: &RestoreOutcome, also: &[SkillName], view: &View
             short(commit)
         );
     }
+    if let Some(switch) = &outcome.agent_switch {
+        let agent = agent_name(switch.agent.as_str());
+        let now = if switch.on { "On" } else { "Off" };
+        let _ = writeln!(
+            text,
+            "{}",
+            open_sessions_text(&switch.open_sessions, agent, now)
+        );
+    }
     Receipt {
         redo: true,
         ..Receipt::one(text, Some(&outcome.restore_event_id))

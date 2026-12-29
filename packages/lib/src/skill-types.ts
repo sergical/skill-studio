@@ -87,6 +87,8 @@ export type {
   AgentOffCheck,
   AgentOffOutcome,
   AgentOnOutcome,
+  AgentSwitched,
+  RestoreOutcome,
   OpenSessions,
   AgentOffRefusal,
   SkillDetails,

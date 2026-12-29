@@ -1,11 +1,11 @@
 {
-  "accepted_on_top_of": "c519d798687d41a3296997b7d2e0279b1ad2cd0e",
+  "accepted_on_top_of": "0e836e08635bd5bdf38d5bce2d096b33a21e15fe",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
       "function": "completed_restore_receipt",
       "mirrors": ["YouAskCoreToUndo", "CoreChecks"],
-      "sha256": "24aff450c8154c69ff1ab1167142ea4b59d345bb20bada740eff0cd7de290eac"
+      "sha256": "3c1e84179ac1783b8159fced164792785aa9282ec5a5c275938e71d114479222"
     },
     {
       "file": "crates/skill-studio-core/src/events.rs",
@@ -34,7 +34,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "2f60ce877f0ee2bb986144aafffd1827953a682679a0e58ebf679302442e1b92"
+      "sha256": "775c5b6930a67849774401c4f09c452eece3df6aa0d1e5bc3967496b60a46d9e"
     },
     {
       "file": "crates/skill-studio-core/src/ops_materialize.rs",
@@ -50,7 +50,7 @@
         "CoreFinishesFailed",
         "CoreFinishesDone"
       ],
-      "sha256": "082c2e1d72307d10cb88e6fa721ca25ed4cd9cd5ccbd3f0e8b95c87b13877461"
+      "sha256": "4153f9ad91957c1be4ecdb9c88737bda944d1744464802c10abda91f5aa89895"
     },
     {
       "file": "crates/skill-studio-core/src/ops_independent_copy.rs",
@@ -66,7 +66,7 @@
         "CoreFinishesFailed",
         "CoreFinishesDone"
       ],
-      "sha256": "f9c36a271183abc2eb831664da50cde07bf729a54b2c27f76ef9fb973d001c6e"
+      "sha256": "a11703b96a1113af360a722912ac82c297bd3f05afa4fb253554fcfb7f8759b1"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -138,13 +138,13 @@
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "core_restore_event_at",
       "mirrors": ["YouAskCoreToUndo"],
-      "sha256": "196206541811c7b13f25b2be9ef3b2b1d29f83dd2578315ae2e3f0c7c605db1c"
+      "sha256": "5a1d859f3a53c4436023ed2631e05b35193289d395c1ef237714e12f161e6a28"
     },
     {
       "file": "apps/desktop/src-tauri/src/skills/event_commands.rs",
       "function": "core_restore_in",
       "mirrors": ["YouAskCoreToUndo"],
-      "sha256": "b7700d227cff5485224008b2e6dc65716f05edc6e438af68bd1ae07d80465cc5"
+      "sha256": "00f4e354add23345b3cddfc94ae907d9d787e3958f6caf5163d3c1599a4b7e62"
     },
     {
       "file": "crates/skill-studio-core/src/journal.rs",

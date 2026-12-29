@@ -17,7 +17,7 @@ use super::event_store::EventStore;
 use super::skill_dto::{BulkTargetResult, Deployment, LifecycleTarget, SkillEventDto};
 use super::skill_path_validation::validate_skill_dir_name;
 use super::skill_refresh::{self, SkillRefreshState, SkillSnapshot};
-use skill_studio_core::dto::RestoreCapability;
+use skill_studio_core::dto::{RestoreCapability, RestoreOutcome};
 use skill_studio_core::events::{EventFilter, EventRecord};
 use skill_studio_core::identity::{EventId, SkillName};
 use skill_studio_core::ports::{HistoryAccess, HistoryStore, Runtime};
@@ -323,8 +323,7 @@ fn app_data_after_recovery(state: &EventStoreState) -> Result<PathBuf, String> {
 }
 
 /// Undoes one event through the core's `restore_event`, which takes its own
-/// write lease: callers must not hold one. Returns whether anything
-/// changed (`false` when the event was already undone). Takes `home`,
+/// write lease: callers must not hold one. Takes `home`,
 /// `data_root` and `app_data` explicitly so tests can point it at a
 /// tempdir instead of the real machine.
 fn core_restore_event_at(
@@ -333,7 +332,7 @@ fn core_restore_event_at(
     app_data: &Path,
     event_id: &str,
     force: bool,
-) -> Result<bool, crate::timing_log::CommandError> {
+) -> Result<RestoreOutcome, crate::timing_log::CommandError> {
     let rt = with_desktop_backups(
         super::core_runtime::build_runtime_write_at(home, data_root)?,
         data_root,
@@ -358,7 +357,7 @@ fn core_restore_in(
         skill_studio_core::dto::RestoreOutcome,
         skill_studio_core::error::CoreError,
     >,
-) -> Result<bool, crate::timing_log::CommandError> {
+) -> Result<RestoreOutcome, crate::timing_log::CommandError> {
     let ctx = skill_studio_core::ports::OpContext::uncancellable(
         skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
     );
@@ -373,7 +372,6 @@ fn core_restore_in(
         &ctx,
         result,
     )
-    .map(|outcome| !outcome.already_restored)
 }
 
 /// Undoes one event, as the Activity Undo button does: through the core's
@@ -390,15 +388,14 @@ pub fn restore_event_with_runtime(
         .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
 
-/// See [`restore_event_with_runtime`]. `false` when the change was already
-/// undone and nothing moved.
+/// See [`restore_event_with_runtime`].
 #[tauri::command]
 pub async fn restore_skill_event(
     trace: crate::timing_log::IpcTrace,
     event_id: String,
     force: bool,
     app: tauri::AppHandle,
-) -> Result<bool, String> {
+) -> Result<RestoreOutcome, String> {
     let timing_app = app.clone();
     crate::timing_log::time_core_command_blocking(
         &timing_app,
@@ -408,11 +405,11 @@ pub async fn restore_skill_event(
             let app_data = app_data_after_recovery(&app.state::<EventStoreState>())?;
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let data_root = super::core_runtime::data_root();
-            let changed = core_restore_event_at(&home, &data_root, &app_data, &event_id, force)?;
-            if changed {
+            let outcome = core_restore_event_at(&home, &data_root, &app_data, &event_id, force)?;
+            if !outcome.already_restored {
                 skill_refresh::request_snapshot_rebuild(&app);
             }
-            Ok(changed)
+            Ok(outcome)
         },
     )
     .await
