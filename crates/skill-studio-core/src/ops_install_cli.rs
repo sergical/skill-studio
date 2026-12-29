@@ -264,9 +264,10 @@ fn check_destination(
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
     let destination = target.destination;
+    let planned = [destination.to_path_buf()];
     if fs.symlink_metadata(destination).is_ok()
         || (method == InstallMethod::SkillsSh
-            && folder_the_cli_takes_for(fs, &[destination.to_path_buf()], target.skill).is_some())
+            && folder_the_cli_takes_for(fs, &planned, target.skill)?.is_some())
     {
         return Ok(());
     }

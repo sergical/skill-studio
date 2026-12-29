@@ -456,9 +456,11 @@ fn install_group(
             Err(e) => targets.iter().map(|_| Err(e.for_each_item())).collect(),
         };
         for ((index, ready), check) in prepared.iter_mut().zip(checks) {
-            ready.follow_the_cli(fs, batch[*index]);
+            let req = batch[*index];
             linked.push(
-                check.and_then(|()| link_steps(rt, &mut session, fs, batch[*index], &ready.plan)),
+                check
+                    .and_then(|()| ready.follow_the_cli(fs, req))
+                    .and_then(|()| link_steps(rt, &mut session, fs, req, &ready.plan)),
             );
         }
     }
@@ -648,22 +650,24 @@ struct PreparedInstall {
     written_paths: Vec<PathBuf>,
     /// The lock row the skills CLI writes for this skill, as it was before.
     lock_undo: Option<LockRowUndo>,
+    /// Every row of that lock, as it was before.
+    lock_rows: BTreeMap<String, serde_json::Value>,
 }
 
 impl PreparedInstall {
     /// The skills CLI names the folder after the `name` in the pack's `SKILL.md`, which is known
     /// only once it has run: `core_test` for `core-test`, `review` for `Review` where case counts.
-    /// This moves the plan to that folder, so the result, the cleanup of a failed add and Undo
-    /// are about the files the CLI wrote. [`prepare_install`] refused any such folder that was
-    /// there before, so one that is there now is this install's own.
-    fn follow_the_cli(&mut self, fs: &dyn ScopeFs, req: &InstallRequest) {
+    /// This moves the plan to that folder, so the result and Undo are about the files the CLI
+    /// wrote. Call it only after the CLI succeeded: [`prepare_install`] refused any such folder
+    /// that was there before, so one that is there now is this install's own.
+    fn follow_the_cli(&mut self, fs: &dyn ScopeFs, req: &InstallRequest) -> Result<(), CoreError> {
         if req.method != InstallMethod::SkillsSh || fs.symlink_metadata(&self.destination).is_ok() {
-            return;
+            return Ok(());
         }
-        let Some(folder) = folder_the_cli_takes_for(fs, &self.written_paths, &req.skill)
-            .and_then(|path| Some(path.file_name()?.to_str()?.to_string()))
+        let found = folder_the_cli_takes_for(fs, &self.written_paths, &req.skill)?;
+        let Some(folder) = found.and_then(|path| Some(path.file_name()?.to_str()?.to_string()))
         else {
-            return;
+            return Ok(());
         };
         self.plan.rename_folder(&folder);
         self.destination.set_file_name(&folder);
@@ -671,6 +675,7 @@ impl PreparedInstall {
             path.set_file_name(&folder);
         }
         self.skill = SkillName(folder);
+        Ok(())
     }
 }
 
@@ -697,7 +702,7 @@ pub(crate) fn folder_the_cli_takes_for(
     fs: &dyn ScopeFs,
     planned: &[PathBuf],
     skill: &SkillName,
-) -> Option<PathBuf> {
+) -> Result<Option<PathBuf>, CoreError> {
     let as_the_cli_reads = |name: &str| {
         let words: Vec<&str> = name
             .split(['_', '-'])
@@ -706,14 +711,18 @@ pub(crate) fn folder_the_cli_takes_for(
         words.join("-").to_lowercase()
     };
     let wanted = as_the_cli_reads(&skill.0);
-    planned
-        .iter()
-        .filter_map(|path| path.parent())
-        .find_map(|dir| {
-            let entries = fs.read_dir(dir).ok()?;
-            let mut names = entries.into_iter().map(|entry| entry.name);
-            Some(dir.join(names.find(|name| as_the_cli_reads(name) == wanted)?))
-        })
+    for dir in planned.iter().filter_map(|path| path.parent()) {
+        let entries = match fs.read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(CoreError::io(dir, e)),
+        };
+        let mut names = entries.into_iter().map(|entry| entry.name);
+        if let Some(name) = names.find(|name| as_the_cli_reads(name) == wanted) {
+            return Ok(Some(dir.join(name)));
+        }
+    }
+    Ok(None)
 }
 
 fn a_copy_exists(path: &Path) -> CoreError {
@@ -811,7 +820,7 @@ fn prepare_install(
         return Err(a_copy_exists(existing));
     }
     if req.method == InstallMethod::SkillsSh {
-        if let Some(existing) = folder_the_cli_takes_for(fs, &written_paths, &req.skill) {
+        if let Some(existing) = folder_the_cli_takes_for(fs, &written_paths, &req.skill)? {
             return Err(a_copy_exists(&existing));
         }
     }
@@ -851,6 +860,10 @@ fn prepare_install(
     let lock_undo = (req.method == InstallMethod::SkillsSh)
         .then(|| LockRowUndo::before_write(fs, &rt.scope.home.lexical, &req.scope, &req.skill.0))
         .transpose()?;
+    let lock_rows = lock_undo.as_ref().map_or_else(
+        || Ok(BTreeMap::new()),
+        |lock| crate::lock_file::read_project_lock_entries(fs, &lock.path),
+    )?;
     let mut payload = serde_json::json!({
         "method": method_wire_name(req.method),
         "destination": destination,
@@ -890,6 +903,7 @@ fn prepare_install(
         destination,
         written_paths,
         lock_undo,
+        lock_rows,
     })))
 }
 
@@ -1472,6 +1486,7 @@ fn finish_install(
         destination,
         written_paths,
         lock_undo,
+        lock_rows,
         ..
     } = prepared;
     match linked {
@@ -1488,7 +1503,7 @@ fn finish_install(
             inverse_patch["path"] = serde_json::json!(destination);
             inverse_patch["registry_undo"] = registry_undo.to_json();
             if let Some(mut lock) = lock_undo {
-                lock.follow_the_cli(fs, &skill.0);
+                lock.follow_the_cli(fs, &skill.0, &lock_rows);
                 if let Ok(row) = read_lock_entry_value(fs, &lock.path, &lock.skill) {
                     lock.expected = row;
                     inverse_patch["lock_row_undo"] = serde_json::json!(lock);
@@ -1736,9 +1751,8 @@ fn install_and_link(
 
     if !native {
         let served = prepared.plan.served_harnesses();
-        let installed = install_via_cli(rt, ctx, req, &served, &prepared.destination);
-        prepared.follow_the_cli(fs, req);
-        installed?;
+        install_via_cli(rt, ctx, req, &served, &prepared.destination)?;
+        prepared.follow_the_cli(fs, req)?;
     }
     let plan = &prepared.plan;
     if native && plan.shared.is_some() {

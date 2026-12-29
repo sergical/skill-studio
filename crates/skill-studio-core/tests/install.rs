@@ -920,7 +920,8 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
 
 /// Flow: the user adds `core-test` and `Review` from a pack whose own names give the folders
 /// `core_test` and `review`, then undoes each add. Fails if an add that worked is reported as
-/// failed, or if Undo leaves the folder, Claude Code's link or the lock row behind.
+/// failed, or if Undo leaves the folder or Claude Code's link, or does not put the lock back:
+/// it can hold a row for `core_test` already, from a copy of another agent.
 #[test]
 fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
     /// Writes what the real CLI writes for each `--skill`: the pack's folder, a link, a lock row.
@@ -931,24 +932,28 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
             spec: &ProcessSpec,
             _cancel: &dyn CancelToken,
         ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
-            let mut rows = serde_json::Map::new();
+            let lock_path = self.0.join(".agents/.skill-lock.json");
+            let mut lock: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
             for flag in spec.args.windows(2).filter(|w| w[0] == "--skill") {
-                let (name, folder) = match flag[1].as_str() {
-                    "core-test" => ("core_test", "core_test"),
-                    _ => ("Review", "review"),
+                let folder = match flag[1].as_str() {
+                    "core-test" => "core_test",
+                    _ => "review",
                 };
                 let shared = self.0.join(UNIVERSAL_ROOT_RELATIVE).join(folder);
                 std::fs::create_dir_all(&shared).unwrap();
-                std::fs::write(shared.join("SKILL.md"), format!("---\nname: {name}\n---\n"))
-                    .unwrap();
+                std::fs::write(
+                    shared.join("SKILL.md"),
+                    format!("---\nname: {folder}\n---\n"),
+                )
+                .unwrap();
                 let claude = self.0.join(".claude/skills");
                 std::fs::create_dir_all(&claude).unwrap();
                 #[cfg(unix)]
                 std::os::unix::fs::symlink(&shared, claude.join(folder)).unwrap();
-                rows.insert(name.into(), serde_json::json!({ "source": "acme/pack" }));
+                lock["skills"][folder] = serde_json::json!({ "source": "acme/pack" });
             }
-            let lock = serde_json::json!({ "version": 3, "skills": rows });
-            std::fs::write(self.0.join(".agents/.skill-lock.json"), lock.to_string()).unwrap();
+            std::fs::write(&lock_path, lock.to_string()).unwrap();
             Ok(ProcessOutput {
                 status: Some(0),
                 stdout: String::new(),
@@ -964,7 +969,13 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
     });
     for one_call in [false, true] {
         let home = unique_temp_dir("install_skills_sh_pack_name");
-        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let lock_path = home.join(".agents/.skill-lock.json");
+        let lock = serde_json::json!({
+            "version": 3,
+            "skills": { "core_test": { "source": "acme/pack", "ref": "v1" } },
+        });
+        std::fs::write(&lock_path, lock.to_string()).unwrap();
         let spawner = Arc::new(PackNamesSpawner(home.clone()));
         let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
         let left = |folder: &str| {
@@ -974,12 +985,14 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
         let undo = |outcome: InstallOutcome, folder: &str| {
             let InstallOutcome::Installed {
                 event_id,
+                skill,
                 deployment_path,
                 ..
             } = outcome
             else {
                 panic!("expected Installed");
             };
+            assert!(skill.0.eq_ignore_ascii_case(folder), "{skill:?}");
             assert!(deployment_path.join("SKILL.md").exists());
             assert_eq!(left(folder), [true, true], "{folder} is installed");
             let force = false;
@@ -996,11 +1009,9 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
                 undo(ops::install(&rt, &ctx(), req).unwrap(), folder);
             }
         }
-        let lock = std::fs::read_to_string(home.join(".agents/.skill-lock.json")).unwrap();
-        assert!(
-            !lock.contains("acme/pack"),
-            "Undo leaves a lock row: {lock}"
-        );
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+        assert_eq!(after, lock, "Undo puts the lock back");
         std::fs::remove_dir_all(&home).ok();
     }
 }

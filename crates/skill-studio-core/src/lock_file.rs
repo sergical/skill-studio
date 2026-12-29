@@ -14,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::RootScope;
 use crate::invocation_setting::is_source_apart_from_setting;
+use crate::ops_remove::cli_sanitize_name;
 use crate::ports::{confine, ExclusiveGuard, FileKind, ScopeFs};
 use crate::scope::NormalizedScope;
 use crate::tree_hash::is_install_junk;
@@ -220,16 +221,25 @@ impl LockRowUndo {
     }
 
     /// Moves to the row of the skill in `folder` when the skills CLI wrote no row under the name
-    /// it was asked for: it keys the row by the `name` in the pack's `SKILL.md`.
-    pub fn follow_the_cli(&mut self, fs: &dyn ScopeFs, folder: &str) {
+    /// it was asked for: it keys the row by the `name` in the pack's `SKILL.md`. `before` holds
+    /// the lock's rows from before the CLI ran: another agent's copy can have that row already.
+    pub fn follow_the_cli(
+        &mut self,
+        fs: &dyn ScopeFs,
+        folder: &str,
+        before: &BTreeMap<String, serde_json::Value>,
+    ) {
         let rows = read_project_lock_entries::<serde_json::Value>(fs, &self.path);
         let rows = rows.unwrap_or_default();
         if rows.contains_key(&self.skill) {
             return;
         }
-        let mut names = rows.into_keys();
-        if let Some(name) = names.find(|name| crate::ops_remove::cli_sanitize_name(name) == folder)
+        let folder = cli_sanitize_name(folder);
+        if let Some(name) = rows
+            .into_keys()
+            .find(|name| cli_sanitize_name(name) == folder)
         {
+            self.previous = before.get(&name).cloned();
             self.skill = name;
         }
     }
