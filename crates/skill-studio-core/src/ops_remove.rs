@@ -1001,6 +1001,7 @@ fn finish_removal(
 ) -> Result<RemoveOutcome, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let write_result = remove_and_link(rt, session, fs, &removal, cli_run);
+    let mut saved_dotagents = removal.saved_dotagents.take();
     let PreparedRemoval {
         id, cli_folders, ..
     } = &removal;
@@ -1017,8 +1018,7 @@ fn finish_removal(
             crate::events::with_secondary_post(serde_json::json!({}), &secondary_post),
         );
     }
-    let metadata_result = removal
-        .saved_dotagents
+    let metadata_result = saved_dotagents
         .as_mut()
         .map(|saved| {
             saved.capture_after(fs)?;
