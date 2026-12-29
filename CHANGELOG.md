@@ -13,7 +13,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
-- The app asks before an update replaces your edits in a dotagents skill or a project skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
+- The app asks before an update replaces your edits in a dotagents skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
+- An update keeps the manual or automatic setting you chose for a skill. Before, the update skipped the skill as edited, or put the setting back to the author's. A dotagents skill with a changed setting also held back all the others. One undo takes back the update and the setting.
+- Undo of a manual or automatic setting also removes the empty `agents` folder that the setting made. The folder counted as a change to the skill, so Undo of an earlier update refused.
 - When `npx skills remove` stops part way, each skill it did remove is recorded as removed.
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.

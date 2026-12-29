@@ -6234,16 +6234,27 @@ fn prepare_invocation_parent(rt: &Runtime, file: &Path) -> Result<(), CoreError>
     Ok(())
 }
 
+/// Removes a policy file that the setting made, and the `agents` folder made for it. An empty
+/// folder left there would count as a change to the skill and block Undo of an earlier update.
 fn remove_invocation_file(
     fs: &dyn ScopeFs,
     guard: &ExclusiveGuard,
     file: &ScopedPath,
 ) -> Result<(), CoreError> {
     match fs.remove_file(guard, file) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(CoreError::io(file.as_path(), error)),
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(CoreError::io(file.as_path(), error)),
     }
+    let path = file.as_path();
+    if let Some(agents) = path
+        .parent()
+        .filter(|_| path.ends_with("agents/openai.yaml"))
+    {
+        // Fails, as it should, when the folder holds anything else.
+        let _ = fs.fsops_remove_dir(agents);
+    }
+    Ok(())
 }
 
 enum BackupContent {

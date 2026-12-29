@@ -24,7 +24,7 @@ use crate::identity::{
 use crate::install_targets::UNIVERSAL_TARGET;
 use crate::ops::{OpStatus, Operation, Outcome};
 use crate::pack::{self, git_url, Pack, PackKind, PackRemote, PackSkill, RemoteError};
-use crate::ports::{OpContext, Runtime};
+use crate::ports::{OpContext, Runtime, ScopeFs};
 
 /// Input for `pack_add`.
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -420,7 +420,7 @@ fn pack_update_with_limit(
             let mut overwrites = unnamed;
             if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
                 let of = known_edits(&edited, &dotagents_edits, &skill.scope, method);
-                let losses = folders.loses_edits(rt, &skill.name, of, first_five);
+                let losses = folders.loses_edits(rt, &skill.name, of, false);
                 overwrites = losses.reasons.into_iter().next();
             }
             let skip = match pack.kind {
@@ -553,8 +553,7 @@ pub fn update_losses(
     let dotagents_edits = edit_check.ask_sources(rt, ctx)?;
     let losses = replaced.into_iter().map(|(request, folders)| {
         let of = known_edits(&edited, &dotagents_edits, &request.scope, request.method);
-        let Losses { reasons, found } =
-            folders.loses_edits(rt, &request.skill.0, of, |names| names.join(", "));
+        let Losses { reasons, found } = folders.loses_edits(rt, &request.skill.0, of, true);
         UpdateLosses {
             folders: folders.seen,
             reasons,
@@ -677,30 +676,31 @@ impl ReplacedFolders {
 
     /// Every reason this update would lose edits: in the skill itself, in the
     /// skills that the same `dotagents install` rewrites, or in an agent's own
-    /// copy that is not what the shared one is. `list` writes the names.
+    /// copy that is not what the shared one is. `name_all` names every skill,
+    /// also this one, so all skills of one install give the same reason.
     fn loses_edits<'a>(
         &self,
         rt: &Runtime,
         skill: &str,
         of: impl Fn(&str) -> Option<&'a Edits>,
-        list: impl Fn(&[&str]) -> String,
+        name_all: bool,
     ) -> Losses {
         let mut losses = Losses::default();
-        let reasons = &mut losses.reasons;
-        match of(skill) {
+        let mut own = match of(skill) {
             Some(Edits::Found) => {
-                reasons.push(EDITED.to_string());
                 losses.found = true;
+                Some(EDITED.to_string())
             }
             Some(Edits::NotChecked(why)) => {
-                reasons.push(format!("could not be checked for local edits: {why}"));
+                Some(format!("could not be checked for local edits: {why}"))
             }
-            None => {}
-        }
-        let own_edits = !reasons.is_empty();
+            None => None,
+        };
+        let own_edits = own.is_some();
         let mut found = Vec::new();
         let mut not_checked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        for (sibling, _) in self.shared_skills().filter(|(name, _)| *name != skill) {
+        let listed = |name: &str| name_all || name != skill;
+        for (sibling, _) in self.shared_skills().filter(|(name, _)| listed(name)) {
             match of(sibling) {
                 Some(Edits::Found) => found.push(sibling),
                 Some(Edits::NotChecked(why)) => {
@@ -709,21 +709,39 @@ impl ReplacedFolders {
                 None => {}
             }
         }
-        if !found.is_empty() {
-            reasons.push(format!(
-                "dotagents updates all its skills at once, and that would overwrite the local edits in {}",
-                list(&found)
+        // The names, when any is another skill. A list with this skill in it
+        // says its own reason too.
+        let mut list = |mut names: Vec<&str>| {
+            if !names.iter().any(|name| *name != skill) {
+                return None;
+            }
+            if names.contains(&skill) {
+                own = None;
+            }
+            if !name_all {
+                return Some(first_five(&names));
+            }
+            names.sort_unstable();
+            Some(names.join(", "))
+        };
+        if let Some(names) = list(found) {
+            losses.reasons.push(format!(
+                "dotagents updates all its skills at once, and that would overwrite the local edits in {names}"
             ));
             losses.found = true;
         }
         for (why, siblings) in not_checked {
-            reasons.push(format!(
-                "dotagents updates all its skills at once, and {} could not be checked for local edits: {why}",
-                list(&siblings)
-            ));
+            if let Some(names) = list(siblings) {
+                losses.reasons.push(format!(
+                    "dotagents updates all its skills at once, and {names} could not be checked for local edits: {why}"
+                ));
+            }
+        }
+        if let Some(own) = own {
+            losses.reasons.insert(0, own);
         }
         if let Some(copy) = self.other_copy(rt).filter(|_| !own_edits) {
-            reasons.push(copy);
+            losses.reasons.push(copy);
             losses.found = true;
         }
         losses
@@ -777,6 +795,14 @@ fn first_five(names: &[&str]) -> String {
     }
 }
 
+/// Whether `folder` holds the files with the tree hash `source`, leaving out
+/// the manual or automatic setting, which an update keeps.
+fn is_source(fs: &dyn ScopeFs, folder: &ExpectedFolder, source: &str) -> bool {
+    folder.tree_hash == source
+        || crate::invocation_setting::is_source_apart_from_setting(fs, &folder.path, source)
+            .unwrap_or(false)
+}
+
 /// What the check for local edits says about a dotagents skill that is not
 /// known to be as it was installed.
 enum Edits {
@@ -785,8 +811,8 @@ enum Edits {
     NotChecked(String),
 }
 
-/// One installed skill: its scope, its name, its path in the source, its hash here.
-type InstalledTree = (RootScope, String, String, String);
+/// One installed skill: its scope, its name, its path in the source, its folder as the plan saw it.
+type InstalledTree = (RootScope, String, String, ExpectedFolder);
 
 /// Looks for local edits in the folders `dotagents install` would rewrite:
 /// files that are not the ones their source has at the installed commit.
@@ -825,7 +851,6 @@ impl EditCheck {
         let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?;
         let edits = self.edits.entry(scope.clone()).or_default();
         for (name, folder) in unchecked {
-            let hash = folder.tree_hash.clone();
             let Some(row) = ledger.iter().find(|row| row.name == name) else {
                 let why = "dotagents did not install it, and its folder already has files";
                 edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
@@ -851,7 +876,7 @@ impl EditCheck {
                 let moved = !kept && sources.contains(&folder.path);
                 let same = |source: &PathBuf| {
                     crate::tree_hash::tree_hash_ignoring_junk(fs, source)
-                        .is_ok_and(|now| now == hash)
+                        .is_ok_and(|now| is_source(fs, folder, &now))
                 };
                 if moved {
                     let why = "agents.toml no longer names its folder as its source";
@@ -871,7 +896,7 @@ impl EditCheck {
                     scope.clone(),
                     row.name.clone(),
                     row.path.clone(),
-                    hash,
+                    folder.clone(),
                 ));
             } else {
                 let why = "dotagents recorded no Git commit for it";
@@ -887,6 +912,7 @@ impl EditCheck {
         rt: &Runtime,
         ctx: &OpContext,
     ) -> Result<BTreeMap<RootScope, BTreeMap<String, Edits>>, CoreError> {
+        let fs = rt.ports.fs.as_ref();
         let mut edits = self.edits;
         let compared = crate::skill_update_check::run_pooled_by(
             pack::CLONE_POOL_SIZE,
@@ -911,7 +937,7 @@ impl EditCheck {
                     .iter()
                     .zip(trees)
                     .map(|((_, _, _, installed), upstream)| {
-                        (*installed != upstream).then_some(Edits::Found)
+                        (!is_source(fs, installed, &upstream)).then_some(Edits::Found)
                     })
                     .collect(),
                 Err(error) => rows

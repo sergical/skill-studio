@@ -55,6 +55,7 @@ pub mod identity;
 pub mod install_targets;
 pub mod install_tools;
 pub mod invocation;
+pub(crate) mod invocation_setting;
 pub mod journal;
 pub mod listing_cost;
 pub mod listing_setting_edit;

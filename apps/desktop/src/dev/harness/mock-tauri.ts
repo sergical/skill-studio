@@ -2048,17 +2048,13 @@ export function installMockTauri(
               if (!copy) return { edited: false, checked: false, folders: [] };
               const folders = replacedFolders(name, copy);
               const edited = folders.filter((path) => editedOutsideApp.has(`${path}/SKILL.md`));
-              const others = edited.flatMap((path) => {
-                const other = path.slice(path.lastIndexOf("/") + 1);
-                return other === name ? [] : [other];
-              });
+              const names = edited.map((path) => path.slice(path.lastIndexOf("/") + 1)).sort();
               return {
                 edited: edited.length > 0,
                 checked: true,
-                reason:
-                  others.length > 0
-                    ? `dotagents updates all its skills at once, and that would overwrite the local edits in ${others.join(", ")}`
-                    : undefined,
+                reason: names.some((other) => other !== name)
+                  ? `dotagents updates all its skills at once, and that would overwrite the local edits in ${names.join(", ")}`
+                  : undefined,
                 folders: folders.map(checkedFolder),
               };
             });
