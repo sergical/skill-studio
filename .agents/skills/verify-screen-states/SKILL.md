@@ -75,9 +75,6 @@ Open each PNG. Do not sample. For every shot, check:
 - The page looks finished, not only correct. Start with the personas that have
   the least, and say how far down the window the content reaches at each size.
   A mostly empty window is a problem to report.
-- When one alignment or spacing problem is found, measure the same thing in
-  every section with a script: left edges, heading styles, gaps. A 32px offset
-  between sections a screen apart does not show in a screenshot.
 - A design choice you show to the owner includes a sparse setup, not only the
   fullest one.
 
@@ -88,10 +85,11 @@ Open each PNG. Do not sample. For every shot, check:
   counts. A control that looks pressable is pressable.
 - The same fact uses the same word everywhere on the screen.
 
-After a later edit, render again and compare the new shots with the inspected
-ones pixel by pixel (`pngjs` is installed). Open each shot that differs. An
-unchanged screen renders the same every time, so any difference is yours: a
-class cleanup that looked safe once moved the chart in 81 of 93 shots.
+After a later edit, render into a second `SCREEN_STATES` folder, because the same
+folder overwrites the shots you inspected. Compare the two pixel by pixel
+(`pngjs` is installed), on the same day, since the fixtures use today's date.
+Open each shot that differs. A class cleanup that looked safe once moved the
+chart in 81 of 93 shots.
 
 ## 3. Report
 
