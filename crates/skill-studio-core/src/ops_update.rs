@@ -1510,6 +1510,18 @@ fn files_the_tool_may_write(
         }
         InstallMethod::Dotagents => {
             watched.push((universal_root.to_path_buf(), Look::Names));
+            // A `*` source can bring a skill of any name, so the install can
+            // write over each folder there, also one that it never installed.
+            let others = rt.ports.fs.read_dir(universal_root).unwrap_or_default();
+            let others = others
+                .into_iter()
+                .filter(|entry| entry.kind == FileKind::Dir);
+            watched.extend(
+                others
+                    .map(|entry| universal_root.join(entry.name))
+                    .filter(|folder| !backup_targets.contains(folder))
+                    .map(|folder| (folder, Look::AnyWrite)),
+            );
             watched.extend(agent_folders.map(|folder| (folder, Look::Names)));
             // Plugins and subagents, which it writes before `agents.lock`.
             for name in ["plugins", "agents"] {
