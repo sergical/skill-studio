@@ -44,7 +44,8 @@ DTO schemas.
 - Repeat `--project <dir>` to name projects. Live scopes with no explicit
   projects use `HostProjectDiscovery`.
 
-When no choice is saved, the CLI sends crash reports and anonymized traces.
+When no choice is saved, the CLI sends crash reports, anonymized traces and
+anonymous usage counts.
 With telemetry on, agents can also send written feedback to the Skill Studio team
 through Sentry using `skill-studio feedback` or the MCP tool `send_feedback`, without
 a separate confirmation from Skill Studio.

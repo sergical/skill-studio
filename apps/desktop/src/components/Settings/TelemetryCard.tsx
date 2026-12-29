@@ -51,7 +51,9 @@ export function TelemetryCard() {
       }
     >
       <p className="m-0 max-w-prose text-small text-pretty text-text-tertiary">
-        Crash reports and performance timings exclude skill names, files, paths and your Mac’s name.
+        Sends crash reports, performance timings and anonymous usage counts. Usage counts say which
+        features are used, which agents you have, and whether Skill Studio was used this week. They
+        have no ID and never include skill names, contents, files, paths, project names or prompts.
         This setting also lets agents send written feedback about Skill Studio through Sentry
         without asking each time.
       </p>

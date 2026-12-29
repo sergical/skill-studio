@@ -513,6 +513,7 @@ const COMMAND_NAMES: &[&str] = &[
     "preview_skill_frontmatter_repair",
     "pull_fork_upstream",
     "read_installed_skill_md",
+    "record_usage_active",
     "register_skill_projects",
     "remove_skill",
     "remove_skill_project",
@@ -522,6 +523,7 @@ const COMMAND_NAMES: &[&str] = &[
     "restore_moved_deployment",
     "restore_skill_event",
     "save_harnesses_choice",
+    "save_usage_notice_shown",
     "scan_skills",
     "search_skills",
     "send_webview_envelope",
@@ -547,6 +549,7 @@ const COMMAND_NAMES: &[&str] = &[
     "update_all_skills",
     "update_plugin",
     "update_skill",
+    "usage_notice_due",
     "write_installed_skill_md_if_unchanged",
 ];
 

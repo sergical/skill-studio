@@ -1,0 +1,18 @@
+// ============================================================================
+// usage-notice - someone who turned telemetry on before it included usage
+// counts is told once, and can turn it off from the notice.
+// ============================================================================
+
+import { expect, test } from "@playwright/test";
+import { openSidebarPage } from "./app-harness";
+
+test("turning telemetry off from the usage counts notice shows it off in Settings", async ({
+  page,
+}) => {
+  await page.goto("/?usage-notice&returning=1");
+  const turnOff = page.getByRole("button", { name: "Turn off", exact: true });
+  await turnOff.click();
+  await expect(turnOff).toHaveCount(0);
+  await openSidebarPage(page, "Settings");
+  await expect(page.getByRole("switch", { name: "Telemetry" })).not.toBeChecked();
+});

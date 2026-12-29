@@ -24,11 +24,19 @@ Messages and descriptions can be up to 4,096 characters. Skill Studio replaces y
 
 ## Turn off desktop telemetry
 
-On the welcome screen, **Send crash reports and performance timings** starts on. Switch it off before you select **Continue**. Later, open **Settings** and turn off the **Telemetry** switch. The switch shows the saved setting. Turn it on again in Settings to resume sending reports. The app also stays off when `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1` or `CI` is set where it starts.
+On the welcome screen, **Send crash reports, performance timings and anonymous usage counts** starts on. Switch it off before you select **Continue**. Later, open **Settings** and turn off the **Telemetry** switch. The switch shows the saved setting. Turn it on again in Settings to resume sending reports. The app also stays off when `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1` or `CI` is set where it starts.
 
 With telemetry enabled, the app sends reports to Sentry. Crash and app-interface error reports carry the app release, error type, code location and scrubbed stack frames. Rust crash reports can also include OS, CPU and runtime details. Performance reports carry timestamps and durations for named app operations, commands and views, along with step timings, status and error codes. Background refresh timings are sampled. Reports also say how many agents you have, and about how many skills and projects: 0, 1, 10, 50, 200 or 500 and up.
 
 The reports leave out skill names and contents, local skill and project paths, session transcripts, user and machine names, command arguments, and free-form error text. Skill Studio sends code filenames and function names to locate errors. The CLI and MCP server send the same reports when no choice is saved. A choice saved in the app, or with `skill-studio telemetry off`, stays off. A CLI or MCP process also stays off when `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1`, or `CI` is set. The first CLI run that sends prints one line on stderr saying what is sent and how to turn it off. The MCP server says the same in its instructions and does not print that line.
+
+## Usage counts
+
+With telemetry on, the app, the CLI and the MCP server send anonymous usage counts. They say which features are used, which agents you have, and whether Skill Studio was used this week. They have no ID and never include skill names, contents, files, paths, project names or prompts.
+
+To see whether people keep using Skill Studio, your Mac remembers the week it was first used and sends how many weeks ago that was: 0, 1, 2, 3, 4 to 7, or 8 and more. Nothing in a count links it to last week's count or to your other reports. The dates stay on your Mac, in `~/.local/share/skill-studio/usage.json`.
+
+If you turned telemetry on before it included usage counts, the app asks first and sends no counts until you answer. The CLI prints its notice again before its first count. Every switch that turns telemetry off turns usage counts off too.
 
 ## This website
 

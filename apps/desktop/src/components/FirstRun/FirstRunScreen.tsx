@@ -173,7 +173,9 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
 
               <div className="space-y-1">
                 <label className="flex cursor-pointer items-center justify-between gap-3">
-                  <span className="text-sm">Send crash reports and performance timings</span>
+                  <span className="text-sm">
+                    Send crash reports, performance timings and anonymous usage counts
+                  </span>
                   <Switch
                     checked={telemetryEnabled}
                     onCheckedChange={setTelemetryEnabled}
@@ -182,9 +184,11 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                   />
                 </label>
                 <p id="telemetry-help" className="text-sm text-text-secondary">
-                  These reports exclude skill names, files, paths and your Mac’s name. This also
-                  lets agents send written feedback about Skill Studio through Sentry without asking
-                  each time. Change it any time in Settings.
+                  Usage counts say which features are used, which agents you have, and whether Skill
+                  Studio was used this week. They have no ID and never include skill names,
+                  contents, files, paths, project names or prompts. This also lets agents send
+                  written feedback about Skill Studio through Sentry without asking each time.
+                  Change it any time in Settings.
                 </p>
               </div>
             </div>

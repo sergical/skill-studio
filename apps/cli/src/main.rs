@@ -684,7 +684,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Turn crash reports, anonymized traces and agent feedback on or off.
+    /// Turn crash reports, anonymized traces, usage counts and agent feedback on or off.
     Telemetry {
         #[command(subcommand)]
         action: TelemetryCommand,
@@ -881,12 +881,16 @@ struct BatchTargets {
 
 #[derive(clap::Subcommand)]
 enum TelemetryCommand {
-    /// Allow crash reports, anonymized traces and agent feedback.
+    /// Allow crash reports, anonymized traces, usage counts and agent feedback.
     On,
-    /// Block crash reports, traces and agent feedback.
+    /// Block crash reports, traces, usage counts and agent feedback.
     Off,
     /// Show whether telemetry and agent feedback are enabled.
     Status,
+    /// Mark this Mac's usage counts as coming from someone who works on Skill
+    /// Studio, so they can be left out of the totals.
+    #[command(hide = true)]
+    Internal,
 }
 
 #[derive(clap::Subcommand)]
@@ -1202,6 +1206,7 @@ fn main() -> ExitCode {
     } else {
         false
     };
+    let counts_as_use = !matches!(cli.command, Command::Telemetry { .. });
     let _telemetry_guard = skill_studio_host::telemetry::init(
         skill_studio_host::telemetry::Surface::Cli,
         env!("CARGO_PKG_VERSION"),
@@ -1213,6 +1218,9 @@ fn main() -> ExitCode {
     let Some(timing) = skill_studio_host::telemetry::Invocation::start() else {
         return dispatch(cli);
     };
+    if counts_as_use {
+        skill_studio_host::telemetry::record_active(&scope::data_root());
+    }
     let status = timing.span.enter(|| dispatch(cli));
     timing.finish(
         "cli.command",
@@ -3326,6 +3334,10 @@ fn run_telemetry(action: &TelemetryCommand) -> ExitCode {
         }
         TelemetryCommand::Off => {
             skill_studio_host::telemetry::save_telemetry_enabled(&home, &leases, false)
+        }
+        TelemetryCommand::Internal => {
+            skill_studio_host::telemetry::mark_internal(&scope::data_root())
+                .map_err(|error| error.to_string())
         }
     };
     if let Err(error) = saved {

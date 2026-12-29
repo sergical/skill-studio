@@ -23,6 +23,7 @@ mod command_failure;
 mod command_span;
 mod feedback;
 mod structured_logs;
+mod usage;
 mod webview;
 pub use command_failure::CommandFailure;
 pub use command_span::{
@@ -34,6 +35,7 @@ pub use feedback::{
 pub use structured_logs::{
     record_desktop_data_folder, record_desktop_startup, record_desktop_update_check,
 };
+pub use usage::{mark_internal, record_active};
 pub use webview::{WebviewBundle, WebviewItem, WebviewTelemetry, WEBVIEW_ERROR_CAP};
 
 /// Run-time fallback for the compile-time DSN; see [`resolve_dsn`].
@@ -1086,6 +1088,9 @@ struct SkillStudioSettings {
     error_reporting_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     telemetry_notice_shown: Option<bool>,
+    /// Which [`TELEMETRY_NOTICE`] was printed. Absent for the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    telemetry_notice_version: Option<u32>,
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -1118,10 +1123,16 @@ pub fn consent_from_registry(home: &Path) -> bool {
     saved_telemetry(home).allows()
 }
 
+/// Raise this when [`TELEMETRY_NOTICE`] names something new, so people who saw
+/// the old notice see the new one before the new thing is sent.
+/// 2 added usage counts.
+const TELEMETRY_NOTICE_VERSION: u32 = 2;
+
 /// One line on the first CLI run that sends, and the same facts in the MCP
 /// server instructions. Stdout of the MCP server stays the JSON-RPC stream.
 pub const TELEMETRY_NOTICE: &str = "\
-Skill Studio sends crash reports and anonymized traces. They leave out skill names, paths, arguments, and your name. \
+Skill Studio sends crash reports, anonymized traces and anonymous usage counts. \
+They leave out skill names, contents, paths, project names, prompts, arguments, and your name. \
 Agents can also send written feedback about Skill Studio through Sentry without a separate prompt. \
 Turn this off with `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0, or DO_NOT_TRACK=1.";
 
@@ -1196,15 +1207,17 @@ pub fn dsn_available() -> bool {
     resolve_dsn(compiled_dsn(), std::env::var(DSN_ENV_VAR).ok()).is_some()
 }
 
-/// Records the one-time CLI notice when it has not been saved yet.
+/// Records the CLI notice when this version of it has not been saved yet.
 /// [`NoticeRecord::Failed`] means this run must not send: the notice could
 /// not be written, so the user has not been told.
 pub fn record_cli_notice(home: &Path, lease_root: &Path) -> NoticeRecord {
     let recorded = update_settings(home, lease_root, |settings| {
-        if settings.telemetry_notice_shown == Some(true) {
+        if settings.telemetry_notice_version >= Some(TELEMETRY_NOTICE_VERSION) {
             return false;
         }
+        // Builds before version 2 read only this key.
         settings.telemetry_notice_shown = Some(true);
+        settings.telemetry_notice_version = Some(TELEMETRY_NOTICE_VERSION);
         true
     });
     match recorded {

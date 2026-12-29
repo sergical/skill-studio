@@ -137,9 +137,44 @@ fn set_telemetry_enabled_at_with(
 ) -> Result<(), String> {
     super::skill_fork_registry::update_fork_registry(home, |registry| {
         registry.telemetry_enabled = enabled;
+        registry.usage_notice_shown = true;
     })?;
     consent.set(skill_studio_host::telemetry::consent_with_env(enabled, env));
     Ok(())
+}
+
+/// Whether to tell this person that telemetry now includes usage counts: they
+/// finished the welcome screen and left telemetry on before counts existed.
+#[allow(clippy::needless_pass_by_value)] // Tauri's command extractor requires owned arguments.
+#[tauri::command(async)]
+pub fn usage_notice_due(state: tauri::State<'_, TelemetryState>) -> bool {
+    let sends = state.consent.enabled() && state.guard.lock().is_ok_and(|guard| guard.is_some());
+    sends
+        && dirs::home_dir()
+            .and_then(|home| super::skill_fork_registry::read_fork_registry(&home).ok())
+            .is_some_and(|registry| registry.harnesses.is_some() && !registry.usage_notice_shown)
+}
+
+/// Remembers that this person has seen the notice about usage counts.
+#[tauri::command(async)]
+pub fn save_usage_notice_shown() -> Result<(), String> {
+    let home = dirs::home_dir().ok_or("Could not find home directory")?;
+    super::skill_fork_registry::update_fork_registry(&home, |registry| {
+        registry.usage_notice_shown = true;
+    })
+}
+
+/// Counts the app as used this week. The webview calls it after a click or a
+/// key press, so an app left open does not count. Not timed: a count that made
+/// its own timing record would arrive next to one.
+#[tauri::command(async)]
+pub fn record_usage_active() {
+    let told = dirs::home_dir()
+        .and_then(|home| super::skill_fork_registry::read_fork_registry(&home).ok())
+        .is_some_and(|registry| registry.usage_notice_shown);
+    if told {
+        skill_studio_host::telemetry::record_active(&super::core_runtime::data_root());
+    }
 }
 
 /// Whether Settings can deliver a message, independent of the saved telemetry switch.

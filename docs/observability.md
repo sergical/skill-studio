@@ -21,6 +21,16 @@ CLI and MCP telemetry is on when no choice is saved. A saved off, `SKILL_STUDIO_
 
 Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DSN` from GitHub repository variables. Local builds accept the same variables at runtime. Marketing uses `VITE_SENTRY_DSN` at build time and a matching `SENTRY_DSN` in its tunnel Worker. The API Worker reads its own `SENTRY_DSN` binding. Debug-file uploads use a separate auth token.
 
+### Usage counts
+
+`skill_studio.usage.week_active` counts each surface once per week (Monday, UTC), after a CLI command, an MCP tool call, or a click or key press in the app. Attributes: `surface`, `weeks_since_first_use` (`0`, `1`, `2`, `3`, `4-7`, `8+`), `first_this_week` and `internal`. There is no ID: the Mac keeps its first week in `usage.json` in the data folder and sends only the distance to it. Each count has a trace of its own, so it cannot be joined to other telemetry.
+
+- Active Macs in a week: sum where `first_this_week` is true.
+- Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.
+- Leave out our own Macs: filter `internal` to false. Run `skill-studio telemetry internal` once on each Mac of someone who works on Skill Studio. It is hidden from `--help`.
+- The first week of a Mac that used Skill Studio before counts existed comes from the creation date of its data folder.
+- Homes under the system's temporary folder and runs with `--home` or `--fixture` send no counts.
+
 ## Alerts
 
 The [alert definitions](observability/launch-alerts.json) record three workflows and eleven metric monitors read back from Sentry. Each key is the live ID. The four issue monitors attached to the first workflow are the projects’ built-in error monitors.
