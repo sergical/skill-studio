@@ -3917,7 +3917,7 @@ fn run_turn_on(
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
     finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {
         let in_project = !scope.project_paths().is_empty();
-        receipts_text::turned_on(outcome, &copy, in_project, &rt.scope.projects, view)
+        receipts_text::turned_on(outcome, &copy, in_project, view)
     })
 }
 
