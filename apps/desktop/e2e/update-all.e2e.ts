@@ -400,8 +400,9 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
 
   await page.evaluate((fork) => window.__harness!.holdPull(fork, false), name);
   await openSkillPage(page, name);
-  await page.getByRole("button", { name: "Pull latest", exact: true }).click();
-  await expect(page.getByText("Updated 1 files")).toBeVisible();
+  const pullLatest = page.getByRole("button", { name: "Pull latest", exact: true });
+  await pullLatest.click();
+  await expect(pullLatest).toHaveCount(0);
   await backHome(page);
   await expect.poll(() => updatesOnHome(page)).toBe(shown - 2);
 });

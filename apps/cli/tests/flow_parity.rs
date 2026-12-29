@@ -616,6 +616,15 @@ esac
         std::fs::write(&draft, format!("{resolved}=======\n")).unwrap();
         assert_eq!(pull()["data"]["conflicts"], json!(["SKILL.md"]));
         std::fs::write(&draft, &resolved).unwrap();
+        // A draft Pull cannot read can hold edits, so it stays.
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o000);
+        assert_eq!(pull()["status"], "error");
+        mode(0o644);
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
         let pulled = pull();
         assert_eq!(pulled["data"]["conflicts"], json!([]), "{pulled}");
         assert_eq!(
