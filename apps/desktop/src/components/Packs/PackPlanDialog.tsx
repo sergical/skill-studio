@@ -232,9 +232,9 @@ export function PackPlanDialog({ intent, onClose }: PackPlanDialogProps) {
   const toRun = state.phase === "planned" || running ? plannedCount(state.plan) : 0;
   const finished = state.phase === "done" || state.phase === "failed";
   const steps = report ? report.steps : [];
-  const heldForks = steps
-    .filter((step) => step.state.state === "skipped" && step.conflicts?.length)
-    .map((step) => step.skill);
+  const heldForks = steps.flatMap((step) =>
+    step.state.state === "skipped" && step.conflicts?.length ? [step.skill] : [],
+  );
   const groups = groupSteps(steps);
   const showScope = new Set(steps.map(scopeKey)).size > 1;
   const labels = showScope ? scopeLabels(steps) : null;
