@@ -306,7 +306,7 @@ pub(crate) fn find_nested_symlink(fs: &dyn ScopeFs, dir: &Path) -> Option<PathBu
 }
 
 /// Runs `owner_kind`'s `remove` argv for `names` through the spawner port.
-/// What it left on disk is [`check_cli_removed`]'s to say.
+/// What it left on disk is [`removal_progress`]'s to say.
 fn remove_via_cli(
     rt: &Runtime,
     ctx: &OpContext,

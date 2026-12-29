@@ -6895,9 +6895,10 @@ fn restore_event_body(
         return Ok(outcome);
     }
     let mut recovered_inverse = inverse.clone();
-    let is_remove = target.kind() == Some(crate::events::EventKind::Remove);
+    let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
+        && target.status != crate::events::EventStatus::Done;
     if target.status == crate::events::EventStatus::Interrupted
-        && (is_remove || target.payload["split_copies"] == true)
+        && (stopped_remove || target.payload["split_copies"] == true)
     {
         let fs = rt.ports.fs.as_ref();
         if let Some(backup) = &target.backup_dir {
@@ -6905,7 +6906,7 @@ fn restore_event_body(
             for entry in &manifest.entries {
                 let live = crate::events::fingerprint_path(fs, &entry.original)?;
                 // A remove that was cut off had only deleted, so a missing path is its work.
-                if live != entry.fingerprint && !(is_remove && live.is_none()) {
+                if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
                     continue;
                 }
                 let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
@@ -7635,12 +7636,13 @@ fn restore_event_body(
                     .map_err(|e| CoreError::io(&path, e)),
                 Err(_) => Ok(()),
             },
-            // Already as saved, such as a folder a stopped remove never reached.
-            // Read now: a fork's installer may have replaced the folder above.
+            // A folder a stopped remove left whole. Only for that: a fingerprint
+            // has no file modes, which another change may have to put back.
             (None, Some(_), _)
-                if crate::events::fingerprint_path(fs, &path).is_ok_and(|live| {
-                    live.as_ref().map(Fingerprint::bare_hex) == pre.as_deref()
-                }) =>
+                if stopped_remove
+                    && crate::events::fingerprint_path(fs, &path).is_ok_and(|live| {
+                        live.as_ref().map(Fingerprint::bare_hex) == pre.as_deref()
+                    }) =>
             {
                 Ok(())
             }
@@ -7828,8 +7830,9 @@ fn restore_event_body(
             .flat_map(|manifest| &manifest.entries)
             .find(|entry| &entry.original == other_path)
             .and_then(|entry| entry.fingerprint.as_ref());
-        // Already as saved: a write could only fail, such as in a read-only folder.
-        if saved.is_some()
+        // A copy a stopped remove left whole: a write could only fail, such as in a read-only folder.
+        if stopped_remove
+            && saved.is_some()
             && crate::events::fingerprint_path(fs, other_path)
                 .is_ok_and(|live| live.as_ref() == saved)
         {
