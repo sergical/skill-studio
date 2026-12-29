@@ -665,14 +665,17 @@ fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
 }
 
 /// A folder beside a planned path whose name the CLI takes for `skill`. It ignores case and reads
-/// `_` as `-`, then writes the folder that the pack's own name gives: `core_test` for `core-test`.
+/// a run of `_` and `-` as one `-`, then writes the folder that the pack's own name gives: `core_test` for `core-test`.
 fn folder_the_cli_takes_for(
     fs: &dyn ScopeFs,
     planned: &[PathBuf],
     skill: &SkillName,
 ) -> Option<PathBuf> {
     let as_the_cli_reads = |name: &str| {
-        let words: Vec<&str> = name.split('_').filter(|word| !word.is_empty()).collect();
+        let words: Vec<&str> = name
+            .split(['_', '-'])
+            .filter(|word| !word.is_empty())
+            .collect();
         words.join("-").to_lowercase()
     };
     let wanted = as_the_cli_reads(&skill.0);

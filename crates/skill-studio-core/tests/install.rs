@@ -907,7 +907,7 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
         let err = ops::install(&rt, &ctx(), &req).expect_err(source);
         assert!(err.message.contains("source address"), "{source}: {err}");
     }
-    for (mine, asked) in [("review", "Review"), ("core_test", "core-test")] {
+    for (mine, asked) in [("review", "Review"), ("core_-test", "core-test")] {
         let mine = home.join(".agents/skills").join(mine).join("SKILL.md");
         std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
         std::fs::write(&mine, "my own copy").unwrap();
