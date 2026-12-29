@@ -3882,29 +3882,21 @@ export interface LocalEditsDto {
    */
   checked: boolean;
   /**
-   * Set when it is more than edits to the skill itself.
+   * Everything the update would replace, without a final period. Set when
+   * that is more than edits to the skill itself: a dotagents update
+   * rewrites all its skills.
    */
-  other_loss?: UpdateLossDto | null;
+  reason?: string | null;
+  /**
+   * True when no edit was found but some files could not be compared.
+   */
+  unsure?: boolean;
   /**
    * The folders an update of this target replaces, as they are now. Update
    * takes them back as its `approved_folders` and refuses a folder that is
    * not among them or differs by then.
    */
   folders: ExpectedFolder[];
-}
-/**
- * What an update replaces beyond the skill's own edits. A dotagents update
- * rewrites all its skills, so it can replace edits in others.
- */
-export interface UpdateLossDto {
-  /**
-   * The skill to update.
-   */
-  skill_name: string;
-  /**
-   * Everything the update would replace, without a final period.
-   */
-  reason: string;
 }
 /**
  * One folder an update replaces, with the tree hash it had when the caller

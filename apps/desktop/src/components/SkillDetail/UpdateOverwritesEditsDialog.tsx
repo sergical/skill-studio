@@ -14,6 +14,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@skill-studio/ui";
+import type { NamedEditLoss } from "../../lib/skill-lifecycle-target";
 
 /** The pending "Update will replace your edits" choice: the dialog is open while `skillNames` is not empty. */
 export interface UpdatePrompt {
@@ -21,8 +22,8 @@ export interface UpdatePrompt {
   /** False when none of the edited skills can be forked here. */
   canFork: boolean;
   unforkableSkillNames: string[];
-  /** By skill name, what an update replaces beyond the skill's own edits. */
-  reasons: ReadonlyMap<string, string>;
+  /** One entry per install whose update would replace edits. */
+  losses: readonly NamedEditLoss[];
   fork: (unforkable?: "skip" | "overwrite") => void;
   overwrite: () => void;
   cancel: () => void;
@@ -39,9 +40,16 @@ function forkCopy(skillNames: string[], isBulk: boolean): string {
 const FORK_LIMIT =
   "Fork works only for a skills.sh skill in the shared Global folder, with no independent agent copies.";
 
-/** `names` cannot be forked. One with a reason says it; the others were edited themselves. */
-function noForkCopy(names: string[], reasons: ReadonlyMap<string, string>): string {
-  const edited = names.filter((name) => !reasons.has(name));
+/**
+ * `losses` are of skills that cannot be forked. One with a reason says it, once for all installs
+ * that share it; the others were edited themselves.
+ */
+function noForkCopy(losses: readonly NamedEditLoss[]): string {
+  const edited = losses.flatMap(({ label, reason }) => (reason === null ? [label] : []));
+  const byReason = new Map<string, string[]>();
+  for (const { label, reason } of losses) {
+    if (reason !== null) byReason.set(reason, [...(byReason.get(reason) ?? []), label]);
+  }
   const [it, cannot] = edited.length === 1 ? ["it", "It"] : ["them", "They"];
   return [
     ...(edited.length > 0
@@ -49,18 +57,16 @@ function noForkCopy(names: string[], reasons: ReadonlyMap<string, string>): stri
           `You changed ${edited.join(", ")} after you installed ${it}. ${cannot} cannot be forked here. ${FORK_LIMIT}`,
         ]
       : []),
-    ...names.flatMap((name) => (reasons.has(name) ? [`${name}: ${reasons.get(name)}.`] : [])),
+    ...[...byReason].map(([reason, labels]) => `${labels.join(", ")}: ${reason}.`),
   ].join(" ");
 }
-
-const NO_REASONS: ReadonlyMap<string, string> = new Map();
 
 export function UpdateOverwritesEditsDialog({
   skillNames,
   isBulk,
   canFork,
   unforkableSkillNames = [],
-  reasons = NO_REASONS,
+  losses,
   onFork,
   onOverwrite,
   onCancel,
@@ -71,25 +77,29 @@ export function UpdateOverwritesEditsDialog({
   isBulk: boolean;
   canFork: boolean;
   unforkableSkillNames?: string[];
-  reasons?: ReadonlyMap<string, string>;
+  losses: readonly NamedEditLoss[];
   onFork: (unforkable: "skip" | "overwrite") => void;
   onOverwrite: () => void;
   onCancel: () => void;
 }) {
   const unforkableNames = new Set(unforkableSkillNames);
   const forkableNames = skillNames.filter((name) => !unforkableNames.has(name));
+  const unforkable = losses.filter((loss) => unforkableNames.has(loss.skillName));
+  const isUnsure = losses.length > 0 && losses.every((loss) => loss.unsure);
   return (
     <AlertDialog open={skillNames.length > 0} onOpenChange={(open) => !open && onCancel()}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Update will replace your edits</AlertDialogTitle>
-          <AlertDialogDescription>
+          <AlertDialogTitle>
+            {isUnsure ? "Update may replace your edits" : "Update will replace your edits"}
+          </AlertDialogTitle>
+          <AlertDialogDescription className="max-h-[50vh] overflow-y-auto">
             {canFork
               ? forkCopy(forkableNames, isBulk)
-              : `${noForkCopy(skillNames, reasons)} Updating will overwrite your edits.`}
+              : `${noForkCopy(losses)} ${isUnsure ? "Updating may replace edits." : "Updating will overwrite your edits."}`}
             {canFork &&
               unforkableSkillNames.length > 0 &&
-              ` ${noForkCopy(unforkableSkillNames, reasons)} Skip ${unforkableSkillNames.length === 1 ? "it" : "them"}, or overwrite the edits.`}
+              ` ${noForkCopy(unforkable)} Skip ${unforkableSkillNames.length === 1 ? "it" : "them"}, or overwrite the edits.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

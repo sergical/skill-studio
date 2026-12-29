@@ -420,7 +420,8 @@ fn pack_update_with_limit(
             let mut overwrites = unnamed;
             if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
                 let of = known_edits(&edited, &dotagents_edits, &skill.scope, method);
-                overwrites = folders.loses_edits(rt, &skill.name, of).into_iter().next();
+                let losses = folders.loses_edits(rt, &skill.name, of, first_five);
+                overwrites = losses.reasons.into_iter().next();
             }
             let skip = match pack.kind {
                 PackKind::Plugin => Some(format!(
@@ -520,8 +521,12 @@ pub struct UpdateLosses {
     /// left out, so an update that expects these folders refuses it.
     pub folders: Vec<ExpectedFolder>,
     /// Why it would lose edits, in the words [`pack_update`] skips a skill
-    /// with. Empty when it loses none; [`EDITED`] is the skill's own edits.
+    /// with, but naming every skill. Empty when it loses none; [`EDITED`] is
+    /// the skill's own edits.
     pub reasons: Vec<String>,
+    /// Whether an edit was found. Without one, `reasons` says what could not
+    /// be compared.
+    pub found: bool,
 }
 
 /// What each of `requests` would lose, by the comparison [`pack_update`]
@@ -533,7 +538,6 @@ pub fn update_losses(
 ) -> Result<Vec<UpdateLosses>, CoreError> {
     let mut hashes = BTreeMap::new();
     let mut edit_check = EditCheck::default();
-    let edited = pack::read_installed(rt, ctx, None, None)?.edited();
     let mut replaced = Vec::new();
     for request in requests {
         let folders = ReplacedFolders::of_request(rt, request, &mut hashes);
@@ -542,12 +546,19 @@ pub fn update_losses(
         }
         replaced.push((request, folders));
     }
+    // After the folders were hashed: an edit saved from here on is either
+    // found, or its folder no longer matches and the update refuses it.
+    let scopes = requests.iter().map(|r| r.scope.clone()).collect();
+    let edited = pack::read_installed_in(rt, ctx, scopes)?.edited();
     let dotagents_edits = edit_check.ask_sources(rt, ctx)?;
     let losses = replaced.into_iter().map(|(request, folders)| {
         let of = known_edits(&edited, &dotagents_edits, &request.scope, request.method);
+        let Losses { reasons, found } =
+            folders.loses_edits(rt, &request.skill.0, of, |names| names.join(", "));
         UpdateLosses {
-            reasons: folders.loses_edits(rt, &request.skill.0, of),
             folders: folders.seen,
+            reasons,
+            found,
         }
     });
     Ok(losses.collect())
@@ -580,6 +591,13 @@ struct StepOwner {
     /// The folders it replaces as the plan saw them. An edit saved after
     /// that stops the update.
     expected: Vec<ExpectedFolder>,
+}
+
+/// Why one update would lose edits, and whether any edit was really found.
+#[derive(Default)]
+struct Losses {
+    reasons: Vec<String>,
+    found: bool,
 }
 
 /// Every folder one update replaces.
@@ -659,16 +677,21 @@ impl ReplacedFolders {
 
     /// Every reason this update would lose edits: in the skill itself, in the
     /// skills that the same `dotagents install` rewrites, or in an agent's own
-    /// copy that is not what the shared one is.
+    /// copy that is not what the shared one is. `list` writes the names.
     fn loses_edits<'a>(
         &self,
         rt: &Runtime,
         skill: &str,
         of: impl Fn(&str) -> Option<&'a Edits>,
-    ) -> Vec<String> {
-        let mut reasons = Vec::new();
+        list: impl Fn(&[&str]) -> String,
+    ) -> Losses {
+        let mut losses = Losses::default();
+        let reasons = &mut losses.reasons;
         match of(skill) {
-            Some(Edits::Found) => reasons.push(EDITED.to_string()),
+            Some(Edits::Found) => {
+                reasons.push(EDITED.to_string());
+                losses.found = true;
+            }
             Some(Edits::NotChecked(why)) => {
                 reasons.push(format!("could not be checked for local edits: {why}"));
             }
@@ -676,12 +699,12 @@ impl ReplacedFolders {
         }
         let own_edits = !reasons.is_empty();
         let mut found = Vec::new();
-        let mut not_checked = None;
+        let mut not_checked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (sibling, _) in self.shared_skills().filter(|(name, _)| *name != skill) {
             match of(sibling) {
                 Some(Edits::Found) => found.push(sibling),
                 Some(Edits::NotChecked(why)) => {
-                    not_checked.get_or_insert((sibling, why));
+                    not_checked.entry(why).or_default().push(sibling);
                 }
                 None => {}
             }
@@ -689,18 +712,21 @@ impl ReplacedFolders {
         if !found.is_empty() {
             reasons.push(format!(
                 "dotagents updates all its skills at once, and that would overwrite the local edits in {}",
-                first_five(&found)
+                list(&found)
             ));
+            losses.found = true;
         }
-        if let Some((sibling, why)) = not_checked {
+        for (why, siblings) in not_checked {
             reasons.push(format!(
-                "dotagents updates all its skills at once, and {sibling} could not be checked for local edits: {why}"
+                "dotagents updates all its skills at once, and {} could not be checked for local edits: {why}",
+                list(&siblings)
             ));
         }
-        if !own_edits {
-            reasons.extend(self.other_copy(rt));
+        if let Some(copy) = self.other_copy(rt).filter(|_| !own_edits) {
+            reasons.push(copy);
+            losses.found = true;
         }
-        reasons
+        losses
     }
 
     /// Says which agent's own copy is not what the shared one is.

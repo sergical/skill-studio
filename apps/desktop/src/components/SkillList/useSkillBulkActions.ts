@@ -15,6 +15,7 @@ import {
   EditCheckFailed,
   NO_EDIT_LOSSES,
   editCheckFailed,
+  namedEditLosses,
   partitionForkableSkills,
   recordCheckedFolders,
   skillRemovalChoices,
@@ -191,7 +192,7 @@ export function useSkillBulkActions(
     skillNames: pending.edited.map((skill) => skill.name),
     canFork: editedChoices.forkable.length > 0,
     unforkableSkillNames: editedChoices.unforkable.map((skill) => skill.name),
-    reasons: pending.losses.reasons,
+    losses: namedEditLosses(pending.edited, pending.losses),
     fork: (unforkable = "overwrite") => {
       setPending(null);
       const forkNames = new Set(editedChoices.forkable.map((skill) => skill.name));

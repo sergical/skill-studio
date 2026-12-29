@@ -19,20 +19,22 @@ use skill_studio_core::pack_action::{UpdateLosses, EDITED};
 use skill_studio_core::ports::{OpContext, Runtime};
 use tauri::Manager;
 
-use super::skill_dto::{LifecycleTarget, LocalEditsDto, UpdateLossDto};
+use super::skill_dto::{LifecycleTarget, LocalEditsDto};
 use super::skill_lifecycle;
 use super::skill_refresh::SkillRefreshState;
 
 /// The verdict for a target that Update takes.
-fn verdict(request: &UpdateRequest, losses: UpdateLosses) -> LocalEditsDto {
-    let UpdateLosses { folders, reasons } = losses;
+fn verdict(losses: UpdateLosses) -> LocalEditsDto {
+    let UpdateLosses {
+        folders,
+        reasons,
+        found,
+    } = losses;
     LocalEditsDto {
         edited: !reasons.is_empty(),
         checked: true,
-        other_loss: (!reasons.is_empty() && reasons != [EDITED]).then(|| UpdateLossDto {
-            skill_name: request.skill.0.clone(),
-            reason: reasons.join("; "),
-        }),
+        reason: (!reasons.is_empty() && reasons != [EDITED]).then(|| reasons.join("; ")),
+        unsure: !reasons.is_empty() && !found,
         folders,
     }
 }
@@ -47,7 +49,8 @@ fn not_checked(rt: &Runtime, folder: Option<PathBuf>) -> LocalEditsDto {
     LocalEditsDto {
         edited: false,
         checked: false,
-        other_loss: None,
+        reason: None,
+        unsure: false,
         folders: folder.and_then(hash).into_iter().collect(),
     }
 }
@@ -94,10 +97,7 @@ pub async fn skill_local_edits(
         } else {
             skill_studio_core::ops::update_losses(&rt, &ctx, &requests).map_err(|e| e.message)?
         };
-        let mut verdicts = requests
-            .iter()
-            .zip(losses)
-            .map(|(request, losses)| verdict(request, losses));
+        let mut verdicts = losses.into_iter().map(verdict);
         // One verdict per request, so the list never runs out.
         Ok(planned
             .into_iter()

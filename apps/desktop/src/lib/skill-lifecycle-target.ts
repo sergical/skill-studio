@@ -564,15 +564,60 @@ export interface CheckedFolders {
   losses: () => EditLosses;
 }
 
-/** What the edit check says an update would replace. */
-export interface EditLosses {
-  /** Owners whose update replaces edits. */
-  owners: ReadonlySet<string>;
-  /** By skill name, why, when it is more than edits to the skill itself. */
-  reasons: ReadonlyMap<string, string>;
+/** What the update of one install would replace. */
+interface EditLoss {
+  /** Why, when it is more than edits to the skill itself. */
+  reason: string | null;
+  /** True when no edit was found but some files could not be compared. */
+  unsure: boolean;
 }
 
-export const NO_EDIT_LOSSES: EditLosses = { owners: new Set(), reasons: new Map() };
+/** The installs whose update would replace edits, by the owner (or deployment) checked. */
+export type EditLosses = ReadonlyMap<string, EditLoss>;
+
+export const NO_EDIT_LOSSES: EditLosses = new Map();
+
+/** An `EditLoss` as the edits dialog names it. */
+export interface NamedEditLoss extends EditLoss {
+  skillName: string;
+  /** The skill, and where it is installed when that is not clear. */
+  label: string;
+}
+
+const lossesOf = (
+  skill: Pick<InstalledSkill, "deployments" | "update_owner_ids">,
+  losses: EditLosses,
+) => {
+  const own = new Set([
+    ...skill.update_owner_ids,
+    ...skill.deployments.flatMap((deployment) => [deployment.id, deployment.owner_id ?? ""]),
+  ]);
+  return [...losses].filter(([key]) => own.has(key));
+};
+
+/** Every install of `skills` whose update would replace edits, one entry per install. */
+export function namedEditLosses(
+  skills: readonly Pick<InstalledSkill, "name" | "deployments" | "update_owner_ids">[],
+  losses: EditLosses,
+): NamedEditLoss[] {
+  const found = skills.flatMap((skill) =>
+    lossesOf(skill, losses).map(([key, loss]) => ({
+      ...loss,
+      skillName: skill.name,
+      projectPath: skill.deployments.find(({ id, owner_id }) => id === key || owner_id === key)
+        ?.project_path,
+    })),
+  );
+  const projects = distinctProjectNames(found.flatMap(({ projectPath }) => projectPath ?? []));
+  return found.map(({ projectPath, ...loss }) => {
+    const isAlone = found.filter((other) => other.skillName === loss.skillName).length === 1;
+    const global = isAlone ? loss.skillName : `${loss.skillName} (Global)`;
+    return {
+      ...loss,
+      label: projectPath ? `${loss.skillName} in ${projects.get(projectPath)}` : global,
+    };
+  });
+}
 
 /**
  * Wraps the edit check of one update flow so its updates can send back the folders it saw. The
@@ -581,22 +626,20 @@ export const NO_EDIT_LOSSES: EditLosses = { owners: new Set(), reasons: new Map(
  */
 export function recordCheckedFolders(checkEdits: EditCheck): CheckedFolders {
   const seen = new Map<string, ExpectedFolder>();
-  const owners = new Set<string>();
-  const reasons = new Map<string, string>();
+  const losses = new Map<string, EditLoss>();
   return {
     check: async (targets) => {
       const verdicts = await checkEdits(targets);
       for (const [index, verdict] of verdicts.entries()) {
         for (const folder of verdict.folders) seen.set(folder.path, folder);
-        const owner = targets[index]?.owner_id;
-        if (verdict.edited && owner) owners.add(owner);
-        if (verdict.other_loss)
-          reasons.set(verdict.other_loss.skill_name, verdict.other_loss.reason);
+        const key = targets[index]?.owner_id ?? targets[index]?.deployment_id;
+        if (verdict.edited && key)
+          losses.set(key, { reason: verdict.reason ?? null, unsure: verdict.unsure ?? false });
       }
       return verdicts;
     },
     folders: () => [...seen.values()],
-    losses: () => ({ owners, reasons }),
+    losses: () => losses,
   };
 }
 
@@ -749,13 +792,25 @@ export function forkableDeployment(
 
 /** Whether a fork keeps every edit that the update of `skill` would replace. */
 export function forkKeepsEdits(
-  skill: Pick<InstalledSkill, "name" | "deployments" | "update_owner_ids" | "update_owners">,
+  skill: Pick<InstalledSkill, "deployments" | "update_owner_ids">,
   losses: EditLosses,
 ): boolean {
   const deployment = forkableDeployment(skill);
-  if (!deployment || losses.reasons.has(skill.name)) return false;
-  return skillUpdateOwnerTargets(skill).every(
-    ({ owner_id }) => !owner_id || owner_id === deployment.owner_id || !losses.owners.has(owner_id),
+  if (!deployment) return false;
+  return lossesOf(skill, losses).every(
+    ([key, { reason }]) =>
+      reason === null && (key === deployment.owner_id || key === deployment.id),
+  );
+}
+
+/** The outdated owners of a fork that are not the fork: a project copy still updates normally. */
+export function besideForkTargets(
+  skill: Pick<InstalledSkill, "deployments" | "update_owner_ids" | "update_owners">,
+): LifecycleTarget[] {
+  return skillUpdateOwnerTargets(skill).filter((target) =>
+    skill.deployments.some(
+      ({ owner_id, owner_kind }) => owner_id === target.owner_id && owner_kind !== "fork",
+    ),
   );
 }
 

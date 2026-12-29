@@ -5,6 +5,8 @@ import {
   forkableDeployment,
   lifecycleTargetForPark,
   lifecycleTargetForSkill,
+  namedEditLosses,
+  recordCheckedFolders,
   skillCanPark,
   skillDeploymentRemovalAvailability,
   skillParkVerb,
@@ -698,9 +700,23 @@ describe("forkEditedAndUpdate", () => {
   });
 
   it("fork_is_offered_only_when_it_keeps_every_edit_or_the_project_copy's_edits_are_replaced", () => {
-    const edited = (...owners: string[]) => ({ owners: new Set(owners), reasons: new Map() });
+    const edited = (...owners: string[]) =>
+      new Map(owners.map((owner) => [owner, { reason: null, unsure: false }]));
     expect(forkKeepsEdits(skill, edited(globalOwner))).toBe(true);
     expect(forkKeepsEdits(skill, edited(globalOwner, projectOwner))).toBe(false);
+  });
+
+  it("the_edits_question_names_every_install_or_a_project_warning_hides_the_global_one", async () => {
+    const checked = recordCheckedFolders(async () => [
+      { edited: true, checked: true, folders: [], reason: "would overwrite the edits in a" },
+      { edited: true, checked: true, folders: [], reason: "would overwrite the edits in b" },
+    ]);
+    await checked.check([{ owner_id: globalOwner }, { owner_id: projectOwner }]);
+    const named = namedEditLosses([skill], checked.losses());
+    expect(named.map(({ label, reason }) => `${label}: ${reason}`)).toEqual([
+      "x (Global): would overwrite the edits in a",
+      "x in p: would overwrite the edits in b",
+    ]);
   });
 
   it("updates_the_other_owner_normally_after_the_fork_or_the_project_copy_is_silently_dropped", async () => {

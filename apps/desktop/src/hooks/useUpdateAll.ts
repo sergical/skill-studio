@@ -15,6 +15,7 @@ import {
   conflictedSkillsNote,
   editCheckFailed,
   editedUpdateCopies,
+  namedEditLosses,
   partitionForkableSkills,
   recordCheckedFolders,
   updateCopyKeys,
@@ -166,7 +167,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
       skillNames: editedSkills.map((skill) => skill.name),
       canFork: forkNames.length > 0,
       unforkableSkillNames: unforkableNames,
-      reasons: losses.reasons,
+      losses: namedEditLosses(editedSkills, losses),
       fork: (choice: "skip" | "overwrite") =>
         void confirm({
           fork: new Set(forkNames),

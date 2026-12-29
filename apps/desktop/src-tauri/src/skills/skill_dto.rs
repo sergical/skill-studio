@@ -575,16 +575,6 @@ pub struct LifecycleTarget {
     pub owner_id: Option<String>,
 }
 
-/// What an update replaces beyond the skill's own edits. A dotagents update
-/// rewrites all its skills, so it can replace edits in others.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct UpdateLossDto {
-    /// The skill to update.
-    pub skill_name: String,
-    /// Everything the update would replace, without a final period.
-    pub reason: String,
-}
-
 /// Whether an update of one target would replace edits, so the UI can ask
 /// first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -595,9 +585,14 @@ pub struct LocalEditsDto {
     /// False when Update does not take this target, so nothing was compared;
     /// `edited` is then false.
     pub checked: bool,
-    /// Set when it is more than edits to the skill itself.
+    /// Everything the update would replace, without a final period. Set when
+    /// that is more than edits to the skill itself: a dotagents update
+    /// rewrites all its skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub other_loss: Option<UpdateLossDto>,
+    pub reason: Option<String>,
+    /// True when no edit was found but some files could not be compared.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unsure: bool,
     /// The folders an update of this target replaces, as they are now. Update
     /// takes them back as its `approved_folders` and refuses a folder that is
     /// not among them or differs by then.

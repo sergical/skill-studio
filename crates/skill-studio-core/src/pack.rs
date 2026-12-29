@@ -540,9 +540,15 @@ fn report_only(
     include_commands: bool,
 ) -> Result<PackReport, CoreError> {
     let inventory = crate::ops::scan_metadata_for_report(rt, ctx)?;
-    installed_from(rt, ctx, inventory, project_path, source)?
-        .report(rt, ctx, sources, include_commands)
-        .map(|(report, _)| report)
+    installed_from(
+        rt,
+        ctx,
+        inventory,
+        selected_scopes(rt, project_path)?,
+        source,
+    )?
+    .report(rt, ctx, sources, include_commands)
+    .map(|(report, _)| report)
 }
 
 /// The packs and the full scan they came from.
@@ -570,19 +576,38 @@ pub(crate) fn read_installed(
     project_path: Option<&Path>,
     source: Option<&str>,
 ) -> Result<InstalledPacks, CoreError> {
-    installed_from(rt, ctx, scan(rt, ctx)?, project_path, source)
+    let scopes = selected_scopes(rt, project_path)?;
+    installed_from(rt, ctx, scan(rt, ctx)?, scopes, source)
+}
+
+/// [`read_installed`] of `scopes` alone, so a broken lock file in another
+/// project does not matter.
+pub(crate) fn read_installed_in(
+    rt: &Runtime,
+    ctx: &OpContext,
+    scopes: BTreeSet<RootScope>,
+) -> Result<InstalledPacks, CoreError> {
+    let with_root = |scope| match scope {
+        RootScope::Global => (RootScope::Global, None),
+        RootScope::Project(project) => {
+            let root = project.0.clone();
+            (RootScope::Project(project), Some(root))
+        }
+    };
+    let scopes = scopes.into_iter().map(with_root).collect();
+    installed_from(rt, ctx, scan(rt, ctx)?, scopes, None)
 }
 
 fn installed_from(
     rt: &Runtime,
     ctx: &OpContext,
     inventory: Inventory,
-    project_path: Option<&Path>,
+    scopes: Vec<(RootScope, Option<PathBuf>)>,
     source: Option<&str>,
 ) -> Result<InstalledPacks, CoreError> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let mut entries = Vec::new();
-    for (scope, root) in selected_scopes(rt, project_path)? {
+    for (scope, root) in scopes {
         ctx.checkpoint()?;
         let (global_lock, _) = ledger_entries(rt, &fs, &scope, root.as_deref(), &mut entries)?;
         if scope == RootScope::Global {

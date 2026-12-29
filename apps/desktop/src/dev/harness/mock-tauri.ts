@@ -2055,12 +2055,9 @@ export function installMockTauri(
               return {
                 edited: edited.length > 0,
                 checked: true,
-                other_loss:
+                reason:
                   others.length > 0
-                    ? {
-                        skill_name: name,
-                        reason: `dotagents updates all its skills at once, and that would overwrite the local edits in ${others.join(", ")}`,
-                      }
+                    ? `dotagents updates all its skills at once, and that would overwrite the local edits in ${others.join(", ")}`
                     : undefined,
                 folders: folders.map(checkedFolder),
               };

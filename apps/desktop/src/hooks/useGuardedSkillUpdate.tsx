@@ -16,6 +16,7 @@ import {
   forkKeepsEdits,
   forkableDeployment,
   lifecycleTargetForPark,
+  namedEditLosses,
   pluginFailureToast,
   pullForkAndUpdatePlugins,
   pullUpstreamToast,
@@ -235,7 +236,7 @@ export function useGuardedSkillUpdate() {
       skillNames={pending ? [pending.skill.name] : []}
       isBulk={false}
       canFork={pending !== null && canForkPending(pending)}
-      reasons={pending?.losses.reasons}
+      losses={pending ? namedEditLosses([pending.skill], pending.losses) : []}
       onFork={() => void forkAndUpdate()}
       onOverwrite={() => void overwrite()}
       onCancel={() => {

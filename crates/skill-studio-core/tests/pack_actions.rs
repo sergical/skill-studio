@@ -11,7 +11,9 @@ use std::sync::{Arc, Mutex};
 use skill_studio_core::dto::RestoreRequest;
 use skill_studio_core::dto::{InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, ProjectRef, RootScope, SkillDestination, SkillName};
+use skill_studio_core::identity::{
+    AgentId, CorrelationId, ProjectRef, RootScope, SkillDestination, SkillName,
+};
 use skill_studio_core::install_tools;
 use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
 use skill_studio_core::pack::{PackRemote, RemoteError, RemotePack, RemoteSkill};
@@ -21,7 +23,7 @@ use skill_studio_core::pack_action::{
     PackUpdateRequest, EDITED,
 };
 use skill_studio_core::ports::{
-    CancelToken, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
+    CancelToken, OpContext, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
 };
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -955,9 +957,13 @@ fn pack_update_keeps_an_edited_dotagents_skill_until_asked_to_overwrite_it() {
 fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
     let home = home("update_losses");
     let project = home.join("proj");
-    write_skill(&home, "foo");
-    write_skill(&home, "bar");
-    dotagents_owns(&home, &[("foo", "other/pack"), ("bar", "other/pack")]);
+    let siblings = ["bar", "s1", "s2", "s3", "s4", "s5"];
+    let owned: Vec<_> = std::iter::once("foo").chain(siblings).collect();
+    for skill in &owned {
+        write_skill(&home, skill);
+    }
+    let rows: Vec<_> = owned.iter().map(|skill| (*skill, "other/pack")).collect();
+    dotagents_owns(&home, &rows);
     write_skill(&project, "beta");
     let beta = project.join(".agents/skills/beta");
     let hash = skill_studio_core::pack::skills_cli_folder_hash(&RealFs::new(), &beta).unwrap();
@@ -984,31 +990,109 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
         request(
             "beta",
             InstallMethod::SkillsSh,
-            RootScope::Project(ProjectRef(project)),
+            RootScope::Project(ProjectRef(project.clone())),
         ),
     ];
-    let reasons = || {
-        let losses = ops::update_losses(&rt, &ctx(), &requests).unwrap();
+    let reasons = |requests: &[_]| {
+        let losses = ops::update_losses(&rt, &ctx(), requests).unwrap();
         losses
             .into_iter()
             .map(|loss| loss.reasons)
             .collect::<Vec<_>>()
     };
-    assert_eq!(reasons(), [Vec::<String>::new(), Vec::new()]);
+    assert_eq!(reasons(&requests), [Vec::<String>::new(), Vec::new()]);
 
-    for skill in [home.join(".agents/skills/bar"), beta] {
+    let shared = home.join(".agents/skills");
+    for skill in siblings
+        .map(|name| shared.join(name))
+        .into_iter()
+        .chain([beta])
+    {
         let file = skill.join("SKILL.md");
         let text = std::fs::read_to_string(&file).unwrap();
         std::fs::write(&file, text + "Mine.\n").unwrap();
     }
-    let [foo, beta] = &reasons()[..] else {
+    let [foo, beta] = &reasons(&requests)[..] else {
         panic!("one answer per request")
     };
     assert!(
-        foo.len() == 1 && foo[0].ends_with("the local edits in bar"),
+        foo.len() == 1 && foo[0].ends_with("the local edits in bar, s1, s2, s3, s4, s5"),
         "{foo:?}"
     );
     assert_eq!(beta, &[EDITED]);
+
+    // A lock file that no update of `foo` touches cannot stop it.
+    std::fs::write(project.join("skills-lock.json"), "{ broken").unwrap();
+    assert_eq!(&reasons(&requests[..1])[0], foo);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Saves an edit when the check asks for the `after`th time whether to stop.
+struct EditDuringCheck {
+    file: PathBuf,
+    after: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl CancelToken for EditDuringCheck {
+    fn is_cancelled(&self) -> bool {
+        if self.asked.fetch_add(1, Ordering::SeqCst) == self.after {
+            std::fs::write(&self.file, "My own text.\n").unwrap();
+        }
+        false
+    }
+}
+
+/// Flow: a person saves an edit while the app checks what an update would
+/// replace, at any point of the check.
+/// Failure: the check calls the skill clean from the old text and hands back
+/// the new text as approved, so the update replaces it without a question.
+#[test]
+fn an_edit_saved_while_the_app_checks_is_never_approved_unseen() {
+    let home = home("edit_during_check");
+    let project = home.join("proj");
+    write_skill(&project, "beta");
+    write_skill(&home, "alpha");
+    let folder = home.join(".agents/skills/alpha");
+    let hash_now = || tree_hash_ignoring_junk(&RealFs::new(), &folder).unwrap();
+    let installed = hash_now();
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let rt = runtime_in(&scope, &home, FakeSkillsCli::new(&home));
+    let requests = [
+        ("alpha", RootScope::Global),
+        ("beta", RootScope::Project(ProjectRef(project))),
+    ]
+    .map(|(skill, scope)| skill_studio_core::dto::UpdateRequest {
+        skill: SkillName(skill.into()),
+        method: InstallMethod::SkillsSh,
+        scope,
+        files: Vec::new(),
+        source: None,
+        ref_pin: None,
+        expected_folders: None,
+    });
+    for after in 0.. {
+        installed_from_pack(&home, "alpha", &installed);
+        let edit = Arc::new(EditDuringCheck {
+            file: folder.join("SKILL.md"),
+            after,
+            asked: Default::default(),
+        });
+        let ctx = OpContext::with_cancel(CorrelationId("edit".into()), edit.clone());
+        let losses = ops::update_losses(&rt, &ctx, &requests).unwrap();
+        if edit.asked.load(Ordering::SeqCst) <= after {
+            assert!(after > 1, "the check never let the edit in");
+            break;
+        }
+        let approved = &losses[0].folders[0].tree_hash;
+        assert!(
+            !losses[0].reasons.is_empty() || *approved != hash_now(),
+            "an edit at point {after} was approved unseen"
+        );
+    }
     std::fs::remove_dir_all(&home).ok();
 }
 
