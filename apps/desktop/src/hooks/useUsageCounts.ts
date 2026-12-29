@@ -56,13 +56,8 @@ export function useUsageCounts() {
     let checkedAt = -Infinity;
     const onInput = () => {
       if (performance.now() - checkedAt < RECHECK_MS) return;
-      const previous = checkedAt;
       checkedAt = performance.now();
-      recordUsageActive()
-        .then((told) => {
-          if (!told) checkedAt = previous;
-        })
-        .catch(() => undefined);
+      void recordUsageActive().catch(() => undefined);
     };
     window.addEventListener("pointerdown", onInput, { capture: true, passive: true });
     window.addEventListener("keydown", onInput, { capture: true, passive: true });

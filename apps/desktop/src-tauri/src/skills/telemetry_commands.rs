@@ -105,6 +105,7 @@ pub async fn set_telemetry_enabled(
             let home = dirs::home_dir().ok_or("Could not find home directory")?;
             let consent = app.state::<TelemetryState>().consent.clone();
             set_telemetry_enabled_at(&home, enabled, &consent)?;
+            record_usage_active();
             Ok(enabled)
         },
     )
@@ -161,22 +162,24 @@ pub fn save_usage_notice_shown() -> Result<(), String> {
     let home = dirs::home_dir().ok_or("Could not find home directory")?;
     super::skill_fork_registry::update_fork_registry(&home, |registry| {
         registry.usage_notice_shown = true;
-    })
+    })?;
+    record_usage_active();
+    Ok(())
 }
 
 /// Counts the app as used this week. The webview calls it after a click or a
 /// key press, so an app left open does not count. Not timed: a count that made
-/// its own timing record would arrive next to one. `false` when the person has
-/// not been told about counts yet, so the webview asks again.
+/// its own timing record would arrive next to one. Commands that save a
+/// telemetry choice call it too: the webview asks only once an hour, and may
+/// have asked before the choice allowed a count.
 #[tauri::command(async)]
-pub fn record_usage_active() -> bool {
+pub fn record_usage_active() {
     let told = dirs::home_dir()
         .and_then(|home| super::skill_fork_registry::read_fork_registry(&home).ok())
         .is_some_and(|registry| registry.usage_notice_shown);
     if told {
         skill_studio_host::telemetry::record_active(&super::core_runtime::data_root());
     }
-    told
 }
 
 /// Whether Settings can deliver a message, independent of the saved telemetry switch.

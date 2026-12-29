@@ -34,9 +34,9 @@ The reports leave out skill names and contents, local skill and project paths, s
 
 With telemetry on, the app, the CLI and the MCP server send anonymous usage counts. They say which features are used, which agents you have, and whether Skill Studio was used this week. They have no ID and never include skill names, contents, files, paths, project names or prompts.
 
-To see whether people keep using Skill Studio, your Mac remembers the week it was first used and sends how many weeks ago that was: 0, 1, 2, 3, 4 to 7, or 8 and more. A count has no ID, so it does not say which count last week came from the same Mac. The dates stay on your Mac, in `~/.local/share/skill-studio/usage.json`.
+To see whether people keep using Skill Studio, your Mac remembers the day it was first used and sends how many weeks ago that was: 0, 1, 2, 3, 4 to 7, or 8 and more. A count has no ID, so it does not say which count last week came from the same Mac. The dates stay on your Mac, in `~/.local/share/skill-studio/usage.json`.
 
-If you turned telemetry on before it included usage counts, the app asks first and sends no counts until you answer. The CLI prints its notice again before its first count. Every switch that turns telemetry off turns usage counts off too.
+If you turned telemetry on before it included usage counts, the app shows a notice and sends no weekly count until you answer it. The CLI prints its notice again before its first one. Every switch that turns telemetry off turns usage counts off too.
 
 ## This website
 

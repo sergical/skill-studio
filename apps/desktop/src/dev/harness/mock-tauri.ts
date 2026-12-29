@@ -1292,7 +1292,7 @@ export function installMockTauri(
           usageNoticeDue = false;
           return undefined;
         case "record_usage_active":
-          return !usageNoticeDue;
+          return undefined;
         case "feedback_available":
           return true;
         case "send_feedback": {

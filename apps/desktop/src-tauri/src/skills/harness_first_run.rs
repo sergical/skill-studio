@@ -160,6 +160,7 @@ pub async fn save_harnesses_choice(
                 &consent,
                 &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
             )?;
+            super::telemetry_commands::record_usage_active();
             if discovery_changed {
                 // The startup scan can finish while Setup is open. Publish the
                 // new inventory before Continue reveals it, after releasing the lease.
