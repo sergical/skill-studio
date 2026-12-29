@@ -38,7 +38,6 @@ use super::agents;
 use super::skill_assembly;
 use super::skill_dto::{Deployment, InstalledSkill};
 use super::skill_fork_registry::ForkRegistry;
-use super::skill_harness_disable;
 use super::skill_plugin_update;
 use super::skill_update_check::{self, UpdateCheckSummary};
 use skill_studio_core::lock_file;
@@ -1215,8 +1214,8 @@ pub fn reconcile_skill_names_and_emit(
 ///
 /// A scan that comes back `Partial`, or names unread roots, is not applied:
 /// the targeted scan has no row for a skill whose `SKILL.md` it could not
-/// read, so replacing the rows at that skill's paths would delete a skill
-/// that is still on disk. Skills go dirty instead, and the full rebuild keeps
+/// read, so replacing that skill's rows would drop a skill that is still on
+/// disk. Skills go dirty instead, and the full rebuild keeps
 /// the previous rows under the unread roots and sets `scan_partial` for the
 /// banner.
 fn reconcile_skill_names_at(
@@ -1282,31 +1281,6 @@ fn reconcile_skill_names_at(
     let core_skills = scan.skills;
     let lock_only = scan.lock_only;
 
-    // `targeted_paths` still needs every root/holding-dir path the names
-    // could be at, even for a name the core scan found nothing at (a
-    // deletion), so the "no longer present" branch below still removes it -
-    // that's the lexical half. The scanned deployments' own paths fill in
-    // the rest (a symlink alias, a plugin skill dir, ...) that lexical
-    // guessing alone wouldn't reconstruct.
-    let mut targeted_paths: BTreeSet<PathBuf> = agents::skill_roots(home, &projects)
-        .into_iter()
-        .flat_map(|root| {
-            names.iter().flat_map(move |name| {
-                [
-                    root.path.join(name),
-                    root.path
-                        .join(skill_harness_disable::STUDIO_DISABLED_DIR_NAME)
-                        .join(name),
-                ]
-            })
-        })
-        .collect();
-    targeted_paths.extend(
-        core_skills
-            .iter()
-            .flat_map(|skill| skill.deployments.iter())
-            .map(|deployment| deployment.path.clone()),
-    );
     let lock_fs = skill_studio_host::RealFs::new();
     let lock =
         lock_file::read_lock_file(&lock_fs, &lock_file::lock_file_path(home)).map_err(|error| {
@@ -1319,18 +1293,12 @@ fn reconcile_skill_names_at(
     })?;
     let mut replacements =
         skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
-    let current_owner_ids: Vec<String> = current
-        .skills
-        .iter()
-        .flat_map(|skill| skill.deployments.iter())
-        .filter(|deployment| !targeted_paths.contains(Path::new(&deployment.path)))
-        .chain(
-            replacements
-                .iter()
-                .flat_map(|skill| skill.deployments.iter()),
-        )
-        .filter_map(|deployment| deployment.owner_id.clone())
-        .collect();
+    // The assembly also returns a row for every other skill in the lock file.
+    replacements.retain(|skill| names.contains(&skill.name));
+    let mut built = current;
+    drop_scanned_deployments(&mut built.skills, &names, &projects);
+    let mut current_owner_ids = snapshot_owner_ids(&built.skills);
+    current_owner_ids.extend(snapshot_owner_ids(&replacements));
     let update_store = skill_update_check::read_update_check_store_at(&state.update_check_path);
     apply_skill_snapshot_overlays(
         home,
@@ -1341,10 +1309,8 @@ fn reconcile_skill_names_at(
         &skill_plugin_update::read_plugin_versions_beside(&state.update_check_path),
         &current_owner_ids,
     )?;
-    sort_snapshot_skills(&mut replacements);
-
-    let mut built = current;
-    replace_snapshot_deployments(&mut built.skills, &targeted_paths, replacements);
+    built.skills.extend(replacements);
+    sort_snapshot_skills(&mut built.skills);
     built.scanned_at = Utc::now().to_rfc3339();
     state.mark_skills_dirty();
     let built = store_skill_snapshot(state, built)?;
@@ -1357,19 +1323,25 @@ fn reconcile_skill_names_at(
     Ok(())
 }
 
-fn replace_snapshot_deployments(
+/// Drops every copy of `names` that a complete scan of `names` over `projects`
+/// would have found again. A copy in a project outside that scan stays.
+fn drop_scanned_deployments(
     skills: &mut Vec<InstalledSkill>,
-    targeted_paths: &BTreeSet<PathBuf>,
-    replacements: Vec<InstalledSkill>,
+    names: &BTreeSet<String>,
+    projects: &[PathBuf],
 ) {
-    for skill in skills.iter_mut() {
-        skill
-            .deployments
-            .retain(|deployment| !targeted_paths.contains(Path::new(&deployment.path)));
-    }
-    skills.retain(|skill| !skill.deployments.is_empty());
-    skills.extend(replacements);
-    sort_snapshot_skills(skills);
+    skills.retain_mut(|skill| {
+        if !names.contains(&skill.name) {
+            return true;
+        }
+        skill.deployments.retain(|deployment| {
+            deployment
+                .project_path
+                .as_deref()
+                .is_some_and(|project| !projects.iter().any(|p| p == Path::new(project)))
+        });
+        !skill.deployments.is_empty()
+    });
 }
 
 fn sort_snapshot_skills(skills: &mut [InstalledSkill]) {
@@ -4822,42 +4794,6 @@ mod tests {
         assert_eq!(foo.update_owners.len(), 1);
     }
 
-    /// Splits the Universal `name` into Claude Code and pi copies with the real core split.
-    fn split_shared_skill(home: &Path, name: &str) {
-        let rt = super::super::test_support::fixture_runtime(home);
-        let ctx = skill_studio_core::ports::OpContext::uncancellable(
-            skill_studio_core::identity::CorrelationId("t".to_string()),
-        );
-        let universal = skill_studio_core::ops::scan(
-            &rt,
-            &ctx,
-            &skill_studio_core::dto::ScanRequest::default(),
-        )
-        .unwrap()
-        .skills
-        .iter()
-        .find(|s| s.name.0 == name)
-        .unwrap()
-        .deployments
-        .iter()
-        .find(|d| d.root.kind == skill_studio_core::identity::RootKind::Universal)
-        .unwrap()
-        .id
-        .clone();
-        skill_studio_core::ops::split(
-            &rt,
-            &ctx,
-            &skill_studio_core::dto::SplitRequest {
-                deployment_id: universal,
-                harnesses: ["claude-code", "pi"]
-                    .iter()
-                    .map(|h| skill_studio_core::identity::AgentId::parse(h).unwrap())
-                    .collect(),
-            },
-        )
-        .unwrap();
-    }
-
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code
     /// and pi copies with the real core split, runs Home's update check
     /// against a source with a newer tree, and builds the snapshot. `edit_registry`
@@ -4892,7 +4828,34 @@ mod tests {
         let ctx = skill_studio_core::ports::OpContext::uncancellable(
             skill_studio_core::identity::CorrelationId("t".to_string()),
         );
-        split_shared_skill(&home, "foo");
+        let universal = skill_studio_core::ops::scan(
+            &rt,
+            &ctx,
+            &skill_studio_core::dto::ScanRequest::default(),
+        )
+        .unwrap()
+        .skills
+        .iter()
+        .find(|s| s.name.0 == "foo")
+        .unwrap()
+        .deployments
+        .iter()
+        .find(|d| d.root.kind == skill_studio_core::identity::RootKind::Universal)
+        .unwrap()
+        .id
+        .clone();
+        skill_studio_core::ops::split(
+            &rt,
+            &ctx,
+            &skill_studio_core::dto::SplitRequest {
+                deployment_id: universal,
+                harnesses: ["claude-code", "pi"]
+                    .iter()
+                    .map(|h| skill_studio_core::identity::AgentId::parse(h).unwrap())
+                    .collect(),
+            },
+        )
+        .unwrap();
         let registry_path = home.join(".agents/skill-studio.json");
         let mut registry: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&registry_path).unwrap()).unwrap();
@@ -6155,83 +6118,6 @@ resolved_commit = "old"
     }
 
     #[test]
-    fn targeted_replacement_adds_updates_removes_and_sorts_without_touching_unrelated_skills() {
-        let mut unrelated = fixture_snapshot(Path::new("/unrelated")).skills.remove(0);
-        unrelated.name = "middle".to_string();
-        unrelated.description = Some("preserve me".to_string());
-        let mut update = fixture_snapshot(Path::new("/old")).skills.remove(0);
-        update.name = "zulu".to_string();
-        let mut remove = fixture_snapshot(Path::new("/remove")).skills.remove(0);
-        remove.name = "remove".to_string();
-        let mut skills = vec![update, unrelated, remove];
-
-        let mut added = fixture_snapshot(Path::new("/add")).skills.remove(0);
-        added.name = "alpha".to_string();
-        let mut updated = fixture_snapshot(Path::new("/new")).skills.remove(0);
-        updated.name = "zulu".to_string();
-        updated.description = Some("updated".to_string());
-        updated.deployments.push(Deployment {
-            id: "a".to_string(),
-            path: "/new/a".to_string(),
-            ..Default::default()
-        });
-        updated.deployments[0].id = "z".to_string();
-        let targeted_paths = ["/old", "/remove"].into_iter().map(PathBuf::from).collect();
-
-        replace_snapshot_deployments(&mut skills, &targeted_paths, vec![updated, added]);
-
-        assert_eq!(
-            skills
-                .iter()
-                .map(|skill| skill.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["alpha", "middle", "zulu"]
-        );
-        assert_eq!(skills[1].description.as_deref(), Some("preserve me"));
-        assert_eq!(skills[2].description.as_deref(), Some("updated"));
-        assert_eq!(
-            skills[2]
-                .deployments
-                .iter()
-                .map(|deployment| deployment.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["a", "z"]
-        );
-    }
-
-    #[test]
-    fn targeted_replacement_removes_prior_row_by_lexical_deployment_path() {
-        let mut stale = fixture_snapshot(Path::new("/root/lexical-name"))
-            .skills
-            .remove(0);
-        stale.name = "different-name".to_string();
-        let unrelated = fixture_snapshot(Path::new("/root/unrelated"))
-            .skills
-            .remove(0);
-        let mut replacement = fixture_snapshot(Path::new("/root/lexical-name"))
-            .skills
-            .remove(0);
-        replacement.name = "lexical-name".to_string();
-        replacement.spec_violations = vec![
-            "name \"different-name\" does not match its directory name \"lexical-name\""
-                .to_string(),
-        ];
-        let targeted_paths = [PathBuf::from("/root/lexical-name")].into_iter().collect();
-        let mut skills = vec![stale, unrelated];
-
-        replace_snapshot_deployments(&mut skills, &targeted_paths, vec![replacement]);
-
-        assert_eq!(skills.len(), 2);
-        assert!(skills.iter().any(|skill| skill.name == "foo"));
-        let refreshed = skills
-            .iter()
-            .find(|skill| skill.name == "lexical-name")
-            .unwrap();
-        assert!(refreshed.spec_violations[0].contains("does not match"));
-        assert!(!skills.iter().any(|skill| skill.name == "different-name"));
-    }
-
-    #[test]
     fn targeted_overlay_recomputation_clears_stale_native_and_update_state() {
         let temp = tempfile::tempdir().unwrap();
         let mut skill = fixture_snapshot(&temp.path().join("skill"))
@@ -7299,42 +7185,80 @@ resolved_commit = "old"
                 "targeted classification for {name} diverged from the full scan"
             );
         }
+    }
 
-        // Split and Turn off publish only the named refresh, so its rows for a
-        // split skill (link and Universal folder gone, one copy per agent)
-        // must be the ones a full rebuild gives.
-        let shared = home.join(".agents/skills/echo");
-        fs::create_dir_all(&shared).unwrap();
+    /// Flow: a skills.sh skill with a Claude Code link is parked, turned on
+    /// again and split, next to another skills.sh skill. Expectation: after
+    /// each write the named refresh, the only one the page waits for, lists
+    /// what a full rebuild lists. Failure it catches: an old row that stays
+    /// beside the new one, or an extra row for the other skill.
+    #[test]
+    fn named_refresh_after_park_turn_on_and_split_lists_what_a_full_rebuild_lists() {
+        use skill_studio_core::{dto, identity::AgentId, identity::DeploymentId, ops};
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".claude/skills")).unwrap();
+        for name in ["echo", "other"] {
+            let dir = home.join(".agents/skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: test\n---\nbody"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&dir, home.join(".claude/skills").join(name)).unwrap();
+        }
+        let entry = serde_json::json!({
+            "source": "someorg/pack", "sourceType": "github",
+            "sourceUrl": "https://github.com/someorg/pack",
+            "skillPath": "skills/x/SKILL.md", "skillFolderHash": "abc",
+            "installedAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+        });
         fs::write(
-            shared.join("SKILL.md"),
-            "---\nname: echo\ndescription: test\n---\nbody",
+            home.join(".agents/.skill-lock.json"),
+            serde_json::json!({"version": 3, "skills": {"echo": entry, "other": entry}})
+                .to_string(),
         )
         .unwrap();
-        std::os::unix::fs::symlink(&shared, home.join(".claude/skills/echo")).unwrap();
+        let rt = super::super::test_support::fixture_runtime(&home);
+        let ctx = skill_studio_core::ports::OpContext::uncancellable(
+            skill_studio_core::identity::CorrelationId("t".to_string()),
+        );
         let state = fixture_state();
-        let echo_rows = |snapshot: &SkillSnapshot| {
-            let echo = snapshot.skills.iter().find(|s| s.name == "echo").unwrap();
-            serde_json::to_value(echo).unwrap()
+        let rebuild = || {
+            rebuild_snapshot_at(&home, &state, |_| Ok(()))
+                .unwrap()
+                .skills
         };
-        let before = echo_rows(&rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap());
-        split_shared_skill(&home, "echo");
+        let echo_id = |skills: &[InstalledSkill], folder: &str| {
+            let echo = skills.iter().find(|s| s.name == "echo").unwrap();
+            let copy = echo.deployments.iter().find(|d| d.path.contains(folder));
+            DeploymentId::parse(&copy.unwrap().id).unwrap()
+        };
+        let named_and_full_agree = |write: &str| {
+            reconcile_skill_names_at(&home, &state, ["echo".to_string()], &[], |_| Ok(())).unwrap();
+            let named = state.snapshot.read().unwrap().clone().unwrap().skills;
+            let full = rebuild();
+            assert_eq!(
+                serde_json::to_value(named).unwrap(),
+                serde_json::to_value(&full).unwrap(),
+                "the named refresh after {write} diverged from a full rebuild"
+            );
+            full
+        };
 
-        let mut named = serde_json::Value::Null;
-        reconcile_skill_names_at(&home, &state, ["echo".to_string()], &[], |built| {
-            named = echo_rows(built);
-            Ok(())
-        })
-        .unwrap();
-        let full = echo_rows(&rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap());
-
-        assert_ne!(
-            named, before,
-            "the named refresh kept the rows from before the split"
-        );
-        assert_eq!(
-            named, full,
-            "the named refresh diverged from a full rebuild"
-        );
+        let deployment_id = echo_id(&rebuild(), ".agents/skills/");
+        ops::park(&rt, &ctx, &dto::ParkRequest { deployment_id }).unwrap();
+        let deployment_id = echo_id(&named_and_full_agree("Park"), "skills-parked");
+        ops::unpark(&rt, &ctx, &dto::UnparkRequest { deployment_id }).unwrap();
+        let deployment_id = echo_id(&named_and_full_agree("Turn on"), ".agents/skills/");
+        let harnesses = ["claude-code", "pi"].map(|h| AgentId::parse(h).unwrap());
+        let request = dto::SplitRequest {
+            deployment_id,
+            harnesses: harnesses.to_vec(),
+        };
+        ops::split(&rt, &ctx, &request).unwrap();
+        named_and_full_agree("Split");
     }
 
     /// Flow: a registry written before #278 removed the trial feature still
