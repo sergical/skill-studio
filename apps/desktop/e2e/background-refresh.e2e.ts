@@ -183,11 +183,7 @@ test("when macOS blocks Documents, Skills and Home name the folder and where to 
   const block = (blocked_folders: string[]) =>
     page.evaluate((blocked_folders) => {
       const harness = window.__harness!;
-      return harness.publish({
-        ...harness.snapshot(),
-        scan_partial: blocked_folders.length > 0,
-        blocked_folders,
-      });
+      return harness.publish({ ...harness.snapshot(), blocked_folders });
     }, blocked_folders);
   await expect(notice).toHaveCount(0);
 
