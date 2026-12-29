@@ -592,7 +592,9 @@ fn turn_off_by_name_picks_the_one_setting_that_hides_the_project_copy_too() {
 /// Flow: Codex's folder holds `gamma` in the home and in a project, and the
 /// user names the project. `turn-off gamma --agent codex`.
 /// Expectation: the command asks which copy and writes nothing, because Codex
-/// can turn the project's copy off alone; that copy's ID then does so.
+/// can turn the project's copy off alone; that copy's ID then does so. A copy
+/// that pi has only in the project goes off and comes back by name, and no
+/// receipt calls it the global copy.
 /// A failure means a change meant for one project turns the skill off in all.
 #[test]
 fn turn_off_by_name_asks_when_codex_can_turn_the_project_copy_off_alone() {
@@ -627,4 +629,17 @@ fn turn_off_by_name_asks_when_codex_can_turn_the_project_copy_off_alone() {
     let config = std::fs::read_to_string(config).unwrap();
     assert!(config.contains(project), "{config}");
     assert!(!config.contains("name = "), "{config}");
+
+    // pi parks its project copy, and what comes back is that copy only.
+    let pi_copy = root.join("project/.pi/skills/gamma");
+    std::fs::create_dir_all(pi_copy.parent().unwrap()).unwrap();
+    std::fs::rename(root.join("project/.codex/skills/gamma"), &pi_copy).unwrap();
+    for command in ["turn-off", "turn-on"] {
+        let args = [command, "gamma", "--agent", "pi", "--project", project];
+        let turned = run(&home, &args);
+        assert_eq!(turned.status.code(), Some(0), "{}", text(&turned.stderr));
+        assert_eq!(pi_copy.exists(), command == "turn-on");
+        let receipt = text(&turned.stdout);
+        assert!(!receipt.contains("global copy"), "{receipt}");
+    }
 }

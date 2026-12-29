@@ -20,6 +20,7 @@ use skill_studio_core::pack_action::{PackActionReport, PackStep, PackStepAction,
 use skill_studio_core::pack_export::PackExportReport;
 use skill_studio_core::ports::PlanStatus;
 use skill_studio_core::review::{ReviewDueReport, ReviewOutcome};
+use skill_studio_core::scope::PhysicalRoot;
 
 use crate::text::{
     agent_name, also_undoes, command, counted, first_names, fold_home, joined, rerun_with,
@@ -600,10 +601,13 @@ pub(super) fn turn_off_check(
     out
 }
 
+/// `copy` is the ID that was turned on, and `projects` the folders the scope
+/// covers.
 pub(super) fn turned_on(
     outcome: &AgentOnOutcome,
     copy: &str,
     in_project: bool,
+    projects: &[PhysicalRoot],
     view: &View<'_>,
 ) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
@@ -622,7 +626,12 @@ pub(super) fn turned_on(
         .or(outcome.settings_file.as_ref());
     let place = place.map_or_else(String::new, |path| format!("  {}\n", shown(path, view)));
     let mut text = format!("{verb}\n{place}");
-    if outcome.event_id.is_some() {
+    // A parked copy has a global ID wherever it came from.
+    let back_in_project = outcome.restored_path.as_ref().is_some_and(|path| {
+        let mut roots = projects.iter();
+        roots.any(|project| path.starts_with(&project.lexical))
+    });
+    if outcome.event_id.is_some() && !back_in_project {
         text.push_str(beyond_project(copy, in_project));
     }
     if still_off {

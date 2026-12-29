@@ -1230,6 +1230,7 @@ fn plugin_entries(
                 path: Some(deployment.path.clone()),
                 agents: (rt.ports.catalog.get(agent).into_iter())
                     .filter(|facts| crate::ops_skill_links::agent_loads_copy(deployment, facts))
+                    .filter(|_| plugin.enabled != Some(false))
                     .map(|facts| facts.id.to_string())
                     .collect(),
                 update_command,
