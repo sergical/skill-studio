@@ -10,16 +10,22 @@ import type { LocationAction, LocationRow, ScopeGroup } from "./skill-location-s
 
 export type TurnOffAction = Extract<LocationAction, { kind: "turn-off-agent" }>;
 
+/** The folder that holds the files a row shows: a link's target, or its own. */
+function filesOf(row: LocationRow | null): string | undefined {
+  return row?.deployment?.resolved_path ?? row?.deployment?.path;
+}
+
 /**
  * The "Turn off for <Agent>" action for one live agent row, or `null`. It names
  * the copy only; core's `turn_off_check` says how that goes off, or why not. A
- * reader, or a link beside the shared folder, names the shared folder. A
- * plugin has its own switch, and an agent hidden by its own setting is off.
+ * reader, or a link into the shared folder, shows that folder's copy; any other
+ * row shows its own. A plugin has its own switch, and an agent hidden by its own
+ * setting is off.
  */
 export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAction | null {
   if (row.kind !== "copy" && row.kind !== "link" && row.kind !== "reader") return null;
   if (!SPLIT_HARNESSES.includes(row.harness)) return null;
-  const own = row.kind === "copy" || (row.kind === "link" && !group.shared);
+  const own = row.deployment !== null && filesOf(row) !== filesOf(group.shared);
   const from = own ? row : group.shared;
   const folder = from?.deployment;
   if (!from || !folder || folder.disabled || folder.symlink_is_broken) return null;

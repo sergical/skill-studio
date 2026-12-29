@@ -510,12 +510,12 @@ pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt 
 }
 
 /// `turn-off --check`: what turning it off would do, then the command.
-/// `run` is that command without `--confirm`, and `picked` how it names the
-/// copy.
+/// `run` is that command without `--confirm`, and `copy` the ID of the copy
+/// that was checked. The skill's name can fit other copies too.
 pub(super) fn turn_off_check(
     check: &AgentOffCheck,
     skill: &str,
-    picked: &str,
+    copy: &str,
     agent: &str,
     run: &str,
     view: &View<'_>,
@@ -530,7 +530,7 @@ pub(super) fn turn_off_check(
             let _ = writeln!(
                 out,
                 "For every agent: {}",
-                command(&format!("park {picked}"))
+                command(&format!("park --id {}", shell_word(copy)))
             );
         }
         return out;

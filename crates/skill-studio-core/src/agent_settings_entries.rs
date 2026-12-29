@@ -155,6 +155,7 @@ impl Edits {
     /// Reverses only these edits in `entries`, whatever else is there now.
     /// False when they are reversed already.
     pub(crate) fn take_back(&self, entries: &mut SettingsEntries) -> Result<bool, &'static str> {
+        entries.can_hold_list()?;
         let now = entries.all()?;
         let about = |entry: &Entry| now.iter().filter(|each| each.same_subject(entry)).count();
         if self.removed.iter().all(|entry| now.contains(entry))
@@ -291,6 +292,34 @@ impl<'a> SettingsEntries<'a> {
             }
         }
         Ok(taken)
+    }
+
+    /// Fails when something else stands where the list of entries goes, such
+    /// as one word for every skill: that is not a list without this entry.
+    fn can_hold_list(&self) -> Result<(), &'static str> {
+        match &self.settings {
+            Settings::Toml(doc) => match doc.get("skills") {
+                Some(skills) if !skills.is_table_like() => Err(if self.agent == AgentId::CODEX {
+                    CODEX_NOT_ROWS
+                } else {
+                    GROK_NOT_A_LIST
+                }),
+                _ => Ok(()),
+            },
+            // `take` checks pi's list itself.
+            Settings::Json(_) if self.agent == AgentId::PI => Ok(()),
+            Settings::Json(root) => {
+                let mut choices = root;
+                for key in choices_path(self.agent) {
+                    match choices.get(*key) {
+                        None => return Ok(()),
+                        Some(Value::Object(within)) => choices = within,
+                        Some(_) => return Err(not_choices(key)),
+                    }
+                }
+                Ok(())
+            }
+        }
     }
 
     /// Every entry, in order.

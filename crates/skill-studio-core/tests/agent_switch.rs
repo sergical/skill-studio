@@ -329,31 +329,38 @@ fn undo_puts_back_only_what_is_still_as_the_switch_left_it() {
     }
 }
 
-/// `permission` in `OpenCode` also guards the shell. After "Turn on", the
-/// person denies everything there. Undo may not bring the old `bash` choice
-/// back with the skill's: it changes nothing and says what to add by hand.
+/// `permission` in `OpenCode` also guards the shell. After a switch, the
+/// person denies everything there. Undo of "Turn on" may not bring the old
+/// `bash` choice back with the skill's, and undo of "Turn off" may not say it
+/// is done while the skill is denied. Both change nothing and say what to do
+/// by hand.
 #[test]
 fn undo_leaves_a_permission_the_person_set_around_the_skill_rules() {
-    let home = home("agent_switch_undo_permission");
-    let file = home.join(".config/opencode/opencode.json");
-    std::fs::write(
-        &file,
-        r#"{"permission":{"bash":"allow","skill":{"alpha":"deny"}}}"#,
-    )
-    .unwrap();
-    let rt = runtime(&home);
-    let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
-    let denied = r#"{"permission":"deny"}"#;
-    std::fs::write(&file, denied).unwrap();
-    let restore = RestoreRequest {
-        event_id: EventId(undo_id(&on)),
-        force: false,
-    };
-    let refused = ops::restore_event(&rt, &ctx(), &restore).unwrap_err();
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), denied);
-    let by_hand = r#"Add "permission": {"skill": {"alpha": "deny"}}"#;
-    assert!(refused.message.contains(by_hand), "{}", refused.message);
-    std::fs::remove_dir_all(&home).ok();
+    let on = r#"{"permission":{"bash":"allow"}}"#;
+    let off = r#"{"permission":{"bash":"allow","skill":{"alpha":"deny"}}}"#;
+    for (before, turn_off, verb) in [(off, false, "Add"), (on, true, "Remove")] {
+        let home = home("agent_switch_undo_permission");
+        let file = home.join(".config/opencode/opencode.json");
+        std::fs::write(&file, before).unwrap();
+        let rt = runtime(&home);
+        let switch = if turn_off {
+            agent_writes::turn_off
+        } else {
+            agent_writes::turn_on
+        };
+        let answer = switch(&rt, &ctx(), &request("open-code")).unwrap();
+        let denied = r#"{"permission":"deny"}"#;
+        std::fs::write(&file, denied).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&answer)),
+            force: false,
+        };
+        let refused = ops::restore_event(&rt, &ctx(), &restore).unwrap_err();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), denied);
+        let by_hand = format!(r#"{verb} "permission": {{"skill": {{"alpha": "deny"}}}}"#);
+        assert!(refused.message.contains(&by_hand), "{}", refused.message);
+        std::fs::remove_dir_all(&home).ok();
+    }
 }
 
 /// Entries the user or an earlier Skill Studio wrote: the scan shows the

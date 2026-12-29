@@ -70,10 +70,16 @@ describe("turn off for one agent: which rows offer it", () => {
       ...project,
     });
 
-    const actions = actionsByAgent(skill({ name: "find-bugs", deployments: [claude, pi] }));
+    const shared = universalDeployment({
+      universalPath: "/home/app/.agents/skills/find-bugs",
+      ...project,
+    });
+
+    const actions = actionsByAgent(skill({ name: "find-bugs", deployments: [shared, claude, pi] }));
 
     expect(actions["copy:claude-code"]).toMatchObject({ target: { deployment_id: claude.id } });
     expect(actions["link:pi"]).toMatchObject({ target: { deployment_id: pi.id } });
+    expect(actions["reader:codex"]).toMatchObject({ target: { deployment_id: shared.id } });
   });
 
   it("a_parked_shared_folder_offers_nothing_or_the_user_could_turn_off_an_agent_for_a_skill_that_is_already_off", () => {

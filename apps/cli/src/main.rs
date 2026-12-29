@@ -3837,8 +3837,11 @@ fn run_turn_off(
         })
     };
     if mode == TurnOffMode::Check {
+        let mut copy = String::new();
         let result = rt.run(operation, &ctx, || {
-            request().and_then(|req| ops_agent_off::turn_off_check(&rt, &ctx, &req))
+            let req = request()?;
+            req.deployment_id.as_str().clone_into(&mut copy);
+            ops_agent_off::turn_off_check(&rt, &ctx, &req)
         });
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
         return finish(&envelope, json, time, |envelope| {
@@ -3850,7 +3853,7 @@ fn run_turn_off(
                     (None, None) => String::new(),
                 };
                 let run = format!("turn-off {picked} --agent {}", text::shell_word(agent));
-                receipts_text::turn_off_check(check, name, &picked, agent, &run, view)
+                receipts_text::turn_off_check(check, name, &copy, agent, &run, view)
             });
         });
     }

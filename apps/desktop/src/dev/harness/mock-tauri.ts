@@ -627,9 +627,9 @@ export function installMockTauri(
 
   /** Mirrors `agent_writes::refuse_shared_park`: other agents that read `agent`'s folder too. */
   function ownCopyRefusal(copy: Deployment, agent: AgentId): AgentOffRefusal | null {
-    const others = HARNESS_CATALOG.filter((row) =>
-      row.readsFoldersOf.some((folder) => folder === agent),
-    ).map((row) => row.label);
+    const others = HARNESS_CATALOG.flatMap((row) =>
+      row.readsFoldersOf.some((folder) => folder === agent) ? [row.label] : [],
+    );
     if (others.length === 0) return null;
     return {
       reason: `${others.join(", ")} also read the copy at ${copy.path}, so changing it for ${deploymentLabelFromAgentId(agent)} alone would change it for them too.`,
@@ -1811,6 +1811,7 @@ export function installMockTauri(
             const refusedPark = ownCopyRefusal(shared, agent);
             if (refusedPark) throw new Error(refusedPark.reason);
             const next = parkCopies(item, new Set([shared.id]));
+            const before = new Set(item.deployments);
             await updateSkill(item.name, () => next);
             const event = recordEvent("park", item.name, true, agent);
             rememberInverse(event.id, item, next);
@@ -1821,8 +1822,7 @@ export function installMockTauri(
               agent,
               copies: [],
               settings_file: null,
-              parked_path:
-                next.deployments.find((d) => !item.deployments.includes(d))?.path ?? null,
+              parked_path: next.deployments.find((d) => !before.has(d))?.path ?? null,
               update_note: null,
             } satisfies AgentOffOutcome;
           }
