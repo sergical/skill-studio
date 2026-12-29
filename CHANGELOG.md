@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed
 
 - The app asks before an update replaces your edits in a dotagents skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
+- Skill Studio reads OpenCode's rules about skills as OpenCode does: rules for one of its agents, such as Build, `opencode.json` files in the folders above a project, both permission formats, `opencode.jsonc`, and `.opencode` folders. When you turn a skill off or on, Skill Studio names each repo and each OpenCode agent where that does not hold, and the file that decides. Before, it could say "Turned off" while OpenCode still loaded the skill.
+- A skill goes off for OpenCode also when your settings are in `opencode.jsonc`: Skill Studio writes an `opencode.json` beside it and leaves your file as it is. It refuses only when rules in other files would win everywhere, and names those files.
+- Undo of a turn-off or turn-on says what the agent does now. Before, it said "Off from the next message" also when a rule you added since kept the skill on.
 - Grok Build counts as reading Cursor's skill folders, `~/.cursor/skills` and a project's `.cursor/skills`, as it does. A global skill that is only there can go off for Grok Build in its own settings. Turning it off for Cursor alone now says that Grok Build reads it too; before, it took the skill from both.
 - An update keeps the manual or automatic setting you chose for a skill. Before, the update skipped the skill as edited, or put the setting back to the author's. A dotagents skill with a changed setting also held back all the others. One undo takes back the update and the setting.
 - Undo of a manual or automatic setting also removes the empty `agents` folder that the setting made. The folder counted as a change to the skill, so Undo of an earlier update refused.
@@ -22,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.
 - Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
+- Undo of a dotagents update keeps the skills that dotagents moved from an agent's own folder to the shared one. Before, Undo deleted them, and only Redo brought them back. When dotagents moved one to the place of an old skill that it deleted, Undo now stops and asks you to move or rename yours first. Before, it wrote the old skill over it.
 
 ## v0.5.6
 

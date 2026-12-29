@@ -211,6 +211,12 @@ impl PackStep {
 }
 
 impl Outcome for PackActionReport {
+    fn changed(&self) -> bool {
+        self.steps
+            .iter()
+            .any(|step| matches!(step.state, PackStepState::Done { .. }))
+    }
+
     fn status(&self) -> OpStatus {
         if self.errors().is_empty() {
             OpStatus::Ok

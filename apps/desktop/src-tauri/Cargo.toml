@@ -20,7 +20,7 @@ path = "src/main.rs"
 
 [lib]
 name = "skill_studio_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+crate-type = ["rlib"]
 
 [features]
 # Exposes test_support (pin_opencode_env, OpencodeHomeGuard) to
@@ -100,6 +100,17 @@ skill-studio-host = { path = "../../../crates/skill-studio-host", features = [
 ] }
 schemars = { version = "1", features = ["chrono04"] }
 tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSButton",
+  "NSControl",
+  "NSResponder",
+  "NSView",
+  "NSWindow",
+] }
 
 [dev-dependencies]
 sentry = { version = "0.49", default-features = false, features = ["test"] }

@@ -30,8 +30,7 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 `skill_studio.usage.feature_used` says that a feature was used in a week: `install`, `update`, `park`, `unpark`, `turn_off`, `turn_on`, `remove`, `fix`, `undo` or `fork`. Attributes: `feature`, `surface`, `caller`, `first_use` (the feature was never counted on this Mac before), `weeks_since_first_use` and `internal`. It is sent once a week for each feature, surface and caller, so it does not say how often: a batch, a retry or an agent in a loop would count for more than a person. For run counts and failures, read the operation traces.
 
 - `caller` is `person`, `script` or an agent from a fixed list. The CLI reads it from the environment variables agents set, and the MCP server from its client's name; any other name becomes `other-agent`.
-- The app and the CLI count an operation that ended without an error. An install that stopped to ask whether to trust its source also counts, and so does an install or update whose installer failed for each skill. The MCP server counts a tool call that changed something, under the tool's name.
-- A dry run, a plan, a check and a read are not use.
+- An operation counts when its result reports a change. A failure, an install that stops to ask whether to trust its source, an update that finds nothing newer, a dry run, a check and a read are not use. The MCP server counts a tool call under the tool's name.
 - On a Mac that used Skill Studio before counts existed, `first_use` is true for the first count and not for the first use. To look at new people only, filter `weeks_since_first_use` to `0`.
 
 Counts made at about the same moment travel in one request. Sentry stores each one by itself, with no ID that joins them.
@@ -85,3 +84,7 @@ The CLI also installed a local test skill and tried an offline source. Both call
 ### Production marketing maps
 
 The Vite client build reads `SENTRY_AUTH_TOKEN` from **Workers Builds → skill-studio-site → production build environment**. This is a build secret: an organization token, since declaring the code mapping needs `org:ci`. Without it the production build fails. The [marketing source maps](https://sergtech.sentry.io/settings/projects/skill-studio-marketing/source-maps/) had zero bundles before the browser smoke test and one test bundle afterward. After the next production deploy, run `sentry api /projects/sergtech/skill-studio-marketing/files/artifact-bundles/ | jq length`: look for an increased count and a new bundle matching that deploy's commit or debug IDs.
+
+### Marketing site preview builds
+
+Cloudflare builds a site preview when a push changes `packages/marketing/`, the root `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`. It also builds one for any push of 20 or more commits, [whatever the paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/). The path setting is in Cloudflare: **skill-studio-site → Settings → Build → Build watch paths**. A push that merges `main` into a branch counts as changing the site if main's new commits did, so a PR that never touched the site can still get a preview comment. [#1161](https://github.com/sergical/skill-studio/pull/1161) removes the job that makes those merges automatically, `gate-update.yml`.

@@ -4487,6 +4487,20 @@ async fn a_tool_call_counts_as_the_feature_it_names_and_a_dry_run_as_none() {
     assert_eq!(counted(), ["park"]);
     write_answer(&client, "undo", serde_json::json!({"handle": undo})).await;
     assert_eq!(counted(), ["park", "undo"]);
+
+    let mut add = serde_json::json!({
+        "skill": "delta",
+        "method": "copy",
+        "scope": {"scope": "global"},
+        "source": "acme/tools",
+        "trust_identity": "acme/tools",
+        "files": [{"relative_path": "SKILL.md", "contents": "---\nname: delta\ndescription: d\n---\n".as_bytes()}],
+    });
+    call_tool(&client, "add", add.clone()).await;
+    assert_eq!(counted(), ["park", "undo"], "it only asked for trust");
+    add["trust_confirmed"] = true.into();
+    call_tool(&client, "add", add).await;
+    assert_eq!(counted(), ["install", "park", "undo"]);
     client.cancel().await.ok();
 }
 

@@ -70,3 +70,11 @@ jobs:
       - if: matrix.project == 'chromium' && matrix.shard == 1
         run: pnpm --filter skill-studio run test:browser
       - run: pnpm --filter skill-studio exec playwright test --project="$PROJECT" --shard="$SHARD/3"
+      # Each failed test leaves its trace here: the page, the calls and the console at every step.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-traces-${{ matrix.project }}-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: apps/desktop/test-results
+          if-no-files-found: ignore
+          retention-days: 30

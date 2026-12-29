@@ -152,6 +152,16 @@ pub enum RootScope {
     Project(ProjectRef),
 }
 
+impl RootScope {
+    /// The project it is under, if it is.
+    pub fn project(&self) -> Option<&Path> {
+        match self {
+            Self::Global => None,
+            Self::Project(project) => Some(&project.0),
+        }
+    }
+}
+
 /// What kind of root a path is.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
