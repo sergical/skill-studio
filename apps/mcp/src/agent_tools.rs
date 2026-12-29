@@ -141,7 +141,8 @@ enum Access {
 }
 
 /// Runs one schema 2 write on a fresh `Runtime` with the history open and
-/// the usual exclusive leases.
+/// the usual exclusive leases. A call that changed something counts as one use
+/// of the feature `operation` names.
 fn run_agent_write(
     tool: &'static str,
     operation: Operation,
@@ -156,7 +157,13 @@ fn run_agent_write(
         detail,
         &(),
         Arc::new(NeverCancel),
-        write,
+        |rt, ctx| {
+            let answer = write(rt, ctx)?;
+            if !answer.dry_run && !answer.changed.is_empty() {
+                skill_studio_host::telemetry::record_feature_used(operation);
+            }
+            Ok(answer)
+        },
     )
 }
 
@@ -640,7 +647,7 @@ impl SkillStudioServer {
         with_tool_progress(&context, || {
             run_write_tool(
                 "turn_on",
-                Operation::Unpark,
+                Operation::TurnOnForAgent,
                 &req,
                 skill_studio_core::agent::agent_writes::turn_on,
             )

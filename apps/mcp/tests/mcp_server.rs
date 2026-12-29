@@ -4441,6 +4441,55 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
     client.cancel().await.ok();
 }
 
+/// Undo runs an unpark, and a dry run runs a park. Counting those would say
+/// that people use features they did not use.
+#[tokio::test]
+async fn a_tool_call_counts_as_the_feature_it_names_and_a_dry_run_as_none() {
+    assert!(skill_studio_host::telemetry::compiled_dsn().is_none());
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    // Not in the temporary folder: counts are never kept there.
+    let data = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let data = data.path();
+    let skill = home.join(".agents/skills/gamma");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: gamma\ndescription: d\n---\n",
+    )
+    .unwrap();
+    std::fs::write(
+        home.join(".agents/skill-studio.json"),
+        r#"{"telemetry_enabled":true,"usage_notice_shown":true}"#,
+    )
+    .unwrap();
+    let (client, _) = connect(&[
+        ("HOME", home.to_str().unwrap()),
+        ("XDG_DATA_HOME", data.to_str().unwrap()),
+        ("SKILL_STUDIO_TELEMETRY", "1"),
+        ("SKILL_STUDIO_SENTRY_DSN", "http://public@127.0.0.1:9/1"),
+    ])
+    .await;
+    let counted = || {
+        let state = std::fs::read(data.join("skill-studio/usage.json")).unwrap();
+        let state: serde_json::Value = serde_json::from_slice(&state).unwrap();
+        let features = state["features"].as_object().unwrap().keys();
+        features
+            .map(|key| key.split('/').next().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    let mut park = serde_json::json!({"skills": ["gamma"], "dry_run": true});
+    write_answer(&client, "park", park.clone()).await;
+    assert_eq!(counted(), [""; 0]);
+    park["dry_run"] = false.into();
+    let (_, undo) = write_answer(&client, "park", park).await;
+    assert_eq!(counted(), ["park"]);
+    write_answer(&client, "undo", serde_json::json!({"handle": undo})).await;
+    assert_eq!(counted(), ["park", "undo"]);
+    client.cancel().await.ok();
+}
+
 /// Flow: turn telemetry on with a DSN, list tools, and send filler.
 /// Expectation: `send_feedback` is listed, and `test` is refused before anything is sent.
 /// A failure means agents either cannot report a real problem, or a placeholder reaches Sentry.

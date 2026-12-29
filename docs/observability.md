@@ -27,11 +27,15 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 
 `skill_studio.usage.week_active` counts each surface once per week (Monday, UTC), after a CLI command, an MCP tool call, or a click or key press in the app. Attributes: `surface`, `weeks_since_first_use` (`0`, `1`, `2`, `3`, `4-7`, `8+`), `first_this_week` and `internal`. There is no ID: the Mac keeps its first week in `usage.json` in the data folder and sends only the distance to it. Each count has a trace of its own, so a query cannot join it to the command that caused it. Its time, release and architecture are still visible, as for any metric.
 
-`skill_studio.usage.job` counts each finished job a person would name: `install`, `update`, `park`, `unpark`, `turn_off`, `turn_on`, `remove`, `fix`, `undo` or `fork`. A pack or a batch is one job. A dry run, a plan and a read are none. An install or update of several skills is `ok` when at least one worked; a removal of several is `error` when one stays. A call that is refused before it starts is an `error` too. Attributes: `surface`, `job`, `result` (`ok` or `error`), `caller`, `weeks_since_first_use` and `internal`. `caller` is `person`, `script` or an agent from a fixed list. The CLI reads it from the environment variables agents set, and the MCP server from its client's name; any other name becomes `other-agent`.
+`skill_studio.usage.feature_used` says that a feature was used in a week: `install`, `update`, `park`, `unpark`, `turn_off`, `turn_on`, `remove`, `fix`, `undo` or `fork`. Attributes: `feature`, `surface`, `caller`, `first_use` (nobody used the feature on this Mac before), `weeks_since_first_use` and `internal`. It is sent once a week for each feature, surface and caller, so it does not say how often: a batch, a retry or an agent in a loop would count for more than a person. For run counts and failures, read the operation traces.
 
-`skill_studio.usage.first_job` counts the first time a job works on a Mac. It adds `days_since_first_use`: `0`, `1-6`, `7-27` or `28+`. The jobs that worked are kept in `usage.json`.
+- `caller` is `person`, `script` or an agent from a fixed list. The CLI reads it from the environment variables agents set, and the MCP server from its client's name; any other name becomes `other-agent`.
+- The app and the CLI count an operation that ended without an error. An install or an update can still have failed for each skill when its installer did not run. The MCP server counts a tool call that changed something, under the tool's name.
+- A dry run, a plan, a check and a read are not use.
 
-`skill_studio.usage.agent_found` counts each agent with settings or sessions in the home folder, once a week with the first `week_active`. Attributes: `agent` (`claude-code`, `codex`, `opencode`, `pi`, `cursor` or `grok-build`) and `internal`. It has no `surface`: the counts of one Mac are not joined, so a query cannot see which agents somebody uses together. An agent that was installed and never opened is missed.
+Counts made at about the same moment travel in one request. Sentry stores each one by itself, with no ID that joins them.
+
+`skill_studio.usage.agent_found` counts each agent with settings or sessions in the home folder, once a week with the first `week_active`. Attributes: `agent` (`claude-code`, `codex`, `opencode`, `pi`, `cursor` or `grok-build`) and `internal`. It is one count for each agent and not a list, so a query cannot see which agents somebody uses together. An agent that was installed and never opened is missed.
 
 - Active Macs in a week: sum where `first_this_week` is true.
 - Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.

@@ -830,9 +830,9 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     assert_eq!(sink.weeks_active()[1..], [("1".to_owned(), true)]);
 }
 
-/// The count says which job an agent asked for and nothing about the skill.
+/// The count says which feature an agent used and nothing about the skill.
 #[test]
-fn a_job_is_counted_without_the_name_of_its_skill() {
+fn a_feature_is_counted_once_without_the_name_of_its_skill() {
     assert!(skill_studio_host::telemetry::compiled_dsn().is_none());
     let sink = Sink::start();
     let dsn = sink.dsn();
@@ -850,22 +850,26 @@ fn a_job_is_counted_without_the_name_of_its_skill() {
     )
     .unwrap();
 
-    for job in ["park", "unpark", "park"] {
-        let output = run(home, &[job, "private-name"], &env);
-        assert!(output.status.success(), "{job}: {}", text(&output.stderr));
+    let check = ["turn-off", "private-name", "--agent", "codex", "--check"];
+    for args in [
+        &check[..],
+        &["park", "private-name"],
+        &["unpark", "private-name"],
+        &["park", "private-name"],
+    ] {
+        let output = run(home, args, &env);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
     }
 
-    let row = |job: &str| [job, "claude-code", "ok"].map(str::to_owned);
+    let row = |feature: &str| [feature, "claude-code"].map(str::to_owned);
     assert_eq!(
-        sink.counts("skill_studio.usage.job", ["job", "caller", "result"]),
-        [row("park"), row("unpark"), row("park")]
-    );
-    assert_eq!(
-        sink.counts(
-            "skill_studio.usage.first_job",
-            ["job", "days_since_first_use"]
-        ),
-        [["park", "0"], ["unpark", "0"]].map(|row| row.map(str::to_owned))
+        sink.counts("skill_studio.usage.feature_used", ["feature", "caller"]),
+        [row("park"), row("unpark")],
+        "a check is not use, and a second park in the week is not counted"
     );
     let sent = serde_json::to_string(&*sink.metrics.lock().unwrap()).unwrap();
     assert!(!sent.contains("private-name"), "{sent}");

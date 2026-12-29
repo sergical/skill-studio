@@ -1,12 +1,12 @@
-//! Anonymous usage counts: whether Skill Studio was used this week, which jobs
-//! were done with it, and which agents are on the Mac.
+//! Anonymous usage counts: whether Skill Studio was used this week, which of
+//! its features, and which agents are on the Mac.
 //!
 //! A count never carries an ID. This Mac remembers the week it was first used
 //! and sends only how many weeks ago that was, so counts from two weeks cannot
 //! be joined to one Mac. The state is in `<data_root>/usage.json`, not in
 //! `~/.agents/skill-studio.json`, which people sync between Macs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{self, IsTerminal as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -43,9 +43,9 @@ struct UsageState {
     /// The last week each surface was counted.
     #[serde(default)]
     active: BTreeMap<String, i64>,
-    /// The jobs that worked at least once on this Mac.
+    /// The last week each feature was counted, by feature, surface and caller.
     #[serde(default)]
-    jobs_done: BTreeSet<String>,
+    features: BTreeMap<String, i64>,
     /// This Mac belongs to someone who works on Skill Studio.
     #[serde(default)]
     internal: bool,
@@ -64,7 +64,7 @@ struct WeekActive {
 }
 
 /// Counts this surface as used this week, at most once a week, and lets later
-/// jobs be counted. Call it only after a person or an agent did something: an
+/// features be counted. Call it only after a person or an agent did something: an
 /// app left open, or an MCP server that an agent started and never called, is
 /// not use. `told` says whether the person was told about these counts. It is
 /// not asked again after a yes, so it may read a file.
@@ -101,8 +101,8 @@ pub fn record_active(data_root: &Path, told: impl FnOnce() -> bool) {
     }
 }
 
-/// Counts each agent this Mac has, once a week. One count per agent, each in
-/// its own trace, so the set of agents on one Mac is never sent.
+/// Counts each agent this Mac has, once a week. One count per agent and no
+/// list: they travel in one request, but nothing stored with them joins them.
 fn record_agents(internal: bool) {
     let Some(home) = std::env::home_dir() else {
         return;
@@ -130,38 +130,36 @@ fn agents_in(home: &Path) -> impl Iterator<Item = AgentId> + '_ {
         .map(HarnessAdapter::id)
 }
 
-/// Counts a finished operation when it is a job a person would name. A dry run
-/// has no telemetry port, so it never gets here.
-pub(super) fn record_job(record: &OpRecord) {
-    let Some((job, ok)) = job(record) else {
-        return;
-    };
-    let (Some(data_root), Some(surface)) = (DATA_ROOT.get(), sending_surface()) else {
-        return;
-    };
-    let Ok(count) = mark_job(data_root, job, ok, Utc::now()) else {
+/// Counts the feature a finished operation belongs to. A dry run has no
+/// telemetry port, so it never gets here. The MCP server counts its calls with
+/// [`record_feature_used`] instead: one call can run operations of another
+/// name, such as an unpark to undo a park.
+pub(super) fn record_operation(record: &OpRecord) {
+    if worked(record) && sending_surface() != Some(Surface::Mcp) {
+        record_feature_used(record.operation);
+    }
+}
+
+/// Counts that the feature of this operation was used, at most once a week for
+/// each surface and caller. How often it was used is not sent: a batch, a retry
+/// or an agent in a loop would count for more than a person.
+pub fn record_feature_used(operation: Operation) {
+    let (Some(feature), Some(data_root), Some(surface)) =
+        (feature(operation), DATA_ROOT.get(), sending_surface())
+    else {
         return;
     };
     let caller = caller(surface);
-    in_own_trace(|| {
-        metrics::counter("skill_studio.usage.job", 1)
-            .attribute("surface", surface.as_str())
-            .attribute("caller", caller)
-            .attribute("job", job)
-            .attribute("result", if ok { "ok" } else { "error" })
-            .attribute("weeks_since_first_use", count.weeks_since_first_use)
-            .attribute("internal", count.internal)
-            .capture();
-    });
-    let Some(days_since_first_use) = count.first_after else {
+    let Ok(Some(count)) = mark_feature(data_root, feature, surface, caller, Utc::now()) else {
         return;
     };
     in_own_trace(|| {
-        metrics::counter("skill_studio.usage.first_job", 1)
+        metrics::counter("skill_studio.usage.feature_used", 1)
+            .attribute("feature", feature)
             .attribute("surface", surface.as_str())
             .attribute("caller", caller)
-            .attribute("job", job)
-            .attribute("days_since_first_use", days_since_first_use)
+            .attribute("first_use", count.first_use)
+            .attribute("weeks_since_first_use", count.weeks_since_first_use)
             .attribute("internal", count.internal)
             .capture();
     });
@@ -179,43 +177,41 @@ fn in_own_trace(send: impl FnOnce()) {
     CommandSpan::start(Trigger::User, None).enter(send);
 }
 
-/// The job an operation did, and whether it worked. A pack or a batch answers
-/// `Ok` also when it only made a plan or when every skill in it failed, so it
-/// counts by the skills it tried to change.
-fn job(record: &OpRecord) -> Option<(&'static str, bool)> {
-    let ok = matches!(record.outcome, OpOutcome::Ok);
-    let batch = |job| {
-        let mut tried = record
-            .nested
-            .iter()
-            .filter(|nested| {
-                matches!(
-                    nested.operation,
-                    Operation::Install
-                        | Operation::Update
-                        | Operation::PullUpstream
-                        | Operation::Remove
-                )
-            })
-            .map(|nested| matches!(nested.outcome, OpOutcome::Ok))
-            .peekable();
-        tried.peek()?;
-        Some((job, tried.any(|worked| worked)))
+/// Whether an operation did something. A pack or an update of all skills also
+/// answers `Ok` when it only made a plan or when every skill in it failed, so
+/// it needs a skill it changed.
+fn worked(record: &OpRecord) -> bool {
+    use Operation::{
+        Install, PackAdd, PackRemove, PackUpdate, PullUpstream, Remove, Update, UpdateAll,
     };
-    match record.operation {
-        Operation::Install => Some(("install", ok)),
-        Operation::PackAdd => batch("install"),
-        Operation::Update | Operation::PullUpstream => Some(("update", ok)),
-        Operation::UpdateAll | Operation::PackUpdate => batch("update"),
-        Operation::Park => Some(("park", ok)),
-        Operation::Unpark => Some(("unpark", ok)),
-        Operation::TurnOffForAgent => Some(("turn_off", ok)),
-        Operation::TurnOnForAgent => Some(("turn_on", ok)),
-        Operation::Remove => Some(("remove", ok)),
-        Operation::PackRemove => batch("remove"),
-        Operation::FixSkill | Operation::ApplyFrontmatterRepair => Some(("fix", ok)),
-        Operation::RestoreEvent => Some(("undo", ok)),
-        Operation::Fork => Some(("fork", ok)),
+    if !matches!(record.outcome, OpOutcome::Ok) {
+        return false;
+    }
+    !matches!(
+        record.operation,
+        PackAdd | PackRemove | PackUpdate | UpdateAll
+    ) || record.nested.iter().any(|nested| {
+        matches!(nested.operation, Install | Update | PullUpstream | Remove)
+            && matches!(nested.outcome, OpOutcome::Ok)
+    })
+}
+
+/// The feature a person would name for an operation that changes skills.
+fn feature(operation: Operation) -> Option<&'static str> {
+    match operation {
+        Operation::Install | Operation::PackAdd => Some("install"),
+        Operation::Update
+        | Operation::PullUpstream
+        | Operation::UpdateAll
+        | Operation::PackUpdate => Some("update"),
+        Operation::Park => Some("park"),
+        Operation::Unpark => Some("unpark"),
+        Operation::TurnOffForAgent => Some("turn_off"),
+        Operation::TurnOnForAgent => Some("turn_on"),
+        Operation::Remove | Operation::PackRemove => Some("remove"),
+        Operation::FixSkill | Operation::ApplyFrontmatterRepair => Some("fix"),
+        Operation::RestoreEvent => Some("undo"),
+        Operation::Fork => Some("fork"),
         _ => None,
     }
 }
@@ -304,33 +300,45 @@ fn mark_active(
     })
 }
 
-/// What the counts of one finished job say about this Mac.
+/// What one `feature_used` count says about this Mac.
 #[derive(Debug, PartialEq, Eq)]
-struct JobCount {
+struct FeatureUsed {
+    /// Nobody used this feature on this Mac before.
+    first_use: bool,
     weeks_since_first_use: &'static str,
-    /// Days from the first use to this job, when it worked here for the first
-    /// time.
-    first_after: Option<&'static str>,
     internal: bool,
 }
 
-fn mark_job(data_root: &Path, job: &str, ok: bool, now: DateTime<Utc>) -> io::Result<JobCount> {
-    let count = |state: &UsageState, first: bool| {
-        let first_day = state.first_day.unwrap_or_else(|| day_of(now));
-        JobCount {
-            weeks_since_first_use: week_range(week_of(now) - week_of_day(first_day)),
-            first_after: first.then(|| day_range(day_of(now) - first_day)),
-            internal: state.internal,
-        }
-    };
-    let state = read_state(data_root)?;
-    if !ok || state.jobs_done.contains(job) {
-        return Ok(count(&state, false));
+/// `None` when this caller's use was already counted this week.
+fn mark_feature(
+    data_root: &Path,
+    feature: &str,
+    surface: Surface,
+    caller: &str,
+    now: DateTime<Utc>,
+) -> io::Result<Option<FeatureUsed>> {
+    let week = week_of(now);
+    let of_feature = format!("{feature}/");
+    let key = format!("{of_feature}{}/{caller}", surface.as_str());
+    let counted = |state: &UsageState| state.features.get(&key) == Some(&week);
+    if counted(&read_state(data_root)?) {
+        return Ok(None);
     }
     update_state(data_root, |state| {
-        first_day(state, data_root, now);
-        let first = state.jobs_done.insert(job.to_owned());
-        count(state, first)
+        if counted(state) {
+            return None;
+        }
+        let first_use = !state
+            .features
+            .keys()
+            .any(|key| key.starts_with(&of_feature));
+        let first_day = first_day(state, data_root, now);
+        state.features.insert(key.clone(), week);
+        Some(FeatureUsed {
+            first_use,
+            weeks_since_first_use: week_range(week - week_of_day(first_day)),
+            internal: state.internal,
+        })
     })
 }
 
@@ -393,15 +401,6 @@ fn week_range(weeks: i64) -> &'static str {
     }
 }
 
-fn day_range(days: i64) -> &'static str {
-    match days {
-        ..=0 => "0",
-        1..=6 => "1-6",
-        7..=27 => "7-27",
-        _ => "28+",
-    }
-}
-
 /// A test or an agent's throwaway home. It is a new Mac each time it runs.
 fn is_temporary(data_root: &Path) -> bool {
     data_root.starts_with(std::env::temp_dir())
@@ -454,20 +453,23 @@ mod tests {
     }
 
     #[test]
-    fn a_job_is_first_once_and_only_after_it_worked() {
+    fn a_feature_counts_once_a_week_for_each_caller_and_is_first_once() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path();
-        let count = |ok, date| mark_job(root, "install", ok, day(date)).unwrap();
+        let count = |caller, date| {
+            mark_feature(root, "turn_off", Surface::Cli, caller, day(date))
+                .unwrap()
+                .map(|count| (count.first_use, count.weeks_since_first_use))
+        };
         update_state(root, |state| {
             state.first_day = Some(day_of(day("2027-01-04")));
         })
         .unwrap();
 
-        assert_eq!(count(false, "2027-01-05").first_after, None);
-        assert_eq!(count(true, "2027-01-12").first_after, Some("7-27"));
-        let again = count(true, "2027-01-13");
-        assert_eq!(again.first_after, None);
-        assert_eq!(again.weeks_since_first_use, "1");
+        assert_eq!(count("person", "2027-01-05"), Some((true, "0")));
+        assert_eq!(count("person", "2027-01-10"), None, "the same week");
+        assert_eq!(count("codex", "2027-01-10"), Some((false, "0")));
+        assert_eq!(count("person", "2027-01-11"), Some((false, "1")));
     }
 
     fn record(operation: Operation, nested: &[(Operation, bool)]) -> OpRecord {
@@ -503,24 +505,15 @@ mod tests {
     }
 
     #[test]
-    fn a_pack_counts_as_one_job_and_only_when_it_tried_to_change_a_skill() {
-        use Operation::{Install, PackAdd, RestoreEvent, Scan, UpdateAll};
-        let pack = |nested| job(&record(PackAdd, nested));
-        assert_eq!(pack(&[(Scan, true)]), None, "a plan");
-        assert_eq!(
-            pack(&[(Install, false), (Install, true)]),
-            Some(("install", true))
-        );
-        assert_eq!(
-            job(&record(UpdateAll, &[(Operation::Update, false)])),
-            Some(("update", false)),
+    fn a_pack_counts_only_when_it_changed_a_skill() {
+        use Operation::{Install, PackAdd, Scan, Update, UpdateAll};
+        let pack = |nested| worked(&record(PackAdd, nested));
+        assert!(!pack(&[(Scan, true)]), "a plan");
+        assert!(pack(&[(Install, false), (Install, true)]));
+        assert!(
+            !worked(&record(UpdateAll, &[(Update, false)])),
             "the batch answers Ok when every skill failed"
         );
-        assert_eq!(
-            job(&record(RestoreEvent, &[(Install, true)])),
-            Some(("undo", true))
-        );
-        assert_eq!(job(&record(Scan, &[])), None);
     }
 
     #[test]
