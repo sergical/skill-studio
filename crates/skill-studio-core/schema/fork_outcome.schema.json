@@ -70,6 +70,13 @@
         "base_commit": {
           "description": "The commit the local copy was last synced from - the \"base\"\n`pull_fork_upstream` diffs against to tell an edited file from an\nuntouched one, merging line by line where both sides\nchanged.",
           "type": "string"
+        },
+        "pulled_at": {
+          "description": "When Pull last moved `base_commit`. An update check made before then\ncompared an older version.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [

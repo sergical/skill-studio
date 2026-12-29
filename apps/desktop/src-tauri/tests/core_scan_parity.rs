@@ -612,6 +612,7 @@ fn fork_record_owns_the_fork() {
             path: String::new(),
             declared_ref: None,
             base_commit: "deadbeef".to_string(),
+            pulled_at: None,
         },
     );
     write_fixture_fork_registry(&home, &registry).unwrap();

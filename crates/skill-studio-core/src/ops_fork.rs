@@ -71,6 +71,10 @@ pub struct ForkRecord {
     /// untouched one, merging line by line where both sides
     /// changed.
     pub base_commit: String,
+    /// When Pull last moved `base_commit`. An update check made before then
+    /// compared an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulled_at: Option<String>,
 }
 
 /// The installed version of a Git folder. Dotagents records the commit directly.
@@ -295,6 +299,7 @@ fn origin_and_tree(
             path,
             declared_ref,
             base_commit: tree.commit.clone(),
+            pulled_at: None,
         },
         tree,
     ))
@@ -1638,6 +1643,7 @@ pub fn pull_upstream(
         }
         let mut next = target.original.clone();
         next["base_commit"] = serde_json::json!(result.to_commit);
+        next["pulled_at"] = serde_json::json!(rt.ports.clock.now().to_rfc3339());
         // Un-fork reinstalls at this pin, so it must not go back to an older version.
         if target
             .record
