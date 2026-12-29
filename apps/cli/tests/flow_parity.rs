@@ -930,6 +930,24 @@ fn follow_a_repo(f: &Fixture) {
         json!(["guide.md"]),
         "{caught_up}"
     );
+
+    // One skill at the repo's root needs no folder, and its pack finds it again.
+    assert_eq!(act("undo", "unfork")["status"], "ok");
+    git(&["rm", "-rq", "skills"]);
+    std::fs::write(upstream.join("SKILL.md"), Fixture::md("theirs", "Root")).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Move the skill to the root"]);
+    assert_eq!(follow("fixture/pack")["status"], "ok");
+    let packs = f.raw_with_env(
+        &["pack", "show", "fixture/pack", "--remote"],
+        "pack_show",
+        "pack_show",
+        &json!({"source":"fixture/pack","remote":true}),
+        &env,
+    );
+    let pack = &packs["data"]["packs"][0];
+    assert_eq!(pack["skills"][0]["behind"], false, "{packs}");
+    assert_eq!(pack["new_upstream"], json!([]), "{packs}");
 }
 
 #[test]
