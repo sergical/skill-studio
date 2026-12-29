@@ -1350,9 +1350,10 @@ impl HistoryStore for SqliteHistoryStore {
         let root = Root::open(self.fs.as_ref(), self.backups_root.clone())
             .map_err(|error| CoreError::new(ErrorCode::InvalidRequest, error.to_string()))?;
         let dir = root
-            .create_dirs(Path::new(&id.0))
+            .confine(Path::new(&id.0))
             .map_err(|error| CoreError::io(&self.backups_root, std::io::Error::other(error)))?;
         let writer = root.writer();
+        create_backup_folder(writer, &dir).map_err(|error| CoreError::io(&dir, error))?;
 
         // Every path gets a core `BackupEntry`, present or not: `fingerprint`
         // is `None` exactly when the original was absent at backup time,
@@ -1417,14 +1418,16 @@ impl HistoryStore for SqliteHistoryStore {
         let manifest_path = dir.join("manifest.json");
         let bytes = serde_json::to_vec_pretty(&on_disk).map_err(json_err)?;
         writer
-            .fsops_write_new_file(&manifest_path, &bytes)
+            .fsops_write_out_new_file(&manifest_path, &bytes, None)
             .map_err(|error| CoreError::io(&manifest_path, error))?;
         writer
-            .fsops_fsync_file(&manifest_path)
-            .map_err(|error| CoreError::io(&manifest_path, error))?;
-        writer
-            .fsops_fsync_dir(&dir)
+            .fsops_write_out_dir(&dir)
             .map_err(|error| CoreError::io(&dir, error))?;
+        // The one full flush, which makes every write above durable. It must
+        // stay after them and before anything refers to this backup: the row
+        // below, the caller's event row and its first change to user files.
+        // The whole backup is on the drive that holds `backups_root`, because
+        // every folder in it was created here.
         writer
             .fsops_fsync_dir(&self.backups_root)
             .map_err(|error| CoreError::io(&self.backups_root, error))?;
@@ -2221,29 +2224,35 @@ fn backup_size(fs: &dyn ScopeFs, path: &Path) -> std::io::Result<u64> {
 
 /// Copies `src` into `dest`, preserving regular files as bytes, directories
 /// recursively, and symlinks as the literal link (never following it).
-/// `fs` is the [`Root::writer`] of the root that holds `dest`.
+/// `fs` is the [`Root::writer`] of the root that holds `dest`. Nothing here
+/// is durable until the full flush at the end of `backup_paths`, which also
+/// writes out the folder that holds the outermost `dest`.
 fn copy_recursive(fs: &dyn ScopeFs, src: &Path, dest: &Path) -> std::io::Result<()> {
     let facts = fs.symlink_metadata(src)?;
     match facts.kind {
         FileKind::Symlink => fs.fsops_symlink(&fs.read_link(src)?, dest)?,
         FileKind::Dir => {
-            ensure_backup_directory(fs, dest)?;
+            create_backup_folder(fs, dest)?;
             for entry in fs.read_dir(src)? {
                 copy_recursive(fs, &src.join(&entry.name), &dest.join(&entry.name))?;
             }
-            fs.fsops_fsync_dir(dest)?;
+            fs.fsops_write_out_dir(dest)?;
         }
         FileKind::File => {
             let bytes = fs.read_capped(src, MAX_BACKUP_BYTES)?;
-            fs.fsops_write_new_file_with_mode(dest, &bytes, facts.mode.unwrap_or(0o644))?;
-            fs.fsops_fsync_file(dest)?;
+            fs.fsops_write_out_new_file(dest, &bytes, Some(facts.mode.unwrap_or(0o644)))?;
         }
         FileKind::Other => return Err(std::io::Error::other("cannot back up this entry type")),
     }
-    if let Some(parent) = dest.parent() {
-        fs.fsops_fsync_dir(parent)?;
-    }
     Ok(())
+}
+
+/// Creates `path` unless it is a folder already. The caller writes it out.
+fn create_backup_folder(fs: &dyn ScopeFs, path: &Path) -> std::io::Result<()> {
+    match fs.symlink_metadata(path) {
+        Ok(facts) if facts.kind == FileKind::Dir => Ok(()),
+        _ => fs.fsops_create_dir(path),
+    }
 }
 
 #[cfg(test)]
@@ -3628,6 +3637,41 @@ mod tests {
             !absent_entry.is_dir,
             "an absent path has no relative copy on disk and must never read as a directory"
         );
+    }
+
+    #[test]
+    fn a_backup_whose_last_full_flush_fails_is_refused_or_undo_trusts_a_copy_a_power_cut_can_lose()
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let scope = scope_for(tmp.path());
+        let guard = guard_for(tmp.path(), &scope);
+        let db_path = tmp.path().join("history").join("events.sqlite3");
+        let mut store = SqliteHistoryStore::open(&db_path).unwrap();
+        // With this folder in place, the last flush is the only full one.
+        fs::create_dir_all(&store.backups_root).unwrap();
+        let skill = tmp.path().join("skills").join("alpha");
+        fs::create_dir_all(skill.join("nested")).unwrap();
+        fs::write(skill.join("SKILL.md"), b"top").unwrap();
+        fs::write(skill.join("nested").join("more.md"), b"nested").unwrap();
+        let failing = skill_studio_core::testing::FailingFs::wrap(Arc::new(crate::RealFs::new()));
+        failing.fail_next_fsops_fsync_dir();
+        store.fs = Arc::new(failing);
+
+        let id = EventId::from_ulid(ulid::Ulid::generate());
+        let result = store.backup_paths(&guard, &id, std::slice::from_ref(&skill));
+        assert!(
+            store
+                .backup_dir_for(&id)
+                .join("0-alpha/nested/more.md")
+                .exists(),
+            "the flush that failed must be the one after the copy"
+        );
+        assert_eq!(result.unwrap_err().code, ErrorCode::Io);
+        let rows: i64 = store
+            .conn
+            .query_row("SELECT count(*) FROM backup_targets", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "no row may name a backup that is not durable");
     }
 
     #[test]

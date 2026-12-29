@@ -88,9 +88,16 @@ pub async fn pack_list(
     app: tauri::AppHandle,
 ) -> Result<PackReport, String> {
     crate::timing_log::time_core_command_blocking(&app, trace, "pack_list", move || {
-        run_pack_op(Operation::PackList, request.remote, |rt, ctx, remote| {
-            skill_studio_core::pack::pack_list_with_commands(rt, ctx, &request, remote, true)
-        })
+        let rt = super::core_runtime::build_runtime_write()?;
+        let rt = super::core_runtime::for_read_only_command(rt);
+        run_pack_op_on(
+            &rt,
+            Operation::PackList,
+            request.remote,
+            |rt, ctx, remote| {
+                skill_studio_core::pack::pack_list_with_commands(rt, ctx, &request, remote, true)
+            },
+        )
     })
     .await
 }
