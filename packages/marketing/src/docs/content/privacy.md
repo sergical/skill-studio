@@ -24,8 +24,12 @@ Messages and descriptions can be up to 4,096 characters. Skill Studio replaces y
 
 ## Turn off desktop telemetry
 
-On the welcome screen, **Send crash reports and performance timings** starts on. Switch it off before you select **Continue**. Later, open **Settings** and turn off the **Telemetry** switch. The switch shows the saved setting. Turn it on again in Settings to resume sending reports.
+On the welcome screen, **Send crash reports and performance timings** starts on. Switch it off before you select **Continue**. Later, open **Settings** and turn off the **Telemetry** switch. The switch shows the saved setting. Turn it on again in Settings to resume sending reports. The app also stays off when `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1` or `CI` is set where it starts.
 
-With telemetry enabled, the app sends reports to Sentry. Crash and app-interface error reports carry the app release, error type, code location and scrubbed stack frames. Rust crash reports can also include OS, CPU and runtime details. Performance reports carry timestamps and durations for named app operations, commands and views, along with step timings, status and error codes. Background refresh timings are sampled.
+With telemetry enabled, the app sends reports to Sentry. Crash and app-interface error reports carry the app release, error type, code location and scrubbed stack frames. Rust crash reports can also include OS, CPU and runtime details. Performance reports carry timestamps and durations for named app operations, commands and views, along with step timings, status and error codes. Background refresh timings are sampled. Reports also say how many agents you have, and about how many skills and projects: 0, 1, 10, 50, 200 or 500 and up.
 
 The reports leave out skill names and contents, local skill and project paths, session transcripts, user and machine names, command arguments, and free-form error text. Skill Studio sends code filenames and function names to locate errors. The CLI and MCP server send the same reports when no choice is saved. A choice saved in the app, or with `skill-studio telemetry off`, stays off. A CLI or MCP process also stays off when `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1`, or `CI` is set. The first CLI run that sends prints one line on stderr saying what is sent and how to turn it off. The MCP server says the same in its instructions and does not print that line.
+
+## This website
+
+useskillstudio.com sends page visits, load times and page errors to Sentry. It also records how the page is used in one visit out of ten, and in every visit where the page fails. A recording hides all text, everything you type and all images. The site sends nothing when your browser asks sites not to track you, through Do Not Track or Global Privacy Control.

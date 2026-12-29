@@ -94,7 +94,7 @@ impl Consent {
     /// `env` can force the process off for its whole life; a saved off still
     /// wins on each check, and a missing choice does not.
     pub fn for_server(home: std::path::PathBuf, env: &TelemetryProcessEnv) -> Self {
-        Self::with_home(headless_consent(true, env), home)
+        Self::with_home(consent_with_env(true, env), home)
     }
 
     /// The current value.
@@ -1125,7 +1125,7 @@ Skill Studio sends crash reports and anonymized traces. They leave out skill nam
 Agents can also send written feedback about Skill Studio through Sentry without a separate prompt. \
 Turn this off with `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0, or DO_NOT_TRACK=1.";
 
-/// The process environment that can force CLI and MCP telemetry off.
+/// The process environment that can force telemetry off.
 /// Passed in, not read here, so a test does not depend on the machine's `CI`.
 #[derive(Debug, Clone, Default)]
 pub struct TelemetryProcessEnv {
@@ -1148,9 +1148,10 @@ impl TelemetryProcessEnv {
     }
 }
 
-/// Whether this CLI or MCP process sends. A saved off wins. `DO_NOT_TRACK=1`,
-/// a set `CI`, and `SKILL_STUDIO_TELEMETRY=0` each force off.
-pub fn headless_consent(registry_allows: bool, env: &TelemetryProcessEnv) -> bool {
+/// Whether this process sends: the CLI, the MCP server or the desktop app. A
+/// saved off wins. `DO_NOT_TRACK=1`, a set `CI`, and `SKILL_STUDIO_TELEMETRY=0`
+/// each force off.
+pub fn consent_with_env(registry_allows: bool, env: &TelemetryProcessEnv) -> bool {
     env_block(env).is_none() && registry_allows
 }
 
@@ -2105,7 +2106,7 @@ mod tests {
         let leases = tempfile::tempdir().expect("leases");
         let env = TelemetryProcessEnv::default();
         assert_eq!(telemetry_status_line(home.path(), &env), "on");
-        assert!(headless_consent(true, &env));
+        assert!(consent_with_env(true, &env));
 
         let blocked = [
             (
@@ -2131,7 +2132,7 @@ mod tests {
             ),
         ];
         for (env, line) in blocked {
-            assert!(!headless_consent(true, &env), "{line}");
+            assert!(!consent_with_env(true, &env), "{line}");
             assert_eq!(telemetry_status_line(home.path(), &env), line);
         }
 

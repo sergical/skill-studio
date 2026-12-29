@@ -304,7 +304,7 @@ descriptor gauge measures completed commands outside the refresh loop.
 | `skill_studio.command.duration`              | Millisecond distribution by `command`                                                                                             |
 | `skill_studio.command.failures`              | Counter of reportable failures by `command` and `error_code`                                                                      |
 | `skill_studio.command.open_file_descriptors` | Gauge by `command`, measured at completion on macOS and when procfs is readable on Linux                                          |
-| `skill_studio.scan.skills`                   | Distribution of the number of distinct skills returned by a core scan                                                             |
+| `skill_studio.scan.skills`                   | Distribution of the number of distinct skills returned by a core scan, rounded down to 0, 1, 10, 50, 200 or 500                   |
 | `skill_studio.snapshot_refresh.duration`     | Millisecond distribution by refresh `step`                                                                                        |
 | `skill_studio.invocation.duration`           | Millisecond distribution of each CLI command and MCP tool call by `operation` (`cli.command` or `mcp.tool`), `name` and `outcome` |
 | `skill_studio.invocation.failures`           | Counter of failed CLI commands and MCP tool calls by `operation` and `name`                                                       |
