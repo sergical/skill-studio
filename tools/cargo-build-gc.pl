@@ -1,6 +1,10 @@
 #!/usr/bin/perl
 # Keeps Cargo build folders under a size cap and a free-disk floor.
 #
+# mbx, a build cache that stands in for `cargo`, keeps build folders in its own
+# cache and has its own limits. Where it is installed, this runs `mbx gc` first.
+# The rest is for Cargo's own folders.
+#
 # Expects `build.build-dir = "{cargo-cache-home}/build/{workspace-path-hash}"`,
 # which gives each workspace (each git worktree) one folder:
 #   $CARGO_HOME/build/<xx>/<hash>/
@@ -46,6 +50,10 @@ my $floor_kb  = ($ENV{CARGO_BUILD_GC_FLOOR_GB} // 30) * $KB_PER_GB;
 my $max_age   = ($ENV{CARGO_BUILD_GC_MAX_DAYS} // 3) * 86400;
 my $min_idle  = ($ENV{CARGO_BUILD_GC_MIN_IDLE_MIN} // 60) * 60;
 my $dry_run   = ($ENV{CARGO_BUILD_GC_DRY_RUN} // '') eq '1';
+
+if (grep { -x "$_/mbx" } split /:/, $ENV{PATH} // '') {
+    system('mbx', 'gc', $dry_run ? '--dry-run' : ());
+}
 
 my $cargo_home = $ENV{CARGO_HOME} // "$ENV{HOME}/.cargo";
 my $root       = realpath("$cargo_home/build");

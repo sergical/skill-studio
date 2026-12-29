@@ -10,7 +10,7 @@
 //! `scan`/`diagnose` golden files live at `apps/cli/tests/golden/
 //! <fixture>.<op>.json`, with the temp fixture root normalized to `$HOME`
 //! and `correlation_id` blanked (it is fresh per run). Regenerate with
-//! `UPDATE_GOLDENS=1 cargo test -p skill-studio-cli --test envelope`.
+//! `UPDATE_GOLDENS=1 cargo test --workspace --all-features envelope::`.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

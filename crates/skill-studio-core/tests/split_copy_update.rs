@@ -664,7 +664,11 @@ fn interrupted_update_flow(test: &str, boundary: &'static str) {
             .unwrap();
     let lock_before = read_lock(&home);
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture"])
+        .args([
+            "--exact",
+            &format!("split_copy_update::{test}"),
+            "--nocapture",
+        ])
         .env("SPLIT_UPDATE_CRASH_HOME", &home)
         .status()
         .unwrap();

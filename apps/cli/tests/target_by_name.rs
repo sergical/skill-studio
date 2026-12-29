@@ -429,7 +429,7 @@ fn inherited_agent_home_overrides_do_not_change_the_selected_library() {
     child
         .args([
             "--exact",
-            "inherited_agent_home_overrides_do_not_change_the_selected_library",
+            "target_by_name::inherited_agent_home_overrides_do_not_change_the_selected_library",
             "--nocapture",
         ])
         .env(CHILD_HOME, &home);

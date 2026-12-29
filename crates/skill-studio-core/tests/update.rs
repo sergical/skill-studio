@@ -3106,7 +3106,7 @@ fn a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrup
     let file = dir_of(&home, "alpha").join("SKILL.md");
     let before = std::fs::read(&file).unwrap();
     let mut holder = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrupts_the_folder", "--nocapture"])
+        .args(["--exact", "update::a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrupts_the_folder", "--nocapture"])
         .env(HOLDER_HOME, &home).env("HOME", &home)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut stdout = std::io::BufReader::new(holder.stdout.take().unwrap());

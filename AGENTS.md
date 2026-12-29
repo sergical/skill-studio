@@ -55,26 +55,21 @@ full set locally; `--file <path>` with `--all-features` checks one module.
 
 Parallel worktree builds once filled 156 GB in a night. These rules are firm:
 
-- **One build folder per worktree, outside the checkout.** Set once per machine
-  in `~/.cargo/config.toml`:
-
-  ```toml
-  [build]
-  build-dir = "{cargo-cache-home}/build/{workspace-path-hash}"
-  incremental = false
-  [profile.test]
-  debug = false
-  ```
-
-  Do not set `CARGO_BUILD_BUILD_DIR` or `--target-dir`, and set
-  `CARGO_TARGET_DIR` only for `pnpm run perf:baseline` (see
-  `docs/perf/README.md`): worktrees that share a `target/` overwrite each
-  other's binaries.
-
-- **Old build folders go automatically.** Cargo never deletes them;
-  `tools/cargo-build-gc.pl` does, and its header gives the limits and what it
-  leaves alone. Run it every 15 minutes from launchd, or once with
-  `pnpm run clean:target`.
+- **Use mbx, a build cache that stands in for `cargo`.** `mbx setup` installs
+  it once per machine, and `mbx doctor` checks it. It keeps each worktree's
+  build folder in its own cache, shares compiled crates between worktrees, and
+  deletes old folders itself. Its three limits add up, so give it one:
+  `mbx settings set gc.max_total_size 40GiB`. Do not set
+  `CARGO_BUILD_BUILD_DIR` or `--target-dir`, and set `CARGO_TARGET_DIR` only
+  for `pnpm run perf:baseline` (see `docs/perf/README.md`).
+- **Linked programs are the cost that no cache removes.** Each test file used
+  to be a program of its own that linked the whole crate. Add a test file as a
+  `mod` line in the crate's `tests/integration.rs`, not as a new `[[test]]`,
+  unless its tests change the process, such as its environment variables.
+- **Without mbx**, set `build-dir =
+  "{cargo-cache-home}/build/{workspace-path-hash}"` and `incremental = false`
+  under `[build]` in `~/.cargo/config.toml`. Cargo never deletes those folders;
+  `tools/cargo-build-gc.pl` does, and its header gives the limits.
 - **Clean up when the work is done.** When a worktree's PR merges or closes, or
   the session ends with its work pushed, run `git worktree remove <path>`. If
   the worktree has uncommitted changes, keep it, delete its `target/` and
@@ -87,11 +82,11 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
   `du -sh .claude/worktrees .scratch 2>/dev/null` and say what is left and why.
 - **Build with one command shape.** Each package selection, toolchain or flag
   set gets its own full copy (1 to 2 GB). Always pass
-  `--workspace --all-features` and narrow with `--test <file>` or a test-name
-  filter. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
+  `--workspace --all-features` and narrow with a test-name filter; `<file name>::`
+  picks one test file. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
 - **Stay above the free-disk floor.** Do not start a build below 30 GB free.
-  Run `pnpm run clean:target` yourself first; it only empties build folders
-  that nobody uses, so it needs no approval. If less than 30 GB is free after
+  Run `pnpm run clean:target` yourself first; it runs `mbx gc` and only
+  empties build folders that nobody uses, so it needs no approval. If less than 30 GB is free after
   the cleanup, start no build: finish the work that needs none, and say which
   checks did not run and why. Do not ask the owner to free space.
   Run at most 2 Rust builds at once.

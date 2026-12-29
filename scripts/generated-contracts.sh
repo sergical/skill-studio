@@ -28,10 +28,10 @@ else
   scripts/gate/gate snapshots
 fi
 
-cargo test --workspace --all-features --test scan_golden --test diagnosis_golden
-cargo test --workspace --all-features --test envelope -- \
+cargo test --workspace --all-features --test integration -- scan_golden:: diagnosis_golden::
+cargo test --workspace --all-features --test integration -- \
   scan_on_a_clean_fixture_exits_0 diagnose_with_warnings_exits_1
 
 # These contracts compare hand-authored flows and hints to the live adapters.
-cargo test --workspace --all-features --test cli_mcp_parity --test flow_parity
+cargo test --workspace --all-features --test integration -- cli_mcp_parity:: flow_parity::
 cargo test --workspace --all-features --test mcp_server tools_list_publishes_hints_and_an_undo_for_every_write

@@ -5,6 +5,7 @@ edition = "2021"
 description = "Adapter-free core for Skill Studio: scope, identity, harness facts, ports, operations, and DTOs"
 license = "MIT"
 publish = false
+autotests = false
 
 [lib]
 name = "skill_studio_core"
@@ -55,3 +56,7 @@ required-features = ["testing"]
 [[example]]
 name = "perf_baseline"
 required-features = ["testing"]
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
