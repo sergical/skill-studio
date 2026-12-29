@@ -1812,6 +1812,7 @@ export function installMockTauri(
             skill: item.name,
             agent,
             settings_file: file,
+            restored_path: null,
           } satisfies AgentOnOutcome;
         }
 

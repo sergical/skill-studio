@@ -1158,9 +1158,14 @@ pub struct AgentOnOutcome {
     pub skill: SkillName,
     /// The agent the skill is now on for.
     pub agent: AgentId,
-    /// The agent's settings file.
+    /// The agent's settings file. `None` when a parked copy came back
+    /// instead.
     #[schemars(extend("x-untrusted" = true))]
-    pub settings_file: PathBuf,
+    pub settings_file: Option<PathBuf>,
+    /// Where the copy parked from the agent's folder is again, when an
+    /// earlier turn-off had parked it.
+    #[schemars(extend("x-untrusted" = true))]
+    pub restored_path: Option<PathBuf>,
 }
 
 /// Why `turn_off_for_agent` would write nothing.

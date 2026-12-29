@@ -1304,11 +1304,22 @@ esac
         }
         "Turn off for one agent" => {
             let id = f.deployment("universal");
-            // One line in the agent's own settings, so nothing moves.
-            for (agent, file) in [
-                ("codex", ".codex/config.toml"),
-                ("pi", ".pi/agent/settings.json"),
-                ("grok-build", ".grok/config.toml"),
+            // One entry in the agent's own settings, by the skill's name, so
+            // nothing moves and every global copy goes.
+            for (agent, file, list, entry) in [
+                (
+                    "codex",
+                    ".codex/config.toml",
+                    "/skills/config",
+                    json!({"name": "gamma", "enabled": false}),
+                ),
+                ("pi", ".pi/agent/settings.json", "/skills", json!("!gamma")),
+                (
+                    "grok-build",
+                    ".grok/config.toml",
+                    "/skills/disabled",
+                    json!("gamma"),
+                ),
             ] {
                 let input = json!({"skills":["gamma"],"agent":agent});
                 let config = f.home.path().join(file);
@@ -1322,8 +1333,18 @@ esac
                         operation,
                         &input,
                     );
-                    let text = std::fs::read_to_string(&config).unwrap_or_default();
-                    assert_eq!(text.contains("gamma"), off, "{agent} {args}: {text}");
+                    let text = std::fs::read_to_string(&config).unwrap();
+                    let settings: Value = if agent == "pi" {
+                        serde_json::from_str(&text).unwrap()
+                    } else {
+                        toml::from_str(&text).unwrap()
+                    };
+                    let expected = off.then(|| json!([entry]));
+                    assert_eq!(
+                        settings.pointer(list),
+                        expected.as_ref(),
+                        "{agent} {args}: {text}"
+                    );
                     assert!(f.path("gamma").exists());
                 }
             }

@@ -270,6 +270,10 @@ pub struct Deployment {
     /// from, so Unpark can say where it returns to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_origin: Option<ParkedOrigin>,
+    /// `name` in this copy's own header, which some agents' settings go by.
+    /// Copies of one skill can differ. For the overlays only, never sent.
+    #[serde(skip)]
+    pub header_name: Option<String>,
 }
 
 /// Where a parked copy came from.
@@ -314,6 +318,7 @@ impl Default for Deployment {
             spec_violations: Vec::new(),
             invocation: default_invocation(),
             parked_origin: None,
+            header_name: None,
         }
     }
 }

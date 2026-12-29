@@ -30,6 +30,7 @@
 #![forbid(unsafe_code)]
 
 pub mod agent;
+mod agent_settings_entries;
 pub mod answers;
 pub mod backup_retention;
 pub mod discovery_sources;

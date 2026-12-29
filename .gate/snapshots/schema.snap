@@ -225,9 +225,20 @@
         ],
         "description": "The event Activity can undo. `None` when the skill was already on."
       },
+      "restored_path": {
+        "description": "Where the copy parked from the agent's folder is again, when an\nearlier turn-off had parked it.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true
+      },
       "settings_file": {
-        "description": "The agent's settings file.",
-        "type": "string",
+        "description": "The agent's settings file. `None` when a parked copy came back\ninstead.",
+        "type": [
+          "string",
+          "null"
+        ],
         "x-untrusted": true
       },
       "skill": {
@@ -237,8 +248,7 @@
     },
     "required": [
       "skill",
-      "agent",
-      "settings_file"
+      "agent"
     ],
     "title": "AgentOnOutcome",
     "type": "object"

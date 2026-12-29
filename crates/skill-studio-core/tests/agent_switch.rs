@@ -6,7 +6,7 @@
 //! real disk, in the layout dotfiles users have: every skill in
 //! `~/.agents/skills`, and `~/.claude/skills` a link to that folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
@@ -79,8 +79,12 @@ fn home(tag: &str) -> std::path::PathBuf {
 }
 
 fn runtime(home: &Path) -> Runtime {
+    runtime_with(home, Vec::new())
+}
+
+fn runtime_with(home: &Path, projects: Vec<PathBuf>) -> Runtime {
     let mut scope = RuntimeScope::fixture(home);
-    scope.projects = ProjectSelection::Explicit { paths: Vec::new() };
+    scope.projects = ProjectSelection::Explicit { paths: projects };
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
         clock: Arc::new(FakeClock::at(0)),
@@ -310,6 +314,56 @@ fn restore_event_turns_the_skill_back_on() {
             .unwrap()
             .already_restored
     );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// An earlier Skill Studio hid one copy from Codex by its path. Undo of
+/// "Turn on" puts that row back as it was. A row by name in its place would
+/// hide every project's copy too.
+#[test]
+fn undo_of_turn_on_puts_back_the_row_that_was_there() {
+    let home = home("agent_switch_undo_on");
+    let config = home.join(".codex/config.toml");
+    let text = format!(
+        "{CODEX}\n# too long\n[[skills.config]]\npath = \"{}/.agents/skills/alpha/SKILL.md\"\nenabled = false\n",
+        home.display()
+    );
+    std::fs::write(&config, &text).unwrap();
+    let rt = runtime(&home);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&on)),
+        force: false,
+    };
+    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A tracked project and the global folder both hold `alpha`. Codex's one
+/// row by name decides both, so turning it off and on by name sets one row.
+#[test]
+fn a_skill_in_a_project_too_goes_off_for_codex_and_comes_back() {
+    let home = home("agent_switch_project_too");
+    let project = home.join("work/app");
+    let copy = project.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(
+        home.join(".agents/skills/alpha/SKILL.md"),
+        copy.join("SKILL.md"),
+    )
+    .unwrap();
+    let rt = runtime_with(&home, vec![project]);
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(off.failed.is_none(), "{off:?}");
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(on.failed.is_none(), "{on:?}");
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    let config = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+    assert_eq!(config, CODEX);
     std::fs::remove_dir_all(&home).ok();
 }
 

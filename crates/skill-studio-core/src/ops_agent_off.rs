@@ -15,9 +15,11 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::agent::agent_writes::{refuse_shared_unpark, Targets};
 use crate::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOffRefusal, AgentOffRequest, AgentOnOutcome,
     DeploymentDto, InstalledSkillDto, Inventory, ParkCheckRequest, ScanRequest, SplitRequest,
+    UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::harness::{RootRole, ScopeLevel};
@@ -114,8 +116,9 @@ pub fn turn_off_check(
     })
 }
 
-/// Turns a skill back on for `req.agent` by taking out the line in the
-/// agent's own settings that turned it off.
+/// Turns a skill back on for `req.agent`: takes out the line in the agent's
+/// own settings that turned it off, or puts back the copy that a turn-off
+/// parked from that agent's folder.
 pub fn turn_on_for_agent(
     rt: &Runtime,
     ctx: &OpContext,
@@ -133,8 +136,34 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
     rt.run(Operation::TurnOnForAgent, ctx, || {
         let req = request()?;
         let req = req.borrow();
-        let inventory = scan_target(rt, ctx, req)?;
-        let switch = switch_in(rt, &inventory, req)?.ok_or_else(|| {
+        let targets = Targets {
+            inventory: scan_target(rt, ctx, req)?,
+            items: Vec::new(),
+            links: std::cell::OnceCell::new(),
+        };
+        let skill = ops::resolve_skill(&targets.inventory, &req.deployment_id)?;
+        let parked = skill
+            .deployments
+            .iter()
+            .find(|copy| copy.id == req.deployment_id && parked_from(copy, &req.agent));
+        if let Some(copy) = parked {
+            refuse_shared_unpark(rt, &targets, skill, copy, &req.agent)?;
+            let back = ops::unpark(
+                rt,
+                ctx,
+                &UnparkRequest {
+                    deployment_id: copy.id.clone(),
+                },
+            )?;
+            return Ok(AgentOnOutcome {
+                event_id: Some(back.event_id),
+                skill: skill.name.clone(),
+                agent: req.agent.clone(),
+                settings_file: None,
+                restored_path: Some(back.restored_path),
+            });
+        }
+        let switch = switch_in(rt, &targets.inventory, req)?.ok_or_else(|| {
             CoreError::new(
                 ErrorCode::Unsupported,
                 format!(
@@ -147,9 +176,47 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
             event_id: switch.set(rt, ctx, false)?,
             skill: switch.skill.clone(),
             agent: req.agent.clone(),
-            settings_file: switch.file(rt),
+            settings_file: Some(switch.file(rt)),
+            restored_path: None,
         })
     })
+}
+
+/// Whether `copy` is parked, and came from `agent`'s own skills folder.
+pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
+    copy.root.kind == RootKind::Parked
+        && copy.parked_origin.as_ref().is_some_and(|origin| {
+            matches!(&origin.kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == agent)
+        })
+}
+
+/// The copies that a skill's name can mean when it is turned `off`, or on,
+/// for `agent`. One setting by name covers every global copy, so those count
+/// as one. A copy parked from the agent's folder is the one to turn on.
+pub fn copies_to_switch<'a>(
+    rt: &Runtime,
+    skill: &'a InstalledSkillDto,
+    agent: &AgentId,
+    off: bool,
+) -> Vec<&'a DeploymentDto> {
+    let parked: Vec<_> = skill
+        .deployments
+        .iter()
+        .filter(|copy| !off && parked_from(copy, agent))
+        .collect();
+    if !parked.is_empty() {
+        return parked;
+    }
+    let mut copies = skill.park_candidates(false);
+    let is_global = |copy: &DeploymentDto| copy.root.scope == RootScope::Global;
+    let named = copies
+        .iter()
+        .find(|copy| is_global(copy) && Switch::find(rt, skill, copy, agent).is_some())
+        .map(|copy| copy.id.clone());
+    if let Some(named) = named {
+        copies.retain(|copy| !is_global(copy) || copy.id == named);
+    }
+    copies
 }
 
 fn scan_target(

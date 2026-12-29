@@ -25,7 +25,7 @@ use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
-use crate::ops_agent_switch::Switch;
+use crate::ops_agent_switch::{Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::agent_loads_copy;
 use crate::ports::{OpContext, Runtime};
@@ -474,94 +474,85 @@ fn plan_turn_off(
 ) -> Result<Plan, CoreError> {
     let skill = skill_in(&targets.inventory, name)?;
     let kept_by = keepers(rt, skill, agent);
+    let change = |copy: &DeploymentDto, to: String| Change {
+        skill: name.0.clone(),
+        from: Some(names.copy_label(copy)),
+        to: Some(to),
+        kept_by: kept_by.clone(),
+        ..Change::default()
+    };
+    let named = |why: &str| CoreError::new(ErrorCode::Unsupported, format!("{}: {why}", name.0));
+    // Every copy the agent reads in the shared folder, directly or through a
+    // link, then the copies it loads from other folders.
+    let mut copies: Vec<&DeploymentDto> = skill
+        .deployments
+        .iter()
+        .filter(|copy| {
+            is_shared_folder_copy(copy)
+                && only.as_ref().is_none_or(|id| *id == copy.id)
+                && crate::ops_agent_off::readers(rt, skill, copy).contains(agent)
+                && loads_files_of(skill, copy, facts)
+        })
+        .collect();
+    copies.extend(
+        loaded(skill, facts, only.as_ref())
+            .into_iter()
+            .filter(|copy| !is_shared_folder_copy(copy)),
+    );
+    // One rule by name covers every global copy, and for most agents the
+    // project copies too, so the global copies go first.
+    copies.sort_by_key(|copy| copy.root.scope != RootScope::Global);
+    let mut settings = SwitchPlan::new(true);
     let mut steps = Vec::new();
-    let mut switches: Vec<Switch> = Vec::new();
-    // The shared folder: every copy the agent reads there, directly or
-    // through a link, is turned off by one setting or one split.
-    for copy in skill.deployments.iter().filter(|copy| {
-        is_shared_folder_copy(copy)
-            && only.as_ref().is_none_or(|id| *id == copy.id)
-            && crate::ops_agent_off::readers(rt, skill, copy).contains(agent)
-            && loads_files_of(skill, copy, facts)
-    }) {
-        let refusal = crate::ops_agent_off::refusal_in(
-            rt,
-            &targets.inventory,
-            &AgentOffRequest {
-                deployment_id: copy.id.clone(),
-                agent: agent.clone(),
-            },
-        )?;
-        if let Some(refused) = refusal {
-            return Err(CoreError::new(
-                ErrorCode::Unsupported,
-                format!("{}: {}", name.0, refused.reason),
-            ));
-        }
-        let switch = Switch::find(rt, skill, copy, agent);
-        let switched = switch.is_some();
-        switches.extend(switch);
-        steps.push((
-            Step::TurnOff {
-                copy: copy.id.clone(),
-                agent: agent.clone(),
-            },
-            Change {
-                skill: name.0.clone(),
-                from: Some(names.copy_label(copy)),
-                to: Some(format!(
-                    "{}/{agent}",
-                    if switched { "off" } else { "parked" }
-                )),
-                kept_by: kept_by.clone(),
-                ..Change::default()
-            },
-        ));
-    }
-    // Copies in folders of their own that the agent loads: hidden by its own
-    // setting, or parked when it has none and no other agent loads them. Links into the shared folder went with it.
-    for copy in loaded(skill, facts, only.as_ref())
-        .into_iter()
-        .filter(|copy| !is_shared_folder_copy(copy))
-    {
-        // The agent's own setting already covers these files: one setting
-        // covers every global copy.
-        let switch = Switch::find(rt, skill, copy, agent);
-        if switch
-            .as_ref()
-            .is_some_and(|switch| switches.contains(switch))
-        {
-            continue;
-        }
-        // A link has no files to park: only a setting turns it off.
-        if copy.is_symlink && switch.is_none() {
-            continue;
-        }
-        let others = other_readers(rt, targets, skill, copy, agent);
-        let settable = switch
-            .as_ref()
-            .is_some_and(|switch| switch.refusal(rt, true).is_none());
-        if copy.is_symlink || settable || !others.is_empty() {
-            if let Some(switch) = switch {
-                if let Some(refused) = switch.refusal(rt, true) {
-                    return Err(refused);
-                }
-                switches.push(switch);
+    for copy in copies {
+        // An agent with a setting for this copy uses it or says why not; it
+        // never falls back to moving folders.
+        if let Some(switch) = Switch::find(rt, skill, copy, agent) {
+            if settings
+                .add(rt, &switch)
+                .map_err(|refused| named(&refused.message))?
+            {
                 steps.push((
                     Step::TurnOff {
                         copy: copy.id.clone(),
                         agent: agent.clone(),
                     },
-                    Change {
-                        skill: name.0.clone(),
-                        from: Some(names.copy_label(copy)),
-                        to: Some(format!("off/{agent}")),
-                        kept_by: kept_by.clone(),
-                        ..Change::default()
-                    },
+                    change(copy, format!("off/{agent}")),
                 ));
-                continue;
             }
+            continue;
+        }
+        if copy.plugin.is_none() && settings.hides(rt, agent, copy) {
+            continue;
+        }
+        if is_shared_folder_copy(copy) {
+            let refusal = crate::ops_agent_off::refusal_in(
+                rt,
+                &targets.inventory,
+                &AgentOffRequest {
+                    deployment_id: copy.id.clone(),
+                    agent: agent.clone(),
+                },
+            )?;
+            if let Some(refused) = refusal {
+                return Err(named(&refused.reason));
+            }
+            steps.push((
+                Step::TurnOff {
+                    copy: copy.id.clone(),
+                    agent: agent.clone(),
+                },
+                change(copy, format!("parked/{agent}")),
+            ));
+            continue;
+        }
+        // A link has no files to park. A link into the shared folder went
+        // with it.
+        if copy.is_symlink {
+            continue;
+        }
+        let others = other_readers(rt, targets, skill, copy, agent);
+        if !others.is_empty() {
             return Err(shared_with(rt, &others, &names.copy_label(copy), agent));
         }
         if copy.plugin.is_some() {
@@ -578,13 +569,7 @@ fn plan_turn_off(
             Step::Park {
                 copy: copy.id.clone(),
             },
-            Change {
-                skill: name.0.clone(),
-                from: Some(names.copy_label(copy)),
-                to: Some(parked_label(copy)),
-                kept_by: kept_by.clone(),
-                ..Change::default()
-            },
+            change(copy, parked_label(copy)),
         ));
     }
     if !steps.is_empty() {
@@ -620,32 +605,10 @@ fn plan_turn_on(
         .collect();
     let own: Vec<_> = parked
         .iter()
-        .filter(|copy| {
-            copy.parked_origin.as_ref().is_some_and(|origin| {
-                matches!(&origin.kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == agent)
-            })
-        })
+        .filter(|copy| crate::ops_agent_off::parked_from(copy, agent))
         .collect();
     for copy in &own {
-        let links = ops::parked_copy_links(rt, name, &copy.path)?;
-        let gain = gainers(rt, targets, skill, copy, agent, &links);
-        if !gain.is_empty() {
-            let names: Vec<String> = gain.iter().map(|other| label(rt, other)).collect();
-            return Err(CoreError::new(
-                ErrorCode::Unsupported,
-                format!(
-                    "{} also read {}'s folder, so turning {} back on for {} alone would turn it on for them too; unpark turns it on for all of them.",
-                    names.join(", "),
-                    label(rt, agent),
-                    name.0,
-                    label(rt, agent)
-                ),
-            )
-            .with_fix(FixCall::new(
-                "unpark",
-                serde_json::json!({ "skills": [copy.id.as_str()] }),
-            )));
-        }
+        refuse_shared_unpark(rt, targets, skill, copy, agent)?;
     }
     let steps: Vec<_> = own
         .iter()
@@ -669,36 +632,31 @@ fn plan_turn_on(
     if !steps.is_empty() {
         return Ok(Plan::Steps(steps));
     }
-    // Copies the agent's own settings hide.
-    let mut hidden: Vec<_> = skill
+    // Copies the agent's own settings hide. A rule by name can decide the
+    // project copies too, so the global copies go first.
+    let mut copies: Vec<_> = skill
         .deployments
         .iter()
         .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
-        .filter_map(|copy| Some((copy, Switch::find(rt, skill, copy, agent)?)))
-        .filter(|(_, switch)| switch.hides_a_copy(rt) || switch.only_jsonc(rt))
         .collect();
-    hidden.sort_by_key(|(copy, _)| copy.is_symlink);
-    let mut seen: Vec<Switch> = Vec::new();
-    hidden.retain(|(_, switch)| {
-        !seen.contains(switch) && {
-            seen.push(switch.clone());
-            true
-        }
-    });
+    copies.sort_by_key(|copy| (copy.root.scope != RootScope::Global, copy.is_symlink));
+    let mut settings = SwitchPlan::new(false);
     let mut steps = Vec::new();
-    for (copy, switch) in hidden {
-        if let Some(refused) = switch.refusal(rt, false) {
-            return Err(refused);
+    for copy in copies {
+        let Some(switch) = Switch::find(rt, skill, copy, agent) else {
+            continue;
+        };
+        if settings.add(rt, &switch)? {
+            steps.push((
+                Step::SwitchOn(switch),
+                Change {
+                    skill: name.0.clone(),
+                    from: Some(format!("off/{agent}")),
+                    to: Some(names.copy_label(copy)),
+                    ..Change::default()
+                },
+            ));
         }
-        steps.push((
-            Step::SwitchOn(switch),
-            Change {
-                skill: name.0.clone(),
-                from: Some(format!("off/{agent}")),
-                to: Some(names.copy_label(copy)),
-                ..Change::default()
-            },
-        ));
     }
     if !steps.is_empty() {
         return Ok(Plan::Steps(steps));
@@ -731,6 +689,37 @@ fn plan_turn_on(
     .with_fix(FixCall::new(
         "unpark",
         serde_json::json!({ "skills": [shared_parked.id.as_str()] }),
+    )))
+}
+
+/// Refuses to turn the parked `copy` back on for `agent` when other agents
+/// would start to load it too.
+pub(crate) fn refuse_shared_unpark(
+    rt: &Runtime,
+    targets: &Targets,
+    skill: &InstalledSkillDto,
+    copy: &DeploymentDto,
+    agent: &AgentId,
+) -> Result<(), CoreError> {
+    let links = ops::parked_copy_links(rt, &skill.name, &copy.path)?;
+    let gain = gainers(rt, targets, skill, copy, agent, &links);
+    if gain.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = gain.iter().map(|other| label(rt, other)).collect();
+    Err(CoreError::new(
+        ErrorCode::Unsupported,
+        format!(
+            "{} also read {}'s folder, so turning {} back on for {} alone would turn it on for them too; unpark turns it on for all of them.",
+            names.join(", "),
+            label(rt, agent),
+            skill.name.0,
+            label(rt, agent)
+        ),
+    )
+    .with_fix(FixCall::new(
+        "unpark",
+        serde_json::json!({ "skills": [copy.id.as_str()] }),
     )))
 }
 

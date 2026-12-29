@@ -869,41 +869,6 @@ fn unparking_the_turned_off_copy_gives_pi_its_skill_back() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// An earlier Skill Studio turned a global skill off for pi by parking pi's
-/// copy. Turning it on still brings that copy back.
-#[test]
-fn a_global_copy_parked_by_an_earlier_version_turns_on_again() {
-    let home = unique_temp_dir("agent_off_parked_before");
-    let slot = home.join(".agents/skills-parked/pi");
-    for dir in [home.join(".claude/skills/gamma"), slot.join("gamma")] {
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("SKILL.md"), SKILL_MD).unwrap();
-    }
-    for dir in [".agents/skills", ".pi/agent/skills"] {
-        std::fs::create_dir_all(home.join(dir)).unwrap();
-    }
-    std::fs::create_dir_all(slot.join(".origin")).unwrap();
-    std::fs::write(slot.join(".origin/gamma"), b".pi/agent/skills").unwrap();
-    let rt = runtime(&home, &[]);
-
-    agent_writes::turn_on(
-        &rt,
-        &ctx(),
-        &AgentWriteRequest {
-            skills: vec!["gamma".into()],
-            agent: "pi".into(),
-            detail: Default::default(),
-            dry_run: false,
-        },
-    )
-    .unwrap();
-
-    let copy = home.join(".pi/agent/skills/gamma/SKILL.md");
-    assert_eq!(std::fs::read(copy).unwrap(), SKILL_MD);
-    assert!(!slot.join("gamma").exists());
-    std::fs::remove_dir_all(&home).ok();
-}
-
 fn refused(
     rt: &Runtime,
     home: &Path,

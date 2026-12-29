@@ -3363,9 +3363,15 @@ export interface AgentOnOutcome {
    */
   agent: string;
   /**
-   * The agent's settings file.
+   * The agent's settings file. `None` when a parked copy came back
+   * instead.
    */
-  settings_file: string;
+  settings_file: string | null;
+  /**
+   * Where the copy parked from the agent's folder is again, when an
+   * earlier turn-off had parked it.
+   */
+  restored_path: string | null;
 }
 /**
  * Result of `remove`.

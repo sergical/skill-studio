@@ -20,7 +20,7 @@ For Codex, Claude Code, OpenCode, pi and Grok Build, turning a global skill off 
 
 Preconditions: `pack add` of four pack skills and `track`. Run `mkdir -p $R/home/.pi` so pi is an agent in the home.
 
-- **Global.** Run `control-skill-studio cli -- turn-off bench-skill-01 --agent pi`. Exit 0, `data.settings_file` is `$R/home/.pi/agent/settings.json`, which holds `"!bench-skill-01"`. `state`: the shared folder is unchanged. `turn-on` with the same arguments takes the entry out.
+- **Global.** Run `control-skill-studio cli -- turn-off bench-skill-01 --agent pi`. Exit 0, `data.settings_file` is `$R/home/.pi/agent/settings.json`, which holds `"!bench-skill-01"`. `state`: the shared folder is unchanged. `turn-on` with the same arguments takes the entry out, or puts back a copy that an earlier version parked from the agent's folder.
 - **Project check.** Put a skill in `$R/home/work/.agents/skills/local-01/SKILL.md`. Run `control-skill-studio cli -- turn-off local-01 --agent pi --project $R/home/work --check`. Exit 0, `data.refusal` null; `state` shows nothing changed.
 - **Project confirm.** Run the same command with `--confirm`. Exit 0. `data.copies` lists Codex, OpenCode, pi, Cursor and Grok Build; `data.parked_path` is under `$R/home/.agents/skills-parked/projects/`.
 - **Undo.** `control-skill-studio cli -- restore --event-id <data.event_id>`. The shared folder is back; the agent copies and the parked copy are gone.

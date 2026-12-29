@@ -2715,7 +2715,6 @@ pub(crate) fn apply_skill_snapshot_overlays(
     for skill in skills.iter_mut() {
         let claude_cannot_see =
             std::fs::symlink_metadata(claude_skills_dir.join(&skill.name)).is_err();
-        let header = skill.frontmatter_fields.get("name").cloned();
         for deployment in &mut skill.deployments {
             let shared = deployment.agent == "shared";
             if shared && deployment.scope == "global" && claude_cannot_see {
@@ -2737,7 +2736,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
                 }
                 let copy = SkillCopy {
                     dir: Path::new(&deployment.path),
-                    header: header.as_deref(),
+                    header: deployment.header_name.as_deref(),
                     global: deployment.scope == "global",
                 };
                 if !settings.hides(&real_fs, agent, &copy) {

@@ -171,9 +171,10 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
 
 Skill Studio does not write a file that chezmoi renders whole, a link, a
 read-only file or `opencode.jsonc`: it names the line to add. A chezmoi
-`modify_` script keeps the agent's edits, so its file is written. Undo makes
-the opposite edit, because agents write these files too. A skill a setting
-hides stays hidden after unpark. Older builds also wrote these files and, for
+`modify_` script keeps the agent's edits, so its file is written. History
+records the entries a change took out and put in, and the file. Undo reverses
+exactly those in that file and restores no saved file, because agents write
+these files too. A skill a setting hides stays hidden after unpark. Older builds also wrote these files and, for
 Claude Code, removed the per-skill link. Scans still report those leftovers
 (`disabled_by`), and the journal still loads their events.
 Sources: [pi's settings](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/settings.md) ·

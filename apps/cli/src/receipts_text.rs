@@ -560,10 +560,12 @@ pub(super) fn turned_on(outcome: &AgentOnOutcome, view: &View<'_>) -> Receipt {
     } else {
         format!("{} is already on for {agent}.", outcome.skill.0)
     };
-    Receipt::one(
-        format!("{verb}\n  {}\n", shown(&outcome.settings_file, view)),
-        outcome.event_id.as_ref(),
-    )
+    let place = outcome
+        .restored_path
+        .as_ref()
+        .or(outcome.settings_file.as_ref());
+    let place = place.map_or_else(String::new, |path| format!("  {}\n", shown(path, view)));
+    Receipt::one(format!("{verb}\n{place}"), outcome.event_id.as_ref())
 }
 
 pub(super) fn forked(outcome: &ForkOutcome, view: &View<'_>) -> Receipt {
