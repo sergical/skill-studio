@@ -523,7 +523,8 @@ esac
         flow,
         "Pull fork upstream" | "Update a pack with a local fork"
     ) {
-        let theirs = Fixture::md("editable", "New upstream instructions");
+        let theirs = Fixture::md("editable", "New upstream instructions")
+            .replace("a parity fixture", "a new upstream description");
         std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
         std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
         for args in [
@@ -679,7 +680,10 @@ esac
         let kept = keep_mine();
         assert!(kept["event_id"].is_string(), "{kept}");
         assert_eq!(kept["data"]["conflicts"], json!(["SKILL.md"]), "{kept}");
-        assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            edits.replace("a parity fixture", "a new upstream description")
+        );
         assert!(guide.exists() && !draft.exists());
         // Un-fork reinstalls the pulled version, not the one pinned before.
         let reinstalled = f.raw_with_env(

@@ -1024,9 +1024,9 @@ pub struct PullDraft {
 /// the folders beside it.
 const HOW_TO_RESOLVE: &str = "Edit only the draft folder. Each conflict shows the local text (mine), upstream before and upstream now. \
 The local edit is only what differs between mine and upstream before; the rest of mine is old upstream text. \
-Start from upstream now, put the local edit back in, and leave out what upstream removed. Delete the marker lines. \
+In each conflict, start from the upstream now block, put the local edit back in, and leave out what upstream removed. Delete the marker lines. \
 A listed file without markers is a SKILL.md whose header does not parse: fix the header. \
-Then pull again the same way to apply the draft, and tell the user what you kept and what upstream changed. \
+Then pull again without keep_mine to apply the draft, and tell the user what you kept and what upstream changed. \
 If the edit and upstream contradict each other, ask the user. \
 To keep each mine block whole, old upstream text included, leave the draft alone and pull with keep_mine (--keep-mine in the CLI).";
 
@@ -1179,17 +1179,17 @@ fn marker_size(texts: [&str; 3]) -> usize {
 
 /// Merges both sides line by line. An overlap keeps mine, the old upstream
 /// text and the new one between conflict markers.
-fn merge_text(base: &str, mine: &str, theirs: &str) -> String {
+fn merge_text(base: &str, mine: &str, theirs: &str) -> (String, bool) {
     let mut merge = similar::TextMerge::from_lines(base, mine, theirs);
     merge
         .conflict_style(similar::ConflictStyle::Diff3)
         .conflict_marker_size(marker_size([base, mine, theirs]))
         .labels("upstream before", "mine", "upstream now");
-    merge.to_string()
+    (merge.to_string(), merge.is_conflicted())
 }
 
 /// Merges both sides line by line. An overlap keeps only my lines.
-fn merge_text_keeping_mine(base: &str, mine: &str, theirs: &str) -> String {
+fn merge_text_keeping_mine(base: &str, mine: &str, theirs: &str) -> (String, bool) {
     let merge = similar::TextMerge::from_lines(base, mine, theirs);
     let mut text = String::new();
     for region in merge.regions() {
@@ -1208,7 +1208,7 @@ fn merge_text_keeping_mine(base: &str, mine: &str, theirs: &str) -> String {
             text.push_str(line);
         }
     }
-    text
+    (text, merge.is_conflicted())
 }
 
 /// A pull that waits for someone to resolve it. It sits beside the saved
@@ -1371,15 +1371,18 @@ fn merge_files(
                 if let (Some(original), Some(mine), Some(theirs)) =
                     (original, text(local), text(upstream))
                 {
-                    let mut text = merge_text(&original, &mine, &theirs);
-                    if keep_mine {
-                        let kept = merge_text_keeping_mine(&original, &mine, &theirs);
-                        if kept != text {
-                            result.conflicts.push(name.clone());
-                        }
-                        text = kept;
+                    let merge = if keep_mine {
+                        merge_text_keeping_mine
+                    } else {
+                        merge_text
+                    };
+                    let (text, overlaps) = merge(&original, &mine, &theirs);
+                    if keep_mine && overlaps {
+                        result.conflicts.push(name.clone());
                     }
-                    result.merged.push(name);
+                    if text != mine {
+                        result.merged.push(name);
+                    }
                     merged.push(StageFile {
                         relative: local.relative.clone(),
                         bytes: text.into_bytes(),
@@ -1736,8 +1739,15 @@ pub fn pull_upstream(
         session
             .store
             .finish(&session.guard, &id, EventStatus::Done, primary)?;
-        if draft_still_as_read().is_ok() {
-            ops_remove::remove_tree_best_effort(fs, &draft);
+        // Move the draft first, so an edit saved from here on is not deleted.
+        let applied = draft.with_file_name(format!("applied-{}", id.0));
+        if fs.fsops_rename_new(&draft, &applied).is_ok() {
+            let now = read_draft(fs, &applied).map(|saved| saved.map(|(files, _)| digest(&files)));
+            if now.is_ok_and(|now| now == read) {
+                ops_remove::remove_tree_best_effort(fs, &applied);
+            } else {
+                let _ = fs.fsops_rename_new(&applied, &draft);
+            }
         }
         session.finish(rt, ctx);
         result.event_id = Some(id);
@@ -1785,13 +1795,11 @@ mod pull_tests {
                 !unresolved(&file(&base), &file(&mine), &file(&theirs), &file(draft)).is_empty()
             };
             prop_assert!(!waits(&mine) && !waits(&theirs));
-            let merged = merge_text(&base, &mine, &theirs);
+            let (merged, conflicted) = merge_text(&base, &mine, &theirs);
             let own: Vec<_> = [&base, &mine, &theirs].iter().flat_map(|t| t.lines()).collect();
             let markers: Vec<_> = merged.lines().filter(|line| !own.contains(line)).collect();
-            let conflicted =
-                similar::TextMerge::from_lines(&*base, &*mine, &*theirs).is_conflicted();
             prop_assert_eq!(markers.is_empty(), !conflicted);
-            let kept = merge_text_keeping_mine(&base, &mine, &theirs);
+            let (kept, _) = merge_text_keeping_mine(&base, &mine, &theirs);
             prop_assert!(!waits(&kept), "{}", kept);
             prop_assert!(conflicted || kept == merged);
             for marker in markers {
