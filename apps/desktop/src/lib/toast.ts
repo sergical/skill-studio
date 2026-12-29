@@ -36,3 +36,7 @@ export function addToast(input: Omit<Toast, "id">): string {
 
   return id;
 }
+
+export function dismissToast(id: string): void {
+  toast.dismiss(id);
+}

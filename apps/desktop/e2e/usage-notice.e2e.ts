@@ -18,3 +18,13 @@ test("turning telemetry off from the usage counts notice shows it off in Setting
   await expect(turnOff).toHaveCount(0);
   await expect(telemetry).not.toBeChecked();
 });
+
+test("a Telemetry choice in Settings closes the usage counts notice", async ({ page }) => {
+  await page.goto("/?usage-notice&returning=1");
+  const keepOn = page.getByRole("button", { name: "Keep on" });
+  await expect(keepOn).toBeVisible();
+  await openSidebarPage(page, "Settings");
+  await page.getByRole("switch", { name: "Telemetry" }).click();
+  await expect(keepOn).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Telemetry" })).not.toBeChecked();
+});

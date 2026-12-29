@@ -174,12 +174,11 @@ pub fn save_usage_notice_shown() -> Result<(), String> {
 /// have asked before the choice allowed a count.
 #[tauri::command(async)]
 pub fn record_usage_active() {
-    let told = dirs::home_dir()
-        .and_then(|home| super::skill_fork_registry::read_fork_registry(&home).ok())
-        .is_some_and(|registry| registry.usage_notice_shown);
-    if told {
-        skill_studio_host::telemetry::record_active(&super::core_runtime::data_root());
-    }
+    skill_studio_host::telemetry::record_active(&super::core_runtime::data_root(), || {
+        dirs::home_dir()
+            .and_then(|home| super::skill_fork_registry::read_fork_registry(&home).ok())
+            .is_some_and(|registry| registry.usage_notice_shown)
+    });
 }
 
 /// Whether Settings can deliver a message, independent of the saved telemetry switch.

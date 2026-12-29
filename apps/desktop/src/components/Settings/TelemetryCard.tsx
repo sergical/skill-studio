@@ -17,6 +17,7 @@ export function TelemetryCard() {
   const addToast = useAppStore((state) => state.addToast);
   const getTelemetryEnabled = useAppStore((state) => state.getTelemetryEnabled);
   const setTelemetryEnabled = useAppStore((state) => state.setTelemetryEnabled);
+  const telemetryChanged = useAppStore((state) => state.telemetryChanged);
   const telemetryRevision = useAppStore((state) => state.telemetryRevision);
   const telemetry = useLoad(`telemetry:${telemetryRevision}`, getTelemetryEnabled, {
     keepPreviousData: true,
@@ -30,6 +31,7 @@ export function TelemetryCard() {
     telemetry.setData(next);
     try {
       await setTelemetryEnabled(next);
+      telemetryChanged();
     } catch (err) {
       telemetry.setData(previous);
       addToast({

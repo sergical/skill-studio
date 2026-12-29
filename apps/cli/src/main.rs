@@ -1219,7 +1219,8 @@ fn main() -> ExitCode {
         return dispatch(cli);
     };
     if counts_as_use {
-        skill_studio_host::telemetry::record_active(&scope::data_root());
+        // A run whose notice could not be shown sends nothing at all.
+        skill_studio_host::telemetry::record_active(&scope::data_root(), || true);
     }
     let status = timing.span.enter(|| dispatch(cli));
     timing.finish(

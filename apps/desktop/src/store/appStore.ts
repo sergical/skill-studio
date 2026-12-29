@@ -264,7 +264,7 @@ interface AppState extends SkillCommands {
   // kept on the store so every existing call site
   // (`useAppStore((state) => state.addToast)`) stayed untouched.
   addToast: (toast: Omit<Toast, "id">) => string;
-  /** Goes up when the Telemetry setting is changed outside Settings, so Settings reads it again. */
+  /** Goes up when the Telemetry setting is saved, so Settings and the usage counts notice agree. */
   telemetryRevision: number;
   telemetryChanged: () => void;
 

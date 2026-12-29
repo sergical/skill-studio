@@ -49,8 +49,10 @@ struct WeekActive {
 
 /// Counts this surface as used this week, at most once a week. Call it only
 /// after a person or an agent did something: an app left open, or an MCP
-/// server that an agent started and never called, is not use.
-pub fn record_active(data_root: &Path) {
+/// server that an agent started and never called, is not use. `told` says
+/// whether the person was told about these counts; it is asked only while this
+/// week is uncounted, so it may read a file.
+pub fn record_active(data_root: &Path, told: impl FnOnce() -> bool) {
     let Some((surface, consent)) = PROCESS.get() else {
         return;
     };
@@ -59,6 +61,7 @@ pub fn record_active(data_root: &Path) {
         || Hub::current().client().is_none()
         || !consent.enabled()
         || is_temporary(data_root)
+        || !told()
     {
         return;
     }

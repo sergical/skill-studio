@@ -1091,6 +1091,9 @@ struct SkillStudioSettings {
     /// Which [`TELEMETRY_NOTICE`] was printed. Absent for the first one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     telemetry_notice_version: Option<u32>,
+    /// The app's notice about usage counts was answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    usage_notice_shown: Option<bool>,
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -1225,6 +1228,18 @@ pub fn record_cli_notice(home: &Path, lease_root: &Path) -> NoticeRecord {
         Ok(false) => NoticeRecord::Already,
         Err(_) => NoticeRecord::Failed,
     }
+}
+
+/// Whether usage counts may be sent for this person without showing them
+/// anything first. Someone who turned telemetry on before it had usage counts
+/// must have answered the app's notice or seen the CLI's. The MCP server asks
+/// this: it speaks to an agent, so its instructions do not tell the person.
+pub fn told_about_usage_counts(home: &Path) -> bool {
+    read_settings(home).is_ok_and(|settings| {
+        !matches!(settings.saved(), SavedTelemetry::Chosen(true))
+            || settings.usage_notice_shown == Some(true)
+            || settings.telemetry_notice_version >= Some(TELEMETRY_NOTICE_VERSION)
+    })
 }
 
 /// Result of trying to persist the one-time CLI notice.
@@ -2108,6 +2123,25 @@ mod tests {
                 "resolve_consent({env:?}, {registry}) should be {expected}"
             );
         }
+    }
+
+    #[test]
+    fn a_saved_on_from_before_usage_counts_needs_a_notice_first() {
+        let leases = tempfile::tempdir().expect("leases");
+        let home = tempfile::tempdir().expect("tempdir");
+        assert!(told_about_usage_counts(home.path()), "nothing saved");
+        save_telemetry_enabled(home.path(), leases.path(), true).expect("save on");
+        assert!(!told_about_usage_counts(home.path()), "not told yet");
+        record_cli_notice(home.path(), leases.path());
+        assert!(told_about_usage_counts(home.path()), "told by the CLI");
+
+        // The app writes this key itself.
+        std::fs::write(
+            registry_path(home.path()),
+            r#"{"telemetry_enabled":true,"usage_notice_shown":true}"#,
+        )
+        .expect("app settings");
+        assert!(told_about_usage_counts(home.path()), "told by the app");
     }
 
     /// A fresh home sends. A saved off, `DO_NOT_TRACK=1`, `CI`, and
