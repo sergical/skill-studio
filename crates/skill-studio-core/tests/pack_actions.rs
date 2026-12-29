@@ -969,9 +969,12 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
     write_skill(&project, "beta");
     let beta = project.join(".agents/skills/beta");
     let hash = skill_studio_core::pack::skills_cli_folder_hash(&RealFs::new(), &beta).unwrap();
-    let row =
-        serde_json::json!({"source": "owner/pack", "sourceType": "github", "computedHash": hash});
+    let row = serde_json::json!({"source": "owner/pack", "sourceType": "github", "computedHash": hash, "subagents": ["", "Eve Helper"]});
     let lock = serde_json::json!({"version": 1, "skills": {"beta": row}});
+    // The skills CLI also writes the Eve subagents it recorded.
+    let eve = project.join("agent/subagents/eve-helper/skills/beta");
+    std::fs::create_dir_all(&eve).unwrap();
+    std::fs::copy(beta.join("SKILL.md"), eve.join("SKILL.md")).unwrap();
     std::fs::write(project.join("skills-lock.json"), lock.to_string()).unwrap();
     let mut scope = RuntimeScope::fixture(&home);
     scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
@@ -1004,6 +1007,9 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
             .collect::<Vec<_>>()
     };
     assert_eq!(reasons(&requests), [const { Vec::<String>::new() }; 3]);
+    std::fs::write(eve.join("SKILL.md"), "Mine.\n").unwrap();
+    let eve_copy = "the copy in ~/proj/agent/subagents/eve-helper/skills/beta is not the same as the shared one, and this would overwrite it";
+    assert_eq!(reasons(&requests)[2], [eve_copy]);
 
     let shared = home.join(".agents/skills");
     for skill in siblings
@@ -1023,7 +1029,7 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
         "{foo:?}"
     );
     assert_eq!(s5, foo, "one install, one reason");
-    assert_eq!(beta, &[EDITED]);
+    assert_eq!(beta, &[EDITED, eve_copy]);
 
     // A lock file that no update of `foo` touches cannot stop it.
     std::fs::write(project.join("skills-lock.json"), "{ broken").unwrap();

@@ -251,8 +251,10 @@ pub fn cli_removal_targets(
 
 /// Every `<agent skills folder>/<name>` `npx skills update` can write in `scope`. For a global
 /// update that leaves out the folder of an agent that reads the shared one: the CLI writes only
-/// the shared copy for it (`readsCanonicalGlobally` in skills CLI 1.8.1).
+/// the shared copy for it (`readsCanonicalGlobally` in skills CLI 1.8.1). A project update also
+/// writes the Eve subagents that the skill's `skills-lock.json` row names.
 pub(crate) fn cli_update_targets(
+    fs: &dyn crate::ports::ScopeFs,
     runtime_scope: &crate::scope::NormalizedScope,
     scope: &RootScope,
     name: &str,
@@ -266,6 +268,34 @@ pub(crate) fn cli_update_targets(
         }
         RootScope::Project(project) => Some(project.0.join(project_folder)),
     };
-    let folders = AGENTS.iter().filter_map(folder);
+    let subagents = match scope {
+        RootScope::Global => Vec::new(),
+        RootScope::Project(project) => recorded_eve_subagent_folders(fs, &project.0, name),
+    };
+    let folders = AGENTS.iter().filter_map(folder).chain(subagents);
     folders.map(|folder| folder.join(name)).collect()
+}
+
+/// The skills folder of each Eve subagent recorded for the skill `name`. The CLI records the
+/// root agent as an empty name; its folder is in [`AGENTS`]. A lock that cannot be read gives
+/// none: the CLI then refuses to update.
+fn recorded_eve_subagent_folders(
+    fs: &dyn crate::ports::ScopeFs,
+    project: &Path,
+    name: &str,
+) -> Vec<PathBuf> {
+    use crate::{lock_file, ops_remove::cli_sanitize_name};
+    let lock = lock_file::project_lock_file_path(project);
+    let rows = lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock);
+    rows.unwrap_or_default()
+        .iter()
+        .filter(|(skill, _)| cli_sanitize_name(skill) == name)
+        .filter_map(|(_, row)| row["subagents"].as_array())
+        .flatten()
+        .filter_map(|subagent| subagent.as_str().filter(|subagent| !subagent.is_empty()))
+        .map(|subagent| {
+            let folder = project.join("agent/subagents");
+            folder.join(cli_sanitize_name(subagent)).join("skills")
+        })
+        .collect()
 }

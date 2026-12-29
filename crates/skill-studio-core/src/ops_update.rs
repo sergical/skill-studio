@@ -914,6 +914,7 @@ fn replaced_folders(
         let fs = rt.ports.fs.as_ref();
         let entries: Vec<PathBuf> = if req.method == InstallMethod::SkillsSh {
             crate::skills_cli_agents::cli_update_targets(
+                fs,
                 &rt.scope,
                 &req.scope,
                 &crate::ops_remove::cli_sanitize_name(&req.skill.0),
