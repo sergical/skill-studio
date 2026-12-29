@@ -31,6 +31,8 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 
 `skill_studio.usage.first_job` counts the first time a job works on a Mac. It adds `days_since_first_use`: `0`, `1-6`, `7-27` or `28+`. The jobs that worked are kept in `usage.json`.
 
+`skill_studio.usage.agent_found` counts each agent with settings or sessions in the home folder, once a week with the first `week_active`. Attributes: `agent` (`claude-code`, `codex`, `opencode`, `pi`, `cursor` or `grok-build`) and `internal`. It has no `surface`: the counts of one Mac are not joined, so a query cannot see which agents somebody uses together. An agent that was installed and never opened is missed.
+
 - Active Macs in a week: sum where `first_this_week` is true.
 - Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.
 - Leave out our own Macs: filter `internal` to false. Run `skill-studio telemetry internal` once on each Mac of someone who works on Skill Studio. It is hidden from `--help`.

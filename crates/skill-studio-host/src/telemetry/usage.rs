@@ -1,5 +1,5 @@
-//! Anonymous usage counts: whether Skill Studio was used this week, and which
-//! jobs were done with it.
+//! Anonymous usage counts: whether Skill Studio was used this week, which jobs
+//! were done with it, and which agents are on the Mac.
 //!
 //! A count never carries an ID. This Mac remembers the week it was first used
 //! and sends only how many weeks ago that was, so counts from two weeks cannot
@@ -15,6 +15,8 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Datelike, Utc};
 use sentry::metrics;
 use serde::{Deserialize, Serialize};
+use skill_studio_core::harness::{builtin_adapters, HarnessAdapter};
+use skill_studio_core::identity::AgentId;
 use skill_studio_core::ops::Operation;
 use skill_studio_core::ports::{OpOutcome, OpRecord};
 
@@ -94,6 +96,38 @@ pub fn record_active(data_root: &Path, told: impl FnOnce() -> bool) {
             .attribute("internal", count.internal)
             .capture();
     });
+    if count.first_this_week {
+        record_agents(count.internal);
+    }
+}
+
+/// Counts each agent this Mac has, once a week. One count per agent, each in
+/// its own trace, so the set of agents on one Mac is never sent.
+fn record_agents(internal: bool) {
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    for agent in agents_in(&home) {
+        in_own_trace(|| {
+            metrics::counter("skill_studio.usage.agent_found", 1)
+                .attribute("agent", agent.as_str().to_owned())
+                .attribute("internal", internal)
+                .capture();
+        });
+    }
+}
+
+/// The agents with settings or sessions in `home`. It runs no program, so it
+/// misses an agent that was installed and never opened.
+fn agents_in(home: &Path) -> impl Iterator<Item = AgentId> + '_ {
+    builtin_adapters()
+        .filter(|agent| {
+            [agent.config_relative_path(), agent.used_relative_path()]
+                .into_iter()
+                .flatten()
+                .any(|path| home.join(path).exists())
+        })
+        .map(HarnessAdapter::id)
 }
 
 /// Counts a finished operation when it is a job a person would name. A dry run

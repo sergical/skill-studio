@@ -798,6 +798,9 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
         r#"{"write_version":1,"telemetry_notice_shown":true}"#,
     )
     .unwrap();
+    for agent_data in [".codex/sessions", ".pi/agent/sessions"] {
+        std::fs::create_dir_all(home.join(agent_data)).unwrap();
+    }
 
     let first = run(home, &["harnesses"], &env);
     assert!(
@@ -810,6 +813,10 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     let second = run(home, &["harnesses"], &env);
     assert!(!text(&second.stderr).contains("usage counts"));
     assert_eq!(sink.weeks_active().len(), 1, "a week counts once");
+    assert_eq!(
+        sink.counts("skill_studio.usage.agent_found", ["agent"]),
+        [["codex".to_owned()], ["pi".to_owned()]]
+    );
 
     let state = home.join(".local/share/skill-studio/usage.json");
     let mut saved: serde_json::Value =
