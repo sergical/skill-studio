@@ -15,13 +15,13 @@ use std::sync::Arc;
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest, SetModeRequest, SkillMode};
 use skill_studio_core::agent::skill_writes::{self, SplitSkillsRequest};
 use skill_studio_core::dto::{
-    AgentOffRequest, DeploymentDto, ListEventsRequest, OpenSessions, ParkRequest,
-    RestoreCapability, RestoreRequest, ScanRequest, UnparkRequest,
+    AgentOffRequest, AgentSwitched, DeploymentDto, ListEventsRequest, OpenSessions, ParkRequest,
+    RestoreCapability, RestoreOutcome, RestoreRequest, ScanRequest, UnparkRequest,
 };
 use skill_studio_core::error::ErrorCode;
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{
-    sha256_hex, AgentId, DeploymentId, LifecycleOwnerKind, RootKind, SkillName,
+    sha256_hex, AgentId, DeploymentId, EventId, LifecycleOwnerKind, RootKind, SkillName,
 };
 use skill_studio_core::ops;
 use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent};
@@ -119,6 +119,26 @@ fn request(deployment_id: DeploymentId, agent: &str) -> AgentOffRequest {
     AgentOffRequest {
         deployment_id,
         agent: AgentId::parse(agent).unwrap(),
+    }
+}
+
+fn undo(rt: &Runtime, event_id: EventId) -> RestoreOutcome {
+    let request = RestoreRequest {
+        event_id,
+        force: false,
+    };
+    ops::restore_event(rt, &ctx(), &request).unwrap()
+}
+
+fn pi_switched(on: bool) -> AgentSwitched {
+    let open_sessions = OpenSessions::Command {
+        command: "/reload".into(),
+    };
+    AgentSwitched {
+        agent: AgentId::parse("pi").unwrap(),
+        plugin: None,
+        on,
+        open_sessions,
     }
 }
 
@@ -579,15 +599,8 @@ fn undo_after_turning_off_pi_restores_the_shared_folder_and_removes_every_new_co
     let id = shared_deployment(&rt).id;
     let outcome = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap();
 
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: outcome.event_id,
-            force: false,
-        },
-    )
-    .unwrap();
+    let undone = undo(&rt, outcome.event_id);
+    assert_eq!(undone.agent_switch, Some(pi_switched(true)));
 
     assert_eq!(tree(&project.join(".agents/skills/gamma")), before);
     for link in [".claude/skills/gamma", ".pi/skills/gamma"] {
@@ -601,6 +614,9 @@ fn undo_after_turning_off_pi_restores_the_shared_folder_and_removes_every_new_co
     assert!(
         std::fs::symlink_metadata(parked_pi_slot(&home, &project).join(".origin/gamma")).is_err()
     );
+
+    let redone = undo(&rt, undone.restore_event_id);
+    assert_eq!(redone.agent_switch, Some(pi_switched(false)));
 
     std::fs::remove_dir_all(&home).ok();
 }
@@ -903,6 +919,11 @@ fn unparking_the_turned_off_copy_gives_pi_its_skill_back() {
             |d| d.root.kind == RootKind::Harness(AgentId::parse("pi").unwrap())
                 && d.path == pi_copy
         ));
+
+    assert_eq!(
+        undo(&rt, back.event_id).agent_switch,
+        Some(pi_switched(false))
+    );
 
     std::fs::remove_dir_all(&home).ok();
 }

@@ -311,7 +311,8 @@ fn open_codex_sessions_get_each_switch() {
         force: false,
         dry_run: false,
     };
-    writes::undo(&rt, &ctx(), &undo).unwrap();
+    let undone = writes::undo(&rt, &ctx(), &undo).unwrap();
+    assert_eq!(undone.open_sessions, Some(OpenSessions::TerminalUpdated));
     assert!(!hides_alpha(&reloads.try_recv().unwrap()));
 
     agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
@@ -537,7 +538,10 @@ fn restore_event_turns_the_skill_back_on() {
         event_id: EventId(undo_id(&off)),
         force: false,
     };
-    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let switch = undone.agent_switch.unwrap();
+    assert_eq!((switch.agent.as_str(), switch.on), ("codex", true));
+    assert_eq!(Some(switch.open_sessions), off.open_sessions);
     assert_eq!(hidden_from(&rt), [] as [&str; 0]);
     assert!(
         ops::restore_event(&rt, &ctx(), &restore)
@@ -705,7 +709,8 @@ fn a_codex_plugin_skill_goes_off_alone_and_stays_off_when_the_plugin_updates() {
         event_id: EventId(undo_id(&off)),
         force: false,
     };
-    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(undone.agent_switch.unwrap().plugin.as_deref(), Some("plug"));
     assert_eq!(off_in_codex(), [false, false], "after undo");
 
     // The user's own `gamma` has a change of its own to undo.
@@ -722,7 +727,8 @@ fn a_codex_plugin_skill_goes_off_alone_and_stays_off_when_the_plugin_updates() {
         event_id: EventId(undo_id(&own_off)),
         force: false,
     };
-    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(undone.agent_switch.unwrap().plugin, None);
     assert_eq!(off_in_codex(), [false, false], "after undo of the own copy");
 
     let refused = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap_err();

@@ -3439,6 +3439,86 @@ export interface AgentOnOutcome {
   open_sessions: OpenSessions | null;
 }
 /**
+ * Result of `restore_event`.
+ */
+export interface RestoreOutcome {
+  /**
+   * Undo pinned the restored skill because its upstream folder changed.
+   */
+  pinned_commit?: string | null;
+  /**
+   * True when a previous call already restored this event.
+   */
+  already_restored?: boolean;
+  /**
+   * History event id (ULID string).
+   *
+   * Invariant: lexical order equals creation order inside one store.
+   */
+  restore_event_id: string;
+  /**
+   * History event id (ULID string).
+   *
+   * Invariant: lexical order equals creation order inside one store.
+   */
+  reverted_event_id: string;
+  /**
+   * Paths put back.
+   */
+  restored_paths: string[];
+  /**
+   * The other changes of the same park, unpark or remove of several skills
+   * that this undo also reverted, newest first. Their paths are in
+   * `restored_paths`.
+   */
+  also_reverted?: EventId[];
+  /**
+   * Set when the undo turned a skill off or on for one agent. Of several
+   * agents, the one whose open sessions need the most from the person.
+   */
+  agent_switch?: AgentSwitched | null;
+}
+/**
+ * What an undo of a turn-off or turn-on left for the agent.
+ */
+export interface AgentSwitched {
+  /**
+   * Kebab-case harness identifier, for example `claude-code` or `opencode`.
+   *
+   * Legacy spellings are normalized at input boundaries.
+   */
+  agent: string;
+  /**
+   * The plugin whose copy it is. The user's own copy of the same name is
+   * not changed.
+   */
+  plugin?: string | null;
+  /**
+   * Whether the skill is on for it now.
+   */
+  on: boolean;
+  /**
+   * What a session that is already open does after a skill is turned off or on.
+   */
+  open_sessions:
+    | {
+        state: "updated";
+      }
+    | {
+        state: "terminal_updated";
+      }
+    | {
+        state: "command";
+        /**
+         * Such as `/reload`.
+         */
+        command: string;
+      }
+    | {
+        state: "restart";
+      };
+}
+/**
  * Result of `remove`.
  */
 export interface RemoveOutcome {

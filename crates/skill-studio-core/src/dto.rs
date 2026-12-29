@@ -916,6 +916,26 @@ pub struct RestoreOutcome {
     /// `restored_paths`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_reverted: Vec<EventId>,
+    /// Set when the undo turned a skill off or on for one agent. Of several
+    /// agents, the one whose open sessions need the most from the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_switch: Option<AgentSwitched>,
+}
+
+/// What an undo of a turn-off or turn-on left for the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentSwitched {
+    /// The agent.
+    pub agent: AgentId,
+    /// The plugin whose copy it is. The user's own copy of the same name is
+    /// not changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub plugin: Option<String>,
+    /// Whether the skill is on for it now.
+    pub on: bool,
+    /// What the agent's sessions that are already open do now.
+    pub open_sessions: OpenSessions,
 }
 
 /// One command's health over the rollup window (see [`crate::health::health_rollup`]):

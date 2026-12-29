@@ -76,6 +76,7 @@ import type {
   AgentOffCheck,
   AgentOffOutcome,
   AgentOnOutcome,
+  RestoreOutcome,
   TrackedProjects,
   UnparkOutcome,
   UpdateAllOutcome,
@@ -963,8 +964,7 @@ export async function listSkillEvents(limit?: number, skill?: string): Promise<S
  * path unless `force` is set, in which case the current (drifted) content is
  * itself backed up and restorable before the inverse is applied.
  */
-/** `false` when the change was already undone and nothing moved. */
-export async function restoreSkillEvent(eventId: string, force: boolean): Promise<boolean> {
+export async function restoreSkillEvent(eventId: string, force: boolean): Promise<RestoreOutcome> {
   return callCommand("restore_skill_event", { eventId, force });
 }
 
