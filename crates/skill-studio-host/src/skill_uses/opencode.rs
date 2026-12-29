@@ -22,8 +22,9 @@ const WATERMARK_SLACK_MS: i64 = 60_000;
 /// How many rows below the highest known rowid a refresh checks for changes.
 /// `OpenCode` adds a message or tool row when it starts and updates that row
 /// until it ends, so only recent rows change. A row can wait on a permission
-/// prompt while other sessions add rows, hence the wide margin.
-const RECHECKED_ROWS: i64 = 2_000;
+/// prompt while other sessions add rows, hence the wide margin. Tests use a
+/// small one, so that their few rows do not all fall inside it.
+const RECHECKED_ROWS: i64 = if cfg!(test) { 3 } else { 2_000 };
 
 /// Re-reads `path` into `entry`: `true` and `entry` updated on success,
 /// `false` and `entry` unchanged on any open, query, or row-shape failure
@@ -71,45 +72,63 @@ fn since_and_maybe_reset(entry: &mut IndexedDatabase, table: &str, new_mark: i64
     old_mark.saturating_sub(WATERMARK_SLACK_MS)
 }
 
-/// Moves the marks of `tables`, which share the cache prefix and time mark of
+/// Moves the marks of `tables`, which share the time mark and cache prefix of
 /// the first one, to their current end. Returns the `time_updated` floor and,
-/// per table, the rowid above which rows need reading. `time_updated` has no
-/// index, so the rowid keeps a refresh from reading the whole table. The time
-/// still decides: a forked session copies old rows under new IDs with their
-/// old time, and those must not count again.
+/// per table, the rowid above which rows need reading, or `None` when the
+/// tables are empty. `time_updated` has no index, so while the tables only
+/// gain rows the rowid spares a refresh the older ones. A deleted or replaced
+/// row, or a highest time that fell, reads the whole tables.
 fn advance_marks<const N: usize>(
     conn: &Connection,
     entry: &mut IndexedDatabase,
     tables: [&str; N],
-) -> rusqlite::Result<(i64, [i64; N])> {
+) -> rusqlite::Result<Option<(i64, [i64; N])>> {
+    let number = |what: &str, table: &str, after: i64| -> rusqlite::Result<Option<i64>> {
+        let sql = format!("SELECT {what} FROM {table} WHERE rowid > ?1");
+        conn.query_row(&sql, [after], |row| row.get(0))
+    };
     let mut after = [i64::MIN; N];
-    let mut only_grew = true;
+    let mut only_added = true;
     for (table, after) in tables.iter().zip(&mut after) {
-        let sql = format!("SELECT COALESCE(MAX(rowid), 0) FROM {table}");
-        let new_max: i64 = conn.query_row(&sql, [], |row| row.get(0))?;
+        let new_max = number("MAX(rowid)", table, i64::MIN)?.unwrap_or(0);
+        // Without a condition this reads the smallest index, not the table.
+        let new_count: i64 =
+            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })?;
         let old_max = entry.watermarks.insert(format!("{table}.rowid"), new_max);
-        match old_max {
-            Some(old_max) if old_max <= new_max => *after = old_max - RECHECKED_ROWS,
-            _ => only_grew = false,
-        }
-    }
-    if !only_grew {
-        after = [i64::MIN; N];
+        let old_count = entry.watermarks.insert(format!("{table}.count"), new_count);
+        let (Some(old_max), Some(old_count)) = (old_max, old_count) else {
+            only_added = false;
+            continue;
+        };
+        let added = number("COUNT(*)", table, old_max)?.unwrap_or(0);
+        only_added &= new_max >= old_max && new_count == old_count + added;
+        *after = old_max - RECHECKED_ROWS;
     }
 
-    let mut new_mark = i64::MIN;
-    if only_grew {
-        // The newest rows can all be old copies, so the mark must not follow them down.
-        new_mark = entry.watermarks.get(tables[0]).copied().unwrap_or(new_mark);
+    let newest_time = |after: [i64; N]| -> rusqlite::Result<Option<i64>> {
+        let mut newest = None;
+        for (table, after) in tables.iter().zip(after) {
+            newest = newest.max(number("MAX(time_updated)", table, after)?);
+        }
+        Ok(newest)
+    };
+    let mut new_mark = if only_added {
+        newest_time(after)?
+    } else {
+        None
+    };
+    if !only_added || new_mark < entry.watermarks.get(tables[0]).copied() {
+        after = [i64::MIN; N];
+        new_mark = newest_time(after)?;
     }
-    for (table, after) in tables.iter().zip(after) {
-        let sql = format!("SELECT MAX(time_updated) FROM {table} WHERE rowid > ?1");
-        let time: Option<i64> = conn.query_row(&sql, [after], |row| row.get(0))?;
-        new_mark = new_mark.max(time.unwrap_or(i64::MIN));
-    }
+    let Some(new_mark) = new_mark else {
+        return Ok(None);
+    };
     let since = since_and_maybe_reset(entry, tables[0], new_mark);
     entry.watermarks.insert(tables[0].to_string(), new_mark);
-    Ok((since, after))
+    Ok(Some((since, after)))
 }
 
 /// Removes every cached key of `table` that wasn't in `returned_ids` this
@@ -163,11 +182,13 @@ fn read_session_message_table(
     entry: &mut IndexedDatabase,
 ) -> rusqlite::Result<()> {
     let split = table_exists(conn, "session_part")?;
-    let (since, [messages_after, parts_after]) = if split {
+    let marks = if split {
         advance_marks(conn, entry, ["session_message", "session_part"])?
     } else {
-        let (since, [after]) = advance_marks(conn, entry, ["session_message"])?;
-        (since, [after, i64::MIN])
+        advance_marks(conn, entry, ["session_message"])?.map(|(since, [after])| (since, [after, 0]))
+    };
+    let Some((since, [messages_after, parts_after])) = marks else {
+        return Ok(());
     };
 
     let has_v2 = table_exists(conn, "session_v2")?;
@@ -266,7 +287,9 @@ fn read_part_columns(
 }
 
 fn read_part_table(conn: &Connection, entry: &mut IndexedDatabase) -> rusqlite::Result<()> {
-    let (since, [after]) = advance_marks(conn, entry, ["part"])?;
+    let Some((since, [after])) = advance_marks(conn, entry, ["part"])? else {
+        return Ok(());
+    };
 
     let has_session = table_exists(conn, "session")?;
     let directory_expr = if has_session { "s.directory" } else { "NULL" };

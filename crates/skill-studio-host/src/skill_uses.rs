@@ -47,6 +47,8 @@ use crate::opencode_db::opencode_databases;
 #[cfg(test)]
 mod growing_transcript_properties;
 mod opencode;
+#[cfg(test)]
+mod opencode_refresh_properties;
 
 /// The recording agent is known even when the skill named in the record is no longer installed.
 pub(crate) fn is_retained_usage(
@@ -278,9 +280,9 @@ struct IndexedDatabase {
     #[serde(default)]
     reader_version: u8,
     stamp: DatabaseStamp,
-    /// Highest `time_updated` (`"<table>"`) and rowid (`"<table>.rowid"`) seen
-    /// per table, so a refresh only re-queries rows that changed since the
-    /// last pass.
+    /// Highest `time_updated` (`"<table>"`), highest rowid (`"<table>.rowid"`)
+    /// and row count (`"<table>.count"`) seen per table, so a refresh only
+    /// re-queries rows that changed since the last pass.
     watermarks: BTreeMap<String, i64>,
     /// Uses per row id (keyed `"<table>:<id>"`), only for rows that gave at
     /// least one use.
@@ -4947,7 +4949,7 @@ mod tests {
         }
 
         #[test]
-        fn forking_a_session_does_not_count_its_earlier_uses_again() {
+        fn a_forked_session_counts_once_even_after_its_original_is_deleted() {
             let (tmp, db_path) = temp_opencode_db_home();
             let conn = Connection::open(&db_path).unwrap();
             create_message_table(&conn);
@@ -4963,8 +4965,14 @@ mod tests {
             insert_message(&conn, "fork_1", "s2", "skill", used, used, skill);
             index.clear_database_stamp(&db_path);
             index.refresh(tmp.path(), &sources);
-            let stats = stats(&index, &known(&["deploy"]), &sources);
-            assert_eq!(stats[0].last_30_days, 1);
+            let skills = known(&["deploy"]);
+            assert_eq!(stats(&index, &skills, &sources)[0].last_30_days, 1);
+
+            conn.execute("DELETE FROM session_message WHERE session_id = 's1'", [])
+                .unwrap();
+            index.clear_database_stamp(&db_path);
+            index.refresh(tmp.path(), &sources);
+            assert_eq!(stats(&index, &skills, &sources)[0].last_30_days, 1);
         }
 
         #[test]
