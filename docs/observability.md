@@ -19,6 +19,8 @@ All four Sentry projects have server-side IP scrubbing and default data scrubbin
 
 CLI and MCP telemetry is on when no choice is saved. A saved off, `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1` or `CI` turns telemetry off in the desktop app, the CLI and the MCP server. Skill and project counts are rounded down to 0, 1, 10, 50, 200 or 500 before they are sent, because an exact count can tell one Mac from another. Native user actions and opted-in WebView screens are traced at launch volume; native background refresh samples 10%. Marketing keeps page traces and samples 10% of replays, or 100% on error. The local Node proxy is a loopback development adapter. The marketing site's Worker forwards the browser envelopes and serves assets.
 
+The marketing site counts clicks in `skill_studio.site.download` (`chip`: `apple_silicon` or `intel`) and `skill_studio.site.copy_command` (`command`: `trial_prompt`, `cli_demo`, `listing`, `mcp_setup_prompt` or `docs_code`). They count clicks, not finished downloads or people.
+
 Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DSN` from GitHub repository variables. Local builds accept the same variables at runtime. Marketing uses `VITE_SENTRY_DSN` at build time and a matching `SENTRY_DSN` in its tunnel Worker. The API Worker reads its own `SENTRY_DSN` binding. Debug-file uploads use a separate auth token.
 
 ## Alerts
