@@ -291,6 +291,10 @@ pub(crate) fn cli_environment(scope: &crate::scope::NormalizedScope) -> Vec<(Str
     env.extend([
         ("HOME".to_string(), home.display().to_string()),
         (
+            "COPILOT_HOME".to_string(),
+            scope.copilot_home().display().to_string(),
+        ),
+        (
             "DOTAGENTS_HOME".to_string(),
             home.join(".agents").display().to_string(),
         ),

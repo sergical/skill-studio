@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
 
@@ -34,9 +34,27 @@ use crate::opencode_db::{open_opencode_database, opencode_data_dir, opencode_dat
 /// it").
 pub fn codex_home(home: &Path) -> PathBuf {
     match crate::opencode_db::agent_env_var("CODEX_HOME") {
-        Some(value) if !value.is_empty() => PathBuf::from(value),
+        Some(value) if !value.is_empty() => without_parent_steps(value.into()),
         _ => home.join(".codex"),
     }
+}
+
+/// `path` with each `..` resolved: the scope drops an agent folder spelled
+/// with one, and would use the default folder instead.
+fn without_parent_steps(path: PathBuf) -> PathBuf {
+    if !path.components().any(|part| part == Component::ParentDir) {
+        return path;
+    }
+    path.canonicalize().unwrap_or_else(|_| {
+        path.components().fold(PathBuf::new(), |mut full, part| {
+            if part == Component::ParentDir {
+                full.pop();
+            } else {
+                full.push(part);
+            }
+            full
+        })
+    })
 }
 
 fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
@@ -50,6 +68,7 @@ fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
         ".pi/agent" => "PI_CODING_AGENT_DIR",
         ".grok" => "GROK_HOME",
         skill_studio_core::pack::SKILLS_CLI_STATE_ROOT => "XDG_STATE_HOME",
+        skill_studio_core::scope::COPILOT_HOME_ROOT => "COPILOT_HOME",
         _ => return None,
     };
     let path = PathBuf::from(std::env::var_os(variable).filter(|v| !v.is_empty())?);
@@ -58,10 +77,10 @@ fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
     }
     if relative == ".pi/agent" {
         if let Ok(rest) = path.strip_prefix("~") {
-            return Some(home.join(rest));
+            return Some(without_parent_steps(home.join(rest)));
         }
     }
-    Some(path)
+    Some(without_parent_steps(path))
 }
 
 /// Resolve an agent directory in the host. Fixture homes ignore ambient overrides.
@@ -101,6 +120,7 @@ pub fn resolve_agent_homes(
             ".pi/agent",
             ".grok",
             skill_studio_core::pack::SKILLS_CLI_STATE_ROOT,
+            skill_studio_core::scope::COPILOT_HOME_ROOT,
         ] {
             if let Some(root) = agent_home_override(&scope.home_root, relative) {
                 scope.agent_home_roots.insert(relative.into(), root);
