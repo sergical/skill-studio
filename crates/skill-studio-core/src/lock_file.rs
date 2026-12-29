@@ -219,6 +219,21 @@ impl LockRowUndo {
         })
     }
 
+    /// Moves to the row of the skill in `folder` when the skills CLI wrote no row under the name
+    /// it was asked for: it keys the row by the `name` in the pack's `SKILL.md`.
+    pub fn follow_the_cli(&mut self, fs: &dyn ScopeFs, folder: &str) {
+        let rows = read_project_lock_entries::<serde_json::Value>(fs, &self.path);
+        let rows = rows.unwrap_or_default();
+        if rows.contains_key(&self.skill) {
+            return;
+        }
+        let mut names = rows.into_keys();
+        if let Some(name) = names.find(|name| crate::ops_remove::cli_sanitize_name(name) == folder)
+        {
+            self.skill = name;
+        }
+    }
+
     pub fn from_inverse(inverse: &serde_json::Value) -> Result<Option<Self>, CoreError> {
         inverse
             .get("lock_row_undo")

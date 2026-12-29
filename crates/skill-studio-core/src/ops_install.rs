@@ -455,7 +455,8 @@ fn install_group(
             Ok(each) => each,
             Err(e) => targets.iter().map(|_| Err(e.for_each_item())).collect(),
         };
-        for ((index, ready), check) in prepared.iter().zip(checks) {
+        for ((index, ready), check) in prepared.iter_mut().zip(checks) {
+            ready.follow_the_cli(fs, batch[*index]);
             linked.push(
                 check.and_then(|()| link_steps(rt, &mut session, fs, batch[*index], &ready.plan)),
             );
@@ -583,7 +584,7 @@ fn install_body(
     }
 
     let step_start = clock.monotonic();
-    let prepared = match prepare_install(
+    let mut prepared = match prepare_install(
         rt,
         &mut session,
         fs,
@@ -608,7 +609,7 @@ fn install_body(
         scope: document,
         home: home_document,
     };
-    let linked = install_and_link(rt, ctx, &mut session, fs, req, &prepared, documents);
+    let linked = install_and_link(rt, ctx, &mut session, fs, req, &mut prepared, documents);
     let outcome = finish_install(
         rt,
         &mut session,
@@ -638,6 +639,8 @@ enum InstallPreparation {
 /// write: the plan, every path it writes, and its journal row.
 struct PreparedInstall {
     id: EventId,
+    /// The name of the skill's folder: the requested one until [`Self::follow_the_cli`].
+    skill: SkillName,
     root: PathBuf,
     plan: InstallPlan,
     /// [`InstallPlan::primary_path`].
@@ -645,6 +648,30 @@ struct PreparedInstall {
     written_paths: Vec<PathBuf>,
     /// The lock row the skills CLI writes for this skill, as it was before.
     lock_undo: Option<LockRowUndo>,
+}
+
+impl PreparedInstall {
+    /// The skills CLI names the folder after the `name` in the pack's `SKILL.md`, which is known
+    /// only once it has run: `core_test` for `core-test`, `review` for `Review` where case counts.
+    /// This moves the plan to that folder, so the result, the cleanup of a failed add and Undo
+    /// are about the files the CLI wrote. [`prepare_install`] refused any such folder that was
+    /// there before, so one that is there now is this install's own.
+    fn follow_the_cli(&mut self, fs: &dyn ScopeFs, req: &InstallRequest) {
+        if req.method != InstallMethod::SkillsSh || fs.symlink_metadata(&self.destination).is_ok() {
+            return;
+        }
+        let Some(folder) = folder_the_cli_takes_for(fs, &self.written_paths, &req.skill)
+            .and_then(|path| Some(path.file_name()?.to_str()?.to_string()))
+        else {
+            return;
+        };
+        self.plan.rename_folder(&folder);
+        self.destination.set_file_name(&folder);
+        for path in &mut self.written_paths {
+            path.set_file_name(&folder);
+        }
+        self.skill = SkillName(folder);
+    }
 }
 
 /// Refuses a skill whose folder the skills CLI would name differently, or a pattern such as
@@ -666,7 +693,7 @@ fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
 
 /// A folder beside a planned path whose name the CLI takes for `skill`. It ignores case and reads
 /// a run of `_` and `-` as one `-`, then writes the folder that the pack's own name gives: `core_test` for `core-test`.
-fn folder_the_cli_takes_for(
+pub(crate) fn folder_the_cli_takes_for(
     fs: &dyn ScopeFs,
     planned: &[PathBuf],
     skill: &SkillName,
@@ -857,6 +884,7 @@ fn prepare_install(
     session.store.record(&session.guard, &id, &draft)?;
     Ok(InstallPreparation::Ready(Box::new(PreparedInstall {
         id,
+        skill: req.skill.clone(),
         root: root.to_path_buf(),
         plan,
         destination,
@@ -1440,6 +1468,7 @@ fn finish_install(
 ) -> Result<InstallOutcome, CoreError> {
     let PreparedInstall {
         id,
+        skill,
         destination,
         written_paths,
         lock_undo,
@@ -1455,8 +1484,11 @@ fn finish_install(
         }
         Ok((harness_results, registry_undo)) => {
             let mut inverse_patch = written_inverse_patch(fs, &destination, &written_paths);
+            // Not the path of the row's first record when the CLI named the folder itself.
+            inverse_patch["path"] = serde_json::json!(destination);
             inverse_patch["registry_undo"] = registry_undo.to_json();
             if let Some(mut lock) = lock_undo {
+                lock.follow_the_cli(fs, &skill.0);
                 if let Ok(row) = read_lock_entry_value(fs, &lock.path, &lock.skill) {
                     lock.expected = row;
                     inverse_patch["lock_row_undo"] = serde_json::json!(lock);
@@ -1475,7 +1507,7 @@ fn finish_install(
                 .finish(&session.guard, &id, EventStatus::Done, None)?;
             Ok(InstallOutcome::Installed {
                 event_id: id,
-                skill: req.skill.clone(),
+                skill,
                 deployment_path: destination,
                 linked_harnesses: linked_harnesses(&harness_results, req.method),
                 harness_results,
@@ -1683,7 +1715,7 @@ fn install_and_link(
     session: &mut MutationSession,
     fs: &dyn ScopeFs,
     req: &InstallRequest,
-    prepared: &PreparedInstall,
+    prepared: &mut PreparedInstall,
     documents: RegistryDocuments,
 ) -> Result<(Vec<InstallHarnessResult>, RegistryUndo), CoreError> {
     let RegistryDocuments {
@@ -1697,21 +1729,19 @@ fn install_and_link(
     // `<scope>/.agents/skill-studio.json` holding nothing but a bumped
     // `write_version`.
     let original_document = document.clone();
-    let plan = &prepared.plan;
     let native = req.method == InstallMethod::Copy;
-    if plan.shared.is_some() {
-        crate::ops::ensure_dir_all(rt, session, fs, &plan.universal_root)?;
+    if prepared.plan.shared.is_some() {
+        crate::ops::ensure_dir_all(rt, session, fs, &prepared.plan.universal_root)?;
     }
 
     if !native {
-        install_via_cli(
-            rt,
-            ctx,
-            req,
-            &plan.served_harnesses(),
-            &prepared.destination,
-        )?;
-    } else if plan.shared.is_some() {
+        let served = prepared.plan.served_harnesses();
+        let installed = install_via_cli(rt, ctx, req, &served, &prepared.destination);
+        prepared.follow_the_cli(fs, req);
+        installed?;
+    }
+    let plan = &prepared.plan;
+    if native && plan.shared.is_some() {
         install_copy(
             rt,
             &session.guard,
