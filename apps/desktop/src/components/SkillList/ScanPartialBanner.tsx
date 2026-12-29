@@ -16,10 +16,11 @@ interface ScanPartialBannerProps {
 }
 
 export function ScanPartialBanner({ snapshot }: ScanPartialBannerProps) {
-  const [dismissed, setDismissed] = useState(false);
-  if (dismissed) return null;
+  // A folder blocked after the user dismissed the notice shows it again.
+  const [dismissedFolders, setDismissedFolders] = useState<string>();
   const { blocked_folders: blocked, scan_observations: observations, unread_roots } = snapshot;
   const folders = joinNames(blocked);
+  if (dismissedFolders === folders) return null;
 
   return (
     <div
@@ -58,7 +59,7 @@ export function ScanPartialBanner({ snapshot }: ScanPartialBannerProps) {
       <Button
         variant="ghost"
         size="icon-xs"
-        onClick={() => setDismissed(true)}
+        onClick={() => setDismissedFolders(folders)}
         className="shrink-0 text-text-tertiary"
         aria-label="Dismiss"
       >
