@@ -68,10 +68,6 @@ export type DisabledBy =
   | "pi-settings"
   | "grok-config";
 /**
- * How a copy goes off for one agent alone.
- */
-export type TurnOffWay = "setting" | "split" | "park";
-/**
  * Which CLI a forked skill was originally managed by.
  */
 export type OriginTool = "dotagents" | "skills-sh";
@@ -1515,12 +1511,6 @@ export interface Deployment {
    * from, so Unpark can say where it returns to.
    */
   parked_origin?: ParkedOrigin | null;
-  /**
-   * How this copy goes off for the agent whose own folder holds it, as
-   * the CLI and MCP do it. `None` for a shared, linked, plugin or parked
-   * copy.
-   */
-  turn_off_way?: TurnOffWay | null;
 }
 /**
  * A plugin that shipped a skill, per the agent-plugins.org convention
@@ -3329,7 +3319,7 @@ export interface AgentOffCheck {
    */
   refusal: AgentOffRefusal | null;
   /**
-   * How a copy goes off for one agent alone.
+   * How it would turn the skill off.
    */
   way: "setting" | "split" | "park";
   /**

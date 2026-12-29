@@ -36,9 +36,7 @@ export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId) {
     };
   }, [target, agent]);
 
-  const turnOff = async () => {
-    await turnOffForAgent(target, agent);
-  };
+  const turnOff = () => turnOffForAgent(target, agent);
 
   return { check, turnOff };
 }

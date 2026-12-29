@@ -140,6 +140,30 @@ pub fn turn_off_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
     })
 }
 
+/// The [`turn_off_way`] for the copy `req` names, without the checks.
+pub fn way_for(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &AgentOffRequest,
+) -> Result<TurnOffWay, CoreError> {
+    let inventory = scan_target(rt, ctx, req)?;
+    way_in(rt, &inventory, req)
+}
+
+fn way_in(
+    rt: &Runtime,
+    inventory: &Inventory,
+    req: &AgentOffRequest,
+) -> Result<TurnOffWay, CoreError> {
+    Ok(if switch_in(rt, inventory, req)?.is_some() {
+        TurnOffWay::Setting
+    } else if own_folder_copy(rt, inventory, req)?.is_some() {
+        TurnOffWay::Park
+    } else {
+        TurnOffWay::Split
+    })
+}
+
 /// What to know before the user confirms: the refusal `turn_off_for_agent`
 /// would give, and whether git tracks the shared folder. Reads only.
 pub fn turn_off_check(
@@ -160,7 +184,7 @@ pub fn turn_off_check(
     // Preview only: fold pending reconcile Adds/Removes into the reader
     // list so `--check` matches confirm without writing those links.
     let targets = Targets::of(inventory);
-    let own = own_folder_copy(rt, &targets.inventory, req)?.is_some();
+    let way = way_in(rt, &targets.inventory, req)?;
     let refusal = refusal_in(rt, &targets, req, PendingLinks::Include)?;
     let park = ops::park_check(
         rt,
@@ -171,11 +195,7 @@ pub fn turn_off_check(
     )?;
     Ok(AgentOffCheck {
         refusal,
-        way: if own {
-            TurnOffWay::Park
-        } else {
-            TurnOffWay::Split
-        },
+        way,
         settings_file: None,
         git_tracked: park.git_tracked,
         project: park.project,
@@ -332,20 +352,20 @@ fn switch_in(
         .and_then(|copy| Switch::find(rt, skill, copy, &req.agent)))
 }
 
+fn already_off(rt: &Runtime, switch: &Switch) -> Option<String> {
+    switch.is_off(rt).then(|| {
+        format!(
+            "{} is already off for {}",
+            switch.skill,
+            harness_label(rt, &switch.agent)
+        )
+    })
+}
+
 fn switch_refusal(rt: &Runtime, switch: &Switch) -> Option<AgentOffRefusal> {
-    if switch.is_off(rt) {
-        return Some(refusal(
-            format!(
-                "{} is already off for {}",
-                switch.skill,
-                harness_label(rt, &switch.agent)
-            ),
-            false,
-        ));
-    }
-    switch
-        .refusal(rt, true)
-        .map(|error| refusal(error.message, false))
+    already_off(rt, switch)
+        .or_else(|| switch.refusal(rt, true).map(|error| error.message))
+        .map(|why| refusal(why, false))
 }
 
 pub(crate) struct Plan {
@@ -369,8 +389,8 @@ fn turn_off_for_agent_body(
     ctx.checkpoint()?;
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req)? {
-        if let Some(refused) = switch_refusal(rt, &switch) {
-            return Err(CoreError::new(ErrorCode::Unsupported, refused.reason));
+        if let Some(why) = already_off(rt, &switch) {
+            return Err(CoreError::new(ErrorCode::Unsupported, why));
         }
         let event_id = switch.set(rt, ctx, true)?.ok_or_else(|| {
             CoreError::new(
@@ -722,7 +742,8 @@ pub(crate) fn refusal_in(
     if let Some((skill, copy)) = own_folder_copy(rt, &targets.inventory, req)? {
         return Ok(refuse_shared_park(rt, targets, skill, copy, &req.agent)
             .err()
-            .map(|error| refusal(error.message, false)));
+            // Parking this copy turns it off for each of them.
+            .map(|error| refusal(error.message, true)));
     }
     Ok(plan_from_inventory(rt, &targets.inventory, req, pending)?.err())
 }

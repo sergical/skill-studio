@@ -199,14 +199,6 @@ fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
         spec_violations: dto.spec_violations.clone(),
         invocation: invocation_policy_from(disable_model, user_invocable).0,
         parked_origin: dto.parked_origin.as_ref().map(parked_origin_from_core),
-        turn_off_way: dto
-            .harness
-            .as_ref()
-            .filter(|_| {
-                let link = dto.is_symlink || dto.shared_via_whole_dir_link;
-                dto.root.kind != RootKind::Parked && dto.plugin.is_none() && !link
-            })
-            .map(|agent| skill_studio_core::ops_agent_off::turn_off_way(agent, dto)),
         header_name: dto.frontmatter.as_ref().and_then(|f| f.name.clone()),
         agent,
     }

@@ -56,26 +56,24 @@ describe("turn off for one agent: which rows offer it", () => {
     expect(actionsByAgent(sharedWithClaudeLink())["shared:shared"]).toBeNull();
   });
 
-  it("an_agents_own_copy_offers_it_only_when_core_says_its_settings_do_it_or_the_app_parks_what_the_cli_switches", () => {
+  it("an_agents_own_copy_or_link_from_elsewhere_offers_it_for_that_copy_or_the_app_parks_one_that_other_agents_read", () => {
+    const project = { scope: "project", project_path: "/home/app" } as const;
     const claude = realCopyDeployment({
       agent: "Claude Code",
-      path: "/home/.claude/skills/find-bugs",
+      path: "/home/app/.claude/skills/find-bugs",
+      ...project,
     });
-    const installed = skill({
-      name: "find-bugs",
-      deployments: [
-        claude,
-        realCopyDeployment({ agent: "Cursor", path: "/home/.cursor/skills/find-bugs" }),
-      ],
+    const pi = perSkillLinkDeployment({
+      agent: "pi",
+      path: "/home/app/.pi/skills/find-bugs",
+      universalPath: "/home/dotfiles/find-bugs",
+      ...project,
     });
 
-    const actions = actionsByAgent(installed);
+    const actions = actionsByAgent(skill({ name: "find-bugs", deployments: [claude, pi] }));
 
-    expect(actions["copy:claude-code"]).toMatchObject({
-      agent: "claude-code",
-      target: { deployment_id: claude.id },
-    });
-    expect(actions["copy:cursor"]).toBeNull();
+    expect(actions["copy:claude-code"]).toMatchObject({ target: { deployment_id: claude.id } });
+    expect(actions["link:pi"]).toMatchObject({ target: { deployment_id: pi.id } });
   });
 
   it("a_parked_shared_folder_offers_nothing_or_the_user_could_turn_off_an_agent_for_a_skill_that_is_already_off", () => {

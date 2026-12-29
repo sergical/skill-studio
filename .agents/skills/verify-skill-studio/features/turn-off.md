@@ -14,7 +14,7 @@ For Codex, Claude Code, OpenCode, pi and Grok Build, turning a global skill off 
 
 - `skill-studio turn-off <skill> --agent <agent> --check`, then without it (`--confirm` when files move).
 - MCP `turn_off {skills, agent}`, which applies at once; `undo` with its handle, or `turn_on`, brings it back.
-- Desktop: the skill page's agent switch, for an agent that reads the shared folder and for the own copy of an agent with a setting. All three ask `ops_agent_off::turn_off_way`.
+- Desktop: the skill page's agent switch, for each agent that reads the shared folder, has a copy of its own or links one from elsewhere. All three ask `ops_agent_off::turn_off_way`; the desktop does so through `turn_off_check`, which also gives the reason when the copy cannot go off for that agent alone.
 
 ## Driving it with control-skill-studio
 

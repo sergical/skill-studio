@@ -193,7 +193,9 @@ left it:
 
 1. The file did not change: it gets its old bytes back.
 2. The list the entry is in did not change: the list gets back what it held, in
-   the old order, and the rest of the file stays.
+   the old order, and the rest of the file stays. What stands around the list,
+   such as `permission` in OpenCode, is never put back: when it can no longer
+   hold a list, nothing changes and the error says what to put back by hand.
 3. The list changed too: only the switch's own entry goes back. When that entry
    changed as well, or the skill would not be as before, nothing changes and the
    error says what to put back by hand.

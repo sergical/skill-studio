@@ -3858,7 +3858,7 @@ fn run_turn_off(
         let req = request()?;
         // Only a split needs a confirm.
         if mode == TurnOffMode::Unconfirmed
-            && ops_agent_off::turn_off_check(&rt, &ctx, &req)?.way == TurnOffWay::Split
+            && ops_agent_off::way_for(&rt, &ctx, &req)? == TurnOffWay::Split
         {
             return Err(skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest,
                 "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));

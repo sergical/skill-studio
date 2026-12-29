@@ -296,15 +296,22 @@ impl Switch {
             Ok((entries.into_bytes()?, Edits { removed, added }))
         };
         let (next, edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
-        if edits.names().next().is_some() {
-            if let Some(why) = shared_name(rt, &self.agent, &self.skill, &self.copies, &names) {
-                return Err(CoreError::new(ErrorCode::Unsupported, why));
-            }
-        }
         if !self.is_set_in(rt, &next, off) {
             return Err(edit_by_hand(&file, "Another rule decides this skill"));
         }
         Ok((next, edits))
+    }
+
+    /// Refuses `edits` by a name the agent knows another skill by too. Reads
+    /// every other skill, so once for each change, under its lease.
+    fn refuse_shared_name(&self, rt: &Runtime, edits: &Edits) -> Result<(), CoreError> {
+        if edits.names().next().is_none() {
+            return Ok(());
+        }
+        let names = names_of(&self.agent, &self.copies);
+        shared_name(rt, &self.agent, &self.skill, &self.copies, &names).map_or(Ok(()), |why| {
+            Err(CoreError::new(ErrorCode::Unsupported, why))
+        })
     }
 
     /// Why Skill Studio may not write the settings file, if it may not.
@@ -316,8 +323,11 @@ impl Switch {
 
     /// Why this switch cannot be set from here, if it cannot.
     pub(crate) fn refusal(&self, rt: &Runtime, off: bool) -> Option<CoreError> {
-        self.closed(rt, off)
-            .or_else(|| self.edit(rt, &current_text(rt, &self.file(rt)), off).err())
+        self.closed(rt, off).or_else(|| {
+            self.edit(rt, &current_text(rt, &self.file(rt)), off)
+                .and_then(|(_, edits)| self.refuse_shared_name(rt, &edits))
+                .err()
+        })
     }
 
     /// Turns the skill off or on for the agent. `None` when it already is.
@@ -338,6 +348,7 @@ impl Switch {
         }
         let old = settings::file_contents(rt, &file)?;
         let (next, edits) = self.edit(rt, old.as_deref().unwrap_or_default(), off)?;
+        self.refuse_shared_name(rt, &edits)?;
         let draft = EventDraft {
             kind: if off {
                 EventKind::AgentSwitchOff

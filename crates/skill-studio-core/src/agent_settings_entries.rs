@@ -403,8 +403,9 @@ impl<'a> SettingsEntries<'a> {
     }
 
     /// Gives the list back what it held in `before`, in that order, when it
-    /// still reads as `edits` left it. The rest of the file stays. False when
-    /// the list changed since.
+    /// still reads as `edits` left it. What stands around the list belongs to
+    /// the person and stays; when it can no longer hold a list, that is an
+    /// error. False when the list changed since.
     pub(crate) fn put_list_back(
         &mut self,
         before: &Self,
@@ -423,14 +424,14 @@ impl<'a> SettingsEntries<'a> {
             (Settings::Toml(now), Settings::Toml(before)) if codex => {
                 put_rows_back(now, before)?;
             }
-            (Settings::Toml(now), Settings::Toml(before)) => put_names_back(now, before),
+            (Settings::Toml(now), Settings::Toml(before)) => put_names_back(now, before)?,
             (Settings::Json(now), Settings::Json(before)) => {
                 let path = if self.agent == AgentId::PI {
                     &["skills"]
                 } else {
                     choices_path(self.agent)
                 };
-                put_value_back(now, before, path);
+                put_value_back(now, Some(before), path)?;
             }
             _ => return Ok(false),
         }
@@ -524,18 +525,23 @@ fn put_rows_back(now: &mut DocumentMut, before: &DocumentMut) -> Result<(), &'st
 }
 
 /// The `disabled` names of `before`.
-fn put_names_back(now: &mut DocumentMut, before: &DocumentMut) {
+fn put_names_back(now: &mut DocumentMut, before: &DocumentMut) -> Result<(), &'static str> {
     let old = before.get("skills");
     let names = old
         .and_then(Item::as_table_like)
         .and_then(|skills| skills.get("disabled"));
-    let Some(skills) = now.get_mut("skills").and_then(Item::as_table_like_mut) else {
-        // The switch took the table out with its last name.
-        if let Some(old) = old {
-            now.insert("skills", old.clone());
-        }
-        return;
-    };
+    // The switch took the table out with its last name, or the person did.
+    let skills = now
+        .entry("skills")
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_like_mut()
+        .ok_or(GROK_NOT_A_LIST)?;
+    if skills
+        .get("disabled")
+        .is_some_and(|names| !names.is_array())
+    {
+        return Err(GROK_NOT_A_LIST);
+    }
     match names {
         Some(names) => {
             skills.insert("disabled", names.clone());
@@ -547,30 +553,37 @@ fn put_names_back(now: &mut DocumentMut, before: &DocumentMut) {
     if old.is_none() && skills.is_empty() {
         now.remove("skills");
     }
+    Ok(())
 }
 
-/// The value `before` has at `path`, or none.
-fn put_value_back(now: &mut Map<String, Value>, before: &Map<String, Value>, path: &[&str]) {
+/// The value `before` has at `path`, or none. The objects on the way there
+/// keep all else they hold now.
+fn put_value_back(
+    now: &mut Map<String, Value>,
+    before: Option<&Map<String, Value>>,
+    path: &[&str],
+) -> Result<(), &'static str> {
     let Some((key, rest)) = path.split_first() else {
-        return;
+        return Ok(());
     };
-    match (before.get(*key), now.get_mut(*key)) {
-        (Some(Value::Object(old)), Some(Value::Object(within))) if !rest.is_empty() => {
-            put_value_back(within, old, rest);
-        }
-        (None, Some(Value::Object(within))) if !rest.is_empty() => {
-            put_value_back(within, &Map::new(), rest);
-            if within.is_empty() {
-                now.shift_remove(*key);
-            }
-        }
-        (Some(old), _) => {
-            now.insert((*key).to_owned(), old.clone());
-        }
-        (None, _) => {
-            now.shift_remove(*key);
-        }
+    let old = before.and_then(|before| before.get(*key));
+    if rest.is_empty() {
+        match old {
+            Some(old) => now.insert((*key).to_owned(), old.clone()),
+            None => now.shift_remove(*key),
+        };
+        return Ok(());
     }
+    let within = now
+        .entry(*key)
+        .or_insert_with(|| Value::Object(Map::new()))
+        .as_object_mut()
+        .ok_or(not_choices(key))?;
+    put_value_back(within, old.and_then(Value::as_object), rest)?;
+    if old.is_none() && within.is_empty() {
+        now.shift_remove(*key);
+    }
+    Ok(())
 }
 
 /// Where Claude Code and `OpenCode` keep one choice per name.

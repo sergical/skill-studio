@@ -619,6 +619,24 @@ export function installMockTauri(
     );
   }
 
+  /** Whether a turn-off parks `copy`: a real copy in `agent`'s own folder, for an agent with no
+   * switch for it. */
+  function parksOwnCopy(copy: Deployment, agent: AgentId): boolean {
+    return copy.destination === "per-harness" && !copy.is_symlink && !agentSwitch(copy, agent);
+  }
+
+  /** Mirrors `agent_writes::refuse_shared_park`: other agents that read `agent`'s folder too. */
+  function ownCopyRefusal(copy: Deployment, agent: AgentId): AgentOffRefusal | null {
+    const others = HARNESS_CATALOG.filter((row) =>
+      row.readsFoldersOf.some((folder) => folder === agent),
+    ).map((row) => row.label);
+    if (others.length === 0) return null;
+    return {
+      reason: `${others.join(", ")} also read the copy at ${copy.path}, so changing it for ${deploymentLabelFromAgentId(agent)} alone would change it for them too.`,
+      off_everywhere: true,
+    };
+  }
+
   /** Mirrors the refusals of `ops_agent_off::plan` the fixture can reach: a copy dotagents
    * manages, an agent that does not read the shared folder, an agent that also reads another
    * agent's folder the split would leave a copy in, and a parked copy from that agent already
@@ -1759,9 +1777,10 @@ export function installMockTauri(
               project: null,
             };
           }
+          const park = parksOwnCopy(shared, agent);
           return {
-            refusal: turnOffRefusal(item, shared, agent),
-            way: "split",
+            refusal: park ? ownCopyRefusal(shared, agent) : turnOffRefusal(item, shared, agent),
+            way: park ? "park" : "split",
             settings_file: null,
             git_tracked: false,
             project: shared.project_path ?? null,
@@ -1785,6 +1804,25 @@ export function installMockTauri(
               settings_file: file,
               copies: [],
               parked_path: null,
+              update_note: null,
+            } satisfies AgentOffOutcome;
+          }
+          if (parksOwnCopy(shared, agent)) {
+            const refusedPark = ownCopyRefusal(shared, agent);
+            if (refusedPark) throw new Error(refusedPark.reason);
+            const next = parkCopies(item, new Set([shared.id]));
+            await updateSkill(item.name, () => next);
+            const event = recordEvent("park", item.name, true, agent);
+            rememberInverse(event.id, item, next);
+            return {
+              event_id: event.id,
+              deployment_id: shared.id,
+              skill: item.name,
+              agent,
+              copies: [],
+              settings_file: null,
+              parked_path:
+                next.deployments.find((d) => !item.deployments.includes(d))?.path ?? null,
               update_note: null,
             } satisfies AgentOffOutcome;
           }

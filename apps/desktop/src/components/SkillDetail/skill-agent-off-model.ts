@@ -4,30 +4,27 @@
 // confirm text, and what the dialog shows once the backend check answers.
 // ============================================================================
 
-import type { AgentOffCheck } from "@skill-studio/lib";
+import type { AgentOffCheck, AgentOffOutcome } from "@skill-studio/lib";
 import { SPLIT_HARNESSES } from "./skill-split-model";
 import type { LocationAction, LocationRow, ScopeGroup } from "./skill-location-status";
 
 export type TurnOffAction = Extract<LocationAction, { kind: "turn-off-agent" }>;
 
 /**
- * The "Turn off for <Agent>" action for one row, or `null`. An agent row that
- * reads a live shared folder qualifies, a synthesized reader or a link, and so
- * does an agent's own copy when core says its settings turn it off. Any other
- * own copy is parked, a plugin has its own switch, and an agent hidden by its
- * own setting is already off.
+ * The "Turn off for <Agent>" action for one live agent row, or `null`. It names
+ * the copy only; core's `turn_off_check` says how that goes off, or why not. A
+ * reader, or a link beside the shared folder, names the shared folder. A
+ * plugin has its own switch, and an agent hidden by its own setting is off.
  */
 export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAction | null {
-  const own = row.kind === "copy" && row.deployment?.turn_off_way === "setting";
+  if (row.kind !== "copy" && row.kind !== "link" && row.kind !== "reader") return null;
+  if (!SPLIT_HARNESSES.includes(row.harness)) return null;
+  const own = row.kind === "copy" || (row.kind === "link" && !group.shared);
   const from = own ? row : group.shared;
   const folder = from?.deployment;
-  if (!from || !folder) return null;
-  if (folder.disabled || from.leftBehindLive) return null;
-  if (!own) {
-    if (folder.backing.kind !== "canonical") return null;
-    if (row.kind !== "reader" && row.kind !== "link") return null;
-    if (!SPLIT_HARNESSES.includes(row.harness)) return null;
-  }
+  if (!from || !folder || folder.disabled || folder.symlink_is_broken) return null;
+  if (from.leftBehindLive) return null;
+  if (!own && folder.backing.kind !== "canonical") return null;
   if (row.conditions.some((condition) => condition.level === "off")) return null;
   return {
     kind: "turn-off-agent",
@@ -48,9 +45,12 @@ export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAc
 export function turnOffConfirmText(
   skillName: string,
   { agent, agentLabel, projectPath }: Pick<TurnOffAction, "agent" | "agentLabel" | "projectPath">,
-  inSettings: boolean,
+  way: AgentOffCheck["way"],
 ): string {
-  if (inSettings) {
+  if (way === "park") {
+    return `Skill Studio parks ${agentLabel}'s own copy of ${skillName}. ${agentLabel} stops seeing it until you turn it back on. Other agents do not read this copy.`;
+  }
+  if (way === "setting") {
     const where =
       projectPath !== null || agent === "pi"
         ? ""
@@ -75,7 +75,9 @@ export function turnOffView(check: AgentOffCheck): TurnOffView {
 }
 
 /** The toast after a successful turn-off. Activity holds the one undo. */
-export function turnOffSuccessMessage(agentLabel: string, inSettings: boolean): string {
-  if (inSettings) return `Takes effect in new ${agentLabel} sessions. Other agents keep it.`;
+export function turnOffSuccessMessage(agentLabel: string, done: AgentOffOutcome): string {
+  if (done.settings_file)
+    return `Takes effect in new ${agentLabel} sessions. Other agents keep it.`;
+  if (done.copies.length === 0) return `Parked the ${agentLabel} copy. Undo it from Activity.`;
   return `Parked the ${agentLabel} copy. Every other agent keeps its own copy. Undo it from Activity.`;
 }
