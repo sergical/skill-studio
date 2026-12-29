@@ -43,6 +43,8 @@ struct FakeSkillsCli {
     fail_dotagents_install: AtomicBool,
     /// `remove` leaves this skill and still exits 0, as the real CLI does.
     keep_on_remove: Mutex<Option<&'static str>>,
+    /// `remove` deletes only the Cursor copies, then the app dies.
+    die_in_remove: AtomicBool,
     /// When set, `add` exits 1 and prints this skills diagnostic code.
     fail_auth: Mutex<Option<&'static str>>,
     /// When set, `add` also moves the skill's lock row to the added source,
@@ -62,6 +64,7 @@ impl FakeSkillsCli {
             nothing_new: AtomicBool::new(false),
             fail_dotagents_install: AtomicBool::new(false),
             keep_on_remove: Mutex::new(None),
+            die_in_remove: AtomicBool::new(false),
             fail_auth: Mutex::new(None),
             lock_on_add: AtomicBool::new(false),
             edit_during_call: Mutex::new(None),
@@ -114,6 +117,11 @@ impl ProcessSpawner for FakeSkillsCli {
                     set_lock_source(&cwd, skill, &source);
                 }
             }
+        } else if self.die_in_remove.load(Ordering::SeqCst) {
+            for copy in std::fs::read_dir(cwd.join(".cursor/skills")).unwrap() {
+                std::fs::remove_dir_all(copy.unwrap().path()).unwrap();
+            }
+            panic!("the app died");
         } else if after("remove").is_some() {
             let kept = *self.keep_on_remove.lock().unwrap();
             let lock = cwd.join(".agents/.skill-lock.json");
@@ -1143,15 +1151,18 @@ fn pack_update_needs_one_source_or_all() {
 }
 
 /// Fails if removing a pack starts `npx` once per skill, if a skill the CLI
-/// leaves behind is reported or recorded as removed or stops the others, or
-/// if one Undo does not bring the whole pack back.
+/// leaves behind, whole or as one agent's copy, is reported or recorded as
+/// removed or stops the others, or if one Undo does not bring the whole pack
+/// back or rewrites the skill that never changed.
 #[test]
 fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
     let home = home("pack_remove_real");
-    for skill in ["a-clean", "b-stays", "c-clean"] {
+    for skill in ["a-clean", "b-stays", "c-copy-stays"] {
         installed_from_pack(&home, skill, "deadbeef");
     }
     installed_from_pack(&home, "edited", EDITED_TREE);
+    // The fake CLI leaves agent copies, as the real one does when it cannot delete one.
+    cursor_copy(&home, "c-copy-stays");
     let cli = FakeSkillsCli::new(&home);
     *cli.keep_on_remove.lock().unwrap() = Some("b-stays");
     let rt = runtime(&home, cli.clone());
@@ -1165,7 +1176,10 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
     let rows = || -> serde_json::Value {
         serde_json::from_slice(&std::fs::read(lock_path(&home)).unwrap()).unwrap()
     };
-    let (rows_before, trees_before) = (rows(), ["a-clean", "c-clean"].map(tree));
+    let inode =
+        || std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(folder("b-stays")).unwrap());
+    let (rows_before, trees_before) = (rows(), ["a-clean", "c-copy-stays"].map(tree));
+    let inode_before = inode();
 
     let plan = ops::pack_remove(&rt, &ctx(), &req(true)).unwrap();
     assert_eq!(
@@ -1173,7 +1187,7 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
         [
             ("a-clean".into(), "planned"),
             ("b-stays".into(), "planned"),
-            ("c-clean".into(), "planned"),
+            ("c-copy-stays".into(), "planned"),
             ("edited".into(), "skipped"),
         ]
     );
@@ -1185,12 +1199,13 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
         [
             ("a-clean".into(), "done"),
             ("b-stays".into(), "failed"),
-            ("c-clean".into(), "done"),
+            ("c-copy-stays".into(), "failed"),
             ("edited".into(), "skipped"),
         ]
     );
     assert_eq!(cli.calls().len(), 1, "{:?}", cli.calls());
-    let present = ["a-clean", "b-stays", "c-clean", "edited"].map(|skill| folder(skill).exists());
+    let present =
+        ["a-clean", "b-stays", "c-copy-stays", "edited"].map(|skill| folder(skill).exists());
     assert_eq!(present, [false, true, false, true]);
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
     let mut recorded: Vec<(&str, &str)> = events
@@ -1204,7 +1219,7 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
         [
             ("a-clean", "done"),
             ("b-stays", "failed"),
-            ("c-clean", "done")
+            ("c-copy-stays", "failed")
         ]
     );
 
@@ -1218,8 +1233,56 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
         })
     })
     .unwrap();
-    assert_eq!(["a-clean", "c-clean"].map(tree), trees_before);
+    assert_eq!(["a-clean", "c-copy-stays"].map(tree), trees_before);
     assert_eq!(rows(), rows_before);
+    assert_eq!(
+        inode(),
+        inode_before,
+        "Undo rewrote a skill that never changed"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+fn cursor_copy(home: &Path, skill: &str) -> PathBuf {
+    let copy = home.join(".cursor/skills").join(skill);
+    std::fs::create_dir_all(&copy).unwrap();
+    let file = home.join(".agents/skills").join(skill).join("SKILL.md");
+    std::fs::copy(file, copy.join("SKILL.md")).unwrap();
+    copy
+}
+
+/// The app is killed after the CLI deleted agent copies and before it reached
+/// the shared folders. Fails if Undo then says there is nothing to undo, or
+/// brings back only some of the copies.
+#[test]
+fn undo_after_a_pack_remove_was_cut_off_brings_back_every_deleted_agent_copy() {
+    let home = home("pack_remove_cut_off");
+    let copies = ["a", "b"].map(|skill| {
+        installed_from_pack(&home, skill, "deadbeef");
+        cursor_copy(&home, skill)
+    });
+    let cli = FakeSkillsCli::new(&home);
+    cli.die_in_remove.store(true, Ordering::SeqCst);
+    let rt = runtime(&home, cli);
+    let req = PackRemoveRequest {
+        source: "owner/pack".to_string(),
+        ..PackRemoveRequest::default()
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ops::pack_remove(&rt, &ctx(), &req)
+    }))
+    .unwrap_err();
+    assert!(copies.iter().all(|copy| !copy.exists()));
+
+    ops::restore_event_and_batch(&rt, &ctx(), || {
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default())?;
+        Ok(RestoreRequest {
+            event_id: events[0].id.clone(),
+            force: false,
+        })
+    })
+    .unwrap();
+    assert!(copies.iter().all(|copy| copy.join("SKILL.md").exists()));
     std::fs::remove_dir_all(&home).ok();
 }
 
