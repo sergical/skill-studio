@@ -75,7 +75,7 @@ const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const USAGE_READER_VERSION: u32 = 10;
 
 // Changes to the database reader need not replay unrelated transcripts.
-const DATABASE_READER_VERSION: u8 = 1;
+const DATABASE_READER_VERSION: u8 = 2;
 
 /// Claude Code keeps one directory per project here, and (for subagent
 /// sessions) one `<session>/subagents/*.jsonl` per parent session inside it.
@@ -278,8 +278,9 @@ struct IndexedDatabase {
     #[serde(default)]
     reader_version: u8,
     stamp: DatabaseStamp,
-    /// Highest `time_updated` seen per table (`session_message`, `part`), so
-    /// a refresh only re-queries rows that changed since the last pass.
+    /// Highest rowid seen per table (`"<table>"`) and highest `time_updated`
+    /// among its newest rows (`"<table>.time_updated"`), so a refresh only
+    /// re-queries rows added or changed since the last pass.
     watermarks: BTreeMap<String, i64>,
     /// Uses per row id (keyed `"<table>:<id>"`), only for rows that gave at
     /// least one use.
@@ -4943,6 +4944,38 @@ mod tests {
             let stats = stats(&index, &known_skills, &sources);
             let names: BTreeSet<&str> = stats.iter().map(|s| s.skill.as_str()).collect();
             assert_eq!(names, BTreeSet::from(["lint"]));
+        }
+
+        #[test]
+        fn a_database_restored_from_a_backup_is_read_again_in_full() {
+            let (tmp, db_path) = temp_opencode_db_home();
+            let home = tmp.path();
+            let write_database = |skills: &[&str], time: i64| {
+                let _ = fs::remove_file(&db_path);
+                let conn = Connection::open(&db_path).unwrap();
+                create_message_table(&conn);
+                for (n, skill) in skills.iter().enumerate() {
+                    let data = format!(r#"{{"skill":"{skill}"}}"#);
+                    let id = format!("{skill}{n}");
+                    insert_message(&conn, &id, "s1", "skill", time, time, &data);
+                }
+            };
+            let mut index = SkillInvocationIndex::default();
+            let known_skills = known(&["deploy", "lint"]);
+            let sources = DiscoverySources::default();
+            write_database(&["deploy", "deploy", "deploy"], recent_ms(0));
+            index.refresh(home, &sources);
+            assert_eq!(stats(&index, &known_skills, &sources)[0].last_30_days, 3);
+
+            write_database(&["lint", "lint"], recent_ms(-3_600_000));
+            index.clear_database_stamp(&db_path);
+            index.refresh(home, &sources);
+            let stats = stats(&index, &known_skills, &sources);
+            assert_eq!(stats.len(), 1);
+            assert_eq!(
+                (stats[0].skill.as_str(), stats[0].last_30_days),
+                ("lint", 2)
+            );
         }
 
         #[test]
