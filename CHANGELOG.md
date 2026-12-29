@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- The app no longer reloads each time an agent writes to its history. The sidebar showed "Refreshing activity…" every few seconds while agents worked, and Home read everything again. Now a write to agent history with no skill use in it changes nothing on screen, and a skill use updates only the numbers.
+- The app no longer reloads each time an agent writes to its history. The sidebar showed "Refreshing activity…" every few seconds while agents worked, and Home read everything again. Now a write to agent history with no skill use in it changes nothing on screen, and a skill use updates your counts with no spinner.
 - Your skills show sooner when the app opens. It waits at most 0.25 s for macOS to start watching your skill folders. On a computer with 511 skills and many agents at work, the list came up in 0.76 s instead of 1.57 s.
 - The coverage grid on the Skills page opens much sooner when you have many skills: with 1,000 skills, in 0.08 s instead of 1.5 s.
 - MCP previews of changes to many skills answer sooner: on a computer with 180 skills, a preview of parking 10 took 0.9 s instead of 3.3 s.
