@@ -219,6 +219,27 @@ leftovers (`disabled_by`), and the journal still loads their events.
 Sources: [pi's settings](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/settings.md) ·
 [xAI's skill configuration](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)
 
+### When an open session uses a change
+
+What a session that is already open does after a skill changes. Turning a skill
+off or on for one agent, and parking or unparking a copy from one agent's own
+folder, answers with this in `open_sessions`; the facts live
+beside the other agent facts (`open_sessions` in `harness.rs`).
+
+| Agent              | After the agent's own setting changed      | After a skill folder was moved or added    |
+| ------------------ | ------------------------------------------ | ------------------------------------------ |
+| Claude Code        | uses it from the next message              | uses it from the next message              |
+| Codex              | restart Codex                              | uses it from the next message              |
+| OpenCode           | uses it from the next message              | uses it from the next message              |
+| pi                 | the person types `/reload`                 | the person types `/reload`                 |
+| Grok Build         | restart it; `grok -c` resumes              | uses it from the next message              |
+| Grok Build Desktop | not measured, so Skill Studio says restart | not measured, so Skill Studio says restart |
+
+Measured 2026-12-28 in each agent's terminal app, with one session kept open:
+Claude Code 2.1.358, Codex 0.180.0, OpenCode 2.6.7, pi 1.12.0, Grok Build
+2.0.31. Codex takes up to 11 seconds to see a moved folder. In every agent, a
+session that already used a skill can keep following what it read.
+
 ## Discovery paths
 
 | Agent       | Project                               | Global                                                  | Notes                                                                                                                                                                                                    |

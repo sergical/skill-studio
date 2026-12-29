@@ -2418,6 +2418,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
                 "to": "off/pi",
                 "kept_by": ["claude-code", "codex", "opencode", "cursor", "grok-build"],
             }],
+            "open_sessions": {"state": "command", "command": "/reload"},
             "undo": "<undo>",
         })
     );

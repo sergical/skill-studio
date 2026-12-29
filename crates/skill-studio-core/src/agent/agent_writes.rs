@@ -14,8 +14,8 @@ use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{parked_label, Change, Failed, Left, Unchanged, WriteAnswer};
 use crate::dto::{
-    AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, ScanRequest, TurnOffWay,
-    UnparkRequest,
+    AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, OpenSessions, ScanRequest,
+    TurnOffWay, UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode, FixCall};
 use crate::frontmatter::InvocationPolicy;
@@ -918,6 +918,8 @@ struct Ran {
     left: Vec<Left>,
     /// Why nothing was written, when nothing was.
     already: String,
+    /// What the open sessions of the agent it changed do now.
+    open_sessions: Option<OpenSessions>,
 }
 
 impl Ran {
@@ -947,10 +949,14 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
             // the split's newly created rows.
             Ran {
                 warning: outcome.update_note,
+                open_sessions: Some(outcome.open_sessions),
                 ..Ran::wrote(vec![outcome.event_id])
             }
         }
-        Step::SwitchOn(switch) => Ran::wrote(switch.set(rt, ctx, false)?.into_iter().collect()),
+        Step::SwitchOn(switch) => Ran {
+            open_sessions: Some(switch.open_sessions(rt)),
+            ..Ran::wrote(switch.set(rt, ctx, false)?.into_iter().collect())
+        },
         Step::Leave { skill, why } => Ran {
             left: vec![Left {
                 skill: skill.0.clone(),
@@ -958,16 +964,19 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
             }],
             ..Ran::default()
         },
-        Step::Unpark { copy } => Ran::wrote(vec![
-            ops::unpark(
+        Step::Unpark { copy } => {
+            let outcome = ops::unpark(
                 rt,
                 ctx,
                 &UnparkRequest {
                     deployment_id: copy.clone(),
                 },
-            )?
-            .event_id,
-        ]),
+            )?;
+            Ran {
+                open_sessions: outcome.open_sessions,
+                ..Ran::wrote(vec![outcome.event_id])
+            }
+        }
         Step::Mode { skill, mode, only } => Ran {
             already: format!("already {}", mode.word()),
             ..Ran::wrote(
@@ -1026,6 +1035,7 @@ impl From<StepRows> for Ran {
             changes: Some(rows.changes),
             left: rows.left,
             already: rows.already.to_owned(),
+            open_sessions: None,
         }
     }
 }
@@ -1115,6 +1125,7 @@ pub(crate) fn apply(
                         continue;
                     }
                     ids.extend(ran.ids);
+                    answer.open_sessions = answer.open_sessions.max(ran.open_sessions);
                     answer
                         .changed
                         .extend(ran.changes.unwrap_or_else(|| vec![change]));

@@ -25,6 +25,7 @@ test("Space on Codex's own copy turns it off in Codex's settings and keeps focus
   await expect(codex).not.toBeChecked();
   await expect(codex).toBeFocused();
   await expect(openCode).toBeChecked();
+  await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
 
   await page.keyboard.press("Space");
 
@@ -99,6 +100,7 @@ test("Turn off for pi is one entry in pi's own settings, so the Universal folder
 
   await expect(dialog).toHaveCount(0);
   await expect(pi).not.toBeChecked();
+  await expect(toasts(page)).toContainText("/reload");
   await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
   await expect(page.getByRole("switch", { name: "Global · Claude Code" })).toBeChecked();
 
@@ -123,6 +125,9 @@ test("Codex has one switch for its plugin's skill and one for the Universal fold
   };
 
   await turnOff(plugin);
+  await expect(toasts(page)).toContainText(
+    new RegExp(`${SKILL} from the plug plugin is off for Codex`),
+  );
   await expect(universal).toBeChecked();
   await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
   await expect(page.getByRole("switch", { name: "Global · Claude Code plugin" })).toHaveCount(0);
@@ -197,4 +202,10 @@ test("Turn off for a project copy asks first: Claude Code's stays, because other
   await expect(confirm).toHaveCount(0);
   await expect(pi).not.toBeChecked();
   await expect(claude).toBeChecked();
+  await expect(toasts(page)).toContainText(/park.*pi copy/i);
+  await expect(toasts(page)).toContainText("/reload");
+
+  await pi.click();
+  await expect(pi).toBeChecked();
+  await expect(toasts(page)).toContainText(/pi copy.* on/i);
 });

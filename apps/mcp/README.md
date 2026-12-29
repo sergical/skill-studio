@@ -160,6 +160,10 @@ names only).
 - `turn_on {skills, agent}` takes the line out again, or unparks the copies a `turn_off` (or a park
   from that agent's folder) put away. It refuses when another agent that
   reads that folder would start loading the skill too, and suggests `unpark`.
+- Both answer `open_sessions`: what the agent's sessions that are already open
+  do. `{"state": "updated"}` uses the change from the next message,
+  `{"state": "command", "command": "/reload"}` once the person types that, and
+  `{"state": "restart"}` after the agent restarts.
 - `set_mode {skills, mode, agent?}` sets `manual` (the user calls the
   skill) or `auto` (the model may also load it) on every copy, or only on
   the copies `agent` loads. An exact skill
