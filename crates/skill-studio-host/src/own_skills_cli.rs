@@ -86,8 +86,9 @@ fn install(data_root: &Path, tools: &dyn ToolLookup, spawner: &dyn ProcessSpawne
     std::fs::write(staging.join("package-lock.json"), LOCKFILE).ok()?;
     let args = [
         "ci",
+        // Not the full path: npm refuses the lockfile when that goes through a link.
         "--prefix",
-        staging.to_str()?,
+        ".",
         "--ignore-scripts",
         "--no-audit",
         "--no-fund",
