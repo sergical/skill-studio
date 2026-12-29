@@ -1817,6 +1817,13 @@ impl OpContext {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take()
     }
+
+    /// The steps of [`Self::take_timing`], for a caller that lists them with
+    /// its own. Empty when nothing filed a timing.
+    pub fn take_steps(&self) -> Vec<crate::timing::StepTiming> {
+        self.take_timing()
+            .map_or_else(Vec::new, |timing| timing.steps)
+    }
 }
 
 /// A normalized scope bound to its ports.

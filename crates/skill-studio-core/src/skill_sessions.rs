@@ -337,9 +337,7 @@ pub fn skill_sessions_filtered(
         let scope = scopes.last().cloned().unwrap_or(RootScope::Global);
         let _folder_guard = rt.ports.history.guard_read_data_folder()?;
         let inputs = ListingInputs::read(rt, ctx, std::slice::from_ref(&scope), &listing_req)?;
-        let mut steps = ctx
-            .take_timing()
-            .map_or_else(Vec::new, |timing| timing.steps);
+        let mut steps = ctx.take_steps();
         let listing_started = clock.monotonic();
         let report = listing_rows(rt, ctx, &inputs, std::slice::from_ref(&scope), &listing_req)?;
         steps.push(step(clock, "listing_prediction", listing_started));
