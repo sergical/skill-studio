@@ -256,20 +256,6 @@ fn validate_repo(repo: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The repo's default branch, used when no ref was pasted.
-async fn default_branch<A: GithubApi>(api: &A, repo: &str) -> Result<String, String> {
-    #[derive(Deserialize)]
-    struct RepoInfo {
-        default_branch: Option<String>,
-    }
-    let body = api.get_json(&format!("{GITHUB_API}/repos/{repo}")).await?;
-    let info: RepoInfo = serde_json::from_str(&body)
-        .map_err(|e| format!("Could not read GitHub's repo response: {e}"))?;
-    info.default_branch
-        .filter(|b| !b.is_empty())
-        .ok_or_else(|| "Repo or branch not found".to_string())
-}
-
 /// Fetches the whole tree for `(repo, git_ref)` once and returns the skill
 /// folders under `path`. Callers that want the in-process cache go through
 /// `list_github_skills_cached`.
@@ -289,10 +275,12 @@ async fn fetch_tree<A: GithubApi>(
     repo: &str,
     git_ref: Option<&str>,
 ) -> Result<(String, GithubTree), String> {
-    let resolved_ref = match git_ref.map(str::trim).filter(|r| !r.is_empty()) {
-        Some(r) => r.to_string(),
-        None => default_branch(api, repo).await?,
-    };
+    // GitHub reads `HEAD` as the default branch, so no request has to look up its name.
+    let resolved_ref = git_ref
+        .map(str::trim)
+        .filter(|r| !r.is_empty())
+        .unwrap_or("HEAD")
+        .to_string();
     let encoded_ref = urlencoding::encode(&resolved_ref);
     let body = api
         .get_json(&format!(
@@ -380,15 +368,13 @@ mod tests {
     /// A `GithubApi` that answers from canned JSON, recording every URL it
     /// was asked for.
     struct FakeApi {
-        repo_json: String,
         tree_json: String,
         urls: StdMutex<Vec<String>>,
     }
 
     impl FakeApi {
-        fn new(default_branch: &str, tree_json: &str) -> Self {
+        fn new(tree_json: &str) -> Self {
             Self {
-                repo_json: format!(r#"{{"default_branch":"{default_branch}"}}"#),
                 tree_json: tree_json.to_string(),
                 urls: StdMutex::new(Vec::new()),
             }
@@ -398,11 +384,7 @@ mod tests {
     impl GithubApi for FakeApi {
         async fn get_json(&self, url: &str) -> Result<String, String> {
             self.urls.lock().unwrap().push(url.to_string());
-            if url.contains("/git/trees/") {
-                Ok(self.tree_json.clone())
-            } else {
-                Ok(self.repo_json.clone())
-            }
+            Ok(self.tree_json.clone())
         }
     }
 
@@ -418,7 +400,7 @@ mod tests {
     }
 
     async fn list(paths: &[&str], path: Option<&str>) -> GithubSkillListing {
-        let api = FakeApi::new("main", &tree_json(paths, false));
+        let api = FakeApi::new(&tree_json(paths, false));
         list_skills_with(&api, "kentcdodds/kcd-skills", path, None)
             .await
             .unwrap()
@@ -442,7 +424,6 @@ mod tests {
                 path: "skills/visual-recap".to_string(),
             }]
         );
-        assert_eq!(listing.git_ref, "main");
         assert_eq!(listing.commit.as_deref(), Some("deadbeef"));
     }
 
@@ -498,7 +479,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_truncated_tree_is_surfaced() {
-        let api = FakeApi::new("main", &tree_json(&["skills/one/SKILL.md"], true));
+        let api = FakeApi::new(&tree_json(&["skills/one/SKILL.md"], true));
         let listing = list_skills_with(&api, "kentcdodds/kcd-skills", None, None)
             .await
             .unwrap();
@@ -506,15 +487,16 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_given_ref_skips_the_default_branch_request() {
-        let api = FakeApi::new("main", &tree_json(&["skills/one/SKILL.md"], false));
-        let listing = list_skills_with(&api, "kentcdodds/kcd-skills", None, Some("v2"))
-            .await
-            .unwrap();
-        assert_eq!(listing.git_ref, "v2");
-        let urls = api.urls.lock().unwrap();
-        assert_eq!(urls.len(), 1);
-        assert!(urls[0].contains("/git/trees/v2?recursive=1"));
+    async fn a_listing_makes_one_request_with_or_without_a_ref() {
+        for (asked, fetched) in [(Some("v2"), "v2"), (None, "HEAD")] {
+            let api = FakeApi::new(&tree_json(&["skills/one/SKILL.md"], false));
+            list_skills_with(&api, "kentcdodds/kcd-skills", None, asked)
+                .await
+                .unwrap();
+            let urls = api.urls.lock().unwrap();
+            assert_eq!(urls.len(), 1, "{asked:?}: {urls:?}");
+            assert!(urls[0].contains(&format!("/git/trees/{fetched}?recursive=1")));
+        }
     }
 
     #[test]
