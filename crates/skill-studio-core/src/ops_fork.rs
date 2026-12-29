@@ -771,7 +771,7 @@ impl ForkRecord {
             }
             args
         } else {
-            ops_remove::remove_cli_args_and_cwd(owner_kind, name, &RootScope::Global, home).0
+            ops_remove::remove_cli_args_and_cwd(owner_kind, &[name], &RootScope::Global, home).0
         };
         if !managed && self.origin_tool == OriginTool::Dotagents {
             args.push("-y".into());

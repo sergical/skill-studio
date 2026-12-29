@@ -6366,7 +6366,7 @@ fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
 }
 
 /// Reverses the change `request` picks. When that change was one skill of
-/// a park or unpark of several skills, reverses every change of that batch
+/// a park, unpark or remove of several skills, reverses every change of that batch
 /// still in effect instead, newest first. The opposite moves form a batch of
 /// their own, so the next undo reverses all of them again.
 pub fn restore_event_and_batch(
@@ -6427,7 +6427,7 @@ fn restore_rows(
                     .map(|outcome| outcome.restore_event_id)
                     .collect();
                 error.message = format!(
-                    "Undid {} of the {} skills that change moved, then stopped: {}. Not undone: {}.",
+                    "Undid {} of the {} skills of that change, then stopped: {}. Not undone: {}.",
                     undone.len(),
                     rows.len(),
                     error.message.trim_end_matches('.'),
@@ -6440,7 +6440,7 @@ fn restore_rows(
     if outcomes.is_empty() {
         return Err(CoreError::new(
             ErrorCode::NotFound,
-            "No skill of that change is still moved, so there is nothing to undo.",
+            "Every skill of that change is already back, so there is nothing to undo.",
         ));
     }
     let receipt = outcomes
@@ -6519,7 +6519,9 @@ pub fn undo_effects<'a>(
                 let mut rows = Vec::new();
                 for row in store.batch(batch)? {
                     let undo = crate::ops_undo_move::undo_capability(store.as_ref(), &row)?;
-                    if undo == crate::dto::RestoreCapability::Yes {
+                    if undo == crate::dto::RestoreCapability::Yes
+                        && undone_with_batch(rt.ports.fs.as_ref(), &row)
+                    {
                         rows.push(row);
                     }
                 }
@@ -6560,8 +6562,26 @@ fn rewritten(
         .collect())
 }
 
-/// The changes of the park or unpark batch that recorded `event_id`, newest
-/// first, that finished and are not undone yet; `None` when `event_id` was
+/// Whether Undo of a batch reverses `row`: it is in effect, or it is a remove
+/// that failed or stopped part way after its folder was gone. A folder that
+/// stayed has nothing to put back and would stop the Undo of the others.
+fn undone_with_batch(fs: &dyn ScopeFs, row: &crate::events::EventRecord) -> bool {
+    row.in_effect()
+        || (row.kind() == Some(crate::events::EventKind::Remove)
+            && row.reverted_by.is_none()
+            && row.backup_dir.is_some()
+            && row
+                .inverse
+                .as_ref()
+                .and_then(crate::events::parse_restore_backup_inverse)
+                .is_some_and(|(path, _, _)| {
+                    fs.symlink_metadata(&path)
+                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                }))
+}
+
+/// The changes of the park, unpark or remove batch that recorded `event_id`,
+/// newest first, that Undo can still reverse; `None` when `event_id` was
 /// not part of a batch. Any change of the batch finds all of them.
 fn batch_rows(
     rt: &Runtime,
@@ -6580,7 +6600,7 @@ fn batch_rows(
     let rows = store.batch(&batch)?;
     Ok(Some(
         rows.into_iter()
-            .filter(crate::events::EventRecord::in_effect)
+            .filter(|row| undone_with_batch(rt.ports.fs.as_ref(), row))
             .map(|row| (row.id, row.skill))
             .collect(),
     ))
@@ -7401,6 +7421,9 @@ fn restore_event_body(
             None => manifest.backup_dir.clone(),
         }),
     };
+    if let Some(batch) = ctx.batch() {
+        draft.payload["batch"] = serde_json::json!(batch.0);
+    }
     let repair_output = repair_write.as_ref().map(|_| match &original_content {
         Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
         _ => None,
@@ -7991,7 +8014,7 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences, install_revision_copy};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
-pub use crate::ops_remove::{remove, remove_with_request, sweep_quarantine};
+pub use crate::ops_remove::{remove, remove_batch, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};

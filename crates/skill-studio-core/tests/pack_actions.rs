@@ -32,8 +32,8 @@ use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 const EDITED_TREE: &str = "0000000000000000000000000000000000000000";
 
-/// Stands in for `npx skills`: `add` writes the skill, `remove` deletes it and
-/// its lock row, and an update adds a line to each skill it names or, when
+/// Stands in for `npx skills`: `add` writes the skill, `remove` deletes each
+/// skill it names and its lock row, except one told to stay, and an update adds a line to each skill it names or, when
 /// told, finds nothing new or exits 1.
 struct FakeSkillsCli {
     home: PathBuf,
@@ -41,6 +41,8 @@ struct FakeSkillsCli {
     fail_updates: AtomicBool,
     nothing_new: AtomicBool,
     fail_dotagents_install: AtomicBool,
+    /// `remove` leaves this skill and still exits 0, as the real CLI does.
+    keep_on_remove: Mutex<Option<&'static str>>,
     /// When set, `add` exits 1 and prints this skills diagnostic code.
     fail_auth: Mutex<Option<&'static str>>,
     /// When set, `add` also moves the skill's lock row to the added source,
@@ -59,6 +61,7 @@ impl FakeSkillsCli {
             fail_updates: AtomicBool::new(false),
             nothing_new: AtomicBool::new(false),
             fail_dotagents_install: AtomicBool::new(false),
+            keep_on_remove: Mutex::new(None),
             fail_auth: Mutex::new(None),
             lock_on_add: AtomicBool::new(false),
             edit_during_call: Mutex::new(None),
@@ -111,12 +114,18 @@ impl ProcessSpawner for FakeSkillsCli {
                     set_lock_source(&cwd, skill, &source);
                 }
             }
-        } else if let Some(skill) = after("remove") {
-            std::fs::remove_dir_all(cwd.join(".agents/skills").join(&skill)).ok();
+        } else if after("remove").is_some() {
+            let kept = *self.keep_on_remove.lock().unwrap();
             let lock = cwd.join(".agents/.skill-lock.json");
             let mut doc: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
-            doc["skills"].as_object_mut().unwrap().shift_remove(&skill);
+            let named = spec.args.iter().skip_while(|arg| *arg != "remove").skip(1);
+            for skill in named.filter(|arg| !arg.starts_with("--")) {
+                if kept != Some(skill) {
+                    std::fs::remove_dir_all(cwd.join(".agents/skills").join(skill)).unwrap();
+                    doc["skills"].as_object_mut().unwrap().shift_remove(skill);
+                }
+            }
             std::fs::write(&lock, serde_json::to_vec(&doc).unwrap()).unwrap();
         } else if self.fail_updates.load(Ordering::SeqCst)
             || (self.fail_dotagents_install.load(Ordering::SeqCst)
@@ -1133,39 +1142,84 @@ fn pack_update_needs_one_source_or_all() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Fails if removing a pack starts `npx` once per skill, if a skill the CLI
+/// leaves behind is reported or recorded as removed or stops the others, or
+/// if one Undo does not bring the whole pack back.
 #[test]
 fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
     let home = home("pack_remove_real");
-    installed_from_pack(&home, "z-clean", "deadbeef");
+    for skill in ["a-clean", "b-stays", "c-clean"] {
+        installed_from_pack(&home, skill, "deadbeef");
+    }
     installed_from_pack(&home, "edited", EDITED_TREE);
     let cli = FakeSkillsCli::new(&home);
+    *cli.keep_on_remove.lock().unwrap() = Some("b-stays");
     let rt = runtime(&home, cli.clone());
     let req = |dry_run| PackRemoveRequest {
         source: "owner/pack".to_string(),
         project_path: None,
         dry_run,
     };
+    let folder = |skill: &str| home.join(".agents/skills").join(skill);
+    let tree = |skill: &str| tree_hash_ignoring_junk(&RealFs::new(), &folder(skill)).unwrap();
+    let rows = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(lock_path(&home)).unwrap()).unwrap()
+    };
+    let (rows_before, trees_before) = (rows(), ["a-clean", "c-clean"].map(tree));
 
     let plan = ops::pack_remove(&rt, &ctx(), &req(true)).unwrap();
     assert_eq!(
         states(&plan),
-        [("edited".into(), "skipped"), ("z-clean".into(), "planned")]
+        [
+            ("a-clean".into(), "planned"),
+            ("b-stays".into(), "planned"),
+            ("c-clean".into(), "planned"),
+            ("edited".into(), "skipped"),
+        ]
     );
     assert!(cli.calls().is_empty());
 
     let report = ops::pack_remove(&rt, &ctx(), &req(false)).unwrap();
     assert_eq!(
         states(&report),
-        [("edited".into(), "skipped"), ("z-clean".into(), "done")]
+        [
+            ("a-clean".into(), "done"),
+            ("b-stays".into(), "failed"),
+            ("c-clean".into(), "done"),
+            ("edited".into(), "skipped"),
+        ]
     );
-    assert!(!home.join(".agents/skills/z-clean").exists());
-    assert!(home.join(".agents/skills/edited/SKILL.md").exists());
+    assert_eq!(cli.calls().len(), 1, "{:?}", cli.calls());
+    let present = ["a-clean", "b-stays", "c-clean", "edited"].map(|skill| folder(skill).exists());
+    assert_eq!(present, [false, true, false, true]);
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    let mut recorded: Vec<(&str, &str)> = events
+        .iter()
+        .filter(|event| event.kind == "remove")
+        .map(|event| (event.skill.0.as_str(), event.status.as_str()))
+        .collect();
+    recorded.sort_unstable();
     assert_eq!(
-        events.iter().filter(|e| e.kind == "remove").count(),
-        1,
-        "{events:#?}"
+        recorded,
+        [
+            ("a-clean", "done"),
+            ("b-stays", "failed"),
+            ("c-clean", "done")
+        ]
     );
+
+    let PackStepState::Done { event_id } = &report.steps[0].state else {
+        panic!("{:?}", report.steps[0]);
+    };
+    ops::restore_event_and_batch(&rt, &ctx(), || {
+        Ok(RestoreRequest {
+            event_id: event_id.clone(),
+            force: false,
+        })
+    })
+    .unwrap();
+    assert_eq!(["a-clean", "c-clean"].map(tree), trees_before);
+    assert_eq!(rows(), rows_before);
     std::fs::remove_dir_all(&home).ok();
 }
 

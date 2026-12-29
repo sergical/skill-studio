@@ -1,7 +1,7 @@
 //! Pack actions: add, update, remove, or switch the source of the skills of
 //! one pack in one call.
 //! Each call plans first and returns only the plan on a dry run. A real run
-//! gives the steps to the core ops (`install_batch`, `update_all`, `remove`),
+//! gives the steps to the core ops (`install_batch`, `update_all`, `remove_batch`),
 //! so each skill gets its own journal event and undo, and the owner tool
 //! (`npx skills`, dotagents) writes its own files. Skills of one source and
 //! scope share one `npx` call (#687).
@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dto::{
     ExpectedFolder, InstallLinkMode, InstallMethod, InstallOutcome, InstallRequest, Inventory,
-    RemoveRequest, UpdateRequest,
+    UpdateRequest,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::identity::{
@@ -919,13 +919,30 @@ pub fn pack_remove(
         }
         require_node_for(rt, &steps)?;
         if !req.dry_run {
-            run_each(ctx, &mut steps, |index, _| {
-                let deployment_id = targets[index].clone().ok_or_else(|| {
-                    CoreError::new(ErrorCode::Incomplete, "planned remove has no target")
-                })?;
-                crate::ops::remove(rt, ctx, &RemoveRequest { deployment_id })
-                    .map(|outcome| outcome.event_id)
-            });
+            // A planned step always has a target; without one it was skipped.
+            let (mut planned, ids): (Vec<&mut PackStep>, Vec<DeploymentId>) = steps
+                .iter_mut()
+                .zip(targets)
+                .filter(|(step, _)| step.state == PackStepState::Planned)
+                .filter_map(|(step, target)| Some((step, target?)))
+                .unzip();
+            match crate::ops::remove_batch(rt, ctx, &ids) {
+                Ok(results) => {
+                    for (step, result) in planned.into_iter().zip(results) {
+                        step.state = match result {
+                            Ok(outcome) => PackStepState::Done {
+                                event_id: outcome.event_id,
+                            },
+                            Err(error) => cancelled_or_failed(&error),
+                        };
+                    }
+                }
+                Err(error) => {
+                    for step in &mut planned {
+                        step.state = cancelled_or_failed(&error);
+                    }
+                }
+            }
         }
         Ok(action_report(req.dry_run, PackStepAction::Remove, steps))
     })
@@ -1050,7 +1067,7 @@ pub fn pack_switch_source(
         }
         drop(moves);
         if !req.dry_run {
-            run_each(ctx, &mut steps, |_, step| {
+            run_each(ctx, &mut steps, |step| {
                 let request = UpdateRequest {
                     skill: SkillName(step.skill.clone()),
                     method: InstallMethod::SkillsSh,
@@ -1198,18 +1215,17 @@ fn step(pack: &Pack, skill: &PackSkill, action: PackStepAction, skip: Option<Str
     }
 }
 
-/// Runs each planned step in order, with its index in `steps`. After a
-/// cancel, the rest are skipped.
+/// Runs each planned step in order. After a cancel, the rest are skipped.
 fn run_each(
     ctx: &OpContext,
     steps: &mut [PackStep],
-    mut run: impl FnMut(usize, &PackStep) -> Result<EventId, CoreError>,
+    mut run: impl FnMut(&PackStep) -> Result<EventId, CoreError>,
 ) {
-    for (index, step) in steps.iter_mut().enumerate() {
+    for step in steps.iter_mut() {
         if step.state != PackStepState::Planned {
             continue;
         }
-        step.state = match ctx.checkpoint().and_then(|()| run(index, step)) {
+        step.state = match ctx.checkpoint().and_then(|()| run(step)) {
             Ok(event_id) => PackStepState::Done { event_id },
             Err(err) => cancelled_or_failed(&err),
         };

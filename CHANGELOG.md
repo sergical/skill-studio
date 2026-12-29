@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Changed
+
+- Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.
+
+### Fixed
+
+- When `npx skills remove` stops part way, each skill it did remove is recorded as removed.
+
 ## v0.5.6
 
 ### Changed
