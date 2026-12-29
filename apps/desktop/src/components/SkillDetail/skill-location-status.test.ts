@@ -243,10 +243,10 @@ describe("buildScopeGroups", () => {
       disabled: true,
       disabled_by: disabledBy,
       path: `/home/.${agentLabel.toLowerCase()}/skills/find-bugs`,
-      disabling_config_files: [
-        { agent: "codex", path: "/Users/dev/.codex/config.toml" },
-        { agent: "opencode", path: "/Users/dev/.config/opencode/opencode.json" },
-        { agent: "claude-code", path: "/Users/dev/.claude/settings.json" },
+      agent_settings: [
+        { agent: "codex", file: "/Users/dev/.codex/config.toml" },
+        { agent: "opencode", file: "/Users/dev/.config/opencode/opencode.json" },
+        { agent: "claude-code", file: "/Users/dev/.claude/settings.json" },
       ],
     });
     const skill = fixtureSkill({ deployments: [shared, row] });
@@ -531,7 +531,7 @@ describe("buildScopeGroups", () => {
     const off: Partial<Deployment> = {
       disabled: true,
       disabled_by: "claude-skill-overrides",
-      disabling_config_files: [{ agent: "claude-code", path: "/Users/dev/.claude/settings.json" }],
+      agent_settings: [{ agent: "claude-code", file: "/Users/dev/.claude/settings.json" }],
     };
     const layouts = {
       "per-skill link": perSkillLinkDeployment({ agent: "Claude Code", path, universalPath }, off),
@@ -789,7 +789,7 @@ describe("rowMenu", () => {
       symlink_target: "/home/.agents/skills/find-bugs",
       disabled: true,
       disabled_by: "codex-config",
-      disabling_config_files: [{ agent: "codex", path: "/Users/dev/.codex/config.toml" }],
+      agent_settings: [{ agent: "codex", file: "/Users/dev/.codex/config.toml" }],
       path: "/home/.codex/skills/find-bugs",
     });
     const skill = fixtureSkill({ deployments: [shared, codex] });
@@ -1166,7 +1166,7 @@ describe("Locations row switch markup", () => {
         mutability: "mutable",
         disabled: true,
         disabled_by: "codex-config",
-        disabling_config_files: [{ agent: "codex", path: "/Users/dev/.codex/config.toml" }],
+        agent_settings: [{ agent: "codex", file: "/Users/dev/.codex/config.toml" }],
       },
     );
     const [global] = buildScopeGroups(fixtureSkill({ deployments: [codex] }));

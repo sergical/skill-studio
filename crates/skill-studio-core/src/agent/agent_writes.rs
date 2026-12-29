@@ -25,7 +25,7 @@ use crate::identity::{
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
 use crate::ops_agent_off::{is_link, turn_off_way, PendingLinks};
-use crate::ops_agent_switch::{plugin_refusal, Switch, SwitchPlan};
+use crate::ops_agent_switch::{exception_notes, plugin_refusal, Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::agent_loads_copy;
 use crate::ports::{OpContext, Runtime};
@@ -572,7 +572,16 @@ fn plan_turn_off(
     if !steps.is_empty() {
         return Ok(Plan::Steps(steps));
     }
-    if loaded(skill, facts, only.as_ref()).is_empty() {
+    let is_off = loaded(skill, facts, only.as_ref()).is_empty();
+    let already = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref())
+        .into_iter()
+        .find_map(|copy| Switch::find(rt, skill, copy, agent))
+        .filter(|switch| switch.is_off(rt))
+        .map(|switch| switch.already(rt, false, agent.as_str()));
+    if let Some((why, _)) = already.filter(|(_, holds)| is_off || !holds) {
+        return Ok(Plan::Unchanged(why));
+    }
+    if is_off {
         return Ok(Plan::Unchanged(format!("already off for {agent}")));
     }
     Err(CoreError::new(
@@ -612,12 +621,13 @@ fn plan_turn_on(
         .collect();
     copies.sort_by_key(|copy| (copy.root.scope != RootScope::Global, copy.is_symlink));
     let mut settings = SwitchPlan::new(false);
+    let mut already = None;
     for copy in copies {
         let Some(switch) = Switch::find(rt, skill, copy, agent) else {
             continue;
         };
         match settings.add(rt, &switch) {
-            Ok(false) => {}
+            Ok(false) => already = Some(switch),
             Ok(true) => steps.push((
                 Step::SwitchOn(switch),
                 Change {
@@ -676,6 +686,10 @@ fn plan_turn_on(
         if let Some(reason) = refused {
             return Err(CoreError::new(ErrorCode::Unsupported, reason));
         }
+    }
+    if let Some(switch) = already {
+        let (why, _) = switch.already(rt, true, agent.as_str());
+        return Ok(Plan::Unchanged(why));
     }
     if !loaded(skill, facts, None).is_empty() {
         return Ok(Plan::Unchanged(format!("already on for {agent}")));
@@ -751,19 +765,22 @@ fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) 
     }
     let fs = rt.ports.fs.as_ref();
     let dir = place.path.with_file_name(load_name);
-    let settings =
-        crate::harness_switch::AgentSettings::read(fs, |file| rt.scope.global_root_path(file));
+    let settings = crate::harness_switch::AgentSettings::read(fs, &rt.scope);
     let hidden: Vec<AgentId> = {
         let copy = crate::harness_switch::SkillCopy {
             dir: &dir,
             header: place.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
-            global: place.root.scope == RootScope::Global,
+            project: place.root.scope.project(),
             one_of_several: false,
             plugin: None,
         };
         crate::harness_switch::AGENT_SETTINGS_FILES
             .iter()
-            .filter(|(agent, _)| settings.hides(fs, agent, &copy))
+            .filter(|(agent, _)| {
+                settings
+                    .turned_off(fs, &AgentId::from(*agent), &copy)
+                    .is_some()
+            })
             .map(|(agent, _)| AgentId::from(*agent))
             .collect()
     };
@@ -920,6 +937,8 @@ struct Ran {
     already: String,
     /// What the open sessions of the agent it changed do now.
     open_sessions: Option<OpenSessions>,
+    /// Where the change does not hold.
+    notes: Vec<String>,
 }
 
 impl Ran {
@@ -950,6 +969,7 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
             Ran {
                 warning: outcome.update_note,
                 open_sessions: Some(outcome.open_sessions),
+                notes: exception_notes(rt, &outcome.skill, &outcome.exceptions),
                 ..Ran::wrote(vec![outcome.event_id])
             }
         }
@@ -957,6 +977,7 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
             let (id, open_sessions) = switch.set(rt, ctx, false)?.unzip();
             Ran {
                 open_sessions,
+                notes: exception_notes(rt, &switch.skill, &switch.exceptions(rt, true)),
                 ..Ran::wrote(id.into_iter().collect())
             }
         }
@@ -1039,6 +1060,7 @@ impl From<StepRows> for Ran {
             left: rows.left,
             already: rows.already.to_owned(),
             open_sessions: None,
+            notes: Vec::new(),
         }
     }
 }
@@ -1132,7 +1154,10 @@ pub(crate) fn apply(
                     answer
                         .changed
                         .extend(ran.changes.unwrap_or_else(|| vec![change]));
-                    if let Some(warning) = ran.warning.filter(|w| !answer.warnings.contains(w)) {
+                    for warning in ran.warning.into_iter().chain(ran.notes) {
+                        if answer.warnings.contains(&warning) {
+                            continue;
+                        }
                         answer.warnings.push(warning);
                     }
                 }
