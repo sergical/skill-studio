@@ -387,11 +387,7 @@ fn own_skills_dotagents_may_move(
     // Claude Code and Cursor.
     let mut agents = vec![base.join(".claude")];
     if *scope == RootScope::Global {
-        let copilot = rt
-            .scope
-            .agent_home_roots
-            .get(crate::scope::COPILOT_HOME_ROOT);
-        agents.push(copilot.map_or_else(|| base.join(".copilot"), |root| root.lexical.clone()));
+        agents.push(rt.scope.copilot_home());
         // Antigravity.
         agents.push(base.join(".gemini/config"));
     } else {

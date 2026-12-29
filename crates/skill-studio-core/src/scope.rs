@@ -461,6 +461,15 @@ impl NormalizedScope {
         self.home.lexical.join(relative)
     }
 
+    /// Copilot's own folder. Skill Studio starts dotagents with this one too.
+    pub fn copilot_home(&self) -> PathBuf {
+        let moved = self.agent_home_roots.get(COPILOT_HOME_ROOT);
+        moved.map_or_else(
+            || self.home.lexical.join(".copilot"),
+            |root| root.lexical.clone(),
+        )
+    }
+
     /// True when `path` lies under the home, a project, Codex's own
     /// directory ([`Self::codex_home`]), or the `OpenCode` config root, by
     /// canonical or lexical prefix.
