@@ -766,7 +766,7 @@ fn fork_currency(
     commit_lookup(
         &record.repo,
         &record.path,
-        record.declared_ref.as_deref(),
+        crate::ops_fork::followed_ref(record.declared_ref.as_deref()),
         &record.base_commit,
     )
     .unwrap_or_else(|message| {
@@ -1749,8 +1749,12 @@ resolved_commit = "old-sha"
                 &self,
                 _repo: &str,
                 _path: &str,
-                _at: Option<&str>,
+                at: Option<&str>,
             ) -> Result<Option<CommitInfo>, CoreError> {
+                assert_eq!(
+                    at, None,
+                    "a commit pin never moves, so ask the default branch"
+                );
                 Ok(Some(CommitInfo {
                     sha: "new-sha".to_string(),
                     committed_at: Some("2026-02-01T00:00:00Z".to_string()),
@@ -1769,6 +1773,7 @@ resolved_commit = "old-sha"
                             "skill_dir": "",
                             "repo": "getsentry/find-bugs",
                             "path": "skills/find-bugs",
+                            "declared_ref": "6efae364201abc9d9f07443e9caa461f42e51090",
                             "base_commit": "base-sha"
                         }
                     }

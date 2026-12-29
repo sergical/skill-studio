@@ -403,7 +403,11 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     } else {
         "editable"
     };
-    let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    if flow == "Pull fork upstream" {
+        // A fork cut from a pinned commit still takes later updates.
+        manifest += &["ref = \"", sha.trim(), "\"\n"].concat();
+    }
     let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     if !retry_add {
         std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
@@ -634,6 +638,13 @@ esac
         assert_eq!(
             std::fs::read_to_string(&guide).unwrap(),
             "A new upstream guide"
+        );
+        // Un-fork reinstalls at the pin, so the pin moves with the pull.
+        let registry = std::fs::read(agents.join("skill-studio.json")).unwrap();
+        let registry: Value = serde_json::from_slice(&registry).unwrap();
+        assert_eq!(
+            registry["forks"]["editable"]["declared_ref"],
+            pulled["data"]["to_commit"]
         );
         let undo = pulled["event_id"].as_str().unwrap();
         let reverted = f.raw_with_env(

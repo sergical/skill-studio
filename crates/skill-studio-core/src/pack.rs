@@ -1109,6 +1109,7 @@ fn local_forks(
             OriginTool::Dotagents => PackKind::Dotagents,
         };
         let git_url = crate::ops_fork::scope_git(&fork.repo).ok();
+        let ref_pin = crate::ops_fork::followed_ref(fork.declared_ref.as_deref());
         let recorded_hash = fs
             .canonicalize(&base_root.join(name).join("base"))
             .ok()
@@ -1118,7 +1119,7 @@ fn local_forks(
             key: PackKey {
                 kind,
                 source: fork.origin_source,
-                ref_pin: fork.declared_ref,
+                ref_pin: ref_pin.map(str::to_owned),
             },
             git_url,
             scope: RootScope::Global,
@@ -1248,7 +1249,7 @@ fn pack(
     let pinned = key
         .ref_pin
         .as_deref()
-        .is_some_and(|r| r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()));
+        .is_some_and(crate::ops_fork::is_full_commit);
     let upstream = match (remote, &git_url) {
         (None, _) => Err(RemoteState::NotChecked),
         (Some(_), None) => Err(RemoteState::NoGitSource),
