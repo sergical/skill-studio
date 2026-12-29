@@ -7,9 +7,7 @@
 //! copy acts on it; a name that matches more than one lists them and asks
 //! for `--id`.
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use std::path::{Path, PathBuf};
 use std::process::Output;

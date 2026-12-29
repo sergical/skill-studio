@@ -19,8 +19,7 @@ use skill_studio_core::ports::{LeaseKey, LeaseMode, LeaseProvider};
 use skill_studio_core::testing::fixtures;
 use skill_studio_host::FileLease;
 
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 #[test]
 fn a_batch_update_names_each_target_copy_and_its_invalid_manifest() {
@@ -1284,8 +1283,7 @@ fn add_copy_with_a_symlinked_file_copies_it_as_a_file_or_names_the_missing_path(
     std::fs::remove_dir_all(&source).ok();
 }
 
-#[path = "support/park_dotagents.rs"]
-mod park_dotagents;
+use crate::park_dotagents;
 
 #[test]
 fn cli_turn_on_keeps_concurrent_exclusion_and_refuses_lost_ignore_anchor() {

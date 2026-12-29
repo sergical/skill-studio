@@ -7,6 +7,18 @@
 
 #![allow(clippy::unwrap_used)]
 
+// Helpers that several files share.
+#[path = "support/headless.rs"]
+mod headless;
+#[path = "support/park_display.rs"]
+mod park_display_fixture;
+#[path = "support/park_dotagents.rs"]
+mod park_dotagents;
+#[path = "support/test_home.rs"]
+mod test_home;
+#[path = "support/undo_fixtures.rs"]
+mod undo_fixtures;
+
 mod agent_home_env;
 mod batch_park;
 mod closed_pipe;

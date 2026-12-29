@@ -1,9 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use serde_json::{json, Value};
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 use headless::{cli, mcp};
+use serde_json::{json, Value};
 
 fn skill(home: &std::path::Path, name: &str) {
     let path = home.join(".agents/skills").join(name);

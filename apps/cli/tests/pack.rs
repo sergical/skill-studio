@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, dead_code)]
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 use serde_json::json;
 
 fn write(root: &std::path::Path, path: &str, body: &str) {

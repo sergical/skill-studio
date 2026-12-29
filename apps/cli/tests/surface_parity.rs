@@ -2,8 +2,7 @@
 
 use serde_json::json;
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 use headless::{cli, mcp};
 
 fn shared(home: &std::path::Path) {

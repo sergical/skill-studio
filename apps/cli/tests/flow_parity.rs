@@ -1,10 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
-#[allow(dead_code)]
-#[path = "support/undo_fixtures.rs"]
-mod undo_fixtures;
+use crate::headless;
+use crate::undo_fixtures;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;

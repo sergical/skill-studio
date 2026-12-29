@@ -4,8 +4,7 @@
 //! Short answers: one call gives an agent the answer, not the raw data to
 //! filter. The CLI and the MCP server must return the same answer.
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 use headless::run_printed;
 
 use serde_json::json;

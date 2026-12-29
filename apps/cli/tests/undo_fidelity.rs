@@ -1,11 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/undo_fixtures.rs"]
-mod undo_fixtures;
+use crate::undo_fixtures;
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use serde_json::Value;
 use std::path::Path;
