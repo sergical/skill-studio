@@ -55,7 +55,7 @@ export type InvocationPolicy = "both" | "user-only" | "model-only";
 export type DeploymentId = string;
 /**
  * Which mechanism `Deployment.disabled` came from - see
- * `skill_harness_disable`. The first three are native per-harness switches;
+ * `skill_harness_disable`. Most are an agent's own setting;
  * `StudioMoved` is the universal fallback that renames the deployment's
  * directory aside into a `.skill-studio-disabled/` holding directory in its
  * skills root, for harnesses with no native switch.
@@ -64,7 +64,9 @@ export type DisabledBy =
   | ("codex-config" | "opencode-permission" | "studio-moved")
   | "claude-link-removed"
   | "claude-skill-overrides"
-  | "claude-plugin-disabled";
+  | "claude-plugin-disabled"
+  | "pi-settings"
+  | "grok-config";
 /**
  * Which CLI a forked skill was originally managed by.
  */
@@ -1466,7 +1468,7 @@ export interface Deployment {
   /**
    * For a shared-root deployment (`agent == "shared"`) only: agent ids among
    * the native shared-root readers whose own mechanism disables this skill
-   * (Codex config / `OpenCode` permission deny) - `"codex"`, `"opencode"`.
+   * (its own config file) - `"codex"`, `"opencode"`, `"pi"`, `"grok-build"`.
    * Always empty for other deployments.
    */
   disabled_readers?: string[];
@@ -1537,7 +1539,7 @@ export interface PluginInfo {
  */
 export interface DisablingConfigFile {
   /**
-   * Agent id as in `AgentId`: `"codex"`, `"opencode"` or `"claude-code"`.
+   * Agent id as in `AgentId`, of an agent whose settings can hide a skill.
    */
   agent: string;
   path: string;
@@ -3294,7 +3296,7 @@ export interface AgentOffOutcome {
   agent: string;
   /**
    * The agent's settings file that now hides the skill. `None` when the
-   * agent has no such setting and the shared folder was split instead.
+   * agent has no such setting and a copy was parked instead.
    */
   settings_file: string | null;
   /**
@@ -3303,7 +3305,8 @@ export interface AgentOffOutcome {
    */
   copies: SplitCopy[];
   /**
-   * After a split, where `agent`'s copy now lives, under the parked root.
+   * Where `agent`'s copy now lives, under the parked root, if it was
+   * parked.
    */
   parked_path: string | null;
   /**
@@ -3321,8 +3324,11 @@ export interface AgentOffCheck {
    */
   refusal: AgentOffRefusal | null;
   /**
-   * The agent's settings file the turn-off would edit. `None` when it
-   * would split the shared folder instead.
+   * How it would turn the skill off.
+   */
+  way: "setting" | "split" | "park";
+  /**
+   * The agent's settings file the turn-off would edit.
    */
   settings_file: string | null;
   /**
@@ -3371,9 +3377,15 @@ export interface AgentOnOutcome {
    */
   agent: string;
   /**
-   * The agent's settings file.
+   * The agent's settings file. `None` when a parked copy came back
+   * instead.
    */
-  settings_file: string;
+  settings_file: string | null;
+  /**
+   * Where the copy parked from the agent's folder is again, when an
+   * earlier turn-off had parked it.
+   */
+  restored_path: string | null;
 }
 /**
  * Result of `remove`.

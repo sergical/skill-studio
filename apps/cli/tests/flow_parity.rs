@@ -1335,52 +1335,50 @@ esac
         }
         "Turn off for one agent" => {
             let id = f.deployment("universal");
-            // Codex has a setting for it, so nothing moves.
-            let input = json!({"skills":["gamma"],"agent":"codex"});
-            let config = f.home.path().join(".codex/config.toml");
-            for (args, tool, operation, off) in [
-                ("turn-off", "turn_off", "turn_off_for_agent", true),
-                ("turn-on", "turn_on", "turn_on_for_agent", false),
+            // One entry in the agent's own settings, by the skill's name, so
+            // nothing moves and every global copy goes.
+            for (agent, file, list, entry) in [
+                (
+                    "codex",
+                    ".codex/config.toml",
+                    "/skills/config",
+                    json!({"name": "gamma", "enabled": false}),
+                ),
+                ("pi", ".pi/agent/settings.json", "/skills", json!("!gamma")),
+                (
+                    "grok-build",
+                    ".grok/config.toml",
+                    "/skills/disabled",
+                    json!("gamma"),
+                ),
             ] {
-                f.write(
-                    &[args, "--id", &id, "--agent", "codex"],
-                    tool,
-                    operation,
-                    &input,
-                );
-                let text = std::fs::read_to_string(&config).unwrap_or_default();
-                assert_eq!(text.contains("enabled = false"), off, "{args}: {text}");
-                assert!(f.path("gamma").exists());
+                let input = json!({"skills":["gamma"],"agent":agent});
+                let config = f.home.path().join(file);
+                for (args, tool, operation, off) in [
+                    ("turn-off", "turn_off", "turn_off_for_agent", true),
+                    ("turn-on", "turn_on", "turn_on_for_agent", false),
+                ] {
+                    f.write(
+                        &[args, "--id", &id, "--agent", agent],
+                        tool,
+                        operation,
+                        &input,
+                    );
+                    let text = std::fs::read_to_string(&config).unwrap();
+                    let settings: Value = if agent == "pi" {
+                        serde_json::from_str(&text).unwrap()
+                    } else {
+                        skill_studio_core::testing::toml_as_json(&text)
+                    };
+                    let expected = off.then(|| json!([entry]));
+                    assert_eq!(
+                        settings.pointer(list),
+                        expected.as_ref(),
+                        "{agent} {args}: {text}"
+                    );
+                    assert!(f.path("gamma").exists());
+                }
             }
-            let parked = if matches!(f.surface, Surface::Cli) {
-                let check = f.call(
-                    &["turn-off", "--id", &id, "--agent", "pi", "--check"],
-                    "",
-                    "turn_off_for_agent",
-                    &json!({}),
-                );
-                assert!(check["data"]["refusal"].is_null(), "{check}");
-                let result = f.call(
-                    &["turn-off", "--id", &id, "--agent", "pi", "--confirm"],
-                    "",
-                    "turn_off_for_agent",
-                    &json!({}),
-                );
-                assert_eq!(result["data"]["agent"], "pi");
-                PathBuf::from(result["data"]["parked_path"].as_str().unwrap())
-            } else {
-                let result = f.write(
-                    &[],
-                    "turn_off",
-                    "turn_off_for_agent",
-                    &json!({"skills":["gamma"],"agent":"pi"}),
-                );
-                assert_eq!(result["changed"][0]["to"], "parked/pi", "{result}");
-                f.home.path().join(".agents/skills-parked/pi/gamma")
-            };
-            assert!(!f.path("gamma").exists());
-            assert!(parked.join("SKILL.md").exists());
-            assert!(f.home.path().join(".cursor/skills/gamma/SKILL.md").exists());
         }
         "Split" => {
             let id = f.deployment("universal");
@@ -1670,7 +1668,7 @@ executable_coverage! {
     "Update all" => (cli_update_all_replaces_each_copy_or_names_the_stale_skill, mcp_update_all_replaces_each_copy_or_names_the_stale_skill),
     "Park / unpark" => (cli_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path, mcp_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path),
     "Park for every agent" => (cli_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path, mcp_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path),
-    "Turn off for one agent" => (cli_agent_off_parks_pi_and_keeps_cursor_or_names_the_wrong_agent, mcp_agent_off_parks_pi_and_keeps_cursor_or_names_the_wrong_agent),
+    "Turn off for one agent" => (cli_agent_off_changes_only_its_settings_or_names_the_moved_skill, mcp_agent_off_changes_only_its_settings_or_names_the_moved_skill),
     "Split" => (cli_split_writes_claude_and_codex_copies_or_names_the_missing_copy, mcp_split_writes_claude_and_codex_copies_or_names_the_missing_copy),
     "Remove + undo" => (cli_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore, mcp_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore),
     "Fix" => (cli_fix_repairs_yaml_or_names_the_still_broken_header, mcp_fix_repairs_yaml_or_names_the_still_broken_header),

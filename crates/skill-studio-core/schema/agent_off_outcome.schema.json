@@ -5,11 +5,11 @@
   "type": "object",
   "properties": {
     "event_id": {
-      "description": "The one event Activity can undo: it puts the shared folder back and\nremoves the per-agent copies and the parked copy.",
+      "description": "The one event Activity can undo. For a split, it puts the shared\nfolder back and removes the per-agent copies and the parked copy.",
       "$ref": "#/$defs/EventId"
     },
     "deployment_id": {
-      "description": "The Universal deployment that was split.",
+      "description": "The copy that was turned off.",
       "$ref": "#/$defs/DeploymentId"
     },
     "skill": {
@@ -21,7 +21,7 @@
       "$ref": "#/$defs/AgentIdentity"
     },
     "settings_file": {
-      "description": "The agent's settings file that now hides the skill. `None` when the\nagent has no such setting and the shared folder was split instead.",
+      "description": "The agent's settings file that now hides the skill. `None` when the\nagent has no such setting and a copy was parked instead.",
       "type": [
         "string",
         "null"
@@ -36,7 +36,7 @@
       }
     },
     "parked_path": {
-      "description": "After a split, where `agent`'s copy now lives, under the parked root.",
+      "description": "Where `agent`'s copy now lives, under the parked root, if it was\nparked.",
       "type": [
         "string",
         "null"
