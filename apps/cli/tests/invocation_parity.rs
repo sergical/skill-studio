@@ -15,13 +15,13 @@ fn fixture() -> tempfile::TempDir {
     }
     home
 }
-/// Flow: `invocation` on a skill that one harness reads, or that a second
-/// harness reads without an invocation setting (Grok). Expect no mismatch:
-/// one reader cannot disagree with itself. Failure: a Codex-only copy with
-/// `allow_implicit_invocation: false` and no `disable-model-invocation`
-/// line is reported as a mismatch (20 false positives on a real home).
+/// Flow: `invocation` on a skill only in Codex's folder, which Cursor reads
+/// too, with Codex's own manual switch set. Expect both readers, each with
+/// the mode it uses, and no other agent. Failure: Cursor is left out though
+/// it picks the skill by itself, or an agent that never reads the folder
+/// makes a mismatch.
 #[test]
-fn invocation_single_reader_copies_never_mismatch_and_unsupported_copies_do_not_count() {
+fn invocation_lists_every_agent_that_reads_a_copy_and_no_other() {
     let home = tempfile::tempdir().unwrap();
     let codex = home.path().join(".codex/skills/gamma");
     std::fs::create_dir_all(codex.join("agents")).unwrap();
@@ -31,9 +31,6 @@ fn invocation_single_reader_copies_never_mismatch_and_unsupported_copies_do_not_
         "policy:\n  allow_implicit_invocation: false\n",
     )
     .unwrap();
-    let grok = home.path().join(".grok/skills/gamma");
-    std::fs::create_dir_all(&grok).unwrap();
-    std::fs::write(grok.join("SKILL.md"), MD).unwrap();
     let result = headless::cli(home.path(), &["invocation", "gamma"]);
     let modes: Vec<_> = result["data"]["skills"][0]["deployments"]
         .as_array()
@@ -41,9 +38,8 @@ fn invocation_single_reader_copies_never_mismatch_and_unsupported_copies_do_not_
         .iter()
         .map(|d| (d["harness"].as_str().unwrap(), d["mode"].as_str().unwrap()))
         .collect();
-    assert!(modes.contains(&("codex", "manual")), "{result}");
-    assert!(modes.contains(&("grok-build", "unsupported")), "{result}");
-    assert_eq!(result["data"]["skills"][0]["mismatch"], false, "{result}");
+    assert_eq!(modes, [("codex", "manual"), ("cursor", "auto")], "{result}");
+    assert_eq!(result["data"]["skills"][0]["mismatch"], true, "{result}");
 }
 
 #[test]
@@ -185,8 +181,7 @@ fn targeted_invocation_keeps_the_undo_id_if_another_agents_settings_cannot_be_re
 }
 
 #[test]
-fn invocation_manual_creates_codex_policy_and_auto_clears_it_without_claiming_unsupported_harnesses(
-) {
+fn invocation_manual_and_auto_reach_every_agent_that_reads_the_skill_or_one_keeps_the_old_mode() {
     let home = tempfile::tempdir().unwrap();
     for root in [".agents/skills", ".config/opencode/skills", ".grok/skills"] {
         let dir = home.path().join(root).join("gamma");
@@ -204,18 +199,11 @@ fn invocation_manual_creates_codex_policy_and_auto_clears_it_without_claiming_un
             .as_array()
             .unwrap();
         assert!(
-            rows.iter()
-                .any(|r| r["harness"] == "grok-build" && r["mode"] == "unsupported"),
+            rows.iter().any(|r| r["harness"] == "grok-build"),
             "{result}"
         );
         for row in rows {
-            let expected = if matches!(row["harness"].as_str(), Some("grok-build")) {
-                "unsupported"
-            } else if flag == "--manual" {
-                "manual"
-            } else {
-                "auto"
-            };
+            let expected = if flag == "--manual" { "manual" } else { "auto" };
             assert_eq!(row["mode"], expected, "{result}");
         }
         assert_eq!(result["data"]["skills"][0]["mismatch"], false);

@@ -5,6 +5,7 @@
 
 import { useState } from "react";
 import { useAppStore } from "../store/appStore";
+import { heldInPlace } from "../store/row-acts";
 
 export type GroupedItems<G extends string, T> = Readonly<Record<G, readonly T[]>>;
 
@@ -78,7 +79,7 @@ export function useHeldLayout<G extends string, T>(
     () => ({ resetKey, layout: null }),
   );
   const fresh = memory.resetKey !== resetKey;
-  const held = fresh ? NO_NAMES : new Set(rowActs.keys());
+  const held = fresh ? NO_NAMES : heldInPlace(rowActs);
   const layout = holdLayout(fresh ? null : memory.layout, next, keyOf, nameOf, held, latest);
   if (fresh || !sameLayout(memory.layout, layout, keyOf)) setMemory({ resetKey, layout });
 

@@ -210,7 +210,6 @@ export function SkillPage({
   const openSkill = useAppStore((state) => state.openSkill);
   const activeView = useAppStore((state) => state.activeView);
   const clearSkillIntent = useAppStore((state) => state.clearSkillIntent);
-  const pageActions = useSkillPageActions(skill, onRemoveComplete);
   const [openRepairKind, setOpenRepairKind] = useState<FrontmatterRepairKind | null>(null);
 
   const { isCompareOpen, setIsCompareOpen } = useSkillCompareDialog(skill?.name);
@@ -235,6 +234,10 @@ export function SkillPage({
 
   const { deployment, deploymentUnresolved, isDeploymentBroken, skillMdPath, isPluginManaged } =
     resolveSkillPageDeployment(skill, deploymentPath ?? currentPinned.path);
+  // A removal in progress may take the open copy, and a draft typed now would go with it.
+  const isChanging = useAppStore((state) => state.rowActs.get(skill?.name ?? "") === null);
+  const removalPage = { openCopy: deployment, leave: onRemoveComplete };
+  const pageActions = useSkillPageActions(skill, removalPage);
 
   const { frontmatterRepairs, isFrontmatterPreviewSettled, clearFrontmatterRepair } =
     useSkillFrontmatterRepair(deployment);
@@ -345,7 +348,11 @@ export function SkillPage({
             />
 
             {visibility}
-            <SkillLocationsCard skill={skill} onCompareCopies={() => setIsCompareOpen(true)} />
+            <SkillLocationsCard
+              skill={skill}
+              onCompareCopies={() => setIsCompareOpen(true)}
+              page={removalPage}
+            />
 
             {deployment && isDeploymentBroken ? (
               <SkillRepairCard skill={skill} deployment={deployment} />
@@ -365,7 +372,7 @@ export function SkillPage({
                         kind: "editing",
                         openedContent: editorOpenedContent,
                         isDirty: isEditorDirty,
-                        isSaving,
+                        isSaving: isSaving || isChanging,
                       }
                     : { kind: "viewing" }
                 }

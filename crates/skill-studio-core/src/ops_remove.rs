@@ -32,31 +32,24 @@
 //! from here"); this is that repair. Each prune that deletes at least one
 //! entry gets its own `quarantine_prune` journal row.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use crate::dto::{RemoveOutcome, RemoveRequest};
+use crate::dto::{DeploymentDto, RemoveOutcome, RemoveRequest};
 use crate::error::{CoreError, ErrorCode};
-use crate::events::{EventDraft, EventKind, EventStatus};
-use crate::identity::{BackingRelationship, LifecycleOwnerKind, RootKind, RootScope};
+use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
+use crate::identity::{
+    BackingRelationship, DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillName,
+};
 use crate::ops::Operation;
 use crate::ports::{
-    ExclusiveGuard, FileKind, MutationSession, OpContext, ProcessSpec, Runtime, ScopeFs,
+    ExclusiveGuard, FileKind, HistoryStore, MutationSession, OpContext, ProcessSpec, Runtime,
+    ScopeFs,
 };
-
-/// The `npx` package `req`'s owner kind shells out to, or `None` for
-/// `Copy`/`Fork` (which never call `npx`) - mirrors `ops_install_cli`'s own
-/// `cli_package`.
-fn cli_package(owner_kind: LifecycleOwnerKind) -> Option<&'static str> {
-    match owner_kind {
-        LifecycleOwnerKind::Dotagents => Some("@sentry/dotagents"),
-        LifecycleOwnerKind::SkillsSh => Some(crate::skills_cli_agents::SKILLS_CLI_PACKAGE),
-        _ => None,
-    }
-}
 
 /// Builds the argv `remove` hands the spawner, and the process cwd to run
 /// it in - ported from the desktop's `commands.rs` builders:
-/// `skills_sh_remove_args_for_scope` (`npx skills remove <name> --yes
+/// `skills_sh_remove_args_for_scope` (`npx skills remove <name>... --yes
 /// [--global]`) and `dotagents_remove_args` (`npx -y @sentry/dotagents
 /// [--project] remove <name>`). Matching `ops_install_cli::cli_args_and_cwd`
 /// (`skills@1.8.1 remove` has neither a `--cwd` nor a `--project` flag), both
@@ -68,7 +61,7 @@ fn cli_package(owner_kind: LifecycleOwnerKind) -> Option<&'static str> {
 /// skills folder the CLI deletes `<cwd>/agent/skills/<name>` and similar paths.
 pub(crate) fn remove_cli_args_and_cwd(
     owner_kind: LifecycleOwnerKind,
-    name: &str,
+    names: &[&str],
     scope: &RootScope,
     home: &Path,
 ) -> (Vec<String>, Option<PathBuf>) {
@@ -76,14 +69,15 @@ pub(crate) fn remove_cli_args_and_cwd(
         RootScope::Global => Some(home.to_path_buf()),
         RootScope::Project(project) => Some(project.0.clone()),
     };
+    let names = names.iter().map(ToString::to_string);
     match owner_kind {
         LifecycleOwnerKind::SkillsSh => {
             let mut args = vec![
                 crate::skills_cli_agents::SKILLS_CLI_PACKAGE.to_string(),
                 "remove".to_string(),
-                name.to_string(),
-                "--yes".to_string(),
             ];
+            args.extend(names);
+            args.push("--yes".to_string());
             if matches!(scope, RootScope::Global) {
                 args.push("--global".to_string());
             }
@@ -95,7 +89,7 @@ pub(crate) fn remove_cli_args_and_cwd(
                 args.push("--project".to_string());
             }
             args.push("remove".to_string());
-            args.push(name.to_string());
+            args.extend(names);
             (args, cwd)
         }
         _ => (Vec::new(), None),
@@ -245,12 +239,17 @@ pub(crate) fn cli_agent_folder_backups(
     let removed_real = fs.canonicalize(removed).ok();
     let mut backups = CliAgentBackups::default();
     let mut folder_reals: Vec<PathBuf> = Vec::new();
-    for path in crate::skills_cli_agents::cli_removal_targets(
-        home,
-        codex_home,
-        scope,
-        &cli_sanitize_name(name),
-    ) {
+    let name = cli_sanitize_name(name);
+    // The CLI also clears Eve's subagent folders. A real folder there was
+    // refused before; a link is saved like any other.
+    let base = match scope {
+        RootScope::Global => home,
+        RootScope::Project(project) => &project.0,
+    };
+    for path in crate::skills_cli_agents::cli_removal_targets(home, codex_home, scope, &name)
+        .into_iter()
+        .chain(eve_subagent_skill_paths(fs, base, &name))
+    {
         // skills CLI 1.7.0 reads `CLAUDE_CONFIG_DIR` and `GROK_HOME`, not `PI_CODING_AGENT_DIR`.
         let path = match path.strip_prefix(home) {
             Ok(relative) if matches!(scope, RootScope::Global) && !relative.starts_with(".pi") => {
@@ -259,7 +258,10 @@ pub(crate) fn cli_agent_folder_backups(
             _ => path,
         };
         // Before any fs call: the caller's link loop reads these paths next.
-        if links.contains(&path) {
+        if links.contains(&path)
+            || (matches!(scope, RootScope::Global)
+                && crate::skills_cli_agents::in_unpicked_openclaw_home(fs, home, &path))
+        {
             continue;
         }
         let facts = match fs.symlink_metadata(&path) {
@@ -303,23 +305,15 @@ pub(crate) fn find_nested_symlink(fs: &dyn ScopeFs, dir: &Path) -> Option<PathBu
     None
 }
 
-/// Runs `owner_kind`'s `remove` argv through the spawner port and checks
-/// `path` no longer exists - mirrors `ops_install_cli::install_via_cli`'s
-/// own post-call check, in reverse.
+/// Runs `owner_kind`'s `remove` argv for `names` through the spawner port.
+/// What it left on disk is [`removal_progress`]'s to say.
 fn remove_via_cli(
     rt: &Runtime,
     ctx: &OpContext,
     owner_kind: LifecycleOwnerKind,
-    name: &str,
+    names: &[&str],
     scope: &RootScope,
-    path: &Path,
 ) -> Result<(), CoreError> {
-    if cli_package(owner_kind).is_none() {
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "remove_via_cli is never called for Copy/Fork",
-        ));
-    }
     let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
         CoreError::new(
             ErrorCode::Unsupported,
@@ -327,7 +321,7 @@ fn remove_via_cli(
         )
     })?;
     crate::install_tools::require_node(rt)?;
-    let (args, cwd) = remove_cli_args_and_cwd(owner_kind, name, scope, &rt.scope.home.lexical);
+    let (args, cwd) = remove_cli_args_and_cwd(owner_kind, names, scope, &rt.scope.home.lexical);
     let spec = ProcessSpec {
         program: "npx".to_string(),
         args,
@@ -339,14 +333,79 @@ fn remove_via_cli(
     if output.timed_out || output.status != Some(0) {
         return Err(crate::ops_update::cli_failure("npx", &output));
     }
-    if rt.ports.fs.symlink_metadata(path).is_ok() {
-        return Err(CoreError::new(
-            ErrorCode::Io,
-            "the CLI did not remove the expected destination",
-        )
-        .at(path));
-    }
     Ok(())
+}
+
+/// How far a remove got, over every path it may delete.
+pub(crate) struct RemovalProgress {
+    /// A folder, link or lock row that is still there.
+    left: Option<PathBuf>,
+    /// A backed-up path is gone or differs from its backup.
+    pub(crate) changed: bool,
+}
+
+/// Compares every path that the remove `row` may delete with what the row
+/// saved before: the shared folder, the agent copies, the links and the lock
+/// row. A finished, failed or cut-off remove is judged by this one check.
+pub(crate) fn removal_progress(
+    rt: &Runtime,
+    store: &dyn HistoryStore,
+    row: &EventRecord,
+) -> Result<RemovalProgress, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let (Some(inverse), Some(backup_dir)) = (&row.inverse, &row.backup_dir) else {
+        return Err(CoreError::new(
+            ErrorCode::Incomplete,
+            "the remove has no backup to compare with",
+        ));
+    };
+    let mut progress = RemovalProgress {
+        left: None,
+        changed: false,
+    };
+    for entry in store.read_manifest(backup_dir)?.entries {
+        let live = crate::events::fingerprint_path(fs, &entry.original)?;
+        progress.changed |= live != entry.fingerprint;
+        // The backed-up files are the dotagents ones, which stay.
+        if entry.is_dir && live.is_some() {
+            progress.left.get_or_insert(entry.original);
+        }
+    }
+    for (link, target) in crate::events::parse_restore_links(inverse) {
+        progress.changed |= fs.read_link(&link).ok() != Some(target);
+        if !is_gone(fs, &link) {
+            progress.left.get_or_insert(link);
+        }
+    }
+    if row.payload["owner_kind"] == serde_json::json!(LifecycleOwnerKind::SkillsSh) {
+        let lock_path = match &row.project_path {
+            None => crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+            Some(project) => crate::lock_file::project_lock_file_path(project),
+        };
+        // The CLI drops the row last, so the row alone is never `changed`.
+        if crate::lock_file::read_lock_entry_value(fs, &lock_path, &row.skill.0)?.is_some() {
+            progress.left.get_or_insert(lock_path);
+        }
+    }
+    Ok(progress)
+}
+
+fn is_gone(fs: &dyn ScopeFs, path: &Path) -> bool {
+    fs.symlink_metadata(path)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Why `path` is still there: the failure of the CLI call, or that the CLI
+/// left it, which `npx skills` does with exit 0.
+fn left_by_cli(cli_run: &Result<(), CoreError>, path: &Path) -> CoreError {
+    match cli_run {
+        Err(error) => error.for_each_item(),
+        Ok(()) => CoreError::new(
+            ErrorCode::Io,
+            format!("the skill is still in {}", path.display()),
+        )
+        .at(path),
+    }
 }
 
 /// Removes one entry from the scope home's registry `copies` map, keyed by
@@ -554,16 +613,18 @@ pub(crate) fn remove_tree_best_effort(fs: &dyn ScopeFs, path: &Path) {
     let _ = fs.fsops_remove_dir(path);
 }
 
-/// [`remove_and_link`]'s arguments, grouped into one struct so the function
-/// itself does not need `#[allow(clippy::too_many_arguments)]`.
-struct RemoveAndLinkArgs<'a> {
-    path: &'a Path,
-    deployment_id: &'a crate::identity::DeploymentId,
-    owner_kind: LifecycleOwnerKind,
-    scope: &'a RootScope,
-    name: &'a str,
-    link_paths: &'a [PathBuf],
-    quarantine_target: Option<&'a Path>,
+/// One skill whose checks passed, whose files are backed up, and whose
+/// journal row is `pending`.
+struct PreparedRemoval {
+    id: EventId,
+    deployment: DeploymentDto,
+    skill: SkillName,
+    tree_hash_before: String,
+    links: Vec<PathBuf>,
+    cli_folders: Vec<PathBuf>,
+    saved_dotagents: Option<crate::dotagents_saved_entries::SavedEntries>,
+    lock_undo: Option<crate::lock_file::LockRowUndo>,
+    quarantine_target: Option<PathBuf>,
 }
 
 /// Removes one deployment, by `deployment.owner_kind` - see the module doc
@@ -589,24 +650,131 @@ pub fn remove_with_request<R: std::borrow::Borrow<RemoveRequest>>(
     request: impl FnOnce() -> Result<R, CoreError>,
 ) -> Result<RemoveOutcome, CoreError> {
     rt.run(Operation::Remove, ctx, || {
-        remove_body(rt, ctx, request()?.borrow())
+        let request = request()?;
+        remove_targets(
+            rt,
+            ctx,
+            std::slice::from_ref(&request.borrow().deployment_id),
+        )?
+        .pop()
+        .unwrap_or_else(|| Err(CoreError::new(ErrorCode::Internal, "remove had no target")))
     })
 }
 
-fn remove_body(
+/// Removes several skills under one lease and one scan, with one `npx skills
+/// remove` per scope. Each id may appear once. The answer has one result per
+/// target, in order: a skill that is refused or that the CLI leaves does not
+/// stop the others. The rows share a batch, so
+/// [`restore_event_and_batch`](crate::ops::restore_event_and_batch) of any
+/// one brings all of them back. The outer error means that nothing changed.
+pub fn remove_batch(
     rt: &Runtime,
     ctx: &OpContext,
-    req: &RemoveRequest,
-) -> Result<RemoveOutcome, CoreError> {
+    targets: &[DeploymentId],
+) -> Result<Vec<Result<RemoveOutcome, CoreError>>, CoreError> {
+    if targets.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut results = Vec::new();
+    let run = rt.run(Operation::Remove, ctx, || {
+        results = remove_targets(rt, ctx, targets)?;
+        // The trace reports a failed skill; the caller reads each result.
+        match results.iter().find_map(|result| result.as_ref().err()) {
+            Some(error) => Err(error.for_each_item()),
+            None => Ok(()),
+        }
+    });
+    match run {
+        Err(error) if results.is_empty() => Err(error),
+        _ => Ok(results),
+    }
+}
+
+fn remove_targets(
+    rt: &Runtime,
+    ctx: &OpContext,
+    targets: &[DeploymentId],
+) -> Result<Vec<Result<RemoveOutcome, CoreError>>, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = MutationSession::begin_for_deployment(rt, ctx, &req.deployment_id);
+    // An id that names no skill needs the full scan.
+    let skills: Option<Vec<_>> = targets.iter().map(DeploymentId::skill_name).collect();
+    let session = MutationSession::begin_for(rt, ctx, &skills.unwrap_or_default());
     ctx.take_timing();
     let mut session = session?;
+    let begin_step = crate::timing::step(clock, "begin_session", step_start);
 
-    let deployment = session.resolve_exact(&req.deployment_id)?.clone();
+    let step_start = clock.monotonic();
+    // Taken before the rows' own ids, so it sorts before them.
+    let batch = (targets.len() > 1).then(|| rt.ports.ids.next_event_id());
+    // The skills that skills.sh installed in one scope share one `npx` call.
+    // Every other removal runs alone: a saved dotagents entry names its
+    // neighbors, so it must be read after the removal before it.
+    let mut groups: Vec<(Option<RootScope>, Vec<usize>)> = Vec::new();
+    for (index, target) in targets.iter().enumerate() {
+        let shared = session
+            .resolve_exact(target)
+            .ok()
+            .filter(|found| found.owner_kind == LifecycleOwnerKind::SkillsSh)
+            .map(|found| found.root.scope.clone());
+        match groups
+            .iter_mut()
+            .find(|(scope, _)| scope.is_some() && *scope == shared)
+        {
+            Some((_, group)) => group.push(index),
+            None => groups.push((shared, vec![index])),
+        }
+    }
+    let mut results = BTreeMap::new();
+    for (_, group) in groups {
+        let mut prepared = Vec::new();
+        for index in group {
+            let removal = ctx
+                .checkpoint()
+                .and_then(|()| prepare_removal(rt, &mut session, &targets[index], batch.as_ref()));
+            match removal {
+                Ok(removal) => prepared.push((index, removal)),
+                Err(error) => {
+                    results.insert(index, Err(error));
+                }
+            }
+        }
+        let names: Vec<&str> = prepared.iter().map(|(_, r)| r.skill.0.as_str()).collect();
+        let cli_run = match prepared.first() {
+            Some((_, first)) if first.quarantine_target.is_none() => {
+                let DeploymentDto {
+                    owner_kind, root, ..
+                } = &first.deployment;
+                remove_via_cli(rt, ctx, *owner_kind, &names, &root.scope)
+            }
+            _ => Ok(()),
+        };
+        for (index, removal) in prepared {
+            results.insert(index, finish_removal(rt, &mut session, removal, &cli_run));
+        }
+    }
+    session.finish(rt, ctx);
+    let write_step = crate::timing::step(clock, "remove", step_start);
+    ctx.record_timing(crate::timing::op_timing(
+        clock,
+        "remove",
+        op_start,
+        vec![begin_step, write_step],
+    ));
+    Ok(results.into_values().collect())
+}
+
+/// Checks one target, backs up everything its removal deletes, and records
+/// its `pending` row. A target it refuses is left as it was.
+fn prepare_removal(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    target: &DeploymentId,
+    batch: Option<&EventId>,
+) -> Result<PreparedRemoval, CoreError> {
+    let deployment = session.resolve_exact(target)?.clone();
     if deployment.root.kind != RootKind::Universal {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
@@ -715,9 +883,6 @@ fn remove_body(
         )
         .at(link));
     }
-    let begin_step = crate::timing::step(clock, "begin_session", step_start);
-
-    let step_start = clock.monotonic();
     let scope_label = crate::ops::scope_label(&deployment.root.scope).to_string();
     let project_path = match &deployment.root.scope {
         RootScope::Global => None,
@@ -754,7 +919,7 @@ fn remove_body(
     // link this removes goes in `inverse.links` instead (see
     // `restore_backup_inverse_with_links`'s own doc): a symlink copied into
     // a backup manifest would restore as a plain file, not a link.
-    let mut saved_dotagents = if deployment.owner_kind == LifecycleOwnerKind::Dotagents {
+    let saved_dotagents = if deployment.owner_kind == LifecycleOwnerKind::Dotagents {
         Some(crate::dotagents_saved_entries::SavedEntries::capture(
             rt,
             &deployment.root.scope,
@@ -779,21 +944,26 @@ fn remove_body(
         .entries
         .first()
         .and_then(|e| e.fingerprint.as_ref());
-    let lock_entry = if deployment.owner_kind == LifecycleOwnerKind::SkillsSh {
-        let lock_path = crate::lock_file::lock_file_path(&rt.scope.home.lexical);
-        crate::lock_file::read_lock_entry_value(fs, &lock_path, &skill.name.0)?
+    let lock_undo = if deployment.owner_kind == LifecycleOwnerKind::SkillsSh {
+        let lock = crate::lock_file::LockRowUndo::before_write(
+            fs,
+            &rt.scope.home.lexical,
+            &deployment.root.scope,
+            &skill.name.0,
+        )?;
+        lock.previous.is_some().then_some(lock)
     } else {
         None
     };
-    let mut inverse = crate::events::restore_backup_inverse_with_links_and_lock(
+    let mut inverse = crate::events::restore_backup_inverse_with_links(
         &deployment.path,
         pre_fingerprint,
         None,
         &link_targets,
-        lock_entry
-            .as_ref()
-            .map(|entry| (skill.name.0.as_str(), entry)),
     );
+    if let Some(lock) = &lock_undo {
+        inverse["lock_row_undo"] = serde_json::json!(lock);
+    }
     if let Some(saved) = &saved_dotagents {
         inverse["dotagents_saved_entries"] = serde_json::json!(saved);
     }
@@ -802,19 +972,23 @@ fn remove_body(
     }
     let backup_dir = Some(manifest.backup_dir);
 
+    let mut payload = serde_json::json!({
+        "deployment_id": deployment.id.as_str(),
+        "owner_kind": deployment.owner_kind,
+        "from": deployment.path,
+        "to": quarantine_target,
+        "links": links,
+    });
+    if let Some(batch) = batch {
+        payload["batch"] = serde_json::json!(batch.0);
+    }
     let draft = EventDraft {
         kind: EventKind::Remove,
         skill: skill.name.clone(),
         harness: None,
         scope: Some(scope_label),
         project_path,
-        payload: serde_json::json!({
-            "deployment_id": deployment.id.as_str(),
-            "owner_kind": deployment.owner_kind,
-            "from": deployment.path,
-            "to": quarantine_target,
-            "links": links,
-        }),
+        payload,
         inverse: Some(inverse),
         backup_dir,
     };
@@ -832,28 +1006,44 @@ fn remove_body(
             )
         })
         .collect();
-    let guard_result = session.store.patch_inverse(
+    if let Err(error) = session.store.patch_inverse(
         &session.guard,
         &id,
         crate::events::with_secondary_post(serde_json::json!({}), &unknown_post),
-    );
-    let write_result = guard_result.and_then(|()| {
-        remove_and_link(
-            rt,
-            ctx,
-            &mut session,
-            fs,
-            &RemoveAndLinkArgs {
-                path: &deployment.path,
-                deployment_id: &deployment.id,
-                owner_kind: deployment.owner_kind,
-                scope: &deployment.root.scope,
-                name: &skill.name.0,
-                link_paths: &links,
-                quarantine_target: quarantine_target.as_deref(),
-            },
-        )
-    });
+    ) {
+        let _ = session
+            .store
+            .finish(&session.guard, &id, EventStatus::Failed, None);
+        return Err(error);
+    }
+    Ok(PreparedRemoval {
+        id,
+        deployment,
+        skill: skill.name,
+        tree_hash_before,
+        links,
+        cli_folders,
+        saved_dotagents,
+        lock_undo,
+        quarantine_target,
+    })
+}
+
+/// Moves a copy or fork into quarantine, or checks what `cli_run` left of a
+/// skill, then settles the skill's row from what is on disk.
+fn finish_removal(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    mut removal: PreparedRemoval,
+    cli_run: &Result<(), CoreError>,
+) -> Result<RemoveOutcome, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let write_result = remove_and_link(rt, session, fs, &removal, cli_run);
+    let mut saved_dotagents = removal.saved_dotagents.take();
+    let lock_undo = removal.lock_undo.take();
+    let PreparedRemoval {
+        id, cli_folders, ..
+    } = &removal;
     // Success or not, record what each extra folder holds now (normally nothing), so Undo
     // refuses to overwrite a folder put there after the remove unless forced.
     if !cli_folders.is_empty() {
@@ -863,7 +1053,7 @@ fn remove_body(
             .collect();
         let _ = session.store.patch_inverse(
             &session.guard,
-            &id,
+            id,
             crate::events::with_secondary_post(serde_json::json!({}), &secondary_post),
         );
     }
@@ -873,40 +1063,78 @@ fn remove_body(
             saved.capture_after(fs)?;
             session.store.patch_inverse(
                 &session.guard,
-                &id,
+                id,
                 serde_json::json!({"dotagents_saved_entries": saved}),
             )
         })
         .transpose();
-    let write_result = write_result.and(metadata_result.map(|_| ()));
+    let progress = session
+        .store
+        .get(id)
+        .and_then(|row| row.ok_or_else(|| CoreError::missing_event(&id.0)))
+        .and_then(|row| removal_progress(rt, session.store.as_ref(), &row));
+    let unchanged = progress.as_ref().is_ok_and(|progress| !progress.changed);
+    let write_result = write_result
+        .and(metadata_result.map(|_| ()))
+        .and_then(|()| match progress?.left {
+            Some(path) => Err(left_by_cli(cli_run, &path)),
+            None => Ok(()),
+        });
     if let Err(e) = write_result {
+        // The CLI drops the lock row last, so a failed call can leave it. Undo
+        // then expects the saved row; any other row is someone else's write.
+        if let Some(mut lock) = lock_undo {
+            let live = crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill);
+            if live.is_ok_and(|row| row == lock.previous) {
+                lock.expected.clone_from(&lock.previous);
+                let _ = session.store.patch_inverse(
+                    &session.guard,
+                    id,
+                    serde_json::json!({ "lock_row_undo": lock }),
+                );
+            }
+        }
+        if unchanged {
+            // Nothing was deleted, so Undo has nothing to put back.
+            let _ = session.store.patch_payload(
+                &session.guard,
+                id,
+                serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
+            );
+        } else if let Ok(Some(left)) = crate::events::fingerprint_path(fs, &removal.deployment.path)
+        {
+            // The CLI can delete part of a folder and then leave it. Undo
+            // puts back a folder that is still as the CLI left it.
+            let _ = session.store.patch_inverse(
+                &session.guard,
+                id,
+                serde_json::json!({"post_fingerprint": left.bare_hex()}),
+            );
+        }
         let _ = session
             .store
-            .finish(&session.guard, &id, EventStatus::Failed, None);
-        return Err(e);
+            .finish(&session.guard, id, EventStatus::Failed, None);
+        // Names the row that Undo can put back what is gone from.
+        return Err(if unchanged {
+            e
+        } else {
+            e.with_completed_events(vec![id.clone()])
+        });
     }
     session
         .store
-        .finish(&session.guard, &id, EventStatus::Done, None)?;
-    if is_quarantined {
+        .finish(&session.guard, id, EventStatus::Done, None)?;
+    if let Some(quarantine_dir) = removal.quarantine_target.as_deref().and_then(Path::parent) {
         // Still under this call's exclusive lease - see `prune_quarantine`'s
         // own doc.
-        prune_quarantine(rt, &mut session, fs, &quarantine_dir, &skill.name);
+        prune_quarantine(rt, session, fs, quarantine_dir, &removal.skill);
     }
-    session.finish(rt, ctx);
-    let write_step = crate::timing::step(clock, "remove", step_start);
-    ctx.record_timing(crate::timing::op_timing(
-        clock,
-        "remove",
-        op_start,
-        vec![begin_step, write_step],
-    ));
     Ok(RemoveOutcome {
-        event_id: id,
-        deployment_id: deployment.id,
-        skill: skill.name,
-        tree_hash_before,
-        quarantine_path: quarantine_target,
+        event_id: removal.id,
+        deployment_id: removal.deployment.id,
+        skill: removal.skill,
+        tree_hash_before: removal.tree_hash_before,
+        quarantine_path: removal.quarantine_target,
     })
 }
 
@@ -946,25 +1174,26 @@ fn sweep_quarantine_body(
 
 /// The write-and-link step every `remove` call shares, once its journal row
 /// is already recorded: renames the tree into quarantine (`Copy`/`Fork`) or
-/// runs the CLI's own `remove` (`Dotagents`/`SkillsSh`) FIRST, then removes
+/// checks that the CLI's own `remove` took it (`Dotagents`/`SkillsSh`) FIRST, then removes
 /// every harness's link. The tree op runs first, not last as an earlier
 /// revision had it, so a failed link removal never leaves the tree gone but
 /// the journal row (and its `restore_backup` inverse) pointing at a path
 /// whose links were already dropped out from under it - and any `Err` this
 /// returns, including one from partway through link cleanup after the tree
-/// op already succeeded, makes the caller (`remove`, above) mark the row
+/// op already succeeded, makes the caller ([`finish_removal`]) mark the row
 /// `Failed` rather than `Done`: an unremoved link is not a state the row
 /// should report as complete.
 fn remove_and_link(
     rt: &Runtime,
-    ctx: &OpContext,
     session: &mut MutationSession,
     fs: &dyn ScopeFs,
-    args: &RemoveAndLinkArgs<'_>,
+    removal: &PreparedRemoval,
+    cli_run: &Result<(), CoreError>,
 ) -> Result<(), CoreError> {
-    match args.owner_kind {
+    let deployment = &removal.deployment;
+    match deployment.owner_kind {
         LifecycleOwnerKind::Copy | LifecycleOwnerKind::Fork => {
-            let quarantine_target = args.quarantine_target.ok_or_else(|| {
+            let quarantine_target = removal.quarantine_target.as_deref().ok_or_else(|| {
                 CoreError::new(ErrorCode::Io, "a quarantined removal always has a target")
             })?;
             crate::ops::ensure_dir_all(
@@ -973,22 +1202,28 @@ fn remove_and_link(
                 fs,
                 quarantine_target.parent().unwrap_or(quarantine_target),
             )?;
-            let scoped_from = crate::ports::confine(&rt.scope, fs, args.path)?;
+            let scoped_from = crate::ports::confine(&rt.scope, fs, &deployment.path)?;
             let scoped_to = crate::ports::confine(&rt.scope, fs, quarantine_target)?;
             fs.rename(&session.guard, &scoped_from, &scoped_to)
-                .map_err(|e| CoreError::io(args.path, e))?;
-            match args.owner_kind {
+                .map_err(|e| CoreError::io(&deployment.path, e))?;
+            match deployment.owner_kind {
                 LifecycleOwnerKind::Copy => {
-                    drop_copy_registry_entry(rt, &session.guard, fs, args.deployment_id.as_str())?;
+                    drop_copy_registry_entry(rt, &session.guard, fs, deployment.id.as_str())?;
                 }
                 LifecycleOwnerKind::Fork => {
-                    drop_fork_registry_entry(rt, &session.guard, fs, args.name)?;
+                    drop_fork_registry_entry(rt, &session.guard, fs, &removal.skill.0)?;
                 }
                 _ => unreachable!("matched above"),
             }
         }
         LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::SkillsSh => {
-            remove_via_cli(rt, ctx, args.owner_kind, args.name, args.scope, args.path)?;
+            // A dotagents call names one skill, so its failure is that skill's.
+            if let (LifecycleOwnerKind::Dotagents, Err(error)) = (deployment.owner_kind, cli_run) {
+                return Err(error.for_each_item());
+            }
+            if !is_gone(fs, &deployment.path) {
+                return Err(left_by_cli(cli_run, &deployment.path));
+            }
         }
         _ => {
             return Err(CoreError::new(
@@ -997,7 +1232,7 @@ fn remove_and_link(
             ))
         }
     }
-    for link_path in args.link_paths {
+    for link_path in &removal.links {
         // The real `npx skills remove`/`npx -y @sentry/dotagents remove`
         // (no `--agent` given) already deletes every per-agent link itself
         // before this op ever reaches its own link loop (skills CLI v1.5.23
@@ -1113,7 +1348,7 @@ mod tests {
         ];
         for (label, owner_kind, scope, expected_args, expected_cwd) in cases {
             let (args, cwd) =
-                remove_cli_args_and_cwd(owner_kind, "alpha", scope, Path::new("/home"));
+                remove_cli_args_and_cwd(owner_kind, &["alpha"], scope, Path::new("/home"));
             let expected_args: Vec<String> = expected_args.into_iter().map(String::from).collect();
             assert_eq!(args, expected_args, "{label}: argv");
             assert_eq!(cwd, expected_cwd, "{label}: cwd");

@@ -477,15 +477,30 @@ export function skillRemovalBlockedReason(skill: SkillLifecycleView): string | n
   return null;
 }
 
-/** Whether removing `selection` leaves no deployment behind, so the page has nothing left to show. */
+/** One location a confirmed removal clears, and what it takes there. */
+export type SkillLocationRemoval = Pick<SkillRemovalChoice, "selection" | "preview">;
+
+/** Whether `removal` takes `deployment` away, as a folder or as a link to one. */
+export function skillRemovalTakes(
+  { selection, preview }: SkillLocationRemoval,
+  deployment: Deployment,
+): boolean {
+  return (
+    // Only uninstalling its plugin removes a plugin copy.
+    !deployment.plugin &&
+    deployment.scope === selection.scope &&
+    (selection.scope === "global" || deployment.project_path === selection.projectPath) &&
+    !preview.staying.includes(deployment)
+  );
+}
+
+/** Whether the skill has no copy left once `removals` are done, so its row and its page can go. */
 export function skillRemovalEmptiesSkill(
   skill: SkillLifecycleView,
-  selection: SkillLifecycleScopeSelection,
+  removals: SkillLocationRemoval[],
 ): boolean {
-  return skill.deployments.every(
-    (deployment) =>
-      deployment.scope === selection.scope &&
-      (selection.scope === "global" || deployment.project_path === selection.projectPath),
+  return skill.deployments.every((deployment) =>
+    removals.some((removal) => skillRemovalTakes(removal, deployment)),
   );
 }
 
@@ -537,27 +552,6 @@ export function skillUpdateAvailability(
   return { available: true, target: { owner_id: ownersWithUpdate[0] } };
 }
 
-/**
- * True when an update of `target` could replace local edits that the edit
- * check can see: a skills.sh copy of a skill that is not a fork. Decided per
- * copy, by the target's own deployments: a skill that a plugin also ships
- * reads as `source_kind: "plugin"`, yet its skills.sh copy is still replaced.
- * A target whose deployments are not known is checked; the backend answers
- * `checked: false` for anything it cannot compare.
- */
-function updateCanReplaceEdits(
-  skill: Pick<InstalledSkill, "source_kind"> & Partial<Pick<InstalledSkill, "deployments">>,
-  target: LifecycleTarget,
-): boolean {
-  if (skill.source_kind === "fork") return false;
-  const copies = (skill.deployments ?? []).filter(
-    (deployment) =>
-      (target.owner_id && deployment.owner_id === target.owner_id) ||
-      (target.deployment_id && deployment.id === target.deployment_id),
-  );
-  return copies.length === 0 || copies.some((deployment) => deployment.owner_kind === "skills-sh");
-}
-
 type EditCheck = (targets: LifecycleTarget[]) => Promise<LocalEditsDto[]>;
 
 /** An update flow's edit check, with the folders it reported. */
@@ -566,6 +560,63 @@ export interface CheckedFolders {
   check: EditCheck;
   /** Every folder checked so far, as it was then: what the updates that follow may replace. */
   folders: () => ExpectedFolder[];
+  /** What the updates checked so far would replace. */
+  losses: () => EditLosses;
+}
+
+/** What the update of one install would replace. */
+interface EditLoss {
+  /** Why, when it is more than edits to the skill itself. */
+  reason: string | null;
+  /** True when no edit was found but some files could not be compared. */
+  unsure: boolean;
+}
+
+/** The installs whose update would replace edits, by the owner (or deployment) checked. */
+export type EditLosses = ReadonlyMap<string, EditLoss>;
+
+export const NO_EDIT_LOSSES: EditLosses = new Map();
+
+/** An `EditLoss` as the edits dialog names it. */
+export interface NamedEditLoss extends EditLoss {
+  skillName: string;
+  /** The skill, and where it is installed when that is not clear. */
+  label: string;
+}
+
+const lossesOf = (
+  skill: Pick<InstalledSkill, "deployments" | "update_owner_ids">,
+  losses: EditLosses,
+) => {
+  const own = new Set([
+    ...skill.update_owner_ids,
+    ...skill.deployments.flatMap((deployment) => [deployment.id, deployment.owner_id ?? ""]),
+  ]);
+  return [...losses].filter(([key]) => own.has(key));
+};
+
+/** Every install of `skills` whose update would replace edits, one entry per install. */
+export function namedEditLosses(
+  skills: readonly Pick<InstalledSkill, "name" | "deployments" | "update_owner_ids">[],
+  losses: EditLosses,
+): NamedEditLoss[] {
+  const found = skills.flatMap((skill) =>
+    lossesOf(skill, losses).map(([key, loss]) => ({
+      ...loss,
+      skillName: skill.name,
+      projectPath: skill.deployments.find(({ id, owner_id }) => id === key || owner_id === key)
+        ?.project_path,
+    })),
+  );
+  const projects = distinctProjectNames(found.flatMap(({ projectPath }) => projectPath ?? []));
+  return found.map(({ projectPath, ...loss }) => {
+    const isAlone = found.filter((other) => other.skillName === loss.skillName).length === 1;
+    const global = isAlone ? loss.skillName : `${loss.skillName} (Global)`;
+    return {
+      ...loss,
+      label: projectPath ? `${loss.skillName} in ${projects.get(projectPath)}` : global,
+    };
+  });
 }
 
 /**
@@ -575,15 +626,20 @@ export interface CheckedFolders {
  */
 export function recordCheckedFolders(checkEdits: EditCheck): CheckedFolders {
   const seen = new Map<string, ExpectedFolder>();
+  const losses = new Map<string, EditLoss>();
   return {
     check: async (targets) => {
       const verdicts = await checkEdits(targets);
-      for (const verdict of verdicts) {
+      for (const [index, verdict] of verdicts.entries()) {
         for (const folder of verdict.folders) seen.set(folder.path, folder);
+        const key = targets[index]?.owner_id ?? targets[index]?.deployment_id;
+        if (verdict.edited && key)
+          losses.set(key, { reason: verdict.reason ?? null, unsure: verdict.unsure ?? false });
       }
       return verdicts;
     },
     folders: () => [...seen.values()],
+    losses: () => losses,
   };
 }
 
@@ -601,43 +657,32 @@ export class EditCheckFailed {
 export const editCheckFailed = (cause: unknown) => new EditCheckFailed(cause);
 
 /**
- * Checks every entry's target, so each has its folders on record, and returns the entries that
- * can lose edits and have them. Rejects when the check fails: nothing was checked, so the caller
+ * Checks every entry's target, so each has its folders on record, and returns the entries whose
+ * update would replace edits. Rejects when the check fails: nothing was checked, so the caller
  * must not update.
  */
-async function entriesWithLocalEdits<E extends { target: LifecycleTarget; canLoseEdits: boolean }>(
+async function entriesWithLocalEdits<E extends { target: LifecycleTarget }>(
   entries: E[],
   checkEdits: EditCheck,
 ): Promise<E[]> {
   if (entries.length === 0) return [];
   const verdicts = await checkEdits(entries.map((entry) => entry.target));
-  return entries.filter(
-    (entry, index) => entry.canLoseEdits && verdicts[index]?.checked && verdicts[index]?.edited,
-  );
+  return entries.filter((_, index) => verdicts[index]?.checked && verdicts[index]?.edited);
 }
 
 /**
- * The skills among `skills` whose update would replace local edits: a
- * skills.sh copy, of a skill that is not a fork, whose installed folder no
- * longer matches what the install recorded. A check that cannot compare a
- * copy (`checked: false`) counts as not edited; a check that fails rejects.
+ * The skills among `skills` whose update would replace local edits. A target that Update refuses
+ * itself (`checked: false`), such as a fork, counts as not edited; a check that fails rejects.
  * `targetsOf` narrows the check to the owners an update will actually replace.
  */
 export async function skillsWithLocalEdits<
-  T extends Pick<InstalledSkill, "source_kind" | "update_owner_ids" | "update_owners"> &
-    Partial<Pick<InstalledSkill, "deployments">>,
+  T extends Pick<InstalledSkill, "update_owner_ids" | "update_owners">,
 >(
   skills: T[],
   checkEdits: EditCheck,
   targetsOf: (skill: T) => LifecycleTarget[] = skillUpdateOwnerTargets,
 ): Promise<T[]> {
-  const entries = skills.flatMap((skill) =>
-    targetsOf(skill).map((target) => ({
-      skill,
-      target,
-      canLoseEdits: updateCanReplaceEdits(skill, target),
-    })),
-  );
+  const entries = skills.flatMap((skill) => targetsOf(skill).map((target) => ({ skill, target })));
   const edited = new Set((await entriesWithLocalEdits(entries, checkEdits)).map((e) => e.skill));
   return skills.filter((skill) => edited.has(skill));
 }
@@ -704,23 +749,16 @@ export function withUpdateCopies<T extends UpdateCopyView>(
  * `updateCopyKey`: the same check as `skillsWithLocalEdits`, one verdict per
  * copy, so a batch can tell which copies the user saw in the dialog.
  */
-export async function editedUpdateCopies<
-  T extends UpdateCopyView &
-    Pick<InstalledSkill, "source_kind"> &
-    Partial<Pick<InstalledSkill, "deployments">>,
->(skills: readonly T[], checkEdits: EditCheck): Promise<Set<string>> {
+export async function editedUpdateCopies(
+  skills: readonly UpdateCopyView[],
+  checkEdits: EditCheck,
+): Promise<Set<string>> {
   const entries = skills.flatMap((skill) => {
     const runnable = new Set(skillUpdateOwnerTargets(skill).map((target) => target.owner_id));
     return updateCopiesOf(skill).flatMap((update) => {
       const target = { owner_id: update.owner_id };
       return runnable.has(update.owner_id)
-        ? [
-            {
-              key: updateCopyKey(skill.name, update),
-              target,
-              canLoseEdits: updateCanReplaceEdits(skill, target),
-            },
-          ]
+        ? [{ key: updateCopyKey(skill.name, update), target }]
         : [];
     });
   });
@@ -752,20 +790,63 @@ export function forkableDeployment(
   );
 }
 
-export function partitionForkableSkills(skills: readonly InstalledSkill[]) {
+/** Whether a fork keeps every edit that the update of `skill` would replace. */
+export function forkKeepsEdits(
+  skill: Pick<InstalledSkill, "deployments" | "update_owner_ids">,
+  losses: EditLosses,
+): boolean {
+  const deployment = forkableDeployment(skill);
+  if (!deployment) return false;
+  return lossesOf(skill, losses).every(
+    ([key, { reason }]) =>
+      reason === null && (key === deployment.owner_id || key === deployment.id),
+  );
+}
+
+/** The outdated owners of a fork that are not the fork: a project copy still updates normally. */
+export function besideForkTargets(
+  skill: Pick<InstalledSkill, "deployments" | "update_owner_ids" | "update_owners">,
+): LifecycleTarget[] {
+  return skillUpdateOwnerTargets(skill).filter((target) =>
+    skill.deployments.some(
+      ({ owner_id, owner_kind }) => owner_id === target.owner_id && owner_kind !== "fork",
+    ),
+  );
+}
+
+/** Whether an update of `skill` pulls the fork it already is: not when only a copy beside it is outdated. */
+export function pullsExistingFork(
+  skill: Pick<InstalledSkill, "deployments" | "source_kind" | "update_owner_ids" | "update_owners">,
+): boolean {
+  return (
+    skill.source_kind === "fork" &&
+    skillUpdateOwnerTargets(skill).length > besideForkTargets(skill).length
+  );
+}
+
+/** Pulls upstream on the fork `skill` is, or forks it first: `updateSkill` refuses a fork. */
+export function pullSkillFork(
+  skill: Pick<InstalledSkill, "name" | "deployments" | "source_kind">,
+  pullFork: (target: LifecycleTarget) => Promise<PullResult>,
+  fork?: (target: LifecycleTarget) => Promise<ForkRecord>,
+): Promise<PullResult> {
+  return fork && skill.source_kind !== "fork"
+    ? forkThenPull(forkTargetForSkill(skill), fork, pullFork)
+    : pullFork(lifecycleTargetForPark(skill));
+}
+
+export function partitionForkableSkills(skills: readonly InstalledSkill[], losses: EditLosses) {
   const forkable: InstalledSkill[] = [];
   const unforkable: InstalledSkill[] = [];
   for (const skill of skills) {
-    if (forkableDeployment(skill)) forkable.push(skill);
+    if (forkKeepsEdits(skill, losses)) forkable.push(skill);
     else unforkable.push(skill);
   }
   return { forkable, unforkable };
 }
 
 /** The lifecycle target a fork of `skill` starts from; throws when the skill has no forkable folder. */
-export function forkTargetForSkill(
-  skill: Pick<InstalledSkill, "name" | "deployments">,
-): LifecycleTarget {
+function forkTargetForSkill(skill: Pick<InstalledSkill, "name" | "deployments">): LifecycleTarget {
   const deployment = forkableDeployment(skill);
   if (!deployment) throw new Error(`${skill.name} has no Global Universal folder to fork.`);
   return lifecycleTargetForDeployment(deployment);
@@ -805,7 +886,7 @@ export class ForkPullError extends Error {
  * A failed fork changes nothing and rethrows; a failed pull after a good fork
  * throws `ForkPullError`.
  */
-export async function forkThenPull(
+async function forkThenPull(
   target: LifecycleTarget,
   fork: (target: LifecycleTarget) => Promise<ForkRecord>,
   pullFork: (target: LifecycleTarget) => Promise<PullResult>,
@@ -1125,14 +1206,20 @@ export function skillDeploymentRemovalAvailability(
       reason: `Skill Studio can only remove a Universal folder. Use Reveal in Finder and delete ${deployment.path} yourself.`,
     };
   }
+  const linkedDeployments = linksRemovedWith(skill, deployment);
+  const removed = new Set([deployment, ...linkedDeployments]);
   return {
     available: true,
     preview: {
       target: lifecycleTargetForDeployment(deployment),
       managedDeployments: [deployment],
-      linkedDeployments: linksRemovedWith(skill, deployment),
+      linkedDeployments,
       otherLinks: [],
-      staying: [],
+      staying: deploymentsInScope(
+        skill,
+        deployment.scope === "project" ? "project" : "global",
+        deployment.project_path,
+      ).filter((other) => !removed.has(other) && !other.shared_via_whole_dir_link),
     },
   };
 }
@@ -1154,7 +1241,7 @@ export function skillRemovalDescription(preview: SkillRemovalPreview): string {
         : deleted;
     })
     .join(" ");
-  return [removes, otherLinks, stays, "This cannot be undone."].filter(Boolean).join(" ");
+  return [removes, otherLinks, stays, "You can undo this."].filter(Boolean).join(" ");
 }
 
 type ParkView = SkillLifecycleView & Partial<Pick<InstalledSkill, "parked" | "health">>;

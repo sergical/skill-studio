@@ -5,7 +5,6 @@
 // deleted on its own.
 // ============================================================================
 
-import { useState } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,7 +21,9 @@ import {
   skillRemovalAvailability,
   skillRemovalDescription,
 } from "../../lib/skill-lifecycle-target";
-import { useAppStore } from "../../store/appStore";
+import { removeFromSkillPage } from "../SkillList/skill-removal";
+import type { RemovalPage } from "../SkillList/skill-removal";
+import type { SkillLifecycleScopeSelection } from "../../lib/skill-lifecycle-target";
 import type { Deployment, InstalledSkill } from "@skill-studio/lib";
 
 export function RemoveDeploymentsDialog({
@@ -31,6 +32,7 @@ export function RemoveDeploymentsDialog({
   projectPath,
   deployment,
   onClose,
+  page,
 }: {
   skill: InstalledSkill;
   /** "Global" or the project folder's name - what the section this came from is called. */
@@ -40,18 +42,17 @@ export function RemoveDeploymentsDialog({
   /** Exact independent Copy selected from a Locations row. */
   deployment?: Deployment;
   onClose: () => void;
+  page: RemovalPage;
 }) {
-  const [isRemoving, setIsRemoving] = useState(false);
-  const addToast = useAppStore((state) => state.addToast);
-  const removeSkill = useAppStore((state) => state.removeSkill);
   const skillName = skill.name;
+  const selection: SkillLifecycleScopeSelection = {
+    skillName,
+    scope: projectPath ? "project" : "global",
+    projectPath,
+  };
   const removalAvailability = deployment
     ? skillDeploymentRemovalAvailability(skill, deployment)
-    : skillRemovalAvailability(skill, {
-        skillName,
-        scope: projectPath ? "project" : "global",
-        projectPath,
-      });
+    : skillRemovalAvailability(skill, selection);
 
   // `park_check` takes one folder: the selected copy, else the first real folder the removal deletes.
   const checked =
@@ -65,23 +66,13 @@ export function RemoveDeploymentsDialog({
 
   const handleRemove = () => {
     if (!removalAvailability.available) return;
-    setIsRemoving(true);
-    removeSkill(removalAvailability.preview.target)
-      .then(() => {
-        onClose();
-      })
-      .catch((err) => {
-        addToast({
-          type: "error",
-          title: "Couldn't remove",
-          message: err instanceof Error ? err.message : "Unknown error",
-        });
-      })
-      .finally(() => setIsRemoving(false));
+    const { preview } = removalAvailability;
+    onClose();
+    removeFromSkillPage(skill, { selection, preview }, page);
   };
 
   return (
-    <AlertDialog open busy={isRemoving} onOpenChange={(open) => !open && onClose()}>
+    <AlertDialog open onOpenChange={(open) => !open && onClose()}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
@@ -106,13 +97,11 @@ export function RemoveDeploymentsDialog({
           )}
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel onClick={onClose} disabled={isRemoving}>
-            Cancel
-          </AlertDialogCancel>
+          <AlertDialogCancel onClick={onClose}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant="destructive"
             onClick={handleRemove}
-            busy={isRemoving || isChecking}
+            busy={isChecking}
             disabled={!removalAvailability.available}
           >
             Remove from {scopeLabel}

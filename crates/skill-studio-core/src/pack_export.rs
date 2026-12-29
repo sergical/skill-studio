@@ -119,7 +119,12 @@ pub fn pack_export(
             Some(path) => crate::pack::selected_scopes(rt, Some(path))?.remove(0).0,
             None => RootScope::Global,
         };
-        let inventory = crate::pack::scan(rt, ctx)?;
+        let mut inventory = crate::ops::scan_named_for_report(rt, ctx, req.skills.iter().cloned())?;
+        let found = |name: &String| inventory.skills.iter().any(|skill| &skill.name.0 == name);
+        if !req.skills.iter().all(found) {
+            // The refusal suggests the closest name of every installed skill.
+            inventory = crate::pack::scan(rt, ctx)?;
+        }
         let mut skills = Vec::new();
         let mut planned = Vec::new();
         let mut walk = Walk {

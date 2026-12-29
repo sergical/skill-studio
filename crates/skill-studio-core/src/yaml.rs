@@ -9,18 +9,30 @@ pub type Mapping = std::collections::BTreeMap<Value, Value>;
 
 /// Parse YAML with the scalar and merge rules used by skill frontmatter.
 pub fn from_str<'de, T: Deserialize<'de>>(input: &'de str) -> Result<T, Error> {
-    serde_saphyr::from_str_with_options(
-        input,
-        serde_saphyr::options! {
-            strict_booleans: true,
-            leading_zero_numbers_as_strings: true,
-            underscored_numbers_as_strings: true,
-            merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
-            duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
-            non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,
-            with_snippet: false,
-        },
-    )
+    serde_saphyr::from_str_with_options(input, options())
+}
+
+/// Parse YAML as the skills CLI does before it writes a value again: `007` is the number 7, only
+/// a quoted `"007"` is text. A key that stands twice is an error.
+pub(crate) fn from_str_as_skills_cli<'de, T: Deserialize<'de>>(
+    input: &'de str,
+) -> Result<T, Error> {
+    let mut options = options();
+    options.leading_zero_numbers_as_strings = false;
+    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
+    serde_saphyr::from_str_with_options(input, options)
+}
+
+fn options() -> serde_saphyr::Options {
+    serde_saphyr::options! {
+        strict_booleans: true,
+        leading_zero_numbers_as_strings: true,
+        underscored_numbers_as_strings: true,
+        merge_keys: serde_saphyr::MergeKeyPolicy::AsOrdinary,
+        duplicate_keys: serde_saphyr::DuplicateKeyPolicy::PassThrough,
+        non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,
+        with_snippet: false,
+    }
 }
 
 /// Serialize YAML for field display, repair, or an agent sidecar.

@@ -134,6 +134,7 @@ fn runtime() -> Runtime {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let mut scope = scope_for("pack-list", Path::new("/home"));
     scope.projects = ProjectSelection::Explicit {

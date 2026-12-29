@@ -167,62 +167,7 @@ pub fn invocation(
                 if edits.iter().any(|(path, _, _)| path == &dir) {
                     continue;
                 }
-                let agents = dir.join("agents");
-                if fs
-                    .symlink_metadata(&agents)
-                    .is_ok_and(|facts| facts.kind == crate::ports::FileKind::Symlink)
-                {
-                    return Err(CoreError::new(
-                        ErrorCode::Unsupported,
-                        "Agent settings are linked; edit their owner.",
-                    )
-                    .at(&agents));
-                }
-                let md = dir.join("SKILL.md");
-                let yaml = dir.join("agents/openai.yaml");
-                let root = crate::fsops::Root::open(fs, dir.clone())
-                    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
-                let mut writes = Vec::new();
-                for (path, is_md) in [(md, true), (yaml, false)] {
-                    root.confine(
-                        path.strip_prefix(&dir).map_err(|e| {
-                            CoreError::new(ErrorCode::InvalidRequest, e.to_string())
-                        })?,
-                    )
-                    .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()))?;
-                    if fs
-                        .symlink_metadata(&path)
-                        .is_ok_and(|f| f.kind == crate::ports::FileKind::Symlink)
-                    {
-                        return Err(CoreError::new(
-                            ErrorCode::Unsupported,
-                            "invocation file is a symlink; edit its owner",
-                        )
-                        .at(&path));
-                    }
-                    let stamp = crate::fsops::read_stamp(fs, &path)
-                        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
-                    let bytes = match fs.read_capped(&path, crate::ops::SKILL_MD_MAX_BYTES) {
-                        Ok(bytes) => bytes,
-                        Err(e) if !is_md && e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-                        Err(e) => return Err(CoreError::io(&path, e)),
-                    };
-                    let text = String::from_utf8(bytes).map_err(|e| {
-                        CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&path)
-                    })?;
-                    let updated = if is_md {
-                        crate::invocation::rewrite_invocation_frontmatter(&text, policy)
-                    } else {
-                        crate::invocation::rewrite_codex_yaml(
-                            &text,
-                            policy == InvocationPolicy::UserOnly,
-                        )
-                    }
-                    .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e).at(&path))?;
-                    if updated != text {
-                        writes.push((path, stamp, updated));
-                    }
-                }
+                let writes = plan_setting_writes(fs, &dir, policy)?;
                 edits.push((dir, owner, writes));
             }
             for (dir, d, writes) in edits {
@@ -274,47 +219,7 @@ pub fn invocation(
                         backup_dir: Some(manifest.backup_dir),
                     },
                 )?;
-                crate::ops_install::ensure_journal_root(rt, &session.guard, fs)?;
-                let journal = crate::journal::FsJournal::new(
-                    crate::ops_install::journal_root(&rt.scope.home.lexical),
-                    rt.ports.fs.clone(),
-                );
-                // The write root is the folder above the skill, so a file the
-                // journal keeps after an interrupted rollback stays outside it.
-                let write_root = dir.parent().unwrap_or(&dir).to_path_buf();
-                let root = crate::fsops::Root::open(fs, write_root.clone())
-                    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
-                let plan = crate::journal::PlanWriter::begin(
-                    &journal,
-                    &session.guard,
-                    PlanId(id.0.clone()),
-                    rt.ports.clock.now(),
-                    "invocation",
-                    write_root.clone(),
-                    Vec::new(),
-                )?;
-                let agents_dir = dir.join("agents");
-                if writes
-                    .iter()
-                    .any(|(path, _, _)| path.parent() == Some(&agents_dir))
-                {
-                    let agents = crate::ports::confine(&rt.scope, fs, &agents_dir)?;
-                    fs.create_dir_all(&session.guard, &agents)
-                        .map_err(|e| CoreError::io(&agents_dir, e))?;
-                }
-                for (path, stamp, text) in writes {
-                    crate::fsops::write_file(
-                        &root,
-                        &plan,
-                        path.strip_prefix(&write_root).map_err(|e| {
-                            CoreError::new(ErrorCode::InvalidRequest, e.to_string())
-                        })?,
-                        text.as_bytes(),
-                        &stamp,
-                    )
-                    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
-                }
-                plan.finish(PlanStatus::Done)?;
+                write_setting(rt, &session, PlanId(id.0.clone()), &dir, writes)?;
                 session.store.finish(
                     &session.guard,
                     &id,
@@ -366,6 +271,129 @@ pub fn invocation(
     .map_err(|error| error.with_completed_events(event_ids))
 }
 
+/// A file, what it held when it was read, and its new text.
+pub(crate) type SettingWrite = (PathBuf, crate::fsops::ReadStamp, String);
+
+/// The writes that put `policy` into the skill folder `dir`, a real path.
+/// Leaves out a file that already says it.
+pub(crate) fn plan_setting_writes(
+    fs: &dyn crate::ports::ScopeFs,
+    dir: &Path,
+    policy: InvocationPolicy,
+) -> Result<Vec<SettingWrite>, CoreError> {
+    let agents = dir.join("agents");
+    if fs
+        .symlink_metadata(&agents)
+        .is_ok_and(|facts| facts.kind == crate::ports::FileKind::Symlink)
+    {
+        return Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "Agent settings are linked; edit their owner.",
+        )
+        .at(&agents));
+    }
+    let root = crate::fsops::Root::open(fs, dir.to_path_buf())
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
+    let mut writes = Vec::new();
+    for (name, is_md) in [("SKILL.md", true), ("agents/openai.yaml", false)] {
+        let path = dir.join(name);
+        root.confine(Path::new(name))
+            .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()))?;
+        if fs
+            .symlink_metadata(&path)
+            .is_ok_and(|f| f.kind == crate::ports::FileKind::Symlink)
+        {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                "invocation file is a symlink; edit its owner",
+            )
+            .at(&path));
+        }
+        let stamp = crate::fsops::read_stamp(fs, &path)
+            .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
+        let bytes = match fs.read_capped(&path, crate::ops::SKILL_MD_MAX_BYTES) {
+            Ok(bytes) => bytes,
+            Err(e) if !is_md && e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(CoreError::io(&path, e)),
+        };
+        let text = String::from_utf8(bytes)
+            .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&path))?;
+        let updated = if is_md {
+            crate::invocation::rewrite_invocation_frontmatter(&text, policy)
+        } else {
+            crate::invocation::rewrite_codex_yaml(&text, policy == InvocationPolicy::UserOnly)
+        }
+        .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e).at(&path))?;
+        if updated != text {
+            writes.push((path, stamp, updated));
+        }
+    }
+    Ok(writes)
+}
+
+/// Carries out [`plan_setting_writes`] for `dir`. The caller has recorded the
+/// event that can undo them.
+pub(crate) fn write_setting(
+    rt: &Runtime,
+    session: &MutationSession,
+    plan_id: PlanId,
+    dir: &Path,
+    writes: Vec<SettingWrite>,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    crate::ops_install::ensure_journal_root(rt, &session.guard, fs)?;
+    let journal = crate::journal::FsJournal::new(
+        crate::ops_install::journal_root(&rt.scope.home.lexical),
+        rt.ports.fs.clone(),
+    );
+    // The write root is the folder above the skill, so a file the
+    // journal keeps after an interrupted rollback stays outside it.
+    let write_root = dir.parent().unwrap_or(dir).to_path_buf();
+    let root = crate::fsops::Root::open(fs, write_root.clone())
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
+    let plan = crate::journal::PlanWriter::begin(
+        &journal,
+        &session.guard,
+        plan_id,
+        rt.ports.clock.now(),
+        "invocation",
+        write_root.clone(),
+        Vec::new(),
+    )?;
+    let agents_dir = dir.join("agents");
+    if writes
+        .iter()
+        .any(|(path, _, _)| path.parent() == Some(&agents_dir))
+    {
+        let agents = crate::ports::confine(&rt.scope, fs, &agents_dir)?;
+        fs.create_dir_all(&session.guard, &agents)
+            .map_err(|e| CoreError::io(&agents_dir, e))?;
+    }
+    for (path, stamp, text) in writes {
+        crate::fsops::write_file(
+            &root,
+            &plan,
+            path.strip_prefix(&write_root)
+                .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()))?,
+            text.as_bytes(),
+            &stamp,
+        )
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
+    }
+    plan.finish(PlanStatus::Done)?;
+    Ok(())
+}
+
+/// Agents whose manual-only switch is `disable-model-invocation: true` in
+/// `SKILL.md` and nothing else. Grok Build: measured with 2.0.31, where an
+/// open session drops the skill from the model's list and `/name` still runs it.
+pub(crate) fn manual_only_is_a_header_flag(harness: &str) -> bool {
+    matches!(
+        harness,
+        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR | AgentId::GROK_BUILD
+    )
+}
+
 pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {
     let manual = d
         .frontmatter
@@ -384,29 +412,27 @@ pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {
         .map_or(manual, |auto| !auto)
 }
 
+/// How each agent that reads this copy's folder invokes it, also when the
+/// copy is off or parked now ([`InvocationDeployment::off`]).
 pub(crate) fn deployment_invocation<'a>(
     rt: &'a Runtime,
     d: &'a crate::dto::DeploymentDto,
 ) -> impl Iterator<Item = Result<InvocationDeployment, CoreError>> + 'a {
-    let harnesses = d.harness.clone().map_or_else(
-        || {
-            rt.ports
-                .catalog
-                .facts
-                .iter()
-                .filter(|facts| facts.reads_universal_root.is_yes())
-                .map(|h| h.id.clone())
-                .collect()
-        },
-        |h| vec![h],
-    );
-    harnesses
-        .into_iter()
-        .map(move |harness| invocation_for_reader(rt, d, harness))
+    // A parked copy with no agent of its own came from the shared folder.
+    let parked_shared = d.harness.is_none() && d.root.kind == crate::identity::RootKind::Parked;
+    rt.ports
+        .catalog
+        .facts
+        .iter()
+        .filter(move |facts| {
+            crate::harness::deployment_visible_to(d, facts)
+                || parked_shared && facts.reads_universal_root.is_yes()
+        })
+        .map(move |facts| invocation_for_reader(rt, d, facts))
 }
 
-/// Reads each reader's own mode independently, so a bad control file
-/// affects only readers that use it.
+/// [`deployment_invocation`] for the agents that load the copy now, so a
+/// control file nobody uses cannot fail the read.
 pub(crate) fn copy_reader_modes<'a>(
     rt: &'a Runtime,
     d: &'a crate::dto::DeploymentDto,
@@ -416,16 +442,16 @@ pub(crate) fn copy_reader_modes<'a>(
         .facts
         .iter()
         .filter(move |facts| crate::ops_skill_links::agent_loads_copy(d, facts))
-        .map(move |facts| invocation_for_reader(rt, d, facts.id.clone()))
+        .map(move |facts| invocation_for_reader(rt, d, facts))
 }
 
 fn invocation_for_reader(
     rt: &Runtime,
     d: &crate::dto::DeploymentDto,
-    harness: AgentId,
+    facts: &crate::harness::HarnessFacts,
 ) -> Result<InvocationDeployment, CoreError> {
-    let manual = match harness.as_str() {
-        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR => Some(
+    let manual = match facts.id.as_str() {
+        id if manual_only_is_a_header_flag(id) => Some(
             d.frontmatter
                 .as_ref()
                 .is_some_and(|f| f.disable_model_invocation == Some(true)),
@@ -443,7 +469,7 @@ fn invocation_for_reader(
         Some(CopyOff::Parked)
     } else if d.symlink_is_broken {
         Some(CopyOff::BrokenLink)
-    } else if d.disabled_by.is_some() || d.disabled_readers.contains(&harness) {
+    } else if crate::ops_skill_links::off_for(d, facts) {
         Some(CopyOff::TurnedOff)
     } else {
         None
@@ -451,7 +477,7 @@ fn invocation_for_reader(
     Ok(InvocationDeployment {
         off,
         deployment_id: d.id.clone(),
-        harness,
+        harness: facts.id.clone(),
         path: d.path.clone(),
         mode,
     })

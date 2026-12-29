@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   forkEditedAndUpdate,
+  forkKeepsEdits,
   forkableDeployment,
   lifecycleTargetForPark,
   lifecycleTargetForSkill,
+  namedEditLosses,
+  recordCheckedFolders,
   skillCanPark,
   skillDeploymentRemovalAvailability,
   skillParkVerb,
@@ -137,7 +140,7 @@ describe("lifecycleTargetForSkill", () => {
       expect(preview.target).toEqual({ deployment_id: "global-universal" });
       expect(preview.linkedDeployments).toEqual([]);
       expect(skillRemovalDescription(preview)).toBe(
-        `This removes 1 folder and 0 links to it. The separate copy at ~/.claude/skills/motion stays. This cannot be undone.`,
+        `This removes 1 folder and 0 links to it. The separate copy at ~/.claude/skills/motion stays. You can undo this.`,
       );
     });
 
@@ -321,7 +324,7 @@ describe("lifecycleTargetForSkill", () => {
     expect(preview.managedDeployments.map(({ id }) => id)).toEqual(["canonical"]);
     expect(preview.linkedDeployments.map(({ id }) => id)).toEqual(["linked"]);
     expect(skillRemovalDescription(preview)).toBe(
-      "This removes 1 folder and 1 link to it. The separate copies at ~/.agents/skills/x, ~/.agents/skills/x stay. This cannot be undone.",
+      "This removes 1 folder and 1 link to it. The separate copies at ~/.agents/skills/x, ~/.agents/skills/x stay. You can undo this.",
     );
   });
 
@@ -506,9 +509,9 @@ describe("skill page header removal and park choices", () => {
   it("keeps the page open when a project removal leaves the global install behind", () => {
     const [globalChoice, projectChoice] = skillRemovalChoices(view([global, project]));
 
-    expect(skillRemovalEmptiesSkill(view([global, project]), projectChoice.selection)).toBe(false);
-    expect(skillRemovalEmptiesSkill(view([project]), projectChoice.selection)).toBe(true);
-    expect(skillRemovalEmptiesSkill(view([global]), globalChoice.selection)).toBe(true);
+    expect(skillRemovalEmptiesSkill(view([global, project]), [projectChoice])).toBe(false);
+    expect(skillRemovalEmptiesSkill(view([project]), [projectChoice])).toBe(true);
+    expect(skillRemovalEmptiesSkill(view([global]), [globalChoice])).toBe(true);
   });
 
   it("offers Park only where the core's park can move a folder, so the button never errors", () => {
@@ -613,13 +616,6 @@ describe("skillsWithLocalEdits", () => {
     expect(result.map((s) => s.name)).toEqual(["edited"]);
   });
 
-  it("a_fork_never_warns_or_it_would_warn_about_edits_that_are_the_point_of_a_fork", async () => {
-    const result = await skillsWithLocalEdits([skill("forked", "fork")], async () => [
-      { edited: true, checked: true, folders: [] },
-    ]);
-    expect(result).toEqual([]);
-  });
-
   // Failure caught: a plugin also ships the skill, so it reads as `source_kind: "plugin"` and its
   // skills.sh copy went unchecked; Update and the selection Update overwrote its edits silently.
   it("checks_the_skills_sh_copy_of_a_skill_a_plugin_also_ships", async () => {
@@ -701,6 +697,26 @@ describe("forkEditedAndUpdate", () => {
       forkableDeployment({ deployments: [...skill.deployments, { ...copy, is_symlink: true }] })
         ?.id,
     ).toBe("dep:global");
+  });
+
+  it("fork_is_offered_only_when_it_keeps_every_edit_or_the_project_copy's_edits_are_replaced", () => {
+    const edited = (...owners: string[]) =>
+      new Map(owners.map((owner) => [owner, { reason: null, unsure: false }]));
+    expect(forkKeepsEdits(skill, edited(globalOwner))).toBe(true);
+    expect(forkKeepsEdits(skill, edited(globalOwner, projectOwner))).toBe(false);
+  });
+
+  it("the_edits_question_names_every_install_or_a_project_warning_hides_the_global_one", async () => {
+    const checked = recordCheckedFolders(async () => [
+      { edited: true, checked: true, folders: [], reason: "would overwrite the edits in a" },
+      { edited: true, checked: true, folders: [], reason: "would overwrite the edits in b" },
+    ]);
+    await checked.check([{ owner_id: globalOwner }, { owner_id: projectOwner }]);
+    const named = namedEditLosses([skill], checked.losses());
+    expect(named.map(({ label, reason }) => `${label}: ${reason}`)).toEqual([
+      "x (Global): would overwrite the edits in a",
+      "x in p: would overwrite the edits in b",
+    ]);
   });
 
   it("updates_the_other_owner_normally_after_the_fork_or_the_project_copy_is_silently_dropped", async () => {
@@ -891,7 +907,7 @@ describe("removing a skills.sh skill that has other real folders", () => {
     expect(preview.linkedDeployments).toEqual([]);
     expect(preview.staying).toEqual([]);
     expect(skillRemovalDescription(preview)).toBe(
-      "This removes 1 folder and 0 links to it. It also deletes the link at ~/.cursor/skills/x. The folder it points to, ~/dotfiles/x, stays. Separate copies elsewhere stay. This cannot be undone.",
+      "This removes 1 folder and 0 links to it. It also deletes the link at ~/.cursor/skills/x. The folder it points to, ~/dotfiles/x, stays. Separate copies elsewhere stay. You can undo this.",
     );
   });
 

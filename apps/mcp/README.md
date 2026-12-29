@@ -149,10 +149,10 @@ takes `skills`: up to 100 skill names, copy refs or full ids (`update` takes
 names only).
 
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
-  it for the others. Codex, Claude Code and OpenCode get a line in their own
-  settings (`to` is `off/<agent>`) and no file moves. For other agents a
-  shared folder copy is split into a copy for each other agent that reads
-  it, and the agent's own copy is parked. The `changed` row names the
+  it for the others. For a global skill, every agent but Cursor gets a line in
+  its own settings (`to` is `off/<agent>`) and no file moves; Codex also has
+  one for a project skill. Otherwise a shared folder copy is split into a
+  copy for each other agent that reads it, and the agent's own copy is parked. The `changed` row names the
   agents that keep it in `kept_by`. A copy another agent also
   reads that cannot be split, or a plugin's copy, is refused with the
   reason. It applies at once: there is no separate check, and `undo`
@@ -160,6 +160,12 @@ names only).
 - `turn_on {skills, agent}` takes the line out again, or unparks the copies a `turn_off` (or a park
   from that agent's folder) put away. It refuses when another agent that
   reads that folder would start loading the skill too, and suggests `unpark`.
+- Both, and an `undo` of them, answer `open_sessions`: what the agent's sessions that are already open
+  do. `{"state": "updated"}` uses the change from the next message,
+  `{"state": "terminal_updated"}` does so in Codex's terminal app, while Codex
+  in other apps needs a restart,
+  `{"state": "command", "command": "/reload"}` once the person types that, and
+  `{"state": "restart"}` after the agent restarts.
 - `set_mode {skills, mode, agent?}` sets `manual` (the user calls the
   skill) or `auto` (the model may also load it) on every copy, or only on
   the copies `agent` loads. An exact skill
@@ -200,7 +206,8 @@ only the installing tool knows them. Every other call runs as usual
 against a view of the disk that keeps its changes in memory, and answers what
 it would answer with `dry_run: true`, no `undo`, and `files`: each path it
 would add, remove, move or change, as `{change, path, to?}` with the home
-written `~`. Nothing on disk changes and no history row is written. A park
+written `~`. It leaves out `open_sessions`: Codex says whether its open
+sessions took a change only once the change is made. Nothing on disk changes and no history row is written. A park
 shows the move and any dotagents configuration edits. Running the real
 command can also refresh the external tool's own caches. External commands
 whose writes cannot be previewed return `unsupported`. A new event id in a
