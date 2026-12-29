@@ -405,6 +405,13 @@ test("Update all reports each copy and the reason when one of two owners fails",
   await expect(notice).toContainText("missing comma between array elements");
 });
 
+/** Uses the button on the toast that has `text`. Toasts stack until the pointer is on them. */
+async function copyPromptFrom(page: Page, text: string): Promise<void> {
+  const toast = page.getByRole("listitem").filter({ hasText: text });
+  await page.getByText("Your dotfiles").hover();
+  await toast.getByRole("button", { name: "Copy prompt", exact: true }).click();
+}
+
 test("Update all hands an agent the forks it could not update, and the dotfiles of the one it did", async ({
   page,
 }) => {
@@ -433,21 +440,13 @@ test("Update all hands an agent the forks it could not update, and the dotfiles 
 
   await grid(page).getByRole("button", { name: "Update all" }).click();
   await expect(page.getByText(`Updated ${shown - 2} of ${shown} skills`)).toBeVisible();
-  const copyFrom = (toast: string) =>
-    page
-      .getByRole("listitem")
-      .filter({ hasText: toast })
-      .getByRole("button", { name: "Copy prompt", exact: true })
-      .click();
-  // Toasts stack until the pointer is on them.
-  await page.getByText("Your dotfiles").hover();
-  await copyFrom(`Updated ${shown - 2}`);
+  await copyPromptFrom(page, `Updated ${shown - 2}`);
   await expect
     .poll(async () =>
       [...(await copiedText(page)).matchAll(/fork pull ([\w-]+)/g)].map((m) => m[1]).sort(),
     )
     .toEqual([...held].sort());
-  await copyFrom("Your dotfiles");
+  await copyPromptFrom(page, "Your dotfiles");
   await expect.poll(() => copiedText(page)).toContain(`skills/${inDotfiles}/SKILL.md`);
 });
 
@@ -468,6 +467,14 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
         (item) => item.source_kind === "dotagents" && item.update_owner_ids.length === 1,
       )!.name;
   }, name);
+  await page.evaluate(async (fork) => {
+    window.__harness!.keepInChezmoi(fork);
+    await window.__harness!.updateSkill(fork, (item) => ({
+      ...item,
+      source_kind: "fork",
+      deployments: item.deployments.map((copy) => ({ ...copy, owner_kind: "fork" })),
+    }));
+  }, other);
   const row = skillRow(page, name);
   const updated = row.getByText("Updated", { exact: true });
   const update = row.getByRole("button", { name: "Update", exact: true });
@@ -478,8 +485,10 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   await page.getByRole("button", { name: "Fork edited and update all" }).click();
   await expect(skillRow(page, other).getByText("Updated", { exact: true })).toBeVisible();
   await expect(updated).toHaveCount(0);
-  await copyPrompt.click();
+  await copyPromptFrom(page, "your edits overlap");
   await expect.poll(() => copiedText(page)).toContain(`fork pull ${name}`);
+  await copyPromptFrom(page, "Your dotfiles");
+  await expect.poll(() => copiedText(page)).toContain(`skills/${other}/SKILL.md`);
   await page.evaluate(() => delete document.documentElement.dataset.copied);
 
   await page.evaluate(

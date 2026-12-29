@@ -23,38 +23,45 @@ pub(crate) fn dotfiles_steps(
         let files: Vec<_> = files.iter().map(|file| word(file)).collect();
         (!files.is_empty()).then(|| format!("  {start} {}", files.join(" ")))
     };
-    let (mut to_add, mut by_hand) = (Vec::new(), Vec::new());
+    let (mut to_add, mut to_forget, mut by_hand) = (Vec::new(), Vec::new(), Vec::new());
     for file in after.iter().filter(|file| !before.contains(file)) {
         let path = live.join(&file.relative);
         match chezmoi_source(rt, &path).filter(|source| is_built(source)) {
-            Some(source) => by_hand.push((path, source)),
+            Some(source) => by_hand.push(format!(
+                "  Edit {} by hand, because it is a template. This shows the change: chezmoi diff --reverse {}",
+                source.display(),
+                word(&path)
+            )),
             None => to_add.push(path),
         }
     }
-    let gone: Vec<_> = before
-        .iter()
-        .filter(|old| !after.iter().any(|file| file.relative == old.relative))
-        .map(|old| live.join(&old.relative))
-        .filter(|path| chezmoi_source(rt, path).is_some())
-        .collect();
+    for old in before {
+        if after.iter().any(|file| file.relative == old.relative) {
+            continue;
+        }
+        let path = live.join(&old.relative);
+        match chezmoi_source(rt, &path) {
+            Some(source) if is_built(&source) => by_hand.push(format!(
+                "  Upstream removed the file that the template {} makes. Look at the template before you delete it.",
+                source.display()
+            )),
+            Some(_) => to_forget.push(path),
+            None => {}
+        }
+    }
     let mut lines = vec![format!(
         "chezmoi keeps this skill in {}. Bring the update there too, or the next `chezmoi apply` can put the old text back:",
         source.display()
     )];
     lines.extend(command("chezmoi add", &to_add));
-    lines.extend(command("chezmoi forget --force", &gone));
-    for (path, source) in &by_hand {
-        lines.push(format!(
-            "  Edit {} by hand, because it is a template. This shows the change: chezmoi diff --reverse {}",
-            source.display(),
-            word(path)
-        ));
-    }
+    lines.extend(command("chezmoi forget --force", &to_forget));
+    lines.extend(by_hand);
     Some(lines.join("\n"))
 }
 
 /// True when chezmoi builds the file from this source, so `chezmoi add` would
-/// replace the template or script with its result.
+/// replace the template or script with its result, and `chezmoi forget` would
+/// delete logic that exists nowhere else.
 fn is_built(source: &Path) -> bool {
     let name = source.file_name().unwrap_or_default().to_string_lossy();
     name.ends_with(".tmpl") || name.starts_with("modify_")
