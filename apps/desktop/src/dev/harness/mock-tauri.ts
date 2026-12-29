@@ -143,6 +143,9 @@ interface HarnessControl {
   updateCommandsStarted(): number;
   /** Feedback reports Settings submitted, including a delivery that the harness refused. */
   feedbackSends(): string[];
+  /** Keeps each feedback send running until `releaseFeedbackSends`, so a test can act mid-send. */
+  holdFeedbackSends(): void;
+  releaseFeedbackSends(): void;
   catalogRequests(): number;
   setCatalogOnline(online: boolean): void;
   /** Keeps each update or remove command running until `releaseUpdateCommands`, so a test can act mid-command. */
@@ -244,6 +247,20 @@ const ARCHIVED_CLIENT_PROJECT = `${HARNESS_HOME}/src/archived-client`;
 const DISCOVERY_HARNESSES = HARNESS_CATALOG.flatMap((row) =>
   row.projectDiscovery ? [row.id] : [],
 );
+
+interface Gate {
+  promise: Promise<void>;
+  release: () => void;
+}
+
+/** Work that awaits `promise` stays running until the test calls `release`. */
+function closedGate(): Gate {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
 
 /** Installs the mock Tauri IPC layer and returns the control the harness (or the marketing
  * capture page) drives it with. */
@@ -1242,7 +1259,8 @@ export function installMockTauri(
   let updateCommandsStarted = 0;
   let catalogRequests = 0;
   let catalogOnline = true;
-  let commandGate: { promise: Promise<void>; release: () => void } | null = null;
+  let commandGate: Gate | null = null;
+  let feedbackGate: Gate | null = null;
   mockIPC(
     async (command, rawPayload) => {
       // A Stop lands at once, so it takes effect after the step the batch is on.
@@ -1460,6 +1478,7 @@ export function installMockTauri(
         case "send_feedback": {
           const message = z.string().parse(payload.message);
           feedbackSends.push(message);
+          if (feedbackGate) await feedbackGate.promise;
           if (message.startsWith("fail once:") && !feedbackFailOnceUsed) {
             feedbackFailOnceUsed = true;
             throw new Error("Feedback could not be delivered. Try again.");
@@ -2667,12 +2686,15 @@ export function installMockTauri(
     setCatalogOnline: (online) => {
       catalogOnline = online;
     },
+    holdFeedbackSends: () => {
+      feedbackGate = closedGate();
+    },
+    releaseFeedbackSends: () => {
+      feedbackGate?.release();
+      feedbackGate = null;
+    },
     holdUpdateCommands: () => {
-      let release = () => {};
-      const promise = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      commandGate = { promise, release };
+      commandGate = closedGate();
     },
     releaseUpdateCommands: () => {
       commandGate?.release();
