@@ -918,7 +918,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Merge upstream changes into the fork. When edits overlap, the skill stays unchanged and `draft` has the versions: resolve the markers in `draft.folder`, then call again. Returns the Activity event for Undo.",
+        description = "Merge upstream into a fork. If edits overlap, nothing changes: resolve `draft.folder`, then call again.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn pull_upstream(
