@@ -116,8 +116,8 @@ impl InstallsApi for SkillsShInstallsApi {
     async fn installs(&self, source: &str, name: &str) -> Result<u32, InstallsFailure> {
         let (owner, repo) = owner_repo(source)
             .ok_or_else(|| InstallsFailure::Other("not an owner/repo source".to_string()))?;
-        match api::get_skill_details_by_segments(&self.access, owner, repo, name).await {
-            Ok(details) => Ok(details.installs),
+        match api::get_skill_installs(&self.access, owner, repo, name).await {
+            Ok(installs) => Ok(installs),
             Err(failure) => Err(match failure.rate_limit_wait {
                 Some(wait) => InstallsFailure::RateLimited(wait),
                 None if failure.status == Some(reqwest::StatusCode::NOT_FOUND) => {
