@@ -75,6 +75,11 @@ pub struct ForkRecord {
     /// compared an older version.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pulled_at: Option<String>,
+    /// True for a skill that no installer manages and that follows this repo.
+    /// `origin_tool` then only says which kind of pack lists it, and Un-fork
+    /// stops following instead of reinstalling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked: bool,
 }
 
 /// The installed version of a Git folder. Dotagents records the commit directly.
@@ -155,6 +160,20 @@ pub struct ForkRequest {
     pub deployment_id: Option<DeploymentId>,
 }
 
+/// Make one global skill a fork.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ForkFromRequest {
+    /// The skill to fork.
+    #[serde(flatten)]
+    pub fork: ForkRequest,
+    /// Only for a skill that no installer manages: the repo it takes updates
+    /// from, as `owner/repo/folder` or a GitHub folder link. The folder can be
+    /// left out when the skill has the same name there. `#branch` follows that
+    /// branch; `#commit` says which version the skill was copied from.
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
 /// Pull a fork's upstream into the local copy.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PullUpstreamRequest {
@@ -198,6 +217,116 @@ pub(crate) fn scope_git(source: &str) -> Result<String, CoreError> {
             .unwrap_or(source),
     )
     .ok_or_else(|| unsupported(format!("Could not resolve the Git source {source}")))
+}
+
+/// The repo, folder and ref that `from` names, as in [`ForkFromRequest::from`].
+fn upstream_source(from: &str) -> Option<(String, Option<String>, Option<String>)> {
+    let (source, mut reference) = match from.trim().split_once('#') {
+        Some((source, reference)) => (source, Some(reference.to_owned())),
+        None => (from.trim(), None),
+    };
+    let link = source.strip_prefix("https://github.com/");
+    let source = link.unwrap_or(source).trim_end_matches('/');
+    if source.contains("://") || source.starts_with("git@") {
+        return Some((source.to_owned(), None, reference));
+    }
+    let mut parts = source.splitn(3, '/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let mut folder = parts.next();
+    let page = folder.filter(|_| link.is_some()).and_then(|rest| {
+        let page = rest.strip_prefix("tree/");
+        page.or_else(|| rest.strip_prefix("blob/"))
+    });
+    if let Some(page) = page {
+        let (branch, rest) = page.split_once('/').unwrap_or((page, ""));
+        reference.get_or_insert(branch.to_owned());
+        folder = Some(rest);
+    }
+    let folder = folder
+        .map(|folder| folder.strip_suffix("SKILL.md").unwrap_or(folder))
+        .map(|folder| folder.trim_end_matches('/').to_owned())
+        .filter(|folder| !folder.is_empty());
+    let repo = format!("{owner}/{}", repo.strip_suffix(".git").unwrap_or(repo));
+    Some((repo, folder, reference))
+}
+
+/// Follows a repo that the skill was not installed from. The saved base is that
+/// repo's text, so the next Pull brings only what changes there from now on.
+fn linked_origin_and_tree(
+    rt: &Runtime,
+    ctx: &OpContext,
+    name: &str,
+    deployment: &crate::dto::DeploymentDto,
+    remote: &dyn ForkRemote,
+    from: &str,
+) -> Result<(ForkRecord, ForkTree), CoreError> {
+    let invalid = |message: String| CoreError::new(ErrorCode::InvalidRequest, message);
+    match deployment.owner_kind {
+        LifecycleOwnerKind::Manual | LifecycleOwnerKind::InRepo => {}
+        LifecycleOwnerKind::Fork => {
+            return Err(invalid(format!(
+                "{name} is already a fork. Un-fork it before it can follow another repo"
+            )))
+        }
+        _ => {
+            return Err(invalid(format!(
+                "An installer manages {name}. Fork it without a repo to follow the one it came from"
+            )))
+        }
+    }
+    let (repo, folder, reference) = upstream_source(from)
+        .ok_or_else(|| invalid(format!("Name the repo as owner/repo/folder, not {from}")))?;
+    let url = scope_git(&repo)?;
+    let path = if let Some(folder) = folder {
+        folder
+    } else {
+        let remote = rt
+            .pack_remote
+            .as_deref()
+            .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+        // Packs are listed by branch or tag, so a commit finds its folder by today's list.
+        let branch = reference.as_deref().filter(|r| !is_full_commit(r));
+        let pack = remote
+            .fetch(&url, branch, ctx.cancel.as_ref())
+            .map_err(|e| unsupported(e.text(&repo)))?;
+        let same_name: Vec<_> = pack.skills.iter().filter(|s| s.name == name).collect();
+        match (same_name.as_slice(), pack.skills.as_slice()) {
+            // An empty path reads as "no source recorded"; "." is the repo's root.
+            (&[skill], _) | ([], [skill]) if skill.dir.is_empty() => ".".into(),
+            (&[skill], _) | ([], [skill]) => skill.dir.clone(),
+            _ => {
+                let folders: Vec<_> = pack.skills.iter().map(|s| s.dir.as_str()).collect();
+                return Err(invalid(format!(
+                    "Name the folder to follow, as {repo}/folder. {repo} has these skills: {}",
+                    folders.join(", ")
+                )));
+            }
+        }
+    };
+    let revision = match reference.as_deref() {
+        Some(commit) if is_full_commit(commit) => ForkRevision::Commit(commit),
+        reference => ForkRevision::Latest {
+            reference,
+            since: "",
+        },
+    };
+    let tree = remote.fetch_dir(&url, &path, revision, ctx.cancel.as_ref())?;
+    Ok((
+        ForkRecord {
+            deployment_id: deployment.id.as_str().into(),
+            skill_dir: deployment.path.clone(),
+            forked_at: rt.ports.clock.now().to_rfc3339(),
+            origin_tool: OriginTool::SkillsSh,
+            origin_source: repo.clone(),
+            repo,
+            path,
+            declared_ref: reference,
+            base_commit: tree.commit.clone(),
+            pulled_at: None,
+            linked: true,
+        },
+        tree,
+    ))
 }
 
 fn origin_and_tree(
@@ -284,7 +413,7 @@ fn origin_and_tree(
         }
         _ => {
             return Err(unsupported(
-                "Only a skill installed through dotagents or skills.sh can be forked",
+                "Only a skill installed through dotagents or skills.sh can be forked. For any other skill, name the repo to follow: `fork <skill> --from owner/repo/folder`",
             ))
         }
     };
@@ -300,6 +429,7 @@ fn origin_and_tree(
             declared_ref,
             base_commit: tree.commit.clone(),
             pulled_at: None,
+            linked: false,
         },
         tree,
     ))
@@ -310,11 +440,12 @@ fn origin_and_tree(
 pub fn fork(
     rt: &Runtime,
     ctx: &OpContext,
-    req: &ForkRequest,
+    req: &ForkFromRequest,
     remote: &dyn ForkRemote,
 ) -> Result<ForkOutcome, CoreError> {
     rt.run(Operation::Fork, ctx, || {
-        let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
+        let skill = std::slice::from_ref(&req.fork.skill);
+        let mut session = MutationSession::begin_for(rt, ctx, skill)?;
         let outcome = fork_selected(
             rt,
             ctx,
@@ -362,14 +493,18 @@ pub fn fork_under_lease(
             .history
             .open(&rt.scope, HistoryAccess::ReadWrite)?
             .ok_or_else(|| unsupported("Fork needs a writable Activity history"))?;
-        fork_selected(rt, ctx, req, remote, guard, store.as_mut(), &fresh)
+        let req = ForkFromRequest {
+            fork: req.clone(),
+            from: None,
+        };
+        fork_selected(rt, ctx, &req, remote, guard, store.as_mut(), &fresh)
     })
 }
 
 fn fork_selected(
     rt: &Runtime,
     ctx: &OpContext,
-    req: &ForkRequest,
+    ForkFromRequest { fork: req, from }: &ForkFromRequest,
     remote: &dyn ForkRemote,
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
@@ -410,12 +545,19 @@ fn fork_selected(
     } else {
         deployment.owner_kind
     };
-    let links = fork_links(rt, skill, live, owner)?;
+    // Without an installer, nothing touches the agents' links.
+    let links = match from {
+        Some(_) => Vec::new(),
+        None => fork_links(rt, skill, live, owner)?,
+    };
     if let Some(path) = ops_remove::find_nested_symlink(fs, live) {
         return Err(unsupported("Fork cannot preserve a link inside the skill folder").at(path));
     }
     let pre_fetch = crate::events::fingerprint_path(fs, live)?;
-    let (record, tree) = origin_and_tree(rt, ctx, name, &deployment, remote)?;
+    let (record, tree) = match from {
+        Some(from) => linked_origin_and_tree(rt, ctx, name, &deployment, remote, from)?,
+        None => origin_and_tree(rt, ctx, name, &deployment, remote)?,
+    };
     let base = crate::scope::desktop_fork_storage_root(
         home,
         rt.scope
@@ -463,7 +605,9 @@ fn fork_selected(
         None,
         Some(&value)
     )]);
-    inverse["fork_owner"] = serde_json::json!({"restore_managed":true,"record":record,"links":links,"base_tree":tree.tree_id});
+    if !record.linked {
+        inverse["fork_owner"] = serde_json::json!({"restore_managed":true,"record":record,"links":links,"base_tree":tree.tree_id});
+    }
     store.record(
         guard,
         &id,
@@ -754,7 +898,7 @@ impl ForkRecord {
     ) -> Result<(), CoreError> {
         let home = &rt.scope.home.lexical;
         let fs = rt.ports.fs.as_ref();
-        if !self.needs_owner_change(rt, name, managed, links)? {
+        if self.linked || !self.needs_owner_change(rt, name, managed, links)? {
             return Ok(());
         }
         let owner_kind = self.origin_tool.lifecycle_owner();
@@ -1951,15 +2095,17 @@ mod pull_tests {
     }
 }
 
-/// The reinstall that can be undone to recover the user's editable copy.
+/// The change that can be undone to recover the user's editable copy.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UnforkOutcome {
     /// Activity event that can put the fork and local files back.
     pub event_id: EventId,
     /// The installed skill.
     pub skill: SkillName,
-    /// The installer that manages the skill again.
-    pub owner: OriginTool,
+    /// The installer that manages the skill again. Absent for a skill that only
+    /// followed a repo: it keeps its text and takes no more updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<OriginTool>,
 }
 
 impl ops::Outcome for UnforkOutcome {
@@ -1969,6 +2115,7 @@ impl ops::Outcome for UnforkOutcome {
 }
 
 /// Reinstall a local fork through its original tool, with its saved source and ref.
+/// A skill that no installer manages keeps its text and stops following its repo.
 pub fn unfork(
     rt: &Runtime,
     ctx: &OpContext,
@@ -2006,12 +2153,13 @@ fn reinstall_fork(
         .iter()
         .find(|s| &s.name.0 == name)
         .ok_or_else(|| unsupported("The local fork is no longer installed"))?;
-    let links = fork_links(
-        rt,
-        skill,
-        &target.live,
-        target.record.origin_tool.lifecycle_owner(),
-    )?;
+    let linked = target.record.linked;
+    let owner = target.record.origin_tool.lifecycle_owner();
+    let links = if linked {
+        Vec::new()
+    } else {
+        fork_links(rt, skill, &target.live, owner)?
+    };
     let mut inverse =
         crate::events::restore_backup_inverse(&target.live, saved.fingerprint.as_ref(), None);
     let registry = ops_install::guarded_registry_undo(
@@ -2022,9 +2170,11 @@ fn reinstall_fork(
         None,
     );
     inverse["registry_undo"] = serde_json::json!([registry]);
-    inverse["fork_owner"] = serde_json::json!({
-        "restore_managed": false, "record": target.record, "links": links
-    });
+    if !linked {
+        inverse["fork_owner"] = serde_json::json!({
+            "restore_managed": false, "record": target.record, "links": links
+        });
+    }
     let draft = EventDraft {
         kind: EventKind::Install,
         skill: req.skill.clone(),
@@ -2063,6 +2213,11 @@ fn reinstall_fork(
         }
         attempted_owner = true;
         target.record.set_owner(rt, ctx, name, true, &links)?;
+        if linked {
+            let mut kept = live_files.clone();
+            kept.retain(|file| file.relative != Path::new(fork_note::FORK_NOTE));
+            ops::restore_write_dir(rt, &session.guard, &target.live, &kept)?;
+        }
         let post = crate::events::fingerprint_path(fs, &target.live)?
             .ok_or_else(|| unsupported("The installer did not restore the skill folder"))?;
         if !fs
@@ -2140,6 +2295,6 @@ fn reinstall_fork(
     Ok(UnforkOutcome {
         event_id: id,
         skill: req.skill.clone(),
-        owner: target.record.origin_tool,
+        owner: (!linked).then_some(target.record.origin_tool),
     })
 }

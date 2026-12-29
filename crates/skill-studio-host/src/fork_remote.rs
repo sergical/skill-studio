@@ -141,8 +141,9 @@ impl GitPackRemote {
                 files: Vec::new(),
             });
         }
-        if git(&["cat-file", "-t", &tree])?.trim() != "tree" {
-            return Err(invalid("The installed skill path is not a Git directory"));
+        if !git(&["cat-file", "-t", &tree]).is_ok_and(|kind| kind.trim() == "tree") {
+            let short = commit.get(..7).unwrap_or(&commit);
+            return Err(invalid(&format!("{url} has no folder {path} at {short}")));
         }
         let tree_id = git(&["rev-parse", &tree])?.trim().to_owned();
         if tree_only || matches!(revision, ForkRevision::Latest { since, .. } if since == commit) {
@@ -277,7 +278,7 @@ pub fn with_remotes(
 pub fn fork(
     rt: &skill_studio_core::ports::Runtime,
     ctx: &skill_studio_core::ports::OpContext,
-    request: &skill_studio_core::ops_fork::ForkRequest,
+    request: &skill_studio_core::ops_fork::ForkFromRequest,
 ) -> Result<skill_studio_core::ops_fork::ForkOutcome, CoreError> {
     let spawner =
         rt.ports.spawner.clone().ok_or_else(|| {

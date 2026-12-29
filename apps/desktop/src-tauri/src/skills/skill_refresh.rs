@@ -2543,6 +2543,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
             repo: record.repo.clone(),
             base_commit: record.base_commit.clone(),
             forked_at: record.forked_at.clone(),
+            linked: record.linked,
         });
     }
 
@@ -4702,6 +4703,7 @@ mod tests {
                 declared_ref: None,
                 base_commit: "a".repeat(40),
                 pulled_at: None,
+                linked: false,
             },
         );
         registry.projects.get_or_insert_default().added = vec![project.clone()];
@@ -7941,6 +7943,7 @@ resolved_commit = "old"
                 declared_ref: None,
                 base_commit: "a".repeat(40),
                 pulled_at: None,
+                linked: false,
             },
         );
         super::super::skill_fork_registry::write_fork_registry(&home, &mut saved).unwrap();

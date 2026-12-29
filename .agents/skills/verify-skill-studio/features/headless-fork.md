@@ -19,6 +19,13 @@ Install one skill from the Git fixture and edit its shared copy. Fork it. Check 
 
 Fork requires a global shared skill installed from Git. Keep the returned event ID to undo it through the same surface.
 
+## Follow a repo with your own skill
+
+Write a skill by hand in the shared folder. Run `skill-studio fork NAME --from
+OWNER/REPO/FOLDER`, or MCP `fork` with `from`, for a folder with another name. Check
+the text did not change. Change upstream, pull, and check the change arrived.
+`fork undo NAME` keeps the text and stops the updates.
+
 ## Pull upstream
 
 After forking, change the same text file locally and upstream and add a guide

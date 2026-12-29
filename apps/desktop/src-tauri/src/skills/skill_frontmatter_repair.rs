@@ -1538,6 +1538,7 @@ mod tests {
                 declared_ref: None,
                 base_commit: "abc".to_string(),
                 pulled_at: None,
+                linked: false,
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
@@ -1637,6 +1638,7 @@ mod tests {
                 declared_ref: None,
                 base_commit: "abc".to_string(),
                 pulled_at: None,
+                linked: false,
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();

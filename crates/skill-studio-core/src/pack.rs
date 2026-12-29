@@ -1594,8 +1594,10 @@ fn report_summary(packs: &[Pack], remote: bool) -> String {
     parts.join(", ")
 }
 
-/// `skills/foo/SKILL.md` or `skills/foo/` to `skills/foo`.
+/// `skills/foo/SKILL.md` or `skills/foo/` to `skills/foo`, and `.` to the
+/// empty path that [`PackRemote`] gives the repo's root.
 fn skill_dir(path: &str) -> String {
+    let path = if path == "." { "" } else { path };
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix("SKILL.md").unwrap_or(path);
     path.trim_end_matches('/').to_string()
