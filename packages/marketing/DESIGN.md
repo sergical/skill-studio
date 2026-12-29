@@ -2,6 +2,8 @@
 
 Use the system sans-serif for page copy and monospace for commands. Light and dark use the same typography and layout. Use the named colors in [the site theme](src/SiteTheme.stylex.ts) for page surfaces, dividers, actions and text.
 
+The homepage from before the redesign stays at [before.useskillstudio.com](https://before.useskillstudio.com) for comparison.
+
 ## Type
 
 Choose small text by its job. The sizes below assume the default browser font size. They scale with the reader’s font settings.
@@ -33,6 +35,7 @@ A visitor scrolling from the headline to the download should see what changes, h
 
 ## Spacing and alignment
 
+- When one section is out of line, measure every section with a script at desktop, tablet and phone widths: where columns start, heading styles and gaps. A 32 px offset between sections a screen apart does not show in a screenshot.
 - Use the [page container](src/SiteChrome.tsx) and [shared spacing](src/home/HomeSection.stylex.ts) for all sections. Keep 16 px between a section title and its introduction.
 - Leave 48 px between a stacked introduction and the content, or 32 px on narrow screens. Section gaps grow from 160 to 224 px on desktop and use 128 px at 1000 px and below. Leave 56–96 px on each side of the agent strip, above and below.
 - Align the calculator result, benchmark and Questions to the same right column. The left column is 29% wide with a 316 px minimum. The gutter grows from 84 to 144 px. At 1000 px and below the introduction goes above the content.
