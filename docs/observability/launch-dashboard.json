@@ -58,7 +58,7 @@
       "limit": 20
     },
     {
-      "title": "npx failure rate",
+      "title": "npx and skills CLI failure rate",
       "displayType": "line",
       "widgetType": "spans",
       "interval": "5m",
