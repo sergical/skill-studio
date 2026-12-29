@@ -6575,21 +6575,22 @@ fn rewritten(
 }
 
 /// Whether Undo of a batch reverses `row`: it is in effect, or it is a remove
-/// that failed or stopped part way after its folder was gone. A folder that
-/// stayed has nothing to put back and would stop the Undo of the others.
+/// that failed or was cut off and left its folder as the row says. Any other
+/// unfinished row would refuse and stop the Undo of the others.
 fn undone_with_batch(fs: &dyn ScopeFs, row: &crate::events::EventRecord) -> bool {
-    row.in_effect()
-        || (row.kind() == Some(crate::events::EventKind::Remove)
-            && row.reverted_by.is_none()
-            && row.backup_dir.is_some()
-            && row
-                .inverse
-                .as_ref()
-                .and_then(crate::events::parse_restore_backup_inverse)
-                .is_some_and(|(path, _, _)| {
-                    fs.symlink_metadata(&path)
-                        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
-                }))
+    if row.in_effect() {
+        return true;
+    }
+    let unfinished_remove = row.kind() == Some(crate::events::EventKind::Remove)
+        && row.reverted_by.is_none()
+        && row.backup_dir.is_some();
+    let inverse = row.inverse.as_ref().filter(|_| unfinished_remove);
+    inverse
+        .and_then(crate::events::parse_restore_backup_inverse)
+        .is_some_and(|(path, _, post)| {
+            crate::events::fingerprint_path(fs, &path)
+                .is_ok_and(|live| live.as_ref().map(Fingerprint::bare_hex) == post.as_deref())
+        })
 }
 
 /// The changes of the park, unpark or remove batch that recorded `event_id`,

@@ -1031,6 +1031,15 @@ fn finish_removal(
         .transpose();
     let write_result = write_result.and(metadata_result.map(|_| ()));
     if let Err(e) = write_result {
+        // The CLI can delete part of a folder and then leave it. Undo puts
+        // back a folder that is still as the CLI left it.
+        if let Ok(Some(left)) = crate::events::fingerprint_path(fs, &removal.deployment.path) {
+            let _ = session.store.patch_inverse(
+                &session.guard,
+                id,
+                serde_json::json!({"post_fingerprint": left.bare_hex()}),
+            );
+        }
         let _ = session
             .store
             .finish(&session.guard, id, EventStatus::Failed, None);
