@@ -23,7 +23,7 @@ use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::skill_health;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
-use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+use skill_studio_host::{discover_skill_projects, FileLease, RealFs, SqliteHistoryOpener};
 
 const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
 const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
@@ -388,6 +388,8 @@ fn a_linked_skill_goes_off_and_comes_back() {
 /// Flow: `alpha` lies only in Cursor's folder, which Grok Build reads too.
 /// Turning it off for Cursor alone would take it from Grok Build, so that is
 /// refused. Grok Build's own setting hides it there and leaves Cursor's copy.
+/// Then the shared folder has a copy too, and the header has a longer name:
+/// Grok knows one copy by the header and one by the folder, and both go off.
 #[test]
 fn a_skill_only_in_cursors_folder_goes_off_for_grok_build_but_not_for_cursor_alone() {
     let home = home("agent_switch_cursor_folder");
@@ -402,6 +404,13 @@ fn a_skill_only_in_cursors_folder_goes_off_for_grok_build_but_not_for_cursor_alo
     agent_writes::turn_off(&rt, &ctx(), &request("grok-build")).unwrap();
     assert_eq!(hidden_from(&rt), ["grok-build"]);
     assert!(copy.join("SKILL.md").is_file());
+
+    let text = "---\nname: Alpha Helper\ndescription: a skill\n---\nBody.\n";
+    for folder in [".cursor/skills/alpha", ".agents/skills/alpha"] {
+        write_in(&home, &format!("{folder}/SKILL.md"), text);
+    }
+    agent_writes::turn_off(&rt, &ctx(), &request("grok-build")).unwrap();
+    assert_eq!(hidden_from(&rt), ["grok-build"]);
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -602,44 +611,65 @@ fn undo_of_turn_on_puts_back_the_row_that_was_there() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// A tracked project and the global folder both hold `alpha`. Codex's one
-/// row by name decides both, so turning it off and on by name sets one row. In
-/// pi the global copy goes off alone, so the answer names the project.
+/// Two projects and the global folder hold `alpha`. Codex's one row by name
+/// decides all, so turning it off and on by name sets one row. In pi the
+/// global copy goes off alone, so the answer names both projects, and not a
+/// third, whose copy only Claude Code reads. One project then turns its own
+/// copy off, and a turn-on there names the file to change.
 #[test]
 fn a_skill_in_a_project_too_goes_off_for_codex_and_stays_in_the_project_for_pi() {
     let home = home("agent_switch_project_too");
-    let project = home.join("work/app");
-    let copy = project.join(".agents/skills/alpha");
-    std::fs::create_dir_all(&copy).unwrap();
-    std::fs::copy(
-        home.join(".agents/skills/alpha/SKILL.md"),
-        copy.join("SKILL.md"),
-    )
-    .unwrap();
-    let rt = runtime_with(&home, vec![project.clone()]);
+    let [app, site, web] = ["app", "site", "web"].map(|name| home.join("work").join(name));
+    for (project, folder) in [(&app, ".agents"), (&site, ".claude"), (&web, ".agents")] {
+        let copy = project.join(folder).join("skills/alpha");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::copy(
+            home.join(".agents/skills/alpha/SKILL.md"),
+            copy.join("SKILL.md"),
+        )
+        .unwrap();
+    }
+    let rt = runtime_with(&home, vec![app.clone(), site, web.clone()]);
     let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
     assert!(off.failed.is_none(), "{off:?}");
+    assert_eq!(off.warnings, [""; 0]);
     assert_eq!(hidden_from(&rt), ["codex"]);
     let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
     assert!(on.failed.is_none(), "{on:?}");
+    assert_eq!(on.warnings, [""; 0]);
     assert_eq!(hidden_from(&rt), [] as [&str; 0]);
     let config = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
     assert_eq!(config, CODEX);
 
     let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-    let mut copies = inventory.skills.iter().flat_map(|skill| &skill.deployments);
-    let shared = home.join(".agents/skills/alpha");
-    let global = AgentOffRequest {
-        deployment_id: copies.find(|copy| copy.path == shared).unwrap().id.clone(),
-        agent: AgentId::from(AgentId::PI),
+    let copy_in = |folder: &Path, agent: &'static str| {
+        let path = folder.join(".agents/skills/alpha");
+        let mut copies = inventory.skills.iter().flat_map(|skill| &skill.deployments);
+        AgentOffRequest {
+            deployment_id: copies.find(|copy| copy.path == path).unwrap().id.clone(),
+            agent: AgentId::from(agent),
+        }
     };
-    let off = turn_off_for_agent(&rt, &ctx(), &global).unwrap();
+    let off = turn_off_for_agent(&rt, &ctx(), &copy_in(&home, AgentId::PI)).unwrap();
     let still: Vec<_> = off
         .exceptions
         .iter()
         .map(|by| (by.own_copy, &by.project))
         .collect();
-    assert_eq!(still, [(true, &Some(project))], "{off:?}");
+    let expected = [(true, &Some(app.clone())), (true, &Some(web))];
+    assert_eq!(still, expected, "{off:?}");
+
+    let pi = (AgentId::PI, ".pi/settings.json", r#"{"skills":["!alpha"]}"#);
+    let deny = r#"{"permission":{"skill":{"alpha":"deny"}}}"#;
+    let files = [pi, (AgentId::OPEN_CODE, "opencode.json", deny)];
+    for (_, file, text) in files {
+        write_in(&app, file, text);
+    }
+    for (agent, file, _) in files {
+        let refused = turn_on_for_agent(&rt, &ctx(), &copy_in(&app, agent)).unwrap_err();
+        let file = app.join(file).display().to_string();
+        assert!(refused.message.contains(&file), "{}", refused.message);
+    }
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -1045,7 +1075,7 @@ fn home_with_projects(tag: &str, own_copies: bool) -> (PathBuf, PathBuf, Runtime
 }
 
 /// What the scan says about `alpha` and `agent`: `place: off by file` for each
-/// copy its settings turn off where it is.
+/// copy its settings turn off where it is, and `off here` when only there.
 fn said_of_alpha(rt: &Runtime, home: &Path, agent: &str) -> Vec<String> {
     let agent = AgentId::parse_harness(agent).unwrap();
     let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
@@ -1058,7 +1088,8 @@ fn said_of_alpha(rt: &Runtime, home: &Path, agent: &str) -> Vec<String> {
         .filter(|(_, by)| by.agent == agent)
         .map(|(copy, by)| {
             let place = copy.root.scope.project().map_or("global".into(), name);
-            format!("{place}: off by {}", short(&by.file))
+            let here = by.project.as_ref().map_or("", |_| " here");
+            format!("{place}: off{here} by {}", short(&by.file))
         })
         .collect();
     said.sort();
@@ -1083,29 +1114,31 @@ fn a_projects_settings_decide_what_loads_there() {
     // The agent, the settings, what the scan says.
     type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
     #[rustfmt::skip]
-    let cases: [Case<'_>; 12] = [
+    let cases: [Case<'_>; 13] = [
+        // The home is a git repository of dotfiles: Claude Code reads no local file there.
+        ("claude-code", &[(".git/HEAD", "ref: refs/heads/main\n"), (".claude/settings.local.json", CLAUDE_OFF)], &[]),
         ("claude-code", &[(".claude/settings.json", CLAUDE_OFF), ("work/one/.claude/settings.local.json", CLAUDE_ON)],
             &["global: off by .claude/settings.json", "two: off by .claude/settings.json"]),
         // Both files of the project say off: the local one decides.
         ("claude-code", &[("work/one/.claude/settings.json", CLAUDE_OFF), ("work/one/.claude/settings.local.json", CLAUDE_OFF)],
-            &["one: off by work/one/.claude/settings.local.json"]),
+            &["one: off here by work/one/.claude/settings.local.json"]),
         // An editor put a byte-order mark first.
         ("claude-code", &[("work/one/.claude/settings.json", "\u{feff}{\"skillOverrides\":{\"alpha\":\"off\"}}")],
-            &["one: off by work/one/.claude/settings.json"]),
+            &["one: off here by work/one/.claude/settings.json"]),
         // `work/two` is a worktree of `work/one`, whose local file counts there.
         ("claude-code", &[("work/one/.git/worktrees/two/commondir", "../..\n"), ("work/two/.git", "gitdir: ../one/.git/worktrees/two\n"),
               ("work/two/.claude/settings.local.json", CLAUDE_ON), ("work/one/.claude/settings.local.json", CLAUDE_OFF)],
-            &["one: off by work/one/.claude/settings.local.json", "two: off by work/one/.claude/settings.local.json"]),
+            &["one: off here by work/one/.claude/settings.local.json", "two: off here by work/one/.claude/settings.local.json"]),
         ("open-code", &[(open.0, OPENCODE_ALLOWS), ("work/one/opencode.jsonc", "// ours\n{\"permission\":{\"skill\":{\"alpha\":\"deny\"}}}")],
-            &["one: off by work/one/opencode.jsonc"]),
+            &["one: off here by work/one/opencode.jsonc"]),
         // Each list of pi is about the copies beside it.
-        ("pi", &[("work/one/.pi/settings.json", pi_off)], &["one: off by work/one/.pi/settings.json"]),
+        ("pi", &[("work/one/.pi/settings.json", pi_off)], &["one: off here by work/one/.pi/settings.json"]),
         ("pi", &[(".pi/agent/settings.json", pi_off)], &["global: off by .pi/agent/settings.json"]),
         // In a pattern of pi `*` stays in one folder, and `**` can be none.
         ("pi", &[("work/one/.pi/settings.json", r#"{"skills":["!*/SKILL.md"]}"#), ("work/two/.pi/settings.json", r#"{"skills":["!skills/**/alpha"]}"#)],
-            &["two: off by work/two/.pi/settings.json"]),
+            &["two: off here by work/two/.pi/settings.json"]),
         ("pi", &[("work/one/.pi/settings.json", r#"{"skills":["!skills/alpha/**"]}"#), ("work/two/.pi/settings.json", r#"{"skills":["!*.md"]}"#)],
-            &["one: off by work/one/.pi/settings.json", "two: off by work/two/.pi/settings.json"]),
+            &["one: off here by work/one/.pi/settings.json", "two: off here by work/two/.pi/settings.json"]),
         ("codex", &[("work/one/.codex/config.toml", codex_off)], &[]),
         ("grok-build", &[("work/one/.grok/config.toml", grok_off)], &[]),
         ("grok-build", &[(".grok/config.toml", "[skills]\nignore = [\"~/work/one/.agents\", \"~/work/one/.claude\"]\n")],
@@ -1189,33 +1222,96 @@ fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: a project's settings file ends half way, as after a crash of the
-/// editor that wrote it.
-/// Expectation: the scan is partial and names the file, as it names a folder
-/// it cannot read, and a turn-off names it too.
+/// Flow: a settings file that two folders of one repository share ends half
+/// way, as after a crash of the editor that wrote it, or belongs to another
+/// user, as after a `sudo`.
+/// Expectation: the scan is partial and names the file once, as it names a
+/// folder it cannot read, and a turn-off names it once too, as not read.
 /// A failure means the app shows its best guess as the whole truth.
 #[test]
 fn the_scan_names_a_settings_file_it_cannot_read() {
-    let (home, one, rt) = home_with_projects("agent_settings_unread", false);
-    write_in(
-        &one,
-        ".claude/settings.json",
-        r#"{"skillOverrides":{"alpha":"#,
-    );
+    use std::os::unix::fs::PermissionsExt;
+    for (text, mode) in [(&CLAUDE_OFF[..20], 0o644), (CLAUDE_OFF, 0o000)] {
+        let (home, _, rt) = home_with_projects("agent_settings_unread", false);
+        write_in(&home, "work/.git/HEAD", "ref: refs/heads/main\n");
+        write_in(&home, "work/.claude/settings.local.json", text);
+        let file = home.join("work/.claude/settings.local.json");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
 
-    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+        let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
 
-    let file = one.join(".claude/settings.json");
-    assert_eq!(inventory.completeness, Completeness::Partial);
-    assert!(
-        inventory.unread_roots.contains(&file),
-        "{:?}",
-        inventory.unread_roots
-    );
-    let name = file.display().to_string();
-    let mut said = inventory.observations.iter().map(|each| &each.message);
-    assert!(said.any(|message| message.contains(&name)));
-    let off = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap();
-    assert!(off.warnings[0].contains(&name), "{off:?}");
-    std::fs::remove_dir_all(&home).ok();
+        assert_eq!(inventory.completeness, Completeness::Partial);
+        assert_eq!(inventory.unread_roots, std::slice::from_ref(&file));
+        let name = file.display().to_string();
+        let said = inventory.observations.iter().map(|each| &each.message);
+        assert_eq!(said.filter(|message| message.contains(&name)).count(), 1);
+        let mut copies = inventory.skills.iter().flat_map(|skill| &skill.deployments);
+        let own = home.join(".claude/skills/alpha");
+        let global = AgentOffRequest {
+            deployment_id: copies.find(|copy| copy.path == own).unwrap().id.clone(),
+            agent: AgentId::from(AgentId::CLAUDE_CODE),
+        };
+        let off = turn_off_for_agent(&rt, &ctx(), &global).unwrap();
+        let by: Vec<_> = off
+            .exceptions
+            .iter()
+            .map(|by| (by.unread, &by.file))
+            .collect();
+        assert_eq!(by, [(true, &Some(file))], "{off:?}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: a person works in a repository that holds no skill, in a folder of
+/// it and in a worktree, and one settings file is there.
+/// Expectation: each of these places counts as a project when an agent reads
+/// a setting there about skills or about one of `OpenCode`'s agents, also from
+/// a folder above, and not for other settings or for the home's own files.
+/// A failure means a turn-off says "off" for a repository that has it on, or
+/// the list of projects fills up with ones that have nothing to show.
+#[test]
+fn a_repo_without_skills_counts_only_for_a_setting_about_them() {
+    let on = r#"{"permission":{"skill":{"alpha":"allow"}}}"#;
+    let (open, claude) = ("repo/opencode.json", "repo/.claude/settings.local.json");
+    // The file, its text, and the folders of `repo` and its worktree that count.
+    let cases: [(&str, &str, &[&str]); 8] = [
+        (open, r#"{"model":"x"}"#, &[]),
+        // It turns on again an agent that the user's own file disables.
+        (
+            open,
+            r#"{"agent":{"build":{"color":"red"}}}"#,
+            &["repo", "repo/pkg"],
+        ),
+        // A new agent, which the user's own rules may not cover.
+        (
+            open,
+            r#"{"agent":{"mine":{"color":"red"}}}"#,
+            &["repo", "repo/pkg"],
+        ),
+        ("repo/.opencode/agent/mine.md", "Hi", &["repo", "repo/pkg"]),
+        // A person works in `pkg`, and the setting is at the top.
+        (open, on, &["repo", "repo/pkg"]),
+        // A file that is cut off may hold such a setting too.
+        (open, &on[..20], &["repo", "repo/pkg"]),
+        // Claude Code reads the main checkout's file in a worktree too.
+        (claude, CLAUDE_ON, &["repo", "repo/pkg", "worktree"]),
+        // What counts in the whole home is no setting of a project.
+        ("opencode.json", on, &[]),
+    ];
+    for (file, text, expected) in cases {
+        let home = unique_temp_dir("agent_settings_no_skills");
+        let folders = ["repo", "repo/pkg", "worktree"].map(|folder| home.join(folder));
+        for folder in &folders {
+            std::fs::create_dir_all(folder).unwrap();
+        }
+        write_in(&home, "repo/.git/worktrees/w/commondir", "../..");
+        write_in(&home, "worktree/.git", "gitdir: ../repo/.git/worktrees/w");
+        let known = folders.map(|folder| format!("[projects.{folder:?}]\ntrusted = true\n"));
+        write_in(&home, ".codex/config.toml", &known.concat());
+        write_in(&home, file, text);
+
+        let expected: Vec<_> = expected.iter().map(|folder| home.join(folder)).collect();
+        assert_eq!(discover_skill_projects(&home), expected, "{file}: {text}");
+        std::fs::remove_dir_all(&home).ok();
+    }
 }

@@ -291,7 +291,7 @@ fn claude_settings_save_preserves_other_keys_and_activity_can_restore_the_origin
     let original = br#"{ "theme": "dark", "model": "sonnet" }"#;
     std::fs::write(&path, original).unwrap();
     let rt = runtime_for(home.path(), None);
-    let revision = || {
+    let read_budget = || {
         listing(&rt, &ctx(), &ListingRequest::default())
             .unwrap()
             .listings
@@ -300,10 +300,8 @@ fn claude_settings_save_preserves_other_keys_and_activity_can_restore_the_origin
             .unwrap()
             .setting
             .unwrap()
-            .edit_revision
-            .unwrap()
     };
-    let first = revision();
+    let first = read_budget().edit_revision.unwrap();
     let id = save(
         &rt,
         &ctx(),
@@ -314,6 +312,7 @@ fn claude_settings_save_preserves_other_keys_and_activity_can_restore_the_origin
     )
     .unwrap()
     .unwrap();
+    assert_eq!(read_budget().current.as_deref(), Some("0.025"));
     let after: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         after,

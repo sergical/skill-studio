@@ -309,9 +309,9 @@ impl AgentRules {
                     .flatten()
                     .filter_map(|entry| {
                         let entry = entry.as_str()?;
-                        let sign = entry.len() - entry.trim_start_matches(['!', '+', '-']).len();
-                        let path = from_home(home, &entry[sign..]);
-                        Some(format!("{}{}", &entry[..sign], path.display()))
+                        let path = entry.trim_start_matches(['!', '+', '-']);
+                        let sign = entry.strip_suffix(path)?;
+                        Some(format!("{sign}{}", from_home(home, path).display()))
                     })
                     .collect(),
             ),
@@ -819,19 +819,13 @@ impl AgentSettings {
         add(&home, Some(&everywhere), in_home);
         for project in &self.projects {
             let place = project.canonical.as_path();
-            let (outer, outer_place) = if place.starts_with(real_home) {
-                (&home, Some(real_home))
-            } else {
-                (&everywhere, None)
+            let is_in_home = place.starts_with(real_home);
+            let outer = if is_in_home { &home } else { &everywhere };
+            let in_project = SkillException {
+                project: Some(project.lexical.clone()),
+                ..base.clone()
             };
-            let mut files = self.files.iter();
-            if files.any(|file| file.place.holds(Some(place)) != file.place.holds(outer_place)) {
-                let in_project = SkillException {
-                    project: Some(project.lexical.clone()),
-                    ..base.clone()
-                };
-                add(&decides(Some(place)), Some(outer), in_project);
-            }
+            add(&decides(Some(place)), Some(outer), in_project);
         }
         let unread = self.unread.iter();
         let unread = unread.filter(|(id, ..)| *id == agent.as_str());
