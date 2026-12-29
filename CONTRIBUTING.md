@@ -18,18 +18,20 @@ pnpm run tauri dev
 
 ## Local gate
 
-Before you open a pull request, run the full gate:
+Before you open a pull request, run the quick checks and the Rust tests for
+what you changed. CI runs the full suite on every pull request.
 
 ```bash
-pnpm run check
+pnpm run check:fast
+cargo test --workspace --all-features <test name>
 ```
 
 `pnpm install` turns on two git hooks. `.githooks/pre-commit` checks the format and
 lint of what the commit will contain (`bun fmt --check --staged`, `bun lint
 --staged`, rustfmt on each staged Rust file) and changes nothing. `.githooks/pre-push` runs
-`pnpm run check:fast`, which is the gate without the Rust tests. When Rust
-changed, it runs the full gate and the contract snapshots. When a workflow
-changed, it also runs zizmor. CI runs everything.
+`pnpm run check:fast`, which is every check except the Rust tests and the
+contract snapshots. When a workflow changed, it also runs zizmor. CI runs
+everything.
 
 For a small change, the scoped commands below are faster. Run the ones that
 match what you touched:

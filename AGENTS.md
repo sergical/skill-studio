@@ -258,10 +258,10 @@ an issue:
 1. Commit. The pre-commit hook checks the format and lint of what the commit
    will contain (under 1 s). It changes nothing; a failure names its fix
    (`pnpm run format`, `cargo fmt`).
-2. Push. The pre-push hook runs `pnpm run check:fast` (about 1 minute). When
-   Rust changed, it runs `pnpm run check` and the contract snapshots instead
-   (about 6 minutes). When a workflow changed, it also runs zizmor. Fix what
-   fails. Do not use `--no-verify`.
+2. Push. The pre-push hook runs `pnpm run check:fast`, and zizmor when a
+   workflow changed. Fix what fails. Do not use `--no-verify`. The hook runs no
+   Rust tests: run the ones for what you changed yourself, and leave the full
+   suite and the contract snapshots to CI, which blocks the merge if they fail.
 3. Open the PR with `.github/PULL_REQUEST_TEMPLATE.md`. Run
    `scripts/gate/gate risk --json` locally before enabling auto-merge, **and
    re-run it after every subsequent push**:
