@@ -12,8 +12,7 @@ import { addToast } from "./toast";
 const shellWord = (name: string) =>
   /^[\w.][\w.-]*$/.test(name) ? name : `'${name.replace(/'/g, `'\\''`)}'`;
 
-/** What an agent needs to finish the update of forks whose edits overlap upstream's. */
-function forkConflictPrompt(skillNames: string[]): string {
+export function forkConflictPrompt(skillNames: string[]): string {
   const one = skillNames.length === 1;
   return [
     `Finish updating my forked skill${one ? "" : "s"} in Skill Studio: ${skillNames.join(", ")}.`,

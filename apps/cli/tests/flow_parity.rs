@@ -643,6 +643,10 @@ esac
             std::fs::read_to_string(&guide).unwrap(),
             "A new upstream guide"
         );
+        // The app hides an update check that ran before this time.
+        let registry = std::fs::read(agents.join("skill-studio.json")).unwrap();
+        let registry: Value = serde_json::from_slice(&registry).unwrap();
+        assert!(registry["forks"]["editable"]["pulled_at"].is_string());
         let undo = pulled["event_id"].as_str().unwrap();
         let reverted = f.raw_with_env(
             &["restore", "--event-id", undo],

@@ -2456,6 +2456,13 @@ pub(crate) fn opencode_config_root(home: &Path) -> PathBuf {
     }
 }
 
+/// Whether a fork took a newer upstream after an update check ran.
+fn pulled_after(fork: &super::skill_fork_registry::ForkRecord, checked_at: &str) -> bool {
+    let time = |text: &str| DateTime::parse_from_rfc3339(text).ok();
+    let pulled = fork.pulled_at.as_deref().and_then(time);
+    matches!((pulled, time(checked_at)), (Some(pulled), Some(checked)) if pulled > checked)
+}
+
 /// Recompute registry, update, disable, and invocation fields on freshly
 /// assembled skills. Both full and targeted discovery use this same path.
 /// `pub(crate)` (rather than private) so a `commands.rs` test can rebuild
@@ -2588,12 +2595,13 @@ pub(crate) fn apply_skill_snapshot_overlays(
             let Some(state) =
                 skill_update_check::state_for_owner(update_store, owner_id, current_owner_ids)
                     .filter(|state| skill_update_check::has_update(state))
-                    // A pull outside the app, such as an agent's, moves the fork past the
-                    // version this check looked at.
+                    // A check says nothing about a fork pulled since, here or by an agent.
                     .filter(|state| {
                         deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::Fork
-                            || skill.fork.as_ref().map(|fork| &fork.base_commit)
-                                == state.installed_commit.as_ref()
+                            || !fork_registry
+                                .forks
+                                .get(&skill.name)
+                                .is_some_and(|fork| pulled_after(fork, &state.checked_at))
                     })
             else {
                 continue;
@@ -4771,6 +4779,7 @@ mod tests {
                 path: "skills/find-bugs".to_string(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
             },
         );
         registry.projects.get_or_insert_default().added = vec![project.clone()];
@@ -4883,7 +4892,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_pulled_outside_the_app_loses_its_update_before_the_next_check() {
+    fn a_fork_shows_its_update_until_it_is_pulled_after_the_check() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         let skill = home.join(".agents/skills/foo");
@@ -4906,11 +4915,12 @@ mod tests {
             }}
         });
         fs::write(&update_check_path, store.to_string()).unwrap();
-        let has_update_at = |base: &str| {
+        let now = Utc::now();
+        let has_update = |pulled_at: Option<DateTime<Utc>>| {
             let fork = serde_json::json!({ "version": 4, "forks": { "foo": {
                 "forked_at": "2026-01-01T00:00:00Z", "origin_tool": "dotagents",
                 "origin_source": "someorg/foo", "repo": "someorg/foo", "path": "skills/foo",
-                "declared_ref": null, "base_commit": base.repeat(40),
+                "declared_ref": null, "base_commit": "c".repeat(40), "pulled_at": pulled_at,
             }}});
             fs::write(home.join(".agents/skill-studio.json"), fork.to_string()).unwrap();
             let paths = BuildPaths {
@@ -4921,9 +4931,10 @@ mod tests {
             let (snapshot, _) = build_snapshot(&home, &mut index, paths, Utc::now()).unwrap();
             snapshot.skills[0].has_update
         };
-        assert!(has_update_at("a"));
-        // The pull can take a newer commit than the one the check found.
-        assert!(!has_update_at("c"));
+        // A skill checked before it was forked still has its update.
+        assert!(has_update(None));
+        assert!(has_update(Some(now - chrono::Duration::days(1))));
+        assert!(!has_update(Some(now + chrono::Duration::seconds(1))));
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code
@@ -7937,6 +7948,7 @@ resolved_commit = "old"
                 path: "skills/alpha".into(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
             },
         );
         super::super::skill_fork_registry::write_fork_registry(&home, &mut saved).unwrap();

@@ -2959,6 +2959,13 @@
             "type": "string",
             "x-untrusted": true
           },
+          "pulled_at": {
+            "description": "When Pull last moved `base_commit`. An update check made before then\ncompared an older version.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "repo": {
             "description": "Git source, or a GitHub slug for desktop-created records.",
             "type": "string",

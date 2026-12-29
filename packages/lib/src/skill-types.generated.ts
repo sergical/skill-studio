@@ -2051,6 +2051,11 @@ export interface ForkRecord {
    * changed.
    */
   base_commit: string;
+  /**
+   * When Pull last moved `base_commit`. An update check made before then
+   * compared an older version.
+   */
+  pulled_at?: string | null;
 }
 /**
  * What changed when the saved fork, local edits and upstream were compared.
