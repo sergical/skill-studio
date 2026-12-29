@@ -197,7 +197,7 @@ IGNORE
 
     if args.rust_artifacts:
         artifacts = [json.loads(line) for line in args.rust_artifacts.read_text().splitlines() if line.startswith('{')]
-        executables = {row['executable'] for row in artifacts if row.get('reason') == 'compiler-artifact' and row.get('executable') and row.get('profile', {}).get('test') and row['target']['name'] in {'skill_studio_lib', 'skill_studio_host', 'install', 'lease', 'write_contention', 'envelope', 'target_by_name'}}
+        executables = {row['executable'] for row in artifacts if row.get('reason') == 'compiler-artifact' and row.get('executable') and row.get('profile', {}).get('test') and row['target']['name'] in {'skill_studio_lib', 'skill_studio_host', 'integration'}}
         regressions = [
             ('home-guard', 'Refuse the OS home by identity, including a missing OS home, and accept a private test home.', 'test_home::setup_'),
             ('ambient-overrides', 'Ignore inherited agent-home overrides and leave a foreign library untouched.', 'inherited_agent_home_overrides_do_not_change_the_selected_library'),
