@@ -256,7 +256,7 @@ pub fn pack_add(
         } else {
             (req.skills.iter().cloned().collect(), Vec::new())
         };
-        let inventory = pack::scan(rt, ctx)?;
+        let inventory = crate::ops::scan_named_for_report(rt, ctx, names.iter().cloned())?;
         let mut steps: Vec<PackStep> = names
             .into_iter()
             .map(|name| {
