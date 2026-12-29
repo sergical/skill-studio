@@ -15,6 +15,8 @@ import { AgentIcon, agentLabels } from "../AgentIcon";
 import { DocsAgentTriggerContent } from "./DocsAgentTrigger";
 import { docsPageStyles } from "./docs-page-styles";
 
+import type { CopyCount } from "../site-click-counts";
+
 interface DocsAgentMenuProps {
   markdownPath: string;
 }
@@ -142,6 +144,7 @@ function DocsAgentMenu({ markdownPath }: DocsAgentMenuProps) {
               closeOnClick={false}
               onClick={() => void copyAgentPrompt(name)}
               className="docs-agent-item"
+              data-copy-count={"docs_prompt" satisfies CopyCount}
             >
               <MenuEntry icon={icon} label={name} detail={copyDetail(name)} />
             </DropdownMenuItem>
