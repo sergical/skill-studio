@@ -979,5 +979,6 @@ removal Skill Studio still shows it as a separate copy.
 
 Skill Studio sets `SKILLS_NO_CONFIG=1`, so a `skills.config.yaml` does not change the scope,
 agents or lock file of a run it starts. Turn telemetry off with `DISABLE_TELEMETRY=1`.
-The CLI checks an update against skills.sh's security audits and refuses one with a critical
-finding. An install passes `--yes`, which the CLI takes as agreement.
+For a skill from a public GitHub repo, the CLI checks an update against skills.sh's security
+audits and refuses one with a critical finding. It skips the check when `DISABLE_TELEMETRY`
+or `DO_NOT_TRACK` is set. An install passes `--yes`, which the CLI takes as agreement.

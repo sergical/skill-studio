@@ -1304,6 +1304,13 @@ fn prepare_update(
         folders_before = skill_folder_names(fs, &universal_root)?;
     }
     let replaced = replaced_folders(rt, req, &destination, &siblings);
+    // The CLI deletes these; an undo puts back each one that is gone.
+    let links = if req.method == InstallMethod::SkillsSh {
+        let name = crate::ops_remove::cli_sanitize_name(&req.skill.0);
+        crate::ops_remove::cli_shared_links(&rt.scope, fs, &req.scope, &name, &destination, &[])?
+    } else {
+        Vec::new()
+    };
     // Before the backup row, so a refusal writes nothing.
     refuse_changed_folders(rt, req, &replaced)?;
     let lock_row = lock_undo.as_ref().and_then(|lock| lock.previous.as_ref());
@@ -1325,7 +1332,12 @@ fn prepare_update(
         .entries
         .first()
         .and_then(|e| e.fingerprint.as_ref());
-    let mut inverse = crate::events::restore_backup_inverse(&destination, pre_fingerprint, None);
+    let mut inverse = crate::events::restore_backup_inverse_with_links(
+        &destination,
+        pre_fingerprint,
+        None,
+        &links,
+    );
     if let Some(lock) = &lock_undo {
         inverse["lock_row_undo"] = serde_json::json!(lock);
     }

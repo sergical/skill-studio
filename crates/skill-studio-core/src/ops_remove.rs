@@ -34,6 +34,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::dto::{DeploymentDto, RemoveOutcome, RemoveRequest};
 use crate::error::{CoreError, ErrorCode};
@@ -101,10 +104,17 @@ pub(crate) fn remove_cli_args_and_cwd(
 /// agent folders in [`crate::skills_cli_agents`] are backed up instead.
 const CLI_PROJECT_EXTRA_SKILL_DIRS: [&str; 2] = ["agent/skills", "data/skills"];
 
+#[allow(clippy::expect_used)]
+static NOT_IN_A_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}]+").expect("a fixed pattern"));
+#[allow(clippy::expect_used)]
+static NO_LETTER_BEFORE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|-)[\p{M}-]+").expect("a fixed pattern"));
+
 /// The CLI's `sanitizeName` (1.12.2, `dist/_chunks/diagnostics.mjs`): the folder name it
-/// deletes for a skill. A name without an ASCII letter or digit keeps its own letters. Two
-/// parts of that rule are left out: Unicode normalization, and a combining mark that Rust
-/// does not count as a letter (the CLI keeps it, this gives `-`).
+/// deletes for a skill. A name without an ASCII letter or digit keeps its own letters. Not
+/// copied: the CLI also composes accents (NFC). A folder it made has them composed already, and
+/// macOS finds the folder under either spelling.
 pub(crate) fn cli_sanitize_name(name: &str) -> String {
     let mut out = String::new();
     let mut in_run = false;
@@ -125,24 +135,18 @@ pub(crate) fn cli_sanitize_name(name: &str) -> String {
     if trimmed.contains(|c: char| c.is_ascii_alphanumeric()) {
         return trimmed;
     }
+    // One hyphen for each run of anything else; a combining mark cannot start a word.
     let lower = name.to_lowercase();
-    let words = lower.split(|c: char| !c.is_alphanumeric());
-    let mut own_letters = String::new();
-    for ch in words
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join("-")
-        .chars()
-    {
-        if own_letters.len() + ch.len_utf8() > 255 {
-            break;
-        }
-        own_letters.push(ch);
+    let words = NOT_IN_A_WORD.replace_all(&lower, "-");
+    let own_letters = NO_LETTER_BEFORE.replace_all(&words, "$1");
+    let mut end = own_letters.len().min(255);
+    while !own_letters.is_char_boundary(end) {
+        end -= 1;
     }
-    match (own_letters.trim_end_matches('-'), trimmed) {
-        ("", trimmed) if trimmed.is_empty() => "unnamed-skill".to_string(),
-        ("", trimmed) => trimmed,
-        (own_letters, _) => own_letters.to_string(),
+    match own_letters[..end].trim_end_matches('-') {
+        "" if trimmed.is_empty() => "unnamed-skill".to_string(),
+        "" => trimmed,
+        own_letters => own_letters.to_string(),
     }
 }
 
@@ -253,19 +257,9 @@ pub(crate) fn cli_agent_folder_backups(
     };
     let deleted = crate::skills_cli_agents::cli_removal_targets(home, scope, &name)
         .into_iter()
-        .chain(eve_subagents)
-        .map(|path| (path, false));
-    let unlinked = crate::skills_cli_agents::cli_unlink_targets(home, scope, &name)
-        .into_iter()
-        .map(|path| (path, true));
-    for (path, only_a_link_to_removed) in deleted.chain(unlinked) {
-        // skills CLI 1.12.2 reads `CLAUDE_CONFIG_DIR` and `GROK_HOME`, not `PI_CODING_AGENT_DIR`.
-        let path = match path.strip_prefix(home) {
-            Ok(relative) if matches!(scope, RootScope::Global) && !relative.starts_with(".pi") => {
-                normalized.global_root_path(relative)
-            }
-            _ => path,
-        };
+        .chain(eve_subagents);
+    for path in deleted {
+        let path = cli_folder(normalized, scope, path);
         // Before any fs call: the caller's link loop reads these paths next.
         if links.contains(&path)
             || (matches!(scope, RootScope::Global)
@@ -278,13 +272,6 @@ pub(crate) fn cli_agent_folder_backups(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(CoreError::io(&path, error)),
         };
-        if only_a_link_to_removed
-            && (facts.kind != FileKind::Symlink
-                || removed_real.is_none()
-                || fs.canonicalize(&path).ok() != removed_real)
-        {
-            continue;
-        }
         if facts.kind == FileKind::Symlink {
             let target = fs
                 .read_link(&path)
@@ -299,7 +286,65 @@ pub(crate) fn cli_agent_folder_backups(
         folder_reals.push(real);
         backups.folders.push(path);
     }
+    backups.links.extend(cli_shared_links(
+        normalized, fs, scope, &name, removed, links,
+    )?);
     Ok(backups)
+}
+
+/// Where the CLI looks for `path`, a folder of its table: it reads `CLAUDE_CONFIG_DIR` and
+/// `GROK_HOME`, but no env var that moves pi's or `OpenCode`'s folder.
+fn cli_folder(
+    normalized: &crate::scope::NormalizedScope,
+    scope: &RootScope,
+    path: PathBuf,
+) -> PathBuf {
+    match path.strip_prefix(&normalized.home.lexical) {
+        Ok(relative)
+            if matches!(scope, RootScope::Global)
+                && !relative.starts_with(".pi")
+                && !relative.starts_with(".config/opencode") =>
+        {
+            normalized.global_root_path(relative)
+        }
+        _ => path,
+    }
+}
+
+/// The links to the `shared` copy, as `(link, target)`, that a removal or an update by the CLI
+/// deletes in the folders of agents that read the shared folder. Skips those in `known`.
+/// `name` must be the CLI's sanitized folder name.
+pub(crate) fn cli_shared_links(
+    normalized: &crate::scope::NormalizedScope,
+    fs: &dyn ScopeFs,
+    scope: &RootScope,
+    name: &str,
+    shared: &Path,
+    known: &[PathBuf],
+) -> Result<Vec<(PathBuf, PathBuf)>, CoreError> {
+    let Ok(shared) = fs.canonicalize(shared) else {
+        return Ok(Vec::new());
+    };
+    let mut links = Vec::new();
+    for path in crate::skills_cli_agents::cli_unlink_targets(&normalized.home.lexical, scope, name)
+    {
+        let path = cli_folder(normalized, scope, path);
+        if known.contains(&path) {
+            continue;
+        }
+        let is_link = match fs.symlink_metadata(&path) {
+            Ok(facts) => facts.kind == FileKind::Symlink,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(CoreError::io(&path, error)),
+        };
+        if is_link && fs.canonicalize(&path).is_ok_and(|real| real == shared) {
+            let target = fs
+                .read_link(&path)
+                .map_err(|error| CoreError::io(&path, error))?;
+            links.push((path, target));
+        }
+    }
+    Ok(links)
 }
 
 /// The first symlink inside the real folder at `dir`, if any. A backup copy cannot hold a
@@ -1304,6 +1349,8 @@ mod tests {
             ("日本語 スキル".into(), "日本語-スキル".into()),
             ("Привет--мир-".into(), "привет-мир".into()),
             ("_日".into(), "日".into()),
+            ("हिन्दी".into(), "हिन्दी".into()),
+            ("ภาษา ไทย!".into(), "ภาษา-ไทย".into()),
         ];
         for (input, expected) in cases {
             assert_eq!(cli_sanitize_name(&input), expected, "input {input:?}");
