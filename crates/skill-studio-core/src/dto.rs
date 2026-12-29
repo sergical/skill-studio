@@ -1179,6 +1179,10 @@ pub struct AgentSetting {
     /// The settings file that decides.
     #[schemars(extend("x-untrusted" = true))]
     pub file: PathBuf,
+    /// The project of the copy, when the file is not for every project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub project: Option<PathBuf>,
 }
 
 /// Where an agent's settings have a skill otherwise than a change of it says.
@@ -1204,16 +1208,34 @@ pub struct SkillException {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub file: Option<PathBuf>,
+    /// The file could not be read, so a rule in it is not counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 impl SkillException {
+    /// Ends the headline of a change with `exceptions`.
+    pub fn headline(exceptions: &[Self]) -> &'static str {
+        if exceptions.iter().all(|by| by.unread) {
+            ""
+        } else {
+            ", but not everywhere"
+        }
+    }
+
     /// Whether the change holds nowhere, by a rule for everywhere.
     pub fn is_everywhere(&self) -> bool {
-        self.project.is_none() && !self.in_home && self.own_agents.is_empty()
+        self.project.is_none() && !self.in_home && self.own_agents.is_empty() && !self.unread
     }
 
     /// The sentence about `skill`. `agent` is the agent's name for people.
     pub fn sentence(&self, skill: &str, agent: &str) -> String {
+        let file = self.file.as_ref().map(|file| file.display());
+        if let Some(file) = file.as_ref().filter(|_| self.unread) {
+            return format!(
+                "Skill Studio could not read {file}, so it does not know what {agent} does with {skill} by the rules there."
+            );
+        }
         let who = match self.own_agents.as_slice() {
             [] => agent.to_owned(),
             [one] => format!("{agent}'s {one} agent"),
@@ -1232,10 +1254,10 @@ impl SkillException {
                 let in_home = " in your home folder and the projects in it";
                 self.in_home.then(|| in_home.to_owned())
             });
-        let by = self.file.as_ref().map(|file| {
+        let by = file.map(|file| {
             let to = if self.on { "on" } else { "off" };
             let there = if place.is_some() { " there" } else { "" };
-            format!(": {} turns it {to}{there}", file.display())
+            format!(": {file} turns it {to}{there}")
         });
         let (place, by) = (place.unwrap_or_default(), by.unwrap_or_default());
         format!("{who} {does} {skill}{place}{by}.")

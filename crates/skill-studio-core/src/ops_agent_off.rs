@@ -263,6 +263,9 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
         }
         refuse_plugin_copy(rt, &targets.inventory, req, false)?;
         let switch = switch_in(rt, &targets.inventory, req)?.ok_or_else(|| {
+            if let Some(why) = off_by_project(rt, skill, Some(&req.deployment_id), &req.agent) {
+                return why;
+            }
             CoreError::new(
                 ErrorCode::Unsupported,
                 format!(
@@ -424,6 +427,30 @@ fn already_off(rt: &Runtime, switch: &Switch) -> Option<String> {
         let (why, _) = switch.already(rt, false, &harness_label(rt, &switch.agent));
         format!("{} is {why}", switch.skill)
     })
+}
+
+/// Why a turn-on cannot reach a project's copy of `skill`, or only `only`:
+/// that project's own settings turn it off.
+pub(crate) fn off_by_project(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    only: Option<&crate::identity::DeploymentId>,
+    agent: &AgentId,
+) -> Option<CoreError> {
+    let by = skill
+        .deployments
+        .iter()
+        .filter(|copy| only.is_none_or(|id| *id == copy.id))
+        .flat_map(|copy| &copy.agent_settings)
+        .find(|by| by.agent == *agent && by.project.is_some())?;
+    Some(CoreError::new(
+        ErrorCode::Unsupported,
+        format!(
+            "{} turns this copy off for {}. Change it there by hand.",
+            by.file.display(),
+            harness_label(rt, agent)
+        ),
+    ))
 }
 
 pub(crate) struct Plan {

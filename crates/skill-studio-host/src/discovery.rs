@@ -665,7 +665,7 @@ pub fn discover_skill_projects(home: &Path) -> Vec<PathBuf> {
 /// history (Codex config, Claude Code and pi transcripts, Cursor workspace
 /// storage, `OpenCode`'s project records, and Grok Build's session folders),
 /// filtered to directories that exist and have at least one first-class
-/// agent's skill dir. Sorted and deduped.
+/// agent's skill dir, or a setting about skills. Sorted and deduped.
 fn discover_skill_projects_from(home: &Path, sources: &DiscoverySources) -> Vec<PathBuf> {
     discover_with_roots(home, sources, None)
 }
@@ -702,9 +702,10 @@ fn discover_with_roots(
             p.exists()
                 && !is_studio_scratch_path(home, p)
                 && !is_home_root(home, p)
-                && SKILL_DIR_MARKERS
+                && (SKILL_DIR_MARKERS
                     .iter()
                     .any(|marker| p.join(marker).exists())
+                    || skill_studio_core::harness_switch::project_sets_skills(&RealFs, p))
         })
         .collect()
 }
@@ -1201,11 +1202,12 @@ mod tests {
     }
 
     #[test]
-    fn projects_without_a_skill_dir_are_filtered_out() {
+    fn projects_without_a_skill_dir_count_only_for_a_setting_about_skills() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();
         let project = home.join("no-skills-here");
         fs::create_dir_all(&project).unwrap();
+        fs::write(project.join("opencode.json"), r#"{"model":"x"}"#).unwrap();
 
         fs::create_dir_all(home.join(".codex")).unwrap();
         fs::write(
@@ -1218,6 +1220,13 @@ mod tests {
         .unwrap();
 
         assert!(discover_skill_projects(home).is_empty());
+
+        // A file that is cut off may hold such a setting too.
+        let allow = r#"{"permission":{"skill":{"alpha":"allow"}}}"#;
+        for text in [allow, &allow[..20]] {
+            fs::write(project.join("opencode.json"), text).unwrap();
+            assert_eq!(discover_skill_projects(home), [project.as_path()], "{text}");
+        }
     }
 
     #[test]

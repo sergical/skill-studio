@@ -203,6 +203,10 @@
             "null"
           ],
           "x-untrusted": true
+        },
+        "unread": {
+          "description": "The file could not be read, so a rule in it is not counted.",
+          "type": "boolean"
         }
       },
       "required": [

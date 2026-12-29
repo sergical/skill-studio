@@ -1561,6 +1561,10 @@ export interface AgentSetting {
    * The settings file that decides.
    */
   file: string;
+  /**
+   * The project of the copy, when the file is not for every project.
+   */
+  project?: string | null;
 }
 /**
  * Where a parked copy came from.
@@ -3409,6 +3413,10 @@ export interface SkillException {
    * The settings file that decides; none when no rule does.
    */
   file?: string | null;
+  /**
+   * The file could not be read, so a rule in it is not counted.
+   */
+  unread?: boolean;
 }
 /**
  * Result of `turn_off_check`: what to show before the user confirms.

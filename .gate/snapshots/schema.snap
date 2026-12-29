@@ -62,6 +62,10 @@
               "null"
             ],
             "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -260,6 +264,10 @@
               "null"
             ],
             "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -505,6 +513,10 @@
               "null"
             ],
             "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1198,6 +1210,14 @@
           "file": {
             "description": "The settings file that decides.",
             "type": "string",
+            "x-untrusted": true
+          },
+          "project": {
+            "description": "The project of the copy, when the file is not for every project.",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-untrusted": true
           }
         },
@@ -4225,6 +4245,14 @@
           "file": {
             "description": "The settings file that decides.",
             "type": "string",
+            "x-untrusted": true
+          },
+          "project": {
+            "description": "The project of the copy, when the file is not for every project.",
+            "type": [
+              "string",
+              "null"
+            ],
             "x-untrusted": true
           }
         },
@@ -8475,6 +8503,10 @@
               "null"
             ],
             "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
           }
         },
         "required": [

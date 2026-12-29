@@ -12,12 +12,12 @@ use std::sync::Arc;
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
 use skill_studio_core::dto::{
-    AgentOffRequest, DeploymentDto, OpenSessions, RestoreRequest, ScanRequest,
+    AgentOffRequest, Completeness, DeploymentDto, OpenSessions, RestoreRequest, ScanRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops;
-use skill_studio_core::ops_agent_off::turn_off_check;
+use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent, turn_on_for_agent};
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::skill_health;
@@ -29,6 +29,8 @@ const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
 const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
 const OPENCODE: &str =
     "{\n  \"permission\": {\n    \"skill\": {\n      \"*\": \"ask\"\n    },\n    \"bash\": \"ask\"\n  }\n}\n";
+const CLAUDE_OFF: &str = r#"{"skillOverrides":{"alpha":"off"}}"#;
+const CLAUDE_ON: &str = r#"{"skillOverrides":{"alpha":"on"}}"#;
 const PI: &str =
     "{\n  \"theme\": \"dark\",\n  \"skills\": [\n    \"~/more-skills\",\n    \"!beta\"\n  ]\n}\n";
 const GROK: &str = "# mine\n[skills]\ndisabled = [\"beta\"] # too long\n\n[ui]\ntheme = \"dark\"\n";
@@ -984,5 +986,198 @@ fn undo_says_what_the_settings_do_after_it_not_what_it_meant_to_do() {
     let file = home.join(OPENCODE_DIR).join("opencode.jsonc");
     assert_eq!(switched.exceptions[0].file, Some(file));
     assert!(hidden_from(&rt).is_empty());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A home with `alpha` in it, and two projects, which have it too when
+/// `own_copies`.
+fn home_with_projects(tag: &str, own_copies: bool) -> (PathBuf, PathBuf, Runtime) {
+    let home = home(tag);
+    let projects = ["one", "two"].map(|name| home.join("work").join(name));
+    for project in &projects {
+        std::fs::create_dir_all(project).unwrap();
+        for folder in [".agents/skills/alpha", ".claude/skills/alpha"] {
+            if own_copies {
+                write_in(
+                    project,
+                    &format!("{folder}/SKILL.md"),
+                    "---\nname: alpha\ndescription: a skill\n---\nBody.\n",
+                );
+            }
+        }
+    }
+    let rt = runtime_with(&home, projects.to_vec());
+    let [one, _] = projects;
+    (home, one, rt)
+}
+
+/// What the scan says about `alpha` and `agent`: `place: off by file` for each
+/// copy its settings turn off where it is.
+fn said_of_alpha(rt: &Runtime, home: &Path, agent: &str) -> Vec<String> {
+    let agent = AgentId::parse_harness(agent).unwrap();
+    let name = |path: &Path| path.file_name().unwrap().to_string_lossy().into_owned();
+    let short = |path: &Path| path.strip_prefix(home).unwrap().display().to_string();
+    let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.iter();
+    let skill = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+    let mut said: Vec<String> = (skill.deployments.iter())
+        .flat_map(|copy| copy.agent_settings.iter().map(move |by| (copy, by)))
+        .filter(|(_, by)| by.agent == agent)
+        .map(|(copy, by)| {
+            let place = copy.root.scope.project().map_or("global".into(), name);
+            format!("{place}: off by {}", short(&by.file))
+        })
+        .collect();
+    said.sort();
+    said.dedup();
+    said
+}
+
+/// Flow: a person writes a setting about `alpha` in one of two projects that
+/// both have a copy, with the opposite, or nothing, in the agent's own settings.
+/// Expectation: the scan says what the agent does, as measured with Claude
+/// Code 2.1.358, `OpenCode` 2.6.7, pi 1.12.0, Codex 0.180.0 and Grok Build
+/// 1.0.122: the project's file wins in both directions where the agent reads
+/// one, and says nothing where it does not.
+/// A failure means the app says off where the agent loads the skill, or on
+/// where it does not.
+#[test]
+fn a_projects_settings_decide_what_loads_there() {
+    let pi_off = r#"{"skills":["!alpha"]}"#;
+    let codex_off = "[[skills.config]]\nname = \"alpha\"\nenabled = false\n";
+    let grok_off = "[skills]\ndisabled = [\"alpha\"]\n";
+    let open = (".config/opencode/opencode.json", "opencode.json");
+    // The agent, the settings, what the scan says.
+    type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
+    #[rustfmt::skip]
+    let cases: [Case<'_>; 10] = [
+        ("claude-code", &[(".claude/settings.json", CLAUDE_OFF), ("work/one/.claude/settings.local.json", CLAUDE_ON)],
+            &["global: off by .claude/settings.json", "two: off by .claude/settings.json"]),
+        // Both files of the project say off: the local one decides.
+        ("claude-code", &[("work/one/.claude/settings.json", CLAUDE_OFF), ("work/one/.claude/settings.local.json", CLAUDE_OFF)],
+            &["one: off by work/one/.claude/settings.local.json"]),
+        // An editor put a byte-order mark first.
+        ("claude-code", &[("work/one/.claude/settings.json", "\u{feff}{\"skillOverrides\":{\"alpha\":\"off\"}}")],
+            &["one: off by work/one/.claude/settings.json"]),
+        // `work/two` is a worktree of `work/one`, whose local file counts there.
+        ("claude-code", &[("work/one/.git/worktrees/two/commondir", "../..\n"), ("work/two/.git", "gitdir: ../one/.git/worktrees/two\n"),
+              ("work/two/.claude/settings.local.json", CLAUDE_ON), ("work/one/.claude/settings.local.json", CLAUDE_OFF)],
+            &["one: off by work/one/.claude/settings.local.json", "two: off by work/one/.claude/settings.local.json"]),
+        ("open-code", &[(open.0, OPENCODE_ALLOWS), ("work/one/opencode.jsonc", "// ours\n{\"permission\":{\"skill\":{\"alpha\":\"deny\"}}}")],
+            &["one: off by work/one/opencode.jsonc"]),
+        // Each list of pi is about the copies beside it.
+        ("pi", &[("work/one/.pi/settings.json", pi_off)], &["one: off by work/one/.pi/settings.json"]),
+        ("pi", &[(".pi/agent/settings.json", pi_off)], &["global: off by .pi/agent/settings.json"]),
+        ("codex", &[("work/one/.codex/config.toml", codex_off)], &[]),
+        ("grok-build", &[("work/one/.grok/config.toml", grok_off)], &[]),
+        ("grok-build", &[(".grok/config.toml", "[skills]\nignore = [\"~/work/one/.agents\", \"~/work/one/.claude\"]\n")],
+            &["one: off by .grok/config.toml"]),
+    ];
+    for (agent, files, expected) in cases {
+        let (home, _, rt) = home_with_projects("agent_settings_project", true);
+        for (file, text) in files {
+            write_in(&home, file, text);
+        }
+        assert_eq!(
+            said_of_alpha(&rt, &home, agent),
+            expected,
+            "{agent}: {files:?}"
+        );
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: a person turns `alpha` off and on everywhere, while one
+/// project's settings say otherwise.
+/// Expectation: each answer, also "already off", the check before and the
+/// undo after, names that project and that file, and not the other project.
+/// A failure means the person is told it is off where the agent still loads
+/// it.
+#[test]
+fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
+    let (agent, file) = ("claude-code", ".claude/settings.json");
+    let (home, one, rt) = home_with_projects("agent_settings_exceptions", false);
+    let names_it = |said: &str, turns: &str| {
+        assert!(
+            said.contains(&one.join(file).display().to_string())
+                && said.contains(&format!("turns it {turns} there"))
+                && !said.contains("work/two"),
+            "{agent}: {said}"
+        );
+    };
+    let request = request(agent);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.iter();
+    let alpha = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+    let mut copies = alpha.deployments.iter();
+    let own = copies.find(|copy| copy.path.starts_with(home.join(".claude")));
+    let global = AgentOffRequest {
+        deployment_id: own.unwrap().id.clone(),
+        agent: AgentId::from(agent),
+    };
+
+    write_in(&one, file, CLAUDE_ON);
+    let check = turn_off_check(&rt, &ctx(), &global).unwrap();
+    assert_eq!(
+        check.exceptions[0].file,
+        Some(one.join(file)),
+        "{agent}: check"
+    );
+    let answer = agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
+    names_it(&answer.warnings.join(" "), "on");
+    let again = agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
+    names_it(&again.unchanged[0].why, "on");
+    let refused = turn_off_for_agent(&rt, &ctx(), &global).unwrap_err();
+    names_it(&refused.message, "on");
+
+    write_in(&one, file, CLAUDE_OFF);
+    let undone = writes::undo(
+        &rt,
+        &ctx(),
+        &UndoRequest {
+            handle: undo_id(&answer),
+            force: false,
+            detail: Default::default(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+    names_it(&undone.warnings.join(" "), "off");
+    let already = agent_writes::turn_on(&rt, &ctx(), &request).unwrap();
+    names_it(&already.unchanged[0].why, "off");
+    agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
+    let on = turn_on_for_agent(&rt, &ctx(), &global).unwrap();
+    assert_eq!(on.exceptions[0].file, Some(one.join(file)), "{agent}: on");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a project's settings file ends half way, as after a crash of the
+/// editor that wrote it.
+/// Expectation: the scan is partial and names the file, as it names a folder
+/// it cannot read, and a turn-off names it too.
+/// A failure means the app shows its best guess as the whole truth.
+#[test]
+fn the_scan_names_a_settings_file_it_cannot_read() {
+    let (home, one, rt) = home_with_projects("agent_settings_unread", false);
+    write_in(
+        &one,
+        ".claude/settings.json",
+        r#"{"skillOverrides":{"alpha":"#,
+    );
+
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+
+    let file = one.join(".claude/settings.json");
+    assert_eq!(inventory.completeness, Completeness::Partial);
+    assert!(
+        inventory.unread_roots.contains(&file),
+        "{:?}",
+        inventory.unread_roots
+    );
+    let name = file.display().to_string();
+    let mut said = inventory.observations.iter().map(|each| &each.message);
+    assert!(said.any(|message| message.contains(&name)));
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap();
+    assert!(off.warnings[0].contains(&name), "{off:?}");
     std::fs::remove_dir_all(&home).ok();
 }

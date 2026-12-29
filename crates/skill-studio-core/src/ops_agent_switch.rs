@@ -360,11 +360,13 @@ impl Switch {
     /// not. False beside it when there is such a place.
     pub(crate) fn already(&self, rt: &Runtime, on: bool, agent: &str) -> (String, bool) {
         let said = format!("already {} for {agent}", if on { "on" } else { "off" });
-        let notes = exception_notes(rt, &self.skill, &self.exceptions(rt, on));
+        let exceptions = self.exceptions(rt, on);
+        let notes = exception_notes(rt, &self.skill, &exceptions);
         if notes.is_empty() {
             return (said, true);
         }
-        let said = format!("{said}, but not everywhere. {}", notes.join(" "));
+        let except = SkillException::headline(&exceptions);
+        let said = format!("{said}{except}. {}", notes.join(" "));
         (said, false)
     }
 
@@ -444,7 +446,8 @@ impl Switch {
         if let Some(closed) = self.closed(rt, true) {
             return Err(closed);
         }
-        let (next, edits) = self.edit(rt, &current_text(rt, &self.file(rt)), true)?;
+        let now = settings::file_contents(rt, &self.file(rt))?.unwrap_or_default();
+        let (next, edits) = self.edit(rt, &now, true)?;
         self.refuse_shared_name(rt, &edits)?;
         Ok(exceptions_with(rt, &self.agent, &self.copies, &next, false))
     }
