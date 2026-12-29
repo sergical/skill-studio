@@ -68,7 +68,7 @@
           "aggregates": ["failure_rate()"],
           "columns": [],
           "fields": ["failure_rate()"],
-          "conditions": "span.op:process.run span.description:[npx.skills,npx.dotagents]",
+          "conditions": "span.op:process.run span.description:[npx.skills,node.skills,npx.dotagents]",
           "orderby": ""
         }
       ],

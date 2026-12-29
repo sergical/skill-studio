@@ -52,6 +52,7 @@ mod ids;
 mod lease;
 mod opencode_db;
 mod opencode_guidance;
+mod own_skills_cli;
 mod pack_remote;
 mod pack_restore;
 pub use pack_restore::pack_restore;
@@ -103,6 +104,7 @@ pub use history::{
 pub use ids::UlidIds;
 pub use lease::FileLease;
 pub use opencode_db::opencode_databases;
+pub use own_skills_cli::keep_own_skills_cli;
 pub use pack_remote::GitPackRemote;
 pub use saved_update_check::{desktop_update_check_path, UPDATE_CHECK_VERSION};
 pub use sink::NoopSink;

@@ -1654,6 +1654,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
         )
     });
     run_startup_doctor_pass(&app);
+    std::thread::spawn(super::core_runtime::keep_own_skills_cli);
 
     let mut last_invocations_rebuild = Instant::now();
     let mut retry_not_before: Option<Instant> = None;
