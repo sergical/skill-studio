@@ -538,6 +538,29 @@ pub trait ScopeFs: Send + Sync {
     /// Flushes a directory's own entry (its listing), so a create, rename,
     /// or removal inside it is durable, not only the thing it named.
     fn fsops_fsync_dir(&self, path: &Path) -> std::io::Result<()>;
+    /// Hands a folder's listing to the drive, which on macOS may still hold
+    /// it in memory that a power cut clears. It is durable only after a later
+    /// [`Self::fsops_fsync_file`] or [`Self::fsops_fsync_dir`] on the same
+    /// drive returns, so call one before anything refers to it. The default
+    /// flushes in full.
+    fn fsops_write_out_dir(&self, path: &Path) -> std::io::Result<()> {
+        self.fsops_fsync_dir(path)
+    }
+    /// Writes a brand-new file and hands it to the drive, with the limits of
+    /// [`Self::fsops_write_out_dir`]. `mode` as in
+    /// [`Self::fsops_write_new_file_with_mode`]; `None` leaves it to the umask.
+    fn fsops_write_out_new_file(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        mode: Option<u32>,
+    ) -> std::io::Result<()> {
+        match mode {
+            Some(mode) => self.fsops_write_new_file_with_mode(path, bytes, mode)?,
+            None => self.fsops_write_new_file(path, bytes)?,
+        }
+        self.fsops_fsync_file(path)
+    }
     /// Creates one directory. Fails when the parent does not already exist,
     /// unlike [`Self::create_dir_all`].
     fn fsops_create_dir(&self, path: &Path) -> std::io::Result<()>;

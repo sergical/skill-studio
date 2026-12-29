@@ -434,7 +434,7 @@ pub fn pack_list_with_commands(
     include_commands: bool,
 ) -> Result<PackReport, CoreError> {
     rt.run(Operation::PackList, ctx, || {
-        build(
+        report_only(
             rt,
             ctx,
             req.project_path.as_deref(),
@@ -442,7 +442,6 @@ pub fn pack_list_with_commands(
             requested_remote(req.remote, remote)?.map(Sources::All),
             include_commands,
         )
-        .map(|(report, _)| report)
     })
 }
 
@@ -454,7 +453,7 @@ pub fn pack_show(
     remote: Option<&dyn PackRemote>,
 ) -> Result<PackReport, CoreError> {
     rt.run(Operation::PackShow, ctx, || {
-        let (report, _) = build(
+        let report = report_only(
             rt,
             ctx,
             req.project_path.as_deref(),
@@ -529,7 +528,24 @@ pub(crate) enum Sources<'a> {
     Updates(&'a dyn PackRemote),
 }
 
-/// The packs and the scan they came from.
+/// The packs, from a scan that reads only each `SKILL.md`. For answers that
+/// change nothing: without folder hashes the scan cannot recognize a copy
+/// Skill Studio installed, so remove and switch source use [`build`].
+fn report_only(
+    rt: &Runtime,
+    ctx: &OpContext,
+    project_path: Option<&Path>,
+    source: Option<&str>,
+    sources: Option<Sources<'_>>,
+    include_commands: bool,
+) -> Result<PackReport, CoreError> {
+    let inventory = crate::ops::scan_metadata_for_report(rt, ctx)?;
+    installed_from(rt, ctx, inventory, project_path, source)?
+        .report(rt, ctx, sources, include_commands)
+        .map(|(report, _)| report)
+}
+
+/// The packs and the full scan they came from.
 pub(crate) fn build(
     rt: &Runtime,
     ctx: &OpContext,
@@ -554,7 +570,16 @@ pub(crate) fn read_installed(
     project_path: Option<&Path>,
     source: Option<&str>,
 ) -> Result<InstalledPacks, CoreError> {
-    let inventory = scan(rt, ctx)?;
+    installed_from(rt, ctx, scan(rt, ctx)?, project_path, source)
+}
+
+fn installed_from(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: Inventory,
+    project_path: Option<&Path>,
+    source: Option<&str>,
+) -> Result<InstalledPacks, CoreError> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let mut entries = Vec::new();
     for (scope, root) in selected_scopes(rt, project_path)? {
@@ -1109,6 +1134,7 @@ fn local_forks(
             OriginTool::Dotagents => PackKind::Dotagents,
         };
         let git_url = crate::ops_fork::scope_git(&fork.repo).ok();
+        let ref_pin = crate::ops_fork::followed_ref(fork.declared_ref.as_deref());
         let recorded_hash = fs
             .canonicalize(&base_root.join(name).join("base"))
             .ok()
@@ -1118,7 +1144,7 @@ fn local_forks(
             key: PackKey {
                 kind,
                 source: fork.origin_source,
-                ref_pin: fork.declared_ref,
+                ref_pin: ref_pin.map(str::to_owned),
             },
             git_url,
             scope: RootScope::Global,
@@ -1248,7 +1274,7 @@ fn pack(
     let pinned = key
         .ref_pin
         .as_deref()
-        .is_some_and(|r| r.len() == 40 && r.bytes().all(|b| b.is_ascii_hexdigit()));
+        .is_some_and(crate::ops_fork::is_full_commit);
     let upstream = match (remote, &git_url) {
         (None, _) => Err(RemoteState::NotChecked),
         (Some(_), None) => Err(RemoteState::NoGitSource),

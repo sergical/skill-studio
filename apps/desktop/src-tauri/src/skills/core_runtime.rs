@@ -144,6 +144,15 @@ pub(super) fn build_runtime_for_projects(projects: &[PathBuf]) -> Result<Runtime
     build_runtime_for_projects_at(&home, &data_root(), dirs, projects)
 }
 
+/// `rt` for a command that only reads: its scan opens only the skill folders
+/// that changed since the app last read them. A write, a dry run, a repair
+/// proposal or a confirm step must not use it: a change is planned on facts
+/// read from disk in the same call.
+pub(super) fn for_read_only_command(mut rt: Runtime) -> Runtime {
+    rt.ports.scan_memo = Some(super::skill_refresh::desktop_scan_memo());
+    rt
+}
+
 /// An explicitly selected folder may belong to a teammate who has never opened it in an agent.
 pub(super) fn build_runtime_write_in_project(project: &Path) -> Result<Runtime, String> {
     let home = dirs::home_dir().ok_or("Could not find home directory")?;
