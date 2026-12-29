@@ -7,9 +7,7 @@
 //! copy acts on it; a name that matches more than one lists them and asks
 //! for `--id`.
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -429,7 +427,7 @@ fn inherited_agent_home_overrides_do_not_change_the_selected_library() {
     child
         .args([
             "--exact",
-            "inherited_agent_home_overrides_do_not_change_the_selected_library",
+            "target_by_name::inherited_agent_home_overrides_do_not_change_the_selected_library",
             "--nocapture",
         ])
         .env(CHILD_HOME, &home);

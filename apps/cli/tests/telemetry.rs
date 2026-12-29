@@ -4,9 +4,7 @@
 //! sending run says so on stderr. Opting out, a saved off, and each
 //! environment switch send nothing.
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};

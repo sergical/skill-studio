@@ -9,8 +9,8 @@
 //! [`skill_studio_core::testing::fixtures::all`] is materialized to a real
 //! temp directory through `skill-studio-host`'s `RealFs`, diagnosed, and
 //! normalized (temp root -> `$HOME`), then compared against a committed
-//! golden file. `UPDATE_GOLDENS=1 cargo test -p skill-studio-core --test
-//! diagnosis_golden` regenerates them.
+//! golden file. `UPDATE_GOLDENS=1 cargo test --workspace --all-features
+//! diagnosis_golden::` regenerates them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;

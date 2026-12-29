@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 fn cli_bin() -> std::path::PathBuf {
     std::env::var_os("SKILL_STUDIO_TEST_BINARY").map_or_else(

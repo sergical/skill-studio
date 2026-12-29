@@ -6,9 +6,7 @@
 //! `skill-studio mcp` serves MCP over stdio: stdout carries JSON-RPC and
 //! nothing else.
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;

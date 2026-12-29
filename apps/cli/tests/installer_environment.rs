@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 
 use serde_json::json;
 use std::path::{Path, PathBuf};

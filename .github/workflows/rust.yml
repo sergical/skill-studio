@@ -47,6 +47,12 @@ jobs:
       # another. Same 2249 tests, and the workspace has no doctests. One build
       # shape (--all-features) for every step, as `pnpm run check` uses.
       - run: cargo nextest run --workspace --all-features --no-fail-fast
+      - name: Repeat isolated CLI and MCP home tests
+        run: |
+          for attempt in $(seq 1 10); do
+            cargo test --workspace --all-features envelope::home_flag_writes_nothing_outside_the_given_directory -- --exact
+            cargo test --workspace --all-features skill_studio_home_env_var_never_touches_the_real_data_root -- --exact
+          done
       # The generated TypeScript wire types come from the `schema` Rust binary,
       # so the drift check lives here, next to the toolchain that builds it.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
