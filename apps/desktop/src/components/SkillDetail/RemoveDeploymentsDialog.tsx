@@ -21,7 +21,7 @@ import {
   skillRemovalAvailability,
   skillRemovalDescription,
 } from "../../lib/skill-lifecycle-target";
-import { removeSkillsBehindPage } from "../SkillList/skill-removal";
+import { removeFromSkillPage } from "../SkillList/skill-removal";
 import type { SkillLifecycleScopeSelection } from "../../lib/skill-lifecycle-target";
 import type { Deployment, InstalledSkill } from "@skill-studio/lib";
 
@@ -31,6 +31,7 @@ export function RemoveDeploymentsDialog({
   projectPath,
   deployment,
   onClose,
+  onRemoved,
 }: {
   skill: InstalledSkill;
   /** "Global" or the project folder's name - what the section this came from is called. */
@@ -40,6 +41,8 @@ export function RemoveDeploymentsDialog({
   /** Exact independent Copy selected from a Locations row. */
   deployment?: Deployment;
   onClose: () => void;
+  /** Leaves the skill page, when the removal takes the last copy. */
+  onRemoved: () => void;
 }) {
   const skillName = skill.name;
   const selection: SkillLifecycleScopeSelection = {
@@ -65,9 +68,7 @@ export function RemoveDeploymentsDialog({
     if (!removalAvailability.available) return;
     const { preview } = removalAvailability;
     onClose();
-    void removeSkillsBehindPage({ applicable: [skill], skipped: [] }, () => [
-      { selection, preview },
-    ]);
+    removeFromSkillPage(skill, { selection, preview }, onRemoved);
   };
 
   return (

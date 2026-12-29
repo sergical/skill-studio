@@ -41,6 +41,7 @@ use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 use skill_studio_lib::open_event_store_at;
+use skill_studio_lib::skills::commands::remove_batch_with_runtime;
 use skill_studio_lib::skills::core_runtime::{
     build_runtime_write_at_with_search_dirs, history_db_path, process_path_search_dirs,
 };
@@ -50,7 +51,7 @@ use skill_studio_lib::skills::event_commands::{
 use skill_studio_lib::skills::event_store::{
     allocate_id, fingerprint_path, EventDraft, EventStatus, EventStore, InverseOp,
 };
-use skill_studio_lib::skills::skill_dto::SkillEventDto;
+use skill_studio_lib::skills::skill_dto::{LifecycleTarget, SkillEventDto};
 use skill_studio_lib::skills::skill_park::park_with_runtime;
 use skill_studio_lib::skills::test_support::{
     record_legacy_conversion_and_turn_off, record_legacy_independent_copy,
@@ -59,6 +60,8 @@ use skill_studio_lib::skills::test_support::{
 
 const UNIVERSAL_ROOT_RELATIVE: &str = ".agents/skills";
 const CLAUDE_ROOT_RELATIVE: &str = ".claude/skills";
+/// A file the fake `npx skills` cannot delete.
+const CANNOT_DELETE: &str = "locked.md";
 
 fn data_root_for(home: &Path) -> PathBuf {
     home.join(".skill-studio")
@@ -131,7 +134,7 @@ fn lock_has_skill(home: &Path, skill: &str) -> bool {
 /// row - the same three side effects
 /// `crates/skill-studio-core/tests/remove.rs`'s own `FakeNpxSpawner` has,
 /// trimmed to only the `remove` branch since this file never installs
-/// through the CLI.
+/// through the CLI. A folder that holds [`CANNOT_DELETE`] keeps that file.
 struct FakeNpxRemoveSpawner {
     home: PathBuf,
     recorded: Mutex<Vec<Vec<String>>>,
@@ -151,16 +154,25 @@ impl ProcessSpawner for FakeNpxRemoveSpawner {
             .iter()
             .position(|a| a == "remove")
             .expect("this fixture only ever removes");
-        let name = spec.args[idx + 1].clone();
-        std::fs::remove_dir_all(cwd.join(UNIVERSAL_ROOT_RELATIVE).join(&name)).ok();
-        std::fs::remove_file(cwd.join(CLAUDE_ROOT_RELATIVE).join(&name)).ok();
-        let lock_path = cwd.join(".agents").join(".skill-lock.json");
-        if let Ok(bytes) = std::fs::read(&lock_path) {
-            if let Ok(mut doc) = serde_json::from_slice::<serde_json::Value>(&bytes) {
-                if let Some(skills) = doc.get_mut("skills").and_then(|v| v.as_object_mut()) {
-                    skills.remove(&name);
+        for name in spec.args[idx + 1..]
+            .iter()
+            .take_while(|arg| !arg.starts_with('-'))
+        {
+            let folder = cwd.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+            std::fs::remove_file(cwd.join(CLAUDE_ROOT_RELATIVE).join(name)).ok();
+            if folder.join(CANNOT_DELETE).exists() {
+                std::fs::remove_file(folder.join("SKILL.md")).ok();
+                continue;
+            }
+            std::fs::remove_dir_all(folder).ok();
+            let lock_path = cwd.join(".agents").join(".skill-lock.json");
+            if let Ok(bytes) = std::fs::read(&lock_path) {
+                if let Ok(mut doc) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    if let Some(skills) = doc.get_mut("skills").and_then(|v| v.as_object_mut()) {
+                        skills.remove(name);
+                    }
+                    let _ = std::fs::write(&lock_path, serde_json::to_vec(&doc).unwrap());
                 }
-                let _ = std::fs::write(&lock_path, serde_json::to_vec(&doc).unwrap());
             }
         }
         Ok(ProcessOutput {
@@ -286,6 +298,57 @@ fn desktop_remove_of_a_skills_sh_skill_appears_in_history_and_undo_restores_fold
     );
 
     let _ = outcome;
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// The CLI deletes one skill, and only part of the other. Fails if the answer
+/// names no event for the half-removed skill, or if the toast's one Undo does
+/// not bring back both skills with their links and lock rows.
+#[test]
+fn one_undo_after_a_selection_bar_remove_brings_back_the_removed_and_the_half_removed_skill() {
+    let home = unique_temp_dir("undo_remove_batch");
+    std::fs::create_dir_all(&home).unwrap();
+    let data_root = data_root_for(&home);
+    let skills = ["alpha", "beta"];
+    for skill in skills {
+        parkable_skill(&home, skill);
+        mark_skills_sh(&home, skill);
+    }
+    let folder = |skill: &str| home.join(UNIVERSAL_ROOT_RELATIVE).join(skill);
+    std::fs::write(folder("beta").join(CANNOT_DELETE), "stays").unwrap();
+    let rt = runtime_with_fake_spawner(&home, &data_root);
+    let targets = skills.map(|skill| LifecycleTarget {
+        deployment_id: Some(resolve_universal_deployment_id(&rt, skill).0),
+        owner_id: None,
+    });
+
+    let (results, changed) =
+        remove_batch_with_runtime(&rt, &targets, || Err("not needed".into())).unwrap();
+
+    assert_eq!(
+        results.iter().map(|r| r.error.is_some()).collect::<Vec<_>>(),
+        [false, true],
+        "{results:?}"
+    );
+    assert_eq!(changed, skills);
+    assert!(!folder("alpha").exists() && !folder("beta").join("SKILL.md").exists());
+
+    let half_removed = results[1].event_id.clone().unwrap();
+    let (undone, names) = restore_events_with_runtime(
+        &home,
+        &data_root,
+        &home.join("app_data"),
+        &[half_removed],
+    )
+    .unwrap();
+
+    assert_eq!(undone[0].error, None);
+    assert_eq!(names, skills);
+    for skill in skills {
+        assert!(folder(skill).join("SKILL.md").exists(), "{skill}");
+        assert!(home.join(CLAUDE_ROOT_RELATIVE).join(skill).exists());
+        assert!(lock_has_skill(&home, skill));
+    }
     std::fs::remove_dir_all(&home).ok();
 }
 

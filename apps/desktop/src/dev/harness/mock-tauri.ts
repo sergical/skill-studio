@@ -147,8 +147,9 @@ interface HarnessControl {
   releaseUpdateCommands(): void;
   /** Makes a fork's pulls wait in a draft until it is resolved. */
   holdPull(skill: string, held: boolean): void;
-  /** Makes every removal of the skill fail with `reason`, as a folder the CLI cannot delete does. */
-  refuseRemoval(skill: string, reason: string): void;
+  /** Makes every removal of the skill fail with `reason`, as a folder the CLI cannot delete does.
+   * With `partly`, the links to the folder are gone by then, and Undo can bring them back. */
+  refuseRemoval(skill: string, reason: string, partly?: boolean): void;
 }
 
 declare global {
@@ -930,21 +931,49 @@ export function installMockTauri(
     return item;
   }
 
-  const refusedRemovals = new Map<string, string>();
+  const refusedRemovals = new Map<string, { reason: string; partly: boolean }>();
+  /** The removals of one call, oldest first, by each one's event id: Undo of any undoes them all. */
+  const removalBatches = new Map<string, SkillEvent[]>();
 
-  /** Takes the skill `target` names out of the snapshot in memory; the caller publishes it once. */
+  /** Takes the copy `target` names, and the links to it, out of the snapshot in memory; the caller
+   * publishes it once. Every other copy of the skill stays. `error` is set when the copy stays too
+   * and only its links went. */
   function removeInMemory(target: z.infer<typeof lifecycleTarget>) {
     const name = skillNameForTarget(target);
     const refusal = refusedRemovals.get(name);
-    if (refusal) throw new Error(refusal);
-    const removed = currentSnapshot.skills.find((s) => s.name === name);
+    if (refusal && !refusal.partly) throw new Error(refusal.reason);
+    const before = currentSnapshot.skills.find((s) => s.name === name);
+    const copy = updateCopy(target, name);
+    if (!before || !copy) throw new Error(`The scan found no copy for ${JSON.stringify(target)}.`);
+    const deployments = before.deployments.filter(
+      (d) =>
+        (d !== copy || refusal !== undefined) &&
+        !(d.backing.kind === "linked-to" && d.backing.deployment_id === copy.id),
+    );
+    const after = deployments.length > 0 ? { ...before, deployments } : null;
     currentSnapshot = {
       ...currentSnapshot,
-      skills: currentSnapshot.skills.filter((s) => s.name !== name),
+      skills: currentSnapshot.skills.flatMap((s) => (s.name === name ? (after ?? []) : s)),
     };
     const event = recordEvent("remove", name, true);
-    if (removed) rememberInverse(event.id, removed, null);
-    return { event, name, removed };
+    if (refusal) event.status = "failed";
+    rememberInverse(event.id, before, after);
+    return { event, name, copy, error: refusal?.reason ?? null };
+  }
+
+  /** Mirrors `ops::remove_batch`: one result per target, in the order they were sent. */
+  function removeEachInMemory(targets: z.infer<typeof lifecycleTarget>[]): BulkTargetResult[] {
+    const batch: SkillEvent[] = [];
+    return targets.map((target) => {
+      try {
+        const { event, error } = removeInMemory(target);
+        batch.push(event);
+        removalBatches.set(event.id, batch);
+        return { error, event_id: event.id };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error), event_id: null };
+      }
+    });
   }
 
   /** Puts back what `event` took out, in memory; the caller publishes it once. */
@@ -1933,7 +1962,10 @@ export function installMockTauri(
                 const event = events.find((each) => each.id === id);
                 if (!event?.restorable) throw new Error(`harness: event ${id} cannot be restored`);
                 if (event.kind === "remove") {
-                  restoreInMemory(event);
+                  const batch = removalBatches.get(id) ?? [event];
+                  for (const each of [...batch].reverse()) {
+                    if (each.restorable) restoreInMemory(each);
+                  }
                   return event;
                 }
                 return moveCopiesInMemory(
@@ -1955,19 +1987,19 @@ export function installMockTauri(
         case "remove_skills": {
           const targets = z.array(lifecycleTarget).parse(payload.targets);
           if (commandGate) await commandGate.promise;
-          const results = targets.map((target) => moveResult(() => removeInMemory(target).event));
-          if (results.some((result) => result.error === null)) await publish(currentSnapshot);
+          const results = removeEachInMemory(targets);
+          if (results.some((result) => result.event_id !== null)) await publish(currentSnapshot);
           return results;
         }
         case "remove_skill": {
           const target = lifecycleTarget.parse(payload.target);
           if (commandGate) await commandGate.promise;
-          const { event, name, removed } = removeInMemory(target);
+          const { event, name, copy, error } = removeInMemory(target);
           await publish(currentSnapshot);
+          if (error) throw new Error(error);
           return {
             event_id: event.id,
-            deployment_id:
-              target.deployment_id ?? removed?.deployments[0]?.id ?? `dep:v1/mock/${name}`,
+            deployment_id: copy.id,
             skill: name,
             tree_hash_before: "mock-tree-hash",
             quarantine_path: null,
@@ -2473,8 +2505,8 @@ export function installMockTauri(
       if (held) heldPulls.add(skill);
       else heldPulls.delete(skill);
     },
-    refuseRemoval: (skill, reason) => {
-      refusedRemovals.set(skill, reason);
+    refuseRemoval: (skill, reason, partly = false) => {
+      refusedRemovals.set(skill, { reason, partly });
     },
     publishBackgroundStatus,
     publishActivity,

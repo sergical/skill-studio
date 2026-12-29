@@ -485,13 +485,16 @@ export function skillRemovalEmptiesSkill(
   skill: SkillLifecycleView,
   removals: SkillLocationRemoval[],
 ): boolean {
-  return skill.deployments.every((deployment) =>
-    removals.some(
-      ({ selection, preview }) =>
-        deployment.scope === selection.scope &&
-        (selection.scope === "global" || deployment.project_path === selection.projectPath) &&
-        !preview.staying.includes(deployment),
-    ),
+  return skill.deployments.every(
+    (deployment) =>
+      // Only uninstalling its plugin removes a plugin copy.
+      !deployment.plugin &&
+      removals.some(
+        ({ selection, preview }) =>
+          deployment.scope === selection.scope &&
+          (selection.scope === "global" || deployment.project_path === selection.projectPath) &&
+          !preview.staying.includes(deployment),
+      ),
   );
 }
 

@@ -54,9 +54,11 @@ interface PendingEditedUpdate {
   checkedFolders: ExpectedFolder[];
 }
 
-/** `onFinished(hadFailures)` lets the caller clear the selection unless something failed. */
+/** `onFinished(hadFailures)` lets the caller clear the selection unless something failed.
+ * `readerSkill` finds the skill with its plugin copies, which the rows leave out. */
 export function useSkillBulkActions(
   onFinished: (hadFailures: boolean) => void,
+  readerSkill?: (name: string) => InstalledSkill | undefined,
 ): UseSkillBulkActions {
   const addToast = useAppStore((state) => state.addToast);
   const skillLocalEdits = useAppStore((state) => state.skillLocalEdits);
@@ -143,7 +145,7 @@ export function useSkillBulkActions(
     if (plan.applicable.length === 0) return;
     if (action.kind === "remove") {
       onFinished(false);
-      await removeSkillsBehindPage(plan, skillRemovalChoices);
+      await removeSkillsBehindPage(plan, skillRemovalChoices, readerSkill);
       return;
     }
     if (action.kind === "update") {

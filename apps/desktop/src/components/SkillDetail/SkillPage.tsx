@@ -345,7 +345,11 @@ export function SkillPage({
             />
 
             {visibility}
-            <SkillLocationsCard skill={skill} onCompareCopies={() => setIsCompareOpen(true)} />
+            <SkillLocationsCard
+              skill={skill}
+              onCompareCopies={() => setIsCompareOpen(true)}
+              onRemoved={onRemoveComplete}
+            />
 
             {deployment && isDeploymentBroken ? (
               <SkillRepairCard skill={skill} deployment={deployment} />

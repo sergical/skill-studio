@@ -2035,16 +2035,36 @@ pub fn remove_batch_with_runtime(
         .map_err(|error| String::from(crate::timing_log::CommandError::from(error)))?;
     let mut removed = removed.into_iter();
     let mut names = Vec::new();
-    let results = BulkTargetResult::collect(&resolved, |id| {
-        id.as_ref().map_err(Clone::clone)?;
-        let result = removed
-            .next()
-            .ok_or("The batch returned no result for this skill.")?;
-        let outcome =
-            super::core_runtime::finish_core_command(Operation::Remove, rt, &ctx, result)?;
-        names.push(outcome.skill.0);
-        Ok(Some(outcome.event_id.0))
-    });
+    let mut results = Vec::with_capacity(resolved.len());
+    for id in resolved {
+        let (id, result) = match id {
+            Ok(id) => match removed.next() {
+                Some(result) => (id, result),
+                None => return Err("The batch returned no result for a skill.".to_string()),
+            },
+            Err(error) => {
+                results.push(BulkTargetResult {
+                    error: Some(error),
+                    event_id: None,
+                });
+                continue;
+            }
+        };
+        // A removal that failed after it deleted something names its event too.
+        let event_id = match &result {
+            Ok(outcome) => Some(outcome.event_id.0.clone()),
+            Err(error) => error.completed_events().last().map(|id| id.0.clone()),
+        };
+        if event_id.is_some() {
+            names.extend(id.skill_name().map(|name| name.0));
+        }
+        let finished =
+            super::core_runtime::finish_core_command(Operation::Remove, rt, &ctx, result);
+        results.push(BulkTargetResult {
+            error: finished.err().map(String::from),
+            event_id,
+        });
+    }
     Ok((results, names))
 }
 

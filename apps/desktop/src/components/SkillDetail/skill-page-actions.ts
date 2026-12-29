@@ -19,7 +19,6 @@ import {
   skillRemovalChoices,
   pullForkAndUpdatePlugins,
   skillHasManagedUpdate,
-  skillRemovalEmptiesSkill,
   skillUpdateOwnerTargets,
   updateSkillPluginsWithToasts,
 } from "../../lib/skill-lifecycle-target";
@@ -37,7 +36,7 @@ import { useAppStore } from "../../store/appStore";
 import type { SkillCommands } from "../../store/skillCommands";
 import { useGuardedSkillUpdate } from "../../hooks/useGuardedSkillUpdate";
 import { gitWarningText } from "./skill-location-helpers";
-import { removeSkillsBehindPage } from "../SkillList/skill-removal";
+import { removeFromSkillPage } from "../SkillList/skill-removal";
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
 
 /**
@@ -490,8 +489,7 @@ export function useSkillPageActions(
       okLabel: choice.label,
     });
     if (!confirmed) return;
-    if (skillRemovalEmptiesSkill(skill, [choice])) onRemoved();
-    await removeSkillsBehindPage({ applicable: [skill], skipped: [] }, () => [choice]);
+    removeFromSkillPage(skill, choice, onRemoved);
   };
 
   let primaryAction: SkillPageAction | null = null;

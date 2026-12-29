@@ -40,6 +40,8 @@ interface SkillListSelectionBarProps {
   packProjectPath: string | null;
   /** The skills whose rows are checked, in list order. */
   selectedSkills: InstalledSkill[];
+  /** The skill with its plugin copies, which its row leaves out. */
+  readerSkill?: (name: string) => InstalledSkill | undefined;
   onCancel: () => void;
   /** Called after a bulk action; the caller clears the selection unless `hadFailures`. */
   onActionFinished: (hadFailures: boolean) => void;
@@ -91,6 +93,7 @@ function BarButton({
 
 export function SkillListSelectionBar({
   selectedSkills,
+  readerSkill,
   onCancel,
   onActionFinished,
   onAct,
@@ -114,7 +117,10 @@ export function SkillListSelectionBar({
       projectPath: packProjectPath,
     });
   };
-  const { running, progress, run, updatePrompt } = useSkillBulkActions(onActionFinished);
+  const { running, progress, run, updatePrompt } = useSkillBulkActions(
+    onActionFinished,
+    readerSkill,
+  );
   const busy = running !== null;
 
   const parkPlan = planBulkAction(selectedSkills, { kind: "park" });

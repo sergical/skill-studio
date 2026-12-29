@@ -339,26 +339,34 @@ fn core_restore_event_at(
         data_root,
         app_data,
     );
-    core_restore_event_in(&rt, event_id, force)
+    core_restore_in(&rt, event_id, force, |rt, ctx, request| {
+        skill_studio_core::ops::restore_event(rt, ctx, &request)
+    })
 }
 
-/// [`core_restore_event_at`] with a runtime the caller already built.
-fn core_restore_event_in(
+/// Runs `restore`, one of the core's two undo operations, on one event with a
+/// runtime the caller already built.
+fn core_restore_in(
     rt: &Runtime,
     event_id: &str,
     force: bool,
+    restore: impl FnOnce(
+        &Runtime,
+        &skill_studio_core::ports::OpContext,
+        skill_studio_core::dto::RestoreRequest,
+    ) -> Result<
+        skill_studio_core::dto::RestoreOutcome,
+        skill_studio_core::error::CoreError,
+    >,
 ) -> Result<bool, crate::timing_log::CommandError> {
     let ctx = skill_studio_core::ports::OpContext::uncancellable(
         skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
     );
-    let result = skill_studio_core::ops::restore_event(
-        rt,
-        &ctx,
-        &skill_studio_core::dto::RestoreRequest {
-            event_id: EventId(event_id.to_string()),
-            force,
-        },
-    );
+    let request = skill_studio_core::dto::RestoreRequest {
+        event_id: EventId(event_id.to_string()),
+        force,
+    };
+    let result = restore(rt, &ctx, request);
     super::core_runtime::finish_core_command(
         skill_studio_core::ops::Operation::RestoreEvent,
         rt,
@@ -410,9 +418,11 @@ pub async fn restore_skill_event(
     .await
 }
 
-/// Undoes each event a park or unpark toast names, with one runtime and one
-/// targeted list refresh. An event that cannot be undone is reported on its
-/// own result and does not stop the rest.
+/// Undoes each event a toast names, with one runtime and one targeted list
+/// refresh. A park or unpark toast names one event per skill. A removal toast
+/// names one event, and the core undoes its whole batch, newest first. An
+/// event that cannot be undone is reported on its own result and does not stop
+/// the rest.
 pub fn restore_events_with_runtime(
     home: &Path,
     data_root: &Path,
@@ -425,22 +435,36 @@ pub fn restore_events_with_runtime(
         app_data,
     );
     let results = BulkTargetResult::collect(event_ids, |event_id| {
-        core_restore_event_in(&rt, event_id, false)
-            .map(|_| None)
-            .map_err(String::from)
+        core_restore_in(&rt, event_id, false, |rt, ctx, request| {
+            skill_studio_core::ops::restore_event_and_batch(rt, ctx, || Ok(request))
+        })
+        .map(|_| None)
+        .map_err(String::from)
     });
     let store = rt
         .ports
         .history
         .open(&rt.scope, HistoryAccess::ReadIfExists)
         .map_err(|e| e.message)?;
-    let mut names: Vec<String> = event_ids
-        .iter()
-        .zip(&results)
-        .filter(|(_, result)| result.error.is_none())
-        .filter_map(|(id, _)| store.as_ref()?.get(&EventId(id.clone())).ok()?)
-        .map(|row| row.skill.0)
-        .collect();
+    let mut names = Vec::new();
+    for (id, result) in event_ids.iter().zip(&results) {
+        let Some(store) = &store else { break };
+        let Ok(Some(row)) = store.get(&EventId(id.clone())) else {
+            continue;
+        };
+        match row.batch() {
+            // A batch that failed can still have brought some skills back.
+            Some(batch) => names.extend(
+                store
+                    .batch(&batch)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|row| row.skill.0),
+            ),
+            None if result.error.is_none() => names.push(row.skill.0),
+            None => {}
+        }
+    }
     names.sort_unstable();
     names.dedup();
     Ok((results, names))

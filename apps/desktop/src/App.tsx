@@ -131,9 +131,11 @@ function App() {
     setKnownSkillNames(new Set(snapshot.skills.map((skill) => skill.name)), defaultPaths);
   }, [snapshot, setKnownSkillNames]);
 
+  // An activity refresh keeps this revision: its skills are the old ones, so it confirms no removal.
+  const skillsRevision = scannedSnapshot?.skills_revision;
   useEffect(() => {
-    if (scannedSnapshot) forgetRemovedSkills();
-  }, [scannedSnapshot, forgetRemovedSkills]);
+    if (skillsRevision !== undefined) forgetRemovedSkills();
+  }, [skillsRevision, forgetRemovedSkills]);
 
   // Only failed requests need a toast. The worker can retry every five seconds.
   useEffect(() => {

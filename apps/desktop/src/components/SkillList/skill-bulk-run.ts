@@ -13,7 +13,7 @@ import { forkBeforeInvocationEdit } from "../SkillDetail/skill-location-actions"
 import { invocationFilesForSkill } from "../SkillDetail/skill-location-status";
 import type { BulkAction, BulkRunResult } from "./skill-bulk-actions";
 
-/** A skill a park, unpark or remove changed, with the Activity event that an Undo reverses. */
+/** A skill a park or unpark moved, with the Activity event that an Undo reverses. */
 export interface UndoableMove {
   skill: InstalledSkill;
   eventId: string;
@@ -118,7 +118,7 @@ export function failedRun(skills: InstalledSkill[], reason: string): BulkRunResu
 }
 
 /**
- * Reverses exactly what one park, unpark or remove did, by its Activity events. A
+ * Reverses exactly what one park or unpark did, by its Activity events. A
  * moved copy has a new id, so the reverse action cannot find it by its old one.
  */
 export async function undoMoves(
@@ -127,5 +127,5 @@ export async function undoMoves(
 ): Promise<BulkRunResult> {
   const skills = moves.map((move) => move.skill);
   const results = await api.restoreSkillEvents(moves.map((move) => move.eventId));
-  return bulkBatchResult([...new Set(skills)], skills, results);
+  return bulkBatchResult(skills, skills, results);
 }

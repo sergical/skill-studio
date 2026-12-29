@@ -1092,7 +1092,12 @@ fn finish_removal(
         let _ = session
             .store
             .finish(&session.guard, id, EventStatus::Failed, None);
-        return Err(e);
+        // Names the row that Undo can put back what is gone from.
+        return Err(if unchanged {
+            e
+        } else {
+            e.with_completed_events(vec![id.clone()])
+        });
     }
     session
         .store
