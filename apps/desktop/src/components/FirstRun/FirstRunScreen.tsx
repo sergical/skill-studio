@@ -33,6 +33,8 @@ interface FirstRunScreenProps {
   onComplete: () => void;
 }
 
+const NO_SESSIONS = "No sessions yet";
+
 /** The only thing a user needs from a found row's state: will Activity show
  * anything for this agent. `used` already answers that by being kept, so it
  * gets no secondary text. Agents not found are listed apart, on one line. */
@@ -44,7 +46,7 @@ function secondaryText(row: HarnessDetection): string | null {
       return null;
     case "installed":
     case "configured":
-      return "No sessions yet";
+      return NO_SESSIONS;
     case "data_only":
       return "Settings found, command not on PATH";
   }
@@ -72,10 +74,11 @@ function groupIntoAgents(rows: HarnessDetection[]): FirstRunAgent[] {
   return [...agents.values()];
 }
 
-/** One used app is enough: Activity will show something for the agent. */
+/** The app that is furthest along speaks for the agent: used, then ready to run, then not on PATH. */
 function agentSecondaryText(agent: FirstRunAgent): string | null {
   const texts = agent.rows.map(secondaryText);
-  return texts.includes(null) ? null : texts[0];
+  if (texts.includes(null)) return null;
+  return texts.includes(NO_SESSIONS) ? NO_SESSIONS : texts[0];
 }
 
 function isCatalogAgent(id: string): id is AgentId {
