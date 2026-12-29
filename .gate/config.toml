@@ -71,14 +71,15 @@ why = "These are legal and project promises made in your name."
 id = "release"
 tier = "stop"
 paths = ["**/release.yml", "packages/npm/**", "**/tauri.release.conf.json", "scripts/release/**"]
-except = ["*.md"]
+# npm publishes only what the `files` list in package.json names: no .cjs file.
+except = ["*.md", "packages/npm/*.cjs"]
 
-# Where installed apps look for updates, and the key that proves an update is ours.
+# How the app is packaged and signed, and where installed apps look for updates.
 [[rules]]
 id = "release"
 tier = "stop"
 paths = ["**/tauri*.json"]
-adds = '"(?:pubkey|identifier)":\s*"[^"]*"|"endpoints":\s*\[[^\]]*\]'
+keys = ["productName", "mainBinaryName", "identifier", "bundle", "plugins"]
 
 # Install hooks, patches and registry settings can swap in or change outside
 # code without a package.json change. gate.py reads pnpm-workspace.yaml and the
@@ -111,8 +112,8 @@ paths = [
 [[rules]]
 id = "dependencies"
 tier = "stop"
-paths = [".github/**"]
-adds = '''uses:\s*['"]?(?!\./|(?:actions/[\w-]+|Swatinem/rust-cache|dtolnay/rust-toolchain|pnpm/action-setup|taiki-e/install-action|tauri-apps/tauri-action|zizmorcore/zizmor-action)@)[^\s'"]+'''
+paths = [".github/workflows/**", ".github/actions/**"]
+adds = '''^\s*(?:-\s*)?['"]?uses['"]?:(?!\s*['"]?(?:\./|(?:actions/(?:checkout|setup-node|upload-artifact|download-artifact)|Swatinem/rust-cache|dtolnay/rust-toolchain|pnpm/action-setup|taiki-e/install-action|tauri-apps/tauri-action|zizmorcore/zizmor-action)@))'''
 
 [[rules]]
 id = "gate"
@@ -140,28 +141,41 @@ paths = [
   ".gate/*.toml",
   ".gate/.gitignore",
   "scripts/gate/**",
-  ".github/workflows/gate*.yml",
+  ".github/workflows/gate*",
   ".githooks/**",
   "deny.toml",
 ]
 
-# Other workflow edits merge after the review. These lines would let a job do
-# more than check: read a secret, write to the repo, or run with a write token.
+# Other workflow edits merge after the review. These lines let a job do more
+# than check: read a secret, write to the repo, or run with a write token.
+# Writing issues or discussions cannot publish, deploy or change the code.
 [[rules]]
 id = "workflow-access"
 tier = "stop"
-paths = [".github/**"]
-adds = '''(?x)
-  \$\{\{ (?!\s*secrets\.GITHUB_TOKEN\s*\}\}) [^}]* \bsecrets\b [^}]* \}\}
-  | \bsecrets:\s*inherit
+paths = [".github/workflows/**", ".github/actions/**"]
+adds = '''(?x) ^(?!\s*\#) .* (?:
+  \bsecrets\s*(?:\.(?!GITHUB_TOKEN\b)|[\[:)])
   | \b(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write\b
   | \b(?:pull_request_target|workflow_run)\b
-'''
+)'''
 
 [[rules]]
 id = "deploy-secrets"
 tier = "stop"
-paths = ["**/wrangler.jsonc", "**/wrangler.toml", "**/deploy-server.yml", "**/.env*", ".env*"]
+paths = [
+  "**/wrangler.jsonc",
+  "**/wrangler.toml",
+  "**/deploy-server.yml",
+  "apps/server/scripts/sentry-worker.sh",
+  "**/.env*",
+  ".env*",
+]
+
+[[rules]]
+id = "deploy-secrets"
+tier = "stop"
+paths = ["apps/server/package.json"]
+adds = '"deploy[^"]*":'
 
 [[rules]]
 id = "public-contract"

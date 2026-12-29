@@ -51,7 +51,7 @@ def review(args, cfg):
     open_findings = sum(not f['resolved'] for f in findings)
     state, description = ('success' if verdict == 'pass' else 'failure'), f'{verdict}: {args.reviewer}, {open_findings} open'
     # gate/review is a required check, so pending holds the merge.
-    if verdict == 'pass' and answer != 'no' and not args.owner_approved:
+    if verdict == 'pass' and answer != 'no' and not (args.owner_approved or '').strip():
         state, description = 'pending', f'Waits for the owner. Weakens a check: {answer[5:]}'
     record = {'head': sha, 'reviewer': args.reviewer, 'verdict': verdict, 'state': state, 'weakens_checks': answer, 'owner_approved': args.owner_approved, 'findings': findings}
     gh(f"repos/{cfg['repository']}/statuses/{sha}", 'POST', {'state': state, 'context': 'gate/review', 'description': description[:140]})

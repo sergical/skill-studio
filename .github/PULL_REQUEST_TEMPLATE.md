@@ -19,7 +19,7 @@
 <!-- The command you ran and the part of its real output that shows the change works. -->
 
 <!-- Say it here when the PR updates a package or changes a workflow, a script
-     or a check: what changed, and that no check got weaker. These PRs merge
+     or a check: what changed, and whether a check got weaker. These PRs merge
      without the owner, so this line is how they find out. -->
 
 <!-- Needed from you and why: add this section only when the PR has the

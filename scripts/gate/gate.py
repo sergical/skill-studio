@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Configurable merge proof and risk classification. Requires Python 3.11+."""
 import argparse
-from collections import Counter
 from datetime import date
 import fnmatch
 import hashlib
@@ -51,11 +50,15 @@ def matches(path, patterns):
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
 
 
-def adds(pattern, base, head, paths):
-    """True when text that matches the pattern occurs more often after the PR."""
-    def found(ref):
-        return Counter(m[0] for p in paths for m in re.finditer(pattern, read_at(ref, p)))
-    return bool(found(head) - found(base))
+def adds(pattern, base, head, path):
+    """True when a line that the PR adds or changes in this file matches the pattern."""
+    diff = subprocess.check_output(['git', '--literal-pathspecs', 'diff', '-U0', base, head, '--', path]).decode('utf-8', 'replace')
+    return any(line.startswith('+') and re.search(pattern, line[1:]) for line in diff.partition('\n@@')[2].split('\n'))
+
+
+def values(text, keys):
+    data = json.loads(text) if text else {}
+    return [data.get(key) for key in keys]
 
 
 def classify(cfg, base, head='HEAD', raise_to=None, reason=None):
@@ -68,8 +71,10 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None):
     migrations = cfg.get('additive_migrations', {})
     for rule in cfg.get('rules', []):
         affected = [p for p in files if matches(p, rule['paths']) and not matches(p, rule.get('except', []))]
-        if 'adds' in rule and not adds(rule['adds'], base, head, affected):
-            continue
+        if 'adds' in rule:
+            affected = [p for p in affected if adds(rule['adds'], base, head, p)]
+        if 'keys' in rule:
+            affected = [p for p in affected if values(read_at(base, p), rule['keys']) != values(read_at(head, p), rule['keys'])]
         if affected and rule['id'] == migrations.get('rule') and additive_migration(migrations, base, head, affected):
             hits.append({'rule': rule['id'], 'tier': 'ship', 'files': affected, 'reason': 'a migration that only adds'})
         elif affected:
@@ -79,7 +84,8 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None):
             continue
         old, new = read_at(base, path), read_at(head, path)
         if matches(path, cfg.get('version_files', [])):
-            if version(path, old) != version(path, new):
+            # A new manifest is a new part of the repo, not a new version of it.
+            if old and version(path, old) != version(path, new):
                 hits.append({'rule': 'version', 'tier': 'stop', 'files': [path]})
         if path.endswith('package.json') and old and new and json.loads(old).get('scripts') != json.loads(new).get('scripts'):
             hits.append({'rule': 'check-scripts', 'tier': 'show', 'files': [path]})
@@ -116,9 +122,9 @@ def locked_names(cfg, base, cargo):
             # Our own crates have no source line.
             pattern = r'^name = "([^"]+)"\nversion = .*\nsource = '
         elif path.endswith('.json'):
-            pattern = r'node_modules/((?:@[^/"]+/)?[^/"]+)": \{'
+            pattern = r'"resolved": "https://registry\.npmjs\.org/((?:@[^/"]+/)?[^/"]+)/-/'
         else:
-            pattern = r"^  '?((?:@[^/'\s]+/)?[^@/'\s]+)@"
+            pattern = r"^  '?((?:@[^/'\s]+/)?[^@/'\s]+)@.*:\n    resolution:"
         names |= set(re.findall(pattern, read_at(base, path), re.M))
     return names
 
@@ -129,15 +135,16 @@ def adds_outside_package(path, before, after, known):
     a folder outside the repo). A new version of a package we use is an update."""
     overrides = ('overrides/', 'resolutions/', 'pnpm/overrides/')
     # Without an override that swapped a package, the replaced package returns.
-    if any(source(before[k]) for k in set(before) - set(after) if k.startswith(overrides)):
+    if any(source(spec) and source(after.get(k, '')) is None for k, spec in before.items() if k.startswith(overrides)):
         return True
     for key, spec in after.items():
         place = source(spec)
-        if key in before and source(before[key]) == place or own_code(path, spec):
+        same_place = key in before and source(before[key]) == place and not own_code(path, before[key])
+        if same_place or own_code(path, spec):
             continue
         if place is None:
             # An override with a plain version adds nothing on its own.
-            name = None if key.startswith(overrides) else re.split(r'ependencies/', key)[-1]
+            name = None if key.startswith(overrides) else re.split(r'ependencies/', key, maxsplit=1)[-1]
         elif isinstance(place, dict) and set(place) == {'package'}:
             name = place['package']
         elif isinstance(place, str) and place.startswith('npm:'):
@@ -162,8 +169,8 @@ def own_code(path, spec):
 
 # The lines of pnpm-workspace.yaml that only choose a version of a package.
 WORKSPACE_UPDATES = {
-    'overrides:': r"""  (?:"[^"\\]+"|'[^']+'|[\w@/.-]+): (?P<version>.+)""",
-    'minimumReleaseAgeExclude:': r"""  - (?P<q>["']?)@?[\w./-]+@(?P<version>\d[\w.+-]*)(?P=q)""",
+    'overrides:': r"""  (?:"[^"\\]+"|'[^']+'|[\w@/.-]+): (?P<q>["']?)(?P<version>[^"'#]+?)(?P=q)(?: +#.*)?""",
+    'minimumReleaseAgeExclude:': r"""  - (?P<q>["']?)@?[\w./-]+@(?P<version>\d[\w.+-]*)(?P=q)(?: +#.*)?""",
 }
 
 
@@ -398,7 +405,7 @@ def lock_adds_outside_code(base, head, path):
     head, or a key in FREE_VALUE_KEYS.
     Anything else stops."""
     if path.endswith('Cargo.lock'):
-        return adds(r'source = "(?!registry\+https://github\.com/rust-lang/crates\.io-index")[^"]*"', base, head, [path])
+        return adds(r'^source = "(?!registry\+https://github\.com/rust-lang/crates\.io-index")', base, head, path)
     if path.endswith('package-lock.json'):
         return npm_lock_adds_outside_code(read_at(base, path), read_at(head, path))
     # Moving an importer changes the target even if its link line is unchanged.

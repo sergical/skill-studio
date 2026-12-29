@@ -20,15 +20,15 @@ owner makes) and `why` (why a person must make it). `gate risk --json` returns
 them in `needs_you`, one entry per rule with the files that matched. A stop rule
 without this text still stops, and its `why` says the text is missing.
 `comment.jq` turns `needs_you` into a `Needed from you and why` PR comment:
-the decision, why a person must make it, and the files and rule that matched,
-then what a merge means. It names no rule: the owner does not know the rules.
+the decision, why a person must make it, and the files. It names no rule: the
+owner does not know the rules.
 `gate risk --json` has the rule IDs.
 
-A rule matches `paths`, minus the paths in `except`. A rule with `adds` matches
-only when text that fits that regular expression occurs more often after the PR,
-counted over all matched files. `workflow-access` uses it to find a workflow
-that gets a secret or write access, and one `dependencies` rule uses it to find
-a GitHub Action we do not use yet.
+A rule matches `paths`, minus the paths in `except`. With `adds`, a file counts
+only when a line that the PR adds or changes in it matches that regular
+expression: `workflow-access` finds a line that gives a job a secret or write
+access, and one `dependencies` rule finds a GitHub Action we do not use yet.
+With `keys`, a JSON file counts only when one of those top-level values changes.
 
 A rule named in `[additive_migrations]` ships a drizzle migration that only adds:
 new tables, indexes and foreign keys on them, and columns that are nullable or
@@ -102,7 +102,7 @@ any check, test, or merge rule? yes/no, with the line." Write `"no"` or
 that a break which a check, a test or a merge rule stops today could merge after
 this PR. The rules for agents in AGENTS.md count as merge rules. It is a "no" to
 delete a test that another test repeats, a test of a feature that is gone, or a
-report that never blocks a PR. With a "yes", a pass posts `gate/review` as
+report that never blocks a PR, and to relax a lint inside test code only. With a "yes", a pass posts `gate/review` as
 pending, so GitHub does not merge the PR. After the owner accepts it, run the
 command again with `--owner-approved "<what they said>"`.
 

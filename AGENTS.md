@@ -295,13 +295,14 @@ an issue:
 6. `gate/risk` is advisory (`state=success`), adding the `risk:owner` label and a
    `Needed from you and why` PR comment (never `pending` or `failure`). The
    rules are in `.gate/config.toml`. These files wait for the owner:
-   - The release workflow, scripts and config, the version number, and what
-     `packages/npm/` publishes. A README there does not wait.
-   - The live server's settings and secrets, and a workflow that gets a secret
-     or new write access.
+   - The release workflow, scripts and config, the version number, how the app
+     is packaged and updated, and what `packages/npm/` publishes. A README or a
+     test there does not wait.
+   - The live server's settings and secrets, and a workflow line that gives a
+     job a secret or write access (to more than issues and discussions).
    - License and project policy files.
    - The merge rules: `.gate/`, `scripts/gate/`, `.githooks/`, `deny.toml` and
-     the `gate*.yml` workflows.
+     the `gate*` workflows.
    - An outside package, GitHub Action or package source we do not use yet.
 
    These merge after the review and green checks: updates to packages we use,

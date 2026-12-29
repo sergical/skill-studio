@@ -42,4 +42,5 @@ class ProofTests(GitRepoFixture, unittest.TestCase):
         weaker = {'weakens_checks': 'yes: .github/workflows/web.yml:12 stops running the browser tests'}
         self.assertEqual(post({'weakens_checks': 'no'}), 'success')
         self.assertEqual(post(weaker), 'pending')
+        self.assertEqual(post(weaker, owner=' '), 'pending')
         self.assertEqual(post(weaker, owner='yes, drop them'), 'success')
