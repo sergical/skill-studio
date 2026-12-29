@@ -97,7 +97,7 @@ proptest! {
             now += wait;
             apply(&conn, &mut sessions, step, *declined, n, now);
             prop_assert!(opencode::read_database(&path, &mut newest));
-            // Without the rowid and count marks the reader scans every row.
+            // Without the rowid marks the reader scans every row.
             whole.watermarks.retain(|mark, _| !mark.contains('.'));
             prop_assert!(opencode::read_database(&path, &mut whole));
             prop_assert_eq!(&newest.rows, &whole.rows, "after step {}: {:?}", n, step);

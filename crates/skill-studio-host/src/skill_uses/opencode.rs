@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{params_from_iter, Connection};
 use skill_studio_core::skill_uses::{
     parse_opencode_message, parse_opencode_part, OpenCodeMessageRow, OpenCodePartRow,
 };
@@ -72,63 +72,43 @@ fn since_and_maybe_reset(entry: &mut IndexedDatabase, table: &str, new_mark: i64
     old_mark.saturating_sub(WATERMARK_SLACK_MS)
 }
 
-/// Moves the marks of `tables`, which share the time mark and cache prefix of
-/// the first one, to their current end. Returns the `time_updated` floor and,
-/// per table, the rowid above which rows need reading, or `None` when the
-/// tables are empty. `time_updated` has no index, so while the tables only
-/// gain rows the rowid spares a refresh the older ones. A deleted or replaced
-/// row, or a highest time that fell, reads the whole tables.
-fn advance_marks<const N: usize>(
+/// Moves the marks of `tables`, which share the time mark of the first one, to
+/// their current end. Returns the parameters that select the rows to read: the
+/// `time_updated` floor, then the rowid floor of each table. `None` when the
+/// tables are empty. `time_updated` has no index, so the rowid floors spare a
+/// refresh the older rows. They hold only if the rows above them reach the old
+/// time mark; if not, that row was deleted and the whole tables are read.
+fn advance_marks(
     conn: &Connection,
     entry: &mut IndexedDatabase,
-    tables: [&str; N],
-) -> rusqlite::Result<Option<(i64, [i64; N])>> {
-    let number = |what: &str, table: &str, after: i64| -> rusqlite::Result<Option<i64>> {
-        let sql = format!("SELECT {what} FROM {table} WHERE rowid > ?1");
+    tables: &[&str],
+) -> rusqlite::Result<Option<Vec<i64>>> {
+    let max = |column: &str, table: &str, after: i64| -> rusqlite::Result<Option<i64>> {
+        let sql = format!("SELECT MAX({column}) FROM {table} WHERE rowid > ?1");
         conn.query_row(&sql, [after], |row| row.get(0))
     };
-    let mut after = [i64::MIN; N];
-    let mut only_added = true;
-    for (table, after) in tables.iter().zip(&mut after) {
-        let new_max = number("MAX(rowid)", table, i64::MIN)?.unwrap_or(0);
-        // Without a condition this reads the smallest index, not the table.
-        let new_count: i64 =
-            conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
-                row.get(0)
-            })?;
+    let mut floors = Vec::new();
+    let mut new_mark = None;
+    for table in tables {
+        let new_max = max("rowid", table, i64::MIN)?.unwrap_or(0);
         let old_max = entry.watermarks.insert(format!("{table}.rowid"), new_max);
-        let old_count = entry.watermarks.insert(format!("{table}.count"), new_count);
-        let (Some(old_max), Some(old_count)) = (old_max, old_count) else {
-            only_added = false;
-            continue;
-        };
-        let added = number("COUNT(*)", table, old_max)?.unwrap_or(0);
-        only_added &= new_max >= old_max && new_count == old_count + added;
-        *after = old_max - RECHECKED_ROWS;
+        let floor = old_max.map_or(i64::MIN, |old_max| old_max.min(new_max) - RECHECKED_ROWS);
+        new_mark = new_mark.max(max("time_updated", table, floor)?);
+        floors.push(floor);
     }
-
-    let newest_time = |after: [i64; N]| -> rusqlite::Result<Option<i64>> {
-        let mut newest = None;
-        for (table, after) in tables.iter().zip(after) {
-            newest = newest.max(number("MAX(time_updated)", table, after)?);
+    if new_mark < entry.watermarks.get(tables[0]).copied() {
+        floors.fill(i64::MIN);
+        new_mark = None;
+        for table in tables {
+            new_mark = new_mark.max(max("time_updated", table, i64::MIN)?);
         }
-        Ok(newest)
-    };
-    let mut new_mark = if only_added {
-        newest_time(after)?
-    } else {
-        None
-    };
-    if !only_added || new_mark < entry.watermarks.get(tables[0]).copied() {
-        after = [i64::MIN; N];
-        new_mark = newest_time(after)?;
     }
     let Some(new_mark) = new_mark else {
         return Ok(None);
     };
-    let since = since_and_maybe_reset(entry, tables[0], new_mark);
+    floors.insert(0, since_and_maybe_reset(entry, tables[0], new_mark));
     entry.watermarks.insert(tables[0].to_string(), new_mark);
-    Ok(Some((since, after)))
+    Ok(Some(floors))
 }
 
 /// Removes every cached key of `table` that wasn't in `returned_ids` this
@@ -182,12 +162,12 @@ fn read_session_message_table(
     entry: &mut IndexedDatabase,
 ) -> rusqlite::Result<()> {
     let split = table_exists(conn, "session_part")?;
-    let marks = if split {
-        advance_marks(conn, entry, ["session_message", "session_part"])?
+    let tables: &[&str] = if split {
+        &["session_message", "session_part"]
     } else {
-        advance_marks(conn, entry, ["session_message"])?.map(|(since, [after])| (since, [after, 0]))
+        &["session_message"]
     };
-    let Some((since, [messages_after, parts_after])) = marks else {
+    let Some(floors) = advance_marks(conn, entry, tables)? else {
         return Ok(());
     };
 
@@ -240,11 +220,7 @@ fn read_session_message_table(
 
     let mut statement = conn.prepare(&sql)?;
     let mut returned_ids: BTreeSet<String> = BTreeSet::new();
-    let mut rows = if split {
-        statement.query([since, messages_after, parts_after])?
-    } else {
-        statement.query([since, messages_after])?
-    };
+    let mut rows = statement.query(params_from_iter(&floors))?;
     while let Some(row) = rows.next()? {
         let Ok(id) = row.get::<_, String>(0) else {
             continue;
@@ -287,7 +263,7 @@ fn read_part_columns(
 }
 
 fn read_part_table(conn: &Connection, entry: &mut IndexedDatabase) -> rusqlite::Result<()> {
-    let Some((since, [after])) = advance_marks(conn, entry, ["part"])? else {
+    let Some(floors) = advance_marks(conn, entry, &["part"])? else {
         return Ok(());
     };
 
@@ -305,7 +281,7 @@ fn read_part_table(conn: &Connection, entry: &mut IndexedDatabase) -> rusqlite::
 
     let mut statement = conn.prepare(&sql)?;
     let mut returned_ids: BTreeSet<String> = BTreeSet::new();
-    let mut rows = statement.query([since, after])?;
+    let mut rows = statement.query(params_from_iter(&floors))?;
     while let Some(row) = rows.next()? {
         let Ok(id) = row.get::<_, String>(0) else {
             continue;

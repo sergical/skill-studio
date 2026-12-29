@@ -280,9 +280,9 @@ struct IndexedDatabase {
     #[serde(default)]
     reader_version: u8,
     stamp: DatabaseStamp,
-    /// Highest `time_updated` (`"<table>"`), highest rowid (`"<table>.rowid"`)
-    /// and row count (`"<table>.count"`) seen per table, so a refresh only
-    /// re-queries rows that changed since the last pass.
+    /// Highest `time_updated` (`"<table>"`) and rowid (`"<table>.rowid"`) seen
+    /// per table, so a refresh only re-queries rows that changed since the
+    /// last pass.
     watermarks: BTreeMap<String, i64>,
     /// Uses per row id (keyed `"<table>:<id>"`), only for rows that gave at
     /// least one use.
