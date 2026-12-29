@@ -440,7 +440,7 @@ case " $* " in
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
+  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp -R "$HOME/upstream/skills/editable/." skills/editable/ ;;
   *) exit 1 ;;
 esac
 "#;
@@ -752,6 +752,9 @@ esac
         let manifest = std::fs::read_to_string(agents.join("agents.toml")).unwrap();
         let version = pulled["data"]["to_commit"].as_str().unwrap();
         assert!(manifest.contains(version), "{manifest}");
+        // The installed folder holds upstream's own note, and is no fork of yours.
+        assert!(agents.join("skills/editable/.skill-upstream.json").exists());
+        assert_eq!(pull()["status"], "error");
         return;
     }
     if flow == "Un-fork" {

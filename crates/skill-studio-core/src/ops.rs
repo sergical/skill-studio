@@ -2181,6 +2181,7 @@ fn process_entries(
         let studio_disabled = cx.forced_disabled_by == Some(DisabledBy::StudioMoved);
 
         let (owner_kind, owner_id) = classify_owner(&OwnerClassifyContext {
+            fs: cx.fs,
             home: cx.home,
             kind: &cx.target.kind,
             scope: &cx.target.scope,
@@ -3233,6 +3234,7 @@ fn path_is_under_universal_skills(path: &Path) -> bool {
 /// its freshly derived id, and its freshly computed content fingerprint),
 /// not just the root it was found in.
 struct OwnerClassifyContext<'a> {
+    fs: &'a dyn ScopeFs,
     /// Scope home, for the fork registry's default path
     /// (`<home>/.agents/skills/<name>`).
     home: &'a Path,
@@ -3268,8 +3270,8 @@ struct OwnerClassifyContext<'a> {
 /// content-matched deployment the Copy installer recorded) > `Ambiguous`
 /// (both the dotagents ledger and the skills.sh lock file claim the same
 /// name) > `Dotagents` / `WildcardDotagents` (named vs. wildcard
-/// `agents.toml` row) > `SkillsSh` > `InRepo` (a `.git` ancestor) >
-/// `Manual`.
+/// `agents.toml` row) > `SkillsSh` > `Fork` (known only from the note in its
+/// folder) > `InRepo` (a `.git` ancestor) > `Manual`.
 ///
 /// The dotagents and skills.sh ledgers only ever apply to a deployment
 /// rooted directly in the universal or parked root: a per-harness
@@ -3419,6 +3421,18 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
             cx.skill_name,
         );
         return (LifecycleOwnerKind::SkillsSh, Some(owner));
+    }
+
+    // A fork from another machine has no registry row here, only the note in
+    // its folder. It counts after the ledgers: a skill that an installer lists
+    // is no fork, its publisher shipped the note.
+    if matches!(cx.scope, RootScope::Global)
+        && !cx.is_link
+        && cx.skill_dir == cx.home.join(".agents/skills").join(cx.skill_name)
+        && crate::fork_note::read_note(cx.fs, cx.skill_dir).is_some()
+    {
+        let owner = owner_id("global", None, cx.skill_name);
+        return (LifecycleOwnerKind::Fork, Some(owner));
     }
 
     // A universal folder that no ledger names stays `Manual`: dotagents

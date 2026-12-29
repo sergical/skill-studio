@@ -5,6 +5,7 @@
 //! upstream copy it saved. The note describes the text beside it, so the note
 //! wins where both name an upstream version. Merge the two only to read; a
 //! saved merge would claim that this machine's upstream copy is newer than it is.
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::error::{CoreError, ErrorCode};
@@ -76,52 +77,40 @@ pub(crate) fn with_note(row: Option<ForkRecord>, note: Option<ForkRecord>) -> Op
     }
 }
 
-/// The notes in the global skills folder, by skill name. A skill without a row
-/// that an installer still lists is no fork: its publisher shipped the note.
-pub fn read_notes(
-    fs: &dyn ScopeFs,
-    home: &Path,
-    has_row: &dyn Fn(&str) -> bool,
-) -> Vec<(String, ForkRecord)> {
-    let agents = home.join(".agents");
-    let skills = agents.join("skills");
-    let Ok(entries) = fs.read_dir(&skills) else {
-        return Vec::new();
-    };
-    let mut notes: Vec<_> = entries
-        .into_iter()
-        .filter(|entry| entry.kind == FileKind::Dir)
-        .filter_map(|entry| {
-            let note = read_note(fs, &skills.join(&entry.name))?;
-            Some((entry.name, note))
-        })
-        .collect();
-    if notes.iter().all(|(name, _)| has_row(name)) {
-        return notes;
-    }
-    let dotagents = crate::dotagents_ledger::read_dotagents_ledger(fs, &agents);
-    let lock = crate::lock_file::read_lock_file(fs, &crate::lock_file::lock_file_path(home));
-    let (Ok(dotagents), Ok(lock)) = (dotagents, lock) else {
-        notes.retain(|(name, _)| has_row(name));
-        return notes;
-    };
-    notes.retain(|(name, _)| {
-        has_row(name)
-            || !(lock.skills.contains_key(name) || dotagents.iter().any(|row| &row.name == name))
-    });
-    notes
-}
-
-/// Every fork as the user has it: this machine's rows, with the notes merged in.
+/// Every fork as the user has it: this machine's rows, with the notes in the
+/// global skills folder merged in. A skill without a row that an installer
+/// still lists is no fork: its publisher shipped the note.
 pub fn forks_with_notes(
     fs: &dyn ScopeFs,
     home: &Path,
-    rows: &std::collections::BTreeMap<String, ForkRecord>,
-) -> std::collections::BTreeMap<String, ForkRecord> {
+    rows: &BTreeMap<String, ForkRecord>,
+) -> BTreeMap<String, ForkRecord> {
+    let agents = home.join(".agents");
+    let skills = agents.join("skills");
     let mut forks = rows.clone();
-    for (name, note) in read_notes(fs, home, &|name| rows.contains_key(name)) {
-        let merged = with_note(forks.remove(&name), Some(note));
-        forks.extend(merged.map(|record| (name, record)));
+    let mut arrived = BTreeMap::new();
+    for entry in fs.read_dir(&skills).unwrap_or_default() {
+        if entry.kind != FileKind::Dir {
+            continue;
+        }
+        let Some(note) = read_note(fs, &skills.join(&entry.name)) else {
+            continue;
+        };
+        match forks.remove(&entry.name) {
+            Some(row) => forks.extend(with_note(Some(row), Some(note)).map(|f| (entry.name, f))),
+            None => drop(arrived.insert(entry.name, note)),
+        }
+    }
+    if arrived.is_empty() {
+        return forks;
+    }
+    let dotagents = crate::dotagents_ledger::read_dotagents_ledger(fs, &agents);
+    let lock = crate::lock_file::read_lock_file(fs, &crate::lock_file::lock_file_path(home));
+    if let (Ok(dotagents), Ok(lock)) = (dotagents, lock) {
+        arrived.retain(|name, _| {
+            !lock.skills.contains_key(name) && !dotagents.iter().any(|row| &row.name == name)
+        });
+        forks.extend(arrived);
     }
     forks
 }
@@ -149,7 +138,7 @@ mod tests {
                 .file("/home/.agents/skills/foo/.skill-upstream.json", &note.bytes)
                 .file("/home/.agents/.skill-lock.json", lock.as_bytes())
                 .build_fs();
-            read_notes(&fs, Path::new("/home"), &|_| false).len()
+            forks_with_notes(&fs, Path::new("/home"), &BTreeMap::new()).len()
         };
         assert_eq!(notes(r#"{"version":3,"skills":{}}"#), 1);
         let installed = r#"{"version":3,"skills":{"foo":{"source":"me/skills","sourceType":"github",
