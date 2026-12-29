@@ -13,7 +13,7 @@ use skill_studio_core::ports::{
     NeverCancel, ProcessOutput, ProcessSpawner, ProcessSpec, ToolLookup,
 };
 use skill_studio_core::skills_cli_agents::{
-    own_skills_cli_dir, SKILLS_CLI_ENTRY, SKILLS_CLI_MIN_NODE, SKILLS_CLI_PACKAGE,
+    node_runs_skills_cli, own_skills_cli_dir, SKILLS_CLI_ENTRY, SKILLS_CLI_PACKAGE,
 };
 
 /// The pinned package and the exact versions and hashes of what it needs, for `npm ci`.
@@ -59,7 +59,7 @@ fn install(data_root: &Path, tools: &dyn ToolLookup, spawner: &dyn ProcessSpawne
     // The CLI cannot start on an older Node, so a copy could be neither built
     // nor checked: leave what is there for when a newer Node is back.
     let version = run(spawner, &node, folder, vec!["--version".to_string()])?;
-    if node_version(&version.stdout)? < SKILLS_CLI_MIN_NODE {
+    if !node_runs_skills_cli(&version.stdout)? {
         return None;
     }
     remove_unused(folder, &copy);
@@ -122,12 +122,6 @@ fn run(
     (!output.timed_out).then_some(output)
 }
 
-/// (major, minor) from `node --version`, such as `v22.20.0`.
-fn node_version(output: &str) -> Option<(u32, u32)> {
-    let mut parts = output.trim().trim_start_matches('v').split('.');
-    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
-}
-
 fn version_args(copy: &Path) -> Vec<String> {
     vec![
         copy.join(SKILLS_CLI_ENTRY).display().to_string(),
@@ -185,6 +179,8 @@ fn remove_unused(folder: &Path, current: &Path) {
 
 #[cfg(test)]
 mod tests {
+    use skill_studio_core::skills_cli_agents::SKILLS_CLI_MIN_NODE;
+
     use super::*;
 
     #[test]

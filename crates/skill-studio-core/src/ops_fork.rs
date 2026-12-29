@@ -792,7 +792,10 @@ impl ForkRecord {
         if !managed && self.origin_tool == OriginTool::Dotagents {
             args.push("-y".into());
         }
-        crate::install_tools::require_node(rt)?;
+        match self.origin_tool {
+            OriginTool::SkillsSh => crate::install_tools::require_skills_cli(rt, home)?,
+            OriginTool::Dotagents => crate::install_tools::require_node(rt)?,
+        }
         let spawner = rt
             .ports
             .spawner
