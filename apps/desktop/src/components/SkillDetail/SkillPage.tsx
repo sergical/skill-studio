@@ -234,6 +234,8 @@ export function SkillPage({
 
   const { deployment, deploymentUnresolved, isDeploymentBroken, skillMdPath, isPluginManaged } =
     resolveSkillPageDeployment(skill, deploymentPath ?? currentPinned.path);
+  // A removal in progress may take the open copy, and a draft typed now would go with it.
+  const isChanging = useAppStore((state) => state.rowActs.get(skill?.name ?? "") === null);
   const removalPage = { openCopy: deployment, leave: onRemoveComplete };
   const pageActions = useSkillPageActions(skill, removalPage);
 
@@ -370,7 +372,7 @@ export function SkillPage({
                         kind: "editing",
                         openedContent: editorOpenedContent,
                         isDirty: isEditorDirty,
-                        isSaving,
+                        isSaving: isSaving || isChanging,
                       }
                     : { kind: "viewing" }
                 }
