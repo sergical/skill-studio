@@ -309,3 +309,70 @@ fn check_updates_lists_a_pack_only_when_an_installed_skill_is_behind() {
         "{answer:?}"
     );
 }
+
+/// Fails every `gh` and `git` call, each only once the other program has
+/// been called too, so checks that run one after the other never answer.
+#[derive(Default)]
+struct GhMeetsGit {
+    called: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    ready: std::sync::Condvar,
+}
+
+impl skill_studio_core::ports::ProcessSpawner for GhMeetsGit {
+    fn run(
+        &self,
+        spec: &skill_studio_core::ports::ProcessSpec,
+        _: &dyn skill_studio_core::ports::CancelToken,
+    ) -> Result<skill_studio_core::ports::ProcessOutput, skill_studio_core::CoreError> {
+        let mut called = self.called.lock().unwrap();
+        called.insert(spec.program.clone());
+        self.ready.notify_all();
+        let wait = std::time::Duration::from_secs(10);
+        let (called, _) = self
+            .ready
+            .wait_timeout_while(called, wait, |called| called.len() < 2)
+            .unwrap();
+        assert_eq!(called.len(), 2, "only {} was asked", spec.program);
+        Ok(skill_studio_core::ports::ProcessOutput {
+            status: Some(1),
+            stdout: String::new(),
+            stderr: "offline".into(),
+            timed_out: false,
+        })
+    }
+}
+
+/// Flow: `check_updates` on a home with one skill from a git pack, offline.
+/// Expectation: the skill's source and the pack's source are asked at the
+/// same time, and the answer lists the skill before the pack.
+/// A failure means the person waits for one check and then for the other.
+#[test]
+fn check_updates_asks_skills_and_packs_at_the_same_time_and_lists_skills_first() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    install(&home, &GitPack::new(&temp.path().join("git")), &["a"]);
+    let mut scope = RuntimeScope::live(home.clone(), home.join("history"));
+    scope.projects = ProjectSelection::Explicit { paths: vec![] };
+    let mut ports =
+        skill_studio_host::default_ports(home.join("leases"), Arc::new(HarnessCatalog::builtin()));
+    ports.tools = Some(Arc::new(skill_studio_core::testing::FakeToolLookup {
+        binaries: [("gh".to_string(), "gh".into())].into(),
+    }));
+    let spawner = Arc::new(GhMeetsGit::default());
+    ports.spawner = Some(spawner.clone());
+    let rt = Runtime::new(&scope, ports).unwrap();
+
+    let answer = skill_studio_host::agent_report_reads::check_updates_answer(
+        &rt,
+        &OpContext::uncancellable(CorrelationId("check-updates".into())),
+        &skill_studio_core::agent::check_updates::CheckUpdatesRequest {
+            detail: skill_studio_core::agent::AnswerDetail::Full,
+            ..Default::default()
+        },
+        Some(&GitPackRemote::new(spawner)),
+    )
+    .unwrap();
+
+    let unchecked: Vec<_> = answer.not_checked.iter().map(|n| n.name.as_str()).collect();
+    assert_eq!(unchecked, ["a", "owner/pack"], "{answer:?}");
+}
