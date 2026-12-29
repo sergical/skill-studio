@@ -90,10 +90,11 @@ Do not execute PR code in a workflow that has write access. Agents push with the
 
 A PR does not have to be up to date with main to merge: the ruleset has
 `strict_required_status_checks_policy` off, and no job updates PR branches. A
-new head commit loses the recorded review and starts every check again, so
-merge main into a PR only to resolve a conflict or to use a change from main.
-The checks can therefore have run against an older main. The same checks run
-again on main after each merge, and that is where a clash between two PRs shows.
+new head commit loses the recorded review and starts the automated checks again,
+so merge main into a PR only to resolve a conflict or to use a change from main.
+The checks can therefore have run against an older main. They run again on main
+after each merge, and that is where a clash between two PRs shows. The exception
+is `compare`, the timing limits in `cost.yml`: it runs only on PRs.
 Agents enable auto-merge only when the local risk decision allows it.
 
 `gate-metrics.yml` runs on day 1 of each month and on manual dispatch. It reports the previous calendar month in the Actions job summary. It has read access to contents, pull requests, Actions runs, and commit statuses. It does not write to the repository.
