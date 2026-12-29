@@ -473,6 +473,10 @@ details[open] > summary:not([data-own-marker])::before {
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:active {
   background: var(--color-bg-tertiary);
 }
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
 [data-sonner-toaster]
   [data-sonner-toast][data-styled="true"]
   :is([data-button], [data-close-button]):focus-visible {
