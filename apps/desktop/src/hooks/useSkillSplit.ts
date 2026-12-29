@@ -1,12 +1,13 @@
 // ============================================================================
 // Skill Studio - useSkillSplit
 // IPC side of the "Split into harness folders…" dialog: resolves the folder
-// each harness copy would go to, and runs the split followed by a rescan.
+// each harness copy would go to, and runs the split. The backend command
+// publishes the skill's new rows itself.
 // ============================================================================
 
 import { useEffect, useState } from "react";
 import type { AgentId, LifecycleTarget, SplitCopy } from "@skill-studio/lib";
-import { requestSkillRescan, splitSkill, splitSkillTargets } from "../lib/skill-api";
+import { splitSkill, splitSkillTargets } from "../lib/skill-api";
 import { useAppStore } from "../store/appStore";
 
 /** `targets` is `null` until the folders for `harnesses` resolve. */
@@ -35,7 +36,6 @@ export function useSkillSplit(skillName: string, projectPath: string | null, har
 
   const split = async (target: LifecycleTarget, keep: AgentId[]) => {
     await splitSkill(target, keep);
-    await requestSkillRescan();
   };
 
   return { targets, split };

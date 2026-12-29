@@ -24,12 +24,6 @@ use crate::timing_log::CommandError;
 use super::skill_dto::LifecycleTarget;
 use super::skill_refresh::{self, SkillRefreshState};
 
-/// Name of the holding directory the universal move-aside disable renames a
-/// deployment into. Core already defines this (`identity::MOVE_ASIDE_DIR_NAME`)
-/// for `ops::scan`'s own one-level-reader skip; re-exported under its old
-/// desktop name so every existing call site here keeps reading unchanged.
-pub(crate) use skill_studio_core::identity::MOVE_ASIDE_DIR_NAME as STUDIO_DISABLED_DIR_NAME;
-
 fn restore_moved_deployment_for(
     rt: &Runtime,
     deployment_id: &str,
@@ -121,6 +115,7 @@ pub async fn restore_moved_deployment(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use skill_studio_core::identity::MOVE_ASIDE_DIR_NAME as STUDIO_DISABLED_DIR_NAME;
 
     use super::super::test_support::write_skill;
     use skill_studio_core::events::{EventKind, EventStatus};
