@@ -9,7 +9,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::RestoreRequest;
-use skill_studio_core::dto::{InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest};
+use skill_studio_core::dto::{
+    InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, RootScope, SkillDestination, SkillName};
 use skill_studio_core::install_tools;
@@ -1178,6 +1180,46 @@ fn tools(names: &[&str]) -> FakeToolLookup {
         );
     }
     tools
+}
+
+/// Skill Studio copied `mine` into the shared folder, then a dotagents
+/// wildcard entry claimed it. Only the hash of its files shows that it is
+/// Skill Studio's copy. Fails if pack remove scans without hashes, as pack
+/// list does, and leaves the skill installed.
+#[test]
+fn pack_remove_removes_a_skill_recorded_as_a_skill_studio_copy() {
+    let home = home("pack_remove_copy");
+    let rt = runtime(&home, FakeSkillsCli::new(&home));
+    let mut copy = skills_sh_install("mine");
+    copy.method = InstallMethod::Copy;
+    copy.source = None;
+    copy.files = vec![InstallFile {
+        relative_path: "SKILL.md".into(),
+        contents: b"---\nname: mine\ndescription: A copied skill.\n---\nBody.\n".to_vec(),
+        mode: None,
+    }];
+    ops::install(&rt, &ctx(), &copy).unwrap();
+    dotagents_owns(&home, &[("mine", "owner/pack")]);
+    std::fs::write(
+        home.join(".agents/agents.toml"),
+        "[[skills]]\nname = \"*\"\nsource = \"owner/pack\"\n",
+    )
+    .unwrap();
+
+    let report = ops::pack_remove(
+        &rt,
+        &ctx(),
+        &PackRemoveRequest {
+            source: "owner/pack".to_string(),
+            project_path: None,
+            dry_run: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(states(&report), [("mine".into(), "done")], "{report:?}");
+    assert!(!home.join(".agents/skills/mine").exists());
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// A Mac with no Node.js: Packs -> Add pack showed a plan, then failed each
