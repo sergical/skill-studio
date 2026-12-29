@@ -1,7 +1,8 @@
 import { useEffect, useRef } from "react";
-import { recordUsageActive, saveUsageNoticeShown, usageNoticeDue } from "../lib/skill-api";
+import { saveUsageNoticeShown, usageNoticeDue } from "../lib/skill-api";
 import { invokeErrorMessage } from "../lib/skill-command-error";
 import { dismissToast } from "../lib/toast";
+import { recordUsageActive } from "../lib/webview-telemetry";
 import { useAppStore } from "../store/appStore";
 
 const HOUR_MS = 60 * 60 * 1000;
