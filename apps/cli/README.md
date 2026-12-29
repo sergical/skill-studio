@@ -53,7 +53,8 @@ A choice saved in the app, or with `skill-studio telemetry off`, stays off.
 `skill-studio telemetry on` turns it back on, and `skill-studio telemetry status`
 prints the live answer. Set `SKILL_STUDIO_TELEMETRY` to `0` or `false`,
 `DO_NOT_TRACK=1`, or `CI` to turn telemetry off for that process. The first
-run that sends prints one line on stderr. Other values of
+run that sends prints one line on stderr, and usage counts start after it, also
+when an agent runs the CLI and gets that line. Other values of
 `SKILL_STUDIO_TELEMETRY` leave the saved setting in effect.
 
 ## Output

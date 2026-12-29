@@ -513,7 +513,6 @@ const COMMAND_NAMES: &[&str] = &[
     "preview_skill_frontmatter_repair",
     "pull_fork_upstream",
     "read_installed_skill_md",
-    "record_usage_active",
     "register_skill_projects",
     "remove_skill",
     "remove_skill_project",

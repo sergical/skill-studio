@@ -501,9 +501,10 @@ export async function saveUsageNoticeShown(): Promise<void> {
   return callCommand("save_usage_notice_shown");
 }
 
-/** Counts the app as used this week. The backend counts each week once. */
+/** Counts the app as used this week. The backend counts each week once. Not timed like the other
+ * commands: a timing would report the use also while the notice waits for an answer. */
 export async function recordUsageActive(): Promise<void> {
-  return callCommand("record_usage_active");
+  return invoke("record_usage_active");
 }
 
 /** Whether this build can deliver a message from Settings. */
