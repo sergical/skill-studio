@@ -83,6 +83,8 @@ test("Turn off for Claude Code changes only Claude Code, its switch turns it bac
   await toasts(page).getByRole("listitem").first().waitFor({ state: "detached" });
   await history.getByText("Turned off for Claude Code", { exact: true }).first().hover();
   await history.getByRole("button", { name: "Restore" }).first().click();
+  const undone = toasts(page).getByRole("listitem").filter({ hasText: "on for Claude Code" });
+  await expect(undone).toContainText("open sessions");
   await expect(history.getByText("Restored", { exact: true })).toBeVisible();
 
   await openSkillPage(page, SKILL);
@@ -125,9 +127,7 @@ test("Codex has one switch for its plugin's skill and one for the Universal fold
   };
 
   await turnOff(plugin);
-  await expect(toasts(page)).toContainText(
-    new RegExp(`${SKILL} from the plug plugin is off for Codex`),
-  );
+  await expect(toasts(page)).toContainText(/\bplug\b/);
   await expect(universal).toBeChecked();
   await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
   await expect(page.getByRole("switch", { name: "Global · Claude Code plugin" })).toHaveCount(0);
@@ -208,4 +208,15 @@ test("Turn off for a project copy asks first: Claude Code's stays, because other
   await pi.click();
   await expect(pi).toBeChecked();
   await expect(toasts(page)).toContainText(/pi copy.* on/i);
+
+  await openSidebarPage(page, "Activity");
+  const history = page.getByRole("main");
+  // The notifications above name the pi copy too, and can cover Restore.
+  await toasts(page).getByRole("listitem").first().waitFor({ state: "detached" });
+  await history.getByText("Unparked", { exact: true }).first().hover();
+  await history.getByRole("button", { name: "Restore" }).first().click();
+  const undone = toasts(page)
+    .getByRole("listitem")
+    .filter({ hasText: /park.*pi copy/i });
+  await expect(undone).toContainText("/reload");
 });

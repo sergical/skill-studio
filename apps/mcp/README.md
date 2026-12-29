@@ -160,7 +160,7 @@ names only).
 - `turn_on {skills, agent}` takes the line out again, or unparks the copies a `turn_off` (or a park
   from that agent's folder) put away. It refuses when another agent that
   reads that folder would start loading the skill too, and suggests `unpark`.
-- Both answer `open_sessions`: what the agent's sessions that are already open
+- Both, and an `undo` of them, answer `open_sessions`: what the agent's sessions that are already open
   do. `{"state": "updated"}` uses the change from the next message,
   `{"state": "terminal_updated"}` does so in Codex's terminal app, while Codex
   in other apps needs a restart,

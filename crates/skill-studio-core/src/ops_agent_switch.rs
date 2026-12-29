@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::agent::agent_writes::label;
 use crate::agent_settings_entries::{lines, CodexRow, Edits, Entry, SettingsEntries};
-use crate::dto::{DeploymentDto, InstalledSkillDto, OpenSessions};
+use crate::dto::{AgentSwitched, DeploymentDto, InstalledSkillDto, OpenSessions};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventRecord};
 use crate::harness::{deployment_visible_to, root_visible_to, HarnessFacts};
@@ -589,7 +589,7 @@ pub(crate) fn reverse(
     rt: &Runtime,
     ctx: &OpContext,
     row: &EventRecord,
-) -> Result<Option<(EventId, PathBuf)>, CoreError> {
+) -> Result<Option<(EventId, PathBuf, AgentSwitched)>, CoreError> {
     let (agent, file, made) = recorded(row).ok_or_else(|| {
         CoreError::new(
             ErrorCode::Unsupported,
@@ -636,7 +636,8 @@ pub(crate) fn reverse(
         inverse: None,
         backup_dir: None,
     };
-    let (id, _) = write_change(
+    let on = draft.kind == EventKind::AgentSwitchOn;
+    let (id, open_sessions) = write_change(
         rt,
         ctx,
         session,
@@ -645,7 +646,13 @@ pub(crate) fn reverse(
         old.as_deref(),
         next.as_deref(),
     )?;
-    Ok(Some((id, file)))
+    let switched = AgentSwitched {
+        agent: agent.clone(),
+        plugin: row.payload["plugin"].as_str().map(str::to_owned),
+        on,
+        open_sessions,
+    };
+    Ok(Some((id, file, switched)))
 }
 
 /// What the settings file holds once a switch is undone.
