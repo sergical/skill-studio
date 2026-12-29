@@ -70,11 +70,6 @@ pub struct SkillInvocationReport {
     pub deployments: Vec<InvocationDeployment>,
     /// One harness reads this skill as auto and another as manual; `unsupported` does not count.
     pub mismatch: bool,
-    /// Agents that load a copy, also those that read another agent's folder
-    /// and have no row here. Not in the JSON; `scan` has it.
-    #[serde(skip)]
-    #[schemars(skip)]
-    pub loaded_by: Vec<AgentId>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize, JsonSchema)]
 /// Scope invocation report and undo event ids.
@@ -255,11 +250,6 @@ pub fn invocation(
         let mut skills = Vec::new();
         for skill in inventory.skills {
             let mut rows = Vec::new();
-            let agents = rt.ports.catalog.facts.iter().filter(|facts| {
-                let mut copies = skill.deployments.iter();
-                copies.any(|d| crate::ops_skill_links::agent_loads_copy(d, facts))
-            });
-            let loaded_by = agents.map(|facts| facts.id.clone()).collect();
             for d in skill.deployments {
                 for read in deployment_invocation(rt, &d) {
                     rows.push(read?);
@@ -270,7 +260,6 @@ pub fn invocation(
                 skill: skill.name,
                 mismatch: reads(InvocationMode::Manual) && reads(InvocationMode::Auto),
                 deployments: rows,
-                loaded_by,
             });
         }
         Ok(InvocationReport {

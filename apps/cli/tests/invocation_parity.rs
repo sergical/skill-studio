@@ -379,28 +379,3 @@ fn invocation_frontmatter_preserves_comments_and_spacing() {
         md.replace("false", "true")
     );
 }
-
-/// `invocation` said "No agent can use gamma now" while Cursor and `OpenCode`
-/// still loaded it from Claude Code's folder.
-#[test]
-fn invocation_after_turn_off_for_one_agent_names_the_agents_that_still_load_the_skill() {
-    let home = tempfile::tempdir().unwrap();
-    let dir = home.path().join(".claude/skills/gamma");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("SKILL.md"), MD).unwrap();
-    let off = headless::cli(
-        home.path(),
-        &["turn-off", "gamma", "--agent", "claude-code", "--confirm"],
-    );
-    assert_eq!(off["status"], "ok", "{off}");
-    let line = format!(
-        "skill-studio invocation gamma --home '{}'",
-        home.path().display()
-    );
-    let text = headless::run_printed(home.path(), &line);
-    let verdict = text.lines().next().unwrap();
-    assert!(!verdict.contains("Claude Code"), "{text}");
-    for agent in ["Cursor", "OpenCode"] {
-        assert!(verdict.contains(agent), "{text}");
-    }
-}
