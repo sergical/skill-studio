@@ -786,17 +786,24 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     assert!(skill_studio_host::telemetry::compiled_dsn().is_none());
     let sink = Sink::start();
     let dsn = sink.dsn();
-    let env = [("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())];
     // A home under the system's temporary folder is never counted.
     let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let home = home.path();
+    let codex_home = home.join("moved-codex");
+    let env = [
+        ("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()),
+        ("CODEX_HOME", codex_home.to_str().unwrap()),
+        // No agent of this machine: `harnesses` asks each one for its version,
+        // and that alone makes OpenCode create its data folder.
+        ("PATH", "/usr/bin:/bin"),
+    ];
     std::fs::create_dir_all(home.join(".agents")).unwrap();
     std::fs::write(
         home.join(".agents/skill-studio.json"),
         r#"{"write_version":1,"telemetry_notice_shown":true}"#,
     )
     .unwrap();
-    for agent_data in [".codex/sessions", ".pi/agent/sessions"] {
+    for agent_data in ["moved-codex/sessions", ".pi/agent/sessions"] {
         std::fs::create_dir_all(home.join(agent_data)).unwrap();
     }
 
@@ -811,10 +818,9 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     let second = run(home, &["harnesses"], &env);
     assert!(!text(&second.stderr).contains("usage counts"));
     assert_eq!(sink.weeks_active().len(), 1, "a week counts once");
-    assert_eq!(
-        sink.counts("skill_studio.usage.agent_found", ["agent"]),
-        [["codex".to_owned()], ["pi".to_owned()]]
-    );
+    let agents = || sink.counts("skill_studio.usage.agent_found", ["agent"]);
+    let both = [["codex".to_owned()], ["pi".to_owned()]];
+    assert_eq!(agents(), both);
 
     let state = home.join(".local/share/skill-studio/usage.json");
     let mut saved: serde_json::Value =
@@ -826,6 +832,15 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     std::fs::write(&state, saved.to_string()).unwrap();
     run(home, &["harnesses"], &env);
     assert_eq!(sink.weeks_active()[1..], [("1".to_owned(), true)]);
+    assert_eq!(agents()[2..], both, "the agents count again in a new week");
+
+    // The app was already counted this week, and with it the agents.
+    let week = saved["active"]["cli"].as_i64().unwrap() + 1;
+    saved["active"] = serde_json::json!({ "desktop": week });
+    std::fs::write(&state, saved.to_string()).unwrap();
+    run(home, &["harnesses"], &env);
+    assert_eq!(sink.weeks_active()[2..], [("1".to_owned(), false)]);
+    assert_eq!(agents().len(), 4, "one Mac counts its agents once a week");
 }
 
 /// The count says which feature an agent used and nothing about the skill.

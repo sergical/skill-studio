@@ -36,7 +36,7 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 
 Counts made at about the same moment travel in one request. Sentry stores each one by itself, with no ID that joins them.
 
-`skill_studio.usage.agent_found` counts each agent with settings or sessions in the home folder, once a week with the first `week_active`. Attributes: `agent` (`claude-code`, `codex`, `opencode`, `pi`, `cursor` or `grok-build`) and `internal`. It is one count for each agent and not a list, so a query cannot see which agents somebody uses together. An agent that was installed and never opened is missed.
+`skill_studio.usage.agent_found` counts each agent with settings or sessions on the Mac, also in a folder moved with a variable such as `CODEX_HOME`, once a week with the first `week_active`. Attributes: `agent` (`claude-code`, `codex`, `opencode`, `pi`, `cursor` or `grok-build`) and `internal`. It is one count for each agent and not a list, so a query cannot see which agents somebody uses together. An agent that was installed and never opened can be missed.
 
 - Active Macs in a week: sum where `first_this_week` is true.
 - Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.

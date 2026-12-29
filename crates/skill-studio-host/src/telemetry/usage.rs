@@ -118,16 +118,32 @@ fn record_agents(internal: bool) {
 }
 
 /// The agents with settings or sessions in `home`. It runs no program, so it
-/// misses an agent that was installed and never opened.
+/// can miss an agent that was installed and never opened.
 fn agents_in(home: &Path) -> impl Iterator<Item = AgentId> + '_ {
     builtin_adapters()
         .filter(|agent| {
             [agent.config_relative_path(), agent.used_relative_path()]
                 .into_iter()
                 .flatten()
-                .any(|path| home.join(path).exists())
+                .any(|path| agent_folder(home, path).exists())
         })
         .map(HarnessAdapter::id)
+}
+
+/// Where a path of an agent is on this Mac. Each agent has an environment
+/// variable that moves its folder, such as `CODEX_HOME`.
+fn agent_folder(home: &Path, relative: &str) -> PathBuf {
+    let path = Path::new(relative);
+    let under = |prefix| path.strip_prefix(prefix).ok();
+    if let Some(rest) = under(".codex") {
+        crate::discovery::codex_home(home).join(rest)
+    } else if let Some(rest) = under(".config/opencode") {
+        crate::discovery::opencode_config_dir(home).join(rest)
+    } else if let Some(rest) = under(".local/share/opencode") {
+        crate::opencode_db::opencode_data_dir(home).join(rest)
+    } else {
+        crate::discovery::agent_path(home, relative)
+    }
 }
 
 /// Counts the feature a finished operation belongs to. A dry run has no
