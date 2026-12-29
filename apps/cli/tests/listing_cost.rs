@@ -27,6 +27,11 @@ fn doctor_listing_cost_warns_and_names_top_skills_or_counts_manual_and_parked_sk
             "cursor-manual",
             "disable-model-invocation: true\n",
         ),
+        (
+            ".grok/skills",
+            "grok-manual",
+            "disable-model-invocation: true\n",
+        ),
         (".codex/skills", "codex-manual", ""),
         (".codex/skills", "codex-listed", ""),
         (
@@ -83,8 +88,8 @@ fn doctor_listing_cost_warns_and_names_top_skills_or_counts_manual_and_parked_sk
         .as_str()
         .unwrap()
         .ends_with(".claude/settings.json"));
-    // OpenCode also reads the Claude Code folder, so it lists `large` too.
-    for (harness, listed) in [("opencode", 1), ("pi", 0)] {
+    // OpenCode and Grok Build also read the Claude Code folder, so they list `large` too.
+    for (harness, listed) in [("opencode", 1), ("pi", 0), ("grok-build", 1)] {
         assert_eq!(
             rows.iter().find(|r| r["harness"] == harness).unwrap()["listed_skills"],
             listed,

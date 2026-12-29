@@ -95,7 +95,9 @@ writes the controls to all editable copies of the named skill. OpenCode v2.2.6
 uses `metadata["opencode/autoinvoke"]` when set, otherwise it uses
 `disable-model-invocation`, otherwise model invocation is allowed. Manual mode
 sets the frontmatter flag and changes an existing auto-invoke override to false.
-Grok Build reports unsupported. The setter does not change harness config files.
+Grok Build follows the same flag. Measured with 2.0.31: an open session drops the
+skill from the model's list, and `/name` still runs it. An agent without a known
+control reports unsupported. The setter does not change harness config files.
 
 ### Other Claude Code frontmatter fields
 
@@ -689,7 +691,7 @@ and pi publish listing formats that can be rendered without a budget setting.
 See [the six-client evidence](research/harness-listing-evidence.md) for version and session coverage. `near_limit` starts at 80%;
 `over_limit` means the estimate exceeds the budget. These are warning findings.
 
-Manual-only checks are per harness. Claude, pi, and Cursor read
+Manual-only checks are per harness. Claude, pi, Cursor, and Grok Build read
 `disable-model-invocation: true`; Codex reads
 `policy.allow_implicit_invocation: false` in `agents/openai.yaml`; OpenCode reads
 `metadata["opencode/autoinvoke"]: false`. A restriction for one harness does not
