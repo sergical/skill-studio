@@ -32,8 +32,10 @@ jobs:
           tool: cargo-mutants
       - run: mkdir -p apps/desktop/dist
       # 12,688 mutants do not fit in one run: the slowest job tried 265 in 5 h 50.
-      # Each week runs another eighth, 198 per job. The limit stays below
-      # GitHub's 6 hours, which cancels a job instead of failing it.
+      # Each week runs another eighth, 198 per job. Shards go by position in the
+      # list, so a mutant that moves when code changes can wait for a later round.
+      # The limit stays below GitHub's 6 hours, which cancels a job instead of
+      # failing it.
       - name: Run cargo mutants on this week's eighth of the crates
         timeout-minutes: 330
         env:
@@ -42,6 +44,25 @@ jobs:
         run: |
           week=$(($(date +%s) / 604800 % 8))
           cargo mutants -p skill-studio-core -p skill-studio-host --all-features --no-shuffle --shard "$((week * 8 + SHARD))/64"
+      - name: Mutation score per file, this shard
+        if: always()
+        run: |
+          {
+            echo "### cargo-mutants weekly, job ${{ matrix.shard }}"
+            if [ -f mutants.out/outcomes.json ]; then
+              echo "| module | caught | missed | timed out | unviable |"
+              echo "| --- | --- | --- | --- | --- |"
+              while IFS= read -r f; do
+                c=$(grep -c "^$f:" mutants.out/caught.txt 2>/dev/null || true)
+                m=$(grep -c "^$f:" mutants.out/missed.txt 2>/dev/null || true)
+                t=$(grep -c "^$f:" mutants.out/timeout.txt 2>/dev/null || true)
+                u=$(grep -c "^$f:" mutants.out/unviable.txt 2>/dev/null || true)
+                echo "| $f | ${c:-0} | ${m:-0} | ${t:-0} | ${u:-0} |"
+              done < <(cat mutants.out/caught.txt mutants.out/missed.txt mutants.out/timeout.txt mutants.out/unviable.txt 2>/dev/null | cut -d: -f1 | sort -u)
+            else
+              echo "cargo-mutants produced no report for this job; see the run step's log."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: List the mutants no test caught
         if: failure()
         run: cat mutants.out/missed.txt mutants.out/timeout.txt >> "$GITHUB_STEP_SUMMARY"
