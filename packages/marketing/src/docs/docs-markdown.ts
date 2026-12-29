@@ -33,7 +33,7 @@ const docsMarked = new Marked({
     code({ text, lang }) {
       const language = lang ? ` class="language-${escapeHtml(lang)}"` : "";
       const label = lang ? `<span class="docs-code-lang">${escapeHtml(lang)}</span>` : "";
-      return `<figure class="docs-code"><div class="docs-code-toolbar">${label}<button type="button" class="docs-button docs-code-copy" data-copy="">${COPY_ICONS}<span data-copy-label="" aria-live="polite">Copy</span></button></div><pre tabindex="0" aria-label="Scrollable code example"><code${language}>${escapeHtml(text)}</code></pre></figure>\n`;
+      return `<figure class="docs-code"><div class="docs-code-toolbar">${label}<button type="button" class="docs-button docs-code-copy" data-copy="" data-copy-count="docs_code">${COPY_ICONS}<span data-copy-label="" aria-live="polite">Copy</span></button></div><pre tabindex="0" aria-label="Scrollable code example"><code${language}>${escapeHtml(text)}</code></pre></figure>\n`;
     },
     heading({ tokens, depth, text }) {
       const content = this.parser.parseInline(tokens);

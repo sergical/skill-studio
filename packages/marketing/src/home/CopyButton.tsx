@@ -6,13 +6,16 @@ import { siteTokens, siteType } from "../SiteTheme.stylex";
 import { homeSectionStyles } from "./HomeSection.stylex";
 import { useCopyFlash } from "./useCopyFlash";
 
+import type { CopyCount } from "../site-click-counts";
+
 interface CopyButtonProps {
   command: string;
+  countAs: CopyCount;
   label?: string;
   descriptionId?: string;
 }
 
-export function CopyButton({ command, label, descriptionId }: CopyButtonProps) {
+export function CopyButton({ command, countAs, label, descriptionId }: CopyButtonProps) {
   const { copiedText, copy } = useCopyFlash();
   const copied = copiedText === command;
   const target = label ?? command;
@@ -20,6 +23,7 @@ export function CopyButton({ command, label, descriptionId }: CopyButtonProps) {
     <Button
       type="button"
       onClick={() => copy(command)}
+      data-copy-count={countAs}
       aria-describedby={descriptionId}
       aria-label={`${copied ? "Copied" : "Copy"} ${target}`}
       {...stylex.props(

@@ -435,6 +435,7 @@ const PI_PACKAGES_DOC: &str =
     "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/packages.md";
 const CURSOR_SKILLS_DOC: &str = "https://cursor.com/docs/context/skills";
 const GROK_SKILLS_DOC: &str = "https://docs.x.ai/build/features/skills-plugins-marketplaces";
+const GROK_SKILL_FIELDS_DOC: &str = "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md";
 const CODE_SURVEY: &str = "apps/desktop/src-tauri/src/skills/agents.rs";
 const CLAUDE_TRANSCRIPT_READER: &str = "crates/skill-studio-host/src/skill_uses.rs";
 const CODEX_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/codex.rs";
@@ -926,9 +927,9 @@ fn grok_build() -> HarnessFacts {
         // frontmatter field; Park is the off path.
         native_disable: None,
         invocation_control: InvocationControlSpec {
-            model_invocation: Support::Unknown,
-            user_invocation: Support::Unknown,
-            mechanism: String::new(),
+            model_invocation: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
+            user_invocation: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
+            mechanism: "SKILL.md frontmatter `disable-model-invocation`, `user-invocable`".into(),
         },
         plugin_cache: PluginCacheSpec {
             layout: Support::Unknown,

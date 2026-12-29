@@ -5,6 +5,7 @@
 // must never import this file.
 // ============================================================================
 
+import { countSiteClicks } from "./site-click-counts";
 import { SITE_SENTRY_TUNNEL_PATH } from "./site-links";
 
 import type * as Sentry from "@sentry/browser";
@@ -202,6 +203,7 @@ export async function startSiteSentry(
     for (const { exception, mechanism } of earlyErrors.stop()) {
       sdk.captureException(exception, { mechanism: { type: mechanism, handled: false } });
     }
+    countSiteClicks(sdk.metrics);
     whenLoaded(() => {
       sdk.logger.info("Marketing page loaded", { surface: "marketing" });
       // SAFETY: the navigation entry type contains only PerformanceNavigationTiming entries.

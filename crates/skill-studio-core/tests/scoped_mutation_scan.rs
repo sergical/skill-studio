@@ -16,8 +16,11 @@ use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{DeploymentId, RootKind, SkillName};
 use skill_studio_core::ops;
 use skill_studio_core::ops_invocation::{invocation, InvocationRequest};
+use skill_studio_core::pack_action::PackAddRequest;
+use skill_studio_core::pack_export::PackExportRequest;
 use skill_studio_core::ports::{
-    DirEntryFacts, ExclusiveGuard, FileFacts, MutationSession, Ports, Runtime, ScopeFs, ScopedPath,
+    DirEntryFacts, DirHandle, ExclusiveGuard, FileFacts, MutationSession, Ports, Runtime, ScopeFs,
+    ScopedPath,
 };
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -159,6 +162,9 @@ impl ScopeFs for SkillMdReadLog {
     fn fsops_exchange(&self, a: &Path, b: &Path) -> std::io::Result<()> {
         self.inner.fsops_exchange(a, b)
     }
+    fn fsops_open_dir(&self, path: &Path) -> std::io::Result<Option<Box<dyn DirHandle>>> {
+        self.inner.fsops_open_dir(path)
+    }
     fn fsops_bind_root(&self, _root: &Path) -> std::io::Result<Option<Box<dyn ScopeFs + '_>>> {
         Ok(None)
     }
@@ -220,6 +226,54 @@ fn universal_deployment_id(rt: &Runtime, name: &str) -> DeploymentId {
         .unwrap()
         .id
         .clone()
+}
+
+/// Given 25 skills and a plugin's skill, when one is exported or planned in a
+/// pack add, expect only that skill's `SKILL.md` to be read, and a misspelled
+/// export name to still get its suggestion. Fails if either plan reads every
+/// skill again, or if the export looks for the suggestion in the named scan.
+#[test]
+fn pack_export_and_add_plans_read_only_the_named_skills() {
+    let home = unique_temp_dir("scoped_pack_plans");
+    crowded_home(&home);
+    let plugin = home.join(".claude/plugins/cache/market/tools/1.0.0");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name":"tools"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(plugin.join("skills/plugin-skill")).unwrap();
+    std::fs::write(
+        plugin.join("skills/plugin-skill/SKILL.md"),
+        "---\nname: plugin-skill\ndescription: from a plugin\n---\nBody.\n",
+    )
+    .unwrap();
+    let log = Arc::new(SkillMdReadLog::wrap(Arc::new(RealFs::new())));
+    let rt = runtime_over(&home, log.clone());
+    let export = |skill: &str| PackExportRequest {
+        dir: home.join("pack"),
+        skills: vec![skill.to_string()],
+        dry_run: true,
+        ..PackExportRequest::default()
+    };
+
+    ops::pack_export(&rt, &ctx(), &export("skill-07")).unwrap();
+    assert_eq!(log.skills_read(), ["skill-07"]);
+
+    log.clear();
+    let add = PackAddRequest {
+        source: "acme/pack".to_string(),
+        skills: vec!["skill-07".to_string(), "new-skill".to_string()],
+        dry_run: true,
+        ..PackAddRequest::default()
+    };
+    ops::pack_add(&rt, &ctx(), &add, None).unwrap();
+    assert_eq!(log.skills_read(), ["skill-07"]);
+
+    let refusal = ops::pack_export(&rt, &ctx(), &export("skil-07")).unwrap_err();
+    assert!(refusal.message.contains("skill-07?"), "{refusal:?}");
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Given a home with 25 skills, when `park` runs on one deployment, expect
