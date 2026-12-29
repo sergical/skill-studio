@@ -31,7 +31,7 @@ const STEP_ENV: &str = "FSOPS_CRASH_TEST_STEP";
 const DIR_ENV: &str = "FSOPS_CRASH_TEST_DIR";
 const CONTENT_ENV: &str = "FSOPS_CRASH_TEST_CONTENT";
 
-const TEST_NAME: &str = "a_crash_after_any_step_leaves_the_disk_before_the_change_or_after_it_never_between_or_names_the_half_done_step";
+const TEST_NAME: &str = "fsops_crash::a_crash_after_any_step_leaves_the_disk_before_the_change_or_after_it_never_between_or_names_the_half_done_step";
 
 /// Every call in this file now needs a plan writer (unit 1.2 Section B
 /// moved journal recording inside `fsops`'s primitives). Each caller -

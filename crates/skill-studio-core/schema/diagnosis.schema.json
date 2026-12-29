@@ -308,6 +308,13 @@
             "$ref": "#/$defs/AgentIdentity"
           }
         },
+        "agent_settings": {
+          "description": "The agents' settings that turn this copy off where it is.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentSetting"
+          }
+        },
         "spec_violations": {
           "description": "Spec violations, verbatim messages.",
           "type": "array",
@@ -723,6 +730,25 @@
           "type": "string",
           "const": "grok-config"
         }
+      ]
+    },
+    "AgentSetting": {
+      "description": "One agent's setting that turns a copy off where the copy is.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "The agent it is for.",
+          "$ref": "#/$defs/AgentIdentity"
+        },
+        "file": {
+          "description": "The settings file that decides.",
+          "type": "string",
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "agent",
+        "file"
       ]
     },
     "PluginSourceDto": {

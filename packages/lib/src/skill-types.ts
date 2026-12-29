@@ -87,6 +87,8 @@ export type {
   AgentOffCheck,
   AgentOffOutcome,
   AgentOnOutcome,
+  AgentSetting,
+  SkillException,
   AgentSwitched,
   RestoreOutcome,
   OpenSessions,
@@ -175,6 +177,8 @@ export interface Toast {
   duration?: number;
   /** A secondary button - see `ToastContainer`. */
   action?: { label: string; onClick: () => void };
+  /** A second, quieter button beside `action`. */
+  cancel?: { label: string; onClick: () => void };
 }
 
 /** Badge label for each source_kind, shared by SkillBrowser and SkillDetailPanel. */

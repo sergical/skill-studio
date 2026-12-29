@@ -18,6 +18,7 @@ import type {
   Toast,
 } from "@skill-studio/lib";
 import type { PluginUpdateResult } from "./skill-api";
+import { forkConflictHandOver } from "./fork-conflict-prompt";
 
 type SkillLifecycleView = Pick<InstalledSkill, "name" | "deployments" | "source_kind">;
 
@@ -205,14 +206,14 @@ export function pluginFailureToast(failure: PluginUpdateFailure): Omit<Toast, "i
  * are separate installs.
  */
 export async function pullForkAndUpdatePlugins(
-  skill: Pick<InstalledSkill, "update_owner_ids" | "update_owners">,
+  skill: Pick<InstalledSkill, "name" | "update_owner_ids" | "update_owners">,
   pull: () => Promise<PullResult>,
   addToast: (toast: Omit<Toast, "id">) => void,
   updatePluginInstall: PluginInstallUpdater,
 ): Promise<void> {
   if (skillHasManagedUpdate(skill)) {
     try {
-      addToast(pullUpstreamToast(await pull()));
+      addToast(pullUpstreamToast(skill.name, await pull()));
     } catch (error) {
       addToast({
         type: "error",
@@ -958,7 +959,7 @@ export async function forkEditedAndUpdate(
  * skill did not change: its files wait in the editor, and `message` says when
  * the editor could not open. `message` alone is "Already up to date".
  */
-export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
+export function pullUpstreamToast(skillName: string, result: PullResult): Omit<Toast, "id"> {
   const files = result.conflicts.join(", ");
   if (result.draft) {
     return {
@@ -966,10 +967,11 @@ export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
       title: "Not updated: your edits overlap upstream's",
       message: [
         result.message,
-        `Resolve ${files} in ${result.draft.folder}, then choose Pull latest again.`,
+        `Copy a prompt for your agent, or resolve ${files} in ${result.message ? result.draft.folder : "your editor"} and choose Pull latest again.`,
       ]
         .filter(Boolean)
         .join(" "),
+      ...forkConflictHandOver([skillName]),
     };
   }
   if (result.conflicts.length > 0) {
@@ -989,7 +991,7 @@ export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
 /** Short toast line naming the skills whose pull waits in a draft, or `undefined` when none does. */
 export function conflictedSkillsNote(skillNames: string[]): string | undefined {
   if (skillNames.length === 0) return undefined;
-  return `Not updated, because your edits overlap upstream's: ${skillNames.join(", ")}. Resolve the drafts in your editor, then update again`;
+  return `Not updated, because your edits overlap upstream's: ${skillNames.join(", ")}. Copy a prompt for your agent, or resolve the drafts in your editor and update again`;
 }
 
 /**

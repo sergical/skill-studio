@@ -63,7 +63,7 @@ inventory and `page.returned` counts the rows in this response. The timed
 operation is one round trip. Doctor may exit 1 with findings when it has
 checked the full fixture.
 
-Run `cargo test --workspace --all-features --test scan_work_count -- --nocapture`
+Run `cargo test --workspace --all-features scan_work_count:: -- --nocapture`
 to see file reads and bytes for the full scan and the inventory used by usage
 reports at 400 and 4,000 skills. Each successful content read counts once,
 including a second read of the same file. Bytes are the payloads returned

@@ -1,10 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
-#[allow(dead_code)]
-#[path = "support/undo_fixtures.rs"]
-mod undo_fixtures;
+use crate::headless;
+use crate::undo_fixtures;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -600,12 +597,19 @@ esac
                 &env,
             )
         };
+        // The app hides an update check that ran before this time.
+        let pulled_at = || {
+            let registry = std::fs::read(agents.join("skill-studio.json")).unwrap();
+            let registry: Value = serde_json::from_slice(&registry).unwrap();
+            registry["forks"]["editable"]["pulled_at"].clone()
+        };
         let guide = agents.join("skills/editable/guide.md");
         // Overlapping edits leave the skill alone until the draft is resolved.
         for _ in 0..2 {
             let held = pull();
             assert_eq!(held["data"]["conflicts"], json!(["SKILL.md"]), "{held}");
             assert!(held["event_id"].is_null(), "{held}");
+            assert!(pulled_at().is_null());
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             assert!(!guide.exists());
             let folder = held["data"]["draft"]["folder"].as_str().unwrap();
@@ -643,6 +647,7 @@ esac
             std::fs::read_to_string(&guide).unwrap(),
             "A new upstream guide"
         );
+        assert!(pulled_at().is_string());
         let undo = pulled["event_id"].as_str().unwrap();
         let reverted = f.raw_with_env(
             &["restore", "--event-id", undo],
@@ -652,6 +657,7 @@ esac
             &env,
         );
         assert_eq!(reverted["status"], "ok", "{reverted}");
+        assert!(pulled_at().is_null());
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
         // Undo also put back the saved upstream, so the same update waits again.
@@ -1920,7 +1926,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         std::fs::write(home.join(tool), "#!/bin/sh\necho v22.0.0\n").unwrap();
         std::fs::set_permissions(home.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let shown = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+    let shown = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
         .args(["outdated", "--project", project.to_str().unwrap()])
         .args(["--home", home.to_str().unwrap()])
         .envs(env.iter().cloned())

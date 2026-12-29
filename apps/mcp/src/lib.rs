@@ -1658,6 +1658,13 @@ impl ServerHandler for SkillStudioServer {
             context.extensions.insert(cancel);
         }
         let timing = skill_studio_host::telemetry::Invocation::start();
+        if let Some(root) = scope::usage_counts_root() {
+            skill_studio_host::telemetry::record_active(&root, || {
+                dirs::home_dir().is_some_and(|home| {
+                    skill_studio_host::telemetry::told_about_usage_counts(&home)
+                })
+            });
+        }
         // The router owns these names. Unknown caller-supplied names stay private.
         let name = self
             .tool_router

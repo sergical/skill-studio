@@ -34,7 +34,7 @@ export function addProgressToast(title: string): (outcome: Omit<Toast, "id">) =>
 }
 
 function showToast(id: string, input: Omit<Toast, "id">): string {
-  const { type, title, message, action } = input;
+  const { type, title, message, action, cancel } = input;
   const duration = input.duration ?? defaultDuration(input);
 
   toast[type](title, {
@@ -44,7 +44,12 @@ function showToast(id: string, input: Omit<Toast, "id">): string {
     // A toast that stays needs a way to go away.
     closeButton: duration === Infinity && !action,
     action: action ? { label: action.label, onClick: action.onClick } : undefined,
+    cancel: cancel ? { label: cancel.label, onClick: cancel.onClick } : undefined,
   });
 
   return id;
+}
+
+export function dismissToast(id: string): void {
+  toast.dismiss(id);
 }

@@ -1051,6 +1051,7 @@ fn scan_inventory(
     // Claude Code reads the shared folder through its own links, whose
     // copies carry its setting as `disabled_by`.
     let readers: Vec<&HarnessFacts> = [
+        AgentId::CLAUDE_CODE,
         AgentId::OPEN_CODE,
         AgentId::CODEX,
         AgentId::PI,
@@ -1067,20 +1068,20 @@ fn scan_inventory(
         for facts in &readers {
             for (index, deployment) in skill.deployments.iter().enumerate() {
                 let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
-                if !own
-                    && crate::harness::deployment_visible_to(deployment, facts)
-                    && disable_sources.settings.hides(
-                        fs,
-                        facts.id.as_str(),
-                        &skill_copy(&skill.deployments, deployment, facts),
-                    )
-                {
-                    hidden.push((index, facts.id.clone()));
+                if crate::harness::deployment_visible_to(deployment, facts) {
+                    let copy = skill_copy(&skill.deployments, deployment, facts);
+                    let settings = &disable_sources.settings;
+                    let by = settings.turned_off(fs, &facts.id, &copy);
+                    hidden.extend(by.map(|by| (index, !own, by)));
                 }
             }
         }
-        for (index, reader) in hidden {
-            skill.deployments[index].disabled_readers.push(reader);
+        for (index, is_reader, by) in hidden {
+            let copy = &mut skill.deployments[index];
+            if is_reader {
+                copy.disabled_readers.push(by.agent.clone());
+            }
+            copy.agent_settings.push(by);
         }
         for deployment in &mut skill.deployments {
             let is_global_universal = matches!(deployment.root.kind, RootKind::Universal)
@@ -1710,6 +1711,7 @@ fn scan_one_plugin_target(
                     content_fingerprint,
                     disabled_by: None,
                     disabled_readers: Vec::new(),
+                    agent_settings: Vec::new(),
                     spec_violations: violations,
                     plugin: Some(plugin_source),
                     frontmatter: facts.frontmatter,
@@ -2209,7 +2211,7 @@ fn process_entries(
                 &crate::harness_switch::SkillCopy {
                     dir: &skill_dir,
                     header: facts.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
-                    global: cx.target.scope == RootScope::Global,
+                    project: cx.target.scope.project(),
                     // An agent reads its own folder first.
                     one_of_several: false,
                     plugin: None,
@@ -2248,6 +2250,7 @@ fn process_entries(
             content_fingerprint,
             disabled_by,
             disabled_readers: Vec::new(),
+            agent_settings: Vec::new(),
             spec_violations: violations,
             plugin: None,
             frontmatter: facts.frontmatter,
@@ -2992,9 +2995,7 @@ impl DisableSources {
     fn read(rt: &Runtime) -> Self {
         let fs = rt.ports.fs.as_ref();
         DisableSources {
-            settings: crate::harness_switch::AgentSettings::read(fs, |file| {
-                rt.scope.global_root_path(file)
-            }),
+            settings: crate::harness_switch::AgentSettings::read(fs, &rt.scope),
             claude_enabled_plugins: read_claude_enabled_plugins(
                 fs,
                 &rt.scope.global_root_path(Path::new(".claude")),
@@ -3017,7 +3018,7 @@ pub(crate) fn skill_copy<'a>(
     crate::harness_switch::SkillCopy {
         dir: &copy.path,
         header: copy.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
-        global: copy.root.scope == RootScope::Global,
+        project: copy.root.scope.project(),
         one_of_several: deployments.iter().any(|other| {
             other.root.scope == copy.root.scope
                 && other.root.kind != RootKind::Parked
@@ -3208,7 +3209,7 @@ fn native_disabled_by(
         AgentId::GROK_BUILD => DisabledBy::GrokConfig,
         _ => return None,
     };
-    settings.hides(fs, id.as_str(), copy).then_some(by)
+    settings.turned_off(fs, id, copy).map(|_| by)
 }
 
 /// True when `path`'s components contain a contiguous `[".agents",
@@ -8002,6 +8003,7 @@ fn restore_event_body(
             open_sessions: crate::ops_agent_off::after_folder_move(rt, &agent),
             agent,
             plugin: None,
+            exceptions: Vec::new(),
             on: agent_off_parked
                 .is_none_or(|parked| rt.ports.fs.symlink_metadata(&parked).is_err()),
         });
@@ -9405,9 +9407,7 @@ fn unpark_body(
         crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
             native_disabled_by(
                 fs,
-                &crate::harness_switch::AgentSettings::read(fs, |file| {
-                    rt.scope.global_root_path(file)
-                }),
+                &crate::harness_switch::AgentSettings::read(fs, &rt.scope),
                 origin_kind,
                 &crate::harness_switch::SkillCopy {
                     dir: &restored_dir,
@@ -9415,7 +9415,7 @@ fn unpark_body(
                         .frontmatter
                         .as_ref()
                         .and_then(|fm| fm.name.as_deref()),
-                    global: *origin_scope == RootScope::Global,
+                    project: origin_scope.project(),
                     plugin: None,
                     one_of_several: false,
                 },
@@ -10507,6 +10507,7 @@ mod tests {
             content_fingerprint: None,
             disabled_by: None,
             disabled_readers: Vec::new(),
+            agent_settings: Vec::new(),
             spec_violations: Vec::new(),
             plugin,
             frontmatter: None,

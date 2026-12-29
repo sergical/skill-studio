@@ -69,7 +69,7 @@ fn lease_test_child_worker() {
 fn spawn_holder(lease_root: &Path, root: &Path) -> Child {
     let exe = std::env::current_exe().expect("current_exe");
     let mut child = Command::new(exe)
-        .arg("lease_test_child_worker")
+        .arg("lease::lease_test_child_worker")
         .arg("--exact")
         .arg("--nocapture")
         .env(
@@ -220,7 +220,11 @@ fn a_legacy_waiter_keeps_exclusion_after_release_instead_of_locking_an_unlinked_
         skill_studio_core::identity::sha256_hex(root.to_string_lossy().as_bytes())
     ));
     let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "legacy_waiter_child_worker", "--nocapture"])
+        .args([
+            "--exact",
+            "lease::legacy_waiter_child_worker",
+            "--nocapture",
+        ])
         .env(LEGACY_WAITER_ENV, path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

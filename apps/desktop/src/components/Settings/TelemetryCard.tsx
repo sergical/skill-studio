@@ -17,7 +17,10 @@ export function TelemetryCard() {
   const addToast = useAppStore((state) => state.addToast);
   const getTelemetryEnabled = useAppStore((state) => state.getTelemetryEnabled);
   const setTelemetryEnabled = useAppStore((state) => state.setTelemetryEnabled);
-  const telemetry = useLoad("telemetry", getTelemetryEnabled, {
+  const telemetryChanged = useAppStore((state) => state.telemetryChanged);
+  const telemetryRevision = useAppStore((state) => state.telemetryRevision);
+  const telemetry = useLoad(`telemetry:${telemetryRevision}`, getTelemetryEnabled, {
+    keepPreviousData: true,
     onFailed: (message) =>
       addToast({ type: "error", title: "Couldn't read your Telemetry setting", message }),
   });
@@ -28,6 +31,7 @@ export function TelemetryCard() {
     telemetry.setData(next);
     try {
       await setTelemetryEnabled(next);
+      telemetryChanged();
     } catch (err) {
       telemetry.setData(previous);
       addToast({
@@ -51,7 +55,9 @@ export function TelemetryCard() {
       }
     >
       <p className="m-0 max-w-prose text-small text-pretty text-text-tertiary">
-        Crash reports and performance timings exclude skill names, files, paths and your Mac’s name.
+        Sends crash reports, performance timings and anonymous usage counts. Usage counts say which
+        features are used, which agents you have, and whether Skill Studio was used this week. They
+        have no ID and never include skill names, contents, files, paths, project names or prompts.
         This setting also lets agents send written feedback about Skill Studio through Sentry
         without asking each time.
       </p>

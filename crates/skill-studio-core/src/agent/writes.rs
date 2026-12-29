@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
-use crate::dto::{AgentSwitched, DeploymentDto, Inventory, OpenSessions, RestoreRequest};
+use crate::dto::{
+    AgentSwitched, DeploymentDto, Inventory, OpenSessions, RestoreRequest, SkillException,
+};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventKind, EventRecord};
 use crate::identity::{DeploymentId, EventId, RootKind};
@@ -725,8 +727,15 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
         match reverse_one(rt, ctx, row, how, req.force, &projects) {
             Ok(Reversed::Changed(change, event, switched)) => {
                 answer.changed.push(*change);
-                let open_sessions = switched.map(|switched| switched.open_sessions);
-                answer.open_sessions = answer.open_sessions.max(open_sessions);
+                if let Some(by) = switched {
+                    let notes =
+                        crate::ops_agent_switch::exception_notes(rt, &row.skill, &by.exceptions);
+                    answer.warnings.extend(notes);
+                    // Sessions have nothing to pick up when another file decides.
+                    if !by.exceptions.iter().any(SkillException::is_everywhere) {
+                        answer.open_sessions = answer.open_sessions.max(Some(by.open_sessions));
+                    }
+                }
                 redo.push(event);
             }
             Ok(Reversed::Unchanged) => answer.unchanged.push(Unchanged {

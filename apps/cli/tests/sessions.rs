@@ -1,10 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use headless::test_home;
+use crate::test_home;
 use std::io::Write;
-
-#[allow(dead_code)]
-#[path = "support/headless.rs"]
-mod headless;
 
 fn write(home: &std::path::Path, path: &str, text: &str) {
     let path = home.join(path);

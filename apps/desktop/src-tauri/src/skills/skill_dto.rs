@@ -11,6 +11,7 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use skill_studio_core::dto::AgentSetting;
 
 use super::frontmatter::InvocationPolicy;
 use super::github_skill_listing::GithubSkillEntry;
@@ -18,15 +19,6 @@ use super::skill_deployment::{BackingRelationship, DeploymentMutability, SkillDe
 use super::skill_fork_registry::{AddMethod, OriginTool};
 use super::skill_ownership::LifecycleOwnerKind;
 use super::SourceKind;
-
-/// One agent's config file that hides a skill. Skill Studio reads it and
-/// never writes it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct DisablingConfigFile {
-    /// Agent id as in `AgentId`, of an agent whose settings can hide a skill.
-    pub agent: String,
-    pub path: String,
-}
 
 /// Which mechanism `Deployment.disabled` came from - see
 /// `skill_harness_disable`. Most are an agent's own setting;
@@ -234,13 +226,10 @@ pub struct Deployment {
     /// in `disabled_by`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_readers: Vec<String>,
-    /// The agent config files that hide this skill, with the path Skill
-    /// Studio actually read (honours `CODEX_HOME`, `XDG_CONFIG_HOME`). One
-    /// entry per hiding agent: this deployment's own agent, or each reader
-    /// listed in `disabled_readers`. The files are global, so a project row
-    /// carries the global path. Empty when no setting hides the skill.
+    /// As in the core's `DeploymentDto`: the agent settings that turn this
+    /// copy off where it is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub disabling_config_files: Vec<DisablingConfigFile>,
+    pub agent_settings: Vec<AgentSetting>,
     /// Codex's own `agents/openai.yaml` `policy.allow_implicit_invocation`
     /// value, read straight off disk - note-only, doesn't affect
     /// `InstalledSkill.invocation` (that's driven by SKILL.md frontmatter).
@@ -308,7 +297,7 @@ impl Default for Deployment {
             disabled: false,
             disabled_by: None,
             disabled_readers: Vec::new(),
-            disabling_config_files: Vec::new(),
+            agent_settings: Vec::new(),
             codex_implicit_invocation: None,
             shared_via_whole_dir_link: false,
             spec_violations: Vec::new(),

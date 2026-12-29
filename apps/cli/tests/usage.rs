@@ -7,9 +7,7 @@
 //! session history, lists the unused ones first, and ends with a summary
 //! line.
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use std::path::{Path, PathBuf};
 use std::process::Output;
