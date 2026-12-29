@@ -158,7 +158,7 @@ pub async fn save_harnesses_choice(
                 telemetry_enabled,
                 telemetry_touched,
                 &consent,
-                std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+                &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
             )?;
             if discovery_changed {
                 // The startup scan can finish while Setup is open. Publish the
@@ -229,9 +229,8 @@ fn set_harness_enabled_at(
 /// `home`, so a test can root it under a tempdir with
 /// `WriteLease::with_lease_root` instead of the real data root. Takes `Consent` the same way, so the
 /// first-run screen's telemetry choice takes effect without a restart the
-/// same way Settings' toggle does. Takes `env_override` as a parameter,
-/// rather than reading `SKILL_STUDIO_TELEMETRY` itself, so a test can drive
-/// `resolve_consent`'s env-off case without touching the real process env.
+/// same way Settings' toggle does. Takes `env` as a parameter, so a test
+/// can drive an off in the environment without touching the real process env.
 /// Returns whether the set of enabled discovery sources changed.
 fn save_harnesses_choice_at(
     write_lease: &super::write_lease::WriteLease,
@@ -240,7 +239,7 @@ fn save_harnesses_choice_at(
     telemetry_enabled: bool,
     telemetry_touched: bool,
     consent: &skill_studio_host::telemetry::Consent,
-    env_override: Option<String>,
+    env: &skill_studio_host::telemetry::TelemetryProcessEnv,
 ) -> Result<bool, String> {
     let guard = write_lease.try_acquire(home)?;
     let mut registry = super::skill_fork_registry::read_fork_registry(home)?;
@@ -266,10 +265,7 @@ fn save_harnesses_choice_at(
     };
     registry.telemetry_enabled = enabled;
     super::skill_fork_registry::write_fork_registry_locked(&guard, home, &mut registry)?;
-    consent.set(skill_studio_host::telemetry::resolve_consent(
-        env_override,
-        enabled,
-    ));
+    consent.set(skill_studio_host::telemetry::consent_with_env(enabled, env));
     Ok(discovery_changed)
 }
 
@@ -444,7 +440,7 @@ mod tests {
             false,
             true,
             &skill_studio_host::telemetry::Consent::new(false),
-            None,
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
         )
         .unwrap();
         assert_eq!(effective_project_paths(&home).unwrap(), vec![tracked]);
@@ -485,7 +481,7 @@ mod tests {
             false,
             true,
             &consent,
-            None,
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
         )
         .unwrap();
         let after_off = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
@@ -505,7 +501,7 @@ mod tests {
             true,
             true,
             &consent,
-            None,
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
         )
         .unwrap();
         let after_on = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
@@ -545,7 +541,7 @@ mod tests {
             true,
             false,
             &consent,
-            None,
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
         )
         .unwrap();
 
@@ -557,15 +553,11 @@ mod tests {
         assert!(!consent.enabled());
     }
 
-    /// `an_env_override_of_0_keeps_consent_off_when_the_welcome_switch_is_saved_on`:
-    /// `resolve_consent`'s env-off case must win even when the first-run
-    /// screen's own telemetry switch is saved on - `SKILL_STUDIO_TELEMETRY=0`
-    /// is an operator override, not a default the user's choice can turn
-    /// back on. Fails if `save_harnesses_choice_at` ever passes the switch's
-    /// value straight to `Consent` without going through `resolve_consent`
-    /// first.
+    /// `DO_NOT_TRACK=1` must win even when the first-run screen's own
+    /// telemetry switch is saved on. Fails if `save_harnesses_choice_at`
+    /// passes the switch's value straight to `Consent`.
     #[test]
-    fn an_env_override_of_0_keeps_consent_off_when_the_welcome_switch_is_saved_on() {
+    fn do_not_track_keeps_consent_off_when_the_welcome_switch_is_saved_on() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(home.join(".agents")).unwrap();
@@ -584,13 +576,16 @@ mod tests {
             true,
             true,
             &consent,
-            Some("0".to_string()),
+            &skill_studio_host::telemetry::TelemetryProcessEnv {
+                do_not_track: Some("1".to_string()),
+                ..Default::default()
+            },
         )
         .unwrap();
 
         assert!(
             !consent.enabled(),
-            "the env override must keep Consent off even though the welcome switch was saved on"
+            "DO_NOT_TRACK must keep Consent off even though the welcome switch was saved on"
         );
         let after = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
         assert!(

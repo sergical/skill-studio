@@ -118,6 +118,10 @@ interface HarnessControl {
   snapshot(): SkillSnapshot;
   /** Bumps `revision` and emits `skills://snapshot`, exactly like a real background rebuild. */
   publish(next: SkillSnapshot): Promise<void>;
+  /** Publishes new activity over the same skills, like the refresh after a transcript write. */
+  publishActivity(activity: Pick<SkillSnapshot, "invocations">): Promise<void>;
+  /** How many times the app has read the agents' skill lists and compared how they use skills. */
+  homeReads(): { listing: number; compare: number };
   /** Publishes `snapshot` with one skill replaced by `transform`'s result. */
   updateSkill(name: string, transform: (skill: InstalledSkill) => InstalledSkill): Promise<void>;
   /** Replaces the background status and emits `skills://background-status`, like a worker starting or finishing. */
@@ -141,6 +145,8 @@ interface HarnessControl {
   /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
   holdUpdateCommands(): void;
   releaseUpdateCommands(): void;
+  /** Makes a fork's pulls wait in a draft until it is resolved. */
+  holdPull(skill: string, held: boolean): void;
 }
 
 declare global {
@@ -463,10 +469,24 @@ export function installMockTauri(
     await emit("skills://background-status", currentBackgroundStatus);
   }
 
+  const homeReads = { listing: 0, compare: 0 };
+
+  async function publishActivity(activity: Pick<SkillSnapshot, "invocations">): Promise<void> {
+    currentSnapshot = {
+      ...currentSnapshot,
+      ...activity,
+      revision: currentSnapshot.revision + 1,
+      scanned_at: new Date().toISOString(),
+    };
+    await emit("skills://snapshot", currentSnapshot);
+  }
+
   async function publish(next: SkillSnapshot): Promise<void> {
+    const revision = currentSnapshot.revision + 1;
     currentSnapshot = {
       ...withScannedHealth(next),
-      revision: currentSnapshot.revision + 1,
+      revision,
+      skills_revision: revision,
       scanned_at: new Date().toISOString(),
     };
     await emit("skills://snapshot", currentSnapshot);
@@ -767,6 +787,15 @@ export function installMockTauri(
 
   /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it: the named
    * copy, or for an owner its canonical copy before any other. */
+  /** The backend takes a fork only by its folder (skill_fork.rs, `fork_target`). */
+  const forkTarget = z.object({
+    deployment_id: z.string({ error: "Select one global shared skill folder" }),
+    owner_id: z.null().optional(),
+  });
+
+  /** Forks whose pull waits in a draft. */
+  const heldPulls = new Set<string>();
+
   function updateCopy(target: z.infer<typeof lifecycleTarget>, name: string) {
     const copies = currentSnapshot.skills.find((s) => s.name === name)?.deployments ?? [];
     if (target.deployment_id) return copies.find((d) => d.id === target.deployment_id);
@@ -1214,10 +1243,7 @@ export function installMockTauri(
         case "open_skill_path":
           return undefined;
         case "unfork_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
-          const name = skillNameForTarget(target);
+          const name = skillNameForTarget(forkTarget.parse(payload.target));
           const prior = currentSnapshot.skills.find((skill) => skill.name === name);
           if (!prior) throw new Error("The fork is missing");
           const next: InstalledSkill = {
@@ -1476,6 +1502,7 @@ export function installMockTauri(
           return [];
 
         case "skill_listing": {
+          homeReads.listing += 1;
           const request = z
             .object({
               claude_budget_fraction: z.number().nullish(),
@@ -1500,6 +1527,7 @@ export function installMockTauri(
           return;
         }
         case "skill_usage_compare":
+          homeReads.compare += 1;
           return mockUsageCompare(
             currentSnapshot,
             new URLSearchParams(location.search).get("persona") === "unused-pile",
@@ -2107,7 +2135,36 @@ export function installMockTauri(
             base_commit: "fixture",
           };
         }
-        case "pull_fork_upstream":
+        case "pull_fork_upstream": {
+          const name = skillNameForTarget(forkTarget.parse(payload.target));
+          const item = currentSnapshot.skills.find((skill) => skill.name === name);
+          const outdated = (item?.update_owner_ids.length ?? 0) > 0;
+          const pull = { added: [], removed: [], merged: [], conflicts: [], unchanged: 0 };
+          const commits = { from_commit: "fixture", to_commit: "fixture-next", message: null };
+          if (outdated && heldPulls.has(name)) {
+            const folder = `${HARNESS_HOME}/forks/${name}`;
+            return {
+              ...pull,
+              ...commits,
+              conflicts: ["SKILL.md"],
+              draft: {
+                folder: `${folder}/draft/merged`,
+                old_upstream: `${folder}/base`,
+                new_upstream: `${folder}/draft/upstream`,
+              },
+            };
+          }
+          if (outdated) {
+            await updateSkill(name, (skill) => ({
+              ...skill,
+              has_update: false,
+              update_owner_ids: [],
+              update_owners: [],
+              update_commit: null,
+              update_commit_at: null,
+            }));
+            return { ...pull, ...commits, merged: ["SKILL.md"] };
+          }
           return {
             added: [],
             removed: [],
@@ -2118,6 +2175,7 @@ export function installMockTauri(
             to_commit: "fixture",
             message: "Already up to date",
           };
+        }
         case "add_skill": {
           const request = addRequestSchema.parse(payload.request);
           return (await addSkills(request))[0];
@@ -2383,7 +2441,13 @@ export function installMockTauri(
     snapshot: () => currentSnapshot,
     publish,
     updateSkill,
+    holdPull: (skill, held) => {
+      if (held) heldPulls.add(skill);
+      else heldPulls.delete(skill);
+    },
     publishBackgroundStatus,
+    publishActivity,
+    homeReads: () => ({ ...homeReads }),
     asked: () => [...askedDialogs],
     answerNextAsk: (answer) => {
       askAnswers.push(answer);

@@ -5,20 +5,19 @@ test("an agent left out at first run is off in Settings and gets no Find project
   page,
 }) => {
   await openFirstRun(page);
-  const cursor = page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true });
-  await expect(cursor).toBeChecked();
-  const terminal = page.getByRole("checkbox", { name: "Grok Build Terminal", exact: true });
-  await expect(terminal).toBeChecked();
-  await cursor.press("Space");
-  await expect(cursor).not.toBeChecked();
-  await expect(terminal).toBeChecked();
+  const grok = page.getByRole("checkbox", { name: "Grok Build", exact: true });
+  await expect(grok).toBeChecked();
+  await grok.press("Space");
+  await expect(grok).not.toBeChecked();
   await continueToHome(page);
 
   await openSidebarPage(page, "Settings");
   await expect(
     page.getByRole("switch", { name: "Show Grok Build Desktop skills" }),
   ).not.toBeChecked();
-  await expect(page.getByRole("switch", { name: "Show Grok Build Terminal skills" })).toBeChecked();
+  await expect(
+    page.getByRole("switch", { name: "Show Grok Build Terminal skills" }),
+  ).not.toBeChecked();
   await expect(
     page.getByRole("switch", { name: "Find projects in Claude Code history" }),
   ).toBeVisible();

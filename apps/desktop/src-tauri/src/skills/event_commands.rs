@@ -1090,6 +1090,7 @@ mod tests {
 
         SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![InstalledSkill {
                 name: "find-bugs".to_string(),
                 source: "manual".to_string(),
@@ -1137,6 +1138,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         }
     }
 

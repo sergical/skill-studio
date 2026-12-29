@@ -364,6 +364,7 @@ mod tests {
 
         skill_refresh::SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![InstalledSkill {
                 name: "foo".to_string(),
                 source: "manual".to_string(),
@@ -419,6 +420,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         }
     }
 
@@ -843,6 +845,7 @@ mod tests {
         assert!(skill.has_update);
         let snapshot = skill_refresh::SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![skill],
             projects: Vec::new(),
             invocations: Vec::new(),
@@ -855,6 +858,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         };
         let refresh_state = skill_refresh::SkillRefreshState::fixture(snapshot);
         // Both owners, the way `update_skill`/`update_all_skills` pass the
@@ -3049,11 +3053,10 @@ pub async fn set_plugin_enabled(
 /// <plugin_id> -s <scope>`). `scope` and `project_path` are the install's own,
 /// as the snapshot's plugin update owner reports them, and must match an
 /// entry of `installed_plugins.json`. Returns the CLI's `updateOutcome`
-/// (`updated`, `up_to_date`, `skipped`, ...) with its message. After a
-/// run that updated the plugin the versions are re-checked (within a short
-/// deadline), so the badge reflects the
-/// new install even when an unpinned ref moved meanwhile. Claude Code applies
-/// the update to new sessions only.
+/// (`updated`, `up_to_date`, `skipped`, ...) with its message. When
+/// the plugin is now current, its versions are re-checked in the background,
+/// so the badge reflects the new install even when an unpinned ref moved
+/// meanwhile. Claude Code applies the update to new sessions only.
 #[tauri::command]
 pub async fn update_plugin(
     trace: crate::timing_log::IpcTrace,
@@ -3089,35 +3092,38 @@ pub async fn update_plugin(
         // An up-to-date result can still follow a stale cached version, whose
         // badge would otherwise outlive the click until the next background check.
         if matches!(result.outcome.as_str(), "updated" | "up_to_date") {
-            recheck_plugin_versions(&app, &home, &plugin_id);
+            spawn_plugin_version_recheck(app, home, plugin_id);
         }
         Ok(result)
     })
     .await
 }
 
-/// Re-runs the plugin version lookups after an update and asks for a snapshot
-/// rebuild, so the badge reflects the new install. Skipped without `gh`, a
-/// writable data folder, or while a background check already refreshes;
-/// lookups still running after the deadline fail, and the next background
-/// check catches up.
-fn recheck_plugin_versions(app: &tauri::AppHandle, home: &Path, plugin_id: &str) {
-    let Ok(app_data) = app.path().app_data_dir() else {
-        return;
-    };
-    if !crate::skills::data_folder_status::data_folder_writable(app) {
-        return;
-    }
-    if let Some(gh_bin) = super::github_lookup::resolve_gh_binary() {
-        super::skill_plugin_update::try_refresh_plugin_version(
-            home,
-            &app_data,
-            &gh_bin,
-            std::time::Duration::from_secs(20),
-            plugin_id,
-        );
-        skill_refresh::request_snapshot_rebuild(app);
-    }
+/// Re-runs one plugin's version lookups on its own thread after an update,
+/// then asks for a snapshot rebuild, so the badge reflects the new install
+/// without the update waiting for GitHub. Waits for a refresh that already
+/// runs. Skipped without `gh` or a writable data folder; lookups still running
+/// after the deadline fail, and the next background check catches up.
+fn spawn_plugin_version_recheck(app: tauri::AppHandle, home: PathBuf, plugin_id: String) {
+    std::thread::spawn(move || {
+        let Ok(app_data) = app.path().app_data_dir() else {
+            return;
+        };
+        if !crate::skills::data_folder_status::data_folder_writable(&app) {
+            return;
+        }
+        if let Some(gh_bin) = super::github_lookup::resolve_gh_binary() {
+            super::skill_plugin_update::refresh_plugin_versions(
+                &home,
+                &skill_refresh::effective_project_paths(&home).unwrap_or_default(),
+                &app_data,
+                &gh_bin,
+                std::time::Duration::from_secs(20),
+                Some(&plugin_id),
+            );
+            skill_refresh::request_snapshot_rebuild(&app);
+        }
+    });
 }
 
 /// Uninstall one Claude Code plugin (`claude plugin uninstall <plugin_id>

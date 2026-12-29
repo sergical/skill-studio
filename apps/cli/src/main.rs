@@ -1186,7 +1186,7 @@ fn main() -> ExitCode {
     );
     let allowed = !opting_out
         && !isolated_home
-        && skill_studio_host::telemetry::headless_consent(
+        && skill_studio_host::telemetry::consent_with_env(
             skill_studio_host::telemetry::consent_from_registry(&home),
             &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
         );

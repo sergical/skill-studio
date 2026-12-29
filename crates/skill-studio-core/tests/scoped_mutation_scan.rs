@@ -244,6 +244,64 @@ fn park_of_one_deployment_reads_only_that_skills_skill_md() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+fn set_manual(rt: &Runtime, skill: &str) {
+    let request = InvocationRequest {
+        skill: Some(SkillName(skill.to_string())),
+        policy: Some(InvocationPolicy::UserOnly),
+        deployment_id: None,
+    };
+    let report = invocation(rt, &ctx(), &request).unwrap();
+    assert_eq!(report.event_ids.len(), 1);
+}
+
+/// Given a home with 25 skills and a plugin's skill, when one skill's
+/// invocation mode is set, expect only that skill's `SKILL.md` to be read.
+/// Fails if the write scans every skill or every plugin's skills again, which a `set_mode` call pays once per skill it names.
+#[test]
+fn setting_invocation_reads_only_that_skills_skill_md() {
+    let home = unique_temp_dir("scoped_invocation");
+    crowded_home(&home);
+    let plugin = home.join(".claude/plugins/cache/market/tools/1.0.0");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name":"tools"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(plugin.join("skills/plugin-skill")).unwrap();
+    std::fs::write(
+        plugin.join("skills/plugin-skill/SKILL.md"),
+        "---\nname: plugin-skill\ndescription: from a plugin\n---\nBody.\n",
+    )
+    .unwrap();
+    let log = Arc::new(SkillMdReadLog::wrap(Arc::new(RealFs::new())));
+    let rt = runtime_over(&home, log.clone());
+
+    set_manual(&rt, "skill-07");
+
+    assert_eq!(log.skills_read(), vec!["skill-07".to_string()]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Given a link `foo` to a skill folder named `skill-07`, when `foo`'s
+/// invocation mode is set, expect the linked folder to change. Fails if the
+/// scan for `foo` alone decides that nobody owns the folder and refuses.
+#[cfg(unix)]
+#[test]
+fn setting_invocation_through_a_link_with_another_name_edits_its_folder() {
+    let home = unique_temp_dir("scoped_invocation_link");
+    crowded_home(&home);
+    let real = home.join(".agents/skills/skill-07");
+    std::os::unix::fs::symlink(&real, home.join(".claude/skills/foo")).unwrap();
+    let rt = runtime_over(&home, Arc::new(RealFs::new()));
+
+    set_manual(&rt, "foo");
+
+    let text = std::fs::read_to_string(real.join("SKILL.md")).unwrap();
+    assert!(text.contains("disable-model-invocation: true"), "{text}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Given a home with 25 skills, when one invocation change is undone, expect
 /// no other skill's `SKILL.md` to be read. Fails if Undo scans every skill again
 /// before it puts one back; MCP `undo` pays that once per undone row.

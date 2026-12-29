@@ -343,6 +343,7 @@ pub(crate) fn retained_state(
             if let Some(active) = registry.get("forks").and_then(serde_json::Value::as_object) {
                 for name in active.keys() {
                     protected.push(forks.join(name).join("base"));
+                    protected.push(forks.join(name).join("draft"));
                 }
             }
             roots.push((forks, true));

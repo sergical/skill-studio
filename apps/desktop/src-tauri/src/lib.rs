@@ -359,9 +359,9 @@ pub fn run() {
                 .as_ref()
                 .and_then(|home| skills::skill_fork_registry::read_fork_registry(home).ok())
                 .is_some_and(|registry| registry.telemetry_enabled);
-            let telemetry_enabled = skill_studio_host::telemetry::resolve_consent(
-                std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+            let telemetry_enabled = skill_studio_host::telemetry::consent_with_env(
                 registry_telemetry_enabled,
+                &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
             );
             // Re-check a saved off before each send so a CLI `telemetry off`
             // stops an already-open desktop session without a restart.

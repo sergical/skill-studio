@@ -149,7 +149,10 @@ export function useSkillBulkActions(
         result.succeeded.map((skill) => skill.name),
         bulkRowPastTense(action),
       );
-      store.releaseSkills(result.failed.map(({ skill }) => skill.name));
+      store.releaseSkills([
+        ...result.failed.map(({ skill }) => skill.name),
+        ...(result.conflicted ?? []),
+      ]);
     }
     setRunning(null);
     setProgress(null);
@@ -159,7 +162,7 @@ export function useSkillBulkActions(
         ? { ...toast, action: { label: "Undo", onClick: () => undoPark(action, undoable) } }
         : toast,
     );
-    onFinished(result.failed.length > 0);
+    onFinished(result.failed.length > 0 || result.conflicted !== undefined);
   };
 
   const run = async (action: BulkAction, skills: InstalledSkill[]) => {

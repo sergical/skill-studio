@@ -455,9 +455,9 @@ pub async fn pull_fork_upstream(
                 &ctx,
                 result,
             )?;
-            if !report.conflicts.is_empty() {
+            if let Some(draft) = &report.draft {
                 let home = &rt.scope.home.lexical;
-                let folder = home.join(".agents/skills").join(&request.skill.0);
+                let folder = &draft.folder;
                 let files: Vec<_> = report
                     .conflicts
                     .iter()

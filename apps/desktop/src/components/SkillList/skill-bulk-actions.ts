@@ -69,7 +69,7 @@ export interface BulkRunResult {
   succeeded: InstalledSkill[];
   failed: BulkFailure[];
   copies?: { attempted: number; succeeded: number };
-  /** Names of forked skills whose pull left conflict markers; set only for an update. */
+  /** Names of forked skills whose pull waits in a draft; set only for an update. */
   conflicted?: string[];
 }
 
@@ -211,7 +211,7 @@ export function bulkUpdateResult(
  * (keeping the user's edits), the rest go through one batched update call.
  * Plugin installs update last, once per plugin id, scope, and project, for each
  * skill whose own copies updated. One result covers all of it, with the skills
- * whose pull left conflict markers.
+ * whose pull waits in a draft and so did not change them.
  */
 export async function runBulkUpdate(
   skills: InstalledSkill[],
@@ -234,7 +234,7 @@ export async function runBulkUpdate(
   const forked = skills.filter(isForked);
   const allRest = skills.filter((skill) => !isForked(skill));
   const result: BulkRunResult = { succeeded: [], failed: [] };
-  const conflicted: string[] = [];
+  const conflicted = new Set<string>();
   // A skill whose outdated managed copy is ambiguous is not updated at all, plugins included.
   const rest = allRest.filter((skill) => !managedUpdateBlocked(skill));
   for (const skill of allRest.filter((skill) => managedUpdateBlocked(skill))) {
@@ -279,8 +279,8 @@ export async function runBulkUpdate(
     try {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each fork and pull takes an exclusive lease, so the calls must not overlap
       const pull = await forkThenPull(forkTargetForSkill(skill), deps.fork, deps.pullFork);
-      if (pull.conflicts.length > 0) conflicted.push(skill.name);
-      result.succeeded.push(skill);
+      if (pull.draft) conflicted.add(skill.name);
+      else result.succeeded.push(skill);
     } catch (error) {
       forkFailed.add(skill);
       if (error instanceof ForkPullError) forkPullFailed.add(skill);
@@ -363,8 +363,8 @@ export async function runBulkUpdate(
           ? `Shares plugin ${sharedTarget.plugin_id} with a skill that failed.`
           : undefined);
       if (error === undefined) {
-        // A skill whose fork pull failed is already in `failed`.
-        if (!forkFailed.has(skill)) succeeded.add(skill);
+        // A skill whose fork pull failed is already in `failed`, and a held one in `conflicted`.
+        if (!forkFailed.has(skill) && !conflicted.has(skill.name)) succeeded.add(skill);
       } else if (!forkFailed.has(skill)) {
         succeeded.delete(skill);
         result.failed.push({ skill, error });
@@ -374,9 +374,9 @@ export async function runBulkUpdate(
   }
   result.copies = {
     attempted: forked.length + batchTargets.length + pluginsAttempted,
-    succeeded: forked.length - forkFailed.size + batchSucceeded + pluginSucceeded,
+    succeeded: forked.length - forkFailed.size - conflicted.size + batchSucceeded + pluginSucceeded,
   };
-  if (conflicted.length > 0) result.conflicted = conflicted;
+  if (conflicted.size > 0) result.conflicted = [...conflicted];
   return result;
 }
 

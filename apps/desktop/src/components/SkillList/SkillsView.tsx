@@ -155,11 +155,8 @@ export function SkillsView({
           onReset={resetSkillListFilter}
         />
       )}
-      {snapshot?.scan_partial && (
-        <ScanPartialBanner
-          observations={snapshot.scan_observations}
-          unreadLocationCount={snapshot.unread_roots.length}
-        />
+      {snapshot && (snapshot.scan_partial || snapshot.blocked_folders.length > 0) && (
+        <ScanPartialBanner snapshot={snapshot} />
       )}
       {showCoverage ? (
         <SkillCoverageMatrix

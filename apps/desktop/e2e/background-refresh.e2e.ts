@@ -4,15 +4,20 @@
 // ============================================================================
 
 import { expect, test } from "@playwright/test";
-import type { BackgroundStatus } from "@skill-studio/lib";
-import { openApp, setLatency } from "./app-harness";
+import type { BackgroundStatus, BackgroundWorker } from "@skill-studio/lib";
+import { openApp, openSidebarPage, setLatency } from "./app-harness";
 
-function status(revision: number, running: boolean, lastError: string | null): BackgroundStatus {
+function status(
+  revision: number,
+  running: boolean,
+  lastError: string | null,
+  worker: BackgroundWorker = "invocations",
+): BackgroundStatus {
   return {
     revision,
     tasks: [
       {
-        worker: "invocations",
+        worker,
         running,
         last_started_at: "2026-01-01T00:00:00Z",
         last_finished_at: running ? null : "2026-01-01T00:00:01Z",
@@ -31,13 +36,29 @@ test.beforeEach(async ({ page }) => {
   await expect(page.getByRole("grid", { name: "Skills" })).toBeVisible();
 });
 
-test("a running background refresh leaves the Skills list where it is", async ({ page }) => {
+test("a running background refresh leaves the Skills list where it is and shows no progress", async ({
+  page,
+}) => {
   const grid = page.getByRole("grid", { name: "Skills" });
+  const progress = page.getByRole("navigation").getByRole("status");
+  await page.clock.install();
 
+  // An update check does show progress, so an absent status below is not a wrong locator.
   await page.evaluate(
     (next) => window.__harness?.publishBackgroundStatus(next),
-    status(1, true, null),
+    status(1, true, null, "update_check"),
   );
+  await page.clock.runFor(2_000);
+  await expect(progress).toBeVisible();
+
+  for (const [index, worker] of (["invocations", "scan"] as const).entries()) {
+    await page.evaluate(
+      (next) => window.__harness?.publishBackgroundStatus(next),
+      status(index + 2, true, null, worker),
+    );
+    await page.clock.runFor(2_000);
+    await expect(progress).toHaveCount(0);
+  }
 
   await expect(page.getByRole("button", { name: "Sync installed skills" })).toBeVisible();
   await expect(grid).toBeVisible();
@@ -153,4 +174,28 @@ test("Sync without an error starts a rescan and opens nothing", async ({ page })
     .poll(() => page.evaluate(() => window.__harness!.snapshot().revision))
     .toBeGreaterThan(revisionBefore);
   await expect(page.getByRole("dialog", { name: "Sync error" })).toHaveCount(0);
+});
+
+test("when macOS blocks Documents, Skills and Home name the folder and where to allow it, until a scan can read it", async ({
+  page,
+}) => {
+  const notice = page.getByRole("status").filter({ hasText: "System Settings" });
+  const block = (blocked_folders: string[]) =>
+    page.evaluate((blocked_folders) => {
+      const harness = window.__harness!;
+      return harness.publish({ ...harness.snapshot(), blocked_folders });
+    }, blocked_folders);
+  await expect(notice).toHaveCount(0);
+
+  await block(["Documents"]);
+  await expect(notice).toContainText("Documents");
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+  await block(["Documents", "Downloads"]);
+  await expect(notice).toContainText("Downloads");
+  await openSidebarPage(page, "Home");
+  await expect(notice).toContainText("Documents");
+
+  await block([]);
+  await expect(notice).toHaveCount(0);
 });

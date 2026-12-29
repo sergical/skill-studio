@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp } from "./app-harness";
+import { openApp, openSkillPage } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
@@ -362,4 +362,47 @@ test("Update all reports each copy and the reason when one of two owners fails",
   await expect(notice).toContainText(projectCopy.path);
   await expect(notice).toContainText(manifest);
   await expect(notice).toContainText("missing comma between array elements");
+});
+
+test("a fork whose edits overlap upstream's stays outdated after a bulk and a row update, and updates once resolved", async ({
+  page,
+}) => {
+  const shown = await openUpdatesFromHome(page);
+  const { name, edit } = await outdatedSkillsShSkill(page);
+  await edit("an edit on the lines upstream changed");
+  const other = await page.evaluate((fork) => {
+    const harness = window.__harness!;
+    harness.holdPull(fork, true);
+    return harness
+      .snapshot()
+      .skills.find(
+        (item) => item.source_kind === "dotagents" && item.update_owner_ids.length === 1,
+      )!.name;
+  }, name);
+  const row = skillRow(page, name);
+  const updated = row.getByText("Updated", { exact: true });
+  const update = row.getByRole("button", { name: "Update", exact: true });
+
+  await row.getByRole("checkbox").click();
+  await skillRow(page, other).getByRole("checkbox").click();
+  await page.getByRole("button", { name: "Update 2", exact: true }).click();
+  await page.getByRole("button", { name: "Fork edited and update all" }).click();
+  await expect(skillRow(page, other).getByText("Updated", { exact: true })).toBeVisible();
+  await expect(updated).toHaveCount(0);
+
+  await page.evaluate(
+    (fork) => window.__harness!.updateSkill(fork, (item) => ({ ...item, source_kind: "fork" })),
+    name,
+  );
+  await update.click();
+  await expect(page.getByText(/choose Pull latest again/)).toBeVisible();
+  await expect(updated).toHaveCount(0);
+
+  await page.evaluate((fork) => window.__harness!.holdPull(fork, false), name);
+  await openSkillPage(page, name);
+  const pullLatest = page.getByRole("button", { name: "Pull latest", exact: true });
+  await pullLatest.click();
+  await expect(pullLatest).toHaveCount(0);
+  await backHome(page);
+  await expect.poll(() => updatesOnHome(page)).toBe(shown - 2);
 });
