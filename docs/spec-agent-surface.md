@@ -94,7 +94,7 @@ change more than the person asked for.
    - Every write takes `dry_run: true` (#952). The same write runs against
      a view of the disk that keeps its changes in memory and a history that
      keeps its rows in memory. It answers what the write would answer, with
-     `dry_run: true`, no `undo`, and `files`: each path outside Skill
+     `dry_run: true`, no `undo` or `open_sessions`, and `files`: each path outside Skill
      Studio's data folders that it would add, remove, move or change.
      Nothing is written, not even a history row. `update` is different: its
      dry run asks the real sources and names the skills it would update,

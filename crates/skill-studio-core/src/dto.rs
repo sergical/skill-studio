@@ -1151,6 +1151,9 @@ pub struct AgentOffRequest {
 pub enum OpenSessions {
     /// It uses the change from its next message.
     Updated,
+    /// It does so when it runs in the agent's own terminal app. A session that
+    /// another app runs must be restarted there.
+    TerminalUpdated,
     /// The person types `command` in it first.
     Command {
         /// Such as `/reload`.

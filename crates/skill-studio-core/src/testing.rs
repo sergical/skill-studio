@@ -1907,6 +1907,7 @@ pub mod golden {
             catalog: Arc::new(HarnessCatalog::builtin()),
             telemetry: Arc::new(crate::ports::NoopTelemetry),
             scan_memo: None,
+            codex_reload: None,
         }
     }
 

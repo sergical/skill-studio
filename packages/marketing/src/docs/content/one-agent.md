@@ -10,7 +10,7 @@ Open the skill and find the agent in its locations. Turn that agent off and revi
 
 ## Sessions that are already open
 
-After each change, Skill Studio says whether open sessions use it. Claude Code and OpenCode use it from the next message. In pi, type `/reload` in the open session. Restart Codex or Grok Build Terminal when Skill Studio asks for it. A session that already used the skill may keep following it.
+After each change, Skill Studio says whether open sessions use it. Claude Code, OpenCode and Codex in a terminal use it from the next message. Restart Codex in other apps. In pi, type `/reload` in the open session. Restart Grok Build Terminal when Skill Studio asks for it. A session that already used the skill may keep following it.
 
 ## CLI
 

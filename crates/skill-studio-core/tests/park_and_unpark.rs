@@ -63,6 +63,7 @@ fn runtime_with(home: &Path, fs: Arc<dyn skill_studio_core::ports::ScopeFs>) -> 
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope, ports).unwrap()
 }

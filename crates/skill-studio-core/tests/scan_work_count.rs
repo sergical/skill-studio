@@ -503,6 +503,7 @@ fn memo_runtime_at(
     let ports = Ports {
         clock,
         scan_memo: Some(memo),
+        codex_reload: None,
         ..materialized_ports(fs, Arc::new(FileLease::new(home.join(".leases"))))
     };
     Runtime::new(&scope_for(home, project_dirs), ports).expect("runtime")

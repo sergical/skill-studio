@@ -393,6 +393,7 @@ fn runtime_in(scope: &RuntimeScope, home: &Path, cli: Arc<FakeSkillsCli>) -> Run
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let mut rt = Runtime::new(scope, ports).unwrap();
     rt.fork_remote = Some(Arc::new(PublishedSkills));
@@ -425,6 +426,7 @@ fn runtime_with_tools(
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let mut rt = Runtime::new(&RuntimeScope::fixture(home), ports).unwrap();
     rt.fork_remote = Some(Arc::new(PublishedSkills));

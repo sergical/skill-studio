@@ -162,6 +162,8 @@ names only).
   reads that folder would start loading the skill too, and suggests `unpark`.
 - Both answer `open_sessions`: what the agent's sessions that are already open
   do. `{"state": "updated"}` uses the change from the next message,
+  `{"state": "terminal_updated"}` does so in Codex's terminal app, while Codex
+  in other apps needs a restart,
   `{"state": "command", "command": "/reload"}` once the person types that, and
   `{"state": "restart"}` after the agent restarts.
 - `set_mode {skills, mode, agent?}` sets `manual` (the user calls the
@@ -204,7 +206,8 @@ only the installing tool knows them. Every other call runs as usual
 against a view of the disk that keeps its changes in memory, and answers what
 it would answer with `dry_run: true`, no `undo`, and `files`: each path it
 would add, remove, move or change, as `{change, path, to?}` with the home
-written `~`. Nothing on disk changes and no history row is written. A park
+written `~`. It leaves out `open_sessions`: Codex says whether its open
+sessions took a change only once the change is made. Nothing on disk changes and no history row is written. A park
 shows the move and any dotagents configuration edits. Running the real
 command can also refresh the external tool's own caches. External commands
 whose writes cannot be previewed return `unsupported`. A new event id in a

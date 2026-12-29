@@ -226,19 +226,30 @@ off or on for one agent, and parking or unparking a copy from one agent's own
 folder, answers with this in `open_sessions`; the facts live
 beside the other agent facts (`open_sessions` in `harness.rs`).
 
-| Agent              | After the agent's own setting changed      | After a skill folder was moved or added    |
-| ------------------ | ------------------------------------------ | ------------------------------------------ |
-| Claude Code        | uses it from the next message              | uses it from the next message              |
-| Codex              | restart Codex                              | uses it from the next message              |
-| OpenCode           | uses it from the next message              | uses it from the next message              |
-| pi                 | the person types `/reload`                 | the person types `/reload`                 |
-| Grok Build         | restart it; `grok -c` resumes              | uses it from the next message              |
-| Grok Build Desktop | not measured, so Skill Studio says restart | not measured, so Skill Studio says restart |
+| Agent              | After the agent's own setting changed       | After a skill folder was moved or added    |
+| ------------------ | ------------------------------------------- | ------------------------------------------ |
+| Claude Code        | uses it from the next message               | uses it from the next message              |
+| Codex              | terminal: next message; other apps: restart | uses it from the next message              |
+| OpenCode           | uses it from the next message               | uses it from the next message              |
+| pi                 | the person types `/reload`                  | the person types `/reload`                 |
+| Grok Build         | restart it; `grok -c` resumes               | uses it from the next message              |
+| Grok Build Desktop | not measured, so Skill Studio says restart  | not measured, so Skill Studio says restart |
 
 Measured 2026-12-28 in each agent's terminal app, with one session kept open:
 Claude Code 2.1.358, Codex 0.180.0, OpenCode 2.6.7, pi 1.12.0, Grok Build
 2.0.31. Codex takes up to 11 seconds to see a moved folder. In every agent, a
 session that already used a skill can keep following what it read.
+
+Codex reads `config.toml` again only when asked. Its terminal sessions share
+one background server, on a Unix socket at
+`<codex home>/app-server-control/app-server-control.sock`. After it saves a
+switch, Skill Studio sends that server `config/batchWrite` with no edits and
+`reloadUserConfig`, waits at most 2 seconds, and adds nothing to a
+conversation. It never starts the server. Codex in another app, such as T3
+Code, runs on a server of its own that Skill Studio cannot reach, so the answer
+is `terminal_updated`: terminal sessions use the change, and Codex in other apps
+needs a restart. When there is no shared server, or it does not accept, the
+answer is `restart`.
 
 ## Discovery paths
 

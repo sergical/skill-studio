@@ -244,6 +244,7 @@ fn core_runtime_at(home: &Path, history: SqliteHistoryOpener) -> Runtime {
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope, ports).unwrap()
 }

@@ -211,6 +211,9 @@ export type OpenSessions =
       state: "updated";
     }
   | {
+      state: "terminal_updated";
+    }
+  | {
       state: "command";
       /**
        * Such as `/reload`.
@@ -3348,6 +3351,9 @@ export interface AgentOffOutcome {
   open_sessions:
     | {
         state: "updated";
+      }
+    | {
+        state: "terminal_updated";
       }
     | {
         state: "command";

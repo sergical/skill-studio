@@ -1597,6 +1597,15 @@ pub trait ProcessSpawner: Send + Sync {
         -> Result<ProcessOutput, CoreError>;
 }
 
+/// Tells open Codex sessions to use the settings now on disk.
+pub trait CodexReload: Send + Sync {
+    /// Returns true when Codex accepted, so the terminal sessions on its shared
+    /// server use `codex_home/config.toml` from their next message. False when there is
+    /// no such server, or it refused or did not answer in time. Never starts
+    /// a server, and never adds to a conversation.
+    fn reload_settings(&self, codex_home: &Path) -> bool;
+}
+
 /// Cooperative cancellation.
 pub trait CancelToken: Send + Sync {
     /// True once the caller asked to stop.
@@ -1653,6 +1662,9 @@ pub struct Ports {
     /// Skill folder facts kept between scans; `None` reads each folder in
     /// full on each scan. See [`crate::scan_memo`].
     pub scan_memo: Option<Arc<crate::scan_memo::ScanMemo>>,
+    /// Reaches open Codex sessions after a settings change; `None` leaves
+    /// them to a restart.
+    pub codex_reload: Option<Arc<dyn CodexReload>>,
 }
 
 /// Per-call context.

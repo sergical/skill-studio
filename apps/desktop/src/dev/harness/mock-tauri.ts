@@ -712,10 +712,11 @@ export function installMockTauri(
     ["grok-build", { file: `${HARNESS_HOME}/.grok/config.toml`, disabledBy: "grok-config" }],
   ]);
 
-  /** Mirrors `open_sessions` in the core's `harness.rs`. */
+  /** Mirrors `open_sessions` in the core's `harness.rs`, with Codex's shared server running. */
   function openSessionsAfter(change: "setting" | "folder", agent: AgentId): OpenSessions {
     if (agent === "pi") return { state: "command", command: "/reload" };
-    const restarts = change === "setting" ? ["codex", "grok-build", "cursor"] : ["cursor"];
+    if (agent === "codex" && change === "setting") return { state: "terminal_updated" };
+    const restarts = change === "setting" ? ["grok-build", "cursor"] : ["cursor"];
     return { state: restarts.includes(agent) ? "restart" : "updated" };
   }
 

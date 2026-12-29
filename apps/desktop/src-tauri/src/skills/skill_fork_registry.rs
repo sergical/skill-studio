@@ -735,6 +735,7 @@ mod tests {
             telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = skill_studio_core::ports::Runtime::new(
             &skill_studio_core::scope::RuntimeScope::fixture(home),

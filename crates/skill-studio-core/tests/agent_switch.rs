@@ -60,6 +60,12 @@ const AGENTS: [(&str, &str, &str, (&str, &str)); 5] = [
 
 fn home(tag: &str) -> std::path::PathBuf {
     let home = unique_temp_dir(tag);
+    fill_home(&home);
+    std::fs::canonicalize(home).unwrap()
+}
+
+/// Two shared skills and each agent's settings.
+fn fill_home(home: &Path) {
     for name in ["alpha", "beta"] {
         let dir = home.join(".agents/skills").join(name);
         std::fs::create_dir_all(&dir).unwrap();
@@ -75,7 +81,6 @@ fn home(tag: &str) -> std::path::PathBuf {
         std::fs::write(path, text).unwrap();
     }
     std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
-    std::fs::canonicalize(home).unwrap()
 }
 
 fn runtime(home: &Path) -> Runtime {
@@ -100,6 +105,7 @@ fn runtime_with(home: &Path, projects: Vec<PathBuf>) -> Runtime {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope, ports).unwrap()
 }
@@ -162,6 +168,7 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
 
         let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
         assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}: {off:?}");
+        // No Codex server runs in this home.
         let open_sessions = Some(match agent {
             "codex" | "grok-build" => OpenSessions::Restart,
             "pi" => OpenSessions::Command {
@@ -200,6 +207,124 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{agent}");
         std::fs::remove_dir_all(&home).ok();
     }
+}
+
+/// A stand-in for Codex's shared server, in `home`'s own Codex folder. For
+/// each connection it answers like Codex does, with a ping and news about a
+/// session in between, and sends on what `config.toml` held when the reload
+/// request came. It refuses the reload once `config.toml` says `refuse`.
+fn codex_server(home: &Path) -> std::sync::mpsc::Receiver<String> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let config = home.join(".codex/config.toml");
+    let folder = home.join(".codex/app-server-control");
+    std::fs::create_dir_all(&folder).unwrap();
+    let listener =
+        std::os::unix::net::UnixListener::bind(folder.join("app-server-control.sock")).unwrap();
+    let (send, reloads) = std::sync::mpsc::channel();
+    let text_frame = |text: &str| {
+        let mut frame = vec![0x81, 126];
+        frame.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+        frame.extend(text.as_bytes());
+        frame
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = BufReader::new(stream.unwrap());
+            while {
+                let mut line = String::new();
+                stream.read_line(&mut line).unwrap();
+                !line.trim().is_empty()
+            } {}
+            let head = b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n";
+            stream.get_mut().write_all(head).unwrap();
+            let mut greeted = Vec::new();
+            let mut frame = [0; 2];
+            while stream.read_exact(&mut frame).is_ok() {
+                let mut length = usize::from(frame[1] & 0x7f);
+                if length == 126 {
+                    let mut long = [0; 2];
+                    stream.read_exact(&mut long).unwrap();
+                    length = u16::from_be_bytes(long).into();
+                }
+                let mut masked = vec![0; 4 + length];
+                stream.read_exact(&mut masked).unwrap();
+                let (mask, text) = masked.split_at(4);
+                let text: Vec<u8> = text
+                    .iter()
+                    .zip(mask.iter().cycle())
+                    .map(|(byte, mask)| byte ^ mask)
+                    .collect();
+                let Ok(request) = serde_json::from_slice::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                if request["method"] != "config/batchWrite" {
+                    greeted.push(request["method"].clone());
+                }
+                let Some(id) = request.get("id") else {
+                    continue;
+                };
+                let mut answer = serde_json::json!({ "id": id, "result": {} });
+                if request["method"] == "config/batchWrite" {
+                    assert_eq!(greeted, ["initialize", "initialized"]);
+                    assert_eq!(
+                        request["params"],
+                        serde_json::json!({ "edits": [], "reloadUserConfig": true })
+                    );
+                    let settings = std::fs::read_to_string(&config).unwrap();
+                    if settings.contains("refuse") {
+                        answer = serde_json::json!({ "id": id, "error": { "code": 1 } });
+                    }
+                    send.send(settings).unwrap();
+                }
+                let mut bytes = vec![0x89, 0];
+                bytes.extend(text_frame(r#"{"method":"thread/started","params":{}}"#));
+                bytes.extend(text_frame(&answer.to_string()));
+                stream.get_mut().write_all(&bytes).unwrap();
+            }
+        }
+    });
+    reloads
+}
+
+/// Codex sessions that are open read their settings again only when asked.
+/// Turning a skill off, on, and undo each ask once the settings are saved. A
+/// Codex that refuses leaves the switch saved and the person to restart it.
+#[test]
+fn open_codex_sessions_get_each_switch() {
+    // A socket path holds about 100 characters, fewer than the usual test
+    // folder takes.
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    let home = std::fs::canonicalize(short.path()).unwrap();
+    fill_home(&home);
+    let mut rt = runtime(&home);
+    rt.ports.codex_reload = Some(Arc::new(skill_studio_host::CodexSharedServer));
+    let reloads = codex_server(&home);
+    let hides_alpha = |settings: &str| settings.contains("name = \"alpha\"");
+
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(hides_alpha(&reloads.try_recv().unwrap()));
+
+    let undo = UndoRequest {
+        handle: undo_id(&off),
+        detail: Default::default(),
+        force: false,
+        dry_run: false,
+    };
+    writes::undo(&rt, &ctx(), &undo).unwrap();
+    assert!(!hides_alpha(&reloads.try_recv().unwrap()));
+
+    agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(hides_alpha(&reloads.try_recv().unwrap()));
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(on.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(!hides_alpha(&reloads.try_recv().unwrap()));
+
+    let config = home.join(".codex/config.toml");
+    std::fs::write(&config, format!("# refuse\n{CODEX}")).unwrap();
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off.open_sessions, Some(OpenSessions::Restart));
+    assert_eq!(hidden_from(&rt), ["codex"]);
 }
 
 /// Undo puts back the choice the user had made for the skill, not the default.
