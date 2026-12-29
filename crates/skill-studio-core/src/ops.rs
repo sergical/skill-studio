@@ -722,8 +722,14 @@ fn scan_report_inventory(
     ctx: &OpContext,
     mode: ScanMode,
 ) -> Result<Inventory, CoreError> {
+    let clock = rt.ports.clock.as_ref();
+    let start = clock.monotonic();
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
-    scan_inventory(rt, ctx, &ScanRequest::default(), mode, None)
+    let mut steps = vec![crate::timing::step(clock, "data_folder_wait", start)];
+    let inventory = scan_inventory(rt, ctx, &ScanRequest::default(), mode, None)?;
+    steps.extend(ctx.take_steps());
+    ctx.record_timing(crate::timing::op_timing(clock, "scan", start, steps));
+    Ok(inventory)
 }
 
 /// Reads listing metadata for the home and only the requested project.
@@ -825,6 +831,7 @@ fn scan_inventory(
     let home = &rt.scope.home.lexical;
 
     let home_lease = mode.read_lease(rt, &rt.scope.home)?;
+    let mut home_lease_wait = clock.monotonic().saturating_sub(start);
     let step_start = clock.monotonic();
     let disable_sources = DisableSources::read(
         fs,
@@ -954,7 +961,12 @@ fn scan_inventory(
         let mut project_ledgers = HashMap::new();
         for project in &rt.scope.projects {
             ctx.checkpoint()?;
+            let lease_start = clock.monotonic();
             let _lease = mode.read_lease(rt, project)?;
+            ScanTimings::add(
+                &timings.project_lease_wait,
+                clock.monotonic().saturating_sub(lease_start),
+            );
             let scope = RootScope::Project(ProjectRef(project.lexical.clone()));
             let ledger = HashMap::from([(scope.clone(), project_ledger(fs, home, project))]);
             let project_scan = ScanCtx {
@@ -1016,6 +1028,14 @@ fn scan_inventory(
         elapsed_ms: timings.folder_token_count.get().as_millis() as u64,
         parent: Some("roots_walk".to_string()),
     });
+    // A full scan takes one lease before it gets here, not one per root.
+    if mode != ScanMode::Full {
+        op_steps.push(crate::timing::StepTiming {
+            name: "project_lease_wait".to_string(),
+            elapsed_ms: timings.project_lease_wait.get().as_millis() as u64,
+            parent: Some("roots_walk".to_string()),
+        });
+    }
 
     let ScanAccum {
         mut skills,
@@ -1044,8 +1064,17 @@ fn scan_inventory(
     // reader has disabled: Claude Code only ever reads a universal skill
     // through an explicit `~/.claude/skills/<name>` link, never the shared
     // root directly (`reads_universal_root: Support::No` in `harness.rs`).
-    let step_start = clock.monotonic();
+    let lease_start = clock.monotonic();
     let home_lease = mode.read_lease(rt, &rt.scope.home)?;
+    home_lease_wait += clock.monotonic().saturating_sub(lease_start);
+    if mode != ScanMode::Full {
+        op_steps.push(crate::timing::StepTiming {
+            name: "home_lease_wait".to_string(),
+            elapsed_ms: home_lease_wait.as_millis() as u64,
+            parent: None,
+        });
+    }
+    let step_start = clock.monotonic();
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
     let opencode = rt.ports.catalog.get(&AgentId::from(AgentId::OPEN_CODE));
     for skill in skills.values_mut() {
@@ -1343,6 +1372,8 @@ struct ScanTimings {
     folder_content_hash: Cell<Duration>,
     /// Time the cl100k tokenizer spent counting each `SKILL.md`'s tokens.
     folder_token_count: Cell<Duration>,
+    /// Time spent waiting for each project's shared lease.
+    project_lease_wait: Cell<Duration>,
 }
 
 impl ScanTimings {

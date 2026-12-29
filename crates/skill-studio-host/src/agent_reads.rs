@@ -30,6 +30,7 @@ use skill_studio_core::ops::{OpStatus, Operation, Outcome};
 use skill_studio_core::ops_skill_links::{skill_links_by_name, NamedSkillLink};
 use skill_studio_core::ports::{OpContext, Runtime};
 use skill_studio_core::skill_uses::{SkillTriggerCounts, HISTORY_DAYS};
+use skill_studio_core::timing::{op_timing, step, steps_inside, StepTiming};
 use skill_studio_core::view::ViewList;
 use skill_studio_core::{CoreError, ErrorCode};
 
@@ -97,7 +98,7 @@ impl AgentReadData {
 /// Scans once, reads history over the last 30 days (which agents have
 /// readable history) and over `window_days` (uses), then links and review
 /// dates. A part that cannot be read becomes a note and `partial`, not an
-/// error.
+/// error. Files the time of each part, also when a later part fails.
 fn gather_agent_read_data(
     rt: &Runtime,
     ctx: &OpContext,
@@ -105,13 +106,34 @@ fn gather_agent_read_data(
     with_links: bool,
     cache: Option<&Path>,
 ) -> Result<AgentReadData, CoreError> {
+    let clock = rt.ports.clock.as_ref();
+    let started = clock.monotonic();
+    let mut steps = Vec::new();
+    let data = gather_with_steps(rt, ctx, window_days, with_links, cache, &mut steps);
+    ctx.record_timing(op_timing(clock, "agent_read", started, steps));
+    data
+}
+
+fn gather_with_steps(
+    rt: &Runtime,
+    ctx: &OpContext,
+    window_days: u32,
+    with_links: bool,
+    cache: Option<&Path>,
+    steps: &mut Vec<StepTiming>,
+) -> Result<AgentReadData, CoreError> {
     if !(1..=HISTORY_DAYS).contains(&window_days) {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
             format!("Days must be 1 to {HISTORY_DAYS}; got {window_days}."),
         ));
     }
-    let inventory = skill_studio_core::ops::scan_for_usage(rt, ctx)?;
+    let clock = rt.ports.clock.as_ref();
+    let started = clock.monotonic();
+    let scanned = skill_studio_core::ops::scan_for_usage(rt, ctx);
+    steps.push(step(clock, "installed_scan", started));
+    steps.extend(steps_inside("installed_scan", ctx.take_steps()));
+    let inventory = scanned?;
     let mut notes = Vec::new();
     let mut partial = inventory.completeness == Completeness::Partial;
     if partial {
@@ -119,7 +141,10 @@ fn gather_agent_read_data(
     }
 
     let now = rt.ports.clock.now();
+    let started = clock.monotonic();
     let mut usage = SkillUsage::open(cache);
+    steps.push(step(clock, "usage_cache_load", started));
+    let started = clock.monotonic();
     let names = inventory
         .skills
         .iter()
@@ -135,6 +160,8 @@ fn gather_agent_read_data(
         &UsageFilter::default(),
         &names,
     );
+    steps.push(step(clock, "history_refresh_and_tally", started));
+    let started = clock.monotonic();
     let history_notes =
         crate::usage_report::history_notes(&window.history_status, &rt.ports.catalog);
     partial |= !history_notes.is_empty();
@@ -153,11 +180,14 @@ fn gather_agent_read_data(
         })
         .collect();
     let library =
-        skill_studio_core::library::agent_read_library(rt, ctx, &inventory, &uses, window_days)?;
+        skill_studio_core::library::agent_read_library(rt, ctx, &inventory, &uses, window_days);
+    steps.push(step(clock, "skill_modes_and_lock_file", started));
+    let library = library?;
     if library.report.partial {
         partial = true;
         notes.push("Some skill modes or the lock file could not be read.".to_owned());
     }
+    let started = clock.monotonic();
     let mut links = Vec::new();
     let mut links_complete = false;
     if with_links {
@@ -187,6 +217,8 @@ fn gather_agent_read_data(
     // One gap blocks every suggestion on purpose. The unread text can name
     // any skill, so no skill is known to be free of that dependent.
     let park_evidence_complete = inventory.completeness != Completeness::Partial && links_complete;
+    steps.push(step(clock, "skill_links", started));
+    let started = clock.monotonic();
     let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
         Ok(dates) => dates,
         Err(error) => {
@@ -200,6 +232,7 @@ fn gather_agent_read_data(
         .filter(|(_, date)| **date < now.date_naive())
         .map(|(name, _)| name.clone())
         .collect();
+    steps.push(step(clock, "review_dates", started));
     Ok(AgentReadData {
         inventory,
         library,
@@ -447,9 +480,36 @@ pub fn usage_compare_answer(
             "compare takes days, agent, not_used_by and skill only.",
         ));
     }
+    let clock = rt.ports.clock.as_ref();
+    let started = clock.monotonic();
+    let mut steps = Vec::new();
+    let answer = compare_with_steps(rt, ctx, request, cache, &mut steps);
+    ctx.record_timing(op_timing(clock, "skill_usage", started, steps));
+    answer
+}
+
+fn compare_with_steps(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &UsageRequest,
+    cache: Option<&Path>,
+    steps: &mut Vec<StepTiming>,
+) -> Result<UsageAnswer, CoreError> {
+    let clock = rt.ports.clock.as_ref();
     let days = request.days.unwrap_or(HISTORY_DAYS);
-    let mut data = gather_agent_read_data(rt, ctx, days, true, cache)?;
+    let gathered = gather_agent_read_data(rt, ctx, days, true, cache);
+    steps.extend(ctx.take_steps());
+    let mut data = gathered?;
+    let started = clock.monotonic();
     let listing = data.read_listing(rt, ctx);
+    steps.push(step(clock, "skill_listing", started));
+    // The scan inside the listing files the same step names as
+    // `installed_scan`, so only its total goes in.
+    steps.extend(
+        steps_inside("skill_listing", ctx.take_steps())
+            .filter(|step| step.parent.as_deref() == Some("skill_listing")),
+    );
+    let started = clock.monotonic();
     if let Some(skill) = &request.skill {
         find_skill(&data.inputs(rt), skill)?;
     }
@@ -466,6 +526,7 @@ pub fn usage_compare_answer(
         data.partial,
         data.notes.clone(),
     );
+    steps.push(step(clock, "advice_build", started));
     Ok(answer)
 }
 

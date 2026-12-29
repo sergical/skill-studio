@@ -20,6 +20,7 @@ use crate::listing_cost::{
 };
 use crate::ops::Operation;
 use crate::ports::{OpContext, Runtime};
+use crate::timing::{op_timing, step, steps_inside};
 
 /// What one harness shows the model for one skill.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -315,6 +316,8 @@ impl ListingInputs {
         scopes: &[RootScope],
         req: &ListingRequest,
     ) -> Result<Self, CoreError> {
+        let clock = rt.ports.clock.as_ref();
+        let started = clock.monotonic();
         let mut scan_scopes = scopes.to_vec();
         let mut claude_history = BTreeMap::new();
         if rt
@@ -337,7 +340,12 @@ impl ListingInputs {
                 claude_history.insert(scope.clone(), history);
             }
         }
+        let mut steps = vec![step(clock, "claude_listing_history", started)];
+        let scan_started = clock.monotonic();
         let inventory = crate::ops::scan_for_listing(rt, ctx, &scan_scopes)?;
+        steps.push(step(clock, "listing_scan", scan_started));
+        steps.extend(steps_inside("listing_scan", ctx.take_steps()));
+        ctx.record_timing(op_timing(clock, "listing_inputs", started, steps));
         Ok(Self {
             inventory,
             claude_history,
@@ -366,10 +374,18 @@ pub fn listing(
     req: &ListingRequest,
 ) -> Result<ListingReport, CoreError> {
     rt.run(Operation::Listing, ctx, || {
+        let clock = rt.ports.clock.as_ref();
+        let started = clock.monotonic();
         let scopes = listing_scopes(rt, req)?;
         let _folder_guard = rt.ports.history.guard_read_data_folder()?;
+        let mut steps = vec![step(clock, "listing_data_folder_wait", started)];
         let inputs = ListingInputs::read(rt, ctx, &scopes, req)?;
-        listing_rows(rt, ctx, &inputs, &scopes, req)
+        steps.extend(ctx.take_steps());
+        let rows_started = clock.monotonic();
+        let report = listing_rows(rt, ctx, &inputs, &scopes, req)?;
+        steps.push(step(clock, "listing_prediction", rows_started));
+        ctx.record_timing(op_timing(clock, "listing", started, steps));
+        Ok(report)
     })
 }
 
