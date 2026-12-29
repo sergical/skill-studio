@@ -420,6 +420,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         }
     }
 
@@ -857,6 +858,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         };
         let refresh_state = skill_refresh::SkillRefreshState::fixture(snapshot);
         // Both owners, the way `update_skill`/`update_all_skills` pass the
