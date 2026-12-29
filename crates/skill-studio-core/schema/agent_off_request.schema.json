@@ -1,15 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AgentOffRequest",
-  "description": "Request to turn a skill in the shared folder off for one agent: give every\nagent that reads the folder its own copy, then park that agent's copy.",
+  "description": "Request to turn one copy of a skill off for one agent.",
   "type": "object",
   "properties": {
     "deployment_id": {
-      "description": "The live Universal (shared folder) copy, at global or project scope.",
+      "description": "A live copy the agent reads, at global or project scope.",
       "$ref": "#/$defs/DeploymentId"
     },
     "agent": {
-      "description": "The agent that loses the skill. Must read the shared folder.",
+      "description": "The agent that loses the skill.",
       "$ref": "#/$defs/AgentIdentity"
     }
   },

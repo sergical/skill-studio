@@ -199,6 +199,7 @@ fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
         spec_violations: dto.spec_violations.clone(),
         invocation: invocation_policy_from(disable_model, user_invocable).0,
         parked_origin: dto.parked_origin.as_ref().map(parked_origin_from_core),
+        header_name: dto.frontmatter.as_ref().and_then(|f| f.name.clone()),
         agent,
     }
 }

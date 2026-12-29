@@ -462,3 +462,91 @@ fn inherited_agent_home_overrides_do_not_change_the_selected_library() {
         "---\nname: foreign-only\ndescription: Foreign fixture\n---\nKeep me.\n"
     );
 }
+
+/// Flow: an earlier Skill Studio turned `gamma` off for pi by parking pi's
+/// copy, while Claude Code kept its own. `turn-on gamma --agent pi`, then
+/// off and on again.
+/// Expectation: the copy is back first, then pi's setting changes. The name
+/// is enough each time, though two folders hold `gamma` by then.
+/// A failure means a skill turned off before an update stays off.
+#[test]
+fn turn_on_by_name_restores_a_copy_parked_before_and_then_uses_the_setting() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("home");
+    let slot = home.join(".agents/skills-parked/pi");
+    for copy in [home.join(".claude/skills/gamma"), slot.join("gamma")] {
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(
+            copy.join("SKILL.md"),
+            "---\nname: gamma\ndescription: A test skill.\n---\nBody.\n",
+        )
+        .unwrap();
+    }
+    for folder in [".agents/skills", ".pi/agent/skills"] {
+        std::fs::create_dir_all(home.join(folder)).unwrap();
+    }
+    std::fs::create_dir_all(slot.join(".origin")).unwrap();
+    std::fs::write(slot.join(".origin/gamma"), ".pi/agent/skills").unwrap();
+    let turn = |command: &str| {
+        let turned = run(&home, &[command, "gamma", "--agent", "pi"]);
+        assert_eq!(turned.status.code(), Some(0), "{}", text(&turned.stderr));
+    };
+    let pi_skills = || {
+        let settings = std::fs::read(home.join(".pi/agent/settings.json")).unwrap();
+        serde_json::from_slice::<serde_json::Value>(&settings).unwrap()["skills"].clone()
+    };
+
+    turn("turn-on");
+    assert!(home.join(".pi/agent/skills/gamma/SKILL.md").is_file());
+    assert!(!slot.join("gamma").exists());
+
+    turn("turn-off");
+    assert_eq!(pi_skills(), serde_json::json!(["!gamma"]));
+    turn("turn-on");
+    assert_eq!(pi_skills(), serde_json::Value::Null);
+}
+
+/// Flow: `turn-off gamma` by name when only a Claude Code plugin and a Codex
+/// plugin ship it.
+/// Expectation: Codex's copy goes off with one row that names the plugin's
+/// skill. Claude Code is refused with the command that disables the plugin,
+/// with `--confirm` too, and `turn-on` with the one that enables it.
+/// A failure means the user is told to review a split of a shared skill that
+/// does not exist.
+#[test]
+fn turn_off_by_name_reaches_a_plugin_skill_or_names_the_command_for_the_plugin() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap().join("home");
+    for agent in ["claude", "codex"] {
+        let root = home.join(format!(".{agent}/plugins/cache/mk/plug/1.0.0"));
+        let manifest = root.join(format!(".{agent}-plugin/plugin.json"));
+        std::fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        std::fs::write(manifest, r#"{"name":"plug"}"#).unwrap();
+        std::fs::create_dir_all(root.join("skills/gamma")).unwrap();
+        std::fs::write(
+            root.join("skills/gamma/SKILL.md"),
+            "---\nname: gamma\ndescription: A test skill.\n---\nBody.\n",
+        )
+        .unwrap();
+    }
+
+    let codex = run(&home, &["turn-off", "gamma", "--agent", "codex"]);
+    assert_eq!(codex.status.code(), Some(0), "{}", text(&codex.stderr));
+    let config = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+    assert!(config.contains("name = \"plug:gamma\""), "{config}");
+
+    let refused = |args: &[&str], command: &str| {
+        let claude = run(&home, args);
+        assert_ne!(claude.status.code(), Some(0));
+        let refused = text(&claude.stderr);
+        assert!(refused.contains(command), "{args:?}: {refused}");
+    };
+    let turn_off = ["turn-off", "gamma", "--agent", "claude-code", "--confirm"];
+    refused(&turn_off[..4], "claude plugin disable plug@mk");
+    refused(&turn_off, "claude plugin disable plug@mk");
+    assert!(!home.join(".claude/settings.json").exists());
+    refused(
+        &["turn-on", "gamma", "--agent", "claude-code"],
+        "claude plugin enable plug@mk",
+    );
+}

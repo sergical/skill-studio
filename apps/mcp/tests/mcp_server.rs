@@ -2342,13 +2342,13 @@ fn assert_files_match_the_real_run(
     }
 }
 
-/// Flow: an agent turns a shared skill off for Codex and back on, sets
+/// Flow: an agent turns a shared skill off for pi and back on, sets
 /// skills to manual for every agent and for one, and undoes each call; it
 /// also asks to turn off a skill `OpenCode` reads from Claude Code's folder,
 /// and to change pi's skills that `OpenCode` reads through links: one under
 /// another name in a project's folder, one in its older `skill` folder.
 /// Expectation: each answer is exactly the one below (B39); only the named
-/// agent's copy moves or changes, the other agents keep theirs, a skill
+/// agent's settings or copy change, the other agents keep theirs, a skill
 /// that cannot change for one agent alone is refused with the agents that
 /// share it, a skill `OpenCode` denies by name is already off for it, and
 /// pi can turn that denied skill back on after a park because `OpenCode`
@@ -2402,39 +2402,26 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     ])
     .await;
     let shared = home.join(".agents/skills/gamma/SKILL.md");
-    let parked = home.join(".agents/skills-parked/pi/gamma/SKILL.md");
-    let pi_own = home.join(".pi/agent/skills/gamma/SKILL.md");
-    let others = [
-        ".claude/skills/gamma/SKILL.md",
-        ".cursor/skills/gamma/SKILL.md",
-        ".config/opencode/skills/gamma/SKILL.md",
-    ]
-    .map(|path| home.join(path));
+    let settings = home.join(".pi/agent/settings.json");
+    let hidden_for_pi =
+        || std::fs::read_to_string(&settings).is_ok_and(|text| text.contains("!gamma"));
     let pi = serde_json::json!({"skills": ["gamma"], "agent": "pi"});
-    let turned_off = serde_json::json!({
-        "untrusted": ["changed[].skill", "changed[].from", "changed[].to", "warnings"],
-        "changed": [{
-            "skill": "gamma",
-            "from": "global",
-            "to": "parked/pi",
-            "kept_by": ["claude-code", "codex", "opencode", "cursor", "grok-build"],
-        }],
-        "undo": "<undo>",
-    });
-    // The update note is copy; that there is one is what an agent needs.
-    let without_warning = |mut answer: serde_json::Value| {
-        let warnings = answer.as_object_mut().unwrap().remove("warnings");
-        assert_eq!(warnings.map(|w| w.as_array().unwrap().len()), Some(1));
-        answer
-    };
 
     let (off, handle) = write_answer(&client, "turn_off", pi.clone()).await;
-    assert_eq!(without_warning(off), turned_off);
-    assert!(!shared.exists() && parked.is_file());
-    assert!(
-        others.iter().all(|path| path.is_file()),
-        "a reader lost gamma"
+    assert_eq!(
+        off,
+        serde_json::json!({
+            "untrusted": ["changed[].skill", "changed[].from", "changed[].to"],
+            "changed": [{
+                "skill": "gamma",
+                "from": "global",
+                "to": "off/pi",
+                "kept_by": ["claude-code", "codex", "opencode", "cursor", "grok-build"],
+            }],
+            "undo": "<undo>",
+        })
     );
+    assert!(shared.is_file() && hidden_for_pi());
     let history = schema_2_answer(
         &call_tool_result(&client, "history", serde_json::json!({"skill": "gamma"})).await,
     );
@@ -2463,44 +2450,35 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     )
     .await;
     assert_eq!(
-        undone,
-        serde_json::json!({
-            "untrusted": ["changed[].skill", "changed[].where", "changed[].undid"],
-            "changed": [{"skill": "gamma", "where": "global", "undid": "turn_off"}],
-            "undo": "<undo>",
-        })
+        undone["changed"],
+        serde_json::json!([{
+            "skill": "gamma",
+            "from": "off/pi",
+            "to": "on/pi",
+            "undid": "agent_switch_off",
+        }])
     );
-    assert!(shared.is_file() && !parked.exists());
-    assert!(home.join(".claude/skills/gamma").is_symlink());
+    assert!(shared.is_file() && !hidden_for_pi());
 
-    let (off, _) = write_answer(&client, "turn_off", pi.clone()).await;
-    assert_eq!(without_warning(off), turned_off);
+    write_answer(&client, "turn_off", pi.clone()).await;
     let (on, handle) = write_answer(&client, "turn_on", pi.clone()).await;
     assert_eq!(
-        on,
-        serde_json::json!({
-            "untrusted": ["changed[].skill", "changed[].from", "changed[].to"],
-            "changed": [{"skill": "gamma", "from": "parked/pi", "to": "global/pi"}],
-            "undo": "<undo>",
-        })
+        on["changed"],
+        serde_json::json!([{"skill": "gamma", "from": "off/pi", "to": "global"}])
     );
-    assert!(pi_own.is_file() && !parked.exists());
+    assert!(!hidden_for_pi());
     let (again, _) = write_answer(&client, "turn_on", pi.clone()).await;
     assert_eq!(
         again["unchanged"],
         serde_json::json!([{"skill": "gamma", "why": "already on for pi"}])
     );
-    let (undone, _) = write_answer(
+    write_answer(
         &client,
         "undo",
         serde_json::json!({"handle": handle.unwrap()}),
     )
     .await;
-    assert_eq!(
-        undone["changed"],
-        serde_json::json!([{"skill": "gamma", "from": "global/pi", "to": "parked/pi", "undid": "unpark"}])
-    );
-    assert!(!pi_own.exists() && parked.is_file());
+    assert!(hidden_for_pi());
 
     let manual = home.join(".claude/skills/manual-only/SKILL.md");
     let before = std::fs::read_to_string(&manual).unwrap();
@@ -2589,10 +2567,6 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         (
             "set_mode",
             serde_json::json!({"skills": ["code-review"], "mode": "manual", "agent": "pi"}),
-        ),
-        (
-            "turn_off",
-            serde_json::json!({"skills": ["code-review"], "agent": "pi"}),
         ),
         // Alias side: the differently named link is its own skill (`review`).
         (

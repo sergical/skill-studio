@@ -10,12 +10,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.
 - Installing, updating and removing skills.sh skills starts about half a second sooner. The app and the MCP server download the `skills` tool from npm once and run that copy instead of starting `npx` each time. `SKILL_STUDIO_AUTO_UPDATE=0` stops the download; a copy that is already there is still used.
+- In the app, a skill you remove leaves the list as soon as you confirm, and the work goes on behind the page. Removing several skills at once is one step instead of one per skill. A message says when it is done and offers Undo; a skill that could not be removed comes back, with the reason.
 
 ### Fixed
 
 - When `npx skills remove` stops part way, each skill it did remove is recorded as removed.
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.
+- Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
 
 ## v0.5.6
 

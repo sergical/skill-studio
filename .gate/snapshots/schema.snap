@@ -19,6 +19,26 @@
           "off_everywhere"
         ],
         "type": "object"
+      },
+      "TurnOffWay": {
+        "description": "How a copy goes off for one agent alone.",
+        "oneOf": [
+          {
+            "const": "setting",
+            "description": "One entry in the agent's own settings; no file moves.",
+            "type": "string"
+          },
+          {
+            "const": "split",
+            "description": "The shared folder is split into a copy per agent, and this agent's\ncopy is parked.",
+            "type": "string"
+          },
+          {
+            "const": "park",
+            "description": "The copy in the agent's own folder is parked.",
+            "type": "string"
+          }
+        ]
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -51,14 +71,21 @@
         "description": "Set when `turn_off_for_agent` would refuse."
       },
       "settings_file": {
-        "description": "The agent's settings file the turn-off would edit. `None` when it\nwould split the shared folder instead.",
+        "description": "The agent's settings file the turn-off would edit.",
         "type": [
           "string",
           "null"
         ],
         "x-untrusted": true
+      },
+      "way": {
+        "$ref": "#/$defs/TurnOffWay",
+        "description": "How it would turn the skill off."
       }
     },
+    "required": [
+      "way"
+    ],
     "title": "AgentOffCheck",
     "type": "object"
   },
@@ -117,14 +144,14 @@
       },
       "deployment_id": {
         "$ref": "#/$defs/DeploymentId",
-        "description": "The Universal deployment that was split."
+        "description": "The copy that was turned off."
       },
       "event_id": {
         "$ref": "#/$defs/EventId",
-        "description": "The one event Activity can undo: it puts the shared folder back and\nremoves the per-agent copies and the parked copy."
+        "description": "The one event Activity can undo. For a split, it puts the shared\nfolder back and removes the per-agent copies and the parked copy."
       },
       "parked_path": {
-        "description": "After a split, where `agent`'s copy now lives, under the parked root.",
+        "description": "Where `agent`'s copy now lives, under the parked root, if it was\nparked.",
         "type": [
           "string",
           "null"
@@ -132,7 +159,7 @@
         "x-untrusted": true
       },
       "settings_file": {
-        "description": "The agent's settings file that now hides the skill. `None` when the\nagent has no such setting and the shared folder was split instead.",
+        "description": "The agent's settings file that now hides the skill. `None` when the\nagent has no such setting and a copy was parked instead.",
         "type": [
           "string",
           "null"
@@ -173,15 +200,15 @@
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "Request to turn a skill in the shared folder off for one agent: give every\nagent that reads the folder its own copy, then park that agent's copy.",
+    "description": "Request to turn one copy of a skill off for one agent.",
     "properties": {
       "agent": {
         "$ref": "#/$defs/AgentIdentity",
-        "description": "The agent that loses the skill. Must read the shared folder."
+        "description": "The agent that loses the skill."
       },
       "deployment_id": {
         "$ref": "#/$defs/DeploymentId",
-        "description": "The live Universal (shared folder) copy, at global or project scope."
+        "description": "A live copy the agent reads, at global or project scope."
       }
     },
     "required": [
@@ -225,9 +252,20 @@
         ],
         "description": "The event Activity can undo. `None` when the skill was already on."
       },
+      "restored_path": {
+        "description": "Where the copy parked from the agent's folder is again, when an\nearlier turn-off had parked it.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true
+      },
       "settings_file": {
-        "description": "The agent's settings file.",
-        "type": "string",
+        "description": "The agent's settings file. `None` when a parked copy came back\ninstead.",
+        "type": [
+          "string",
+          "null"
+        ],
         "x-untrusted": true
       },
       "skill": {
@@ -237,8 +275,7 @@
     },
     "required": [
       "skill",
-      "agent",
-      "settings_file"
+      "agent"
     ],
     "title": "AgentOnOutcome",
     "type": "object"
@@ -360,6 +397,11 @@
             "type": "string"
           },
           {
+            "const": "grok_skills_config",
+            "description": "Grok Build `config.toml` `[skills] disabled`.",
+            "type": "string"
+          },
+          {
             "const": "claude_link_removed",
             "description": "Skill Studio removes the per-skill link under `~/.claude/skills`.",
             "type": "string"
@@ -372,7 +414,7 @@
         ]
       },
       "DisabledBy": {
-        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the first four names match the desktop wire today; the last\ntwo are new and only appear once the matching mechanism is supported.",
+        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the names match the desktop wire.",
         "oneOf": [
           {
             "const": "codex-config",
@@ -401,7 +443,12 @@
           },
           {
             "const": "pi-settings",
-            "description": "pi per-skill toggle.",
+            "description": "pi `settings.json` `skills` exclusion.",
+            "type": "string"
+          },
+          {
+            "const": "grok-config",
+            "description": "Grok Build `[skills] disabled`.",
             "type": "string"
           }
         ]
@@ -1199,7 +1246,7 @@
         ]
       },
       "DisabledBy": {
-        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the first four names match the desktop wire today; the last\ntwo are new and only appear once the matching mechanism is supported.",
+        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the names match the desktop wire.",
         "oneOf": [
           {
             "const": "codex-config",
@@ -1228,7 +1275,12 @@
           },
           {
             "const": "pi-settings",
-            "description": "pi per-skill toggle.",
+            "description": "pi `settings.json` `skills` exclusion.",
+            "type": "string"
+          },
+          {
+            "const": "grok-config",
+            "description": "Grok Build `[skills] disabled`.",
             "type": "string"
           }
         ]
@@ -4184,7 +4236,7 @@
         ]
       },
       "DisabledBy": {
-        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the first four names match the desktop wire today; the last\ntwo are new and only appear once the matching mechanism is supported.",
+        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the names match the desktop wire.",
         "oneOf": [
           {
             "const": "codex-config",
@@ -4213,7 +4265,12 @@
           },
           {
             "const": "pi-settings",
-            "description": "pi per-skill toggle.",
+            "description": "pi `settings.json` `skills` exclusion.",
+            "type": "string"
+          },
+          {
+            "const": "grok-config",
+            "description": "Grok Build `[skills] disabled`.",
             "type": "string"
           }
         ]

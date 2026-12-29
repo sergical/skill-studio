@@ -360,10 +360,20 @@ function offCondition(deployment: Deployment): Condition {
       return hiddenBySetting("opencode", "OpenCode", "denied in", deployment);
     case "claude-skill-overrides":
       return hiddenBySetting("claude-code", "Claude Code", "switched off in", deployment);
+    case "pi-settings":
+      return hiddenBySetting("pi", "pi", "switched off in", deployment);
+    case "grok-config":
+      return hiddenBySetting("grok-build", label, "switched off in", deployment);
     case "claude-link-removed":
       return {
         ...base,
         what: "Off for Claude Code — the link under ~/.claude/skills was removed.",
+        menu: [],
+      };
+    case "claude-plugin-disabled":
+      return {
+        ...base,
+        what: `Off because the ${deployment.plugin?.name ?? "plugin"} plugin is disabled in Claude Code.`,
         menu: [],
       };
     case "studio-moved":
@@ -386,11 +396,10 @@ function offCondition(deployment: Deployment): Condition {
   }
 }
 
-/** Hidden for a synthesized reader row by the agent's own config - Codex and OpenCode only. */
+/** Hidden for a synthesized reader row by the agent's own config. */
 function readerOffCondition(agent: AgentId, sharedDeployment: Deployment): Condition {
-  return agent === "codex"
-    ? hiddenBySetting("codex", "Codex", "switched off in", sharedDeployment)
-    : hiddenBySetting("opencode", "OpenCode", "denied in", sharedDeployment);
+  const verb = agent === "opencode" ? "denied in" : "switched off in";
+  return hiddenBySetting(agent, agentDisplayName(agent), verb, sharedDeployment);
 }
 
 /** A global Universal skill Claude Code cannot see: `~/.claude/skills` is a real folder (or missing) with no entry for it. */
@@ -693,18 +702,16 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     });
 
     if (shared) {
-      const covered = new Set(rows.map((r) => r.harness));
+      // A plugin's skill is another skill: the agent reads the folder's one too.
+      const covered = new Set(rows.flatMap((r) => (r.kind === "plugin" ? [] : [r.harness])));
       const disabledReaders = new Set(sharedDeployment?.disabled_readers ?? []);
       for (const agent of AGENTS_READING_SHARED_ROOT) {
         if (covered.has(agent)) continue;
         const disabledForReader = disabledReaders.has(agent);
-        const hiddenBySetting =
-          sharedDeployment != null &&
-          disabledForReader &&
-          (agent === "codex" || agent === "opencode");
-        const conditions: Condition[] = hiddenBySetting
-          ? [readerOffCondition(agent, sharedDeployment)]
-          : [];
+        const conditions: Condition[] =
+          sharedDeployment != null && disabledForReader
+            ? [readerOffCondition(agent, sharedDeployment)]
+            : [];
         rows.push({
           kind: "reader",
           harness: agent,
@@ -1007,14 +1014,14 @@ export function parkActionFor(
 
 /**
  * The action that takes a skill out of the agent setting that hides it, or
- * `null`. Claude Code and OpenCode hide by name in every project, so only a
- * global row may turn it back on; Codex names one copy.
+ * `null`. Agents hide a global skill by name, so only a global row may turn it
+ * back on; Codex can also name one project's copy.
  */
 export function turnOnActionFor(
   row: LocationRow,
   projectPath: string | null,
 ): Extract<LocationAction, { kind: "turn-on-agent" }> | null {
-  if (row.kind === "shared" || row.kind === "parked" || row.kind === "plugin") return null;
+  if (row.kind === "shared" || row.kind === "parked") return null;
   if (!row.conditions.some((c) => c.agentSetting)) return null;
   if (projectPath !== null && row.harness !== "codex") return null;
   return {

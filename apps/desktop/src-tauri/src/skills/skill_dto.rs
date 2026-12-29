@@ -23,13 +23,13 @@ use super::SourceKind;
 /// never writes it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DisablingConfigFile {
-    /// Agent id as in `AgentId`: `"codex"`, `"opencode"` or `"claude-code"`.
+    /// Agent id as in `AgentId`, of an agent whose settings can hide a skill.
     pub agent: String,
     pub path: String,
 }
 
 /// Which mechanism `Deployment.disabled` came from - see
-/// `skill_harness_disable`. The first three are native per-harness switches;
+/// `skill_harness_disable`. Most are an agent's own setting;
 /// `StudioMoved` is the universal fallback that renames the deployment's
 /// directory aside into a `.skill-studio-disabled/` holding directory in its
 /// skills root, for harnesses with no native switch.
@@ -47,6 +47,10 @@ pub enum DisabledBy {
     /// Claude Code `settings.json` `enabledPlugins["<plugin>@<marketplace>"]`
     /// set to `false`.
     ClaudePluginDisabled,
+    /// pi `settings.json` `skills` exclusion.
+    PiSettings,
+    /// Grok Build `config.toml` `[skills] disabled`.
+    GrokConfig,
 }
 
 // ============================================================================
@@ -226,7 +230,7 @@ pub struct Deployment {
     pub disabled_by: Option<DisabledBy>,
     /// For a shared-root deployment (`agent == "shared"`) only: agent ids among
     /// the native shared-root readers whose own mechanism disables this skill
-    /// (Codex config / `OpenCode` permission deny) - `"codex"`, `"opencode"`.
+    /// (its own config file) - `"codex"`, `"opencode"`, `"pi"`, `"grok-build"`.
     /// Always empty for other deployments.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub disabled_readers: Vec<String>,
@@ -266,6 +270,10 @@ pub struct Deployment {
     /// from, so Unpark can say where it returns to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_origin: Option<ParkedOrigin>,
+    /// `name` in this copy's own header, which some agents' settings go by.
+    /// Copies of one skill can differ. For the overlays only, never sent.
+    #[serde(skip)]
+    pub header_name: Option<String>,
 }
 
 /// Where a parked copy came from.
@@ -310,6 +318,7 @@ impl Default for Deployment {
             spec_violations: Vec::new(),
             invocation: default_invocation(),
             parked_origin: None,
+            header_name: None,
         }
     }
 }
@@ -587,7 +596,8 @@ pub struct LocalEditsDto {
 pub struct BulkTargetResult {
     /// `None` when the target was written; otherwise why it was not.
     pub error: Option<String>,
-    /// The Activity event a park or unpark wrote, which an Undo reverses.
+    /// The Activity event the change wrote, which an Undo reverses. A removal
+    /// that failed after it deleted something has one too.
     pub event_id: Option<String>,
 }
 

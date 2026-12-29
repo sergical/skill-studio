@@ -1,6 +1,8 @@
-//! `turn_off_for_agent`: turns a skill in the shared folder off for one
-//! agent. An agent with a switch of its own (`ops_agent_switch`) gets one
-//! line in its settings file, and `turn_on_for_agent` takes it out again.
+//! `turn_off_for_agent`: turns a skill off for one agent. [`turn_off_way`]
+//! decides how, for the CLI, MCP and the desktop alike. An agent with a switch
+//! of its own (`ops_agent_switch`) gets one line in its settings file, and
+//! `turn_on_for_agent` takes it out again. A copy in the agent's own folder is
+//! parked.
 //!
 //! For the rest, the shared folder cannot hide a skill from one reader, so the op
 //! splits it (a real copy for every agent that reads the folder) and then
@@ -15,18 +17,22 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::agent::agent_writes::{
+    is_shared_folder_copy, refuse_shared_park, refuse_shared_unpark, Targets,
+};
 use crate::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOffRefusal, AgentOffRequest, AgentOnOutcome,
-    DeploymentDto, InstalledSkillDto, Inventory, ParkCheckRequest, ScanRequest, SplitRequest,
+    DeploymentDto, InstalledSkillDto, Inventory, ParkCheckRequest, ParkRequest, ScanRequest,
+    SplitRequest, TurnOffWay, UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode};
-use crate::harness::{RootRole, ScopeLevel};
+use crate::harness::{deployment_visible_to, RootRole, ScopeLevel};
 use crate::identity::{
     AgentId, BackingRelationship, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillName,
     PARKED_ROOT_RELATIVE,
 };
 use crate::ops::{self, Operation, Outcome, ParkedCopy};
-use crate::ops_agent_switch::Switch;
+use crate::ops_agent_switch::{plugin_refusal, Switch};
 use crate::ops_split::{is_whole_folder_link, split_body, split_target_root, AgentOffHook};
 use crate::ports::{MutationSession, OpContext, Runtime};
 
@@ -44,8 +50,63 @@ impl Outcome for AgentOnOutcome {
     }
 }
 
-/// Turns the skill in the shared folder off for `req.agent`, in the agent's
-/// own settings when it has a switch there.
+/// How `agent` loses `copy`, which it reads: in its own settings when they can
+/// hide it, else by parking the copy in its own folder, else by a split.
+pub fn turn_off_way(agent: &AgentId, copy: &DeploymentDto) -> TurnOffWay {
+    let global = copy.root.scope == RootScope::Global;
+    if crate::harness_switch::has_setting_for(agent, global, copy.plugin.is_some()) {
+        TurnOffWay::Setting
+    } else if is_link(copy) || is_shared_folder_copy(copy) {
+        TurnOffWay::Split
+    } else {
+        TurnOffWay::Park
+    }
+}
+
+/// Whether the files of `copy` are elsewhere: it, or its skills folder, is a
+/// link.
+pub(crate) fn is_link(copy: &DeploymentDto) -> bool {
+    copy.is_symlink || copy.shared_via_whole_dir_link
+}
+
+/// The live copies of `skill` that `agent` reads and a turn-off acts on, or
+/// only `only`. A link to a copy in the list is not in it.
+pub(crate) fn copies_read<'a>(
+    rt: &Runtime,
+    skill: &'a InstalledSkillDto,
+    agent: &AgentId,
+    only: Option<&crate::identity::DeploymentId>,
+) -> Vec<&'a DeploymentDto> {
+    let Some(facts) = rt.ports.catalog.get(agent) else {
+        return Vec::new();
+    };
+    let mut copies: Vec<&DeploymentDto> = skill
+        .deployments
+        .iter()
+        .filter(|copy| only.is_none_or(|id| *id == copy.id))
+        .filter(|copy| {
+            copy.root.kind != RootKind::Parked
+                && !copy.symlink_is_broken
+                && if is_shared_folder_copy(copy) {
+                    readers(rt, skill, copy).contains(agent)
+                } else {
+                    deployment_visible_to(copy, facts)
+                }
+        })
+        .collect();
+    // One rule by name covers every global copy, and for most agents the
+    // project copies too, so the global copies go first.
+    copies.sort_by_key(|copy| (copy.root.scope != RootScope::Global, is_link(copy)));
+    let mut files = Vec::new();
+    copies.retain(|copy| {
+        let keep = !is_link(copy) || !files.contains(&files_of(copy));
+        files.push(files_of(copy));
+        keep
+    });
+    copies
+}
+
+/// Turns the copy `req` names off for `req.agent`, the [`turn_off_way`].
 ///
 /// Preconditions of the split, all checked before the first write ([`plan`]): the
 /// deployment is the live Universal folder; it is not a plugin copy and not
@@ -80,6 +141,32 @@ pub fn turn_off_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
     })
 }
 
+/// The [`turn_off_way`] for the copy `req` names, without the checks. Fails
+/// for a plugin's copy that has none.
+pub fn way_for(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &AgentOffRequest,
+) -> Result<TurnOffWay, CoreError> {
+    let inventory = scan_target(rt, ctx, req)?;
+    refuse_plugin_copy(rt, &inventory, req, true)?;
+    way_in(rt, &inventory, req)
+}
+
+fn way_in(
+    rt: &Runtime,
+    inventory: &Inventory,
+    req: &AgentOffRequest,
+) -> Result<TurnOffWay, CoreError> {
+    Ok(if switch_in(rt, inventory, req)?.is_some() {
+        TurnOffWay::Setting
+    } else if own_folder_copy(rt, inventory, req)?.is_some() {
+        TurnOffWay::Park
+    } else {
+        TurnOffWay::Split
+    })
+}
+
 /// What to know before the user confirms: the refusal `turn_off_for_agent`
 /// would give, and whether git tracks the shared folder. Reads only.
 pub fn turn_off_check(
@@ -91,6 +178,7 @@ pub fn turn_off_check(
     if let Some(switch) = switch_in(rt, &inventory, req)? {
         return Ok(AgentOffCheck {
             refusal: switch_refusal(rt, &switch),
+            way: TurnOffWay::Setting,
             settings_file: Some(switch.file(rt)),
             git_tracked: None,
             project: None,
@@ -98,7 +186,9 @@ pub fn turn_off_check(
     }
     // Preview only: fold pending reconcile Adds/Removes into the reader
     // list so `--check` matches confirm without writing those links.
-    let refusal = plan_from_inventory(rt, &inventory, req, PendingLinks::Include)?.err();
+    let targets = Targets::of(inventory);
+    let way = way_in(rt, &targets.inventory, req)?;
+    let refusal = refusal_in(rt, &targets, req, PendingLinks::Include)?;
     let park = ops::park_check(
         rt,
         ctx,
@@ -108,14 +198,16 @@ pub fn turn_off_check(
     )?;
     Ok(AgentOffCheck {
         refusal,
+        way,
         settings_file: None,
         git_tracked: park.git_tracked,
         project: park.project,
     })
 }
 
-/// Turns a skill back on for `req.agent` by taking out the line in the
-/// agent's own settings that turned it off.
+/// Turns a skill back on for `req.agent`: takes out the line in the agent's
+/// own settings that turned it off, or puts back the copy that a turn-off
+/// parked from that agent's folder.
 pub fn turn_on_for_agent(
     rt: &Runtime,
     ctx: &OpContext,
@@ -133,8 +225,31 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
     rt.run(Operation::TurnOnForAgent, ctx, || {
         let req = request()?;
         let req = req.borrow();
-        let inventory = scan_target(rt, ctx, req)?;
-        let switch = switch_in(rt, &inventory, req)?.ok_or_else(|| {
+        let targets = Targets::of(scan_target(rt, ctx, req)?);
+        let skill = ops::resolve_skill(&targets.inventory, &req.deployment_id)?;
+        let parked = skill
+            .deployments
+            .iter()
+            .find(|copy| copy.id == req.deployment_id && parked_from(copy, &req.agent));
+        if let Some(copy) = parked {
+            refuse_shared_unpark(rt, &targets, skill, copy, &req.agent)?;
+            let back = ops::unpark(
+                rt,
+                ctx,
+                &UnparkRequest {
+                    deployment_id: copy.id.clone(),
+                },
+            )?;
+            return Ok(AgentOnOutcome {
+                event_id: Some(back.event_id),
+                skill: skill.name.clone(),
+                agent: req.agent.clone(),
+                settings_file: None,
+                restored_path: Some(back.restored_path),
+            });
+        }
+        refuse_plugin_copy(rt, &targets.inventory, req, false)?;
+        let switch = switch_in(rt, &targets.inventory, req)?.ok_or_else(|| {
             CoreError::new(
                 ErrorCode::Unsupported,
                 format!(
@@ -147,9 +262,77 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
             event_id: switch.set(rt, ctx, false)?,
             skill: switch.skill.clone(),
             agent: req.agent.clone(),
-            settings_file: switch.file(rt),
+            settings_file: Some(switch.file(rt)),
+            restored_path: None,
         })
     })
+}
+
+/// Whether `copy` is parked, and came from `agent`'s own skills folder.
+pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
+    copy.root.kind == RootKind::Parked
+        && copy.parked_origin.as_ref().is_some_and(|origin| {
+            matches!(&origin.kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == agent)
+        })
+}
+
+/// The copies that a skill's name can mean when it is turned `off`, or on,
+/// for `agent`: the ones its ID works for. One setting by name covers every
+/// global copy, so those count as one. Turning on means the copies parked
+/// from the agent's folder and the ones its settings hide, if there are any.
+/// A plugin's skill has a setting of its own, so the name means that one only
+/// when the agent reads no other copy; its ID always works, if only to say
+/// what turns the plugin off.
+pub fn copies_to_switch<'a>(
+    rt: &Runtime,
+    skill: &'a InstalledSkillDto,
+    agent: &AgentId,
+    off: bool,
+) -> Vec<&'a DeploymentDto> {
+    let mut copies = copies_read(rt, skill, agent, None);
+    if copies.iter().any(|copy| copy.plugin.is_none()) {
+        copies.retain(|copy| copy.plugin.is_none());
+    } else if copies.is_empty() {
+        copies = skill.deployments.iter().collect();
+        copies.retain(|copy| copy.plugin.is_some());
+    }
+    let is_global =
+        |copy: &DeploymentDto| copy.root.scope == RootScope::Global && copy.plugin.is_none();
+    if crate::harness_switch::has_setting_for(agent, true, false) {
+        let named = copies.iter().find(|copy| is_global(copy));
+        let named = named.map(|copy| copy.id.clone());
+        copies.retain(|copy| !is_global(copy) || Some(&copy.id) == named.as_ref());
+    }
+    if off {
+        return copies;
+    }
+    let mut hidden: Vec<_> = skill
+        .deployments
+        .iter()
+        .filter(|copy| parked_from(copy, agent))
+        .collect();
+    hidden.extend(copies.iter().copied().filter(|copy| {
+        Switch::find(rt, skill, copy, agent).is_some_and(|switch| switch.is_off(rt))
+    }));
+    if hidden.is_empty() {
+        copies
+    } else {
+        hidden
+    }
+}
+
+/// The copy `req` names, when it lies in the agent's own folder and a
+/// turn-off parks it.
+fn own_folder_copy<'a>(
+    rt: &Runtime,
+    inventory: &'a Inventory,
+    req: &AgentOffRequest,
+) -> Result<Option<(&'a InstalledSkillDto, &'a DeploymentDto)>, CoreError> {
+    let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
+    Ok(copies_read(rt, skill, &req.agent, Some(&req.deployment_id))
+        .into_iter()
+        .find(|copy| copy.plugin.is_none() && turn_off_way(&req.agent, copy) == TurnOffWay::Park)
+        .map(|copy| (skill, copy)))
 }
 
 fn scan_target(
@@ -182,20 +365,40 @@ fn switch_in(
         .and_then(|copy| Switch::find(rt, skill, copy, &req.agent)))
 }
 
+/// Fails with what to do instead when the copy `req` names came with a plugin
+/// and the agent has no switch for it: it can be neither split nor unparked.
+fn refuse_plugin_copy(
+    rt: &Runtime,
+    inventory: &Inventory,
+    req: &AgentOffRequest,
+    off: bool,
+) -> Result<(), CoreError> {
+    let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
+    let refused = skill
+        .deployments
+        .iter()
+        .find(|copy| copy.id == req.deployment_id)
+        .filter(|copy| Switch::find(rt, skill, copy, &req.agent).is_none())
+        .and_then(|copy| plugin_refusal(rt, &skill.name, copy, &req.agent, off));
+    refused.map_or(Ok(()), |reason| {
+        Err(CoreError::new(ErrorCode::Unsupported, reason))
+    })
+}
+
+fn already_off(rt: &Runtime, switch: &Switch) -> Option<String> {
+    switch.is_off(rt).then(|| {
+        format!(
+            "{} is already off for {}",
+            switch.skill,
+            harness_label(rt, &switch.agent)
+        )
+    })
+}
+
 fn switch_refusal(rt: &Runtime, switch: &Switch) -> Option<AgentOffRefusal> {
-    if switch.is_off(rt) {
-        return Some(refusal(
-            format!(
-                "{} is already off for {}",
-                switch.skill,
-                harness_label(rt, &switch.agent)
-            ),
-            false,
-        ));
-    }
-    switch
-        .refusal(rt, true)
-        .map(|error| refusal(error.message, false))
+    already_off(rt, switch)
+        .or_else(|| switch.refusal(rt, true).map(|error| error.message))
+        .map(|why| refusal(why, false))
 }
 
 pub(crate) struct Plan {
@@ -219,8 +422,8 @@ fn turn_off_for_agent_body(
     ctx.checkpoint()?;
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req)? {
-        if let Some(refused) = switch_refusal(rt, &switch) {
-            return Err(CoreError::new(ErrorCode::Unsupported, refused.reason));
+        if let Some(why) = already_off(rt, &switch) {
+            return Err(CoreError::new(ErrorCode::Unsupported, why));
         }
         let event_id = switch.set(rt, ctx, true)?.ok_or_else(|| {
             CoreError::new(
@@ -236,6 +439,31 @@ fn turn_off_for_agent_body(
             agent: req.agent.clone(),
             copies: Vec::new(),
             parked_path: None,
+            update_note: None,
+        });
+    }
+    refuse_plugin_copy(rt, &inventory, req, true)?;
+    let targets = Targets::of(inventory);
+    if let Some((skill, copy)) = own_folder_copy(rt, &targets.inventory, req)? {
+        refuse_shared_park(rt, &targets, skill, copy, &req.agent)?;
+        let parked = ops::park(
+            rt,
+            ctx,
+            &ParkRequest {
+                deployment_id: copy.id.clone(),
+            },
+        )?;
+        let event_id = parked.event_id.ok_or_else(|| {
+            CoreError::new(ErrorCode::DriftConflict, "another change parked it first")
+        })?;
+        return Ok(AgentOffOutcome {
+            event_id,
+            deployment_id: req.deployment_id.clone(),
+            skill: skill.name.clone(),
+            agent: req.agent.clone(),
+            settings_file: None,
+            copies: Vec::new(),
+            parked_path: Some(parked.parked_path),
             update_note: None,
         });
     }
@@ -537,20 +765,25 @@ pub(crate) fn plan_under_lease(
     .map_err(|refused| CoreError::new(ErrorCode::Unsupported, refused.reason))
 }
 
-/// The refusal `turn_off_for_agent` would give, read from `inventory`.
+/// The refusal `turn_off_for_agent` would give for a copy the agent's own
+/// settings cannot hide, read from `targets`.
 pub(crate) fn refusal_in(
     rt: &Runtime,
-    inventory: &Inventory,
+    targets: &Targets,
     req: &AgentOffRequest,
+    pending: PendingLinks,
 ) -> Result<Option<AgentOffRefusal>, CoreError> {
-    if let Some(switch) = switch_in(rt, inventory, req)? {
-        return Ok(switch_refusal(rt, &switch));
+    if let Some((skill, copy)) = own_folder_copy(rt, &targets.inventory, req)? {
+        return Ok(refuse_shared_park(rt, targets, skill, copy, &req.agent)
+            .err()
+            // Parking this copy turns it off for each of them.
+            .map(|error| refusal(error.message, true)));
     }
-    Ok(plan_from_inventory(rt, inventory, req, PendingLinks::Ignore)?.err())
+    Ok(plan_from_inventory(rt, &targets.inventory, req, pending)?.err())
 }
 
 #[derive(Clone, Copy)]
-enum PendingLinks {
+pub(crate) enum PendingLinks {
     Include,
     Ignore,
 }
@@ -574,11 +807,8 @@ fn plan_from_inventory(
     let fs = rt.ports.fs.as_ref();
     let agent_label = harness_label(rt, &req.agent);
 
-    if deployment.plugin.is_some() || deployment.owner_kind == LifecycleOwnerKind::Plugin {
-        return Ok(Err(refusal(
-            "a plugin copy cannot be turned off for one agent; turn it off with /plugin in the agent",
-            false,
-        )));
+    if let Some(reason) = plugin_refusal(rt, &skill.name, deployment, &req.agent, true) {
+        return Ok(Err(refusal(reason, false)));
     }
     if deployment.root.kind != RootKind::Universal
         || deployment.backing != BackingRelationship::Canonical

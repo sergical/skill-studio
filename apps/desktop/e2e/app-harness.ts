@@ -101,6 +101,32 @@ export function toasts(page: Page): Locator {
   return page.getByRole("region", { name: /^Notifications/ });
 }
 
+/** Makes a plugin of Codex and one of Claude Code ship a skill named `name` too, and leaves Codex
+ * no copy of its own beside the Universal folder. */
+export async function shipInPlugins(page: Page, name: string): Promise<void> {
+  const copies = [
+    ["Codex", ".codex"],
+    ["Claude Code", ".claude"],
+  ].map(([agent, folder]) =>
+    deployment({
+      agent,
+      scope: "global",
+      path: `${HARNESS_HOME}/${folder}/plugins/cache/mk/plug/1.0.0/skills/${name}`,
+      owner_kind: "plugin",
+      mutability: "read-only",
+      plugin: { harness: agent, id: "plug@mk", name: "plug", marketplace: "mk", version: "1.0.0" },
+    }),
+  );
+  await page.evaluate(
+    ([skillName, plugins]) =>
+      window.__harness?.updateSkill(skillName, (skill: InstalledSkill) => ({
+        ...skill,
+        deployments: [...skill.deployments.filter((copy) => copy.agent !== "Codex"), ...plugins],
+      })),
+    [name, copies] as const,
+  );
+}
+
 /** Puts a live copy back where the parked `log-triage` came from, so Home lists it as left behind. */
 export async function reinstallParkedSkill(page: Page): Promise<string> {
   const name = "log-triage";

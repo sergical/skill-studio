@@ -856,13 +856,7 @@ fn scan_inventory(
     }
     let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
-    let disable_sources = DisableSources::read(
-        fs,
-        home,
-        rt.scope.opencode_config_root.as_deref(),
-        &rt.scope.codex_home,
-        &rt.scope.global_root_path(Path::new(".claude")),
-    );
+    let disable_sources = DisableSources::read(rt);
 
     // Full ownership classification needs the dotagents and skills.sh
     // ledgers for every scope this scan covers (the home's `.agents` plus
@@ -1054,44 +1048,41 @@ fn scan_inventory(
     let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
-    let opencode = rt.ports.catalog.get(&AgentId::from(AgentId::OPEN_CODE));
+    // Claude Code reads the shared folder through its own links, whose
+    // copies carry its setting as `disabled_by`.
+    let readers: Vec<&HarnessFacts> = [
+        AgentId::OPEN_CODE,
+        AgentId::CODEX,
+        AgentId::PI,
+        AgentId::GROK_BUILD,
+    ]
+    .into_iter()
+    .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
+    .collect();
     for skill in skills.values_mut() {
+        // An agent's setting names a skill wherever the agent reads it.
+        // Its own folder got `disabled_by`; a folder it also reads, such
+        // as the shared one or Claude Code's, gets it as a disabled reader.
+        let mut hidden = Vec::new();
+        for facts in &readers {
+            for (index, deployment) in skill.deployments.iter().enumerate() {
+                let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
+                if !own
+                    && crate::harness::deployment_visible_to(deployment, facts)
+                    && disable_sources.settings.hides(
+                        fs,
+                        facts.id.as_str(),
+                        &skill_copy(&skill.deployments, deployment, facts),
+                    )
+                {
+                    hidden.push((index, facts.id.clone()));
+                }
+            }
+        }
+        for (index, reader) in hidden {
+            skill.deployments[index].disabled_readers.push(reader);
+        }
         for deployment in &mut skill.deployments {
-            // OpenCode's deny names a skill wherever OpenCode reads it. Its
-            // own folder got `disabled_by`; a folder it also reads, such as
-            // Claude Code's, gets it as a disabled reader.
-            if !matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE)
-                && opencode
-                    .is_some_and(|facts| crate::harness::deployment_visible_to(deployment, facts))
-                && disable_sources
-                    .opencode_skill_rules
-                    .is_denied(&skill.name.0)
-            {
-                deployment
-                    .disabled_readers
-                    .push(AgentId::from(AgentId::OPEN_CODE));
-            }
-            if deployment.disabled_by.is_none()
-                && (deployment.root.kind == RootKind::Universal
-                    || deployment
-                        .harness
-                        .as_ref()
-                        .is_some_and(|id| id.as_str() == AgentId::CODEX))
-                && codex_skill_disabled(
-                    fs,
-                    &disable_sources,
-                    &deployment.path,
-                    deployment
-                        .frontmatter
-                        .as_ref()
-                        .and_then(|fm| fm.name.as_deref())
-                        .unwrap_or(&skill.name.0),
-                )
-            {
-                deployment
-                    .disabled_readers
-                    .push(AgentId::from(AgentId::CODEX));
-            }
             let is_global_universal = matches!(deployment.root.kind, RootKind::Universal)
                 && matches!(deployment.root.scope, RootScope::Global);
             if is_global_universal
@@ -2213,18 +2204,15 @@ fn process_entries(
         let disabled_by = cx.forced_disabled_by.or_else(|| {
             native_disabled_by(
                 cx.fs,
-                cx.disable_sources,
+                &cx.disable_sources.settings,
                 &cx.target.kind,
-                &skill_dir,
-                if matches!(&cx.target.kind, RootKind::Harness(id) if id.as_str() == AgentId::CODEX)
-                {
-                    facts
-                        .frontmatter
-                        .as_ref()
-                        .and_then(|fm| fm.name.as_deref())
-                        .unwrap_or(&entry.name)
-                } else {
-                    &entry.name
+                &crate::harness_switch::SkillCopy {
+                    dir: &skill_dir,
+                    header: facts.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+                    global: cx.target.scope == RootScope::Global,
+                    // An agent reads its own folder first.
+                    one_of_several: false,
+                    plugin: None,
                 },
             )
         });
@@ -2991,51 +2979,53 @@ fn walk_for_plugin_roots(
     }
 }
 
-/// Codex and `OpenCode`'s own per-skill disable switches, read once per
+/// The agents' own settings that turn a skill or a plugin off, read once per
 /// `scan` call (they are global config files, not per-root).
 struct DisableSources {
-    /// Ordered Codex name and path rules.
-    codex_config: Option<toml_edit::DocumentMut>,
-    /// `permission.skill` (v1) and `permissions[]` (v2) skill rules
-    /// `opencode.json` holds, from [`crate::opencode_config::read_skill_rules`]
-    /// - the same read the write path and every adapter use, so a scan and
-    ///   a deny write always agree on what "denied" means.
-    opencode_skill_rules: crate::opencode_config::OpencodeSkillRules,
+    settings: crate::harness_switch::AgentSettings,
     /// Claude Code `settings.json` `enabledPlugins["<plugin>@<marketplace>"]`,
     /// keyed by that same `<plugin>@<marketplace>` id.
     claude_enabled_plugins: HashMap<String, bool>,
-    /// Skill names whose Claude Code `settings.json` `skillOverrides` value
-    /// is `"off"`.
-    claude_skill_overrides_off: HashSet<String>,
 }
 
 impl DisableSources {
-    fn read(
-        fs: &dyn ScopeFs,
-        home: &Path,
-        opencode_config_root: Option<&Path>,
-        codex_home: &Path,
-        claude_home: &Path,
-    ) -> Self {
-        let opencode_config_dir = opencode_config_root
-            .map_or_else(|| home.join(".config").join("opencode"), Path::to_path_buf);
+    fn read(rt: &Runtime) -> Self {
+        let fs = rt.ports.fs.as_ref();
         DisableSources {
-            codex_config: read_codex_skill_config(fs, codex_home),
-            opencode_skill_rules: crate::opencode_config::read_skill_rules(
+            settings: crate::harness_switch::AgentSettings::read(fs, |file| {
+                rt.scope.global_root_path(file)
+            }),
+            claude_enabled_plugins: read_claude_enabled_plugins(
                 fs,
-                &opencode_config_dir,
+                &rt.scope.global_root_path(Path::new(".claude")),
             ),
-            claude_enabled_plugins: read_claude_enabled_plugins(fs, claude_home),
-            claude_skill_overrides_off: crate::harness::read_claude_skill_overrides(
-                fs,
-                home,
-                Some(claude_home),
-            )
-            .into_iter()
-            .filter(|(_, v)| v.as_str() == Some(crate::harness_switch::CLAUDE_SKILL_OVERRIDE_OFF))
-            .map(|(name, _)| name)
-            .collect(),
         }
+    }
+}
+
+/// `copy`, one of the `deployments` of its skill, as the settings of
+/// `facts`'s agent name it.
+pub(crate) fn skill_copy<'a>(
+    deployments: &[DeploymentDto],
+    copy: &'a DeploymentDto,
+    facts: &HarnessFacts,
+) -> crate::harness_switch::SkillCopy<'a> {
+    let files = |copy: &DeploymentDto| {
+        let files = copy.resolved_path.as_ref();
+        files.unwrap_or(&copy.path).clone()
+    };
+    crate::harness_switch::SkillCopy {
+        dir: &copy.path,
+        header: copy.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+        global: copy.root.scope == RootScope::Global,
+        one_of_several: deployments.iter().any(|other| {
+            other.root.scope == copy.root.scope
+                && other.root.kind != RootKind::Parked
+                && other.plugin.is_none()
+                && files(other) != files(copy)
+                && crate::harness::deployment_visible_to(other, facts)
+        }),
+        plugin: copy.plugin.as_ref().map(|from| from.plugin.as_str()),
     }
 }
 
@@ -3060,18 +3050,6 @@ fn read_codex_skill_config(fs: &dyn ScopeFs, codex_home: &Path) -> Option<toml_e
         .read_capped(&codex_config_path(codex_home), SKILL_MD_MAX_BYTES)
         .ok()?;
     String::from_utf8(bytes).ok()?.parse().ok()
-}
-
-fn codex_skill_disabled(
-    fs: &dyn ScopeFs,
-    sources: &DisableSources,
-    dir: &Path,
-    name: &str,
-) -> bool {
-    let Some(doc) = &sources.codex_config else {
-        return false;
-    };
-    codex_disables(fs, doc, &dir.join("SKILL.md"), name)
 }
 
 /// Whether the `[[skills.config]]` rows of `doc` turn off the skill at
@@ -3215,27 +3193,22 @@ fn claude_plugin_enabled(
 
 fn native_disabled_by(
     fs: &dyn ScopeFs,
-    sources: &DisableSources,
+    settings: &crate::harness_switch::AgentSettings,
     kind: &RootKind,
-    skill_dir: &Path,
-    name: &str,
+    copy: &crate::harness_switch::SkillCopy<'_>,
 ) -> Option<DisabledBy> {
-    match kind {
-        RootKind::Harness(id) if id.as_str() == AgentId::CODEX => {
-            codex_skill_disabled(fs, sources, skill_dir, name).then_some(DisabledBy::CodexConfig)
-        }
-        RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE => {
-            sources
-                .opencode_skill_rules
-                .is_denied(name)
-                .then_some(DisabledBy::OpencodePermission)
-        }
-        RootKind::Harness(id) if id.as_str() == AgentId::CLAUDE_CODE => sources
-            .claude_skill_overrides_off
-            .contains(name)
-            .then_some(DisabledBy::ClaudeSkillOverrides),
-        _ => None,
-    }
+    let (RootKind::Harness(id) | RootKind::Legacy(id)) = kind else {
+        return None;
+    };
+    let by = match id.as_str() {
+        AgentId::CODEX => DisabledBy::CodexConfig,
+        AgentId::OPEN_CODE => DisabledBy::OpencodePermission,
+        AgentId::CLAUDE_CODE => DisabledBy::ClaudeSkillOverrides,
+        AgentId::PI => DisabledBy::PiSettings,
+        AgentId::GROK_BUILD => DisabledBy::GrokConfig,
+        _ => return None,
+    };
+    settings.hides(fs, id.as_str(), copy).then_some(by)
 }
 
 /// True when `path`'s components contain a contiguous `[".agents",
@@ -6939,7 +6912,7 @@ fn restore_event_body(
         if !edit.is_null() {
             let live = crate::lock_file::read_lock_entry_value(
                 fs,
-                &crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+                Path::new(edit["path"].as_str().unwrap_or_default()),
                 edit["skill"].as_str().unwrap_or_default(),
             )?;
             if live.as_ref() == Some(&edit["previous"]) {
@@ -7923,12 +7896,9 @@ fn restore_event_body(
     let _ = session
         .store
         .patch_inverse(&session.guard, &restore_id, mirror_patch);
-    // The `.skill-lock.json` row `ops::remove` saved before the real CLI
-    // dropped it (`SkillsSh` only - see `restore_backup_inverse_with_links_and_lock`'s
-    // own doc), put back the same best-effort way as the harness links
-    // above: an event with no saved row (an old event, or `Dotagents`, whose
-    // row lives in `agents.toml`/`agents.lock` instead) parses to `None`
-    // here and writes nothing.
+    // A remove recorded before removes used `lock_row_undo` saved its global
+    // lock row here; put it back the same best-effort way as the harness links
+    // above. Every other event has none.
     if let Some((skill_name, entry)) = crate::events::parse_restore_lock_entry(inverse) {
         let lock_path = crate::lock_file::lock_file_path(&rt.scope.home.lexical);
         if let Err(error) = crate::lock_file::restore_lock_entry(
