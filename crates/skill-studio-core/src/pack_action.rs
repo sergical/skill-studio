@@ -349,14 +349,8 @@ fn pack_update_with_limit(
                 ReplacedFolders::of(rt, name, scope, InstallMethod::SkillsSh, &mut hashes);
             }
         }
+        let edited = installed.edited();
         let (mut report, inventory) = installed.report(rt, ctx, sources, false)?;
-        let edited: BTreeSet<(RootScope, String)> = report
-            .packs
-            .iter()
-            .flat_map(|pack| &pack.skills)
-            .filter(|skill| skill.edited == Some(true))
-            .map(|skill| (skill.scope.clone(), skill.name.clone()))
-            .collect();
         if let Some(source) = source {
             report.packs.retain(|pack| {
                 pack::source_identity(pack.kind, source)
@@ -425,17 +419,9 @@ fn pack_update_with_limit(
         for (pack, skill, method, replaced, unnamed) in updates {
             let mut overwrites = unnamed;
             if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
-                let of = |name: &str| {
-                    if edited.contains(&(skill.scope.clone(), name.to_string())) {
-                        return Some(&Edits::Found);
-                    }
-                    // Only dotagents compares a skill with this source.
-                    dotagents_edits
-                        .get(&skill.scope)
-                        .filter(|_| method == InstallMethod::Dotagents)?
-                        .get(name)
-                };
-                overwrites = folders.loses_edits(rt, &skill.name, of);
+                let of = known_edits(&edited, &dotagents_edits, &skill.scope, method);
+                let losses = folders.loses_edits(rt, &skill.name, of, false);
+                overwrites = losses.reasons.into_iter().next();
             }
             let skip = match pack.kind {
                 PackKind::Plugin => Some(format!(
@@ -528,6 +514,74 @@ fn pack_update_with_limit(
     })
 }
 
+/// What one update replaces, and which edits it would lose.
+#[derive(Debug, Clone)]
+pub struct UpdateLosses {
+    /// The folders it replaces, as they are now. One that cannot be read is
+    /// left out, so an update that expects these folders refuses it.
+    pub folders: Vec<ExpectedFolder>,
+    /// Why it would lose edits, in the words [`pack_update`] skips a skill
+    /// with, but naming every skill. Empty when it loses none; [`EDITED`] is
+    /// the skill's own edits.
+    pub reasons: Vec<String>,
+    /// Whether an edit was found. Without one, `reasons` says what could not
+    /// be compared.
+    pub found: bool,
+}
+
+/// What each of `requests` would lose, by the comparison [`pack_update`]
+/// makes, for a surface that asks the person before it updates.
+pub fn update_losses(
+    rt: &Runtime,
+    ctx: &OpContext,
+    requests: &[UpdateRequest],
+) -> Result<Vec<UpdateLosses>, CoreError> {
+    let mut hashes = BTreeMap::new();
+    let mut edit_check = EditCheck::default();
+    let mut replaced = Vec::new();
+    for request in requests {
+        let folders = ReplacedFolders::of_request(rt, request, &mut hashes);
+        if request.method == InstallMethod::Dotagents {
+            edit_check.add(rt, &request.scope, &folders)?;
+        }
+        replaced.push((request, folders));
+    }
+    // After the folders were hashed: an edit saved from here on is either
+    // found, or its folder no longer matches and the update refuses it.
+    let scopes = requests.iter().map(|r| r.scope.clone()).collect();
+    let edited = pack::read_installed_in(rt, ctx, scopes)?.edited();
+    let dotagents_edits = edit_check.ask_sources(rt, ctx)?;
+    let losses = replaced.into_iter().map(|(request, folders)| {
+        let of = known_edits(&edited, &dotagents_edits, &request.scope, request.method);
+        let Losses { reasons, found } = folders.loses_edits(rt, &request.skill.0, of, true);
+        UpdateLosses {
+            folders: folders.seen,
+            reasons,
+            found,
+        }
+    });
+    Ok(losses.collect())
+}
+
+/// The edits known of each skill of `scope`, by name.
+fn known_edits<'a>(
+    edited: &'a BTreeSet<(RootScope, String)>,
+    dotagents_edits: &'a BTreeMap<RootScope, BTreeMap<String, Edits>>,
+    scope: &'a RootScope,
+    method: InstallMethod,
+) -> impl Fn(&str) -> Option<&'a Edits> {
+    move |name| {
+        if edited.contains(&(scope.clone(), name.to_string())) {
+            return Some(&Edits::Found);
+        }
+        // Only dotagents compares a skill with this source.
+        dotagents_edits
+            .get(scope)
+            .filter(|_| method == InstallMethod::Dotagents)?
+            .get(name)
+    }
+}
+
 /// What one update step runs with.
 struct StepOwner {
     method: InstallMethod,
@@ -536,6 +590,13 @@ struct StepOwner {
     /// The folders it replaces as the plan saw them. An edit saved after
     /// that stops the update.
     expected: Vec<ExpectedFolder>,
+}
+
+/// Why one update would lose edits, and whether any edit was really found.
+#[derive(Default)]
+struct Losses {
+    reasons: Vec<String>,
+    found: bool,
 }
 
 /// Every folder one update replaces.
@@ -568,8 +629,16 @@ impl ReplacedFolders {
             ref_pin: None,
             expected_folders: None,
         };
-        let folders = crate::ops_update::update_replaced_folders(rt, &request);
-        let siblings = crate::ops_update::sibling_names(rt, scope, &folders);
+        Self::of_request(rt, &request, hashes)
+    }
+
+    fn of_request(
+        rt: &Runtime,
+        request: &UpdateRequest,
+        hashes: &mut BTreeMap<PathBuf, Option<String>>,
+    ) -> Self {
+        let folders = crate::ops_update::update_replaced_folders(rt, request);
+        let siblings = crate::ops_update::sibling_names(rt, &request.scope, &folders);
         let fs = rt.ports.fs.as_ref();
         let seen = folders
             .iter()
@@ -605,58 +674,111 @@ impl ReplacedFolders {
             .filter_map(|folder| Some((folder.path.file_name()?.to_str()?, folder)))
     }
 
-    /// Why this update would lose edits: in the skill itself, in a skill that
-    /// the same `dotagents install` rewrites, or in an agent's own copy that
-    /// is not what the shared one is.
+    /// Every reason this update would lose edits: in the skill itself, in the
+    /// skills that the same `dotagents install` rewrites, or in the
+    /// agents' own copies that are not what the shared one is. `name_all` names every skill,
+    /// also this one, so all skills of one install give the same reason.
     fn loses_edits<'a>(
         &self,
         rt: &Runtime,
         skill: &str,
         of: impl Fn(&str) -> Option<&'a Edits>,
-    ) -> Option<String> {
-        match of(skill) {
-            Some(Edits::Found) => return Some(EDITED.to_string()),
-            Some(Edits::NotChecked(why)) => {
-                return Some(format!("could not be checked for local edits: {why}"))
+        name_all: bool,
+    ) -> Losses {
+        let mut losses = Losses::default();
+        let mut own = match of(skill) {
+            Some(Edits::Found) => {
+                losses.found = true;
+                Some(EDITED.to_string())
             }
-            None => {}
-        }
+            Some(Edits::NotChecked(why)) => {
+                Some(format!("could not be checked for local edits: {why}"))
+            }
+            None => None,
+        };
         let mut found = Vec::new();
-        let mut not_checked = None;
-        for (sibling, _) in self.shared_skills() {
+        let mut not_checked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let listed = |name: &str| name_all || name != skill;
+        for (sibling, _) in self.shared_skills().filter(|(name, _)| listed(name)) {
             match of(sibling) {
                 Some(Edits::Found) => found.push(sibling),
                 Some(Edits::NotChecked(why)) => {
-                    not_checked.get_or_insert((sibling, why));
+                    not_checked.entry(why).or_default().push(sibling);
                 }
                 None => {}
             }
         }
-        if !found.is_empty() {
-            return Some(format!(
-                "dotagents updates all its skills at once, and that would overwrite the local edits in {}",
-                first_five(&found)
+        // The names, when any is another skill. A list with this skill in it
+        // says its own reason too.
+        let mut list = |mut names: Vec<&str>| {
+            if !names.iter().any(|name| *name != skill) {
+                return None;
+            }
+            if names.contains(&skill) {
+                own = None;
+            }
+            if !name_all {
+                return Some(first_five(&names));
+            }
+            names.sort_unstable();
+            Some(names.join(", "))
+        };
+        if let Some(names) = list(found) {
+            losses.reasons.push(format!(
+                "dotagents updates all its skills at once, and that would overwrite the local edits in {names}"
             ));
+            losses.found = true;
         }
-        if let Some((sibling, why)) = not_checked {
-            return Some(format!(
-                "dotagents updates all its skills at once, and {sibling} could not be checked for local edits: {why}"
-            ));
+        for (why, siblings) in not_checked {
+            if let Some(names) = list(siblings) {
+                losses.reasons.push(format!(
+                    "dotagents updates all its skills at once, and {names} could not be checked for local edits: {why}"
+                ));
+            }
         }
+        if let Some(own) = own {
+            losses.reasons.insert(0, own);
+        }
+        if let Some(copy) = self.other_copies(rt) {
+            losses.reasons.push(copy);
+            losses.found = true;
+        }
+        losses
+    }
+
+    /// Says which agents' own copies are not what the shared one is.
+    fn other_copies(&self, rt: &Runtime) -> Option<String> {
         let hash = |folder: &Path| {
             let seen = self.seen.iter().find(|seen| seen.path == folder)?;
             Some(&seen.tree_hash)
         };
         let shared = hash(&self.shared)?;
-        let copy = self.copies.iter().find(|copy| hash(copy) != Some(shared))?;
         let home = &rt.scope.home.lexical;
-        let shown = copy.strip_prefix(home).map_or_else(
-            |_| copy.display().to_string(),
-            |under_home| format!("~/{}", under_home.display()),
-        );
-        Some(format!(
-            "the copy in {shown} is not the same as the shared one, and this would overwrite it"
-        ))
+        let fs = rt.ports.fs.as_ref();
+        let untouched_eve = |copy| {
+            crate::skills_cli_agents::is_untouched_eve_copy(fs, &self.shared, copy) == Some(true)
+        };
+        let differing: Vec<String> = self
+            .copies
+            .iter()
+            .filter(|copy| hash(copy) != Some(shared) && !untouched_eve(copy))
+            .map(|copy| {
+                copy.strip_prefix(home).map_or_else(
+                    |_| copy.display().to_string(),
+                    |under_home| format!("~/{}", under_home.display()),
+                )
+            })
+            .collect();
+        match &differing[..] {
+            [] => None,
+            [copy] => Some(format!(
+                "the copy in {copy} is not the same as the shared one, and this would overwrite it"
+            )),
+            copies => Some(format!(
+                "the copies in {} are not the same as the shared one, and this would overwrite them",
+                copies.join(", ")
+            )),
+        }
     }
 
     /// Why an update by name would change skills that `named` leaves out.
@@ -1185,7 +1307,8 @@ fn removable(inventory: &Inventory, skill: &PackSkill) -> Option<DeploymentId> {
         .map(|d| d.id.clone())
 }
 
-const EDITED: &str = "has local edits that this would overwrite or delete";
+/// Why an update or a remove leaves alone a skill with local edits.
+pub const EDITED: &str = "has local edits that this would overwrite or delete";
 
 fn edited_reason(skill: &PackSkill) -> Option<String> {
     (skill.edited == Some(true)).then(|| EDITED.to_string())

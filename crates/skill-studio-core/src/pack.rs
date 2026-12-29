@@ -540,9 +540,15 @@ fn report_only(
     include_commands: bool,
 ) -> Result<PackReport, CoreError> {
     let inventory = crate::ops::scan_metadata_for_report(rt, ctx)?;
-    installed_from(rt, ctx, inventory, project_path, source)?
-        .report(rt, ctx, sources, include_commands)
-        .map(|(report, _)| report)
+    installed_from(
+        rt,
+        ctx,
+        inventory,
+        selected_scopes(rt, project_path)?,
+        source,
+    )?
+    .report(rt, ctx, sources, include_commands)
+    .map(|(report, _)| report)
 }
 
 /// The packs and the full scan they came from.
@@ -570,19 +576,38 @@ pub(crate) fn read_installed(
     project_path: Option<&Path>,
     source: Option<&str>,
 ) -> Result<InstalledPacks, CoreError> {
-    installed_from(rt, ctx, scan(rt, ctx)?, project_path, source)
+    let scopes = selected_scopes(rt, project_path)?;
+    installed_from(rt, ctx, scan(rt, ctx)?, scopes, source)
+}
+
+/// [`read_installed`] of `scopes` alone, so a broken lock file in another
+/// project does not matter.
+pub(crate) fn read_installed_in(
+    rt: &Runtime,
+    ctx: &OpContext,
+    scopes: BTreeSet<RootScope>,
+) -> Result<InstalledPacks, CoreError> {
+    let with_root = |scope| match scope {
+        RootScope::Global => (RootScope::Global, None),
+        RootScope::Project(project) => {
+            let root = project.0.clone();
+            (RootScope::Project(project), Some(root))
+        }
+    };
+    let scopes = scopes.into_iter().map(with_root).collect();
+    installed_from(rt, ctx, scan(rt, ctx)?, scopes, None)
 }
 
 fn installed_from(
     rt: &Runtime,
     ctx: &OpContext,
     inventory: Inventory,
-    project_path: Option<&Path>,
+    scopes: Vec<(RootScope, Option<PathBuf>)>,
     source: Option<&str>,
 ) -> Result<InstalledPacks, CoreError> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let mut entries = Vec::new();
-    for (scope, root) in selected_scopes(rt, project_path)? {
+    for (scope, root) in scopes {
         ctx.checkpoint()?;
         let (global_lock, _) = ledger_entries(rt, &fs, &scope, root.as_deref(), &mut entries)?;
         if scope == RootScope::Global {
@@ -594,7 +619,7 @@ fn installed_from(
             }
             entry.edited = local_edits(&fs, global_lock.as_ref(), entry);
         }
-        plugin_entries(&inventory, &scope, &mut entries);
+        plugin_entries(rt, &inventory, &scope, &mut entries);
     }
     let mut grouped: BTreeMap<PackKey, (PackKey, Vec<Entry>)> = BTreeMap::new();
     for entry in entries {
@@ -626,6 +651,16 @@ impl InstalledPacks {
             .filter(|(key, _)| key.kind == PackKind::SkillsSh)
             .flat_map(|(_, entries)| entries)
             .map(|entry| (entry.name.as_str(), &entry.scope))
+    }
+
+    /// Scope and name of each skill whose files differ from the recorded ones.
+    pub(crate) fn edited(&self) -> BTreeSet<(RootScope, String)> {
+        self.packs
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .filter(|entry| entry.edited == Some(true))
+            .map(|entry| (entry.scope.clone(), entry.name.clone()))
+            .collect()
     }
 
     /// The report, with what each source has when `sources` can ask it.
@@ -1174,20 +1209,18 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .iter()
         .filter(|d| d.root.scope == entry.scope && d.plugin.is_none())
         .collect();
-    let mut agents = BTreeSet::new();
-    for deployment in &deployments {
-        match &deployment.root.kind {
-            RootKind::Harness(agent) | RootKind::Legacy(agent) => {
-                agents.insert(agent.as_str().to_string());
-            }
-            RootKind::Universal => agents.extend(
-                crate::ops_agent_off::readers(rt, skill, deployment)
-                    .iter()
-                    .map(|agent| agent.as_str().to_string()),
-            ),
-            RootKind::Parked | RootKind::PluginCache(_) => {}
-        }
-    }
+    let agents: BTreeSet<_> = rt
+        .ports
+        .catalog
+        .facts
+        .iter()
+        .filter(|facts| {
+            deployments
+                .iter()
+                .any(|copy| crate::ops_skill_links::agent_loads_copy(copy, facts))
+        })
+        .map(|facts| facts.id.to_string())
+        .collect();
     entry.agents = agents.into_iter().collect();
     entry.path = deployments
         .iter()
@@ -1196,7 +1229,12 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .map(|d| d.resolved_path.clone().unwrap_or_else(|| d.path.clone()));
 }
 
-fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<Entry>) {
+fn plugin_entries(
+    rt: &Runtime,
+    inventory: &Inventory,
+    scope: &RootScope,
+    entries: &mut Vec<Entry>,
+) {
     for skill in &inventory.skills {
         for deployment in skill.deployments.iter().filter(|d| &d.root.scope == scope) {
             let (Some(plugin), RootKind::PluginCache(agent)) =
@@ -1225,7 +1263,11 @@ fn plugin_entries(inventory: &Inventory, scope: &RootScope, entries: &mut Vec<En
                 installed_commit: None,
                 source_changed: false,
                 path: Some(deployment.path.clone()),
-                agents: vec![agent.as_str().to_string()],
+                agents: (rt.ports.catalog.get(agent).into_iter())
+                    .filter(|facts| crate::ops_skill_links::agent_loads_copy(deployment, facts))
+                    .filter(|_| plugin.enabled != Some(false))
+                    .map(|facts| facts.id.to_string())
+                    .collect(),
                 update_command,
                 edited: None,
                 forked: false,

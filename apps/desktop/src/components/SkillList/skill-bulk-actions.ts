@@ -19,9 +19,10 @@ import type {
 import {
   conflictedSkillsNote,
   ForkPullError,
-  forkThenPull,
+  besideForkTargets,
   excludeForkedOwner,
-  forkTargetForSkill,
+  pullsExistingFork,
+  pullSkillFork,
   skillLifecycleScopes,
   skillMutableLifecycleScopes,
   skillParkVerb,
@@ -174,7 +175,8 @@ export function bulkUpdateResult(
 
 /**
  * The list's bulk Update: each skill in `forkNames` is forked and pulled
- * (keeping the user's edits), the rest go through one batched update call.
+ * (keeping the user's edits), an outdated fork is pulled, and the rest go
+ * through one batched update call.
  * Plugin installs update last, once per plugin id, scope, and project, for each
  * skill whose own copies updated. One result covers all of it, with the skills
  * whose pull waits in a draft and so did not change them.
@@ -196,7 +198,7 @@ export async function runBulkUpdate(
   // An edited skill is forked only when a copy of it is outdated; one whose only update is a
   // plugin install takes the normal path.
   const isForked = (skill: InstalledSkill) =>
-    forkNames.has(skill.name) && skillHasManagedUpdate(skill);
+    pullsExistingFork(skill) || (forkNames.has(skill.name) && skillHasManagedUpdate(skill));
   const forked = skills.filter(isForked);
   const allRest = skills.filter((skill) => !isForked(skill));
   const result: BulkRunResult = { succeeded: [], failed: [] };
@@ -211,7 +213,12 @@ export async function runBulkUpdate(
   }
   // A forked skill's other owners still get the normal update.
   const forkedOthers = new Map(
-    forked.map((skill) => [skill, excludeForkedOwner(skill, bulkUpdateTargets(skill))]),
+    forked.map((skill) => [
+      skill,
+      skill.source_kind === "fork"
+        ? besideForkTargets(skill)
+        : excludeForkedOwner(skill, bulkUpdateTargets(skill)),
+    ]),
   );
   const forkFailed = new Set<InstalledSkill>();
   const forkPullFailed = new Set<InstalledSkill>();
@@ -244,12 +251,12 @@ export async function runBulkUpdate(
   for (const [index, skill] of forked.entries()) {
     try {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each fork and pull takes an exclusive lease, so the calls must not overlap
-      const pull = await forkThenPull(forkTargetForSkill(skill), deps.fork, deps.pullFork);
+      const pull = await pullSkillFork(skill, deps.pullFork, deps.fork);
       if (pull.draft) conflicted.add(skill.name);
       else result.succeeded.push(skill);
     } catch (error) {
       forkFailed.add(skill);
-      if (error instanceof ForkPullError) forkPullFailed.add(skill);
+      if (skill.source_kind === "fork" || error instanceof ForkPullError) forkPullFailed.add(skill);
       result.failed.push({
         skill,
         error: error instanceof Error ? error.message : "Unknown error",
@@ -292,11 +299,11 @@ export async function runBulkUpdate(
       if (!forkedOthers.has(failure.skill)) {
         result.failed.push(failure);
       } else {
-        // The fork and pull went through; only another copy failed. Count it as failed, once, with that reason.
+        // The pull went through; only another copy failed. Count it as failed, once, with that reason.
         result.succeeded = result.succeeded.filter((skill) => skill !== failure.skill);
         result.failed.push({
           skill: failure.skill,
-          error: `Forked and updated, but another copy failed: ${failure.error}`,
+          error: `${failure.skill.source_kind === "fork" ? "Updated the fork" : "Forked and updated"}, but another copy failed: ${failure.error}`,
         });
       }
     }

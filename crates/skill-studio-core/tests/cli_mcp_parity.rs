@@ -55,6 +55,12 @@ const EXCLUSIONS: &[Exclusion] = &[
                   skills calls `update_all`",
     },
     Exclusion {
+        name: "update_losses",
+        reason: "a read helper for a caller that asks the user before an update replaces edits \
+                  (the desktop's edit check); the CLI and MCP `update` skip those skills and \
+                  say why, unless told to overwrite",
+    },
+    Exclusion {
         name: "update_replaced_folders",
         reason: "a read helper for a caller that shows the user what an update replaces before \
                   they confirm it (the desktop's edit check); the CLI and MCP update in one \

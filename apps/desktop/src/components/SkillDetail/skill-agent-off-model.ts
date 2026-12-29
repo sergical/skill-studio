@@ -4,7 +4,7 @@
 // confirm text, and what the dialog shows once the backend check answers.
 // ============================================================================
 
-import { agentDisplayName, deploymentDisplayName } from "@skill-studio/lib";
+import { HARNESS_CATALOG, agentDisplayName, deploymentDisplayName } from "@skill-studio/lib";
 import type {
   AgentOffCheck,
   AgentOffOutcome,
@@ -25,17 +25,40 @@ function filesOf(row: LocationRow | null): string | undefined {
   return row?.deployment?.resolved_path ?? row?.deployment?.path;
 }
 
+/** Another agent's own copy goes off for a reader only in the reader's settings, which name a
+ * global skill. */
+function turnOffReaderOf(
+  copy: Deployment,
+  group: ScopeGroup,
+  row: LocationRow,
+): TurnOffAction | null {
+  const hasSetting = HARNESS_CATALOG.some(
+    (each) => each.id === row.harness && each.hasSkillSetting,
+  );
+  if (!group.isGlobal || !hasSetting || !row.switchOn || row.harness === "shared") return null;
+  return {
+    kind: "turn-off-agent",
+    target: row.lifecycleTarget,
+    agent: row.harness,
+    agentLabel: row.harnessLabel,
+    shared: copy,
+    scopeLabel: group.label,
+    projectPath: null,
+  };
+}
+
 /**
  * The "Turn off for <Agent>" action for one live agent row, or `null`. It names
  * the copy only; core's `turn_off_check` says how that goes off, or why not. A
- * reader, or a link into the shared folder, shows that folder's copy; any other
- * row shows its own. Of the plugins' skills only Codex can hide one alone, and an
- * agent hidden by its own setting is off.
+ * reader shows the copy in the folder it reads, a link into the shared folder that folder's; any
+ * other row shows its own. Of the plugins' skills only Codex can hide one alone, and an agent
+ * hidden by its own setting is off.
  */
 export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAction | null {
   if (row.kind === "shared" || row.kind === "parked") return null;
   if (row.kind === "plugin" && row.harness !== "codex") return null;
   if (!SPLIT_HARNESSES.includes(row.harness)) return null;
+  if (row.readsFrom) return turnOffReaderOf(row.readsFrom, group, row);
   const own = row.deployment !== null && filesOf(row) !== filesOf(group.shared);
   const from = own ? row : group.shared;
   const folder = from?.deployment;

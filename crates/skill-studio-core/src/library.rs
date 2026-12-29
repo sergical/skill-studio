@@ -319,34 +319,38 @@ fn build_library(
                 }
             }
         } else {
-            for library_copy in [true, false] {
-                let mut modes = BTreeMap::new();
-                for deployment in folder
-                    .into_iter()
-                    .chain(copies.iter().copied())
-                    .filter(|d| folder.is_some_and(|folder| d.path == folder.path) == library_copy)
-                {
-                    ctx.checkpoint()?;
-                    for read in deployment_invocation(rt, deployment) {
-                        let Ok(read) = read else {
-                            partial = true;
-                            continue;
-                        };
-                        if read.mode == InvocationMode::Unsupported {
-                            continue;
-                        }
-                        modes
-                            .entry(read.harness.to_string())
-                            .and_modify(|mode| {
-                                if read.mode == InvocationMode::Manual {
-                                    *mode = InvocationMode::Manual;
-                                }
-                            })
-                            .or_insert(read.mode);
+            // With a library copy, what an agent reads there or in another
+            // agent's folder is a default that its own copy overrides.
+            let mut defaults = BTreeMap::new();
+            let mut own = BTreeMap::new();
+            for deployment in folder.into_iter().chain(copies.iter().copied()) {
+                ctx.checkpoint()?;
+                for read in deployment_invocation(rt, deployment) {
+                    let Ok(read) = read else {
+                        partial = true;
+                        continue;
+                    };
+                    if read.mode == InvocationMode::Unsupported {
+                        continue;
                     }
+                    let modes =
+                        if folder.is_none() || deployment.harness.as_ref() == Some(&read.harness) {
+                            &mut own
+                        } else {
+                            &mut defaults
+                        };
+                    modes
+                        .entry(read.harness.to_string())
+                        .and_modify(|mode| {
+                            if read.mode == InvocationMode::Manual {
+                                *mode = InvocationMode::Manual;
+                            }
+                        })
+                        .or_insert(read.mode);
                 }
-                row.modes.extend(modes);
             }
+            row.modes.extend(defaults);
+            row.modes.extend(own);
         }
         if request
             .modes

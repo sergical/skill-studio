@@ -1,7 +1,7 @@
 // ============================================================================
 // useGuardedSkillUpdate - the one entry point for updating a single skill.
 // Every single-skill Update button goes through `requestUpdate`, so an update
-// that would replace local edits to a skills.sh skill always asks first:
+// that would replace local edits always asks first:
 // fork and merge, overwrite, or cancel.
 // ============================================================================
 
@@ -13,8 +13,10 @@ import {
   ForkPullError,
   editCheckFailed,
   forkEditedAndUpdate,
+  forkKeepsEdits,
   forkableDeployment,
   lifecycleTargetForPark,
+  namedEditLosses,
   pluginFailureToast,
   pullForkAndUpdatePlugins,
   pullUpstreamToast,
@@ -23,13 +25,14 @@ import {
   skillsWithLocalEdits,
   updateSkillOwners,
 } from "../lib/skill-lifecycle-target";
+import type { EditLosses } from "../lib/skill-lifecycle-target";
 import type { ExpectedFolder, InstalledSkill, LifecycleTarget } from "@skill-studio/lib";
 import { useAppStore } from "../store/appStore";
 import { UpdateOverwritesEditsDialog } from "../components/SkillDetail/UpdateOverwritesEditsDialog";
 
-function canForkPending({ skill, scopeTarget }: PendingUpdate): boolean {
+function canForkPending({ skill, scopeTarget, losses }: PendingUpdate): boolean {
   const deployment = forkableDeployment(skill);
-  if (!deployment) return false;
+  if (!deployment || !forkKeepsEdits(skill, losses)) return false;
   return !scopeTarget || scopeTarget.owner_id === deployment.owner_id;
 }
 
@@ -38,6 +41,7 @@ interface PendingUpdate {
   overwrite: () => Promise<void>;
   /** The folders the edit check saw, so a copy edited while the dialog is open is left alone. */
   checkedFolders: ExpectedFolder[];
+  losses: EditLosses;
   /** Set when the update covers one owner only; the fork then replaces that owner alone. */
   scopeTarget?: LifecycleTarget;
   /** The request's options, so a fork-and-update reports the same way an overwrite does. */
@@ -156,7 +160,8 @@ export function useGuardedSkillUpdate() {
     const checkedFolders = checked.folders();
     const overwrite = overwriteFor(skill, options, checkedFolders);
     if (edited.length > 0) {
-      const question = { skill, overwrite, checkedFolders, scopeTarget, options };
+      const losses = checked.losses();
+      const question = { skill, overwrite, checkedFolders, losses, scopeTarget, options };
       setQuestions((waiting) => [...waiting, question]);
       return;
     }
@@ -231,6 +236,7 @@ export function useGuardedSkillUpdate() {
       skillNames={pending ? [pending.skill.name] : []}
       isBulk={false}
       canFork={pending !== null && canForkPending(pending)}
+      losses={pending ? namedEditLosses([pending.skill], pending.losses) : []}
       onFork={() => void forkAndUpdate()}
       onOverwrite={() => void overwrite()}
       onCancel={() => {

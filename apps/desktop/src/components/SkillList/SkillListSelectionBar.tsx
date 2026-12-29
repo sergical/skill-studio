@@ -274,6 +274,7 @@ export function SkillListSelectionBar({
         isBulk
         canFork={updatePrompt?.canFork ?? true}
         unforkableSkillNames={updatePrompt?.unforkableSkillNames ?? []}
+        losses={updatePrompt?.losses ?? []}
         onFork={(choice) => updatePrompt?.fork(choice)}
         onOverwrite={() => updatePrompt?.overwrite()}
         onCancel={() => updatePrompt?.cancel()}

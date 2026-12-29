@@ -27,6 +27,7 @@ fn doctor_listing_cost_warns_and_names_top_skills_or_counts_manual_and_parked_sk
             "cursor-manual",
             "disable-model-invocation: true\n",
         ),
+        (".cursor/skills", "cursor-listed", ""),
         (
             ".grok/skills",
             "grok-manual",
@@ -89,7 +90,8 @@ fn doctor_listing_cost_warns_and_names_top_skills_or_counts_manual_and_parked_sk
         .unwrap()
         .ends_with(".claude/settings.json"));
     // OpenCode and Grok Build also read the Claude Code folder, so they list `large` too.
-    for (harness, listed) in [("opencode", 1), ("pi", 0), ("grok-build", 1)] {
+    // Grok Build also reads Cursor's, so it lists `cursor-listed`.
+    for (harness, listed) in [("opencode", 1), ("pi", 0), ("grok-build", 2)] {
         assert_eq!(
             rows.iter().find(|r| r["harness"] == harness).unwrap()["listed_skills"],
             listed,
@@ -151,7 +153,7 @@ fn doctor_listing_cost_warns_and_names_top_skills_or_counts_manual_and_parked_sk
     assert_eq!(claude["top_skills"].as_array().unwrap().len(), 5);
     assert_eq!(claude["top_skills"][0]["name"], "large");
     let cursor = rows.iter().find(|r| r["harness"] == "cursor").unwrap();
-    assert_eq!(cursor["listed_skills"], 9);
+    assert_eq!(cursor["listed_skills"], 10);
     assert!(cursor["limit_tokens"].is_null());
 }
 

@@ -8108,6 +8108,7 @@ pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};
 /// Pack read operations shared by CLI and MCP.
 pub use crate::pack::{pack_list, pack_show};
+pub use crate::pack_action::update_losses;
 pub use crate::pack_action::{pack_add, pack_remove, pack_switch_source, pack_update};
 pub use crate::pack_export::pack_export;
 

@@ -32,7 +32,7 @@ use crate::identity::{
     PARKED_ROOT_RELATIVE,
 };
 use crate::ops::{self, Operation, Outcome, ParkedCopy};
-use crate::ops_agent_switch::{plugin_refusal, Switch};
+use crate::ops_agent_switch::{plugin_refusal, Switch, SwitchPlan};
 use crate::ops_split::{is_whole_folder_link, split_body, split_target_root, AgentOffHook};
 use crate::ports::{MutationSession, OpContext, Runtime};
 
@@ -114,7 +114,8 @@ pub(crate) fn copies_read<'a>(
 /// `agent` reads the shared folder in that scope; no reader's skills folder
 /// is a whole-folder link into it; `agent` reads no other folder the split
 /// would put a copy in (Cursor, `OpenCode`, and Grok Build also read the
-/// Claude Code folder, Cursor the Codex folder); no other reader has the
+/// Claude Code folder, Cursor the Codex folder, Grok Build the Cursor
+/// folder); no other reader has the
 /// skill off in its own settings; and nothing is parked yet for `agent`'s
 /// copy of this skill.
 ///
@@ -281,8 +282,10 @@ pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
 
 /// The copies that a skill's name can mean when it is turned `off`, or on,
 /// for `agent`: the ones its ID works for. One setting by name covers every
-/// global copy, so those count as one. Turning on means the copies parked
-/// from the agent's folder and the ones its settings hide, if there are any.
+/// global copy, so those count as one. So does a project copy it covers too,
+/// unless that copy can change alone: then the name could mean either.
+/// Turning on means the copies parked from the agent's folder and the ones its
+/// settings hide, if there are any.
 /// A plugin's skill has a setting of its own, so the name means that one only
 /// when the agent reads no other copy; its ID always works, if only to say
 /// what turns the plugin off.
@@ -302,9 +305,25 @@ pub fn copies_to_switch<'a>(
     let is_global =
         |copy: &DeploymentDto| copy.root.scope == RootScope::Global && copy.plugin.is_none();
     if crate::harness_switch::has_setting_for(agent, true, false) {
-        let named = copies.iter().find(|copy| is_global(copy));
-        let named = named.map(|copy| copy.id.clone());
-        copies.retain(|copy| !is_global(copy) || Some(&copy.id) == named.as_ref());
+        let named = copies.iter().copied().find(|copy| is_global(copy));
+        let switch = named.and_then(|copy| Switch::find(rt, skill, copy, agent));
+        if let (Some(named), Some(switch), Some(facts)) =
+            (named, switch, rt.ports.catalog.get(agent))
+        {
+            let mut settings = SwitchPlan::new(off);
+            // A refused setting leaves the plan as it was; the change says why.
+            let _ = settings.add(rt, &switch);
+            // Another agent's folder is the one place `agent` cannot change alone.
+            let can_change_alone = |copy: &DeploymentDto| {
+                turn_off_way(agent, copy) != TurnOffWay::Park
+                    || copy.harness.as_ref() == Some(agent)
+            };
+            copies.retain(|copy| {
+                copy.id == named.id
+                    || !is_global(copy)
+                        && (can_change_alone(copy) || settings.hides(rt, skill, copy, facts) != off)
+            });
+        }
     }
     if off {
         return copies;

@@ -949,14 +949,13 @@ fn grok_build() -> HarnessFacts {
             doc(),
         ),
     ];
+    // Both by default; `[compat.claude]` or `[compat.cursor]` `skills = false`
+    // in its config.toml turns one off, which Skill Studio does not read.
     for level in [ScopeLevel::Global, ScopeLevel::Project] {
-        roots.push(root(
-            level,
-            ".claude/skills",
-            RootRole::CrossHarness,
-            false,
-            doc(),
-        ));
+        for path in [".claude/skills", ".cursor/skills"] {
+            let ev = Evidence::verified(GROK_SKILL_FIELDS_DOC);
+            roots.push(root(level, path, RootRole::CrossHarness, false, ev));
+        }
     }
     HarnessFacts {
         id: AgentId::from(AgentId::GROK_BUILD),
@@ -1576,7 +1575,8 @@ pub fn builtin_adapters() -> impl Iterator<Item = &'static dyn HarnessAdapter> {
 /// Whether `facts`'s harness reads `deployment`'s root: its own root, the
 /// shared root when it reads it, and another harness's folder that it lists
 /// as a cross-harness root (`OpenCode`, Cursor and Grok Build read the Claude
-/// Code folder; Cursor also reads the Codex one). Parked and disabled
+/// Code folder; Cursor also reads the Codex one, Grok Build the Cursor one).
+/// Parked and disabled
 /// copies still count; callers decide what those mean.
 pub(crate) fn deployment_visible_to(
     deployment: &crate::dto::DeploymentDto,
@@ -1603,6 +1603,7 @@ fn cross_root_owner(relative_path: &str) -> Option<&'static str> {
     match relative_path {
         ".claude/skills" => Some(AgentId::CLAUDE_CODE),
         ".codex/skills" => Some(AgentId::CODEX),
+        ".cursor/skills" => Some(AgentId::CURSOR),
         _ => None,
     }
 }

@@ -302,7 +302,7 @@
           ]
         },
         "disabled_readers": {
-          "description": "Readers of a universal deployment that have it disabled.",
+          "description": "Agents other than the folder's own that read it and have this copy off.\nA plugin copy names its own agent here.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/AgentIdentity"

@@ -198,6 +198,10 @@ export function SkillLocationsCard({ skill, onCompareCopies, page }: SkillLocati
             target={actions.splitRequest.target}
             projectPath={actions.splitRequest.projectPath}
             readers={actions.splitRequest.readers}
+            rows={
+              groups.find((g) => (g.projectPath ?? null) === actions.splitRequest?.projectPath)
+                ?.rows ?? []
+            }
             onClose={actions.closeSplitRequest}
           />
         )}

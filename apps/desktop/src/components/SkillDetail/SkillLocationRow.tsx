@@ -11,7 +11,7 @@ import { HarnessIcon } from "../ui/HarnessIcon";
 import { StatusIcon } from "../ui/StatusIcon";
 import { SwitchControl } from "../ui/SwitchControl";
 import { TooltipControl } from "../ui/TooltipControl";
-import { homeRelativePath } from "@skill-studio/lib";
+import { deploymentDisplayName, homeRelativePath } from "@skill-studio/lib";
 import { SkillLocationMenu } from "./SkillLocationMenu";
 import {
   ROW_SWITCH_SLOT,
@@ -59,7 +59,9 @@ function LocationRowSwitch({ row, scopeLabel }: { row: LocationRow; scopeLabel: 
       <TooltipControl
         content={
           row.switchOn
-            ? `Always on because ${row.harnessLabel} has no per-skill switch.`
+            ? row.readsFrom
+              ? `Always on while ${deploymentDisplayName(row.readsFrom.agent)} has this copy.`
+              : `Always on because ${row.harnessLabel} has no per-skill switch.`
             : row.caption || `Off because this skill is disabled in the Universal folder.`
         }
       >

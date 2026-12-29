@@ -628,15 +628,15 @@ describe("buildScopeGroups", () => {
     expect(siblings[0]).toMatchObject({ harness: "claude-code", kind: "link" });
   });
 
-  it("a scope with only copies has no reader rows", () => {
-    const cursorCopy = fixtureDeployment({
-      agent: "Cursor",
+  it("a scope with a copy only its own agent reads has no reader rows", () => {
+    const piCopy = fixtureDeployment({
+      agent: "pi",
       scope: "project",
       project_path: "/repo",
       is_symlink: false,
-      path: "/repo/.cursor/skills/find-bugs",
+      path: "/repo/.pi/skills/find-bugs",
     });
-    const skill = fixtureSkill({ deployments: [cursorCopy] });
+    const skill = fixtureSkill({ deployments: [piCopy] });
     const groups = buildScopeGroups(skill);
     const project = groups.find((g) => !g.isGlobal)!;
     expect(folderReaders(project)).toHaveLength(0);

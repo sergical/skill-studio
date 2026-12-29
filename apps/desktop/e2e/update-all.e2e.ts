@@ -172,8 +172,8 @@ test("Stop while Update all runs lets the running command finish and starts no o
 });
 
 /**
- * Makes one outdated skill a global skills.sh copy, the only kind that can be compared with what
- * was installed, and returns its name and a function that edits its SKILL.md outside the app.
+ * Makes one outdated skill a global skills.sh copy, whose update replaces only its own folders, and
+ * returns its name and a function that edits its SKILL.md outside the app.
  */
 async function outdatedSkillsShSkill(page: Page) {
   const { name, skillMd } = await page.evaluate(async () => {
@@ -243,6 +243,47 @@ test("Update on one row leaves the skill alone when it is edited again while the
   await expect(notice.first()).toBeVisible();
   await expect(update).toBeVisible();
   await expect(rowUpdateButtons(page)).toHaveCount(shown);
+});
+
+// One `dotagents install` rewrites every dotagents skill, so the check covers the others too
+// (crates/skill-studio-core/tests/pack_actions.rs,
+// `the_app_hears_which_edits_an_update_would_replace_before_it_runs`).
+test("Update on a dotagents skill asks before it replaces edits in another dotagents skill, and Cancel updates nothing", async ({
+  page,
+}) => {
+  const shown = await openUpdatesFromHome(page);
+  const { name, sibling } = await page.evaluate(() => {
+    const harness = window.__harness!;
+    const skills = harness
+      .snapshot()
+      .skills.filter(
+        (item) =>
+          item.source_kind === "dotagents" &&
+          item.deployments.length === 1 &&
+          item.deployments[0].scope === "global" &&
+          item.deployments[0].owner_kind === "dotagents" &&
+          item.deployments[0].destination === "universal" &&
+          !item.deployments[0].is_symlink,
+      );
+    const outdated = skills.find((item) =>
+      item.update_owner_ids.includes(item.deployments[0].owner_id ?? ""),
+    )!;
+    const other = skills.find((item) => item.name !== outdated.name)!;
+    harness.writeSkillMd(`${other.deployments[0].path}/SKILL.md`, "my own text");
+    return { name: outdated.name, sibling: other.name };
+  });
+  const update = skillRow(page, name).getByRole("button", { name: "Update", exact: true });
+
+  await update.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText(`overwrite the local edits in ${sibling}`);
+  await expect(dialog.getByRole("button", { name: "Fork and update" })).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(rowUpdateButtons(page)).toHaveCount(shown);
+
+  await update.click();
+  await dialog.getByRole("button", { name: "Overwrite edits" }).click();
+  await expect(update).toHaveCount(0);
 });
 
 test("Update all reports each copy and the reason when one of two owners fails", async ({
