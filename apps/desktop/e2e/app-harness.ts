@@ -120,3 +120,19 @@ export async function reinstallParkedSkill(page: Page): Promise<string> {
   );
   return name;
 }
+
+/** The clipboard keeps what was copied on the page, where the test can read it. */
+export async function catchClipboard(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (text: string) => {
+          document.documentElement.dataset.copied = text;
+        },
+      },
+    });
+  });
+}
+
+export const copiedText = async (page: Page) =>
+  (await page.locator("html").getAttribute("data-copied")) ?? "";

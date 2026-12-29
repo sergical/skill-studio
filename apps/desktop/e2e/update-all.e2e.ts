@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSkillPage } from "./app-harness";
+import { catchClipboard, copiedText, openApp, openSkillPage } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
@@ -367,9 +367,11 @@ test("Update all reports each copy and the reason when one of two owners fails",
 test("a fork whose edits overlap upstream's stays outdated after a bulk and a row update, and updates once resolved", async ({
   page,
 }) => {
+  await catchClipboard(page);
   const shown = await openUpdatesFromHome(page);
   const { name, edit } = await outdatedSkillsShSkill(page);
   await edit("an edit on the lines upstream changed");
+  const copyPrompt = page.getByRole("button", { name: "Copy prompt", exact: true });
   const other = await page.evaluate((fork) => {
     const harness = window.__harness!;
     harness.holdPull(fork, true);
@@ -389,6 +391,9 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   await page.getByRole("button", { name: "Fork edited and update all" }).click();
   await expect(skillRow(page, other).getByText("Updated", { exact: true })).toBeVisible();
   await expect(updated).toHaveCount(0);
+  await copyPrompt.click();
+  await expect.poll(() => copiedText(page)).toContain(`fork pull ${name}`);
+  await page.evaluate(() => delete document.documentElement.dataset.copied);
 
   await page.evaluate(
     (fork) => window.__harness!.updateSkill(fork, (item) => ({ ...item, source_kind: "fork" })),
@@ -396,6 +401,8 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   );
   await update.click();
   await expect(page.getByText(/choose Pull latest again/)).toBeVisible();
+  await copyPrompt.click();
+  await expect.poll(() => copiedText(page)).toContain(`fork pull ${name}`);
   await expect(updated).toHaveCount(0);
 
   await page.evaluate((fork) => window.__harness!.holdPull(fork, false), name);

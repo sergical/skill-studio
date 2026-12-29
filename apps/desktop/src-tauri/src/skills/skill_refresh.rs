@@ -2588,6 +2588,13 @@ pub(crate) fn apply_skill_snapshot_overlays(
             let Some(state) =
                 skill_update_check::state_for_owner(update_store, owner_id, current_owner_ids)
                     .filter(|state| skill_update_check::has_update(state))
+                    // A pull outside the app, such as an agent's, moves the fork past the
+                    // version this check looked at.
+                    .filter(|state| {
+                        deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::Fork
+                            || skill.fork.as_ref().map(|fork| &fork.base_commit)
+                                == state.installed_commit.as_ref()
+                    })
             else {
                 continue;
             };
@@ -4873,6 +4880,50 @@ mod tests {
         assert_eq!(foo.update_owner_ids, vec![seeded_owner_id]);
         assert_eq!(foo.update_commit.as_deref(), Some("b".repeat(40).as_str()));
         assert_eq!(foo.update_owners.len(), 1);
+    }
+
+    #[test]
+    fn a_fork_pulled_outside_the_app_loses_its_update_before_the_next_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let skill = home.join(".agents/skills/foo");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: foo\ndescription: test\n---\nbody",
+        )
+        .unwrap();
+        let update_check_path = tmp.path().join("update-check.json");
+        let store = serde_json::json!({
+            "version": 3,
+            "checked_at": Utc::now().to_rfc3339(),
+            "gh_status": { "kind": "ok" },
+            "owners": { "owner:v1/global/foo": {
+                "repo": "someorg/foo", "path": "skills/foo",
+                "installed_commit": "a".repeat(40), "latest_commit": "b".repeat(40),
+                "latest_commit_at": Utc::now().to_rfc3339(),
+                "checked_at": Utc::now().to_rfc3339(), "error": null,
+            }}
+        });
+        fs::write(&update_check_path, store.to_string()).unwrap();
+        let has_update_at = |base: &str| {
+            let fork = serde_json::json!({ "version": 4, "forks": { "foo": {
+                "forked_at": "2026-01-01T00:00:00Z", "origin_tool": "dotagents",
+                "origin_source": "someorg/foo", "repo": "someorg/foo", "path": "skills/foo",
+                "declared_ref": null, "base_commit": base.repeat(40),
+            }}});
+            fs::write(home.join(".agents/skill-studio.json"), fork.to_string()).unwrap();
+            let paths = BuildPaths {
+                cache_path: &tmp.path().join("cache.json"),
+                update_check_path: &update_check_path,
+            };
+            let mut index = SkillInvocationIndex::default();
+            let (snapshot, _) = build_snapshot(&home, &mut index, paths, Utc::now()).unwrap();
+            snapshot.skills[0].has_update
+        };
+        assert!(has_update_at("a"));
+        // The pull can take a newer commit than the one the check found.
+        assert!(!has_update_at("c"));
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code

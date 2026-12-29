@@ -7,6 +7,7 @@
 
 import { useState } from "react";
 import type { ExpectedFolder, InstalledSkill } from "@skill-studio/lib";
+import { forkConflictHandOver } from "../lib/fork-conflict-prompt";
 import { skillLocalEdits } from "../lib/skill-api";
 import {
   EditCheckFailed,
@@ -76,6 +77,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
         ]
           .filter(Boolean)
           .join(". ") || undefined,
+      ...forkConflictHandOver(tally.conflicted),
     });
   };
 

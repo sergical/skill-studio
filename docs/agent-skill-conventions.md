@@ -352,7 +352,8 @@ the desktop opens the files in the editor. The next Pull applies the draft once 
 marker is left. A draft nobody edited is made again from the latest upstream.
 
 The waiting result carries `how_to_resolve`, so an agent that did not make the
-edits can finish the merge. Keep mine (`fork pull --keep-mine`, `keep_mine` in MCP)
+edits can finish the merge. The desktop's Copy prompt names the CLI command that
+returns it. Keep mine (`fork pull --keep-mine`, `keep_mine` in MCP)
 skips the draft: overlapping lines, and files Pull cannot merge, stay as they are
 locally, and every other upstream change is taken. An overlapping block can hold
 unedited lines next to the edit, and those stay at their old text too. It refuses when the draft has
