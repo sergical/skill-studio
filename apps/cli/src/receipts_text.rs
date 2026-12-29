@@ -676,7 +676,7 @@ pub(super) fn forked(outcome: &ForkOutcome, view: &View<'_>) -> Receipt {
         return Receipt::one(
             format!(
                 "{name} now follows {} in {}, from {}. Your text is unchanged.\nTo get later changes: skill-studio fork pull {name}\n",
-                if fork.path.is_empty() { "the root folder" } else { &fork.path },
+                if fork.path == "." { "the root folder" } else { &fork.path },
                 fork.repo,
                 short(&fork.base_commit),
             ),

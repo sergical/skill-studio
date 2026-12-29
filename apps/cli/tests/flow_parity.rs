@@ -895,11 +895,16 @@ fn follow_a_repo(f: &Fixture) {
     assert!(!note.exists());
 
     // Only what upstream changes from now on arrives.
-    assert_eq!(follow("fixture/pack/skills/theirs")["status"], "ok");
-    assert!(act("pull", "pull_upstream")["event_id"].is_null());
+    git(&["branch", "next"]);
+    assert_eq!(follow("fixture/pack/skills/theirs#next")["status"], "ok");
+    let nothing_new = act("pull", "pull_upstream");
+    assert_eq!(nothing_new["status"], "ok", "{nothing_new}");
+    assert!(nothing_new["event_id"].is_null(), "{nothing_new}");
+    git(&["checkout", "-q", "next"]);
     std::fs::write(theirs.join("guide.md"), "A new guide").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "Add a guide"]);
+    git(&["checkout", "-q", "main"]);
     let pulled = act("pull", "pull_upstream");
     assert_eq!(pulled["data"]["added"], json!(["guide.md"]), "{pulled}");
     assert_eq!(text(), mine);
@@ -912,6 +917,19 @@ fn follow_a_repo(f: &Fixture) {
     assert_eq!(act("pull", "pull_upstream")["status"], "error");
     restore(&stopped);
     assert_eq!(act("pull", "pull_upstream")["status"], "ok");
+
+    // From the version it was copied from, it also gets what changed since then.
+    assert_eq!(act("undo", "unfork")["status"], "ok");
+    std::fs::remove_file(folder.join("guide.md")).unwrap();
+    git(&["merge", "-q", "next"]);
+    let copied = format!("fixture/pack/skills/theirs#{}", commit.trim());
+    assert_eq!(follow(&copied)["status"], "ok");
+    let caught_up = act("pull", "pull_upstream");
+    assert_eq!(
+        caught_up["data"]["added"],
+        json!(["guide.md"]),
+        "{caught_up}"
+    );
 }
 
 #[test]

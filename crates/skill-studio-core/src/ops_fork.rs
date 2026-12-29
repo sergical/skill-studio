@@ -291,6 +291,8 @@ fn linked_origin_and_tree(
             .map_err(|e| unsupported(e.text(&repo)))?;
         let same_name: Vec<_> = pack.skills.iter().filter(|s| s.name == name).collect();
         match (same_name.as_slice(), pack.skills.as_slice()) {
+            // An empty path reads as "no source recorded"; "." is the repo's root.
+            (&[skill], _) | ([], [skill]) if skill.dir.is_empty() => ".".into(),
             (&[skill], _) | ([], [skill]) => skill.dir.clone(),
             _ => {
                 let folders: Vec<_> = pack.skills.iter().map(|s| s.dir.as_str()).collect();
