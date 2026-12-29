@@ -36,8 +36,8 @@ With telemetry on, the app, the CLI and the MCP server send anonymous usage coun
 
 To see whether people keep using Skill Studio, your Mac remembers the day it was first used and sends how many weeks ago that was: 0, 1, 2, 3, 4 to 7, or 8 and more. A count has no ID, so it does not say which count last week came from the same Mac. The first time a job such as an install works, one count says about how many days that took: 0, 1 to 6, 7 to 27, or 28 and more. The dates stay on your Mac, in `~/.local/share/skill-studio/usage.json`.
 
-If you turned telemetry on before it included usage counts, the app shows a notice and sends no weekly count until you answer it. The CLI prints its notice again before its first one. The MCP server sends none until you have seen one of the two. Every switch that turns telemetry off turns usage counts off too.
+No usage count is sent before you have been told. If you turned telemetry on before it included usage counts, the app shows a notice and waits for your answer, and the CLI prints its notice again. The MCP server sends none until you have seen the notice in the app or the CLI. Every switch that turns telemetry off turns usage counts off too.
 
 ## This website
 
-useskillstudio.com sends page visits, load times and page errors to Sentry. It also records how the page is used in about one visit out of ten, and in visits where Sentry detects an error while the page is open. A recording hides all text, everything you type and all images. The site sends nothing when your browser asks sites not to track you, through Do Not Track or Global Privacy Control.
+useskillstudio.com sends page visits, load times and page errors to Sentry. It also counts clicks on the download links and on the buttons that copy a command, a prompt or a code example. It records how the page is used in about one visit out of ten, and in visits where Sentry detects an error while the page is open. A recording hides all text, everything you type and all images. The site sends nothing when your browser asks sites not to track you, through Do Not Track or Global Privacy Control.

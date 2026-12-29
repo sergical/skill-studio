@@ -24,6 +24,8 @@ import { siteTokens, siteType, type SiteTheme } from "../../SiteTheme.stylex";
 import { heroCtaMarker } from "./hero.stylex";
 import "./agent-prompt.css";
 
+import type { CopyCount } from "../../site-click-counts";
+
 const TOUCH_DEVICE = "@media (hover: none) and (pointer: coarse)";
 const COMPACT_HEADER = "@media (max-width: 400px), (hover: none) and (pointer: coarse)";
 const HOVER = "@media (hover: hover) and (pointer: fine)";
@@ -118,6 +120,7 @@ export function CopyAgentPromptButton() {
         type="button"
         aria-description="Checks your skills and asks before making changes."
         aria-details="agent-prompt"
+        data-copy-count={"trial_prompt" satisfies CopyCount}
         onClick={() =>
           copy(TRIAL_PROMPT, (success) => {
             setDismissed(success);

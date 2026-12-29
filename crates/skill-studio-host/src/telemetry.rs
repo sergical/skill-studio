@@ -1231,14 +1231,12 @@ pub fn record_cli_notice(home: &Path, lease_root: &Path) -> NoticeRecord {
     }
 }
 
-/// Whether usage counts may be sent for this person without showing them
-/// anything first. Someone who turned telemetry on before it had usage counts
-/// must have answered the app's notice or seen the CLI's. The MCP server asks
-/// this: it speaks to an agent, so its instructions do not tell the person.
+/// Whether this person answered the app's notice about usage counts or saw the
+/// CLI's. The MCP server asks this before it counts: it speaks to an agent, so
+/// its own instructions do not tell the person.
 pub fn told_about_usage_counts(home: &Path) -> bool {
     read_settings(home).is_ok_and(|settings| {
-        !matches!(settings.saved(), SavedTelemetry::Chosen(true))
-            || settings.usage_notice_shown == Some(true)
+        settings.usage_notice_shown == Some(true)
             || settings.telemetry_notice_version >= Some(TELEMETRY_NOTICE_VERSION)
     })
 }
@@ -2127,10 +2125,10 @@ mod tests {
     }
 
     #[test]
-    fn a_saved_on_from_before_usage_counts_needs_a_notice_first() {
+    fn usage_counts_wait_until_the_person_was_told() {
         let leases = tempfile::tempdir().expect("leases");
         let home = tempfile::tempdir().expect("tempdir");
-        assert!(told_about_usage_counts(home.path()), "nothing saved");
+        assert!(!told_about_usage_counts(home.path()), "nothing saved");
         save_telemetry_enabled(home.path(), leases.path(), true).expect("save on");
         assert!(!told_about_usage_counts(home.path()), "not told yet");
         record_cli_notice(home.path(), leases.path());
