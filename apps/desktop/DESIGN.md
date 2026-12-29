@@ -204,6 +204,8 @@ Go to list shows the same places as the sidebar.
   icon-only button, the text an ellipsis cut, one fact the row has no room
   for (a path, what the problem causes). It never repeats the row.
 - Text that fits gets no tooltip.
+- An info icon holds the detail behind a choice whose label already says what it
+  does. It opens after 100 ms and stays open on click (`delay`, `closeOnClick`).
 - Nothing is only in a tooltip that a person needs in order to act. The page
   the row opens says it in full.
 - A row as wide as its list opens its tooltip under the row's start, beside

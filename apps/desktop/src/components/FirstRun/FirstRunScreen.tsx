@@ -12,7 +12,7 @@
 
 import { useSyncExternalStore } from "react";
 import { Dithering } from "@paper-design/shaders-react";
-import { Check } from "lucide-react";
+import { Check, Info } from "lucide-react";
 import { HARNESS_CATALOG, agentDisplayName } from "@skill-studio/lib";
 import { Button, Checkbox, Switch } from "@skill-studio/ui";
 import type {
@@ -28,10 +28,14 @@ import {
   useRequirements,
 } from "../../hooks/useFirstRun";
 import { HarnessIcon } from "../ui/HarnessIcon";
+import { RichTooltip } from "../ui/RichTooltip";
 
 interface FirstRunScreenProps {
   onComplete: () => void;
 }
+
+const TELEMETRY_HELP =
+  "Counts say which features you use, which agents you have, and if you used Skill Studio this week. No ID, skill or project names, contents, files, paths or prompts. Agents can also send written feedback through Sentry without asking each time. Change it in Settings.";
 
 const NO_SESSIONS = "No sessions yet";
 
@@ -215,23 +219,34 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                 <Switch checked={searchProjectFolders} onCheckedChange={setSearchProjectFolders} />
               </label>
 
-              <div className="space-y-1">
-                <label className="flex cursor-pointer items-center justify-between gap-3">
-                  <span className="text-sm">
-                    Send crash reports, timings and anonymous usage counts
-                  </span>
-                  <Switch
-                    checked={telemetryEnabled}
-                    onCheckedChange={setTelemetryEnabled}
-                    disabled={!telemetryReady}
-                    aria-describedby="telemetry-help"
-                  />
+              <div className="flex items-center gap-1">
+                <label htmlFor="telemetry-switch" className="min-w-0 cursor-pointer text-sm">
+                  Send crash reports, timings and anonymous usage counts
                 </label>
-                <p id="telemetry-help" className="text-sm text-text-secondary">
-                  Counts say which features you use, which agents you have, and if you used Skill
-                  Studio this week. No ID, skill or project names, contents, files, paths or
-                  prompts. Agents can also send written feedback through Sentry without asking each
-                  time. Change it in Settings.
+                <RichTooltip
+                  content={<p className="max-w-72 py-1 text-pretty">{TELEMETRY_HELP}</p>}
+                  delay={100}
+                  closeOnClick={false}
+                >
+                  <Button
+                    variant="ghost"
+                    size="icon-xs"
+                    className="-my-0.5 text-muted-foreground [&_svg]:size-3.5!"
+                    aria-label="What this sends"
+                  >
+                    <Info aria-hidden="true" />
+                  </Button>
+                </RichTooltip>
+                <Switch
+                  id="telemetry-switch"
+                  className="ml-auto"
+                  checked={telemetryEnabled}
+                  onCheckedChange={setTelemetryEnabled}
+                  disabled={!telemetryReady}
+                  aria-describedby="telemetry-help"
+                />
+                <p id="telemetry-help" className="sr-only">
+                  {TELEMETRY_HELP}
                 </p>
               </div>
             </div>
