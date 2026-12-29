@@ -351,6 +351,13 @@ with the new upstream in `draft/upstream`. The CLI and MCP return the paths, and
 the desktop opens the files in the editor. The next Pull applies the draft once no
 marker is left. A draft nobody edited is made again from the latest upstream.
 
+The waiting result carries `how_to_resolve`, so an agent that did not make the
+edits can finish the merge. Keep mine (`fork pull --keep-mine`, `keep_mine` in MCP)
+skips the draft: overlapping lines, and files Pull cannot merge, stay as they are
+locally, and every other upstream change is taken. An overlapping block can hold
+unedited lines next to the edit, and those stay at their old text too. It refuses when the draft has
+edits. The result names the files where the local side won.
+
 The saved upstream folder advances to the pulled commit when the skill folder
 changes. Activity Undo restores the local edits and the preceding
 upstream folder and commit. An already-current pull writes no event.

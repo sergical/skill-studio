@@ -2161,6 +2161,7 @@ export function installMockTauri(
                 folder: `${folder}/draft/merged`,
                 old_upstream: `${folder}/base`,
                 new_upstream: `${folder}/draft/upstream`,
+                how_to_resolve: "Edit only the draft, then pull again.",
               },
             };
           }
