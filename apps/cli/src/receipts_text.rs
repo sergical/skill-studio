@@ -619,7 +619,7 @@ pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
     if !outcome.conflicts.is_empty() {
         let _ = writeln!(
             text,
-            "Kept your version of {} that cannot be merged:",
+            "Both sides changed {} that could not be merged. Check:",
             counted(outcome.conflicts.len(), "file")
         );
         for path in &outcome.conflicts {
@@ -788,7 +788,11 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
                     label(step)
                 );
             } else {
-                let _ = writeln!(text, "\nKept your version in {}: {files}", label(step));
+                let _ = writeln!(
+                    text,
+                    "\nBoth sides changed, check in {}: {files}",
+                    label(step)
+                );
             }
         }
     }

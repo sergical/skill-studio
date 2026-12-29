@@ -105,7 +105,7 @@ pub fn update(
             answer.warnings.push(if matches!(step.state, PackStepState::Skipped { .. }) {
                 format!("Resolve the conflicts in {skill} ({place}): {files}. `pull_upstream` gives the draft to edit.")
             } else {
-                format!("Kept your version in {skill} ({place}), because upstream's cannot be merged: {files}")
+                format!("Check {files} in {skill} ({place}): both sides changed it and it could not be merged.")
             });
         }
         match &step.state {

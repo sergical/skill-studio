@@ -164,8 +164,8 @@ pub struct PackStep {
     pub action: PackStepAction,
     /// Where the step is.
     pub state: PackStepState,
-    /// Relative paths to resolve in a skipped fork's draft, or that a finished
-    /// pull kept as they were because they have no text to merge.
+    /// Relative paths to resolve in a skipped fork's draft, or that both
+    /// sides changed and a finished pull could not merge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,

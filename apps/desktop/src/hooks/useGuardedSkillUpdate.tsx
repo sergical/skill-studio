@@ -209,7 +209,8 @@ export function useGuardedSkillUpdate() {
         throw error;
       });
       addToast(pullUpstreamToast(pull));
-      if (others.attempted > 0) addToast(skillUpdateToast(skill.name, others));
+      const updatedName = pull.draft ? `${skill.name}'s other copies` : skill.name;
+      if (others.attempted > 0) addToast(skillUpdateToast(updatedName, others));
       for (const failure of plugins?.failures ?? []) {
         addToast(pluginFailureToast(failure));
       }

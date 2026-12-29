@@ -187,7 +187,7 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
           <span key={stepKey(step)} className="break-words text-small text-warning">
             {step.state.state === "skipped"
               ? `Resolve ${step.conflicts.join(", ")}: open ${step.skill} and choose Pull latest`
-              : `Kept your version of ${step.conflicts.join(", ")} in ${step.skill}`}
+              : `Check ${step.conflicts.join(", ")} in ${step.skill}: both sides changed and could not be merged`}
           </span>
         ) : null,
       )}

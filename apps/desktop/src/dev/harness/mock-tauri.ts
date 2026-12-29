@@ -787,6 +787,12 @@ export function installMockTauri(
 
   /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it: the named
    * copy, or for an owner its canonical copy before any other. */
+  /** The backend takes a fork only by its folder (skill_fork.rs, `fork_target`). */
+  const forkTarget = z.object({
+    deployment_id: z.string({ error: "Select one global shared skill folder" }),
+    owner_id: z.null().optional(),
+  });
+
   /** Forks whose pull waits in a draft. */
   const heldPulls = new Set<string>();
 
@@ -1237,10 +1243,7 @@ export function installMockTauri(
         case "open_skill_path":
           return undefined;
         case "unfork_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
-          const name = skillNameForTarget(target);
+          const name = skillNameForTarget(forkTarget.parse(payload.target));
           const prior = currentSnapshot.skills.find((skill) => skill.name === name);
           if (!prior) throw new Error("The fork is missing");
           const next: InstalledSkill = {
@@ -2133,7 +2136,7 @@ export function installMockTauri(
           };
         }
         case "pull_fork_upstream": {
-          const name = skillNameForTarget(lifecycleTarget.parse(payload.target));
+          const name = skillNameForTarget(forkTarget.parse(payload.target));
           const item = currentSnapshot.skills.find((skill) => skill.name === name);
           const outdated = (item?.update_owner_ids.length ?? 0) > 0;
           const pull = { added: [], removed: [], merged: [], conflicts: [], unchanged: 0 };

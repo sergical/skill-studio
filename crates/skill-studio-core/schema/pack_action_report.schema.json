@@ -59,7 +59,7 @@
           "$ref": "#/$defs/PackStepState"
         },
         "conflicts": {
-          "description": "Relative paths to resolve in a skipped fork's draft, or that a finished\npull kept as they were because they have no text to merge.",
+          "description": "Relative paths to resolve in a skipped fork's draft, or that both\nsides changed and a finished pull could not merge.",
           "type": "array",
           "items": {
             "type": "string"

@@ -5821,7 +5821,7 @@
             "description": "What the step does."
           },
           "conflicts": {
-            "description": "Relative paths to resolve in a skipped fork's draft, or that a finished\npull kept as they were because they have no text to merge.",
+            "description": "Relative paths to resolve in a skipped fork's draft, or that both\nsides changed and a finished pull could not merge.",
             "items": {
               "type": "string"
             },
@@ -6975,7 +6975,7 @@
         "x-untrusted": true
       },
       "conflicts": {
-        "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nPull kept as they were because they have no text to merge.",
+        "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nboth sides changed that Pull could not merge, such as an image.",
         "items": {
           "type": "string"
         },

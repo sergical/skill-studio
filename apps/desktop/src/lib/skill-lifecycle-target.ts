@@ -894,7 +894,7 @@ export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
   if (result.conflicts.length > 0) {
     return {
       type: "warning",
-      title: "Updated, but kept your version of some files",
+      title: "Updated, but check the files both sides changed",
       message: files,
     };
   }

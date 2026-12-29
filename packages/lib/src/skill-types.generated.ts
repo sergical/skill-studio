@@ -2067,7 +2067,7 @@ export interface PullResult {
   merged: string[];
   /**
    * Relative files to resolve: in `draft` when it is set, otherwise files
-   * Pull kept as they were because they have no text to merge.
+   * both sides changed that Pull could not merge, such as an image.
    */
   conflicts: string[];
   /**
@@ -2608,8 +2608,8 @@ export interface PackStep {
         reason: string;
       };
   /**
-   * Relative paths to resolve in a skipped fork's draft, or that a finished
-   * pull kept as they were because they have no text to merge.
+   * Relative paths to resolve in a skipped fork's draft, or that both
+   * sides changed and a finished pull could not merge.
    */
   conflicts?: string[];
   /**

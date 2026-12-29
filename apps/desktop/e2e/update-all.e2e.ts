@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp } from "./app-harness";
+import { openApp, openSkillPage } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
@@ -399,8 +399,9 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   await expect(updated).toHaveCount(0);
 
   await page.evaluate((fork) => window.__harness!.holdPull(fork, false), name);
-  await update.click();
-  await expect(updated).toBeVisible();
+  await openSkillPage(page, name);
+  await page.getByRole("button", { name: "Pull latest", exact: true }).click();
+  await expect(page.getByText("Updated 1 files")).toBeVisible();
   await backHome(page);
   await expect.poll(() => updatesOnHome(page)).toBe(shown - 2);
 });

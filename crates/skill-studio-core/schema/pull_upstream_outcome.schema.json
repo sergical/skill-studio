@@ -32,7 +32,7 @@
       "x-untrusted": true
     },
     "conflicts": {
-      "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nPull kept as they were because they have no text to merge.",
+      "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nboth sides changed that Pull could not merge, such as an image.",
       "type": "array",
       "items": {
         "type": "string"

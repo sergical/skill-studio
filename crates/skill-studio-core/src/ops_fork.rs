@@ -962,7 +962,7 @@ pub struct PullResult {
     #[schemars(extend("x-untrusted" = true))]
     pub merged: Vec<String>,
     /// Relative files to resolve: in `draft` when it is set, otherwise files
-    /// Pull kept as they were because they have no text to merge.
+    /// both sides changed that Pull could not merge, such as an image.
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,
     /// Files introduced upstream.
@@ -1202,9 +1202,15 @@ fn read_files(fs: &dyn ScopeFs, dir: &Path) -> Result<Vec<StageFile>, CoreError>
     Ok(files)
 }
 
-/// The files that still need work before agents can load `merged`: a conflict
-/// marker that neither side had, or a `SKILL.md` header that no longer parses.
-fn unresolved(local: &[StageFile], upstream: &[StageFile], merged: &[StageFile]) -> Vec<String> {
+/// The files that still need work before agents can load `merged`: more marker
+/// lines than both sides' own text accounts for (a Markdown heading can be
+/// underlined with `=======`), or a `SKILL.md` header that no longer parses.
+fn unresolved(
+    base: &[StageFile],
+    local: &[StageFile],
+    upstream: &[StageFile],
+    merged: &[StageFile],
+) -> Vec<String> {
     let readable = |files: &[StageFile]| {
         files
             .iter()
@@ -1225,21 +1231,24 @@ fn unresolved(local: &[StageFile], upstream: &[StageFile], merged: &[StageFile])
                         .iter()
                         .any(|marker| line.starts_with(marker))
             })
-            .map(str::to_owned)
-            .collect::<std::collections::BTreeSet<_>>()
+            .count()
     };
-    let mut open = Vec::new();
-    for file in merged {
-        let mut left = markers(file);
-        for same in local.iter().chain(upstream) {
-            if !left.is_empty() && same.relative == file.relative {
-                left = &left - &markers(same);
-            }
-        }
-        if !left.is_empty() {
-            open.push(file.relative.to_string_lossy().into_owned());
-        }
-    }
+    let markers_in = |files: &[StageFile], path: &Path| {
+        files
+            .iter()
+            .find(|file| file.relative == path)
+            .map_or(0, markers)
+    };
+    let mut open: Vec<_> = merged
+        .iter()
+        .filter(|file| {
+            let path = &file.relative;
+            let own = (markers_in(local, path) + markers_in(upstream, path))
+                .saturating_sub(markers_in(base, path));
+            markers(file) > own
+        })
+        .map(|file| file.relative.to_string_lossy().into_owned())
+        .collect();
     if readable(local) && !readable(merged) && !open.iter().any(|name| name == "SKILL.md") {
         open.push("SKILL.md".into());
     }
@@ -1419,7 +1428,7 @@ pub fn pull_upstream(
                 .at(&draft));
             }
             let upstream = read_files(fs, &draft.join(DRAFT_UPSTREAM))?;
-            let open = unresolved(&local, &upstream, &files);
+            let open = unresolved(&base, &local, &upstream, &files);
             if !open.is_empty() {
                 return Ok(hold(&note.to_commit, open));
             }
@@ -1473,8 +1482,19 @@ pub fn pull_upstream(
                     mode: file.mode,
                 })
                 .collect::<Vec<_>>();
+            // Someone can save the old draft while Git fetches.
+            if untouched.is_some_and(|written| {
+                read_files(fs, &merged_dir).is_ok_and(|files| digest(&files) != written)
+            }) {
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "The draft was edited during the pull. Pull again to use it.",
+                )
+                .at(&merged_dir));
+            }
+            ops_remove::remove_tree_best_effort(fs, &draft);
             let merged = merge_files(&base, &local, &upstream, &mut result);
-            let open = unresolved(&local, &upstream, &merged);
+            let open = unresolved(&base, &local, &upstream, &merged);
             if !open.is_empty() {
                 let note = DraftNote {
                     from_commit: result.from_commit,
@@ -1483,17 +1503,6 @@ pub fn pull_upstream(
                     written: digest(&merged),
                     kept: result.conflicts,
                 };
-                if let Some(written) = &untouched {
-                    // Someone can save the old draft while Git fetches.
-                    if read_files(fs, &merged_dir).is_ok_and(|files| &digest(&files) != written) {
-                        return Err(CoreError::new(
-                            ErrorCode::DriftConflict,
-                            "The draft was edited during the pull. Pull again to use it.",
-                        )
-                        .at(&merged_dir));
-                    }
-                    ops_remove::remove_tree_best_effort(fs, &draft);
-                }
                 write_draft(rt, &session.guard, &draft, &note, &merged, &upstream)?;
                 return Ok(hold(&note.to_commit, open));
             }
@@ -1636,6 +1645,15 @@ mod pull_tests {
             [upstream]
         );
         assert!(clean.conflicts.is_empty());
+
+        // A heading underlined with `=======` is text; one more is a leftover separator.
+        let heading = [file(b"Title\n=======\n")];
+        assert!(unresolved(&heading, &heading, &heading, &heading).is_empty());
+        let leftover = [file(b"Title\n=======\nmine\n=======\n")];
+        assert_eq!(
+            unresolved(&heading, &heading, &heading, &leftover),
+            ["guide"]
+        );
 
         let cases: &[(_, _, _, _, bool)] = &[
             (Some("v1"), Some("v1"), Some("v2"), Some("v2"), false),
