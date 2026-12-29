@@ -2493,13 +2493,18 @@ pub(crate) fn apply_skill_snapshot_overlays(
         }
     }
 
+    let forks = skill_studio_core::fork_note::forks_with_notes(
+        &skill_studio_host::RealFs::new(),
+        home,
+        &fork_registry.forks,
+    );
     // A forked skill is no longer in any ledger, so `classify_source_kind`
     // (which only sees on-disk facts) can't tell it apart from a plain
-    // manual directory - the fork registry is the only source of truth for
-    // it. Forking only ever applies to the shared `.agents/skills` root, so
-    // a same-named project-scoped skill is left alone.
+    // manual directory - only the fork registry and the skill's own note say
+    // so. Forking only ever applies to the shared `.agents/skills` root, so a
+    // same-named project-scoped skill is left alone.
     for skill in skills.iter_mut() {
-        let Some(record) = fork_registry.forks.get(&skill.name) else {
+        let Some(record) = forks.get(&skill.name) else {
             continue;
         };
         let expected_path = if record.skill_dir.as_os_str().is_empty() {
@@ -2594,8 +2599,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
                     // A check says nothing about a fork pulled since, here or by an agent.
                     .filter(|state| {
                         deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::Fork
-                            || !fork_registry
-                                .forks
+                            || !forks
                                 .get(&skill.name)
                                 .is_some_and(|fork| pulled_after(fork, &state.checked_at))
                     })
@@ -4880,6 +4884,24 @@ mod tests {
         assert!(has_update(None));
         assert!(has_update(Some(now - chrono::Duration::days(1))));
         assert!(!has_update(Some(now + chrono::Duration::seconds(1))));
+
+        // On another Mac the fork is known only from the note in its folder.
+        let mut rows = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        let mut note = serde_json::to_value(rows.forks.remove("foo").unwrap()).unwrap();
+        note["version"] = 1.into();
+        fs::write(skill.join(".skill-upstream.json"), note.to_string()).unwrap();
+        fs::remove_file(home.join(".agents/skill-studio.json")).unwrap();
+        let paths = BuildPaths {
+            cache_path: &tmp.path().join("cache.json"),
+            update_check_path: &update_check_path,
+        };
+        let mut index = SkillInvocationIndex::default();
+        let (snapshot, _) = build_snapshot(&home, &mut index, paths, Utc::now()).unwrap();
+        assert_eq!(
+            snapshot.skills[0].source_kind,
+            super::super::SourceKind::Fork
+        );
+        assert!(snapshot.skills[0].has_update);
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code

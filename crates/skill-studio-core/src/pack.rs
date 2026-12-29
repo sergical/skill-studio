@@ -1151,10 +1151,13 @@ fn local_forks(
     );
     for skill in candidates {
         let name = &skill.name.0;
-        let Some(value) = document.get("forks").and_then(|rows| rows.get(name)) else {
-            continue;
-        };
-        let Ok(fork) = serde_json::from_value::<ForkRecord>(value.clone()) else {
+        let row = document
+            .get("forks")
+            .and_then(|rows| rows.get(name))
+            .and_then(|row| serde_json::from_value::<ForkRecord>(row.clone()).ok());
+        let live = home.join(".agents/skills").join(name);
+        let note = crate::fork_note::read_note(fs, &live);
+        let Some(fork) = crate::fork_note::with_note(row, note) else {
             continue;
         };
         // A previous interrupted detach can leave its owner row. Protect it too.

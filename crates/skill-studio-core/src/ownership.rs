@@ -226,7 +226,7 @@ struct RawHomeRegistry {
     copies: BTreeMap<String, CopyRecord>,
 }
 
-/// Reads `<home>/.agents/skill-studio.json`. A missing, unreadable or
+/// Reads `<home>/.agents/skill-studio.json` and the forks' own notes. A missing, unreadable or
 /// malformed file yields an empty registry - matching the desktop's
 /// read-only callers (`read_fork_registry_or_default`), which downgrade
 /// that same failure to "nothing recorded" rather than failing the scan.
@@ -245,20 +245,28 @@ pub(crate) fn read_home_registry_result(
     home: &Path,
 ) -> Result<HomeRegistry, crate::error::CoreError> {
     let path = skill_studio_json_path(home);
-    let bytes = match fs.read_capped(&path, OWNERSHIP_LEDGER_MAX_BYTES) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(HomeRegistry::default()),
+    let raw: RawHomeRegistry = match fs.read_capped(&path, OWNERSHIP_LEDGER_MAX_BYTES) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+            crate::error::CoreError::new(
+                crate::error::ErrorCode::Io,
+                format!("failed to parse skill-studio.json: {e}"),
+            )
+            .at(path.clone())
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => RawHomeRegistry::default(),
         Err(e) => return Err(crate::error::CoreError::io(path.clone(), e)),
     };
-    let raw: RawHomeRegistry = serde_json::from_slice(&bytes).map_err(|e| {
-        crate::error::CoreError::new(
-            crate::error::ErrorCode::Io,
-            format!("failed to parse skill-studio.json: {e}"),
-        )
-        .at(path.clone())
-    })?;
+    let mut forks = raw.forks;
+    let notes = crate::fork_note::read_notes(fs, home, &|name| forks.contains_key(name));
+    for (name, note) in notes {
+        let row = forks.entry(name).or_default();
+        row.repo = note.repo;
+        row.path = note.path;
+        row.declared_ref = note.declared_ref;
+        row.base_commit = note.base_commit;
+    }
     Ok(HomeRegistry {
-        forks: raw.forks,
+        forks,
         copies: raw.copies,
     })
 }

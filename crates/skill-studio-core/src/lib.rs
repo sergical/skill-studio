@@ -44,6 +44,7 @@ pub mod dto;
 pub mod error;
 pub mod events;
 pub mod extras;
+pub mod fork_note;
 pub mod frontmatter;
 pub mod frontmatter_repair;
 pub mod fsops;

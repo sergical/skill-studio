@@ -17,7 +17,7 @@ use crate::ports::{
     ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, ProcessSpec,
     Runtime, ScopeFs,
 };
-use crate::{dotagents_ledger, lock_file, ops, ops_install, ops_remove};
+use crate::{dotagents_ledger, fork_note, lock_file, ops, ops_install, ops_remove};
 
 fn path_is_empty(path: &Path) -> bool {
     path.as_os_str().is_empty()
@@ -478,15 +478,7 @@ fn fork_selected(
             backup_dir: Some(backups.backup_dir.clone()),
         },
     )?;
-    let files: Vec<_> = tree
-        .files
-        .into_iter()
-        .map(|f| StageFile {
-            relative: f.relative_path,
-            bytes: f.contents,
-            mode: f.mode,
-        })
-        .collect();
+    let files = stage_files(tree.files);
     let result = (|| {
         let parent = base
             .parent()
@@ -526,11 +518,25 @@ fn fork_selected(
             )?;
             return Err(error);
         }
+        if let Some(note) = fork_note::note_file(&record)? {
+            let path = live.join(&note.relative);
+            let scoped = crate::ports::confine(&rt.scope, fs, &path)?;
+            fs.write_atomic(guard, &scoped, &note.bytes)
+                .map_err(|e| CoreError::io(&path, e))?;
+        }
+        let live_post = crate::events::fingerprint_path(fs, live)?;
         let base_post = crate::events::fingerprint_path(fs, &base);
         store.patch_inverse(
             guard,
             &id,
-            crate::events::with_secondary_post(serde_json::json!({}), &[(base.clone(), base_post)]),
+            crate::events::with_secondary_post(
+                crate::events::restore_backup_inverse(
+                    live,
+                    saved.fingerprint.as_ref(),
+                    live_post.as_ref(),
+                ),
+                &[(base.clone(), base_post)],
+            ),
         )?;
         Ok(())
     })();
@@ -1037,7 +1043,9 @@ impl ops::Outcome for PullResult {
 
 struct RecordedFork {
     record: ForkRecord,
-    original: serde_json::Value,
+    /// This machine's row, which names the upstream version saved in `base`.
+    /// A fork that arrived with its folder has none before its first pull.
+    original: Option<serde_json::Value>,
     live: PathBuf,
     base: PathBuf,
 }
@@ -1070,10 +1078,17 @@ fn recorded_fork(
     let original = document
         .get("forks")
         .and_then(|rows| rows.get(name))
-        .cloned()
-        .ok_or_else(|| unsupported(format!("{name} is not forked")))?;
-    let mut record: ForkRecord = serde_json::from_value(original.clone())
+        .cloned();
+    let row = original
+        .clone()
+        .map(serde_json::from_value::<ForkRecord>)
+        .transpose()
         .map_err(|e| unsupported(format!("Cannot read the fork: {e}")))?;
+    let note = Some(LifecycleOwnerKind::Fork)
+        .filter(|fork| deployment.owner_kind == *fork)
+        .and_then(|_| fork_note::read_note(fs, &live));
+    let mut record = fork_note::with_note(row, note)
+        .ok_or_else(|| unsupported(format!("{name} is not forked")))?;
     if (!record.skill_dir.as_os_str().is_empty() && record.skill_dir != live)
         || (!record.deployment_id.is_empty() && record.deployment_id != deployment.id.as_str())
         || req
@@ -1130,21 +1145,85 @@ fn recorded_fork(
     })
 }
 
+fn stage_files(files: Vec<InstallFile>) -> Vec<StageFile> {
+    files
+        .into_iter()
+        .map(|file| StageFile {
+            relative: file.relative_path,
+            bytes: file.contents,
+            mode: file.mode,
+        })
+        .collect()
+}
+
+/// Makes the saved upstream copy match the version the skill's text was last
+/// synced from, and returns this machine's row for it. Another machine can
+/// have pulled a newer version since, or this one never had a copy.
+fn save_base(
+    rt: &Runtime,
+    ctx: &OpContext,
+    session: &MutationSession,
+    name: &str,
+    target: &mut RecordedFork,
+) -> Result<serde_json::Value, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let saved = target
+        .original
+        .as_ref()
+        .and_then(|row| row.get("base_commit"))
+        .and_then(serde_json::Value::as_str);
+    let current = saved == Some(target.record.base_commit.as_str())
+        && fs
+            .symlink_metadata(&target.base)
+            .is_ok_and(|facts| facts.kind == FileKind::Dir);
+    if let (true, Some(row)) = (current, &target.original) {
+        return Ok(row.clone());
+    }
+    let remote = rt
+        .fork_remote
+        .as_deref()
+        .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+    let tree = remote.fetch_dir(
+        &scope_git(&target.record.repo)?,
+        &target.record.path,
+        ForkRevision::Commit(&target.record.base_commit),
+        ctx.cancel.as_ref(),
+    )?;
+    let parent = target
+        .base
+        .parent()
+        .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
+    ops::ensure_dir_all_locked(rt, &session.guard, fs, parent)?;
+    ops::restore_write_dir(rt, &session.guard, &target.base, &stage_files(tree.files))?;
+    let mut row = target
+        .original
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let record = serde_json::to_value(&target.record).map_err(|e| unsupported(e.to_string()))?;
+    if let (Some(row), serde_json::Value::Object(record)) = (row.as_object_mut(), record) {
+        row.extend(record);
+    }
+    replace_fork_record(rt, session, name, target.original.as_ref(), Some(&row))?;
+    target.original = Some(row.clone());
+    Ok(row)
+}
+
 fn replace_fork_record(
     rt: &Runtime,
     session: &MutationSession,
     name: &str,
-    previous: &serde_json::Value,
+    previous: Option<&serde_json::Value>,
     next: Option<&serde_json::Value>,
 ) -> Result<(), CoreError> {
     let home = &rt.scope.home.lexical;
     let fs = rt.ports.fs.as_ref();
     let mut document = ops_install::read_registry_document(fs, home)?;
     let forks = document
-        .get_mut("forks")
-        .and_then(serde_json::Value::as_object_mut)
-        .ok_or_else(|| unsupported("The fork record is missing"))?;
-    if forks.get(name) != Some(previous) {
+        .entry("forks")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or_else(|| unsupported("Invalid forks section in skill-studio.json"))?;
+    if forks.get(name) != previous {
         return Err(CoreError::new(
             ErrorCode::DriftConflict,
             "The fork record changed. Check the skill again.",
@@ -1483,24 +1562,23 @@ pub fn pull_upstream(
     } = request;
     rt.run(Operation::PullUpstream, ctx, || {
         let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
-        let target = recorded_fork(rt, ctx, &session, req)?;
+        let mut target = recorded_fork(rt, ctx, &session, req)?;
+        let original = save_base(rt, ctx, &session, &req.skill.0, &mut target)?;
         let fs = rt.ports.fs.as_ref();
-        if !fs
-            .symlink_metadata(&target.base)
-            .is_ok_and(|facts| facts.kind == FileKind::Dir)
-        {
-            return Err(unsupported(
-                "The saved upstream base is missing. Un-fork can reinstall the skill.",
-            )
-            .at(&target.base));
-        }
         let paths = [target.live.clone(), target.base.clone()];
         let before = paths
             .iter()
             .map(|p| crate::events::fingerprint_path(fs, p))
             .collect::<Result<Vec<_>, _>>()?;
-        let local = read_files(fs, &target.live)?;
-        let base = read_files(fs, &target.base)?;
+        let live_files = read_files(fs, &target.live)?;
+        // The note is this machine's to write. Upstream can ship one when it is a fork too.
+        let without_note = |mut files: Vec<StageFile>| {
+            files.retain(|file| file.relative != Path::new(fork_note::FORK_NOTE));
+            files
+        };
+        let local = without_note(live_files.clone());
+        let base_files = read_files(fs, &target.base)?;
+        let base = without_note(base_files.clone());
         let draft = draft_dir(&target.base);
         let merged_dir = draft.join(DRAFT_MERGED);
         let hold = |to_commit: &str, conflicts: Vec<String>| PullResult {
@@ -1536,7 +1614,7 @@ pub fn pull_upstream(
             Some((_, note)) if read.as_ref() == Some(&note.written) => (None, Some(note)),
             saved => (saved, None),
         };
-        let (merged, upstream) = if let Some((files, note)) = edited {
+        let (mut merged, upstream) = if let Some((files, note)) = edited {
             if *keep_mine {
                 return Err(CoreError::new(
                     ErrorCode::DriftConflict,
@@ -1597,15 +1675,7 @@ pub fn pull_upstream(
                 result.message = Some("Already up to date".into());
                 return Ok(result);
             }
-            let upstream = tree
-                .files
-                .into_iter()
-                .map(|file| StageFile {
-                    relative: file.relative_path,
-                    bytes: file.contents,
-                    mode: file.mode,
-                })
-                .collect::<Vec<_>>();
+            let upstream = without_note(stage_files(tree.files));
             let merged = merge_files(&base, &local, &upstream, *keep_mine, &mut result);
             if *keep_mine && !result.conflicts.is_empty() {
                 result.message = Some("Kept the local side where both changed.".into());
@@ -1641,7 +1711,7 @@ pub fn pull_upstream(
             )
             .at(&target.live));
         }
-        let mut next = target.original.clone();
+        let mut next = original.clone();
         next["base_commit"] = serde_json::json!(result.to_commit);
         next["pulled_at"] = serde_json::json!(rt.ports.clock.now().to_rfc3339());
         // Un-fork reinstalls at this pin, so it must not go back to an older version.
@@ -1653,13 +1723,16 @@ pub fn pull_upstream(
         {
             next["declared_ref"] = serde_json::json!(result.to_commit);
         }
+        let record: ForkRecord = serde_json::from_value(next.clone())
+            .map_err(|e| unsupported(format!("Cannot save the fork: {e}")))?;
+        merged.extend(fork_note::note_file(&record)?);
         let mut inverse =
             crate::events::restore_backup_inverse(&target.live, before[0].as_ref(), None);
         let registry = ops_install::guarded_registry_undo(
             &rt.scope.home.lexical,
             "forks",
             &req.skill.0,
-            Some(&target.original),
+            Some(&original),
             Some(&next),
         );
         inverse["registry_undo"] = serde_json::json!([registry]);
@@ -1706,13 +1779,13 @@ pub fn pull_upstream(
                 &[(target.base.clone(), Ok(secondary))],
             );
             session.store.patch_inverse(&session.guard, &id, patch)?;
-            replace_fork_record(rt, &session, &req.skill.0, &target.original, Some(&next))?;
+            replace_fork_record(rt, &session, &req.skill.0, Some(&original), Some(&next))?;
             Ok::<_, CoreError>(primary)
         })();
         let primary = match change {
             Ok(hash) => hash,
             Err(error) => {
-                for (path, files) in paths.iter().zip([&local, &base]).take(swapped).rev() {
+                for (path, files) in paths.iter().zip([&live_files, &base_files]).take(swapped).rev() {
                     if let Err(rollback) = ops::restore_write_dir(rt, &session.guard, path, files) {
                         let _ =
                             session
@@ -1937,7 +2010,7 @@ fn reinstall_fork(
         &rt.scope.home.lexical,
         "forks",
         name,
-        Some(&target.original),
+        target.original.as_ref(),
         None,
     );
     inverse["registry_undo"] = serde_json::json!([registry]);
@@ -1998,7 +2071,7 @@ fn reinstall_fork(
         );
         let patch = crate::events::with_secondary_post(primary, &[(target.base.clone(), Ok(None))]);
         session.store.patch_inverse(&session.guard, &id, patch)?;
-        replace_fork_record(rt, &session, name, &target.original, None)?;
+        replace_fork_record(rt, &session, name, target.original.as_ref(), None)?;
         Ok::<_, CoreError>(post)
     })();
     let post = match change {

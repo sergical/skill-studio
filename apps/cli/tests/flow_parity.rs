@@ -604,6 +604,12 @@ esac
             registry["forks"]["editable"]["pulled_at"].clone()
         };
         let guide = agents.join("skills/editable/guide.md");
+        let registry_file = agents.join("skill-studio.json");
+        let base = pull()["data"]["draft"]["old_upstream"].clone();
+        let base = std::path::Path::new(base.as_str().unwrap());
+        // On another Mac only the skill folder arrives, for example with dotfiles.
+        std::fs::remove_file(&registry_file).unwrap();
+        std::fs::remove_dir_all(base.parent().unwrap()).unwrap();
         // Overlapping edits leave the skill alone until the draft is resolved.
         for _ in 0..2 {
             let held = pull();
@@ -637,6 +643,10 @@ esac
         assert_eq!(pull()["status"], "error");
         mode(0o644);
         assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
+        let before_pull = [
+            std::fs::read(&registry_file).unwrap(),
+            std::fs::read(base.join("SKILL.md")).unwrap(),
+        ];
         let pulled = pull();
         assert_eq!(pulled["data"]["conflicts"], json!([]), "{pulled}");
         assert_eq!(
@@ -648,6 +658,25 @@ esac
             "A new upstream guide"
         );
         assert!(pulled_at().is_string());
+        let note = || {
+            let note = std::fs::read(agents.join("skills/editable/.skill-upstream.json")).unwrap();
+            serde_json::from_slice::<Value>(&note).unwrap()
+        };
+        assert_eq!(note()["base_commit"], pulled["data"]["to_commit"]);
+        assert!(!note().to_string().contains(home.to_str().unwrap()));
+        // The pulled folder reaches a Mac whose saved upstream is still the old one.
+        let after_pull = std::fs::read(&registry_file).unwrap();
+        std::fs::write(&registry_file, &before_pull[0]).unwrap();
+        std::fs::write(base.join("SKILL.md"), &before_pull[1]).unwrap();
+        std::fs::remove_file(base.join("guide.md")).unwrap();
+        let elsewhere = pull();
+        assert_eq!(
+            elsewhere["data"]["from_commit"],
+            pulled["data"]["to_commit"]
+        );
+        assert!(elsewhere["event_id"].is_null(), "{elsewhere}");
+        assert!(base.join("guide.md").exists());
+        std::fs::write(&registry_file, after_pull).unwrap();
         let undo = pulled["event_id"].as_str().unwrap();
         let reverted = f.raw_with_env(
             &["restore", "--event-id", undo],
@@ -658,6 +687,7 @@ esac
         );
         assert_eq!(reverted["status"], "ok", "{reverted}");
         assert!(pulled_at().is_null());
+        assert_eq!(note()["base_commit"], pulled["data"]["from_commit"]);
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
         // Undo also put back the saved upstream, so the same update waits again.
