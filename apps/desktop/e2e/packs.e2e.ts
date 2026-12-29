@@ -1,8 +1,9 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
-import { openApp } from "./app-harness";
+import { catchClipboard, copiedText, openApp } from "./app-harness";
 
 test.beforeEach(async ({ page }) => {
+  await catchClipboard(page);
   await openApp(page);
   await page.getByRole("navigation").getByRole("button", { name: "Packs" }).click();
   await expect(page.getByRole("heading", { name: "Packs", level: 1 })).toBeVisible();
@@ -50,17 +51,6 @@ test("a skill with local edits is skipped with its reason, and with nothing to r
 test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches and copies the agent's own update command", async ({
   page,
 }) => {
-  await page.evaluate(() => {
-    // The clipboard keeps what was copied on the page, where the test can read it.
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async (text: string) => {
-          document.documentElement.dataset.copied = text;
-        },
-      },
-    });
-  });
-
   const plugins = page.getByRole("region", { name: /^Plugins/ });
   await expect(plugins).toContainText("The agent updates and removes these");
   const row = plugins.getByRole("listitem", {
@@ -82,27 +72,16 @@ test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches
   await expect(copy).toBeFocused();
 
   await page.keyboard.press("Enter");
-  await expect.poll(() => page.locator("html").getAttribute("data-copied")).toBe(command);
+  await expect.poll(() => copiedText(page)).toBe(command);
 });
 
 test("copy an installed pack's install command", async ({ page }) => {
-  await page.evaluate(() =>
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async (text: string) => {
-          document.documentElement.dataset.packCommand = text;
-        },
-      },
-    }),
-  );
   const row = packRow(page, "vitest-dev/vitest");
   await row.hover();
   await row.getByRole("button", { name: "Copy install command" }).click();
-  await expect(page.locator("html")).toHaveAttribute(
-    "data-pack-command",
-    "npx skills add vitest-dev/vitest --skill test-flake-hunt",
-  );
+  await expect
+    .poll(() => copiedText(page))
+    .toBe("npx skills add vitest-dev/vitest --skill test-flake-hunt");
 });
 
 test("Check upstream offers the pack's new skills, and adding them installs them", async ({
@@ -240,7 +219,7 @@ test("restore a teammate's packs to the selected project", async ({ page }) => {
   await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Already installed");
 });
 
-test("Pack update lists conflicts for a forked member", async ({ page }) => {
+test("Pack update hands a forked member with conflicts to an agent", async ({ page }) => {
   await page.evaluate(() =>
     window.__harness!.updateSkill("test-flake-hunt", (skill) => ({
       ...skill,
@@ -263,5 +242,7 @@ test("Pack update lists conflicts for a forked member", async ({ page }) => {
   await row.getByRole("button", { name: "Update", exact: true }).click();
   const dialog = page.getByRole("alertdialog");
   await dialog.getByRole("button", { name: "Update 1 skill", exact: true }).click();
-  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("Resolve SKILL.md");
+  await expect(dialog.getByRole("list", { name: "Steps" })).toContainText("SKILL.md");
+  await dialog.getByRole("button", { name: "Copy prompt" }).click();
+  await expect.poll(() => copiedText(page)).toContain("fork pull test-flake-hunt");
 });
