@@ -538,6 +538,14 @@ pub trait ScopeFs: Send + Sync {
     /// Flushes a directory's own entry (its listing), so a create, rename,
     /// or removal inside it is durable, not only the thing it named.
     fn fsops_fsync_dir(&self, path: &Path) -> std::io::Result<()>;
+    /// Hands the file or folder at `path` to the drive, which on macOS may
+    /// still hold it in memory that a power cut clears. It is durable only
+    /// after a later [`Self::fsops_fsync_file`] or [`Self::fsops_fsync_dir`]
+    /// on the same drive returns, so call one before anything refers to it.
+    /// The default flushes in full.
+    fn fsops_write_out(&self, path: &Path) -> std::io::Result<()> {
+        self.fsops_fsync_file(path)
+    }
     /// Creates one directory. Fails when the parent does not already exist,
     /// unlike [`Self::create_dir_all`].
     fn fsops_create_dir(&self, path: &Path) -> std::io::Result<()>;

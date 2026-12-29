@@ -852,6 +852,12 @@ impl ScopeFs for BoundFs {
         // with EBADF.
         self.dir.open(self.relative(path)?)?.sync_all()
     }
+    fn fsops_write_out(&self, path: &Path) -> io::Result<()> {
+        // `sync_all` sends F_FULLFSYNC on macOS. fcntl(2) says of it: "data
+        // that had been fsync'd on the same device before is guaranteed to be
+        // persisted when this call returns". On Linux both are `fsync`.
+        Ok(rustix::fs::fsync(self.dir.open(self.relative(path)?)?)?)
+    }
     fn fsops_create_dir(&self, path: &Path) -> io::Result<()> {
         self.dir.create_dir(self.relative(path)?)
     }

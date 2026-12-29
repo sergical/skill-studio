@@ -1350,9 +1350,10 @@ impl HistoryStore for SqliteHistoryStore {
         let root = Root::open(self.fs.as_ref(), self.backups_root.clone())
             .map_err(|error| CoreError::new(ErrorCode::InvalidRequest, error.to_string()))?;
         let dir = root
-            .create_dirs(Path::new(&id.0))
+            .confine(Path::new(&id.0))
             .map_err(|error| CoreError::io(&self.backups_root, std::io::Error::other(error)))?;
         let writer = root.writer();
+        create_backup_folder(writer, &dir).map_err(|error| CoreError::io(&dir, error))?;
 
         // Every path gets a core `BackupEntry`, present or not: `fingerprint`
         // is `None` exactly when the original was absent at backup time,
@@ -1420,11 +1421,16 @@ impl HistoryStore for SqliteHistoryStore {
             .fsops_write_new_file(&manifest_path, &bytes)
             .map_err(|error| CoreError::io(&manifest_path, error))?;
         writer
-            .fsops_fsync_file(&manifest_path)
+            .fsops_write_out(&manifest_path)
             .map_err(|error| CoreError::io(&manifest_path, error))?;
         writer
-            .fsops_fsync_dir(&dir)
+            .fsops_write_out(&dir)
             .map_err(|error| CoreError::io(&dir, error))?;
+        // The one full flush, which makes every write above durable. It must
+        // stay after them and before anything refers to this backup: the row
+        // below, the caller's event row and its first change to user files.
+        // The whole backup is on the drive that holds `backups_root`, because
+        // every folder in it was created here.
         writer
             .fsops_fsync_dir(&self.backups_root)
             .map_err(|error| CoreError::io(&self.backups_root, error))?;
@@ -2221,29 +2227,36 @@ fn backup_size(fs: &dyn ScopeFs, path: &Path) -> std::io::Result<u64> {
 
 /// Copies `src` into `dest`, preserving regular files as bytes, directories
 /// recursively, and symlinks as the literal link (never following it).
-/// `fs` is the [`Root::writer`] of the root that holds `dest`.
+/// `fs` is the [`Root::writer`] of the root that holds `dest`. Nothing here
+/// is durable until the full flush at the end of `backup_paths`, which also
+/// writes out the folder that holds the outermost `dest`.
 fn copy_recursive(fs: &dyn ScopeFs, src: &Path, dest: &Path) -> std::io::Result<()> {
     let facts = fs.symlink_metadata(src)?;
     match facts.kind {
         FileKind::Symlink => fs.fsops_symlink(&fs.read_link(src)?, dest)?,
         FileKind::Dir => {
-            ensure_backup_directory(fs, dest)?;
+            create_backup_folder(fs, dest)?;
             for entry in fs.read_dir(src)? {
                 copy_recursive(fs, &src.join(&entry.name), &dest.join(&entry.name))?;
             }
-            fs.fsops_fsync_dir(dest)?;
+            fs.fsops_write_out(dest)?;
         }
         FileKind::File => {
             let bytes = fs.read_capped(src, MAX_BACKUP_BYTES)?;
             fs.fsops_write_new_file_with_mode(dest, &bytes, facts.mode.unwrap_or(0o644))?;
-            fs.fsops_fsync_file(dest)?;
+            fs.fsops_write_out(dest)?;
         }
         FileKind::Other => return Err(std::io::Error::other("cannot back up this entry type")),
     }
-    if let Some(parent) = dest.parent() {
-        fs.fsops_fsync_dir(parent)?;
-    }
     Ok(())
+}
+
+/// Creates `path` unless it is a folder already. The caller writes it out.
+fn create_backup_folder(fs: &dyn ScopeFs, path: &Path) -> std::io::Result<()> {
+    match fs.symlink_metadata(path) {
+        Ok(facts) if facts.kind == FileKind::Dir => Ok(()),
+        _ => fs.fsops_create_dir(path),
+    }
 }
 
 #[cfg(test)]
