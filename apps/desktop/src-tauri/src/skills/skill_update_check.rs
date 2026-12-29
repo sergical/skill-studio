@@ -1170,6 +1170,7 @@ fn run_update_check_now(
         app_data,
         &gh_bin,
         super::skill_process::DEFAULT_ADD_PROCESS_TIMEOUT,
+        None,
     );
     Ok(outcome)
 }
