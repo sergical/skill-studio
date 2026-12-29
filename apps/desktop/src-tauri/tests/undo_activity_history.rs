@@ -318,7 +318,11 @@ fn one_undo_after_a_selection_bar_remove_brings_back_the_removed_and_the_half_re
     std::fs::write(folder("beta").join(CANNOT_DELETE), "stays").unwrap();
     let rt = runtime_with_fake_spawner(&home, &data_root);
     let targets = skills.map(|skill| LifecycleTarget {
-        deployment_id: Some(resolve_universal_deployment_id(&rt, skill).0),
+        deployment_id: Some(
+            resolve_universal_deployment_id(&rt, skill)
+                .as_str()
+                .to_string(),
+        ),
         owner_id: None,
     });
 
@@ -326,7 +330,10 @@ fn one_undo_after_a_selection_bar_remove_brings_back_the_removed_and_the_half_re
         remove_batch_with_runtime(&rt, &targets, || Err("not needed".into())).unwrap();
 
     assert_eq!(
-        results.iter().map(|r| r.error.is_some()).collect::<Vec<_>>(),
+        results
+            .iter()
+            .map(|r| r.error.is_some())
+            .collect::<Vec<_>>(),
         [false, true],
         "{results:?}"
     );
@@ -334,13 +341,9 @@ fn one_undo_after_a_selection_bar_remove_brings_back_the_removed_and_the_half_re
     assert!(!folder("alpha").exists() && !folder("beta").join("SKILL.md").exists());
 
     let half_removed = results[1].event_id.clone().unwrap();
-    let (undone, names) = restore_events_with_runtime(
-        &home,
-        &data_root,
-        &home.join("app_data"),
-        &[half_removed],
-    )
-    .unwrap();
+    let (undone, names) =
+        restore_events_with_runtime(&home, &data_root, &home.join("app_data"), &[half_removed])
+            .unwrap();
 
     assert_eq!(undone[0].error, None);
     assert_eq!(names, skills);
