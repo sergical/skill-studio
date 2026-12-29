@@ -6426,8 +6426,9 @@ fn restore_one(
 }
 
 /// Reverses each row, newest first. The answer's receipt is the first row
-/// that this call moved back. A failure stops there and names the skills
-/// not undone; the ones before it stay undone.
+/// that this call moved back. A row that cannot be reversed does not stop the
+/// others; the error names each one and why. Only a cancel or another
+/// write's lease ends the run, since every later row would fail the same.
 fn restore_rows(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6435,34 +6436,42 @@ fn restore_rows(
     force: bool,
 ) -> Result<RestoreOutcome, CoreError> {
     let mut outcomes = Vec::new();
-    for (index, (event_id, _)) in rows.iter().enumerate() {
+    let mut not_undone = Vec::new();
+    let mut first_error: Option<CoreError> = None;
+    let mut stopped = false;
+    for (event_id, skill) in rows {
+        if stopped {
+            not_undone.push(skill.0.clone());
+            continue;
+        }
         let request = RestoreRequest {
             event_id: event_id.clone(),
             force,
         };
         match restore_one(rt, ctx, &request) {
             Ok(outcome) => outcomes.push(outcome),
-            Err(mut error) => {
-                let left: Vec<&str> = rows[index..]
-                    .iter()
-                    .map(|(_, skill)| skill.0.as_str())
-                    .collect();
-                // An earlier undo may have moved some of them back already.
-                let undone: Vec<EventId> = outcomes
-                    .into_iter()
-                    .filter(|outcome| !outcome.already_restored)
-                    .map(|outcome| outcome.restore_event_id)
-                    .collect();
-                error.message = format!(
-                    "Undid {} of the {} skills of that change, then stopped: {}. Not undone: {}.",
-                    undone.len(),
-                    rows.len(),
-                    error.message.trim_end_matches('.'),
-                    left.join(", ")
-                );
-                return Err(error.with_completed_events(undone));
+            Err(error) => {
+                let why = error.message.trim_end_matches('.');
+                not_undone.push(format!("{} ({why})", skill.0));
+                stopped = matches!(error.code, ErrorCode::Cancelled | ErrorCode::ScopeBusy);
+                first_error.get_or_insert(error);
             }
         }
+    }
+    if let Some(mut error) = first_error {
+        // An earlier undo may have moved some of them back already.
+        let undone: Vec<EventId> = outcomes
+            .into_iter()
+            .filter(|outcome| !outcome.already_restored)
+            .map(|outcome| outcome.restore_event_id)
+            .collect();
+        error.message = format!(
+            "Undid {} of the {} skills of that change. Not undone: {}.",
+            undone.len(),
+            rows.len(),
+            not_undone.join(", ")
+        );
+        return Err(error.with_completed_events(undone));
     }
     if outcomes.is_empty() {
         return Err(CoreError::new(
@@ -6547,7 +6556,7 @@ pub fn undo_effects<'a>(
                 for row in store.batch(batch)? {
                     let undo = crate::ops_undo_move::undo_capability(store.as_ref(), &row)?;
                     if undo == crate::dto::RestoreCapability::Yes
-                        && undone_with_batch(rt.ports.fs.as_ref(), &row)
+                        && undone_with_batch(rt, store.as_ref(), &row)
                     {
                         rows.push(row);
                     }
@@ -6590,22 +6599,18 @@ fn rewritten(
 }
 
 /// Whether Undo of a batch reverses `row`: it is in effect, or it is a remove
-/// that failed or was cut off and left its folder as the row says. Any other
-/// unfinished row would refuse and stop the Undo of the others.
-fn undone_with_batch(fs: &dyn ScopeFs, row: &crate::events::EventRecord) -> bool {
-    if row.in_effect() {
-        return true;
-    }
-    let unfinished_remove = row.kind() == Some(crate::events::EventKind::Remove)
-        && row.reverted_by.is_none()
-        && row.backup_dir.is_some();
-    let inverse = row.inverse.as_ref().filter(|_| unfinished_remove);
-    inverse
-        .and_then(crate::events::parse_restore_backup_inverse)
-        .is_some_and(|(path, _, post)| {
-            crate::events::fingerprint_path(fs, &path)
-                .is_ok_and(|live| live.as_ref().map(Fingerprint::bare_hex) == post.as_deref())
-        })
+/// that failed or was cut off after it had deleted something.
+fn undone_with_batch(
+    rt: &Runtime,
+    store: &dyn crate::ports::HistoryStore,
+    row: &crate::events::EventRecord,
+) -> bool {
+    row.in_effect()
+        || (row.kind() == Some(crate::events::EventKind::Remove)
+            && row.reverted_by.is_none()
+            // A row this cannot read is tried, so its error is shown.
+            && crate::ops_remove::removal_progress(rt, store, row)
+                .map_or(true, |progress| progress.changed))
 }
 
 /// The changes of the park, unpark or remove batch that recorded `event_id`,
@@ -6628,7 +6633,7 @@ fn batch_rows(
     let rows = store.batch(&batch)?;
     Ok(Some(
         rows.into_iter()
-            .filter(|row| undone_with_batch(rt.ports.fs.as_ref(), row))
+            .filter(|row| undone_with_batch(rt, store.as_ref(), row))
             .map(|row| (row.id, row.skill))
             .collect(),
     ))
@@ -6861,15 +6866,17 @@ fn restore_event_body(
         return Ok(outcome);
     }
     let mut recovered_inverse = inverse.clone();
+    let is_remove = target.kind() == Some(crate::events::EventKind::Remove);
     if target.status == crate::events::EventStatus::Interrupted
-        && target.payload["split_copies"] == true
+        && (is_remove || target.payload["split_copies"] == true)
     {
         let fs = rt.ports.fs.as_ref();
         if let Some(backup) = &target.backup_dir {
             let manifest = session.store.read_manifest(backup)?;
             for entry in &manifest.entries {
                 let live = crate::events::fingerprint_path(fs, &entry.original)?;
-                if live != entry.fingerprint {
+                // A remove that was cut off had only deleted, so a missing path is its work.
+                if live != entry.fingerprint && !(is_remove && live.is_none()) {
                     continue;
                 }
                 let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);

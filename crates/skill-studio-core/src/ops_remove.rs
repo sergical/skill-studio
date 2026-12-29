@@ -37,13 +37,14 @@ use std::path::{Path, PathBuf};
 
 use crate::dto::{DeploymentDto, RemoveOutcome, RemoveRequest};
 use crate::error::{CoreError, ErrorCode};
-use crate::events::{EventDraft, EventKind, EventStatus};
+use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
 use crate::identity::{
     BackingRelationship, DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillName,
 };
 use crate::ops::Operation;
 use crate::ports::{
-    ExclusiveGuard, FileKind, MutationSession, OpContext, ProcessSpec, Runtime, ScopeFs,
+    ExclusiveGuard, FileKind, HistoryStore, MutationSession, OpContext, ProcessSpec, Runtime,
+    ScopeFs,
 };
 
 /// Builds the argv `remove` hands the spawner, and the process cwd to run
@@ -238,12 +239,17 @@ pub(crate) fn cli_agent_folder_backups(
     let removed_real = fs.canonicalize(removed).ok();
     let mut backups = CliAgentBackups::default();
     let mut folder_reals: Vec<PathBuf> = Vec::new();
-    for path in crate::skills_cli_agents::cli_removal_targets(
-        home,
-        codex_home,
-        scope,
-        &cli_sanitize_name(name),
-    ) {
+    let name = cli_sanitize_name(name);
+    // The CLI also clears Eve's subagent folders. A real folder there was
+    // refused before; a link is saved like any other.
+    let base = match scope {
+        RootScope::Global => home,
+        RootScope::Project(project) => &project.0,
+    };
+    for path in crate::skills_cli_agents::cli_removal_targets(home, codex_home, scope, &name)
+        .into_iter()
+        .chain(eve_subagent_skill_paths(fs, base, &name))
+    {
         // skills CLI 1.7.0 reads `CLAUDE_CONFIG_DIR` and `GROK_HOME`, not `PI_CODING_AGENT_DIR`.
         let path = match path.strip_prefix(home) {
             Ok(relative) if matches!(scope, RootScope::Global) && !relative.starts_with(".pi") => {
@@ -327,54 +333,76 @@ fn remove_via_cli(
     Ok(())
 }
 
-/// Whether the CLI removed this one skill. The skills CLI exits 0 even when
-/// it leaves a skill, and one failed call can have removed some of its
-/// skills, so for `SkillsSh` the folder and the lock row decide. A dotagents
-/// call names one skill and must also succeed.
-fn check_cli_removed(
+/// How far a remove got, over every path it may delete.
+pub(crate) struct RemovalProgress {
+    /// A folder, link or lock row that is still there.
+    left: Option<PathBuf>,
+    /// A backed-up path is gone or differs from its backup.
+    pub(crate) changed: bool,
+}
+
+/// Compares every path that the remove `row` may delete with what the row
+/// saved before: the shared folder, the agent copies, the links and the lock
+/// row. A finished, failed or cut-off remove is judged by this one check.
+pub(crate) fn removal_progress(
     rt: &Runtime,
-    removal: &PreparedRemoval,
-    cli_run: &Result<(), CoreError>,
-) -> Result<(), CoreError> {
+    store: &dyn HistoryStore,
+    row: &EventRecord,
+) -> Result<RemovalProgress, CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let DeploymentDto {
-        path,
-        owner_kind,
-        root,
-        ..
-    } = &removal.deployment;
-    let left = |at: &Path, message: &str| match cli_run {
-        Err(error) => error.for_each_item(),
-        Ok(()) => CoreError::new(ErrorCode::Io, message).at(at),
+    let (Some(inverse), Some(backup_dir)) = (&row.inverse, &row.backup_dir) else {
+        return Err(CoreError::new(
+            ErrorCode::Incomplete,
+            "the remove has no backup to compare with",
+        ));
     };
-    if *owner_kind != LifecycleOwnerKind::SkillsSh {
-        if let Err(error) = cli_run {
-            return Err(error.for_each_item());
+    let mut progress = RemovalProgress {
+        left: None,
+        changed: false,
+    };
+    for entry in store.read_manifest(backup_dir)?.entries {
+        let live = crate::events::fingerprint_path(fs, &entry.original)?;
+        progress.changed |= live != entry.fingerprint;
+        // The backed-up files are the dotagents ones, which stay.
+        if entry.is_dir && live.is_some() {
+            progress.left.get_or_insert(entry.original);
         }
     }
-    match fs.symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        _ => {
-            return Err(left(
-                path,
-                "the CLI did not remove the expected destination",
-            ))
+    for (link, target) in crate::events::parse_restore_links(inverse) {
+        progress.changed |= fs.read_link(&link).ok() != Some(target);
+        if !is_gone(fs, &link) {
+            progress.left.get_or_insert(link);
         }
     }
-    if *owner_kind == LifecycleOwnerKind::SkillsSh {
-        let lock_path = match &root.scope {
-            RootScope::Global => crate::lock_file::lock_file_path(&rt.scope.home.lexical),
-            RootScope::Project(project) => crate::lock_file::project_lock_file_path(&project.0),
+    if row.payload["owner_kind"] == serde_json::json!(LifecycleOwnerKind::SkillsSh) {
+        let lock_path = match &row.project_path {
+            None => crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+            Some(project) => crate::lock_file::project_lock_file_path(project),
         };
-        let row = crate::lock_file::read_lock_entry_value(fs, &lock_path, &removal.skill.0)?;
-        if row.is_some() {
-            return Err(left(
-                &lock_path,
-                "the CLI removed the folder but left the skill's lock row",
-            ));
+        // The CLI drops the row last, so the row alone is never `changed`.
+        if crate::lock_file::read_lock_entry_value(fs, &lock_path, &row.skill.0)?.is_some() {
+            progress.left.get_or_insert(lock_path);
         }
     }
-    Ok(())
+    Ok(progress)
+}
+
+fn is_gone(fs: &dyn ScopeFs, path: &Path) -> bool {
+    fs.symlink_metadata(path)
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Why `path` is still there: the failure of the CLI call, or that the CLI
+/// left it, which `npx skills` does with exit 0.
+fn left_by_cli(cli_run: &Result<(), CoreError>, path: &Path) -> CoreError {
+    match cli_run {
+        Err(error) => error.for_each_item(),
+        Ok(()) => CoreError::new(
+            ErrorCode::Io,
+            format!("the skill is still in {}", path.display()),
+        )
+        .at(path),
+    }
 }
 
 /// Removes one entry from the scope home's registry `copies` map, keyed by
@@ -1029,11 +1057,30 @@ fn finish_removal(
             )
         })
         .transpose();
-    let write_result = write_result.and(metadata_result.map(|_| ()));
+    let progress = session
+        .store
+        .get(id)
+        .and_then(|row| row.ok_or_else(|| CoreError::missing_event(&id.0)))
+        .and_then(|row| removal_progress(rt, session.store.as_ref(), &row));
+    let unchanged = progress.as_ref().is_ok_and(|progress| !progress.changed);
+    let write_result = write_result
+        .and(metadata_result.map(|_| ()))
+        .and_then(|()| match progress?.left {
+            Some(path) => Err(left_by_cli(cli_run, &path)),
+            None => Ok(()),
+        });
     if let Err(e) = write_result {
-        // The CLI can delete part of a folder and then leave it. Undo puts
-        // back a folder that is still as the CLI left it.
-        if let Ok(Some(left)) = crate::events::fingerprint_path(fs, &removal.deployment.path) {
+        if unchanged {
+            // Nothing was deleted, so Undo has nothing to put back.
+            let _ = session.store.patch_payload(
+                &session.guard,
+                id,
+                serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
+            );
+        } else if let Ok(Some(left)) = crate::events::fingerprint_path(fs, &removal.deployment.path)
+        {
+            // The CLI can delete part of a folder and then leave it. Undo
+            // puts back a folder that is still as the CLI left it.
             let _ = session.store.patch_inverse(
                 &session.guard,
                 id,
@@ -1141,7 +1188,13 @@ fn remove_and_link(
             }
         }
         LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::SkillsSh => {
-            check_cli_removed(rt, removal, cli_run)?;
+            // A dotagents call names one skill, so its failure is that skill's.
+            if let (LifecycleOwnerKind::Dotagents, Err(error)) = (deployment.owner_kind, cli_run) {
+                return Err(error.for_each_item());
+            }
+            if !is_gone(fs, &deployment.path) {
+                return Err(left_by_cli(cli_run, &deployment.path));
+            }
         }
         _ => {
             return Err(CoreError::new(
