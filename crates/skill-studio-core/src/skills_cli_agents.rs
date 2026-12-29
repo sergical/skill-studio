@@ -159,6 +159,21 @@ const AGENTS: &[(&str, Option<&str>, &str)] = &[
     ("openclaw", Some(".moltbot/skills"), "skills"),
 ];
 
+/// Whether `path` is in an `OpenClaw` home the CLI does not pick, so leaves alone: it picks the
+/// first of these that exists.
+pub(crate) fn in_unpicked_openclaw_home(
+    fs: &dyn crate::ports::ScopeFs,
+    home: &Path,
+    path: &Path,
+) -> bool {
+    [".openclaw", ".clawdbot", ".moltbot"]
+        .map(|name| home.join(name))
+        .iter()
+        .skip_while(|folder| fs.canonicalize(folder).is_err())
+        .skip(1)
+        .any(|folder| path.starts_with(folder))
+}
+
 /// The env vars skills CLI 1.8.1 reads agent skills folders from, each set to the folder this
 /// table assumes: the default under `home`, and Codex's own directory as the adapter resolved
 /// it (`codex_home`). `ops::remove` hands these to the CLI, replacing whatever the process

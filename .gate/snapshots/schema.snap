@@ -7853,7 +7853,7 @@
         "type": "boolean"
       },
       "also_reverted": {
-        "description": "The other changes of the same park or unpark of several skills that\nthis undo also reverted, newest first. Their paths are in\n`restored_paths`.",
+        "description": "The other changes of the same park, unpark or remove of several skills\nthat this undo also reverted, newest first. Their paths are in\n`restored_paths`.",
         "items": {
           "$ref": "#/$defs/EventId"
         },

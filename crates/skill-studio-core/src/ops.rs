@@ -6421,7 +6421,7 @@ fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
 }
 
 /// Reverses the change `request` picks. When that change was one skill of
-/// a park or unpark of several skills, reverses every change of that batch
+/// a park, unpark or remove of several skills, reverses every change of that batch
 /// still in effect instead, newest first. The opposite moves form a batch of
 /// their own, so the next undo reverses all of them again.
 pub fn restore_event_and_batch(
@@ -6454,8 +6454,9 @@ fn restore_one(
 }
 
 /// Reverses each row, newest first. The answer's receipt is the first row
-/// that this call moved back. A failure stops there and names the skills
-/// not undone; the ones before it stay undone.
+/// that this call moved back. A row that cannot be reversed does not stop the
+/// others; the error names each one and why. Only a cancel or another
+/// write's lease ends the run, since every later row would fail the same.
 fn restore_rows(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6463,39 +6464,47 @@ fn restore_rows(
     force: bool,
 ) -> Result<RestoreOutcome, CoreError> {
     let mut outcomes = Vec::new();
-    for (index, (event_id, _)) in rows.iter().enumerate() {
+    let mut not_undone = Vec::new();
+    let mut first_error: Option<CoreError> = None;
+    let mut stopped = false;
+    for (event_id, skill) in rows {
+        if stopped {
+            not_undone.push(skill.0.clone());
+            continue;
+        }
         let request = RestoreRequest {
             event_id: event_id.clone(),
             force,
         };
         match restore_one(rt, ctx, &request) {
             Ok(outcome) => outcomes.push(outcome),
-            Err(mut error) => {
-                let left: Vec<&str> = rows[index..]
-                    .iter()
-                    .map(|(_, skill)| skill.0.as_str())
-                    .collect();
-                // An earlier undo may have moved some of them back already.
-                let undone: Vec<EventId> = outcomes
-                    .into_iter()
-                    .filter(|outcome| !outcome.already_restored)
-                    .map(|outcome| outcome.restore_event_id)
-                    .collect();
-                error.message = format!(
-                    "Undid {} of the {} skills that change moved, then stopped: {}. Not undone: {}.",
-                    undone.len(),
-                    rows.len(),
-                    error.message.trim_end_matches('.'),
-                    left.join(", ")
-                );
-                return Err(error.with_completed_events(undone));
+            Err(error) => {
+                let why = error.message.trim_end_matches('.');
+                not_undone.push(format!("{} ({why})", skill.0));
+                stopped = matches!(error.code, ErrorCode::Cancelled | ErrorCode::ScopeBusy);
+                first_error.get_or_insert(error);
             }
         }
+    }
+    if let Some(mut error) = first_error {
+        // An earlier undo may have moved some of them back already.
+        let undone: Vec<EventId> = outcomes
+            .into_iter()
+            .filter(|outcome| !outcome.already_restored)
+            .map(|outcome| outcome.restore_event_id)
+            .collect();
+        error.message = format!(
+            "Undid {} of the {} skills of that change. Not undone: {}.",
+            undone.len(),
+            rows.len(),
+            not_undone.join(", ")
+        );
+        return Err(error.with_completed_events(undone));
     }
     if outcomes.is_empty() {
         return Err(CoreError::new(
             ErrorCode::NotFound,
-            "No skill of that change is still moved, so there is nothing to undo.",
+            "Every skill of that change is already back, so there is nothing to undo.",
         ));
     }
     let receipt = outcomes
@@ -6574,7 +6583,9 @@ pub fn undo_effects<'a>(
                 let mut rows = Vec::new();
                 for row in store.batch(batch)? {
                     let undo = crate::ops_undo_move::undo_capability(store.as_ref(), &row)?;
-                    if undo == crate::dto::RestoreCapability::Yes {
+                    if undo == crate::dto::RestoreCapability::Yes
+                        && undone_with_batch(rt, store.as_ref(), &row)
+                    {
                         rows.push(row);
                     }
                 }
@@ -6615,8 +6626,25 @@ fn rewritten(
         .collect())
 }
 
-/// The changes of the park or unpark batch that recorded `event_id`, newest
-/// first, that finished and are not undone yet; `None` when `event_id` was
+/// Whether Undo of a batch reverses `row`: it is in effect, or it is a remove
+/// that failed or was cut off after it had deleted something.
+fn undone_with_batch(
+    rt: &Runtime,
+    store: &dyn crate::ports::HistoryStore,
+    row: &crate::events::EventRecord,
+) -> bool {
+    row.in_effect()
+        || (row.kind() == Some(crate::events::EventKind::Remove)
+            && row.reverted_by.is_none()
+            // The remove itself recorded that nothing changed; a later edit is not its work.
+            && row.payload.get(crate::events::ROLLED_BACK_PAYLOAD_KEY).is_none()
+            // A row this cannot read is tried, so its error is shown.
+            && crate::ops_remove::removal_progress(rt, store, row)
+                .map_or(true, |progress| progress.changed))
+}
+
+/// The changes of the park, unpark or remove batch that recorded `event_id`,
+/// newest first, that Undo can still reverse; `None` when `event_id` was
 /// not part of a batch. Any change of the batch finds all of them.
 fn batch_rows(
     rt: &Runtime,
@@ -6635,7 +6663,7 @@ fn batch_rows(
     let rows = store.batch(&batch)?;
     Ok(Some(
         rows.into_iter()
-            .filter(crate::events::EventRecord::in_effect)
+            .filter(|row| undone_with_batch(rt, store.as_ref(), row))
             .map(|row| (row.id, row.skill))
             .collect(),
     ))
@@ -6867,15 +6895,18 @@ fn restore_event_body(
         return Ok(outcome);
     }
     let mut recovered_inverse = inverse.clone();
+    let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
+        && target.status != crate::events::EventStatus::Done;
     if target.status == crate::events::EventStatus::Interrupted
-        && target.payload["split_copies"] == true
+        && (stopped_remove || target.payload["split_copies"] == true)
     {
         let fs = rt.ports.fs.as_ref();
         if let Some(backup) = &target.backup_dir {
             let manifest = session.store.read_manifest(backup)?;
             for entry in &manifest.entries {
                 let live = crate::events::fingerprint_path(fs, &entry.original)?;
-                if live != entry.fingerprint {
+                // A remove that was cut off had only deleted, so a missing path is its work.
+                if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
                     continue;
                 }
                 let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
@@ -7455,6 +7486,9 @@ fn restore_event_body(
             None => manifest.backup_dir.clone(),
         }),
     };
+    if let Some(batch) = ctx.batch() {
+        draft.payload["batch"] = serde_json::json!(batch.0);
+    }
     let repair_output = repair_write.as_ref().map(|_| match &original_content {
         Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
         _ => None,
@@ -7602,6 +7636,16 @@ fn restore_event_body(
                     .map_err(|e| CoreError::io(&path, e)),
                 Err(_) => Ok(()),
             },
+            // A folder a stopped remove left whole. Only for that: a fingerprint
+            // has no file modes, which another change may have to put back.
+            (None, Some(_), _)
+                if stopped_remove
+                    && crate::events::fingerprint_path(fs, &path).is_ok_and(|live| {
+                        live.as_ref().map(Fingerprint::bare_hex) == pre.as_deref()
+                    }) =>
+            {
+                Ok(())
+            }
             (None, Some(content), _) => {
                 apply_backup_content(rt, &session.guard, &path, &scoped, &content)
             }
@@ -7780,6 +7824,19 @@ fn restore_event_body(
                 unrestored.extend(required.then(|| other_path.clone()));
                 continue;
             }
+        }
+        let saved = original_manifest
+            .iter()
+            .flat_map(|manifest| &manifest.entries)
+            .find(|entry| &entry.original == other_path)
+            .and_then(|entry| entry.fingerprint.as_ref());
+        // A copy a stopped remove left whole: a write could only fail, such as in a read-only folder.
+        if stopped_remove
+            && saved.is_some()
+            && crate::events::fingerprint_path(fs, other_path)
+                .is_ok_and(|live| live.as_ref() == saved)
+        {
+            continue;
         }
         let result: Result<(), CoreError> =
             match crate::ports::confine_write_through(&rt.scope, fs, other_path) {
@@ -8045,7 +8102,7 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences, install_revision_copy};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
-pub use crate::ops_remove::{remove, remove_with_request, sweep_quarantine};
+pub use crate::ops_remove::{remove, remove_batch, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};
