@@ -221,6 +221,8 @@ test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab o
 
   const name = (await last.textContent())!;
   await last.focus();
+  // WebKit scrolls to the focused row a frame later, and not at all once the page covers the list.
+  await expect(last).toBeInViewport();
   await page.keyboard.press("Enter");
   await expect(skillPageTitle(page, name)).toBeVisible();
 
