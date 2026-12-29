@@ -1218,8 +1218,9 @@ export interface SkillSnapshot {
   unread_roots: string[];
   /**
    * The folders macOS keeps this app out of (`Desktop`, `Documents`,
-   * `Downloads`) that hold one of `unread_roots`. The user can allow each
-   * one in System Settings. See `blocked_privacy_folders`.
+   * `Downloads`) that hold one of `unread_roots` or a tracked pattern such
+   * as `~/Documents/*`. The user can allow each one in System Settings.
+   * See `blocked_privacy_folders`.
    */
   blocked_folders: string[];
 }
