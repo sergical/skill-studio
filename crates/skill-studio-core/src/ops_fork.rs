@@ -103,6 +103,9 @@ pub enum ForkRevision<'a> {
         reference: Option<&'a str>,
         /// A current fork needs no file contents.
         since: &'a str,
+        /// The folder's Git tree ID at `since`. The same tree at a newer
+        /// commit needs no file contents either. Empty reads them.
+        since_tree: &'a str,
     },
 }
 
@@ -308,6 +311,7 @@ fn linked_origin_and_tree(
         reference => ForkRevision::Latest {
             reference,
             since: "",
+            since_tree: "",
         },
     };
     let tree = remote.fetch_dir(&url, &path, revision, ctx.cancel.as_ref())?;
@@ -1290,11 +1294,6 @@ fn stage_files(files: Vec<InstallFile>) -> Vec<StageFile> {
         .collect()
 }
 
-/// Whether two folders hold the same files, in any order.
-fn same_files(one: &[StageFile], other: &[StageFile]) -> bool {
-    one.len() == other.len() && one.iter().all(|file| other.contains(file))
-}
-
 /// Makes the saved upstream copy match the version the skill's text was last
 /// synced from, and returns this machine's row for it. Another machine can
 /// have pulled a newer version since, or this one never had a copy.
@@ -1803,26 +1802,29 @@ pub fn pull_upstream(
                 .fork_remote
                 .as_deref()
                 .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+            // The merge below still has to replace a draft from an earlier pull.
+            let base_tree = match untouched {
+                Some(_) => String::new(),
+                None => crate::tree_hash::tree_hash(fs, &target.base)?,
+            };
             let tree = remote.fetch_dir(
                 &scope_git(&target.record.repo)?,
                 &target.record.path,
                 ForkRevision::Latest {
                     reference: followed_ref(target.record.declared_ref.as_deref()),
                     since: &target.record.base_commit,
+                    since_tree: &base_tree,
                 },
                 ctx.cancel.as_ref(),
             )?;
             result.to_commit.clone_from(&tree.commit);
-            // Packs compare the saved copy with upstream, so it keeps upstream's own note.
-            let upstream = stage_files(tree.files);
-            // A newer commit can be about another folder in the repo. A draft
-            // from an earlier pull still needs the merge below to replace it.
-            if result.from_commit == result.to_commit
-                || (untouched.is_none() && same_files(&upstream, &base_files))
-            {
+            // A newer commit can be about another folder in the repo.
+            if result.from_commit == result.to_commit || tree.tree_id == base_tree {
                 result.message = Some("Already up to date".into());
                 return Ok(result);
             }
+            // Packs compare the saved copy with upstream, so it keeps upstream's own note.
+            let upstream = stage_files(tree.files);
             let theirs = without_note(upstream.clone());
             let merged = merge_files(&base, &local, &theirs, *keep_mine, &mut result);
             if *keep_mine && !result.conflicts.is_empty() {

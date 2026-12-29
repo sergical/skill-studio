@@ -146,7 +146,9 @@ impl GitPackRemote {
             return Err(invalid(&format!("{url} has no folder {path} at {short}")));
         }
         let tree_id = git(&["rev-parse", &tree])?.trim().to_owned();
-        if tree_only || matches!(revision, ForkRevision::Latest { since, .. } if since == commit) {
+        let unchanged = matches!(revision, ForkRevision::Latest { since, since_tree, .. }
+            if since == commit || since_tree == tree_id);
+        if tree_only || unchanged {
             return Ok(ForkTree {
                 commit,
                 tree_id,

@@ -902,9 +902,12 @@ fn follow_a_repo(f: &Fixture) {
     std::fs::write(upstream.join("skills/other/guide.md"), "Not for theirs").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "Change another skill"]);
+    let followed = std::fs::read_to_string(&note).unwrap();
     let nothing_new = act("pull", "pull_upstream");
     assert_eq!(nothing_new["status"], "ok", "{nothing_new}");
     assert!(nothing_new["event_id"].is_null(), "{nothing_new}");
+    assert!(nothing_new["data"]["draft"].is_null(), "{nothing_new}");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), followed);
     std::fs::write(theirs.join("guide.md"), "A new guide").unwrap();
     git(&["add", "."]);
     git(&["commit", "-qm", "Add a guide"]);
