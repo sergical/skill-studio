@@ -11,10 +11,13 @@ use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
-use skill_studio_core::dto::{DeploymentDto, OpenSessions, RestoreRequest, ScanRequest};
+use skill_studio_core::dto::{
+    AgentOffRequest, DeploymentDto, OpenSessions, RestoreRequest, ScanRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops;
+use skill_studio_core::ops_agent_off::turn_off_check;
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -893,6 +896,42 @@ fn a_rule_in_another_opencode_file_stops_a_change_only_when_the_change_would_hol
     let refused = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap_err();
     let rules = "opencode.json for build, plan, general";
     assert!(refused.message.contains(rules), "{}", refused.message);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `~/.opencode` is a link to `~/.config/opencode`, which `OpenCode`
+/// reads once, before the repo's file that allows `alpha`. A person previews a
+/// turn-off of `alpha`, turns it off, and on again.
+/// Expectation: the preview and the answer both name the repo, where
+/// `OpenCode` still loads it, and the turn-on works.
+/// A failure means the link is read as a second file: the answer then says
+/// "off" for a repo that has the skill, or the turn-on refuses its own file.
+#[test]
+fn a_linked_opencode_folder_counts_as_the_one_settings_file_it_is() {
+    let home = home("agent_switch_opencode_link");
+    std::os::unix::fs::symlink(".config/opencode", home.join(".opencode")).unwrap();
+    write_in(&home, "repo/opencode.json", OPENCODE_ALLOWS);
+    let rt = runtime_with(&home, vec![home.join("repo")]);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.into_iter();
+    let alpha = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+    let check = AgentOffRequest {
+        deployment_id: alpha.deployments[0].id.clone(),
+        agent: AgentId::from("open-code"),
+    };
+
+    let preview = turn_off_check(&rt, &ctx(), &check).unwrap();
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
+
+    assert_eq!(preview.refusal, None);
+    assert_eq!(preview.exceptions.len(), 1, "{preview:?}");
+    assert_eq!(preview.exceptions[0].project, Some(home.join("repo")));
+    assert_eq!(off.warnings.len(), 1, "{off:?}");
+    let place = home.join("repo").display().to_string();
+    assert!(off.warnings[0].contains(&place), "{off:?}");
+    assert_eq!(on.warnings, [""; 0]);
+    assert!(hidden_from(&rt).is_empty());
     std::fs::remove_dir_all(&home).ok();
 }
 

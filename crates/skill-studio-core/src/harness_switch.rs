@@ -329,9 +329,14 @@ impl AgentSettings {
         } else {
             vec![(None, own_file.clone(), None)]
         };
+        // A link can lead to the own file by another path.
+        let real_own = own.and_then(|_| fs.canonicalize(&own_file).ok());
+        let is_own = |path: &Path| {
+            path == own_file || real_own.is_some() && fs.canonicalize(path).ok() == real_own
+        };
         for (under, path, own_agent) in files {
             let limit = opencode_config::OPENCODE_CONFIG_MAX_BYTES;
-            let text = match own.filter(|_| path == own_file) {
+            let text = match own.filter(|_| is_own(&path)) {
                 Some(own) => own.to_vec(),
                 None => fs.read_capped(&path, limit).unwrap_or_default(),
             };
@@ -369,7 +374,8 @@ impl AgentSettings {
     /// config folder, which holds `own_file`; then `opencode.json` and
     /// `.jsonc` in each folder from the root down to the real one where it
     /// runs, past the top of the git repository; then the `.opencode` folder in each of
-    /// those (measured with 2.6.7). With each the folder it is for, and the
+    /// those, but not one that leads to the config folder, which it read
+    /// already (measured with 2.6.7). With each the folder it is for, and the
     /// name of the agent a Markdown file is about.
     fn opencode_files(
         &self,
@@ -381,8 +387,10 @@ impl AgentSettings {
         let folders: BTreeSet<&Path> = places
             .flat_map(|place| place.canonical.ancestors())
             .collect();
-        let config = own_file.parent().into_iter();
+        let config = own_file.parent();
+        let real_config = config.and_then(|config| fs.canonicalize(config).ok());
         let mut files: Vec<_> = config
+            .into_iter()
             .flat_map(|config| opencode_config::files_in(fs, config))
             .map(|(path, agent)| (None, path, agent))
             .collect();
@@ -396,7 +404,8 @@ impl AgentSettings {
         }
         for folder in folders {
             let config = folder.join(".opencode");
-            if fs.symlink_metadata(&config).is_ok() {
+            if fs.symlink_metadata(&config).is_ok() && fs.canonicalize(&config).ok() != real_config
+            {
                 let found = opencode_config::files_in(fs, &config).into_iter();
                 files.extend(found.map(|(path, agent)| (Some(folder.to_path_buf()), path, agent)));
             }
@@ -521,14 +530,21 @@ impl AgentSettings {
     ) -> Vec<SkillException> {
         let decides = |place| self.decides(fs, agent.as_str(), copy, place);
         let mut found = Vec::new();
-        // `outer` holds where `here` says nothing of its own.
+        // `outer` holds where `here` says nothing of its own. About an agent
+        // that is only here it says what it says about all.
         let mut add = |here: &Decision<'_>, outer: Option<&Decision<'_>>, base: SkillException| {
             let mut groups: Vec<(Option<Decided<'_>>, Vec<String>)> = Vec::new();
             for (name, by) in &here.agents {
                 let off = is_off(*by);
-                let said = outer.map(|outer| {
+                let said = outer.and_then(|outer| {
                     let own = outer.agents.iter().find(|(own, _)| own == name);
-                    own.map_or(outer.general, |(_, by)| *by)
+                    let all = || {
+                        let first = outer.agents.first()?;
+                        let mut agents = outer.agents.iter();
+                        let is_said = agents.all(|(_, by)| is_off(*by) == is_off(first.1));
+                        is_said.then_some(first)
+                    };
+                    own.or_else(all).map(|(_, by)| *by)
                 });
                 let is_known = said.map_or(off != on, |said| {
                     is_off(said) == off && (said == *by || off != on)

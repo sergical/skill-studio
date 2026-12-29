@@ -195,7 +195,8 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
      folder below, and `~/opencode.json` in every project under the home. For a
      project opened through a link, OpenCode goes up from the real folder, not
      from the link.
-  3. `.opencode/opencode.json` and `.jsonc`, in the same folders.
+  3. `.opencode/opencode.json` and `.jsonc`, in the same folders. An `.opencode`
+     that links to the config folder is skipped: it was read under 1.
 
   In one file `tools` comes first, then `permission`, then the newer
   `permissions` list, wherever they stand. So one format can undo the other, and

@@ -294,12 +294,14 @@ impl Switch {
     /// Whether the settings in `text` leave the skill `off`, or on. It is off
     /// too when each of the agent's own agents has it off.
     fn is_set_in(&self, rt: &Runtime, text: &[u8], off: bool) -> bool {
-        self.rules_against(rt, text, off).is_none()
-            || off
-                && self.copies.iter().all(|copy| {
-                    let of_copy = self.rules_for_all(rt, text, copy, true);
-                    !of_copy.is_empty()
-                })
+        self.copies.iter().all(|copy| {
+            copy.hidden_in(rt, &self.agent, text) == off
+                && self.rules_for_all(rt, text, copy, !off).is_empty()
+        }) || off
+            && self.copies.iter().all(|copy| {
+                let of_copy = self.rules_for_all(rt, text, copy, true);
+                !of_copy.is_empty()
+            })
     }
 
     /// The rules that keep a copy otherwise than `off` once the file this
@@ -310,12 +312,12 @@ impl Switch {
         let fs = rt.ports.fs.as_ref();
         let settings = AgentSettings::with_own(fs, &rt.scope, &self.agent, text, false);
         self.copies.iter().find_map(|copy| {
+            let rules = self.rules_for_all(rt, text, copy, !off);
             let by = settings.everywhere(fs, self.agent.as_str(), &copy.named());
-            if by.is_some_and(|(is_off, _)| is_off) != off {
+            if rules.is_empty() && by.is_some_and(|(is_off, _)| is_off) != off {
                 let file = by.map_or_else(|| self.file(rt), |(_, file)| file.to_path_buf());
                 return Some(file.display().to_string());
             }
-            let rules = self.rules_for_all(rt, text, copy, !off);
             let said = rules.iter().map(|(file, own)| match own.as_slice() {
                 [] => file.display().to_string(),
                 own => format!("{} for {}", file.display(), own.join(", ")),
