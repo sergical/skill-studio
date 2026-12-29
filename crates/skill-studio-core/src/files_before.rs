@@ -59,7 +59,7 @@ fn look_at_all(fs: &dyn ScopeFs, watched: &[(PathBuf, Look)]) -> std::io::Result
             continue;
         }
         let kind = facts.kind;
-        push(fs, path, plain(facts), &mut seen)?;
+        push(fs, path, plain(&facts), &mut seen)?;
         let mut entries = match kind {
             FileKind::Dir => fs.read_dir(path)?,
             // A link that points to no folder has no names.
@@ -92,7 +92,7 @@ fn look_below(
     let is_folder = facts.kind == FileKind::Dir;
     let facts = match look {
         Look::AnyWrite => facts,
-        Look::Names | Look::Tree => plain(facts),
+        Look::Names | Look::Tree => plain(&facts),
     };
     push(fs, path, facts, seen)?;
     if is_folder {
@@ -106,14 +106,15 @@ fn look_below(
     Ok(())
 }
 
-/// Without what a write of the same bytes changes.
-fn plain(facts: FileFacts) -> FileFacts {
+/// Only what each path is. A write of the same bytes changes the rest.
+fn plain(facts: &FileFacts) -> FileFacts {
     FileFacts {
+        kind: facts.kind,
         len: 0,
         modified: None,
+        mode: facts.mode,
         changed: None,
         inode: None,
-        ..facts
     }
 }
 

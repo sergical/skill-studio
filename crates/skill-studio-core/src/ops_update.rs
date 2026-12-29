@@ -1583,7 +1583,7 @@ fn finish_update(
                 let same_contents = backed_up.iter().all(|(path, before)| {
                     fingerprint_path(fs, path).is_ok_and(|now| now == *before)
                 });
-                let same_lock_row = lock_undo.as_ref().map_or(true, |lock| {
+                let same_lock_row = lock_undo.as_ref().is_none_or(|lock| {
                     crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)
                         .is_ok_and(|row| row == lock.previous)
                 });
