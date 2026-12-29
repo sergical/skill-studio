@@ -367,8 +367,9 @@ impl<'a> SettingsEntries<'a> {
                         .and_then(Item::as_array_of_tables)
                         .into_iter()
                         .flatten()
-                        .map(|row| format!("{:?}\n", CodexRow::read(row)))
-                        .collect()
+                        .map(|row| format!("{:?}", CodexRow::read(row)))
+                        .collect::<Vec<_>>()
+                        .join("\n")
                 } else {
                     list("disabled")
                         .and_then(Item::as_array)

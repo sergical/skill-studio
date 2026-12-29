@@ -116,7 +116,7 @@ fn shared_name(
             if entry.name == skill.0 || own.contains(&files(&dir)) {
                 continue;
             }
-            let Some(header) = header_of(rt, &dir) else {
+            let Ok(header) = header_of(rt, &dir) else {
                 continue;
             };
             let copy = SkillCopy {
@@ -139,17 +139,15 @@ fn shared_name(
     None
 }
 
-/// `name` in the header of the `SKILL.md` in `dir`; `None` when there is no
+/// `name` in the header of the `SKILL.md` in `dir`. Fails when there is no
 /// such file.
-fn header_of(rt: &Runtime, dir: &Path) -> Option<Option<String>> {
+fn header_of(rt: &Runtime, dir: &Path) -> std::io::Result<Option<String>> {
     let limit = harness_switch::HARNESS_CONFIG_MAX_BYTES;
-    let text = rt.ports.fs.read_capped(&dir.join("SKILL.md"), limit).ok()?;
+    let text = rt.ports.fs.read_capped(&dir.join("SKILL.md"), limit)?;
     let header = crate::frontmatter::parse_frontmatter(&String::from_utf8_lossy(&text));
-    Some(
-        header
-            .as_frontmatter()
-            .and_then(|header| header.name.clone()),
-    )
+    Ok(header
+        .as_frontmatter()
+        .and_then(|header| header.name.clone()))
 }
 
 impl Switch {
@@ -652,7 +650,7 @@ fn undone(
         .and_then(|dir| {
             Some(SwitchCopy {
                 dir: dir.to_path_buf(),
-                header: header_of(rt, dir)?,
+                header: header_of(rt, dir).ok()?,
                 global: row.project_path.is_none(),
                 one_of_several: false,
             })
