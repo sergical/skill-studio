@@ -46,7 +46,7 @@ The built process scenarios cover all six agent roots and the shared library,
 CLI/MCP agreement, split → undo → undo of undo, and a symlinked dotagents shim
 with restored ownership, lock, and ignore files. The current CLI batch Park path
 restores manifest entries semantically; it can change their order. Optional native regressions
-cover configured install roots, packaged command PATH, undo of an independent copy, and
+cover configured install roots, packaged command PATH, copy and undo under the write lease, and
 a real second process holding a lease. Optional rendered checks cover the hidden
 Pack method and removed Settings health cards. These follow #305, #364/#365,
 #414, #293, #331, and #304 respectively.
@@ -59,7 +59,7 @@ and records observations as described in the repository skill.
 
 The HOME guard reads the OS account record with `getent` on Linux and the shell's
 account lookup on macOS. It compares raw paths when the account home is absent.
-Every CLI/MCP test launcher runs the guard and clears inherited configuration;
+The shared CLI/MCP test launcher runs the guard and clears inherited configuration;
 explicit fixture overrides remain available for environment contract tests.
 
 The health-card check first rejects historical plain-div labels before checking
