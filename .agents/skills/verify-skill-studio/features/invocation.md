@@ -26,4 +26,4 @@ Preconditions: pack skills added.
 ## Gotchas
 
 - The id is in `data.event_ids`; the envelope's `event_id` is null for this command.
-- Editing a pack skill's header counts as a local edit, so a later pack update skips it with "has local edits".
+- A setting changed here is not a local edit: a later pack update brings the new text and keeps the setting. Any other change to the header is one, and the update skips the skill with "has local edits".

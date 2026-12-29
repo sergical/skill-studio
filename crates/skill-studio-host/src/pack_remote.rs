@@ -2,9 +2,9 @@
 //! without files into a temp folder, then only the files of its skill
 //! folders. The folder is removed after they are hashed. Git uses the user's
 //! own credential helper or SSH keys; nothing is stored.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use skill_studio_core::frontmatter::frontmatter_fields;
 use skill_studio_core::pack::{
@@ -17,15 +17,26 @@ use crate::RealFs;
 const GIT_TIMEOUT_MS: u64 = 120_000;
 const MAX_SKILL_DEPTH: usize = 6;
 
+/// Folder tree IDs by path, for each URL and commit.
+type CommitTrees = HashMap<(String, String), Arc<BTreeMap<String, String>>>;
+
 /// [`PackRemote`] over the `git` command line.
 pub struct GitPackRemote {
     spawner: Arc<dyn ProcessSpawner>,
+    /// What [`trees_at`] read. A commit never changes, so a command that asks
+    /// for the same one again does not fetch it again.
+    ///
+    /// [`trees_at`]: skill_studio_core::ops_fork::ForkRemote::trees_at
+    pub(crate) commit_trees: Mutex<CommitTrees>,
 }
 
 impl GitPackRemote {
     /// Runs git through `spawner`.
     pub fn new(spawner: Arc<dyn ProcessSpawner>) -> Self {
-        Self { spawner }
+        Self {
+            spawner,
+            commit_trees: Mutex::default(),
+        }
     }
 
     pub(crate) fn git(
@@ -164,18 +175,18 @@ impl PackRemote for GitPackRemote {
 }
 
 /// The folders and files of one commit.
-struct PackTree {
+pub(crate) struct PackTree {
     /// Each folder's git tree SHA by its `/`-separated path, `""` for the
     /// root: the hash GitHub reports and the skills CLI records as
     /// `skillFolderHash`, committed junk files included.
-    folders: BTreeMap<String, String>,
+    pub(crate) folders: BTreeMap<String, String>,
     files: Vec<String>,
     links: Vec<String>,
 }
 
 impl PackTree {
     /// Reads `git ls-tree -r -t -z`.
-    fn parse(listing: &str, root: &str) -> Self {
+    pub(crate) fn parse(listing: &str, root: &str) -> Self {
         let mut folders = BTreeMap::from([(String::new(), root.to_string())]);
         let (mut files, mut links) = (Vec::new(), Vec::new());
         for (meta, path) in listing.split('\0').filter_map(|row| row.split_once('\t')) {

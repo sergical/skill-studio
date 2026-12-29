@@ -24,7 +24,7 @@ use crate::identity::{
 use crate::install_targets::UNIVERSAL_TARGET;
 use crate::ops::{OpStatus, Operation, Outcome};
 use crate::pack::{self, git_url, Pack, PackKind, PackRemote, PackSkill, RemoteError};
-use crate::ports::{OpContext, Runtime};
+use crate::ports::{OpContext, Runtime, ScopeFs};
 
 /// Input for `pack_add`.
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -689,6 +689,14 @@ fn first_five(names: &[&str]) -> String {
     }
 }
 
+/// Whether `folder` holds the files with the tree hash `source`, leaving out
+/// the manual or automatic setting, which an update keeps.
+fn is_source(fs: &dyn ScopeFs, folder: &ExpectedFolder, source: &str) -> bool {
+    folder.tree_hash == source
+        || crate::invocation_setting::is_source_apart_from_setting(fs, &folder.path, source)
+            .unwrap_or(false)
+}
+
 /// What the check for local edits says about a dotagents skill that is not
 /// known to be as it was installed.
 enum Edits {
@@ -697,8 +705,8 @@ enum Edits {
     NotChecked(String),
 }
 
-/// One installed skill: its scope, its name, its path in the source, its hash here.
-type InstalledTree = (RootScope, String, String, String);
+/// One installed skill: its scope, its name, its path in the source, its folder as the plan saw it.
+type InstalledTree = (RootScope, String, String, ExpectedFolder);
 
 /// Looks for local edits in the folders `dotagents install` would rewrite:
 /// files that are not the ones their source has at the installed commit.
@@ -737,7 +745,6 @@ impl EditCheck {
         let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?;
         let edits = self.edits.entry(scope.clone()).or_default();
         for (name, folder) in unchecked {
-            let hash = folder.tree_hash.clone();
             let Some(row) = ledger.iter().find(|row| row.name == name) else {
                 let why = "dotagents did not install it, and its folder already has files";
                 edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
@@ -763,7 +770,7 @@ impl EditCheck {
                 let moved = !kept && sources.contains(&folder.path);
                 let same = |source: &PathBuf| {
                     crate::tree_hash::tree_hash_ignoring_junk(fs, source)
-                        .is_ok_and(|now| now == hash)
+                        .is_ok_and(|now| is_source(fs, folder, &now))
                 };
                 if moved {
                     let why = "agents.toml no longer names its folder as its source";
@@ -783,7 +790,7 @@ impl EditCheck {
                     scope.clone(),
                     row.name.clone(),
                     row.path.clone(),
-                    hash,
+                    folder.clone(),
                 ));
             } else {
                 let why = "dotagents recorded no Git commit for it";
@@ -799,6 +806,7 @@ impl EditCheck {
         rt: &Runtime,
         ctx: &OpContext,
     ) -> Result<BTreeMap<RootScope, BTreeMap<String, Edits>>, CoreError> {
+        let fs = rt.ports.fs.as_ref();
         let mut edits = self.edits;
         let compared = crate::skill_update_check::run_pooled_by(
             pack::CLONE_POOL_SIZE,
@@ -823,7 +831,7 @@ impl EditCheck {
                     .iter()
                     .zip(trees)
                     .map(|((_, _, _, installed), upstream)| {
-                        (*installed != upstream).then_some(Edits::Found)
+                        (!is_source(fs, installed, &upstream)).then_some(Edits::Found)
                     })
                     .collect(),
                 Err(error) => rows
