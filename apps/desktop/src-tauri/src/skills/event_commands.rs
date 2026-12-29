@@ -247,6 +247,9 @@ fn project_event(
         RestoreCapability::BackupExpired { .. } => {
             Some(skill_studio_core::backup_retention::BACKUP_EXPIRED_REASON.to_owned())
         }
+        RestoreCapability::NoInverse if row.changed_nothing() => {
+            Some(skill_studio_core::events::CHANGED_NOTHING_REASON.to_owned())
+        }
         RestoreCapability::NoInverse
             if skill_studio_core::ops_undo_move::turn_off_split_id(store, &row)
                 .ok()

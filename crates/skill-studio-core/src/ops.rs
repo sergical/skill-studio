@@ -6627,7 +6627,7 @@ fn undone_with_batch(
         || (row.kind() == Some(crate::events::EventKind::Remove)
             && row.reverted_by.is_none()
             // The remove itself recorded that nothing changed; a later edit is not its work.
-            && row.payload.get(crate::events::ROLLED_BACK_PAYLOAD_KEY).is_none()
+            && !row.changed_nothing()
             // A row this cannot read is tried, so its error is shown.
             && crate::ops_remove::removal_progress(rt, store, row)
                 .map_or(true, |progress| progress.changed))
@@ -6833,6 +6833,17 @@ fn restore_event_body(
             return Err(CoreError::new(
                 ErrorCode::AlreadyReverted,
                 format!("Event {} was already undone", target.id.0),
+            ))
+        }
+        crate::dto::RestoreCapability::NoInverse if target.changed_nothing() => {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "The {} of {} did not go through. {}",
+                    target.kind,
+                    target.skill,
+                    crate::events::CHANGED_NOTHING_REASON
+                ),
             ))
         }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
