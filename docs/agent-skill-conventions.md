@@ -499,7 +499,9 @@ removals run the owning CLI; the only direct edits to its files are listed below
 ### Who writes a tool's files
 
 Skill Studio runs the owning tool (`npx skills`, `npx @sentry/dotagents`) for
-every change that tool has a command for. Where the tool has no command for the
+every change that tool has a command for. It starts the skills CLI from
+[its own copy of the pinned version](capabilities.md#the-skills-cli-without-npx)
+when it has one, with the same arguments as `npx skills`. Where the tool has no command for the
 job, Skill Studio edits that tool's file itself, while it holds its own write
 lock (`ExclusiveGuard`). These are the only such writes:
 

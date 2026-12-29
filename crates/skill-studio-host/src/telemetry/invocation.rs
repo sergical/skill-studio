@@ -125,6 +125,7 @@ impl ProcessTiming {
         let label = match program.file_name().and_then(|name| name.to_str()) {
             Some("git") => Some("git"),
             Some("gh") => Some("gh"),
+            Some("node") if crate::own_skills_cli::is_own_skills_cli(args) => Some("node.skills"),
             Some("npx") => Some(
                 if args
                     .iter()
