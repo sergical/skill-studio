@@ -7636,9 +7636,11 @@ fn restore_event_body(
                 Err(_) => Ok(()),
             },
             // Already as saved, such as a folder a stopped remove never reached.
+            // Read now: a fork's installer may have replaced the folder above.
             (None, Some(_), _)
-                if restore_pre_fingerprint.as_ref().map(Fingerprint::bare_hex)
-                    == pre.as_deref() =>
+                if crate::events::fingerprint_path(fs, &path).is_ok_and(|live| {
+                    live.as_ref().map(Fingerprint::bare_hex) == pre.as_deref()
+                }) =>
             {
                 Ok(())
             }
