@@ -265,6 +265,7 @@ fn what_a_person_wrote_at_the_setting_is_never_left_out() {
     for commented in [
         codex.replace("policy:\n", "policy:\n  # mine\n"),
         codex.replace("policy:", "policy: # mine"),
+        codex.replace("invocation: false", "invocation: false # mine"),
     ] {
         assert!(!is_source(&skill_md, &commented), "{commented}");
     }
