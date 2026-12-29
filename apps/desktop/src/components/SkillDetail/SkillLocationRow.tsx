@@ -108,7 +108,7 @@ export function SkillLocationRow({
   scopeLabel: string;
   /** The project this row's scope block is for, `null` for Global. */
   projectPath?: string | null;
-  /** The "Turn off for <Agent>" action, set only on an agent row under a live shared folder. */
+  /** The "Turn off for <Agent>" action, set only on a row that `turnOffActionFor` lets have it. */
   turnOff?: LocationAction | null;
   onAction: (action: LocationAction) => Promise<boolean>;
 }) {
@@ -151,7 +151,7 @@ export function SkillLocationRow({
       <span className="flex shrink-0 items-center gap-1">
         {turnOn ? (
           <RowActionSwitch
-            key="off"
+            key={row.path}
             checked={false}
             ariaLabel={`${scopeLabel} · ${row.harnessLabel}${row.kind === "copy" ? " copy" : ""}`}
             focusKey={`${scopeLabel}|${row.harness}`}
@@ -160,21 +160,21 @@ export function SkillLocationRow({
             onAction={onAction}
             changesAtOnce
           />
+        ) : turnOff ? (
+          <RowActionSwitch
+            key={row.path}
+            checked
+            ariaLabel={`${scopeLabel} · ${row.harnessLabel}${row.kind === "copy" ? " copy" : ""}`}
+            focusKey={`${scopeLabel}|${row.harness}`}
+            title={`On. Turn off for ${row.harnessLabel} only.`}
+            action={turnOff}
+            onAction={onAction}
+          />
         ) : hasButton ? (
           <SkillLocationRowButtons
             row={row}
             scopeLabel={scopeLabel}
             projectPath={projectPath}
-            onAction={onAction}
-          />
-        ) : turnOff ? (
-          <RowActionSwitch
-            key={turnOff.kind === "turn-off-agent" ? turnOff.shared.id : row.path}
-            checked
-            ariaLabel={`${scopeLabel} · ${row.harnessLabel}`}
-            focusKey={`${scopeLabel}|${row.harness}`}
-            title={`On. Turn off for ${row.harnessLabel} only.`}
-            action={turnOff}
             onAction={onAction}
           />
         ) : (

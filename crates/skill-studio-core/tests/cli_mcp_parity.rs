@@ -44,6 +44,11 @@ const EXCLUSIONS: &[Exclusion] = &[
                   source with `pack add`, which calls it",
     },
     Exclusion {
+        name: "remove_batch",
+        reason: "several removes in one call for callers that hold a list; the CLI and MCP \
+                  remove one skill with `remove` and a set with `pack remove`, which calls it",
+    },
+    Exclusion {
         name: "update_all_unbounded",
         reason: "`update_all` without the batch limit, for a set that comes from saved state \
                   (the desktop's \"Update all\", `pack update`); a request that lists its own \

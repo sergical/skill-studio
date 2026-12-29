@@ -330,8 +330,8 @@ pub struct EventRecord {
 }
 
 impl EventRecord {
-    /// The batch this row belongs to, when one command parked or unparked
-    /// several skills.
+    /// The batch this row belongs to, when one command parked, unparked,
+    /// removed or restored several skills.
     #[must_use]
     pub fn batch(&self) -> Option<EventId> {
         let id = self.payload.get("batch")?.as_str()?;

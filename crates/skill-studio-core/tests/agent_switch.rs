@@ -6,7 +6,7 @@
 //! real disk, in the layout dotfiles users have: every skill in
 //! `~/.agents/skills`, and `~/.claude/skills` a link to that folder.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
@@ -25,9 +25,12 @@ const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
 const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
 const OPENCODE: &str =
     "{\n  \"permission\": {\n    \"skill\": {\n      \"*\": \"ask\"\n    },\n    \"bash\": \"ask\"\n  }\n}\n";
+const PI: &str =
+    "{\n  \"theme\": \"dark\",\n  \"skills\": [\n    \"~/more-skills\",\n    \"!beta\"\n  ]\n}\n";
+const GROK: &str = "# mine\n[skills]\ndisabled = [\"beta\"] # too long\n\n[ui]\ntheme = \"dark\"\n";
 
 /// Agent, its settings file, what the file holds, and a later edit to it.
-const AGENTS: [(&str, &str, &str, (&str, &str)); 3] = [
+const AGENTS: [(&str, &str, &str, (&str, &str)); 5] = [
     ("codex", ".codex/config.toml", CODEX, ("\"x\"", "\"y\"")),
     (
         "claude-code",
@@ -40,6 +43,18 @@ const AGENTS: [(&str, &str, &str, (&str, &str)); 3] = [
         ".config/opencode/opencode.json",
         OPENCODE,
         ("\"bash\": \"ask\"", "\"bash\": \"deny\""),
+    ),
+    (
+        "pi",
+        ".pi/agent/settings.json",
+        PI,
+        ("\"dark\"", "\"light\""),
+    ),
+    (
+        "grok-build",
+        ".grok/config.toml",
+        GROK,
+        ("\"dark\"", "\"light\""),
     ),
 ];
 
@@ -64,8 +79,12 @@ fn home(tag: &str) -> std::path::PathBuf {
 }
 
 fn runtime(home: &Path) -> Runtime {
+    runtime_with(home, Vec::new())
+}
+
+fn runtime_with(home: &Path, projects: Vec<PathBuf>) -> Runtime {
     let mut scope = RuntimeScope::fixture(home);
-    scope.projects = ProjectSelection::Explicit { paths: Vec::new() };
+    scope.projects = ProjectSelection::Explicit { paths: projects };
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
         clock: Arc::new(FakeClock::at(0)),
@@ -96,11 +115,15 @@ fn request(agent: &str) -> AgentWriteRequest {
 
 /// The agents whose own settings hide `alpha`, as a scan reports them.
 fn hidden_from(rt: &Runtime) -> Vec<String> {
+    skill_hidden_from(rt, "alpha")
+}
+
+fn skill_hidden_from(rt: &Runtime, name: &str) -> Vec<String> {
     let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
     let copies: Vec<DeploymentDto> = inventory
         .skills
         .into_iter()
-        .filter(|skill| skill.name.0 == "alpha")
+        .filter(|skill| skill.name.0 == name)
         .flat_map(|skill| skill.deployments)
         .collect();
     let mut agents: Vec<String> = copies
@@ -221,6 +244,154 @@ fn a_linked_skill_goes_off_and_comes_back() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Two skills with crossed names: folder `alpha` says `beta` in its header,
+/// and folder `beta` says `alpha`. Codex and Grok Build go by the header, the
+/// others by the folder. Only the skill asked for goes off, for each of them.
+/// A third skill that Codex knows by the same name makes it refuse.
+#[test]
+fn of_two_skills_with_crossed_names_only_the_one_asked_for_goes_off() {
+    let home = home("agent_switch_crossed");
+    let skill = |folder: &str, header: &str| {
+        let dir = home.join(".agents/skills").join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!("---\nname: {header}\ndescription: a skill\n---\nBody.\n");
+        std::fs::write(dir.join("SKILL.md"), text).unwrap();
+    };
+    skill("alpha", "beta");
+    skill("beta", "alpha");
+    for (_, file, ..) in AGENTS {
+        std::fs::remove_file(home.join(file)).unwrap();
+    }
+    let rt = runtime(&home);
+    for (agent, ..) in AGENTS {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        assert_eq!(skill_hidden_from(&rt, "beta"), [] as [&str; 0], "{agent}");
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+    }
+
+    skill("gamma", "beta");
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap_err();
+    assert!(
+        refused.message.contains("alpha and gamma as beta"),
+        "{}",
+        refused.message
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Undo after the settings changed. While the list is as the switch left it,
+/// it gets back what it held, in the old order. Once the list changed too,
+/// only the switch's own entry goes back. And when the person set this very
+/// entry since, nothing changes and the error says what to put back.
+#[test]
+fn undo_puts_back_only_what_is_still_as_the_switch_left_it() {
+    let settings =
+        |list: &str, model: &str| format!(r#"{{"model":"{model}","skillOverrides":{{{list}}}}}"#);
+    let before = r#""alpha":"name-only","beta":"off""#;
+    for (since, undone) in [
+        (r#""beta":"off","alpha":"off""#, Some(before)),
+        (
+            r#""beta":"off","alpha":"off","gamma":"off""#,
+            Some(r#""beta":"off","gamma":"off","alpha":"name-only""#),
+        ),
+        (r#""beta":"off","alpha":"user-invocable-only""#, None),
+    ] {
+        let home = home("agent_switch_undo_steps");
+        let file = home.join(".claude/settings.json");
+        std::fs::write(&file, settings(before, "opus")).unwrap();
+        let rt = runtime(&home);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap();
+        std::fs::write(&file, settings(since, "sonnet")).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&off)),
+            force: false,
+        };
+        let answer = ops::restore_event(&rt, &ctx(), &restore);
+        // As text, because the order counts.
+        let now: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let expected = settings(undone.unwrap_or(since), "sonnet");
+        assert_eq!(now.to_string(), expected, "{answer:?}");
+        match answer {
+            Ok(_) => assert!(undone.is_some()),
+            Err(error) => assert!(
+                undone.is_none()
+                    && error
+                        .message
+                        .contains(r#"Add "skillOverrides": {"alpha": "name-only"}"#),
+                "{error:?}"
+            ),
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// `permission` in `OpenCode` also guards the shell. After a switch, the
+/// person denies everything there. Undo of "Turn on" may not bring the old
+/// `bash` choice back with the skill's, and undo of "Turn off" may not say it
+/// is done while the skill is denied. Both change nothing and say what to do
+/// by hand.
+#[test]
+fn undo_leaves_a_permission_the_person_set_around_the_skill_rules() {
+    let on = r#"{"permission":{"bash":"allow"}}"#;
+    let off = r#"{"permission":{"bash":"allow","skill":{"alpha":"deny"}}}"#;
+    for (before, turn_off, verb) in [(off, false, "Add"), (on, true, "Remove")] {
+        let home = home("agent_switch_undo_permission");
+        let file = home.join(".config/opencode/opencode.json");
+        std::fs::write(&file, before).unwrap();
+        let rt = runtime(&home);
+        let switch = if turn_off {
+            agent_writes::turn_off
+        } else {
+            agent_writes::turn_on
+        };
+        let answer = switch(&rt, &ctx(), &request("open-code")).unwrap();
+        let denied = r#"{"permission":"deny"}"#;
+        std::fs::write(&file, denied).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&answer)),
+            force: false,
+        };
+        let refused = ops::restore_event(&rt, &ctx(), &restore).unwrap_err();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), denied);
+        let by_hand = format!(r#"{verb} "permission": {{"skill": {{"alpha": "deny"}}}}"#);
+        assert!(refused.message.contains(&by_hand), "{}", refused.message);
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Entries the user or an earlier Skill Studio wrote: the scan shows the
+/// skill as hidden, and turning it on takes the entry out. Codex rows used
+/// to name the file.
+#[test]
+fn entries_already_in_the_settings_count_as_off_and_turn_on() {
+    let home = home("agent_switch_by_hand");
+    let path_row = format!(
+        "[[skills.config]]\npath = \"{}/.agents/skills/alpha/SKILL.md\"\nenabled = false\n",
+        home.display()
+    );
+    let rt = runtime(&home);
+    for (agent, file, text) in [
+        ("codex", ".codex/config.toml", path_row.as_str()),
+        ("pi", ".pi/agent/settings.json", r#"{"skills":["!alpha"]}"#),
+        (
+            "grok-build",
+            ".grok/config.toml",
+            "[skills]\ndisabled = [\"alpha\"]\n",
+        ),
+    ] {
+        let id = AgentId::parse_harness(agent).unwrap().to_string();
+        std::fs::write(home.join(file), text).unwrap();
+        assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
+        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// The desktop and the CLI undo through `restore_event`, which must run the
 /// same opposite edit.
 #[test]
@@ -239,6 +410,56 @@ fn restore_event_turns_the_skill_back_on() {
             .unwrap()
             .already_restored
     );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// An earlier Skill Studio hid one copy from Codex by its path. Undo of
+/// "Turn on" puts that row back as it was. A row by name in its place would
+/// hide every project's copy too.
+#[test]
+fn undo_of_turn_on_puts_back_the_row_that_was_there() {
+    let home = home("agent_switch_undo_on");
+    let config = home.join(".codex/config.toml");
+    let text = format!(
+        "{CODEX}\n# too long\n[[skills.config]]\npath = \"{}/.agents/skills/alpha/SKILL.md\"\nenabled = false\n",
+        home.display()
+    );
+    std::fs::write(&config, &text).unwrap();
+    let rt = runtime(&home);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&on)),
+        force: false,
+    };
+    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A tracked project and the global folder both hold `alpha`. Codex's one
+/// row by name decides both, so turning it off and on by name sets one row.
+#[test]
+fn a_skill_in_a_project_too_goes_off_for_codex_and_comes_back() {
+    let home = home("agent_switch_project_too");
+    let project = home.join("work/app");
+    let copy = project.join(".agents/skills/alpha");
+    std::fs::create_dir_all(&copy).unwrap();
+    std::fs::copy(
+        home.join(".agents/skills/alpha/SKILL.md"),
+        copy.join("SKILL.md"),
+    )
+    .unwrap();
+    let rt = runtime_with(&home, vec![project]);
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(off.failed.is_none(), "{off:?}");
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(on.failed.is_none(), "{on:?}");
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    let config = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
+    assert_eq!(config, CODEX);
     std::fs::remove_dir_all(&home).ok();
 }
 

@@ -1678,7 +1678,7 @@ pub struct OpContext {
     /// Warnings a mutation's commit recorded for the answer, such as a
     /// converted agent folder the reconcile pass could not update.
     warnings: std::sync::Mutex<Vec<String>>,
-    /// The park or unpark batch in progress. Each item's history row
+    /// The park, unpark or undo batch in progress. Each item's history row
     /// records it, so `undo` can reverse the whole batch.
     batch: std::sync::Mutex<Option<EventId>>,
     /// What git checks in this request already learned, so a batch of
@@ -1727,12 +1727,12 @@ impl OpContext {
         }
     }
 
-    /// The park or unpark batch in progress, if any.
+    /// The batch in progress, if any.
     pub(crate) fn batch(&self) -> Option<EventId> {
         self.batch_slot().clone()
     }
 
-    /// Starts or ends a park or unpark batch.
+    /// Starts or ends a batch.
     pub(crate) fn set_batch(&self, batch: Option<EventId>) {
         *self.batch_slot() = batch;
     }

@@ -856,13 +856,7 @@ fn scan_inventory(
     }
     let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
-    let disable_sources = DisableSources::read(
-        fs,
-        home,
-        rt.scope.opencode_config_root.as_deref(),
-        &rt.scope.codex_home,
-        &rt.scope.global_root_path(Path::new(".claude")),
-    );
+    let disable_sources = DisableSources::read(rt);
 
     // Full ownership classification needs the dotagents and skills.sh
     // ledgers for every scope this scan covers (the home's `.agents` plus
@@ -1054,44 +1048,44 @@ fn scan_inventory(
     let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
-    let opencode = rt.ports.catalog.get(&AgentId::from(AgentId::OPEN_CODE));
+    // Claude Code reads the shared folder through its own links, whose
+    // copies carry its setting as `disabled_by`.
+    let readers: Vec<&HarnessFacts> = [
+        AgentId::OPEN_CODE,
+        AgentId::CODEX,
+        AgentId::PI,
+        AgentId::GROK_BUILD,
+    ]
+    .into_iter()
+    .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
+    .collect();
     for skill in skills.values_mut() {
+        // An agent's setting names a skill wherever the agent reads it.
+        // Its own folder got `disabled_by`; a folder it also reads, such
+        // as the shared one or Claude Code's, gets it as a disabled reader.
+        let mut hidden = Vec::new();
+        for facts in &readers {
+            for (index, deployment) in skill.deployments.iter().enumerate() {
+                let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
+                // pi's own list is for skill folders, not for its packages.
+                let pi_package = facts.id.as_str() == AgentId::PI && deployment.plugin.is_some();
+                if !own
+                    && !pi_package
+                    && crate::harness::deployment_visible_to(deployment, facts)
+                    && disable_sources.settings.hides(
+                        fs,
+                        facts.id.as_str(),
+                        &skill_copy(&skill.deployments, deployment, facts),
+                    )
+                {
+                    hidden.push((index, facts.id.clone()));
+                }
+            }
+        }
+        for (index, reader) in hidden {
+            skill.deployments[index].disabled_readers.push(reader);
+        }
         for deployment in &mut skill.deployments {
-            // OpenCode's deny names a skill wherever OpenCode reads it. Its
-            // own folder got `disabled_by`; a folder it also reads, such as
-            // Claude Code's, gets it as a disabled reader.
-            if !matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE)
-                && opencode
-                    .is_some_and(|facts| crate::harness::deployment_visible_to(deployment, facts))
-                && disable_sources
-                    .opencode_skill_rules
-                    .is_denied(&skill.name.0)
-            {
-                deployment
-                    .disabled_readers
-                    .push(AgentId::from(AgentId::OPEN_CODE));
-            }
-            if deployment.disabled_by.is_none()
-                && (deployment.root.kind == RootKind::Universal
-                    || deployment
-                        .harness
-                        .as_ref()
-                        .is_some_and(|id| id.as_str() == AgentId::CODEX))
-                && codex_skill_disabled(
-                    fs,
-                    &disable_sources,
-                    &deployment.path,
-                    deployment
-                        .frontmatter
-                        .as_ref()
-                        .and_then(|fm| fm.name.as_deref())
-                        .unwrap_or(&skill.name.0),
-                )
-            {
-                deployment
-                    .disabled_readers
-                    .push(AgentId::from(AgentId::CODEX));
-            }
             let is_global_universal = matches!(deployment.root.kind, RootKind::Universal)
                 && matches!(deployment.root.scope, RootScope::Global);
             if is_global_universal
@@ -2213,18 +2207,14 @@ fn process_entries(
         let disabled_by = cx.forced_disabled_by.or_else(|| {
             native_disabled_by(
                 cx.fs,
-                cx.disable_sources,
+                &cx.disable_sources.settings,
                 &cx.target.kind,
-                &skill_dir,
-                if matches!(&cx.target.kind, RootKind::Harness(id) if id.as_str() == AgentId::CODEX)
-                {
-                    facts
-                        .frontmatter
-                        .as_ref()
-                        .and_then(|fm| fm.name.as_deref())
-                        .unwrap_or(&entry.name)
-                } else {
-                    &entry.name
+                &crate::harness_switch::SkillCopy {
+                    dir: &skill_dir,
+                    header: facts.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+                    global: cx.target.scope == RootScope::Global,
+                    // An agent reads its own folder first.
+                    one_of_several: false,
                 },
             )
         });
@@ -2991,51 +2981,52 @@ fn walk_for_plugin_roots(
     }
 }
 
-/// Codex and `OpenCode`'s own per-skill disable switches, read once per
+/// The agents' own settings that turn a skill or a plugin off, read once per
 /// `scan` call (they are global config files, not per-root).
 struct DisableSources {
-    /// Ordered Codex name and path rules.
-    codex_config: Option<toml_edit::DocumentMut>,
-    /// `permission.skill` (v1) and `permissions[]` (v2) skill rules
-    /// `opencode.json` holds, from [`crate::opencode_config::read_skill_rules`]
-    /// - the same read the write path and every adapter use, so a scan and
-    ///   a deny write always agree on what "denied" means.
-    opencode_skill_rules: crate::opencode_config::OpencodeSkillRules,
+    settings: crate::harness_switch::AgentSettings,
     /// Claude Code `settings.json` `enabledPlugins["<plugin>@<marketplace>"]`,
     /// keyed by that same `<plugin>@<marketplace>` id.
     claude_enabled_plugins: HashMap<String, bool>,
-    /// Skill names whose Claude Code `settings.json` `skillOverrides` value
-    /// is `"off"`.
-    claude_skill_overrides_off: HashSet<String>,
 }
 
 impl DisableSources {
-    fn read(
-        fs: &dyn ScopeFs,
-        home: &Path,
-        opencode_config_root: Option<&Path>,
-        codex_home: &Path,
-        claude_home: &Path,
-    ) -> Self {
-        let opencode_config_dir = opencode_config_root
-            .map_or_else(|| home.join(".config").join("opencode"), Path::to_path_buf);
+    fn read(rt: &Runtime) -> Self {
+        let fs = rt.ports.fs.as_ref();
         DisableSources {
-            codex_config: read_codex_skill_config(fs, codex_home),
-            opencode_skill_rules: crate::opencode_config::read_skill_rules(
+            settings: crate::harness_switch::AgentSettings::read(fs, |file| {
+                rt.scope.global_root_path(file)
+            }),
+            claude_enabled_plugins: read_claude_enabled_plugins(
                 fs,
-                &opencode_config_dir,
+                &rt.scope.global_root_path(Path::new(".claude")),
             ),
-            claude_enabled_plugins: read_claude_enabled_plugins(fs, claude_home),
-            claude_skill_overrides_off: crate::harness::read_claude_skill_overrides(
-                fs,
-                home,
-                Some(claude_home),
-            )
-            .into_iter()
-            .filter(|(_, v)| v.as_str() == Some(crate::harness_switch::CLAUDE_SKILL_OVERRIDE_OFF))
-            .map(|(name, _)| name)
-            .collect(),
         }
+    }
+}
+
+/// `copy`, one of the `deployments` of its skill, as the settings of
+/// `facts`'s agent name it.
+pub(crate) fn skill_copy<'a>(
+    deployments: &[DeploymentDto],
+    copy: &'a DeploymentDto,
+    facts: &HarnessFacts,
+) -> crate::harness_switch::SkillCopy<'a> {
+    let files = |copy: &DeploymentDto| {
+        let files = copy.resolved_path.as_ref();
+        files.unwrap_or(&copy.path).clone()
+    };
+    crate::harness_switch::SkillCopy {
+        dir: &copy.path,
+        header: copy.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+        global: copy.root.scope == RootScope::Global,
+        one_of_several: deployments.iter().any(|other| {
+            other.root.scope == copy.root.scope
+                && other.root.kind != RootKind::Parked
+                && other.plugin.is_none()
+                && files(other) != files(copy)
+                && crate::harness::deployment_visible_to(other, facts)
+        }),
     }
 }
 
@@ -3060,18 +3051,6 @@ fn read_codex_skill_config(fs: &dyn ScopeFs, codex_home: &Path) -> Option<toml_e
         .read_capped(&codex_config_path(codex_home), SKILL_MD_MAX_BYTES)
         .ok()?;
     String::from_utf8(bytes).ok()?.parse().ok()
-}
-
-fn codex_skill_disabled(
-    fs: &dyn ScopeFs,
-    sources: &DisableSources,
-    dir: &Path,
-    name: &str,
-) -> bool {
-    let Some(doc) = &sources.codex_config else {
-        return false;
-    };
-    codex_disables(fs, doc, &dir.join("SKILL.md"), name)
 }
 
 /// Whether the `[[skills.config]]` rows of `doc` turn off the skill at
@@ -3215,27 +3194,22 @@ fn claude_plugin_enabled(
 
 fn native_disabled_by(
     fs: &dyn ScopeFs,
-    sources: &DisableSources,
+    settings: &crate::harness_switch::AgentSettings,
     kind: &RootKind,
-    skill_dir: &Path,
-    name: &str,
+    copy: &crate::harness_switch::SkillCopy<'_>,
 ) -> Option<DisabledBy> {
-    match kind {
-        RootKind::Harness(id) if id.as_str() == AgentId::CODEX => {
-            codex_skill_disabled(fs, sources, skill_dir, name).then_some(DisabledBy::CodexConfig)
-        }
-        RootKind::Harness(id) | RootKind::Legacy(id) if id.as_str() == AgentId::OPEN_CODE => {
-            sources
-                .opencode_skill_rules
-                .is_denied(name)
-                .then_some(DisabledBy::OpencodePermission)
-        }
-        RootKind::Harness(id) if id.as_str() == AgentId::CLAUDE_CODE => sources
-            .claude_skill_overrides_off
-            .contains(name)
-            .then_some(DisabledBy::ClaudeSkillOverrides),
-        _ => None,
-    }
+    let (RootKind::Harness(id) | RootKind::Legacy(id)) = kind else {
+        return None;
+    };
+    let by = match id.as_str() {
+        AgentId::CODEX => DisabledBy::CodexConfig,
+        AgentId::OPEN_CODE => DisabledBy::OpencodePermission,
+        AgentId::CLAUDE_CODE => DisabledBy::ClaudeSkillOverrides,
+        AgentId::PI => DisabledBy::PiSettings,
+        AgentId::GROK_BUILD => DisabledBy::GrokConfig,
+        _ => return None,
+    };
+    settings.hides(fs, id.as_str(), copy).then_some(by)
 }
 
 /// True when `path`'s components contain a contiguous `[".agents",
@@ -6421,7 +6395,7 @@ fn restore_event_with_request<R: std::borrow::Borrow<RestoreRequest>>(
 }
 
 /// Reverses the change `request` picks. When that change was one skill of
-/// a park or unpark of several skills, reverses every change of that batch
+/// a park, unpark or remove of several skills, reverses every change of that batch
 /// still in effect instead, newest first. The opposite moves form a batch of
 /// their own, so the next undo reverses all of them again.
 pub fn restore_event_and_batch(
@@ -6454,8 +6428,9 @@ fn restore_one(
 }
 
 /// Reverses each row, newest first. The answer's receipt is the first row
-/// that this call moved back. A failure stops there and names the skills
-/// not undone; the ones before it stay undone.
+/// that this call moved back. A row that cannot be reversed does not stop the
+/// others; the error names each one and why. Only a cancel or another
+/// write's lease ends the run, since every later row would fail the same.
 fn restore_rows(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6463,39 +6438,47 @@ fn restore_rows(
     force: bool,
 ) -> Result<RestoreOutcome, CoreError> {
     let mut outcomes = Vec::new();
-    for (index, (event_id, _)) in rows.iter().enumerate() {
+    let mut not_undone = Vec::new();
+    let mut first_error: Option<CoreError> = None;
+    let mut stopped = false;
+    for (event_id, skill) in rows {
+        if stopped {
+            not_undone.push(skill.0.clone());
+            continue;
+        }
         let request = RestoreRequest {
             event_id: event_id.clone(),
             force,
         };
         match restore_one(rt, ctx, &request) {
             Ok(outcome) => outcomes.push(outcome),
-            Err(mut error) => {
-                let left: Vec<&str> = rows[index..]
-                    .iter()
-                    .map(|(_, skill)| skill.0.as_str())
-                    .collect();
-                // An earlier undo may have moved some of them back already.
-                let undone: Vec<EventId> = outcomes
-                    .into_iter()
-                    .filter(|outcome| !outcome.already_restored)
-                    .map(|outcome| outcome.restore_event_id)
-                    .collect();
-                error.message = format!(
-                    "Undid {} of the {} skills that change moved, then stopped: {}. Not undone: {}.",
-                    undone.len(),
-                    rows.len(),
-                    error.message.trim_end_matches('.'),
-                    left.join(", ")
-                );
-                return Err(error.with_completed_events(undone));
+            Err(error) => {
+                let why = error.message.trim_end_matches('.');
+                not_undone.push(format!("{} ({why})", skill.0));
+                stopped = matches!(error.code, ErrorCode::Cancelled | ErrorCode::ScopeBusy);
+                first_error.get_or_insert(error);
             }
         }
+    }
+    if let Some(mut error) = first_error {
+        // An earlier undo may have moved some of them back already.
+        let undone: Vec<EventId> = outcomes
+            .into_iter()
+            .filter(|outcome| !outcome.already_restored)
+            .map(|outcome| outcome.restore_event_id)
+            .collect();
+        error.message = format!(
+            "Undid {} of the {} skills of that change. Not undone: {}.",
+            undone.len(),
+            rows.len(),
+            not_undone.join(", ")
+        );
+        return Err(error.with_completed_events(undone));
     }
     if outcomes.is_empty() {
         return Err(CoreError::new(
             ErrorCode::NotFound,
-            "No skill of that change is still moved, so there is nothing to undo.",
+            "Every skill of that change is already back, so there is nothing to undo.",
         ));
     }
     let receipt = outcomes
@@ -6574,7 +6557,9 @@ pub fn undo_effects<'a>(
                 let mut rows = Vec::new();
                 for row in store.batch(batch)? {
                     let undo = crate::ops_undo_move::undo_capability(store.as_ref(), &row)?;
-                    if undo == crate::dto::RestoreCapability::Yes {
+                    if undo == crate::dto::RestoreCapability::Yes
+                        && undone_with_batch(rt, store.as_ref(), &row)
+                    {
                         rows.push(row);
                     }
                 }
@@ -6615,8 +6600,25 @@ fn rewritten(
         .collect())
 }
 
-/// The changes of the park or unpark batch that recorded `event_id`, newest
-/// first, that finished and are not undone yet; `None` when `event_id` was
+/// Whether Undo of a batch reverses `row`: it is in effect, or it is a remove
+/// that failed or was cut off after it had deleted something.
+fn undone_with_batch(
+    rt: &Runtime,
+    store: &dyn crate::ports::HistoryStore,
+    row: &crate::events::EventRecord,
+) -> bool {
+    row.in_effect()
+        || (row.kind() == Some(crate::events::EventKind::Remove)
+            && row.reverted_by.is_none()
+            // The remove itself recorded that nothing changed; a later edit is not its work.
+            && row.payload.get(crate::events::ROLLED_BACK_PAYLOAD_KEY).is_none()
+            // A row this cannot read is tried, so its error is shown.
+            && crate::ops_remove::removal_progress(rt, store, row)
+                .map_or(true, |progress| progress.changed))
+}
+
+/// The changes of the park, unpark or remove batch that recorded `event_id`,
+/// newest first, that Undo can still reverse; `None` when `event_id` was
 /// not part of a batch. Any change of the batch finds all of them.
 fn batch_rows(
     rt: &Runtime,
@@ -6635,7 +6637,7 @@ fn batch_rows(
     let rows = store.batch(&batch)?;
     Ok(Some(
         rows.into_iter()
-            .filter(crate::events::EventRecord::in_effect)
+            .filter(|row| undone_with_batch(rt, store.as_ref(), row))
             .map(|row| (row.id, row.skill))
             .collect(),
     ))
@@ -6867,15 +6869,18 @@ fn restore_event_body(
         return Ok(outcome);
     }
     let mut recovered_inverse = inverse.clone();
+    let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
+        && target.status != crate::events::EventStatus::Done;
     if target.status == crate::events::EventStatus::Interrupted
-        && target.payload["split_copies"] == true
+        && (stopped_remove || target.payload["split_copies"] == true)
     {
         let fs = rt.ports.fs.as_ref();
         if let Some(backup) = &target.backup_dir {
             let manifest = session.store.read_manifest(backup)?;
             for entry in &manifest.entries {
                 let live = crate::events::fingerprint_path(fs, &entry.original)?;
-                if live != entry.fingerprint {
+                // A remove that was cut off had only deleted, so a missing path is its work.
+                if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
                     continue;
                 }
                 let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
@@ -7455,6 +7460,9 @@ fn restore_event_body(
             None => manifest.backup_dir.clone(),
         }),
     };
+    if let Some(batch) = ctx.batch() {
+        draft.payload["batch"] = serde_json::json!(batch.0);
+    }
     let repair_output = repair_write.as_ref().map(|_| match &original_content {
         Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
         _ => None,
@@ -7602,6 +7610,16 @@ fn restore_event_body(
                     .map_err(|e| CoreError::io(&path, e)),
                 Err(_) => Ok(()),
             },
+            // A folder a stopped remove left whole. Only for that: a fingerprint
+            // has no file modes, which another change may have to put back.
+            (None, Some(_), _)
+                if stopped_remove
+                    && crate::events::fingerprint_path(fs, &path).is_ok_and(|live| {
+                        live.as_ref().map(Fingerprint::bare_hex) == pre.as_deref()
+                    }) =>
+            {
+                Ok(())
+            }
             (None, Some(content), _) => {
                 apply_backup_content(rt, &session.guard, &path, &scoped, &content)
             }
@@ -7780,6 +7798,19 @@ fn restore_event_body(
                 unrestored.extend(required.then(|| other_path.clone()));
                 continue;
             }
+        }
+        let saved = original_manifest
+            .iter()
+            .flat_map(|manifest| &manifest.entries)
+            .find(|entry| &entry.original == other_path)
+            .and_then(|entry| entry.fingerprint.as_ref());
+        // A copy a stopped remove left whole: a write could only fail, such as in a read-only folder.
+        if stopped_remove
+            && saved.is_some()
+            && crate::events::fingerprint_path(fs, other_path)
+                .is_ok_and(|live| live.as_ref() == saved)
+        {
+            continue;
         }
         let result: Result<(), CoreError> =
             match crate::ports::confine_write_through(&rt.scope, fs, other_path) {
@@ -8045,7 +8076,7 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences, install_revision_copy};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
-pub use crate::ops_remove::{remove, remove_with_request, sweep_quarantine};
+pub use crate::ops_remove::{remove, remove_batch, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
 pub use crate::ops_update::{update, update_all, update_all_unbounded, update_split_copies};

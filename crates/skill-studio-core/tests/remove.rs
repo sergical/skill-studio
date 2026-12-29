@@ -176,8 +176,11 @@ impl ProcessSpawner for FakeNpxSpawner {
                     }
                 }
             }
-            let lock_path = cwd.join(".agents").join(".skill-lock.json");
-            if let Ok(bytes) = std::fs::read(&lock_path) {
+            for lock_path in [".agents/.skill-lock.json", "skills-lock.json"] {
+                let lock_path = cwd.join(lock_path);
+                let Ok(bytes) = std::fs::read(&lock_path) else {
+                    continue;
+                };
                 if let Ok(mut doc) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                     if let Some(skills) = doc.get_mut("skills").and_then(|v| v.as_object_mut()) {
                         skills.shift_remove(&name);
@@ -2073,11 +2076,12 @@ fn skills_sh_remove_is_refused_when_an_agent_folder_is_reached_through_a_link_ou
 
 /// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.cursor/skills`. The CLI
 /// deletes the folders, then exits nonzero. The user puts a new folder `x` in `~/.cursor/skills`
-/// and undoes the failed remove.
-/// Expectation: Undo refuses without force and leaves the new folder as it is.
-/// A failure here means a failed remove leaves Undo free to overwrite later work.
+/// and undoes the remove.
+/// Expectation: the remove counts as done, since the skill is gone. Undo refuses without force
+/// and leaves the new folder as it is.
+/// A failure here means a removed skill is reported as still there, or Undo overwrites later work.
 #[test]
-fn undo_of_a_skills_sh_remove_that_failed_after_deleting_refuses_over_a_recreated_folder() {
+fn skills_sh_remove_is_done_when_the_cli_fails_after_deleting_and_undo_keeps_a_recreated_folder() {
     let home = unique_temp_dir("remove_failed_then_recreated");
     std::fs::create_dir_all(&home).unwrap();
     let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
@@ -2092,14 +2096,10 @@ fn undo_of_a_skills_sh_remove_that_failed_after_deleting_refuses_over_a_recreate
     let cursor = home.join(".cursor/skills/x");
     write_skill_md(&cursor);
 
-    ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
+    ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
     assert!(!cursor.exists(), "the fake CLI deleted the folder");
     std::fs::create_dir_all(&cursor).unwrap();
-    std::fs::write(
-        cursor.join("replacement.txt"),
-        "written after the failure\n",
-    )
-    .unwrap();
+    std::fs::write(cursor.join("replacement.txt"), "written after the remove\n").unwrap();
     let replacement_before = folder_bytes(&cursor);
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
     let event_id = events

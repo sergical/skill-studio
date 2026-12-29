@@ -97,26 +97,38 @@ fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it
     }
 }
 
-/// Flow: turn a shared skill off for Codex from the CLI, then `undo` — both
+/// Flow: turn a project's shared skill off for pi from the CLI, then `undo` — both
 /// on a fresh turn-off and on a legacy turn-off whose park row predates the
 /// `agent_off_split` marker.
 /// Expectation: `restore` on the park row refuses and names the split event;
-/// `undo` reverses the whole turn-off: the shared copy is back and Codex has
+/// `undo` reverses the whole turn-off: the shared copy is back and pi has
 /// no copy of its own, parked or not. Failure: `undo` picks the turn-off's
-/// park step alone, which gives Codex its copy back and leaves the shared
+/// park step alone, which gives pi its copy back and leaves the shared
 /// folder split.
 #[test]
 fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
     for legacy_unmarked in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        undo_fixtures::parked_after_install(home.path(), true);
+        // A project's copy: pi has no setting for one, so its copy is parked.
+        let project = home.path().join("work");
+        let shared = project.join(".agents/skills/alpha");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(
+            shared.join("SKILL.md"),
+            "---\nname: alpha\ndescription: A project skill.\n---\nKeep this skill.\n",
+        )
+        .unwrap();
+        let cli = |home: &Path, arguments: &[&str]| {
+            let scoped = [arguments, &["--project", project.to_str().unwrap()]].concat();
+            cli(home, &scoped)
+        };
         let off = cli(
             home.path(),
             &["turn-off", "alpha", "--agent", "pi", "--confirm"],
         );
         assert_eq!(off["status"], "ok", "{off}");
         let split_id = off["event_id"].as_str().unwrap().to_owned();
-        assert!(!home.path().join(".agents/skills/alpha").exists());
+        assert!(!shared.exists());
 
         let history = cli(home.path(), &["history", "--skill", "alpha"]);
         let park_id = history["data"]
@@ -162,16 +174,11 @@ fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
 
         let undone = cli(home.path(), &["undo"]);
         assert_eq!(undone["status"], "ok", "legacy={legacy_unmarked}: {undone}");
-        assert!(
-            std::fs::read_to_string(home.path().join(".agents/skills/alpha/SKILL.md"))
-                .unwrap()
-                .contains("Keep this skill.")
-        );
-        assert!(!home.path().join(".codex/skills/alpha").exists());
-        assert!(!home
-            .path()
-            .join(".agents/skills-parked/codex/alpha")
-            .exists());
+        assert!(std::fs::read_to_string(shared.join("SKILL.md"))
+            .unwrap()
+            .contains("Keep this skill."));
+        assert!(!project.join(".codex/skills/alpha").exists());
+        assert!(!project.join(".pi/skills/alpha").exists());
     }
 }
 
