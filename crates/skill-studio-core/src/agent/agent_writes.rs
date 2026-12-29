@@ -27,7 +27,7 @@ use crate::ops::{self, MAX_BATCH_ITEMS};
 use crate::ops_agent_off::{is_link, turn_off_way, PendingLinks};
 use crate::ops_agent_switch::{exception_notes, plugin_refusal, Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
-use crate::ops_skill_links::agent_loads_copy;
+use crate::ops_skill_links::{agent_loads_copy, plugin_is_off};
 use crate::ports::{OpContext, Runtime};
 
 /// Input of `turn_off` and `turn_on`.
@@ -317,15 +317,8 @@ fn loaded<'a>(
         .iter()
         .filter(|copy| copy.root.kind != RootKind::Parked)
         .filter(|copy| only.is_none_or(|id| *id == copy.id))
-        .filter(|copy| agent_loads_copy(copy, facts) && !plugin_is_off(copy))
+        .filter(|copy| agent_loads_copy(copy, facts))
         .collect()
-}
-
-/// Whether `copy` came with a plugin that its agent has disabled.
-fn plugin_is_off(copy: &DeploymentDto) -> bool {
-    copy.plugin
-        .as_ref()
-        .is_some_and(|from| from.enabled == Some(false))
 }
 
 /// The folder whose files `copy` is: a link's target, or the copy itself.
@@ -517,7 +510,7 @@ fn plan_turn_off(
     let named = |why: &str| CoreError::new(ErrorCode::Unsupported, format!("{}: {why}", name.0));
     let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref())
         .into_iter()
-        .filter(|copy| loads_files_of(skill, copy, facts) && !plugin_is_off(copy));
+        .filter(|copy| loads_files_of(skill, copy, facts));
     let mut settings = SwitchPlan::new(true);
     let mut steps = Vec::new();
     for copy in copies {
@@ -681,7 +674,7 @@ fn plan_turn_on(
             .deployments
             .iter()
             .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
-            .find(|copy| copy.harness.as_ref() == Some(agent) && plugin_is_off(copy))
+            .find(|copy| plugin_is_off(copy, agent))
             .and_then(|copy| plugin_refusal(rt, name, copy, agent, false));
         if let Some(reason) = refused {
             return Err(CoreError::new(ErrorCode::Unsupported, reason));
