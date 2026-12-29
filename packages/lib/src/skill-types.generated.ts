@@ -3713,7 +3713,7 @@ export interface BulkTargetResult {
    */
   error: string | null;
   /**
-   * The Activity event a park or unpark wrote, which an Undo reverses.
+   * The Activity event the change wrote, which an Undo reverses.
    */
   event_id: string | null;
 }
