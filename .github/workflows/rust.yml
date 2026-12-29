@@ -114,17 +114,15 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test -p skill-studio-host --all-features
 
-  # Report-only for now: uploads the survivor list as an artifact and writes
-  # a per-module score to the job summary, but never fails the PR. The
-  # weekly job (.github/workflows/mutants.yml) has not produced a clean
-  # baseline yet, so a blocking gate here would block every open PR on
-  # pre-existing gaps (unit 5.2). `continue-on-error: true` at the job level
-  # means no step in this job, including the toolchain setup, can turn the
-  # PR red.
+  # Fails when a test misses a mutant of the changed lines, and when time runs
+  # out before every mutant ran.
   mutants-changed:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     env:
       BASE_REF: ${{ github.base_ref }}
     steps:
@@ -160,41 +158,42 @@ jobs:
         if: steps.diff.outputs.has_changes == 'true'
         with:
           tool: cargo-mutants
-      # Non-zero exit means "found a missed mutant", not "job broke"; a
-      # report-only job records that instead of failing on it. The timeout
-      # sits on this step, not the job, so a diff too large to finish in
-      # time still gets a summary instead of hanging the job's other steps.
+      # rust-cache turns incremental builds off, so each mutant compiled the
+      # whole crate again (43 s of about 71 s).
       - name: Run cargo mutants on the changed lines
         if: steps.diff.outputs.has_changes == 'true'
-        continue-on-error: true
         timeout-minutes: 30
-        run: cargo mutants --in-diff mutants-diff.txt -p skill-studio-core -p skill-studio-host --all-features --no-shuffle
+        env:
+          CARGO_INCREMENTAL: "1"
+        run: cargo mutants --in-diff mutants-diff.txt -p skill-studio-core -p skill-studio-host --all-features --no-shuffle --shard ${{ matrix.shard }}/4
       - name: Mutation score per file, or note nothing ran
         if: always()
         run: |
           {
-            echo "### cargo-mutants (changed lines)"
+            echo "### cargo-mutants (changed lines), job ${{ matrix.shard }}"
             if [ "${{ steps.diff.outputs.has_changes }}" != "true" ]; then
               echo "Diff touches neither \`crates/skill-studio-core\` nor \`crates/skill-studio-host\`; nothing to run."
             elif [ -f mutants.out/outcomes.json ]; then
-              echo "| module | caught | missed | unviable |"
-              echo "| --- | --- | --- | --- |"
+              echo "| module | caught | missed | timed out | unviable |"
+              echo "| --- | --- | --- | --- | --- |"
               while IFS= read -r f; do
                 c=$(grep -c "^$f:" mutants.out/caught.txt 2>/dev/null || true)
                 m=$(grep -c "^$f:" mutants.out/missed.txt 2>/dev/null || true)
+                t=$(grep -c "^$f:" mutants.out/timeout.txt 2>/dev/null || true)
                 u=$(grep -c "^$f:" mutants.out/unviable.txt 2>/dev/null || true)
-                echo "| $f | ${c:-0} | ${m:-0} | ${u:-0} |"
-              done < <(cat mutants.out/caught.txt mutants.out/missed.txt mutants.out/unviable.txt 2>/dev/null | cut -d: -f1 | sort -u)
-              echo ""
-              echo "Report-only: missed mutants above do not fail this job. See the \`mutants-changed-report\` artifact for the diffs cargo-mutants tried."
+                echo "| $f | ${c:-0} | ${m:-0} | ${t:-0} | ${u:-0} |"
+              done < <(cat mutants.out/caught.txt mutants.out/missed.txt mutants.out/timeout.txt mutants.out/unviable.txt 2>/dev/null | cut -d: -f1 | sort -u)
             else
-              echo "The diff touched the mutated crates, but cargo-mutants produced no report (or timed out); see the run step's log for the missing wiring."
+              echo "cargo-mutants produced no report for this job; see the run step's log."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: List the mutants no test caught
+        if: failure()
+        run: cat mutants.out/missed.txt mutants.out/timeout.txt >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: mutants-changed-report
+          name: mutants-changed-report-${{ matrix.shard }}
           path: mutants.out
           if-no-files-found: ignore
 

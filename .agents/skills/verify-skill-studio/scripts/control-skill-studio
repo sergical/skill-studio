@@ -12,6 +12,7 @@
 #   control-skill-studio track                 write the lock rows npx skills skips for a loopback pack
 #   control-skill-studio bump                  commit a new revision of every pack skill upstream
 #   control-skill-studio state                 skills on disk, lock rows, journal
+#   control-skill-studio check                 every main skill flow in its own run; exits 1 on a failure
 #   control-skill-studio cleanup               stop the server; keep only evidence/
 set -euo pipefail
 
@@ -279,6 +280,7 @@ case "${1:-}" in
   track) cmd_track ;;
   bump) cmd_bump ;;
   state) cmd_state ;;
+  check) cd "$REPO" && exec bash scripts/nightly/cli.sh ;;
   cleanup) cmd_cleanup ;;
-  *) sed -n '2,15p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac
