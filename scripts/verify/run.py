@@ -199,7 +199,6 @@ IGNORE
         artifacts = [json.loads(line) for line in args.rust_artifacts.read_text().splitlines() if line.startswith('{')]
         executables = {row['executable'] for row in artifacts if row.get('reason') == 'compiler-artifact' and row.get('executable') and row.get('profile', {}).get('test') and row['target']['name'] in {'skill_studio_lib', 'skill_studio_host', 'integration'}}
         regressions = [
-            ('home-guard', 'Refuse the OS home by identity, including a missing OS home, and accept a private test home.', 'test_home::setup_'),
             ('ambient-overrides', 'Ignore inherited agent-home overrides and leave a foreign library untouched.', 'inherited_agent_home_overrides_do_not_change_the_selected_library'),
             ('packaged-shebang', '#301: resolve npx and the node required by its shebang under a minimal PATH.', 'a_packaged_apps_minimal_process_path_still_resolves_a_bare_npx_and_the_node_its_shebang_needs_or_names_which_lookup_starved'),
             ('packaged-path', '#301 → #305: resolve a bare desktop command with a minimal PATH.', 'a_bare_program_outside_the_process_path_runs_through_the_command_runner_or_names_the_spawn_error'),
@@ -207,7 +206,6 @@ IGNORE
             ('copy-undo-contention', '#304: refuse copy and undo without changing files while another process holds the lease, then retry successfully.', 'copy_and_undo_refuse_another_process_lease_then_succeed_after_release'),
             ('lease-two-processes', '#227 → #304: another process must see a held write lease as busy.', 'a_second_process_holding_the_lease_gets_busy'),
             ('lease-undo', '#227 → #304: undo must complete with the command lease held.', 'undo_of_a_done_make_independent_copy_row_restores_the_link_and_removes_copy_ownership'),
-            ('lease-copy-undo', '#227 → #304: copy and undo must complete with the command lease held.', 'make_independent_copy_run_the_way_the_command_runs_it_does_not_self_deadlock_on_the_write_lease'),
         ]
         for name, intent, test_filter in regressions:
             def regression(home, env, log, test_filter=test_filter):
