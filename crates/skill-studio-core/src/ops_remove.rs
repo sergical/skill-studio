@@ -259,7 +259,8 @@ pub(crate) fn cli_agent_folder_backups(
         };
         // Before any fs call: the caller's link loop reads these paths next.
         if links.contains(&path)
-            || crate::skills_cli_agents::in_unpicked_openclaw_home(fs, home, &path)
+            || (matches!(scope, RootScope::Global)
+                && crate::skills_cli_agents::in_unpicked_openclaw_home(fs, home, &path))
         {
             continue;
         }

@@ -6636,6 +6636,8 @@ fn undone_with_batch(
     row.in_effect()
         || (row.kind() == Some(crate::events::EventKind::Remove)
             && row.reverted_by.is_none()
+            // The remove itself recorded that nothing changed; a later edit is not its work.
+            && row.payload.get(crate::events::ROLLED_BACK_PAYLOAD_KEY).is_none()
             // A row this cannot read is tried, so its error is shown.
             && crate::ops_remove::removal_progress(rt, store, row)
                 .map_or(true, |progress| progress.changed))
@@ -7633,6 +7635,13 @@ fn restore_event_body(
                     .map_err(|e| CoreError::io(&path, e)),
                 Err(_) => Ok(()),
             },
+            // Already as saved, such as a folder a stopped remove never reached.
+            (None, Some(_), _)
+                if restore_pre_fingerprint.as_ref().map(Fingerprint::bare_hex)
+                    == pre.as_deref() =>
+            {
+                Ok(())
+            }
             (None, Some(content), _) => {
                 apply_backup_content(rt, &session.guard, &path, &scoped, &content)
             }
@@ -7811,6 +7820,18 @@ fn restore_event_body(
                 unrestored.extend(required.then(|| other_path.clone()));
                 continue;
             }
+        }
+        let saved = original_manifest
+            .iter()
+            .flat_map(|manifest| &manifest.entries)
+            .find(|entry| &entry.original == other_path)
+            .and_then(|entry| entry.fingerprint.as_ref());
+        // Already as saved: a write could only fail, such as in a read-only folder.
+        if saved.is_some()
+            && crate::events::fingerprint_path(fs, other_path)
+                .is_ok_and(|live| live.as_ref() == saved)
+        {
+            continue;
         }
         let result: Result<(), CoreError> =
             match crate::ports::confine_write_through(&rt.scope, fs, other_path) {
