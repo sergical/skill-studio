@@ -37,6 +37,7 @@ import type { SkillCommands } from "../../store/skillCommands";
 import { useGuardedSkillUpdate } from "../../hooks/useGuardedSkillUpdate";
 import { gitWarningText } from "./skill-location-helpers";
 import { removeFromSkillPage } from "../SkillList/skill-removal";
+import type { RemovalPage } from "../SkillList/skill-removal";
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
 
 /**
@@ -361,8 +362,7 @@ export interface SkillPageActions {
  */
 export function useSkillPageActions(
   skill: InstalledSkill | null,
-  /** Leaves the page. Runs when a removal of the whole skill is confirmed, not when it is done. */
-  onRemoved: () => void,
+  page: RemovalPage,
 ): SkillPageActions {
   const addToast = useAppStore((state) => state.addToast);
   const forkSkill = useAppStore((state) => state.forkSkill);
@@ -489,7 +489,7 @@ export function useSkillPageActions(
       okLabel: choice.label,
     });
     if (!confirmed) return;
-    removeFromSkillPage(skill, choice, onRemoved);
+    removeFromSkillPage(skill, choice, page);
   };
 
   let primaryAction: SkillPageAction | null = null;

@@ -210,7 +210,6 @@ export function SkillPage({
   const openSkill = useAppStore((state) => state.openSkill);
   const activeView = useAppStore((state) => state.activeView);
   const clearSkillIntent = useAppStore((state) => state.clearSkillIntent);
-  const pageActions = useSkillPageActions(skill, onRemoveComplete);
   const [openRepairKind, setOpenRepairKind] = useState<FrontmatterRepairKind | null>(null);
 
   const { isCompareOpen, setIsCompareOpen } = useSkillCompareDialog(skill?.name);
@@ -235,6 +234,8 @@ export function SkillPage({
 
   const { deployment, deploymentUnresolved, isDeploymentBroken, skillMdPath, isPluginManaged } =
     resolveSkillPageDeployment(skill, deploymentPath ?? currentPinned.path);
+  const removalPage = { openCopy: deployment, leave: onRemoveComplete };
+  const pageActions = useSkillPageActions(skill, removalPage);
 
   const { frontmatterRepairs, isFrontmatterPreviewSettled, clearFrontmatterRepair } =
     useSkillFrontmatterRepair(deployment);
@@ -348,7 +349,7 @@ export function SkillPage({
             <SkillLocationsCard
               skill={skill}
               onCompareCopies={() => setIsCompareOpen(true)}
-              onRemoved={onRemoveComplete}
+              page={removalPage}
             />
 
             {deployment && isDeploymentBroken ? (

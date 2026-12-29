@@ -6,8 +6,8 @@
 // Undo comes with the outcome, because it needs the backup the backend writes.
 // ============================================================================
 
-import type { InstalledSkill, Toast } from "@skill-studio/lib";
-import { skillRemovalEmptiesSkill } from "../../lib/skill-lifecycle-target";
+import type { Deployment, InstalledSkill, Toast } from "@skill-studio/lib";
+import { skillRemovalEmptiesSkill, skillRemovalTakes } from "../../lib/skill-lifecycle-target";
 import type { SkillLocationRemoval } from "../../lib/skill-lifecycle-target";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
 import { addProgressToast } from "../../lib/toast";
@@ -87,26 +87,30 @@ export async function removeSkillsBehindPage(
   });
 }
 
+/** The skill page a removal is confirmed on. */
+export interface RemovalPage {
+  /** The copy whose SKILL.md the page shows, and may be editing. */
+  openCopy: Deployment | null | undefined;
+  leave: () => void;
+}
+
 /**
- * Removes one location from the skill's own page. When that leaves no copy, the page closes first,
- * through the same check for unsaved edits as any other way out; keeping the edits removes nothing.
+ * Removes one location from the skill's own page, which closes first when no copy is left. When
+ * the open copy goes, unsaved edits to it go too, so the page's check for them runs before
+ * anything else; keeping the edits removes nothing.
  */
 export function removeFromSkillPage(
   skill: InstalledSkill,
   removal: SkillLocationRemoval,
-  leavePage: () => void,
+  page: RemovalPage,
 ): void {
-  const remove = () =>
+  const remove = () => {
+    if (skillRemovalEmptiesSkill(skill, [removal])) page.leave();
     void removeSkillsBehindPage({ applicable: [skill], skipped: [] }, () => [removal]);
-  if (!skillRemovalEmptiesSkill(skill, [removal])) {
-    remove();
-    return;
-  }
-  const leaveAndRemove = () => {
-    leavePage();
-    remove();
   };
-  if (!useAppStore.getState().leaveGuard?.(leaveAndRemove)) leaveAndRemove();
+  const takesOpenCopy = page.openCopy && skillRemovalTakes(removal, page.openCopy);
+  if (takesOpenCopy && useAppStore.getState().leaveGuard?.(remove)) return;
+  remove();
 }
 
 const bulkToast = (plan: BulkPlan, result: BulkRunResult) => bulkActionToast(REMOVE, plan, result);

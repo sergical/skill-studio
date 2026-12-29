@@ -480,21 +480,27 @@ export function skillRemovalBlockedReason(skill: SkillLifecycleView): string | n
 /** One location a confirmed removal clears, and what it takes there. */
 export type SkillLocationRemoval = Pick<SkillRemovalChoice, "selection" | "preview">;
 
+/** Whether `removal` takes `deployment` away, as a folder or as a link to one. */
+export function skillRemovalTakes(
+  { selection, preview }: SkillLocationRemoval,
+  deployment: Deployment,
+): boolean {
+  return (
+    // Only uninstalling its plugin removes a plugin copy.
+    !deployment.plugin &&
+    deployment.scope === selection.scope &&
+    (selection.scope === "global" || deployment.project_path === selection.projectPath) &&
+    !preview.staying.includes(deployment)
+  );
+}
+
 /** Whether the skill has no copy left once `removals` are done, so its row and its page can go. */
 export function skillRemovalEmptiesSkill(
   skill: SkillLifecycleView,
   removals: SkillLocationRemoval[],
 ): boolean {
-  return skill.deployments.every(
-    (deployment) =>
-      // Only uninstalling its plugin removes a plugin copy.
-      !deployment.plugin &&
-      removals.some(
-        ({ selection, preview }) =>
-          deployment.scope === selection.scope &&
-          (selection.scope === "global" || deployment.project_path === selection.projectPath) &&
-          !preview.staying.includes(deployment),
-      ),
+  return skill.deployments.every((deployment) =>
+    removals.some((removal) => skillRemovalTakes(removal, deployment)),
   );
 }
 

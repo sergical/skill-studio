@@ -141,6 +141,44 @@ test("Removing the last copy while SKILL.md has unsaved edits asks first: Cancel
   await expect(skillRow(page, SKILL)).toHaveCount(0);
 });
 
+test("Removing the copy with unsaved edits asks first when another copy stays, and removing the other copy does not ask", async ({
+  page,
+}) => {
+  const skill = "prompt-caching";
+  await openSkillPage(page, skill);
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "SKILL.md" });
+  await editor.fill("My draft line.");
+  const discard = page.getByRole("alertdialog", { name: "Discard changes?" });
+  const removeHere = async (name: RegExp) => {
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    await page.getByRole("menuitem", { name }).first().click();
+  };
+
+  await removeHere(/^Remove from /);
+  await expect(toasts(page).getByText(`Removed ${skill}`)).toBeVisible();
+  await expect(editor).toHaveValue("My draft line.");
+
+  await removeHere(/^Remove global install$/);
+  await discard.getByRole("button", { name: "Cancel" }).click();
+  await expect(editor).toHaveValue("My draft line.");
+  await removeHere(/^Remove global install$/);
+  await discard.getByRole("button", { name: "Discard" }).click();
+
+  await expect(editor).toHaveCount(0);
+  await expect(skillPageTitle(page, skill)).toBeVisible();
+  const scopes = () =>
+    page.evaluate(
+      (name) =>
+        window
+          .__harness!.snapshot()
+          .skills.find((each) => each.name === name)
+          ?.deployments.map((copy) => copy.scope),
+      skill,
+    );
+  await expect.poll(scopes).toEqual(["project"]);
+});
+
 test("a skill that a plugin also ships stays on Plugins while its own copy is removed", async ({
   page,
 }) => {
