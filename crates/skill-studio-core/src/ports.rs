@@ -1850,9 +1850,10 @@ pub struct Runtime {
     pub scope: NormalizedScope,
     /// The ports every operation uses.
     pub ports: Ports,
-    /// Folders where Node.js was found new enough for the skills CLI, so a
-    /// batch asks for its version once.
-    pub(crate) node_passed_in: Arc<std::sync::Mutex<std::collections::BTreeSet<PathBuf>>>,
+    /// Per folder already asked, the Node.js version there when it is too
+    /// old for the skills CLI, so a batch asks once.
+    pub(crate) too_old_node_in:
+        Arc<std::sync::Mutex<std::collections::BTreeMap<PathBuf, Option<String>>>>,
 }
 
 impl Runtime {
@@ -1870,7 +1871,7 @@ impl Runtime {
             ports,
             fork_remote: None,
             pack_remote: None,
-            node_passed_in: Arc::default(),
+            too_old_node_in: Arc::default(),
         })
     }
 

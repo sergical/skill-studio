@@ -11,7 +11,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::install_tools::{node_too_old, GIT_MISSING, NODE_MISSING};
+use crate::install_tools::{node_too_old, node_version, GIT_MISSING, NODE_MISSING};
 use crate::ports::{OpContext, ProcessSpawner, ProcessSpec, Runtime, ToolLookup};
 use crate::skills_cli_agents::node_runs_skills_cli;
 
@@ -162,10 +162,14 @@ impl Probe<'_> {
             "Node.js",
             "Installing, updating and removing skills, and the MCP server",
         );
-        let Some(version) = self
-            .run_found("node", &["--version"])
-            .map(|out| out.trim().trim_start_matches('v').to_string())
-        else {
+        let Some(version) = self.tools.find_binary("node").and_then(|node| {
+            node_version(
+                self.spawner,
+                self.ctx.cancel.as_ref(),
+                &node,
+                Path::new("."),
+            )
+        }) else {
             return Found::without_network(check.failed(RequirementState::Missing, NODE_MISSING));
         };
         let too_old =
@@ -360,7 +364,11 @@ mod tests {
     impl ProcessSpawner for Machine {
         fn run(&self, spec: &ProcessSpec, _: &dyn CancelToken) -> Result<ProcessOutput, CoreError> {
             let key = format!("{} {}", spec.program, spec.args.join(" "));
-            let answer = self.0.get(&key).map_or("!", String::as_str);
+            let mut answer = self.0.get(&key).map_or("!", String::as_str);
+            // Without a folder, the host can answer with the Node of another project.
+            if key == "/bin/node --version" && spec.cwd.is_none() {
+                answer = "v18.0.0";
+            }
             let (status, stdout, stderr) = match answer.strip_prefix('!') {
                 Some(stderr) => (1, "", stderr),
                 None => (0, answer, ""),

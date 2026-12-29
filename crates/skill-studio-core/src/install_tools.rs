@@ -8,7 +8,7 @@ use std::path::Path;
 use crate::dto::InstallMethod;
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::RootScope;
-use crate::ports::{NeverCancel, ProcessSpec, Runtime};
+use crate::ports::{CancelToken, NeverCancel, ProcessSpawner, ProcessSpec, Runtime};
 use crate::skills_cli_agents::{node_runs_skills_cli, SKILLS_CLI_MIN_NODE};
 
 /// Shown when `npx skills` or dotagents cannot run.
@@ -56,28 +56,17 @@ pub(crate) fn require_node(rt: &Runtime) -> Result<(), CoreError> {
     Err(CoreError::new(ErrorCode::Unsupported, NODE_MISSING))
 }
 
-/// [`require_node`], and fails with [`node_too_old`] when the skills CLI
-/// does not support that Node. A Node that does not say its version is left
-/// for the CLI's own run to report. A Node that passed is not asked again.
+/// The version of `node`, such as `22.20.0`, when it runs in `cwd`. `None`
+/// when it does not run.
 ///
-/// `cwd` is the folder the CLI will run in: a version manager such as Volta
-/// or mise can start another Node in each folder.
-pub(crate) fn require_skills_cli(rt: &Runtime, cwd: &Path) -> Result<(), CoreError> {
-    require_node(rt)?;
-    let (Some(tools), Some(spawner)) = (&rt.ports.tools, &rt.ports.spawner) else {
-        return Ok(());
-    };
-    let passed = || {
-        rt.node_passed_in
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    };
-    if passed().contains(cwd) {
-        return Ok(());
-    }
-    let Some(node) = tools.find_binary("node") else {
-        return Ok(());
-    };
+/// `cwd` matters: a version manager such as Volta or mise can start another
+/// Node in each folder, and the host may answer from its cache without one.
+pub(crate) fn node_version(
+    spawner: &dyn ProcessSpawner,
+    cancel: &dyn CancelToken,
+    node: &Path,
+    cwd: &Path,
+) -> Option<String> {
     let spec = ProcessSpec {
         program: node.display().to_string(),
         args: vec!["--version".to_string()],
@@ -85,21 +74,32 @@ pub(crate) fn require_skills_cli(rt: &Runtime, cwd: &Path) -> Result<(), CoreErr
         env: Vec::new(),
         timeout_ms: 10_000,
     };
-    let version = spawner
-        .run(&spec, &NeverCancel)
-        .map(|output| output.stdout)
-        .unwrap_or_default();
-    match node_runs_skills_cli(&version) {
-        Some(false) => {
-            let found = version.trim().trim_start_matches('v');
-            return Err(CoreError::new(ErrorCode::Unsupported, node_too_old(found)));
-        }
-        Some(true) => {
-            passed().insert(cwd.to_path_buf());
-        }
-        None => {}
+    let output = spawner.run(&spec, cancel).ok()?;
+    (output.status == Some(0)).then(|| output.stdout.trim().trim_start_matches('v').to_string())
+}
+
+/// [`require_node`], and fails with [`node_too_old`] when the skills CLI
+/// does not support the Node it would run on in `cwd`. A Node that does not
+/// say its version is left for the CLI's own run to report. Each folder is
+/// asked once, so a batch does not start Node for every skill.
+pub(crate) fn require_skills_cli(rt: &Runtime, cwd: &Path) -> Result<(), CoreError> {
+    require_node(rt)?;
+    let (Some(tools), Some(spawner)) = (&rt.ports.tools, &rt.ports.spawner) else {
+        return Ok(());
+    };
+    let mut asked = rt
+        .too_old_node_in
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let too_old = asked.entry(cwd.to_path_buf()).or_insert_with(|| {
+        let node = tools.find_binary("node")?;
+        node_version(spawner.as_ref(), &NeverCancel, &node, cwd)
+            .filter(|version| node_runs_skills_cli(version) == Some(false))
+    });
+    match too_old {
+        Some(found) => Err(CoreError::new(ErrorCode::Unsupported, node_too_old(found))),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 /// Checks what `method`'s installer needs, before it runs in `cwd`.

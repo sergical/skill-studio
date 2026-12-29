@@ -1543,10 +1543,7 @@ fn tools(names: &[&str]) -> FakeToolLookup {
 /// The version found and the one needed, so the user knows what to install.
 fn assert_names_both_versions(err: &skill_studio_core::CoreError) {
     let says = err.text();
-    assert!(
-        says.contains("22.19.0") && says.contains("22.20 "),
-        "{says}"
-    );
+    assert!(says.contains("22.19.0") && says.contains("22.20"), "{says}");
 }
 
 /// A Mac with no Node.js: Packs -> Add pack showed a plan, then failed each
