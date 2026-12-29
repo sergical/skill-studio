@@ -114,6 +114,7 @@ pub(crate) fn fixture_snapshot_owning(dep_dir: &Path) -> SkillSnapshot {
         scan_partial: false,
         scan_observations: Vec::new(),
         unread_roots: Vec::new(),
+        blocked_folders: Vec::new(),
     }
 }
 

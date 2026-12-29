@@ -135,6 +135,12 @@ pub struct SkillSnapshot {
     /// partial-scan banner counts them as locations.
     #[serde(default)]
     pub unread_roots: Vec<PathBuf>,
+    /// The folders macOS keeps this app out of (`Desktop`, `Documents`,
+    /// `Downloads`) that hold one of `unread_roots` or a tracked pattern such
+    /// as `~/Documents/*`. The user can allow each one in System Settings.
+    /// See `blocked_privacy_folders`.
+    #[serde(default)]
+    pub blocked_folders: Vec<String>,
 }
 
 /// One filesystem path the background watcher should track, and whether
@@ -3007,6 +3013,51 @@ fn core_scan_with_watcher(
     }
 }
 
+/// The home folders macOS asks the user about before an app may list them.
+const PRIVACY_FOLDERS: [&str; 3] = ["Desktop", "Documents", "Downloads"];
+
+/// True when macOS refuses to list `dir` for privacy: it answers `EPERM`.
+/// Missing file permissions answer `EACCES`, which System Settings can't fix.
+fn macos_denies_listing(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_err_and(|error| error.raw_os_error() == Some(libc::EPERM))
+}
+
+/// The folder a tracked pattern lists: `~/Documents` for `~/Documents/*`.
+/// Its projects are found before the scan, so a refusal there is not in
+/// `unread_roots`.
+fn tracked_pattern_parents(home: &Path, tracked: &TrackedProjects) -> Vec<PathBuf> {
+    tracked
+        .added
+        .iter()
+        .filter(|added| tracked_projects::is_pattern(added))
+        .filter_map(|added| Some(tracked_projects::expand_home(added, home).parent()?.into()))
+        .collect()
+}
+
+/// The [`PRIVACY_FOLDERS`] that hold one of `dirs` macOS refuses to list.
+/// Paths are compared after links resolve, which needs no permission: a
+/// skill folder elsewhere can link into Documents.
+fn blocked_privacy_folders(
+    home: &Path,
+    dirs: &[PathBuf],
+    is_denied: impl Fn(&Path) -> bool,
+) -> Vec<String> {
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+    let resolve = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let dirs: Vec<PathBuf> = dirs.iter().map(|dir| resolve(dir)).collect();
+    PRIVACY_FOLDERS
+        .iter()
+        .filter(|name| {
+            let folder = resolve(&home.join(name));
+            dirs.iter()
+                .any(|dir| dir.starts_with(&folder) && is_denied(dir))
+        })
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
 /// Formats one core `Observation` for `SkillSnapshot::scan_observations`:
 /// the message, prefixed by a display of its root when it has one.
 fn describe_observation(observation: &skill_studio_core::dto::Observation) -> String {
@@ -3163,6 +3214,11 @@ fn build_snapshot_releasing(
         .map_err(|error| format!("Skill refresh could not read lock file: {error}"))?;
     let fork_registry = super::skill_fork_registry::read_fork_registry(home)
         .map_err(|error| format!("Skill refresh could not read lifecycle registry: {error}"))?;
+    let mut maybe_blocked = unread_roots.clone();
+    if let Some(tracked) = &fork_registry.projects {
+        maybe_blocked.extend(tracked_pattern_parents(home, tracked));
+    }
+    let blocked_folders = blocked_privacy_folders(home, &maybe_blocked, macos_denies_listing);
     let assembly_start = Instant::now();
     let mut skills = skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
     let assembly_ms = assembly_start.elapsed().as_millis();
@@ -3253,6 +3309,7 @@ fn build_snapshot_releasing(
         scan_partial,
         scan_observations,
         unread_roots,
+        blocked_folders,
     };
 
     let total_ms = total_start.elapsed().as_millis();
@@ -5389,6 +5446,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         }
     }
 
@@ -5849,6 +5907,40 @@ resolved_commit = "old"
             names.contains(&"beta"),
             "a skill this run did find must still publish: {names:?}"
         );
+    }
+
+    /// Flow: the user clicked Don't Allow for Documents. A project there, a
+    /// skill folder in `~/src` that links into Documents and the tracked
+    /// pattern `~/Documents/*` all need it. A folder outside the three macOS
+    /// asks about is unread too.
+    /// Expectation: the app names Documents, and only Documents.
+    /// Failure: skills go missing and the app can't say which folder to allow.
+    #[test]
+    fn blocked_privacy_folders_names_the_folder_macos_refuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let project = home.join("Documents/app/.claude/skills");
+        let linked = home.join("src/site/.claude/skills");
+        let elsewhere = home.join("src/other/.claude/skills");
+        for dir in [&project, &elsewhere, linked.parent().unwrap()] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(&project, &linked).unwrap();
+
+        let tracked = TrackedProjects {
+            added: vec!["~/Documents/*".into()],
+            ..Default::default()
+        };
+        let pattern = tracked_pattern_parents(home, &tracked).remove(0);
+
+        for unread in [project, linked, pattern] {
+            let roots = [unread, elsewhere.clone()];
+            assert_eq!(
+                blocked_privacy_folders(home, &roots, |_| true),
+                ["Documents"]
+            );
+            assert!(blocked_privacy_folders(home, &roots, |_| false).is_empty());
+        }
     }
 
     /// N2 fix: `core_scan_installed_skills`'s total-failure branch (the

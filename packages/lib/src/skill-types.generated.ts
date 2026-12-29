@@ -1216,6 +1216,13 @@ export interface SkillSnapshot {
    * partial-scan banner counts them as locations.
    */
   unread_roots: string[];
+  /**
+   * The folders macOS keeps this app out of (`Desktop`, `Documents`,
+   * `Downloads`) that hold one of `unread_roots` or a tracked pattern such
+   * as `~/Documents/*`. The user can allow each one in System Settings.
+   * See `blocked_privacy_folders`.
+   */
+  blocked_folders: string[];
 }
 /**
  * Installed skill with parsed data
