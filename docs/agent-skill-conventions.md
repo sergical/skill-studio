@@ -205,7 +205,9 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   and open sessions then need `/reload-plugins`. Skill Studio refuses with that
   command.
 - **Cursor** has no such setting, and it reads the Claude Code and Codex
-  folders too, so a skill cannot be off for Cursor alone.
+  folders too, so a skill cannot be off for Cursor alone. A copy
+  in Cursor's own folder can go off for Cursor alone only when no other agent
+  still reads it; Grok Build does until its own setting turns the skill off.
 
 Skill Studio does not write a file that chezmoi renders whole, a link, a
 read-only file or `opencode.jsonc`: it names the line to add. A chezmoi
@@ -266,16 +268,20 @@ answer is `restart`.
 
 ## Discovery paths
 
-| Agent       | Project                               | Global                                                  | Notes                                                                                                                                                                                                    |
-| ----------- | ------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Claude Code | `.claude/skills/`                     | `$CLAUDE_CONFIG_DIR/skills/` or `~/.claude/skills/`     | also plugin cache `~/.claude/plugins/cache`. Claude Code also reads nested `.claude/skills/` in subdirs; Skill Studio does not scan them yet                                                             |
-| Codex       | `.codex/skills/`                      | `~/.codex/skills/`                                      | also plugin cache `~/.codex/plugins/cache`                                                                                                                                                               |
-| OpenCode    | `.opencode/skills/` (legacy `skill/`) | `~/.config/opencode/skills/` (legacy `skill/`)          | also reads the .agents and .claude skill dirs; walks up to the git worktree root                                                                                                                         |
-| pi          | `.pi/skills/`                         | `$PI_CODING_AGENT_DIR/skills/` or `~/.pi/agent/skills/` | pi also reads root `.md` files with valid frontmatter; Skill Studio scans only `<name>/SKILL.md` folders                                                                                                 |
-| Cursor      | `.cursor/skills/`                     | `~/.cursor/skills/`                                     | also reads .agents, .claude and .codex skill dirs; Cursor plugins in ~/.cursor/plugins/{cache,local} are not scanned                                                                                     |
-| Grok Build  | `.grok/skills/`                       | `$GROK_HOME/skills/` or `~/.grok/skills/`               | also reads .agents and .claude skill dirs; project .grok/skills walks up to the repo root; Grok plugins in ~/.grok/plugins (marketplaces in ~/.grok/config.toml [[marketplace.sources]]) are not scanned |
-| Universal   | `.agents/skills/`                     | `~/.agents/skills/`                                     | Canonical deployment. Codex, OpenCode, pi, Cursor and Grok Build read it directly. Claude Code needs a symlink.                                                                                          |
-| parked      | n/a (global only)                     | `~/.agents/skills-parked/`                              | Skill Studio's own root for parked skills, global and project - see "Parking" above; excluded from coverage                                                                                              |
+| Agent       | Project                               | Global                                                  | Notes                                                                                                                                                                                                             |
+| ----------- | ------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | `.claude/skills/`                     | `$CLAUDE_CONFIG_DIR/skills/` or `~/.claude/skills/`     | also plugin cache `~/.claude/plugins/cache`. Claude Code also reads nested `.claude/skills/` in subdirs; Skill Studio does not scan them yet                                                                      |
+| Codex       | `.codex/skills/`                      | `~/.codex/skills/`                                      | also plugin cache `~/.codex/plugins/cache`                                                                                                                                                                        |
+| OpenCode    | `.opencode/skills/` (legacy `skill/`) | `~/.config/opencode/skills/` (legacy `skill/`)          | also reads the .agents and .claude skill dirs; walks up to the git worktree root                                                                                                                                  |
+| pi          | `.pi/skills/`                         | `$PI_CODING_AGENT_DIR/skills/` or `~/.pi/agent/skills/` | pi also reads root `.md` files with valid frontmatter; Skill Studio scans only `<name>/SKILL.md` folders                                                                                                          |
+| Cursor      | `.cursor/skills/`                     | `~/.cursor/skills/`                                     | also reads .agents, .claude and .codex skill dirs; Cursor plugins in ~/.cursor/plugins/{cache,local} are not scanned                                                                                              |
+| Grok Build  | `.grok/skills/`                       | `$GROK_HOME/skills/` or `~/.grok/skills/`               | also reads .agents, .claude and .cursor skill dirs; project .grok/skills walks up to the repo root; Grok plugins in ~/.grok/plugins (marketplaces in ~/.grok/config.toml [[marketplace.sources]]) are not scanned |
+| Universal   | `.agents/skills/`                     | `~/.agents/skills/`                                     | Canonical deployment. Codex, OpenCode, pi, Cursor and Grok Build read it directly. Claude Code needs a symlink.                                                                                                   |
+| parked      | n/a (global only)                     | `~/.agents/skills-parked/`                              | Skill Studio's own root for parked skills, global and project - see "Parking" above; excluded from coverage                                                                                                       |
+
+Grok Build stops reading `.claude` or `.cursor` skills when its config.toml has
+`skills = false` under `[compat.claude]` or `[compat.cursor]` (both measured
+with Grok 1.0.122). Skill Studio does not read that switch and shows them as read.
 
 Plugin caches also hold the harness's bookkeeping, which is never a plugin.
 Claude Code writes `<plugin>/<version>/.in_use/<pid>` each time one of its

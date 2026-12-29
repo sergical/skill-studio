@@ -4070,7 +4070,7 @@ export const HARNESS_CATALOG = [
       project: ".grok/skills",
     },
     readsSharedFolder: true,
-    readsFoldersOf: ["claude-code"],
+    readsFoldersOf: ["claude-code", "cursor"],
     hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,

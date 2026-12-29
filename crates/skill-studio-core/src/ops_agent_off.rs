@@ -114,7 +114,8 @@ pub(crate) fn copies_read<'a>(
 /// `agent` reads the shared folder in that scope; no reader's skills folder
 /// is a whole-folder link into it; `agent` reads no other folder the split
 /// would put a copy in (Cursor, `OpenCode`, and Grok Build also read the
-/// Claude Code folder, Cursor the Codex folder); no other reader has the
+/// Claude Code folder, Cursor the Codex folder, Grok Build the Cursor
+/// folder); no other reader has the
 /// skill off in its own settings; and nothing is parked yet for `agent`'s
 /// copy of this skill.
 ///
