@@ -187,7 +187,7 @@ pub fn restore_lock_entry(
     write_lock_document(guard, fs, scope, path, &doc)
 }
 
-/// A single CLI-owned lock row before and after an update.
+/// A single CLI-owned lock row before and after an install, update or remove.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct LockRowUndo {
     pub path: PathBuf,

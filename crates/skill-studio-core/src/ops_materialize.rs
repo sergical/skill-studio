@@ -1389,6 +1389,7 @@ fn undo_link(
         reverted_event_id: target.id.clone(),
         restored_paths: vec![link],
         also_reverted: Vec::new(),
+        agent_switch: None,
     })
 }
 

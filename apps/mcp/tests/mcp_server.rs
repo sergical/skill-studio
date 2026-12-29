@@ -1007,6 +1007,7 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
                 {"skill": "manual-only", "from": "parked/claude-code", "to": "global/claude-code", "undid": "park"},
                 {"skill": "gamma", "from": "parked", "to": "global", "undid": "park"},
             ],
+            "open_sessions": {"state": "updated"},
             "undo": "<undo>",
         })
     );
@@ -1045,6 +1046,7 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
                 {"skill": "manual-only", "from": "global/claude-code", "to": "parked/claude-code", "undid": "unpark"},
             ],
             "unchanged": [{"skill": "gamma", "why": "already undone"}],
+            "open_sessions": {"state": "updated"},
             "undo": "<undo>",
         })
     );
@@ -1429,7 +1431,8 @@ fn as_real(mut dry: serde_json::Value) -> serde_json::Value {
 /// and a turn-off for Codex.
 /// Expectation: each dry run leaves every byte under the home as it was,
 /// history included, lists the paths the change moves or removes, and
-/// answers what the real call then answers, without an undo handle.
+/// answers what the real call then answers, without an undo handle or what
+/// open sessions do.
 /// A failure means a preview changed the person's skills, or promised a
 /// change the write does not make.
 #[tokio::test]
@@ -1468,6 +1471,8 @@ async fn a_dry_run_changes_nothing_and_answers_what_the_real_write_then_does() {
             real.as_object_mut().unwrap().remove("undo"),
             Some("<undo>".into())
         );
+        // Known only once the change is made.
+        real.as_object_mut().unwrap().remove("open_sessions");
         assert_files_match_the_real_run(&dry["files"], &before, &complete_folder_tree(&home));
         assert_eq!(as_real(dry), real, "{tool}");
         undo = handle;
@@ -2418,6 +2423,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
                 "to": "off/pi",
                 "kept_by": ["claude-code", "codex", "opencode", "cursor", "grok-build"],
             }],
+            "open_sessions": {"state": "command", "command": "/reload"},
             "undo": "<undo>",
         })
     );

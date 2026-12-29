@@ -1,7 +1,7 @@
 // ============================================================================
 // Skill Studio - Bulk actions for the skill list's selection bar
 // Which selected skills each bulk action can run on (and why the rest are
-// skipped), a sequential runner, and the one toast a finished action reports.
+// skipped), and the one toast a finished action reports.
 // Each action reuses the single-skill availability rules, so the bar never
 // disagrees with the skill page.
 // ============================================================================
@@ -25,7 +25,7 @@ import {
   skillLifecycleScopes,
   skillMutableLifecycleScopes,
   skillParkVerb,
-  skillRemovalAvailability,
+  skillRemovalChoices,
   skillUpdateAvailability,
   isPluginOwnerId,
   pluginTargetKey,
@@ -100,7 +100,7 @@ function skipReason(skill: InstalledSkill, action: BulkAction): string | null {
       const scopes = skillMutableLifecycleScopes(skill);
       if (scopes.length === 0) return "no removable copy";
       // Every location must be removable, or "removed" would leave a copy behind.
-      return bulkRemovalTargets(skill).length === scopes.length ? null : "needs a specific copy";
+      return skillRemovalChoices(skill).length === scopes.length ? null : "needs a specific copy";
     }
   }
 }
@@ -136,41 +136,6 @@ export function bulkUpdateTargets(skill: InstalledSkill): LifecycleTarget[] {
     const availability = skillUpdateAvailability(managedOnly, selection);
     return availability.available && "target" in availability ? [availability.target] : [];
   });
-}
-
-/** The removal targets of a skill `planBulkAction` accepted for "remove": one per location. */
-export function bulkRemovalTargets(skill: InstalledSkill): LifecycleTarget[] {
-  return skillMutableLifecycleScopes(skill).flatMap((selection) => {
-    const availability = skillRemovalAvailability(skill, selection);
-    return availability.available ? [availability.preview.target] : [];
-  });
-}
-
-/**
- * Runs `run` for each skill one after another - every core op takes an
- * exclusive lease, so parallel calls would only queue or collide. A rejected
- * call is recorded and the rest still run.
- */
-export async function runBulkSequentially(
-  skills: InstalledSkill[],
-  run: (skill: InstalledSkill) => Promise<void>,
-  onProgress?: (current: number, total: number) => void,
-): Promise<BulkRunResult> {
-  const result: BulkRunResult = { succeeded: [], failed: [] };
-  for (const [index, skill] of skills.entries()) {
-    onProgress?.(index + 1, skills.length);
-    try {
-      // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each core op takes an exclusive lease, so the calls must not overlap
-      await run(skill);
-      result.succeeded.push(skill);
-    } catch (error) {
-      result.failed.push({
-        skill,
-        error: error instanceof Error ? error.message : "Unknown error",
-      });
-    }
-  }
-  return result;
 }
 
 /**
@@ -390,8 +355,8 @@ function skillCount(count: number): string {
   return `${count} skill${count === 1 ? "" : "s"}`;
 }
 
-/** "Parking 5 skills…" for a batched action; "Removing 2 of 5…" while removal runs one by one. */
-export function bulkProgressLabel(action: BulkAction, current: number, total: number): string {
+/** "Parking 5 skills…" while a batched action runs. */
+export function bulkProgressLabel(action: BulkAction, total: number): string {
   const verb = {
     park: "Parking",
     unpark: "Unparking",
@@ -399,9 +364,7 @@ export function bulkProgressLabel(action: BulkAction, current: number, total: nu
     update: "Updating",
     remove: "Removing",
   }[action.kind];
-  return action.kind === "remove"
-    ? `${verb} ${current} of ${total}…`
-    : `${verb} ${skillCount(total)}…`;
+  return `${verb} ${skillCount(total)}…`;
 }
 
 /** "Updating 12 of 80…" as `update_all_skills` reports each finished location. */

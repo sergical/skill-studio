@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
-use skill_studio_core::dto::{DeploymentDto, RestoreRequest, ScanRequest};
+use skill_studio_core::dto::{DeploymentDto, OpenSessions, RestoreRequest, ScanRequest};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops;
@@ -60,6 +60,12 @@ const AGENTS: [(&str, &str, &str, (&str, &str)); 5] = [
 
 fn home(tag: &str) -> std::path::PathBuf {
     let home = unique_temp_dir(tag);
+    fill_home(&home);
+    std::fs::canonicalize(home).unwrap()
+}
+
+/// Two shared skills and each agent's settings.
+fn fill_home(home: &Path) {
     for name in ["alpha", "beta"] {
         let dir = home.join(".agents/skills").join(name);
         std::fs::create_dir_all(&dir).unwrap();
@@ -75,7 +81,6 @@ fn home(tag: &str) -> std::path::PathBuf {
         std::fs::write(path, text).unwrap();
     }
     std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
-    std::fs::canonicalize(home).unwrap()
 }
 
 fn runtime(home: &Path) -> Runtime {
@@ -100,6 +105,7 @@ fn runtime_with(home: &Path, projects: Vec<PathBuf>) -> Runtime {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope, ports).unwrap()
 }
@@ -162,6 +168,15 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
 
         let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
         assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}: {off:?}");
+        // No Codex server runs in this home.
+        let open_sessions = Some(match agent {
+            "codex" | "grok-build" => OpenSessions::Restart,
+            "pi" => OpenSessions::Command {
+                command: "/reload".into(),
+            },
+            _ => OpenSessions::Updated,
+        });
+        assert_eq!(off.open_sessions, open_sessions, "{agent}: {off:?}");
         assert!(home.join(".agents/skills/alpha/SKILL.md").is_file());
         assert!(home.join(".claude/skills").is_symlink());
 
@@ -186,11 +201,131 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
 
         std::fs::write(&path, text).unwrap();
         agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
-        agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        let on = agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
+        assert_eq!(on.open_sessions, open_sessions, "{agent}: {on:?}");
         assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}: turn on");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), text, "{agent}");
         std::fs::remove_dir_all(&home).ok();
     }
+}
+
+/// A stand-in for Codex's shared server, in `home`'s own Codex folder. For
+/// each connection it answers like Codex does, with a ping and news about a
+/// session in between, and sends on what `config.toml` held when the reload
+/// request came. It refuses the reload once `config.toml` says `refuse`.
+fn codex_server(home: &Path) -> std::sync::mpsc::Receiver<String> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let config = home.join(".codex/config.toml");
+    let folder = home.join(".codex/app-server-control");
+    std::fs::create_dir_all(&folder).unwrap();
+    let listener =
+        std::os::unix::net::UnixListener::bind(folder.join("app-server-control.sock")).unwrap();
+    let (send, reloads) = std::sync::mpsc::channel();
+    let text_frame = |text: &str| {
+        let mut frame = vec![0x81, 126];
+        frame.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+        frame.extend(text.as_bytes());
+        frame
+    };
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let mut stream = BufReader::new(stream.unwrap());
+            while {
+                let mut line = String::new();
+                stream.read_line(&mut line).unwrap();
+                !line.trim().is_empty()
+            } {}
+            let head = b"HTTP/1.1 101 Switching Protocols\r\nupgrade: websocket\r\n\r\n";
+            stream.get_mut().write_all(head).unwrap();
+            let mut greeted = Vec::new();
+            let mut frame = [0; 2];
+            while stream.read_exact(&mut frame).is_ok() {
+                let mut length = usize::from(frame[1] & 0x7f);
+                if length == 126 {
+                    let mut long = [0; 2];
+                    stream.read_exact(&mut long).unwrap();
+                    length = u16::from_be_bytes(long).into();
+                }
+                let mut masked = vec![0; 4 + length];
+                stream.read_exact(&mut masked).unwrap();
+                let (mask, text) = masked.split_at(4);
+                let text: Vec<u8> = text
+                    .iter()
+                    .zip(mask.iter().cycle())
+                    .map(|(byte, mask)| byte ^ mask)
+                    .collect();
+                let Ok(request) = serde_json::from_slice::<serde_json::Value>(&text) else {
+                    continue;
+                };
+                if request["method"] != "config/batchWrite" {
+                    greeted.push(request["method"].clone());
+                }
+                let Some(id) = request.get("id") else {
+                    continue;
+                };
+                let mut answer = serde_json::json!({ "id": id, "result": {} });
+                if request["method"] == "config/batchWrite" {
+                    assert_eq!(greeted, ["initialize", "initialized"]);
+                    assert_eq!(
+                        request["params"],
+                        serde_json::json!({ "edits": [], "reloadUserConfig": true })
+                    );
+                    let settings = std::fs::read_to_string(&config).unwrap();
+                    if settings.contains("refuse") {
+                        answer = serde_json::json!({ "id": id, "error": { "code": 1 } });
+                    }
+                    send.send(settings).unwrap();
+                }
+                let mut bytes = vec![0x89, 0];
+                bytes.extend(text_frame(r#"{"method":"thread/started","params":{}}"#));
+                bytes.extend(text_frame(&answer.to_string()));
+                stream.get_mut().write_all(&bytes).unwrap();
+            }
+        }
+    });
+    reloads
+}
+
+/// Codex sessions that are open read their settings again only when asked.
+/// Turning a skill off, on, and undo each ask once the settings are saved. A
+/// Codex that refuses leaves the switch saved and the person to restart it.
+#[test]
+fn open_codex_sessions_get_each_switch() {
+    // A socket path holds about 100 characters, fewer than the usual test
+    // folder takes.
+    let short = tempfile::tempdir_in("/tmp").unwrap();
+    let home = std::fs::canonicalize(short.path()).unwrap();
+    fill_home(&home);
+    let mut rt = runtime(&home);
+    rt.ports.codex_reload = Some(Arc::new(skill_studio_host::CodexSharedServer));
+    let reloads = codex_server(&home);
+    let hides_alpha = |settings: &str| settings.contains("name = \"alpha\"");
+
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(hides_alpha(&reloads.try_recv().unwrap()));
+
+    let undo = UndoRequest {
+        handle: undo_id(&off),
+        detail: Default::default(),
+        force: false,
+        dry_run: false,
+    };
+    let undone = writes::undo(&rt, &ctx(), &undo).unwrap();
+    assert_eq!(undone.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(!hides_alpha(&reloads.try_recv().unwrap()));
+
+    agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert!(hides_alpha(&reloads.try_recv().unwrap()));
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(on.open_sessions, Some(OpenSessions::TerminalUpdated));
+    assert!(!hides_alpha(&reloads.try_recv().unwrap()));
+
+    let config = home.join(".codex/config.toml");
+    std::fs::write(&config, format!("# refuse\n{CODEX}")).unwrap();
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off.open_sessions, Some(OpenSessions::Restart));
+    assert_eq!(hidden_from(&rt), ["codex"]);
 }
 
 /// Undo puts back the choice the user had made for the skill, not the default.
@@ -403,7 +538,10 @@ fn restore_event_turns_the_skill_back_on() {
         event_id: EventId(undo_id(&off)),
         force: false,
     };
-    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    let switch = undone.agent_switch.unwrap();
+    assert_eq!((switch.agent.as_str(), switch.on), ("codex", true));
+    assert_eq!(Some(switch.open_sessions), off.open_sessions);
     assert_eq!(hidden_from(&rt), [] as [&str; 0]);
     assert!(
         ops::restore_event(&rt, &ctx(), &restore)
@@ -490,5 +628,123 @@ fn a_chezmoi_template_is_refused_and_a_modify_script_is_not() {
     );
     agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
     assert_eq!(hidden_from(&rt), ["codex"]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `gamma` in version `version` of the plugin `plug`, in `agent`'s cache.
+fn install_plugin(home: &Path, agent: &str, version: &str) {
+    let versions = home.join(format!(".{agent}/plugins/cache/mk/plug"));
+    std::fs::remove_dir_all(&versions).ok();
+    let root = versions.join(version);
+    let skill = root.join("skills/gamma");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::create_dir_all(root.join(format!(".{agent}-plugin"))).unwrap();
+    std::fs::write(
+        root.join(format!(".{agent}-plugin/plugin.json")),
+        r#"{"name":"plug"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: gamma\ndescription: a plugin's skill\n---\nBody.\n",
+    )
+    .unwrap();
+}
+
+/// Flow: the user turns off one skill of a Codex plugin, the plugin updates to
+/// a new version folder, and the user undoes the change. Only that skill goes
+/// off: the user's own `gamma` stays on in Codex, and its changes undo apart
+/// from the plugin's. Claude Code has no such setting, so its copy is refused
+/// with the command that disables the plugin, and then enables it.
+#[test]
+fn a_codex_plugin_skill_goes_off_alone_and_stays_off_when_the_plugin_updates() {
+    let home = home("agent_switch_plugin");
+    install_plugin(&home, "codex", "1.0.0");
+    install_plugin(&home, "claude", "1.0.0");
+    let own = home.join(".agents/skills/gamma");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(
+        own.join("SKILL.md"),
+        "---\nname: gamma\ndescription: the user's own\n---\nBody.\n",
+    )
+    .unwrap();
+    let rt = runtime(&home);
+    let copies = || {
+        let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+        let skill = inventory.skills.into_iter().find(|s| s.name.0 == "gamma");
+        skill.unwrap().deployments
+    };
+    let plugin_of = |agent: &str| {
+        let id = AgentId::parse_harness(agent).unwrap();
+        copies()
+            .into_iter()
+            .find(|copy| copy.plugin.is_some() && copy.harness.as_ref() == Some(&id))
+            .unwrap()
+    };
+    let off_in_codex = || -> Vec<bool> {
+        let codex = AgentId::from(AgentId::CODEX);
+        let mut off: Vec<_> = copies()
+            .into_iter()
+            .filter(|copy| copy.harness.as_ref() != Some(&AgentId::from(AgentId::CLAUDE_CODE)))
+            .map(|copy| {
+                (
+                    copy.plugin.is_some(),
+                    copy.disabled_readers.contains(&codex),
+                )
+            })
+            .collect();
+        off.sort_unstable();
+        off.into_iter().map(|(_, off)| off).collect()
+    };
+    let request = |agent: &str| AgentWriteRequest {
+        skills: vec![plugin_of(agent).id.as_str().to_owned()],
+        ..request(agent)
+    };
+
+    let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off_in_codex(), [false, true], "own copy, plugin copy");
+    install_plugin(&home, "codex", "2.0.0");
+    assert_eq!(off_in_codex(), [false, true], "after the plugin update");
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&off)),
+        force: false,
+    };
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(undone.agent_switch.unwrap().plugin.as_deref(), Some("plug"));
+    assert_eq!(off_in_codex(), [false, false], "after undo");
+
+    // The user's own `gamma` has a change of its own to undo.
+    let own_copy = copies().into_iter().find(|copy| copy.path == own);
+    let own_request = AgentWriteRequest {
+        skills: vec![own_copy.unwrap().id.as_str().to_owned()],
+        ..request("codex")
+    };
+    let own_off = agent_writes::turn_off(&rt, &ctx(), &own_request).unwrap();
+    agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
+    agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(off_in_codex(), [true, false], "only the plugin copy is on");
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&own_off)),
+        force: false,
+    };
+    let undone = ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(undone.agent_switch.unwrap().plugin, None);
+    assert_eq!(off_in_codex(), [false, false], "after undo of the own copy");
+
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap_err();
+    assert!(
+        refused.message.contains("claude plugin disable plug@mk"),
+        "{}",
+        refused.message
+    );
+    // The user runs that command, then asks for the skill back.
+    let settings = home.join(".claude/settings.json");
+    std::fs::write(&settings, r#"{"enabledPlugins":{"plug@mk":false}}"#).unwrap();
+    let refused = agent_writes::turn_on(&rt, &ctx(), &request("claude-code")).unwrap_err();
+    assert!(
+        refused.message.contains("claude plugin enable plug@mk"),
+        "{}",
+        refused.message
+    );
     std::fs::remove_dir_all(&home).ok();
 }

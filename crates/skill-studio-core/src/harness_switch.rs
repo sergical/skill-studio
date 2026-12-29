@@ -41,9 +41,10 @@ pub(crate) fn settings_file(agent: &AgentId) -> Option<&'static str> {
 }
 
 /// Whether `agent` turns a copy off in its own settings: a global one by
-/// name; Codex a project's copy too, by path.
-pub(crate) fn has_setting_for(agent: &AgentId, global: bool) -> bool {
-    settings_file(agent).is_some() && (global || agent.as_str() == AgentId::CODEX)
+/// name; Codex a project's copy too, by path, and a plugin's, as
+/// `plugin:name`.
+pub(crate) fn has_setting_for(agent: &AgentId, global: bool, from_plugin: bool) -> bool {
+    settings_file(agent).is_some() && (global && !from_plugin || agent.as_str() == AgentId::CODEX)
 }
 
 /// What an agent's setting can name a copy by.
@@ -57,6 +58,8 @@ pub struct SkillCopy<'a> {
     pub global: bool,
     /// Whether the agent reads other files of this skill beside these.
     pub one_of_several: bool,
+    /// The plugin the copy came with.
+    pub plugin: Option<&'a str>,
 }
 
 impl SkillCopy<'_> {
@@ -72,9 +75,21 @@ impl SkillCopy<'_> {
     /// folder's. Of several copies with one header name, Grok Build gives it
     /// to the first and calls the next by its folder (`dedupe_skills` in its
     /// `prompt/skills.rs`), so those have both names.
+    ///
+    /// A plugin's skill is `plugin:name` in Codex, also after an update of
+    /// the plugin moves its files. No other agent's setting reaches one:
+    /// Claude Code ignores `skillOverrides` for it (measured with Codex
+    /// 0.180.0 and Claude Code, December 2026).
     pub fn names_for(&self, agent: &str) -> Vec<String> {
         let folder = self.folder();
         let header = self.header.map(str::trim).filter(|name| !name.is_empty());
+        if let Some(plugin) = self.plugin {
+            return if agent == AgentId::CODEX {
+                vec![format!("{plugin}:{}", header.unwrap_or(folder))]
+            } else {
+                Vec::new()
+            };
+        }
         match agent {
             AgentId::CODEX => vec![header.unwrap_or(folder).to_owned()],
             AgentId::GROK_BUILD => {
@@ -161,15 +176,17 @@ impl AgentRules {
 
     /// Whether the rules hide `copy`.
     pub(crate) fn hides(&self, fs: &dyn ScopeFs, copy: &SkillCopy<'_>) -> bool {
-        copy.names_for(self.agent()).iter().all(|name| match self {
-            Self::Claude(off) => off.contains(name),
-            Self::Codex(doc) => {
-                crate::ops::codex_disables(fs, doc, &copy.dir.join("SKILL.md"), name)
-            }
-            Self::OpenCode(rules) => rules.is_denied(name),
-            Self::Pi(entries) => copy.global && pi_excludes(entries, copy.dir, name),
-            Self::Grok(disabled) => disabled.contains(name),
-        })
+        let names = copy.names_for(self.agent());
+        !names.is_empty()
+            && names.iter().all(|name| match self {
+                Self::Claude(off) => off.contains(name),
+                Self::Codex(doc) => {
+                    crate::ops::codex_disables(fs, doc, &copy.dir.join("SKILL.md"), name)
+                }
+                Self::OpenCode(rules) => rules.is_denied(name),
+                Self::Pi(entries) => copy.global && pi_excludes(entries, copy.dir, name),
+                Self::Grok(disabled) => disabled.contains(name),
+            })
     }
 }
 

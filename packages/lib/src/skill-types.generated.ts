@@ -203,6 +203,26 @@ export type FixApplied = {
    */
   event_id: string;
 };
+/**
+ * What a session that is already open does after a skill is turned off or on.
+ */
+export type OpenSessions =
+  | {
+      state: "updated";
+    }
+  | {
+      state: "terminal_updated";
+    }
+  | {
+      state: "command";
+      /**
+       * Such as `/reload`.
+       */
+      command: string;
+    }
+  | {
+      state: "restart";
+    };
 
 /**
  * Flat list of declarations. Trust and enable settings are not evaluated.
@@ -3048,6 +3068,11 @@ export interface ParkOutcome {
    * ran `park_check` first puts its git warning here.
    */
   warnings?: string[];
+  /**
+   * What the open sessions of the agent whose folder it is do now. Absent
+   * for the Universal folder, which many agents read, and when nothing moved.
+   */
+  open_sessions?: OpenSessions | null;
 }
 /**
  * Skills to park after all names pass validation.
@@ -3187,6 +3212,12 @@ export interface UnparkOutcome {
    * Where the directory now lives: the folder it was parked from.
    */
   restored_path: string;
+  /**
+   * What the open sessions of the agent whose folder it is do now. Absent
+   * for the Universal folder, which many agents read, and when the agent's
+   * own settings still turn the skill off.
+   */
+  open_sessions?: OpenSessions | null;
 }
 /**
  * Result of `park_check`.
@@ -3309,6 +3340,26 @@ export interface AgentOffOutcome {
    * these copies no longer get updates from it.
    */
   update_note: string | null;
+  /**
+   * What a session that is already open does after a skill is turned off or on.
+   */
+  open_sessions:
+    | {
+        state: "updated";
+      }
+    | {
+        state: "terminal_updated";
+      }
+    | {
+        state: "command";
+        /**
+         * Such as `/reload`.
+         */
+        command: string;
+      }
+    | {
+        state: "restart";
+      };
 }
 /**
  * Result of `turn_off_check`: what to show before the user confirms.
@@ -3381,6 +3432,91 @@ export interface AgentOnOutcome {
    * earlier turn-off had parked it.
    */
   restored_path: string | null;
+  /**
+   * What the agent's sessions that are already open do now. `None` when
+   * the skill was already on, or the agent's settings still turn it off.
+   */
+  open_sessions: OpenSessions | null;
+}
+/**
+ * Result of `restore_event`.
+ */
+export interface RestoreOutcome {
+  /**
+   * Undo pinned the restored skill because its upstream folder changed.
+   */
+  pinned_commit?: string | null;
+  /**
+   * True when a previous call already restored this event.
+   */
+  already_restored?: boolean;
+  /**
+   * History event id (ULID string).
+   *
+   * Invariant: lexical order equals creation order inside one store.
+   */
+  restore_event_id: string;
+  /**
+   * History event id (ULID string).
+   *
+   * Invariant: lexical order equals creation order inside one store.
+   */
+  reverted_event_id: string;
+  /**
+   * Paths put back.
+   */
+  restored_paths: string[];
+  /**
+   * The other changes of the same park, unpark or remove of several skills
+   * that this undo also reverted, newest first. Their paths are in
+   * `restored_paths`.
+   */
+  also_reverted?: EventId[];
+  /**
+   * Set when the undo turned a skill off or on for one agent. Of several
+   * agents, the one whose open sessions need the most from the person.
+   */
+  agent_switch?: AgentSwitched | null;
+}
+/**
+ * What an undo of a turn-off or turn-on left for the agent.
+ */
+export interface AgentSwitched {
+  /**
+   * Kebab-case harness identifier, for example `claude-code` or `opencode`.
+   *
+   * Legacy spellings are normalized at input boundaries.
+   */
+  agent: string;
+  /**
+   * The plugin whose copy it is. The user's own copy of the same name is
+   * not changed.
+   */
+  plugin?: string | null;
+  /**
+   * Whether the skill is on for it now.
+   */
+  on: boolean;
+  /**
+   * What a session that is already open does after a skill is turned off or on.
+   */
+  open_sessions:
+    | {
+        state: "updated";
+      }
+    | {
+        state: "terminal_updated";
+      }
+    | {
+        state: "command";
+        /**
+         * Such as `/reload`.
+         */
+        command: string;
+      }
+    | {
+        state: "restart";
+      };
 }
 /**
  * Result of `remove`.
@@ -3725,7 +3861,8 @@ export interface BulkTargetResult {
    */
   error: string | null;
   /**
-   * The Activity event a park or unpark wrote, which an Undo reverses.
+   * The Activity event the change wrote, which an Undo reverses. A removal
+   * that failed after it deleted something has one too.
    */
   event_id: string | null;
 }

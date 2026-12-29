@@ -117,6 +117,9 @@ export function SkillLocationRow({
   const turnOn = turnOnActionFor(row, projectPath);
   const tip = tipLines(row.conditions);
   const labelTip = labelTipFor(row);
+  // An agent can have its own copy and a plugin's copy of one skill, so the plugin's switch says so.
+  const ownFiles = row.kind === "copy" ? " copy" : row.kind === "plugin" ? " plugin" : "";
+  const switchKey = `${scopeLabel}|${row.harness}${row.kind === "plugin" ? `|${row.path}` : ""}`;
 
   return (
     <div className="grid h-9 grid-cols-[20px_minmax(0,1fr)_auto] items-center gap-3 rounded-sm px-2 hover:bg-bg-hover">
@@ -153,8 +156,8 @@ export function SkillLocationRow({
           <RowActionSwitch
             key={row.path}
             checked={false}
-            ariaLabel={`${scopeLabel} · ${row.harnessLabel}${row.kind === "copy" ? " copy" : ""}`}
-            focusKey={`${scopeLabel}|${row.harness}`}
+            ariaLabel={`${scopeLabel} · ${row.harnessLabel}${ownFiles}`}
+            focusKey={switchKey}
             title={`Off in ${row.harnessLabel}'s settings. Turn on to use it there again.`}
             action={turnOn}
             onAction={onAction}
@@ -164,8 +167,8 @@ export function SkillLocationRow({
           <RowActionSwitch
             key={row.path}
             checked
-            ariaLabel={`${scopeLabel} · ${row.harnessLabel}${row.kind === "copy" ? " copy" : ""}`}
-            focusKey={`${scopeLabel}|${row.harness}`}
+            ariaLabel={`${scopeLabel} · ${row.harnessLabel}${ownFiles}`}
+            focusKey={switchKey}
             title={`On. Turn off for ${row.harnessLabel} only.`}
             action={turnOff}
             onAction={onAction}

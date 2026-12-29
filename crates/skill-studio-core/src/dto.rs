@@ -916,6 +916,26 @@ pub struct RestoreOutcome {
     /// `restored_paths`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_reverted: Vec<EventId>,
+    /// Set when the undo turned a skill off or on for one agent. Of several
+    /// agents, the one whose open sessions need the most from the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_switch: Option<AgentSwitched>,
+}
+
+/// What an undo of a turn-off or turn-on left for the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentSwitched {
+    /// The agent.
+    pub agent: AgentId,
+    /// The plugin whose copy it is. The user's own copy of the same name is
+    /// not changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub plugin: Option<String>,
+    /// Whether the skill is on for it now.
+    pub on: bool,
+    /// What the agent's sessions that are already open do now.
+    pub open_sessions: OpenSessions,
 }
 
 /// One command's health over the rollup window (see [`crate::health::health_rollup`]):
@@ -1026,6 +1046,10 @@ pub struct ParkOutcome {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub warnings: Vec<String>,
+    /// What the open sessions of the agent whose folder it is do now. Absent
+    /// for the Universal folder, which many agents read, and when nothing moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<OpenSessions>,
 }
 
 /// Request to delete one real copy: a parked copy or a live one. Undo is in
@@ -1066,6 +1090,11 @@ pub struct UnparkOutcome {
     /// Where the directory now lives: the folder it was parked from.
     #[schemars(extend("x-untrusted" = true))]
     pub restored_path: PathBuf,
+    /// What the open sessions of the agent whose folder it is do now. Absent
+    /// for the Universal folder, which many agents read, and when the agent's
+    /// own settings still turn the skill off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<OpenSessions>,
 }
 
 /// Request to split one Universal deployment into per-harness copies.
@@ -1134,6 +1163,26 @@ pub struct AgentOffRequest {
     pub agent: AgentId,
 }
 
+// The variants go from least to most for the person to do, so the greatest of
+// several covers them all.
+/// What a session that is already open does after a skill is turned off or on.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OpenSessions {
+    /// It uses the change from its next message.
+    Updated,
+    /// It does so when it runs in the agent's own terminal app. A session that
+    /// another app runs must be restarted there.
+    TerminalUpdated,
+    /// The person types `command` in it first.
+    Command {
+        /// Such as `/reload`.
+        command: String,
+    },
+    /// The agent must be restarted.
+    Restart,
+}
+
 /// Result of `turn_off_for_agent`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentOffOutcome {
@@ -1160,6 +1209,8 @@ pub struct AgentOffOutcome {
     /// After a split: `npx skills update` updates only a Universal copy, so
     /// these copies no longer get updates from it.
     pub update_note: Option<String>,
+    /// What the agent's sessions that are already open do now.
+    pub open_sessions: OpenSessions,
 }
 
 /// Result of `turn_on_for_agent`.
@@ -1179,6 +1230,9 @@ pub struct AgentOnOutcome {
     /// earlier turn-off had parked it.
     #[schemars(extend("x-untrusted" = true))]
     pub restored_path: Option<PathBuf>,
+    /// What the agent's sessions that are already open do now. `None` when
+    /// the skill was already on, or the agent's settings still turn it off.
+    pub open_sessions: Option<OpenSessions>,
 }
 
 /// Why `turn_off_for_agent` would write nothing.

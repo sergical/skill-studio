@@ -76,6 +76,7 @@ import type {
   AgentOffCheck,
   AgentOffOutcome,
   AgentOnOutcome,
+  RestoreOutcome,
   TrackedProjects,
   UnparkOutcome,
   UpdateAllOutcome,
@@ -376,6 +377,15 @@ export async function importTrackedProjects(
  */
 export async function removeSkill(target: LifecycleTarget): Promise<RemoveOutcome> {
   return callCommand("remove_skill", { target });
+}
+
+/**
+ * `removeSkill` for many targets in one call, with one `npx skills remove` per scope and one list
+ * refresh. One result per target, in order: `error` is `null` when it was removed, and `event_id`
+ * is the Activity event an Undo reverses.
+ */
+export async function removeSkills(targets: LifecycleTarget[]): Promise<BulkTargetResult[]> {
+  return callCommand("remove_skills", { targets });
 }
 
 /**
@@ -955,13 +965,12 @@ export async function listSkillEvents(limit?: number, skill?: string): Promise<S
  * path unless `force` is set, in which case the current (drifted) content is
  * itself backed up and restorable before the inverse is applied.
  */
-/** `false` when the change was already undone and nothing moved. */
-export async function restoreSkillEvent(eventId: string, force: boolean): Promise<boolean> {
+export async function restoreSkillEvent(eventId: string, force: boolean): Promise<RestoreOutcome> {
   return callCommand("restore_skill_event", { eventId, force });
 }
 
 /**
- * Undoes many park or unpark events in one call, for a toast's Undo. One result
+ * Undoes many park, unpark or remove events in one call, for a toast's Undo. One result
  * per event, in order: `error` is `null` when it was undone.
  */
 export async function restoreSkillEvents(eventIds: string[]): Promise<BulkTargetResult[]> {

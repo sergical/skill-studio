@@ -281,6 +281,7 @@ fn runtime_with_scope(
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(scope, ports).unwrap()
 }
@@ -665,95 +666,87 @@ fn undo_after_remove_restores_the_links_and_the_provenance_state_or_names_the_mi
     }
 }
 
-/// `undo_after_skills_sh_remove_restores_the_lock_entry_byte_for_byte_or_names_the_diverging_value`
-/// (item 10, red without the fix): a `SkillsSh` removal's saved lock row -
-/// including an unknown field `InstalledSkillEntry` does not model, the same
-/// way `dismissed`/`lastSelectedAgents` show up on a real row - comes back
-/// under the skill's key as the exact JSON value it was, and a scan reads
-/// the skill as `SkillsSh` again rather than `Manual`. Catches a fix that
-/// restores only the typed `InstalledSkillEntry` fields (dropping the extra
-/// one) as well as one that never writes the lock file at all.
+/// One skill is installed globally and in a project. The user removes one of
+/// them, then runs undo, redo and undo.
+/// Fails if a step leaves that copy's own lock row wrong (unknown fields
+/// included), touches the other scope's lock file, or reorders other rows.
 #[test]
-fn undo_after_skills_sh_remove_restores_the_lock_entry_byte_for_byte_or_names_the_diverging_value()
-{
-    let home = unique_temp_dir("remove_undo_lock_entry_byte_equal");
-    std::fs::create_dir_all(&home).unwrap();
-    let rt = runtime_for(&home);
-    let skill = "lock-undo-byte-equal";
-    write_manual_universal_skill(&home, skill);
-    let agents_dir = home.join(".agents");
-    std::fs::create_dir_all(&agents_dir).unwrap();
-    let lock_path = agents_dir.join(".skill-lock.json");
-    let original_entry = serde_json::json!({
-        "source": format!("owner/{skill}"),
-        "sourceType": "github",
-        "sourceUrl": format!("https://github.com/owner/{skill}"),
-        "skillFolderHash": "deadbeef",
-        "installedAt": "2024-01-01T00:00:00Z",
-        "updatedAt": "2024-01-01T00:00:00Z",
-        // A field `InstalledSkillEntry` does not model - proves the saved
-        // value is a raw JSON copy, not a round trip through that struct.
-        "dismissed": true,
-    });
-    std::fs::write(
-        &lock_path,
-        serde_json::to_vec(&serde_json::json!({
+fn remove_undo_redo_undo_moves_the_lock_row_of_its_own_scope_only() {
+    let fixture = project_install("remove_lock_row_cycle");
+    let home = fixture.project.parent().unwrap();
+    write_skill_md(&home.join(UNIVERSAL_ROOT_RELATIVE).join("x"));
+    let row = |source: &str| {
+        serde_json::json!({
+            "source": source,
+            "sourceType": "github",
+            "sourceUrl": "https://github.com/owner/x",
+            "skillFolderHash": "deadbeef",
+            "computedHash": "deadbeef",
+            "installedAt": "2024-01-01T00:00:00Z",
+            "updatedAt": "2024-01-01T00:00:00Z",
+            "dismissed": true,
+        })
+    };
+    let locks = [
+        home.join(".agents/.skill-lock.json"),
+        fixture.project.join("skills-lock.json"),
+    ];
+    for (lock, scope) in locks.iter().zip(["global", "project"]) {
+        let doc = serde_json::json!({
             "version": 3,
-            "skills": { skill: original_entry.clone() },
-        }))
-        .unwrap(),
-    )
-    .unwrap();
-    let deployment_id = resolve_deployment_id(&rt, skill);
+            "skills": { "z": row("other/z"), "b": row("other/b"), "x": row(scope) },
+        });
+        std::fs::write(lock, serde_json::to_vec(&doc).unwrap()).unwrap();
+    }
+    let rows = || {
+        locks.each_ref().map(|lock| {
+            let doc: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(lock).unwrap()).unwrap();
+            let rows = doc["skills"].as_object().unwrap().clone();
+            rows.into_iter().collect::<Vec<_>>()
+        })
+    };
+    let installed = rows();
 
-    let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    let lock_after_remove: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
-    assert!(
-        lock_after_remove
-            .get("skills")
-            .and_then(|s| s.get(skill))
-            .is_none(),
-        "the fake CLI must have dropped the lock row before undo runs"
-    );
-
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: outcome.event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-
-    let lock_after_undo: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
-    let restored_entry = lock_after_undo.get("skills").and_then(|s| s.get(skill));
-    assert_eq!(
-        restored_entry,
-        Some(&original_entry),
-        "the restored lock entry must equal the original JSON value, unknown fields included"
-    );
-    assert_eq!(
-        resolve_owner_kind(&rt, skill),
-        LifecycleOwnerKind::SkillsSh,
-        "a scan after undo must classify the skill as skills-sh, not manual"
-    );
+    for scope in [0, 1] {
+        let mut removed = installed.clone();
+        removed[scope].pop();
+        let outcome = if scope == 0 {
+            fixture.remove_global_install()
+        } else {
+            fixture.remove_install()
+        };
+        let mut event_id = outcome.unwrap().event_id;
+        assert_eq!(rows(), removed, "remove");
+        for (step, expected) in [
+            ("undo", &installed),
+            ("redo", &removed),
+            ("undo", &installed),
+        ] {
+            let request = RestoreRequest {
+                event_id,
+                force: false,
+            };
+            event_id = ops::restore_event(&fixture.rt, &ctx(), &request)
+                .unwrap()
+                .restore_event_id;
+            assert_eq!(&rows(), expected, "{step}");
+        }
+    }
 }
 
-/// `undo_of_an_old_format_remove_event_restores_the_tree_and_writes_no_lock_entry_or_names_the_stray_write`
-/// (item 10's backward-compatibility case): a `remove` event recorded before
-/// this fix existed has no `lock_entry` in its inverse at all - hand-built
-/// here the same way `repair_and_restore.rs`'s own manifest tests hand-build
-/// a `restore_backup` row, since a real one from `ops::remove` today always
-/// carries the field. Its restore must still bring the tree back (the
-/// pre-existing guarantee), and must not write a lock entry: writing one
-/// from thin air, or panicking on the missing field, would both be wrong.
+/// The user updates Skill Studio, then undoes a remove that an older version
+/// recorded: its global lock row is in `lock_entry`, and the oldest events
+/// have none. Fails if the folder or a saved row does not come back, or if a
+/// row is made up for an event that saved none.
 #[test]
-fn undo_of_an_old_format_remove_event_restores_the_tree_and_writes_no_lock_entry_or_names_the_stray_write(
-) {
-    let home = unique_temp_dir("remove_undo_old_format_event");
+fn undo_of_a_remove_recorded_by_an_older_version_restores_the_tree_and_its_saved_lock_row() {
+    undo_old_format_remove(false);
+    undo_old_format_remove(true);
+}
+
+fn undo_old_format_remove(saved_row: bool) {
+    let home = unique_temp_dir(&format!("remove_undo_old_format_{saved_row}"));
     std::fs::create_dir_all(&home).unwrap();
     let rt = runtime_for(&home);
     let skill = "lock-undo-old-format";
@@ -761,6 +754,11 @@ fn undo_of_an_old_format_remove_event_restores_the_tree_and_writes_no_lock_entry
     mark_skills_sh(&home, skill);
     let deployment_path = home.join(UNIVERSAL_ROOT_RELATIVE).join(skill);
     let lock_path = home.join(".agents").join(".skill-lock.json");
+    let row = |path: &std::path::Path| {
+        let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        doc["skills"].get(skill).cloned()
+    };
+    let expected = saved_row.then(|| row(&lock_path).unwrap());
 
     let id = {
         let mut store = rt
@@ -780,10 +778,7 @@ fn undo_of_an_old_format_remove_event_restores_the_tree_and_writes_no_lock_entry
             .backup_paths(&guard, &id, std::slice::from_ref(&deployment_path))
             .unwrap();
         let pre_fingerprint = manifest.entries.first().and_then(|e| e.fingerprint.clone());
-        // The pre-fix shape: `op`/`path`/`pre_fingerprint`/`post_fingerprint`
-        // only, no `lock_entry` - `events::restore_backup_inverse`'s own
-        // payload before this fix added the field.
-        let inverse = serde_json::json!({
+        let mut inverse = serde_json::json!({
             "op": "restore_backup",
             "path": &deployment_path,
             "pre_fingerprint": pre_fingerprint
@@ -791,6 +786,9 @@ fn undo_of_an_old_format_remove_event_restores_the_tree_and_writes_no_lock_entry
                 .map_or_else(|| "absent".to_string(), |f| f.bare_hex().to_string()),
             "post_fingerprint": "absent",
         });
+        if let Some(value) = &expected {
+            inverse["lock_entry"] = serde_json::json!({ "skill": skill, "value": value });
+        }
         store
             .record(
                 &guard,
@@ -842,27 +840,14 @@ fn undo_of_an_old_format_remove_event_restores_the_tree_and_writes_no_lock_entry
         deployment_path.join("SKILL.md").exists(),
         "an old-format event must still restore the tree"
     );
-    let lock_after_undo: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
-    assert!(
-        lock_after_undo
-            .get("skills")
-            .and_then(|s| s.get(skill))
-            .is_none(),
-        "an old-format event has no saved row to restore, so undo must write no lock entry"
-    );
-    assert_eq!(
-        resolve_owner_kind(&rt, skill),
-        LifecycleOwnerKind::Manual,
-        "with no lock entry restored, the tree must still read as Manual"
-    );
+    assert_eq!(row(&lock_path), expected);
 }
 
 /// `undo_after_skills_sh_remove_keeps_a_lock_entry_recreated_before_the_undo_or_names_the_clobbered_row`
 /// (item 10's race guard): the skill is reinstalled - a new lock row lands
 /// under the same key - after `remove` but before the undo runs. Undo must
-/// keep that new row exactly as it is, not overwrite it with the one it
-/// saved: doing so would silently discard whatever the reinstall just
+/// refuse and keep that new row exactly as it is, not overwrite it with the
+/// one it saved: doing so would silently discard whatever the reinstall just
 /// recorded (a new source, a new hash) in favor of stale data.
 #[test]
 fn undo_after_skills_sh_remove_keeps_a_lock_entry_recreated_before_the_undo_or_names_the_clobbered_row(
@@ -901,7 +886,7 @@ fn undo_after_skills_sh_remove_keeps_a_lock_entry_recreated_before_the_undo_or_n
             force: false,
         },
     )
-    .unwrap();
+    .unwrap_err();
 
     let lock_after_undo: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
@@ -1516,6 +1501,7 @@ fn project_install(label: &str) -> ProjectInstall {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let rt = Runtime::new(&scope, ports).unwrap();
     ProjectInstall {
@@ -1529,6 +1515,19 @@ impl ProjectInstall {
     fn remove_install(
         &self,
     ) -> Result<skill_studio_core::dto::RemoveOutcome, skill_studio_core::CoreError> {
+        self.remove_where(|scope| matches!(scope, RootScope::Project(_)))
+    }
+
+    fn remove_global_install(
+        &self,
+    ) -> Result<skill_studio_core::dto::RemoveOutcome, skill_studio_core::CoreError> {
+        self.remove_where(|scope| matches!(scope, RootScope::Global))
+    }
+
+    fn remove_where(
+        &self,
+        in_scope: impl Fn(&RootScope) -> bool,
+    ) -> Result<skill_studio_core::dto::RemoveOutcome, skill_studio_core::CoreError> {
         let inventory = ops::scan(
             &self.rt,
             &ctx(),
@@ -1540,12 +1539,11 @@ impl ProjectInstall {
             .iter()
             .find(|s| s.name.0 == "x")
             .and_then(|s| {
-                s.deployments.iter().find(|d| {
-                    d.root.kind == RootKind::Universal
-                        && matches!(d.root.scope, RootScope::Project(_))
-                })
+                s.deployments
+                    .iter()
+                    .find(|d| d.root.kind == RootKind::Universal && in_scope(&d.root.scope))
             })
-            .expect("the scan lists the project install of x");
+            .expect("the scan lists the install of x");
         assert_eq!(deployment.owner_kind, LifecycleOwnerKind::SkillsSh);
         ops::remove(
             &self.rt,
