@@ -13,6 +13,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- The app asks before an update replaces your edits in a dotagents skill or a project skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
 - When `npx skills remove` stops part way, each skill it did remove is recorded as removed.
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.

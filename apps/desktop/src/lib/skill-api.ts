@@ -805,9 +805,8 @@ export async function parkSkills(targets: LifecycleTarget[]): Promise<BulkTarget
 }
 
 /**
- * Whether each update target's installed folder differs from what the install
- * recorded, in the order sent. `checked: false` means the check could not run;
- * treat it as not edited. Each verdict lists the folders an update replaces,
+ * Whether an update of each target would replace edits, in the order sent.
+ * `checked: false` means Update refuses the target itself. Each verdict lists the folders an update replaces,
  * which Update takes back.
  */
 export async function skillLocalEdits(targets: LifecycleTarget[]): Promise<LocalEditsDto[]> {

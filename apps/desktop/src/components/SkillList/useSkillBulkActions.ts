@@ -8,10 +8,12 @@
 // ============================================================================
 
 import { useState } from "react";
+import type { EditLosses } from "../../lib/skill-lifecycle-target";
 import type { ExpectedFolder, InstalledSkill } from "@skill-studio/lib";
 import { runListUpdate } from "../../hooks/skillBatchUpdates";
 import {
   EditCheckFailed,
+  NO_EDIT_LOSSES,
   editCheckFailed,
   partitionForkableSkills,
   recordCheckedFolders,
@@ -52,6 +54,7 @@ interface PendingEditedUpdate {
   edited: InstalledSkill[];
   /** The folders the edit check saw, so a copy edited while the dialog is open is left alone. */
   checkedFolders: ExpectedFolder[];
+  losses: EditLosses;
 }
 
 /** `onFinished(hadFailures)` lets the caller clear the selection unless something failed.
@@ -165,7 +168,12 @@ export function useSkillBulkActions(
       }
       if (edited.length > 0) {
         setRunning(null);
-        setPending({ plan, edited, checkedFolders: checked.folders() });
+        setPending({
+          plan,
+          edited,
+          checkedFolders: checked.folders(),
+          losses: checked.losses(),
+        });
         return;
       }
       await execute(action, plan, undefined, checked.folders());
@@ -175,11 +183,15 @@ export function useSkillBulkActions(
   };
 
   const updateAction = { kind: "update" } as const;
-  const editedChoices = partitionForkableSkills(pending?.edited ?? []);
+  const editedChoices = partitionForkableSkills(
+    pending?.edited ?? [],
+    pending?.losses ?? NO_EDIT_LOSSES,
+  );
   const updatePrompt: UpdatePrompt | null = pending && {
     skillNames: pending.edited.map((skill) => skill.name),
     canFork: editedChoices.forkable.length > 0,
     unforkableSkillNames: editedChoices.unforkable.map((skill) => skill.name),
+    reasons: pending.losses.reasons,
     fork: (unforkable = "overwrite") => {
       setPending(null);
       const forkNames = new Set(editedChoices.forkable.map((skill) => skill.name));

@@ -11,14 +11,14 @@ use std::sync::{Arc, Mutex};
 use skill_studio_core::dto::RestoreRequest;
 use skill_studio_core::dto::{InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, RootScope, SkillDestination, SkillName};
+use skill_studio_core::identity::{AgentId, ProjectRef, RootScope, SkillDestination, SkillName};
 use skill_studio_core::install_tools;
 use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
 use skill_studio_core::pack::{PackRemote, RemoteError, RemotePack, RemoteSkill};
 use skill_studio_core::pack::{PackShowRequest, RemoteState};
 use skill_studio_core::pack_action::{
     PackActionReport, PackAddRequest, PackRemoveRequest, PackStepState, PackSwitchSourceRequest,
-    PackUpdateRequest,
+    PackUpdateRequest, EDITED,
 };
 use skill_studio_core::ports::{
     CancelToken, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
@@ -943,6 +943,72 @@ fn pack_update_keeps_an_edited_dotagents_skill_until_asked_to_overwrite_it() {
         "{asked:?}"
     );
     assert_eq!(cli.calls().len(), 1, "{:?}", cli.calls());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a person clicks Update in the app on dotagents' `foo` and on a
+/// project's `beta` after they edited `beta` and `foo`'s sibling `bar`.
+/// Expectation: the app hears of both edits before anything runs, in the words
+/// a pack update skips a skill with, and of none once the text is as published.
+/// Failure means the app's Update replaces a person's text without a question.
+#[test]
+fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
+    let home = home("update_losses");
+    let project = home.join("proj");
+    write_skill(&home, "foo");
+    write_skill(&home, "bar");
+    dotagents_owns(&home, &[("foo", "other/pack"), ("bar", "other/pack")]);
+    write_skill(&project, "beta");
+    let beta = project.join(".agents/skills/beta");
+    let hash = skill_studio_core::pack::skills_cli_folder_hash(&RealFs::new(), &beta).unwrap();
+    let row =
+        serde_json::json!({"source": "owner/pack", "sourceType": "github", "computedHash": hash});
+    let lock = serde_json::json!({"version": 1, "skills": {"beta": row}});
+    std::fs::write(project.join("skills-lock.json"), lock.to_string()).unwrap();
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let rt = runtime_in(&scope, &home, FakeSkillsCli::new(&home));
+    let request = |skill: &str, method, scope| skill_studio_core::dto::UpdateRequest {
+        skill: SkillName(skill.into()),
+        method,
+        scope,
+        files: Vec::new(),
+        source: None,
+        ref_pin: None,
+        expected_folders: None,
+    };
+    let requests = [
+        request("foo", InstallMethod::Dotagents, RootScope::Global),
+        request(
+            "beta",
+            InstallMethod::SkillsSh,
+            RootScope::Project(ProjectRef(project)),
+        ),
+    ];
+    let reasons = || {
+        let losses = ops::update_losses(&rt, &ctx(), &requests).unwrap();
+        losses
+            .into_iter()
+            .map(|loss| loss.reasons)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reasons(), [Vec::<String>::new(), Vec::new()]);
+
+    for skill in [home.join(".agents/skills/bar"), beta] {
+        let file = skill.join("SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text + "Mine.\n").unwrap();
+    }
+    let [foo, beta] = &reasons()[..] else {
+        panic!("one answer per request")
+    };
+    assert!(
+        foo.len() == 1 && foo[0].ends_with("the local edits in bar"),
+        "{foo:?}"
+    );
+    assert_eq!(beta, &[EDITED]);
     std::fs::remove_dir_all(&home).ok();
 }
 

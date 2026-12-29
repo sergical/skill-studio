@@ -628,6 +628,16 @@ impl InstalledPacks {
             .map(|entry| (entry.name.as_str(), &entry.scope))
     }
 
+    /// Scope and name of each skill whose files differ from the recorded ones.
+    pub(crate) fn edited(&self) -> BTreeSet<(RootScope, String)> {
+        self.packs
+            .iter()
+            .flat_map(|(_, entries)| entries)
+            .filter(|entry| entry.edited == Some(true))
+            .map(|entry| (entry.scope.clone(), entry.name.clone()))
+            .collect()
+    }
+
     /// The report, with what each source has when `sources` can ask it.
     pub(crate) fn report(
         self,

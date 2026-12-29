@@ -575,15 +575,29 @@ pub struct LifecycleTarget {
     pub owner_id: Option<String>,
 }
 
-/// Whether one update target's installed folder differs from what the
-/// install recorded, so the UI can warn before Update overwrites the edit.
+/// What an update replaces beyond the skill's own edits. A dotagents update
+/// rewrites all its skills, so it can replace edits in others.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct UpdateLossDto {
+    /// The skill to update.
+    pub skill_name: String,
+    /// Everything the update would replace, without a final period.
+    pub reason: String,
+}
+
+/// Whether an update of one target would replace edits, so the UI can ask
+/// first.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct LocalEditsDto {
-    /// True only when the check ran and the folder differs from the lock hash.
+    /// True when the update would replace edits, or files that could not be
+    /// compared with their source.
     pub edited: bool,
-    /// False when the check could not run (no lock hash, project scope, a
-    /// dotagents or other owner, an unreadable folder); `edited` is then false.
+    /// False when Update does not take this target, so nothing was compared;
+    /// `edited` is then false.
     pub checked: bool,
+    /// Set when it is more than edits to the skill itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub other_loss: Option<UpdateLossDto>,
     /// The folders an update of this target replaces, as they are now. Update
     /// takes them back as its `approved_folders` and refuses a folder that is
     /// not among them or differs by then.

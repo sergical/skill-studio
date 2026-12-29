@@ -1,6 +1,6 @@
 // ============================================================================
-// UpdateOverwritesEditsDialog - the confirm step before Update replaces a
-// skills.sh skill the user edited. Offers a fork (keep the edits, merge the
+// UpdateOverwritesEditsDialog - the confirm step before Update replaces
+// files the user edited. Offers a fork (keep the edits, merge the
 // update in) ahead of the overwrite. Used for one skill and for "Update all".
 // ============================================================================
 
@@ -21,6 +21,8 @@ export interface UpdatePrompt {
   /** False when none of the edited skills can be forked here. */
   canFork: boolean;
   unforkableSkillNames: string[];
+  /** By skill name, what an update replaces beyond the skill's own edits. */
+  reasons: ReadonlyMap<string, string>;
   fork: (unforkable?: "skip" | "overwrite") => void;
   overwrite: () => void;
   cancel: () => void;
@@ -34,16 +36,31 @@ function forkCopy(skillNames: string[], isBulk: boolean): string {
   return `You changed ${skillNames.join(", ")} after you installed ${pronoun}. Fork ${pronoun} to keep your edits and merge the update in, or overwrite your edits with the new version.`;
 }
 
-function noForkCopy(skillNames: string[], isBulk: boolean): string {
-  const names = isBulk ? skillNames.join(", ") : skillNames[0];
-  return `You changed ${names} after you installed ${isBulk && skillNames.length > 1 ? "them" : "it"}. ${isBulk && skillNames.length > 1 ? "They" : "It"} cannot be forked here. Fork requires a shared Global folder with no independent agent copies. Updating will overwrite your edits.`;
+const FORK_LIMIT =
+  "Fork works only for a skills.sh skill in the shared Global folder, with no independent agent copies.";
+
+/** `names` cannot be forked. One with a reason says it; the others were edited themselves. */
+function noForkCopy(names: string[], reasons: ReadonlyMap<string, string>): string {
+  const edited = names.filter((name) => !reasons.has(name));
+  const [it, cannot] = edited.length === 1 ? ["it", "It"] : ["them", "They"];
+  return [
+    ...(edited.length > 0
+      ? [
+          `You changed ${edited.join(", ")} after you installed ${it}. ${cannot} cannot be forked here. ${FORK_LIMIT}`,
+        ]
+      : []),
+    ...names.flatMap((name) => (reasons.has(name) ? [`${name}: ${reasons.get(name)}.`] : [])),
+  ].join(" ");
 }
+
+const NO_REASONS: ReadonlyMap<string, string> = new Map();
 
 export function UpdateOverwritesEditsDialog({
   skillNames,
   isBulk,
   canFork,
   unforkableSkillNames = [],
+  reasons = NO_REASONS,
   onFork,
   onOverwrite,
   onCancel,
@@ -54,6 +71,7 @@ export function UpdateOverwritesEditsDialog({
   isBulk: boolean;
   canFork: boolean;
   unforkableSkillNames?: string[];
+  reasons?: ReadonlyMap<string, string>;
   onFork: (unforkable: "skip" | "overwrite") => void;
   onOverwrite: () => void;
   onCancel: () => void;
@@ -66,10 +84,12 @@ export function UpdateOverwritesEditsDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>Update will replace your edits</AlertDialogTitle>
           <AlertDialogDescription>
-            {canFork ? forkCopy(forkableNames, isBulk) : noForkCopy(skillNames, isBulk)}
+            {canFork
+              ? forkCopy(forkableNames, isBulk)
+              : `${noForkCopy(skillNames, reasons)} Updating will overwrite your edits.`}
             {canFork &&
               unforkableSkillNames.length > 0 &&
-              ` ${unforkableSkillNames.join(", ")} cannot be forked here. Fork requires a shared Global folder with no independent agent copies. Skip ${unforkableSkillNames.length === 1 ? "it" : "them"}, or overwrite ${unforkableSkillNames.length === 1 ? "its" : "their"} edits.`}
+              ` ${noForkCopy(unforkableSkillNames, reasons)} Skip ${unforkableSkillNames.length === 1 ? "it" : "them"}, or overwrite the edits.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

@@ -2005,8 +2005,8 @@ export function installMockTauri(
           return targets.map(() => ({ error: null, event_id: null }));
         }
         case "skill_local_edits": {
-          // Only a Global skills.sh copy can be compared with what was installed, as in
-          // skill_local_edits.rs; every copy still reports the folders its update replaces.
+          // As in skill_local_edits.rs: a dotagents update also replaces the edits in the other
+          // skills it rewrites, and says so.
           return z
             .array(lifecycleTarget)
             .parse(payload.targets)
@@ -2014,11 +2014,23 @@ export function installMockTauri(
               const name = skillNameForTarget(target);
               const copy = updateCopy(target, name);
               if (!copy) return { edited: false, checked: false, folders: [] };
-              const checked = copy.owner_kind === "skills-sh" && copy.scope === "global";
+              const folders = replacedFolders(name, copy);
+              const edited = folders.filter((path) => editedOutsideApp.has(`${path}/SKILL.md`));
+              const others = edited.flatMap((path) => {
+                const other = path.slice(path.lastIndexOf("/") + 1);
+                return other === name ? [] : [other];
+              });
               return {
-                edited: checked && editedOutsideApp.has(`${copy.path}/SKILL.md`),
-                checked,
-                folders: replacedFolders(name, copy).map(checkedFolder),
+                edited: edited.length > 0,
+                checked: true,
+                other_loss:
+                  others.length > 0
+                    ? {
+                        skill_name: name,
+                        reason: `dotagents updates all its skills at once, and that would overwrite the local edits in ${others.join(", ")}`,
+                      }
+                    : undefined,
+                folders: folders.map(checkedFolder),
               };
             });
         }
