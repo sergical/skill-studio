@@ -784,7 +784,8 @@ fn write_in(dir: &Path, file: &str, text: &str) {
 /// Flow: a person turns `alpha` off for `OpenCode`, twice, while another
 /// file `OpenCode` reads allows it: for its `build` agent alone, or for the
 /// whole git repository above the project, also when the person opened that
-/// project through a link to a folder elsewhere.
+/// project through a link to a folder elsewhere, or when the project's own
+/// settings file is a link to the person's.
 /// Expectation: both answers name who still loads it, where, and the file,
 /// as real `OpenCode` 2.6.7 does; the scan calls it off only when none of
 /// its agents loads it.
@@ -822,11 +823,22 @@ fn turning_off_for_opencode_names_its_agent_or_the_repo_that_still_has_the_skill
             "link/pkg",
             true,
         ),
+        (
+            "repo/opencode.json",
+            OPENCODE_ALLOWS,
+            "OpenCode",
+            "repo/linked",
+            true,
+        ),
     ] {
         let home = home("agent_switch_opencode_agents");
         std::fs::create_dir_all(home.join("repo/pkg")).unwrap();
         std::fs::create_dir_all(home.join("link")).unwrap();
         std::os::unix::fs::symlink("../repo/pkg", home.join("link/pkg")).unwrap();
+        // This project's settings file is a link to the person's own.
+        std::fs::create_dir_all(home.join("repo/linked")).unwrap();
+        let own = home.join(OPENCODE_DIR).join("opencode.json");
+        std::os::unix::fs::symlink(own, home.join("repo/linked/opencode.json")).unwrap();
         let project = home.join(if place.is_empty() { "repo/pkg" } else { place });
         write_in(&home, file, text);
         let rt = runtime_with(&home, vec![project]);

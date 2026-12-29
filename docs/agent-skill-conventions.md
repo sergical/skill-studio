@@ -192,7 +192,8 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   1. `opencode.json` and `opencode.jsonc` in the user's config folder.
   2. The same two in each folder from `/` down to that folder. The top of the
      git repository does not stop it, so a repository's file counts in every
-     folder below, and `~/opencode.json` in every project under the home. For a
+     folder below, and `~/opencode.json` in every project under the home. One
+     that links to a file under 1 is skipped; a link to any other file counts. For a
      project opened through a link, OpenCode goes up from the real folder, not
      from the link.
   3. `.opencode/opencode.json` and `.jsonc`, in the same folders. An `.opencode`

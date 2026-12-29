@@ -374,8 +374,9 @@ impl AgentSettings {
     /// config folder, which holds `own_file`; then `opencode.json` and
     /// `.jsonc` in each folder from the root down to the real one where it
     /// runs, past the top of the git repository; then the `.opencode` folder in each of
-    /// those, but not one that leads to the config folder, which it read
-    /// already (measured with 2.6.7). With each the folder it is for, and the
+    /// those. A folder's file that leads to the user's own, and an `.opencode`
+    /// that leads to the config folder, it does not read again; any other link
+    /// it does (measured with 2.6.7). With each the folder it is for, and the
     /// name of the agent a Markdown file is about.
     fn opencode_files(
         &self,
@@ -394,12 +395,19 @@ impl AgentSettings {
             .flat_map(|config| opencode_config::files_in(fs, config))
             .map(|(path, agent)| (None, path, agent))
             .collect();
+        let settings = files.iter().filter(|(_, _, agent)| agent.is_none());
+        let users: Vec<_> = settings
+            .filter_map(|(_, path, _)| fs.canonicalize(path).ok())
+            .collect();
         for folder in &folders {
             for path in [
                 opencode_config::opencode_json_path(folder),
                 opencode_config::opencode_jsonc_path(folder),
             ] {
-                files.push((Some(folder.to_path_buf()), path, None));
+                let real = fs.canonicalize(&path);
+                if real.is_ok_and(|real| !users.contains(&real)) {
+                    files.push((Some(folder.to_path_buf()), path, None));
+                }
             }
         }
         for folder in folders {
