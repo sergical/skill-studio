@@ -134,11 +134,8 @@ fn gather_with_steps(
     steps.push(step(clock, "installed_scan", started));
     steps.extend(steps_inside("installed_scan", ctx.take_steps()));
     let inventory = scanned?;
-    let mut notes = Vec::new();
+    let mut notes = inventory.unread_notes();
     let mut partial = inventory.completeness == Completeness::Partial;
-    if partial {
-        notes.push("Some skill folders could not be read.".to_owned());
-    }
 
     let now = rt.ports.clock.now();
     let started = clock.monotonic();

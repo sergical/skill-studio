@@ -665,7 +665,8 @@ pub fn discover_skill_projects(home: &Path) -> Vec<PathBuf> {
 /// history (Codex config, Claude Code and pi transcripts, Cursor workspace
 /// storage, `OpenCode`'s project records, and Grok Build's session folders),
 /// filtered to directories that exist and have at least one first-class
-/// agent's skill dir, or a setting about skills. Sorted and deduped.
+/// agent's skill dir, or a setting about skills that counts there. Sorted and
+/// deduped.
 fn discover_skill_projects_from(home: &Path, sources: &DiscoverySources) -> Vec<PathBuf> {
     discover_with_roots(home, sources, None)
 }
@@ -696,18 +697,19 @@ fn discover_with_roots(
         paths.extend(discovered);
     }
 
-    paths
+    let (mut found, others): (Vec<_>, Vec<_>) = paths
         .into_iter()
-        .filter(|p| {
-            p.exists()
-                && !is_studio_scratch_path(home, p)
-                && !is_home_root(home, p)
-                && (SKILL_DIR_MARKERS
-                    .iter()
-                    .any(|marker| p.join(marker).exists())
-                    || skill_studio_core::harness_switch::project_sets_skills(&RealFs, p))
-        })
-        .collect()
+        .filter(|p| p.exists() && !is_studio_scratch_path(home, p) && !is_home_root(home, p))
+        .partition(|p| {
+            SKILL_DIR_MARKERS
+                .iter()
+                .any(|marker| p.join(marker).exists())
+        });
+    found.extend(skill_studio_core::harness_switch::folders_with_settings(
+        &RealFs, home, &others,
+    ));
+    found.sort();
+    found
 }
 
 /// `ProjectDiscovery` backed by the harness project histories under the home
@@ -1203,29 +1205,46 @@ mod tests {
 
     #[test]
     fn projects_without_a_skill_dir_count_only_for_a_setting_about_skills() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path();
-        let project = home.join("no-skills-here");
-        fs::create_dir_all(&project).unwrap();
-        fs::write(project.join("opencode.json"), r#"{"model":"x"}"#).unwrap();
-
-        fs::create_dir_all(home.join(".codex")).unwrap();
-        fs::write(
-            home.join(".codex/config.toml"),
-            format!(
-                "[projects.\"{}\"]\ntrusted = true\n",
-                project.to_string_lossy()
-            ),
-        )
-        .unwrap();
-
-        assert!(discover_skill_projects(home).is_empty());
-
-        // A file that is cut off may hold such a setting too.
         let allow = r#"{"permission":{"skill":{"alpha":"allow"}}}"#;
-        for text in [allow, &allow[..20]] {
-            fs::write(project.join("opencode.json"), text).unwrap();
-            assert_eq!(discover_skill_projects(home), [project.as_path()], "{text}");
+        let on = r#"{"skillOverrides":{"alpha":"on"}}"#;
+        let (open, claude) = ("repo/opencode.json", "repo/.claude/settings.local.json");
+        // The file, its text, and the folders of `repo` and its worktree that count.
+        let cases: [(&str, &str, &[&str]); 6] = [
+            (open, r#"{"model":"x"}"#, &[]),
+            // One of OpenCode's agents that says nothing about skills.
+            (
+                open,
+                r#"{"agent":{"build":{"model":"x"},"mine":{"color":"red"}}}"#,
+                &[],
+            ),
+            // A person works in `pkg`, and the setting is at the top.
+            (open, allow, &["repo", "repo/pkg"]),
+            // A file that is cut off may hold such a setting too.
+            (open, &allow[..20], &["repo", "repo/pkg"]),
+            // Claude Code reads the main checkout's file in a worktree too.
+            (claude, on, &["repo", "repo/pkg", "worktree"]),
+            // What counts in the whole home is no setting of a project.
+            ("opencode.json", allow, &[]),
+        ];
+        for (file, text, expected) in cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path();
+            let write = |file: &str, text: &str| {
+                fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
+                fs::write(home.join(file), text).unwrap();
+            };
+            let folders = ["repo", "repo/pkg", "worktree"].map(|folder| home.join(folder));
+            for folder in &folders {
+                fs::create_dir_all(folder).unwrap();
+            }
+            write("repo/.git/worktrees/w/commondir", "../..");
+            write("worktree/.git", "gitdir: ../repo/.git/worktrees/w");
+            let known = folders.map(|folder| format!("[projects.{folder:?}]\ntrusted = true\n"));
+            write(".codex/config.toml", &known.concat());
+            write(file, text);
+
+            let expected: Vec<_> = expected.iter().map(|folder| home.join(folder)).collect();
+            assert_eq!(discover_skill_projects(home), expected, "{file}: {text}");
         }
     }
 

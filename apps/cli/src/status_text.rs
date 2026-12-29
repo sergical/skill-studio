@@ -40,7 +40,9 @@ pub(super) fn status_text(report: &StatusReport, one_project: bool, view: &View<
         view.style.bold(&verdict)
     );
     if report.partial() {
-        out.push_str("Some folders or history could not be read, so counts may be low.\n");
+        out.push_str(
+            "Some folders, settings files or history could not be read, so counts may be low.\n",
+        );
     }
     for (title, names) in [
         ("May be malicious", &report.may_be_malicious),
@@ -60,7 +62,7 @@ pub(super) fn status_text(report: &StatusReport, one_project: bool, view: &View<
         row("What is wrong with each skill", "diagnose");
     }
     if report.unread_folders {
-        row("Which folders could not be read", "diagnose");
+        row("Which folders or files could not be read", "diagnose");
     }
     if report.unread_history {
         row("Which history could not be read", "usage");

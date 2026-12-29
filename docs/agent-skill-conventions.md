@@ -210,7 +210,9 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   below it, or the one in the home folder.
 - **Where it shows.** The scan names such a file on the project's own copy, and
   a turn-off, a turn-on and undo name each project where they do not hold. A
-  project with such a setting counts as a project also without a skills folder.
+  folder where an agent reads such a setting counts as a project also without a
+  skills folder, and also when the file is in a folder above it or in the main
+  checkout (`harness_switch::files_read` is the one list of those files).
   The scan does not yet say what a project's settings do to a global copy.
 - **A settings file that cannot be read** makes the scan partial, and the scan
   names it. So does the answer to a change for that agent. Every agent reads

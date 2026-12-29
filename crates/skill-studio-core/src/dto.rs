@@ -345,7 +345,23 @@ pub struct Inventory {
     pub timings: Vec<Timing>,
 }
 
+/// Starts the observation about a settings file that could not be read.
+pub(crate) const UNREAD_SETTINGS: &str = "Could not read the settings in ";
+
 impl Inventory {
+    /// What this scan could not read, for a person: each settings file by its
+    /// name, and one note for the skill folders.
+    pub fn unread_notes(&self) -> Vec<String> {
+        let said = self.observations.iter().map(|each| &each.message);
+        let settings = said.filter(|message| message.starts_with(UNREAD_SETTINGS));
+        let mut notes: Vec<_> = settings.cloned().collect();
+        let has_all_roots = !notes.is_empty() && notes.len() == self.unread_roots.len();
+        if self.completeness == Completeness::Partial && !has_all_roots {
+            notes.push("Some skill folders could not be read.".to_owned());
+        }
+        notes
+    }
+
     /// A missing match is conclusive only when the scan could read every requested root.
     pub fn missing_target(&self, target: impl std::fmt::Display) -> crate::CoreError {
         match self.completeness {

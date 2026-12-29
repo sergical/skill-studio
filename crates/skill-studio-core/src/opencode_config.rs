@@ -175,6 +175,12 @@ impl OpencodeRules {
         })
     }
 
+    /// Whether the file has a rule about skills. One of `OpenCode`'s agents
+    /// with only a model or a color has none.
+    pub(crate) fn has_rules(&self) -> bool {
+        !self.general.is_empty() || self.agents.iter().any(|agent| !agent.rules.is_empty())
+    }
+
     /// Whether the file says nothing that could decide a skill.
     pub(crate) fn is_empty(&self) -> bool {
         self.general.is_empty() && self.agents.is_empty()

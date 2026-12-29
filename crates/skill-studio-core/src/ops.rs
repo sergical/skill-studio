@@ -26,7 +26,7 @@ use crate::dto::{
     Issue, IssueKind, ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest,
     ParkOutcome, ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
     RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, Timing,
-    UnparkOutcome, UnparkRequest,
+    UnparkOutcome, UnparkRequest, UNREAD_SETTINGS,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::events::{EventFilter, UndoOrigin};
@@ -1065,7 +1065,7 @@ fn scan_inventory(
         unread_roots.push(file.clone());
         observations.push(Observation {
             root: None,
-            message: format!("could not read the settings in {}: {why}", file.display()),
+            message: format!("{UNREAD_SETTINGS}{}: {why}.", file.display()),
         });
     }
     for skill in skills.values_mut() {

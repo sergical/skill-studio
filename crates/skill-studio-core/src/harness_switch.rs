@@ -30,7 +30,7 @@ pub(crate) const CLAUDE_SKILL_OVERRIDE_OFF: &str = "off";
 /// `OpenCode` 2.6.7 and pi 1.12.0). Codex and Grok Build take no such setting
 /// from a project. An agent's own home variable (`CODEX_HOME`, `GROK_HOME`,
 /// ...) moves the first; the caller resolves that. Two agents read more:
-/// [`AgentSettings::opencode_files`] and [`claude_shared_file`].
+/// [`opencode_files`] and [`claude_shared_file`].
 pub const AGENT_SETTINGS_FILES: [(&str, &str, &[&str]); 5] = [
     (
         AgentId::CLAUDE_CODE,
@@ -88,20 +88,81 @@ pub(crate) fn claude_shared_file(fs: &dyn ScopeFs, home: &Path, project: &Path) 
     (main != project && main != home).then(|| main.join(CLAUDE_LOCAL))
 }
 
-/// Whether an agent finds a setting about skills in the project at `dir`, so
-/// the project matters also when it holds no skill. A file that cannot be read
-/// may hold one.
-pub fn project_sets_skills(fs: &dyn ScopeFs, dir: &Path) -> bool {
-    AGENT_SETTINGS_FILES.iter().any(|(agent, _, files)| {
-        let mut files: Vec<_> = files.iter().map(|file| (dir.join(file), None)).collect();
-        if *agent == AgentId::OPEN_CODE {
-            files.extend(opencode_config::files_in(fs, &dir.join(".opencode")));
+/// Those of `folders` where an agent reads a setting about skills that it does
+/// not read in `home`, so the folder matters also when it holds no skill. The
+/// file can be in a folder above. One that cannot be read may hold such a
+/// setting.
+pub fn folders_with_settings(
+    fs: &dyn ScopeFs,
+    home: &Path,
+    folders: &[PathBuf],
+) -> BTreeSet<PathBuf> {
+    let real = |path: &PathBuf| fs.canonicalize(path).ok();
+    let folders: Vec<_> = folders
+        .iter()
+        .filter_map(|folder| Some((folder, real(folder)?)))
+        .collect();
+    let Ok(home) = fs.canonicalize(home) else {
+        return BTreeSet::new();
+    };
+    let places: Vec<&Path> = folders.iter().map(|(_, real)| real.as_path()).collect();
+    let mut found = BTreeSet::new();
+    for (agent, own_file, _) in AGENT_SETTINGS_FILES {
+        // Many folders can share one file above them.
+        let mut known = HashMap::new();
+        for (place, path, own_agent) in files_read(fs, agent, &home.join(own_file), &home, &places)
+        {
+            if place.holds(Some(&home)) {
+                continue;
+            }
+            let has_setting =
+                *known.entry(path).or_insert_with_key(|path| {
+                    match AgentRules::read(fs, &home, agent, path, own_agent.as_deref()) {
+                        Ok(Some(AgentRules::OpenCode(rules))) => rules.has_rules(),
+                        Ok(rules) => rules.is_some(),
+                        Err(_) => true,
+                    }
+                });
+            if has_setting {
+                let here = folders.iter().filter(|(_, real)| place.holds(Some(real)));
+                found.extend(here.map(|(folder, _)| (*folder).clone()));
+            }
         }
-        files.into_iter().any(|(path, own_agent)| {
-            let read = AgentRules::read(fs, dir, agent, &path, own_agent.as_deref());
-            read.map_or(true, |rules| rules.is_some())
-        })
-    })
+    }
+    found
+}
+
+/// A file with settings, where it counts, and the one of `OpenCode`'s agents
+/// that a Markdown file is about.
+type FileRead = (Place, PathBuf, Option<String>);
+
+/// Every settings file `agent` reads when it runs in `home` or in one of
+/// `projects`, all real folders, in its order: first `own_file`, or for
+/// `OpenCode` the folder that holds it.
+fn files_read(
+    fs: &dyn ScopeFs,
+    agent: &str,
+    own_file: &Path,
+    home: &Path,
+    projects: &[&Path],
+) -> Vec<FileRead> {
+    let mut agents = AGENT_SETTINGS_FILES.iter();
+    let in_project = agents.find(|(id, ..)| *id == agent);
+    let in_project = in_project.map_or(&[][..], |(_, _, files)| *files);
+    if agent == AgentId::OPEN_CODE {
+        let places = projects.iter().copied().chain([home]);
+        return opencode_files(fs, own_file, in_project, places);
+    }
+    let mut files = vec![(Place::Everywhere, own_file.to_path_buf(), None)];
+    for project in projects {
+        let mut paths: Vec<_> = in_project.iter().map(|file| project.join(file)).collect();
+        if agent == AgentId::CLAUDE_CODE {
+            paths.extend(claude_shared_file(fs, home, project));
+        }
+        let place = Place::Project(project.to_path_buf());
+        files.extend(paths.into_iter().map(|path| (place.clone(), path, None)));
+    }
+    files
 }
 
 /// Whether `agent` turns a copy off in its own settings: a global one by
@@ -398,16 +459,16 @@ enum Place {
     Project(PathBuf),
 }
 
-impl SettingsFile {
-    /// Whether it counts in the real folder `place`, or, without one,
-    /// everywhere.
-    fn is_for(&self, place: Option<&Path>) -> bool {
-        match &self.place {
-            Place::Everywhere => true,
-            Place::Below(folder) => {
+impl Place {
+    /// Whether it holds the real folder `place`, or, without one, every
+    /// folder.
+    fn holds(&self, place: Option<&Path>) -> bool {
+        match self {
+            Self::Everywhere => true,
+            Self::Below(folder) => {
                 place.map_or(folder.parent().is_none(), |place| place.starts_with(folder))
             }
-            Place::Project(project) => place == Some(project),
+            Self::Project(project) => place == Some(project),
         }
     }
 }
@@ -424,6 +485,54 @@ struct Decision<'a> {
 
 fn is_off(by: Option<Decided<'_>>) -> bool {
     by.is_some_and(|(off, _)| off)
+}
+
+/// Every file `OpenCode` reads in `places`, real folders, in its order: its
+/// config folder, which holds `own_file`; then `opencode.json` and
+/// `.jsonc` in each folder from the root down to the real one where it
+/// runs, past the top of the git repository; then the `.opencode` folder in each of
+/// those. A folder's file that leads to the user's own, and an `.opencode`
+/// that leads to the config folder, it does not read again; any other link
+/// it does (measured with 2.6.7). With each the folder it is for, and the
+/// name of the agent a Markdown file is about.
+fn opencode_files<'a>(
+    fs: &dyn ScopeFs,
+    own_file: &Path,
+    in_folder: &[&str],
+    places: impl Iterator<Item = &'a Path>,
+) -> Vec<FileRead> {
+    // In the order of a sorted path, a folder comes before those in it.
+    let folders: BTreeSet<&Path> = places.flat_map(Path::ancestors).collect();
+    let config = own_file.parent();
+    let real_config = config.and_then(|config| fs.canonicalize(config).ok());
+    let mut files: Vec<_> = config
+        .into_iter()
+        .flat_map(|config| opencode_config::files_in(fs, config))
+        .map(|(path, agent)| (Place::Everywhere, path, agent))
+        .collect();
+    let settings = files.iter().filter(|(_, _, agent)| agent.is_none());
+    let users: Vec<_> = settings
+        .filter_map(|(_, path, _)| fs.canonicalize(path).ok())
+        .collect();
+    for folder in &folders {
+        for file in in_folder {
+            let path = folder.join(file);
+            let real = fs.canonicalize(&path);
+            if real.is_ok_and(|real| !users.contains(&real)) {
+                files.push((Place::Below(folder.to_path_buf()), path, None));
+            }
+        }
+    }
+    for folder in folders {
+        let config = folder.join(".opencode");
+        if fs.symlink_metadata(&config).is_ok() && fs.canonicalize(&config).ok() != real_config {
+            let found = opencode_config::files_in(fs, &config).into_iter();
+            files.extend(
+                found.map(|(path, agent)| (Place::Below(folder.to_path_buf()), path, agent)),
+            );
+        }
+    }
+    files
 }
 
 impl AgentSettings {
@@ -463,25 +572,13 @@ impl AgentSettings {
 
     fn add(&mut self, fs: &dyn ScopeFs, scope: &NormalizedScope, agent: &str, own: Option<&[u8]>) {
         let mut agents = AGENT_SETTINGS_FILES.iter();
-        let Some((agent, file, in_project)) = agents.find(|(id, ..)| **id == *agent) else {
+        let Some((agent, file, _)) = agents.find(|(id, ..)| **id == *agent) else {
             return;
         };
         let own_file = scope.global_root_path(Path::new(file));
-        let files = if *agent == AgentId::OPEN_CODE {
-            self.opencode_files(fs, &own_file, in_project)
-        } else {
-            let mut files = vec![(Place::Everywhere, own_file.clone(), None)];
-            for PhysicalRoot { canonical, .. } in &self.projects {
-                let mut paths: Vec<_> =
-                    in_project.iter().map(|file| canonical.join(file)).collect();
-                if *agent == AgentId::CLAUDE_CODE {
-                    paths.extend(claude_shared_file(fs, &self.home.canonical, canonical));
-                }
-                let paths = paths.into_iter();
-                files.extend(paths.map(|path| (Place::Project(canonical.clone()), path, None)));
-            }
-            files
-        };
+        let projects = self.projects.iter().map(|root| root.canonical.as_path());
+        let projects: Vec<_> = projects.collect();
+        let files = files_read(fs, agent, &own_file, &self.home.canonical, &projects);
         // A link can lead to the own file by another path.
         let real_own = own.and_then(|_| fs.canonicalize(&own_file).ok());
         let is_own = |path: &Path| {
@@ -520,58 +617,6 @@ impl AgentSettings {
             .unwrap_or(path)
     }
 
-    /// Every file `OpenCode` reads for the home or a project, in its order: its
-    /// config folder, which holds `own_file`; then `opencode.json` and
-    /// `.jsonc` in each folder from the root down to the real one where it
-    /// runs, past the top of the git repository; then the `.opencode` folder in each of
-    /// those. A folder's file that leads to the user's own, and an `.opencode`
-    /// that leads to the config folder, it does not read again; any other link
-    /// it does (measured with 2.6.7). With each the folder it is for, and the
-    /// name of the agent a Markdown file is about.
-    fn opencode_files(
-        &self,
-        fs: &dyn ScopeFs,
-        own_file: &Path,
-        in_folder: &[&str],
-    ) -> Vec<(Place, PathBuf, Option<String>)> {
-        let places = self.projects.iter().chain([&self.home]);
-        // In the order of a sorted path, a folder comes before those in it.
-        let folders: BTreeSet<&Path> = places
-            .flat_map(|place| place.canonical.ancestors())
-            .collect();
-        let config = own_file.parent();
-        let real_config = config.and_then(|config| fs.canonicalize(config).ok());
-        let mut files: Vec<_> = config
-            .into_iter()
-            .flat_map(|config| opencode_config::files_in(fs, config))
-            .map(|(path, agent)| (Place::Everywhere, path, agent))
-            .collect();
-        let settings = files.iter().filter(|(_, _, agent)| agent.is_none());
-        let users: Vec<_> = settings
-            .filter_map(|(_, path, _)| fs.canonicalize(path).ok())
-            .collect();
-        for folder in &folders {
-            for file in in_folder {
-                let path = folder.join(file);
-                let real = fs.canonicalize(&path);
-                if real.is_ok_and(|real| !users.contains(&real)) {
-                    files.push((Place::Below(folder.to_path_buf()), path, None));
-                }
-            }
-        }
-        for folder in folders {
-            let config = folder.join(".opencode");
-            if fs.symlink_metadata(&config).is_ok() && fs.canonicalize(&config).ok() != real_config
-            {
-                let found = opencode_config::files_in(fs, &config).into_iter();
-                files.extend(
-                    found.map(|(path, agent)| (Place::Below(folder.to_path_buf()), path, agent)),
-                );
-            }
-        }
-        files
-    }
-
     /// What `agent` does with `copy` when it runs in the real folder `place`,
     /// or, without one, by the rules that count everywhere.
     fn decides(
@@ -585,7 +630,7 @@ impl AgentSettings {
             .files
             .iter()
             .filter(|file| file.agent == agent)
-            .filter(|file| file.is_for(place));
+            .filter(|file| file.place.holds(place));
         if agent != AgentId::OPEN_CODE {
             // The user's list in pi is about global copies, a project's about
             // its own.
@@ -647,7 +692,8 @@ impl AgentSettings {
         let all = here.agents.iter().all(|(_, by)| is_off(*by));
         let (_, file) = here.general.filter(|(off, _)| *off).or(*first)?;
         let mut files = self.files.iter();
-        let at_home = files.any(|by| by.path == *file && by.is_for(Some(&self.home.canonical)));
+        let at_home =
+            files.any(|by| by.path == *file && by.place.holds(Some(&self.home.canonical)));
         all.then(|| AgentSetting {
             agent: agent.clone(),
             file: file.to_path_buf(),
@@ -768,7 +814,7 @@ impl AgentSettings {
                 (&everywhere, None)
             };
             let mut files = self.files.iter();
-            if files.any(|file| file.is_for(Some(place)) != file.is_for(outer_place)) {
+            if files.any(|file| file.place.holds(Some(place)) != file.place.holds(outer_place)) {
                 let in_project = SkillException {
                     project: Some(project.lexical.clone()),
                     ..base.clone()
