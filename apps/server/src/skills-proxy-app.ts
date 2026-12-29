@@ -12,6 +12,8 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 
+import { BLOCKED_SOURCES } from "./blocked-sources";
+
 const UPSTREAM_BASE = "https://skills.sh/api/v1";
 
 const UPSTREAM_TIMEOUT_MS = 8000;
@@ -208,6 +210,21 @@ export async function proxyGet(
   } finally {
     if (!streamingRetry) clearTimeout(timer);
   }
+}
+
+/** Drops the skills of blocked sources from a list or search answer. */
+function withoutBlockedSources(result: ProxyResult): ProxyResult {
+  const { status, body } = result;
+  if (status !== 200 || body instanceof ReadableStream) return result;
+  if (!isJsonObject(body) || !Array.isArray(body.data)) return result;
+  const data = body.data.filter((skill) => {
+    if (!isJsonObject(skill)) return true;
+    // SAFETY: skills.sh gives every listed skill's source as text. Without it
+    // this throws, so a changed answer is a reported 500 and never unfiltered.
+    const source = skill.source as string;
+    return !BLOCKED_SOURCES.has(source.toLowerCase());
+  });
+  return { ...result, body: { ...body, data } };
 }
 
 const LOGGED_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
@@ -623,7 +640,7 @@ export function createSkillsProxyApp({
       fetchImpl,
       reportServerError,
     );
-    return proxyResponse(result);
+    return proxyResponse(withoutBlockedSources(result));
   });
 
   app.get("/api/v1/skills/search", async (c) => {
@@ -634,7 +651,7 @@ export function createSkillsProxyApp({
       fetchImpl,
       reportServerError,
     );
-    return proxyResponse(result);
+    return proxyResponse(withoutBlockedSources(result));
   });
 
   app.get("/api/v1/skills/:source/:name/:slug?", async (c) => {

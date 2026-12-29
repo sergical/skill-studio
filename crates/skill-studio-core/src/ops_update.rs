@@ -57,8 +57,11 @@
 //! every other skill folder `agents.toml` declares or `agents.lock` lists
 //! under the Universal root, and records each one's post-write fingerprint
 //! (`secondary_post`) so undo refuses over a later edit. A folder the install
-//! creates is recorded for removal. Plugins and other runtime files that
-//! `install` may rewrite are outside the backup: undo does not restore them.
+//! creates is recorded for removal, but not one that it moved there from an
+//! agent's own folder. When such a move filled the place of a skill the
+//! install deleted, undo refuses until the person moves theirs (`moved_in`).
+//! Plugins and other runtime files that `install` may rewrite are outside the
+//! backup: undo does not restore them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -66,6 +69,7 @@ use std::path::{Path, PathBuf};
 use crate::dto::{InstallMethod, UpdateAllItem, UpdateAllOutcome, UpdateOutcome, UpdateRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{fingerprint_path, EventDraft, EventKind, EventStatus};
+use crate::files_before::{FilesBefore, Look};
 use crate::fsops::{self, Root};
 use crate::identity::{EventId, PlanId, RootScope, SkillName, UNIVERSAL_ROOT_RELATIVE};
 use crate::invocation_setting::SettingsBeforeUpdate;
@@ -123,6 +127,10 @@ fn update_cli_args_and_cwd(
         InstallMethod::Copy => (Vec::new(), None),
     }
 }
+
+/// The inverse key for the shared folders that hold a skill dotagents moved
+/// there from an agent's own folder.
+const MOVED_IN: &str = "moved_in";
 
 /// What a `Dotagents` update decided before its journal row exists.
 struct DotagentsPlan {
@@ -359,27 +367,100 @@ fn skill_folder_names(fs: &dyn ScopeFs, universal_root: &Path) -> Result<Vec<Str
         .collect())
 }
 
+/// A path the update backed up, with its fingerprint after the write.
+type AfterWrite = (
+    PathBuf,
+    Result<Option<crate::identity::Fingerprint>, CoreError>,
+);
+
+/// The skills in the agents' own folders that `dotagents install` may move to
+/// the shared one: it empties such a folder and puts a link in its place.
+/// These are all the folders of dotagents 3.5.0 (`dist/targets/definitions`
+/// and `skill-symlinks.js`). Codex, `OpenCode`, Pi and VS Code have none there.
+fn own_skills_dotagents_may_move(
+    rt: &Runtime,
+    scope: &RootScope,
+    plan: &DotagentsPlan,
+    universal_root: &Path,
+) -> Vec<PathBuf> {
+    let fs = rt.ports.fs.as_ref();
+    let base = ops_install::scope_root(rt, scope);
+    // Claude Code and Cursor.
+    let mut agents = vec![base.join(".claude")];
+    if *scope == RootScope::Global {
+        agents.push(rt.scope.copilot_home());
+        // Antigravity.
+        agents.push(base.join(".gemini/config"));
+    } else {
+        let config = plan.original_config.parse::<toml_edit::DocumentMut>();
+        let config = config.unwrap_or_default();
+        let named = config
+            .get("symlinks")
+            .and_then(|symlinks| symlinks.get("targets")?.as_array());
+        let named = named.into_iter().flatten().filter_map(|name| name.as_str());
+        agents.extend(named.map(|name| base.join(name)));
+    }
+    let mut skills = Vec::new();
+    for folder in agents.iter().map(|agent| agent.join("skills")) {
+        let names = skill_folder_names(fs, &folder).unwrap_or_default();
+        skills.extend(names.iter().map(|name| folder.join(name)));
+    }
+    skills.retain(|skill| is_own_skill(fs, skill, universal_root));
+    skills
+}
+
+/// Whether `skill` is in an agent's folder, and neither it nor that folder is
+/// a link into the shared one.
+fn is_own_skill(fs: &dyn ScopeFs, skill: &Path, universal_root: &Path) -> bool {
+    let shared = fs.canonicalize(universal_root).unwrap_or_default();
+    let outside = |path: &Path| {
+        fs.canonicalize(path)
+            .is_ok_and(|real| !real.starts_with(&shared))
+    };
+    outside(skill) && skill.parent().is_some_and(outside)
+}
+
+/// Refuses an undo, also with force, while a skill that the update moved in
+/// (see [`MOVED_IN`]) is still where undo would put the old one back.
+pub(crate) fn refuse_undo_over_a_moved_in_skill(
+    fs: &dyn ScopeFs,
+    inverse: &serde_json::Value,
+) -> Result<(), CoreError> {
+    let folders = inverse[MOVED_IN].as_array().into_iter().flatten();
+    for folder in folders.filter_map(|folder| folder.as_str().map(Path::new)) {
+        if fs.symlink_metadata(folder).is_ok() {
+            let name = folder.file_name().unwrap_or_default().to_string_lossy();
+            return Err(CoreError::new(
+                ErrorCode::DriftConflict,
+                format!(
+                    "dotagents moved your own skill {name} into this folder, and undo would write an old skill over it. Move or rename the folder, then undo again"
+                ),
+            )
+            .at(folder));
+        }
+    }
+    Ok(())
+}
+
 /// Patches the update row's inverse with what only the finished install can
 /// say: each secondary path's post-write fingerprint (undo refuses when one
 /// was edited since), and each folder the install created, which undo
-/// removes.
+/// removes. `is_new` is false for a folder that was there before, and for one
+/// that dotagents moved there from an agent's own folder: undo must never
+/// delete what the person wrote.
 fn record_dotagents_side_effects(
     session: &mut MutationSession,
     fs: &dyn ScopeFs,
     id: &crate::identity::EventId,
     universal_root: &Path,
-    secondary: &[PathBuf],
-    folders_before: &[String],
+    secondary_post: &[AfterWrite],
+    is_new: impl Fn(&Path) -> bool,
     changed: impl Fn(&PathBuf, &Option<crate::identity::Fingerprint>) -> bool,
 ) -> Result<(), CoreError> {
-    let secondary_post = secondary
-        .iter()
-        .map(|path| (path.clone(), fingerprint_path(fs, path)))
-        .collect::<Vec<_>>();
     let mut created = Vec::new();
     for name in skill_folder_names(fs, universal_root).unwrap_or_default() {
         let folder = universal_root.join(&name);
-        if folders_before.contains(&name) || secondary.contains(&folder) {
+        if secondary_post.iter().any(|(path, _)| *path == folder) || !is_new(&folder) {
             continue;
         }
         let fingerprint = fingerprint_path(fs, &folder);
@@ -393,7 +474,7 @@ fn record_dotagents_side_effects(
         .filter_map(|(folder, _)| folder.file_name()?.to_str())
         .collect();
     let mut patch = crate::events::with_created_paths(
-        crate::events::with_secondary_post(serde_json::json!({}), &secondary_post),
+        crate::events::with_secondary_post(serde_json::json!({}), secondary_post),
         &created,
     );
     if !also_changed.is_empty() {
@@ -919,11 +1000,14 @@ fn replaced_folders(
                 .map(|dir| dir.join(&req.skill.0))
                 .collect()
         };
+        let shared = fs.canonicalize(destination).ok();
         for entry in entries {
             let is_real_folder = fs
                 .symlink_metadata(&entry)
                 .is_ok_and(|facts| facts.kind != FileKind::Symlink);
-            if is_real_folder && !folders.contains(&entry) {
+            // Through a linked agent folder this is `destination` itself.
+            let is_copy = is_real_folder && fs.canonicalize(&entry).ok() != shared;
+            if is_copy && !folders.contains(&entry) {
                 folders.push(entry);
             }
         }
@@ -1202,6 +1286,8 @@ struct PreparedUpdate {
     lock_undo: Option<crate::lock_file::LockRowUndo>,
     backup_targets: Vec<PathBuf>,
     folders_before: Vec<String>,
+    /// See [`own_skills_dotagents_may_move`].
+    may_move: Vec<PathBuf>,
     copy_registry: Option<CopyRegistryRead>,
     dotagents: Option<DotagentsPlan>,
     /// The other skill folders a `Dotagents` install rewrites.
@@ -1210,6 +1296,8 @@ struct PreparedUpdate {
     settings: SettingsBeforeUpdate,
     /// The fingerprint of each of `backup_targets` before the write.
     backed_up: BTreeMap<PathBuf, Option<crate::identity::Fingerprint>>,
+    /// What else the tool may write.
+    files_before: FilesBefore,
 }
 
 /// Checks `req` under the held lease and records its journal row - the
@@ -1283,6 +1371,7 @@ fn prepare_update(
     };
     let mut backup_targets = vec![destination.clone()];
     let mut folders_before = Vec::new();
+    let mut may_move = Vec::new();
     let mut siblings = Vec::new();
     if let Some(plan) = &mut dotagents {
         backup_targets.push(plan.config.clone());
@@ -1302,6 +1391,7 @@ fn prepare_update(
         }
         backup_targets.extend(siblings.iter().cloned());
         folders_before = skill_folder_names(fs, &universal_root)?;
+        may_move = own_skills_dotagents_may_move(rt, &req.scope, plan, &universal_root);
     }
     let replaced = replaced_folders(rt, req, &destination, &siblings);
     // Before the backup row, so a refusal writes nothing.
@@ -1354,15 +1444,25 @@ fn prepare_update(
         backup_dir: Some(manifest.backup_dir.clone()),
     };
     session.store.record(&session.guard, &id, &draft)?;
+    let watched = files_the_tool_may_write(
+        rt,
+        req,
+        &universal_root,
+        &backup_targets,
+        dotagents.as_ref(),
+    );
+    let files_before = FilesBefore::read(fs, watched);
 
     Ok(PreparedUpdate {
         id,
+        files_before,
         universal_root,
         destination,
         tree_hash_before,
         lock_undo,
         backup_targets,
         folders_before,
+        may_move,
         copy_registry,
         dotagents,
         siblings,
@@ -1373,6 +1473,63 @@ fn prepare_update(
             .map(|entry| (entry.original, entry.fingerprint))
             .collect(),
     })
+}
+
+/// What tells whether a failed update of `req` left everything as it was.
+/// `backup_targets` are the files it backed up.
+fn files_the_tool_may_write(
+    rt: &Runtime,
+    req: &UpdateRequest,
+    universal_root: &Path,
+    backup_targets: &[PathBuf],
+    dotagents: Option<&DotagentsPlan>,
+) -> Vec<(PathBuf, Look)> {
+    let agent_folders = crate::ops::harness_own_skill_roots(rt, &req.scope).into_iter();
+    let look = |path: &PathBuf| match dotagents {
+        // `dotagents install` writes this file before it writes anything in
+        // an agent's own folders, such as its settings, links and skills. So
+        // a run that did not write it touched none of them.
+        Some(plan) if *path == plan.lock => Look::AnyWrite,
+        // A swap can put the same bytes there, and then the registry changes.
+        None if req.method == InstallMethod::Copy => Look::AnyWrite,
+        _ => Look::Tree,
+    };
+    let mut watched: Vec<_> = backup_targets
+        .iter()
+        .map(|path| (path.clone(), look(path)))
+        .collect();
+    match req.method {
+        InstallMethod::Copy => {}
+        InstallMethod::SkillsSh => {
+            let name = crate::ops_remove::cli_sanitize_name(&req.skill.0);
+            let fs = rt.ports.fs.as_ref();
+            let written =
+                crate::skills_cli_agents::cli_update_targets(fs, &rt.scope, &req.scope, &name);
+            let known = agent_folders.map(|folder| folder.join(&req.skill.0));
+            watched.extend(written.into_iter().chain(known).map(|p| (p, Look::Names)));
+        }
+        InstallMethod::Dotagents => {
+            watched.push((universal_root.to_path_buf(), Look::Names));
+            // A `*` source can bring a skill of any name, so the install can
+            // write over each folder there, also one that it never installed.
+            let others = rt.ports.fs.read_dir(universal_root).unwrap_or_default();
+            let others = others
+                .into_iter()
+                .filter(|entry| entry.kind == FileKind::Dir);
+            watched.extend(
+                others
+                    .map(|entry| universal_root.join(entry.name))
+                    .filter(|folder| !backup_targets.contains(folder))
+                    .map(|folder| (folder, Look::AnyWrite)),
+            );
+            watched.extend(agent_folders.map(|folder| (folder, Look::Names)));
+            // Plugins and subagents, which it writes before `agents.lock`.
+            for name in ["plugins", "agents"] {
+                watched.push((universal_root.with_file_name(name), Look::AnyWrite));
+            }
+        }
+    }
+    watched
 }
 
 /// Records what only a finished update knows (lock row, fingerprints, tree
@@ -1395,11 +1552,37 @@ fn finish_update(
         mut lock_undo,
         backup_targets,
         folders_before,
+        may_move,
         dotagents,
         siblings,
         backed_up,
+        files_before,
         ..
     } = prepared;
+    let mut moved_from = may_move;
+    moved_from.retain(|skill| !is_own_skill(fs, skill, &universal_root));
+    let mut moved_in: Vec<PathBuf> = moved_from
+        .iter()
+        .filter_map(|skill| Some(universal_root.join(skill.file_name()?)))
+        .collect();
+    if let Some(plan) = &dotagents {
+        let locked = crate::dotagents_ledger::read_dotagents_ledger(fs, &plan.dir);
+        let locked = locked.unwrap_or_default();
+        moved_in.retain(|folder| {
+            fs.symlink_metadata(folder).is_ok()
+                && !locked.iter().any(|row| folder.ends_with(&row.name))
+        });
+    }
+    let destination_moved_in = moved_in.contains(&destination);
+    let written = if written.is_ok() && destination_moved_in {
+        Err(CoreError::new(
+            ErrorCode::Io,
+            "dotagents deleted this skill, because its source no longer has it, and moved your own skill of the same name there",
+        )
+        .at(&destination))
+    } else {
+        written
+    };
     let (registry_undo, failed) = match written {
         Ok(undo) => (undo, None),
         Err(e) => {
@@ -1409,6 +1592,20 @@ fn finish_update(
                     fingerprint_path(fs, path).is_ok_and(|now| now != *before)
                 });
             if !replaced {
+                let same_contents = backed_up.iter().all(|(path, before)| {
+                    fingerprint_path(fs, path).is_ok_and(|now| now == *before)
+                });
+                let same_lock_row = lock_undo.as_ref().is_none_or(|lock| {
+                    crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)
+                        .is_ok_and(|row| row == lock.previous)
+                });
+                if same_contents && same_lock_row && files_before.are_unchanged(fs) {
+                    let _ = session.store.patch_payload(
+                        &session.guard,
+                        &id,
+                        serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
+                    );
+                }
                 let _ = session
                     .store
                     .finish(&session.guard, &id, EventStatus::Failed, None);
@@ -1427,7 +1624,29 @@ fn finish_update(
             serde_json::json!({ "registry_undo": [entry] }),
         );
     }
-    if dotagents.is_some() {
+    if let Some(plan) = &dotagents {
+        // A path that now leads into the shared folder is no copy any more.
+        let kept = |path: &&PathBuf| !moved_from.contains(path);
+        let secondary_post: Vec<AfterWrite> = backup_targets[1..]
+            .iter()
+            .filter(kept)
+            .map(|path| {
+                let after = if moved_in.contains(path) {
+                    // What dotagents left there itself is nothing.
+                    Ok(None)
+                } else if siblings.contains(path)
+                    && !plan.declared.iter().any(|name| path.ends_with(name))
+                    && fs.symlink_metadata(path).is_ok()
+                {
+                    // dotagents only deletes a skill that `agents.toml` no
+                    // longer has, so a change to it is the person's.
+                    Ok(backed_up.get(path).cloned().flatten())
+                } else {
+                    fingerprint_path(fs, path)
+                };
+                (path.clone(), after)
+            })
+            .collect();
         // Best-effort like the registry patch above: the install already
         // wrote, so the row must still finish for undo to find it.
         let _ = record_dotagents_side_effects(
@@ -1435,10 +1654,23 @@ fn finish_update(
             fs,
             &id,
             &universal_root,
-            &backup_targets[1..],
-            &folders_before,
+            &secondary_post,
+            |folder| {
+                let was_there = |name: &String| folder.ends_with(name);
+                !folders_before.iter().any(was_there) && !moved_in.iter().any(|new| new == folder)
+            },
             |folder, after| siblings.contains(folder) && backed_up.get(folder) != Some(after),
         );
+        if !moved_from.is_empty() {
+            let restored: Vec<_> = backup_targets.iter().filter(kept).collect();
+            let mut refused = moved_in;
+            refused.retain(|folder| backup_targets.contains(folder));
+            let _ = session.store.patch_inverse(
+                &session.guard,
+                &id,
+                serde_json::json!({ "restore_paths": restored, MOVED_IN: refused }),
+            );
+        }
     } else if let agent_copies @ [_, ..] = &backup_targets[1..] {
         let after: Vec<_> = agent_copies
             .iter()
@@ -1451,7 +1683,11 @@ fn finish_update(
         );
     }
     let tree_hash_after = crate::tree_hash::tree_hash(fs, &destination);
-    let post_fingerprint = fingerprint_path(fs, &destination);
+    let post_fingerprint = if destination_moved_in {
+        Ok(None)
+    } else {
+        fingerprint_path(fs, &destination)
+    };
     let lock_result = lock_undo
         .as_mut()
         .map(|lock| {

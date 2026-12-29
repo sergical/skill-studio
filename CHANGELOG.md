@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- An update that fails and changes nothing, for example with no network, no longer offers Undo. Before, Undo refused and said the file had changed. `skill-studio undo` now takes back the last change before it.
 - The app asks before an update replaces your edits in a dotagents skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
 - Skill Studio reads OpenCode's rules about skills as OpenCode does: rules for one of its agents, such as Build, `opencode.json` files in the folders above a project, both permission formats, `opencode.jsonc`, and `.opencode` folders. When you turn a skill off or on, Skill Studio names each repo and each OpenCode agent where that does not hold, and the file that decides. Before, it could say "Turned off" while OpenCode still loaded the skill.
 - A skill goes off for OpenCode also when your settings are in `opencode.jsonc`: Skill Studio writes an `opencode.json` beside it and leaves your file as it is. It refuses only when rules in other files would win everywhere, and names those files.
@@ -29,6 +30,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.
 - Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
+- Undo of a dotagents update keeps the skills that dotagents moved from an agent's own folder to the shared one. Before, Undo deleted them, and only Redo brought them back. When dotagents moved one to the place of an old skill that it deleted, Undo now stops and asks you to move or rename yours first. Before, it wrote the old skill over it.
 
 ## v0.5.6
 

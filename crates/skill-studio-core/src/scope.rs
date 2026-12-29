@@ -57,6 +57,10 @@ pub enum HistoryBinding {
     Override,
 }
 
+/// `agent_home_roots` key for Copilot's folder when `$COPILOT_HOME` moves it
+/// out of `~/.copilot`.
+pub const COPILOT_HOME_ROOT: &str = "copilot-home";
+
 /// Adapter-supplied description of the roots one call may read or write.
 ///
 /// Invariant: every path is absolute. The core reads no environment variable
@@ -455,6 +459,15 @@ impl NormalizedScope {
             return root.join(rest);
         }
         self.home.lexical.join(relative)
+    }
+
+    /// Copilot's own folder. Skill Studio starts dotagents with this one too.
+    pub fn copilot_home(&self) -> PathBuf {
+        let moved = self.agent_home_roots.get(COPILOT_HOME_ROOT);
+        moved.map_or_else(
+            || self.home.lexical.join(".copilot"),
+            |root| root.lexical.clone(),
+        )
     }
 
     /// True when `path` lies under the home, a project, Codex's own

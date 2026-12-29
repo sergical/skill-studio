@@ -130,6 +130,106 @@ fn pack_update_caps_the_total_plan_over_mcp_only_before_running_owner_tools() {
     assert!(!root.join("bin/owner-called").exists());
 }
 
+/// Puts `script` in place of `npx`, and runs the CLI with it.
+#[cfg(unix)]
+fn run_with_npx(root: &std::path::Path, script: &str, args: &[&str]) -> serde_json::Value {
+    use std::os::unix::fs::PermissionsExt;
+
+    let npx = root.join("bin/npx");
+    write(root, "bin/npx", &format!("#!/bin/sh\nset -e\n{script}\n"));
+    std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:/usr/bin:/bin", root.join("bin").display());
+    headless::cli_with_env(root, args, &[("PATH".to_string(), path)])
+}
+
+/// Flow: a skill is updated and the next update fails: once without changing
+/// anything (no network), once after it took a permission from a script. The
+/// person runs `undo`.
+/// Expectation: the run that changed nothing offers no undo, and `undo` takes
+/// back the update before it. The run that did change something keeps its
+/// undo, so the update before it stays.
+/// Failure: `undo` refuses about a file nobody touched, or it takes back an
+/// older change than the one the person means.
+#[cfg(unix)]
+#[test]
+fn undo_after_a_failed_update_passes_over_it_only_when_it_changed_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for (fails, changed_nothing) in [
+        ("exit 1", true),
+        ("chmod 644 \"$skill/run.sh\"; exit 1", false),
+    ] {
+        let home = home();
+        let root = home.path();
+        let skill = root.join(".agents/skills/tracked/SKILL.md");
+        let helper = root.join(".agents/skills/tracked/run.sh");
+        std::fs::write(&helper, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let before = std::fs::read_to_string(&skill).unwrap();
+        let run = |script: &str, args: &[&str]| {
+            let skill = "skill=\"${0%/*}/../.agents/skills/tracked\"";
+            run_with_npx(root, &format!("{skill}\n{script}"), args)
+        };
+        let update = ["pack", "update", "owner/repo", "--overwrite-edits"];
+
+        let updated = run("echo 'New upstream line.' >> \"$skill/SKILL.md\"", &update);
+        assert_eq!(updated["status"], "ok", "{updated}");
+        let after = std::fs::read_to_string(&skill).unwrap();
+        assert!(after.ends_with("New upstream line.\n"), "{after}");
+
+        let failed = run(fails, &update);
+        assert_eq!(failed["status"], "error", "{failed}");
+        let events = run("", &["events"]);
+        assert_eq!(events["data"][0]["status"], "failed", "{events}");
+        let offered = events["data"][0]["restore"]["restorable"] == "yes";
+        assert_eq!(offered, !changed_nothing, "{events}");
+
+        run("", &["undo"]);
+        let now = std::fs::read_to_string(&skill).unwrap();
+        assert_eq!(now, if changed_nothing { before } else { after });
+    }
+}
+
+/// Flow: dotagents serves Claude Code, which has a skill of the person's own.
+/// The update moves that skill to the shared folder, as dotagents does, and
+/// then fails on a conflict in another agent's folder. The person runs `undo`.
+/// Expectation: the skill is still there.
+/// Failure: `undo` takes the moved skill for one that the update created, and
+/// deletes the only copy of what the person wrote.
+#[cfg(unix)]
+#[test]
+fn undo_after_a_failed_update_never_deletes_a_skill_that_dotagents_moved() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let skill = |name: &str| format!("---\nname: {name}\ndescription: A test skill.\n---\nBody.\n");
+    write(root, ".agents/skills/tracked/SKILL.md", &skill("tracked"));
+    write(root, ".claude/skills/mine/SKILL.md", &skill("mine"));
+    write(
+        root,
+        ".agents/agents.toml",
+        "version = 1\nagents = [\"claude\", \"copilot\"]\n\n[[skills]]\nname = \"tracked\"\nsource = \"owner/repo\"\n",
+    );
+    write(
+        root,
+        ".agents/agents.lock",
+        "version = 1\n\n[skills.tracked]\nsource = \"owner/repo\"\nresolved_url = \"https://github.com/owner/repo.git\"\nresolved_path = \"skills/tracked\"\nresolved_commit = \"0000000000000000000000000000000000000000\"\n",
+    );
+    let moves = "cd \"${0%/*}/..\"
+cp .agents/agents.lock lock; cat lock > .agents/agents.lock
+mv .claude/skills/mine .agents/skills/mine
+rmdir .claude/skills; ln -s ../.agents/skills .claude/skills
+echo 'Cannot migrate .copilot/skills' >&2; exit 1";
+
+    let failed = run_with_npx(root, moves, &["update", "tracked", "--overwrite-edits"]);
+    assert_eq!(failed["status"], "error", "{failed}");
+    let moved = root.join(".agents/skills/mine/SKILL.md");
+    assert_eq!(std::fs::read_to_string(&moved).unwrap(), skill("mine"));
+
+    run_with_npx(root, "", &["undo"]);
+    let mine = std::fs::read_to_string(root.join(".claude/skills/mine/SKILL.md"));
+    assert_eq!(mine.unwrap(), skill("mine"));
+}
+
 #[test]
 fn pack_show_reports_one_pack_and_names_a_missing_source_on_cli_and_mcp_or_fails_silently() {
     let home = home();
