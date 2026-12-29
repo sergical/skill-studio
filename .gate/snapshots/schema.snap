@@ -360,6 +360,11 @@
             "type": "string"
           },
           {
+            "const": "grok_skills_config",
+            "description": "Grok Build `config.toml` `[skills] disabled`.",
+            "type": "string"
+          },
+          {
             "const": "claude_link_removed",
             "description": "Skill Studio removes the per-skill link under `~/.claude/skills`.",
             "type": "string"
@@ -372,7 +377,7 @@
         ]
       },
       "DisabledBy": {
-        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the first four names match the desktop wire today; the last\ntwo are new and only appear once the matching mechanism is supported.",
+        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the names match the desktop wire.",
         "oneOf": [
           {
             "const": "codex-config",
@@ -401,7 +406,12 @@
           },
           {
             "const": "pi-settings",
-            "description": "pi per-skill toggle.",
+            "description": "pi `settings.json` `skills` exclusion.",
+            "type": "string"
+          },
+          {
+            "const": "grok-config",
+            "description": "Grok Build `[skills] disabled`.",
             "type": "string"
           }
         ]
@@ -1199,7 +1209,7 @@
         ]
       },
       "DisabledBy": {
-        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the first four names match the desktop wire today; the last\ntwo are new and only appear once the matching mechanism is supported.",
+        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the names match the desktop wire.",
         "oneOf": [
           {
             "const": "codex-config",
@@ -1228,7 +1238,12 @@
           },
           {
             "const": "pi-settings",
-            "description": "pi per-skill toggle.",
+            "description": "pi `settings.json` `skills` exclusion.",
+            "type": "string"
+          },
+          {
+            "const": "grok-config",
+            "description": "Grok Build `[skills] disabled`.",
             "type": "string"
           }
         ]
@@ -4184,7 +4199,7 @@
         ]
       },
       "DisabledBy": {
-        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the first four names match the desktop wire today; the last\ntwo are new and only appear once the matching mechanism is supported.",
+        "description": "Why a deployment is off, as shown to the user.\n\nInvariant: the names match the desktop wire.",
         "oneOf": [
           {
             "const": "codex-config",
@@ -4213,7 +4228,12 @@
           },
           {
             "const": "pi-settings",
-            "description": "pi per-skill toggle.",
+            "description": "pi `settings.json` `skills` exclusion.",
+            "type": "string"
+          },
+          {
+            "const": "grok-config",
+            "description": "Grok Build `[skills] disabled`.",
             "type": "string"
           }
         ]

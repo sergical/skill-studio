@@ -2422,7 +2422,15 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
         serde_json::json!({"handle": newest_handle}),
     )
     .await;
-    assert_eq!(undone["changed"][0]["undid"], "turn_off", "{undone}");
+    assert_eq!(
+        undone["changed"],
+        serde_json::json!([{
+            "skill": "gamma",
+            "from": "off/pi",
+            "to": "on/pi",
+            "undid": "agent_switch_off",
+        }])
+    );
     assert!(shared.is_file() && !hidden_for_pi());
 
     write_answer(&client, "turn_off", pi.clone()).await;

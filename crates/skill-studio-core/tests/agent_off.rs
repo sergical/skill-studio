@@ -878,6 +878,9 @@ fn a_global_copy_parked_by_an_earlier_version_turns_on_again() {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), SKILL_MD).unwrap();
     }
+    for dir in [".agents/skills", ".pi/agent/skills"] {
+        std::fs::create_dir_all(home.join(dir)).unwrap();
+    }
     std::fs::create_dir_all(slot.join(".origin")).unwrap();
     std::fs::write(slot.join(".origin/gamma"), b".pi/agent/skills").unwrap();
     let rt = runtime(&home, &[]);
@@ -1106,6 +1109,7 @@ fn registration_failure_after_park_restores_shared_files_links_and_registry_and_
         let home = unique_temp_dir("agent_off_registration_rollback");
         let project = project_in(&home);
         let registry = home.join(".agents/skill-studio.json");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
         if let Some(bytes) = registry_before {
             std::fs::write(&registry, bytes).unwrap();
         }
