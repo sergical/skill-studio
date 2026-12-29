@@ -166,15 +166,17 @@ pub fn save_usage_notice_shown() -> Result<(), String> {
 
 /// Counts the app as used this week. The webview calls it after a click or a
 /// key press, so an app left open does not count. Not timed: a count that made
-/// its own timing record would arrive next to one.
+/// its own timing record would arrive next to one. `false` when the person has
+/// not been told about counts yet, so the webview asks again.
 #[tauri::command(async)]
-pub fn record_usage_active() {
+pub fn record_usage_active() -> bool {
     let told = dirs::home_dir()
         .and_then(|home| super::skill_fork_registry::read_fork_registry(&home).ok())
         .is_some_and(|registry| registry.usage_notice_shown);
     if told {
         skill_studio_host::telemetry::record_active(&super::core_runtime::data_root());
     }
+    told
 }
 
 /// Whether Settings can deliver a message, independent of the saved telemetry switch.

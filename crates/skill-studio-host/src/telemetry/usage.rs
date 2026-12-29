@@ -24,8 +24,9 @@ static COUNTED_WEEK: AtomicI64 = AtomicI64::new(i64::MIN);
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct UsageState {
+    /// The day this Mac was first used, in days since the year 1.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    first_week: Option<i64>,
+    first_day: Option<i64>,
     /// The last week each surface was counted.
     #[serde(default)]
     active: BTreeMap<String, i64>,
@@ -67,7 +68,7 @@ pub fn record_active(data_root: &Path) {
     let Ok(Some(count)) = mark_active(data_root, *surface, now) else {
         return;
     };
-    // Its own trace, so the count is not joined to the command that caused it.
+    // Its own trace, so no query joins the count to the command that caused it.
     CommandSpan::start(Trigger::User, None).enter(|| {
         metrics::counter("skill_studio.usage.week_active", 1)
             .attribute("surface", surface.as_str())
@@ -102,14 +103,14 @@ fn mark_active(
         let first_this_week = !state.active.values().any(|active| *active == week);
         // People who used Skill Studio before it counted anything started when
         // the data folder was made, not with the first count.
-        let first_week = *state.first_week.get_or_insert_with(|| {
+        let first_day = *state.first_day.get_or_insert_with(|| {
             std::fs::metadata(data_root)
                 .and_then(|folder| folder.created())
-                .map_or(week, |created| week_of(created.into()))
+                .map_or_else(|_| day_of(now), |created| day_of(created.into()))
         });
         state.active.insert(surface.as_str().to_owned(), week);
         Some(WeekActive {
-            weeks_since_first_use: week_range(week - first_week),
+            weeks_since_first_use: week_range(week - week_of_day(first_day)),
             first_this_week,
             internal: state.internal,
         })
@@ -140,10 +141,18 @@ fn read_state(data_root: &Path) -> io::Result<UsageState> {
     }
 }
 
-/// Weeks since 1970, in UTC, starting on Monday.
+/// Days since the year 1, in UTC. Day 1 was a Monday.
+fn day_of(time: DateTime<Utc>) -> i64 {
+    i64::from(time.num_days_from_ce())
+}
+
 fn week_of(time: DateTime<Utc>) -> i64 {
-    let monday = time.date_naive().week(chrono::Weekday::Mon).first_day();
-    i64::from(monday.num_days_from_ce()).div_euclid(7)
+    week_of_day(day_of(time))
+}
+
+/// Weeks since the year 1, starting on Monday.
+fn week_of_day(day: i64) -> i64 {
+    (day - 1).div_euclid(7)
 }
 
 fn week_range(weeks: i64) -> &'static str {
@@ -185,7 +194,7 @@ mod tests {
         let count = |surface, date| mark_active(root, surface, day(date)).unwrap();
         // The folder was made just now, so every date below is after it.
         update_state(root, |state| {
-            state.first_week = Some(week_of(day("2027-01-04")))
+            state.first_day = Some(day_of(day("2027-01-06")));
         })
         .unwrap();
 

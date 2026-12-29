@@ -491,8 +491,9 @@ export async function saveUsageNoticeShown(): Promise<void> {
   return callCommand("save_usage_notice_shown");
 }
 
-/** Counts the app as used this week. The backend counts each week once. */
-export async function recordUsageActive(): Promise<void> {
+/** Counts the app as used this week. The backend counts each week once. `false` when this person
+ * has not been told about counts yet, so nothing was counted. */
+export async function recordUsageActive(): Promise<boolean> {
   return callCommand("record_usage_active");
 }
 

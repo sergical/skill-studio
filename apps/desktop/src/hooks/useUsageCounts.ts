@@ -11,10 +11,11 @@ const RECHECK_MS = 60 * 60 * 1000;
 export function useUsageCounts() {
   const addToast = useAppStore((state) => state.addToast);
   const setTelemetryEnabled = useAppStore((state) => state.setTelemetryEnabled);
+  const telemetryChanged = useAppStore((state) => state.telemetryChanged);
 
   useEffect(() => {
     let mounted = true;
-    const answer = async (save: () => Promise<boolean | void>) => {
+    const answer = async (save: () => Promise<void>) => {
       try {
         await save();
       } catch (err) {
@@ -36,7 +37,11 @@ export function useUsageCounts() {
           duration: Infinity,
           cancel: {
             label: "Turn off",
-            onClick: () => void answer(() => setTelemetryEnabled(false)),
+            onClick: () =>
+              void answer(async () => {
+                await setTelemetryEnabled(false);
+                telemetryChanged();
+              }),
           },
           action: { label: "OK", onClick: () => void answer(saveUsageNoticeShown) },
         });
@@ -45,14 +50,19 @@ export function useUsageCounts() {
     return () => {
       mounted = false;
     };
-  }, [addToast, setTelemetryEnabled]);
+  }, [addToast, setTelemetryEnabled, telemetryChanged]);
 
   useEffect(() => {
     let checkedAt = -Infinity;
     const onInput = () => {
       if (performance.now() - checkedAt < RECHECK_MS) return;
+      const previous = checkedAt;
       checkedAt = performance.now();
-      void recordUsageActive().catch(() => undefined);
+      recordUsageActive()
+        .then((told) => {
+          if (!told) checkedAt = previous;
+        })
+        .catch(() => undefined);
     };
     window.addEventListener("pointerdown", onInput, { capture: true, passive: true });
     window.addEventListener("keydown", onInput, { capture: true, passive: true });

@@ -795,9 +795,9 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     let state = home.join(".local/share/skill-studio/usage.json");
     let mut saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
-    for week in ["/first_week", "/active/cli"] {
-        let week = saved.pointer_mut(week).unwrap();
-        *week = (week.as_i64().unwrap() - 1).into();
+    for (saved_at, back) in [("/first_day", 7), ("/active/cli", 1)] {
+        let saved_at = saved.pointer_mut(saved_at).unwrap();
+        *saved_at = (saved_at.as_i64().unwrap() - back).into();
     }
     std::fs::write(&state, saved.to_string()).unwrap();
     run(home, &["harnesses"], &env);

@@ -81,12 +81,18 @@ pub fn desktop_usage_cache() -> Option<PathBuf> {
 
 /// Platform-owned desktop files only belong to the default live home.
 pub fn platform_data_root() -> Option<PathBuf> {
-    if std::env::var_os("SKILL_STUDIO_FIXTURE").is_some()
-        || std::env::var_os("SKILL_STUDIO_HOME").is_some()
-    {
-        return None;
-    }
-    dirs::data_dir()
+    is_default_home().then(dirs::data_dir).flatten()
+}
+
+/// Where usage counts are kept. A server that runs over another home is a
+/// test, not use of this Mac.
+pub(crate) fn usage_counts_root() -> Option<PathBuf> {
+    is_default_home().then(data_root)
+}
+
+fn is_default_home() -> bool {
+    std::env::var_os("SKILL_STUDIO_FIXTURE").is_none()
+        && std::env::var_os("SKILL_STUDIO_HOME").is_none()
 }
 
 /// Adds a project the tool call names, as the CLI's `--project-path` does:
@@ -114,7 +120,7 @@ fn project_paths() -> Vec<PathBuf> {
 /// `$XDG_DATA_HOME/skill-studio`, or `~/.local/share/skill-studio` when
 /// `XDG_DATA_HOME` is unset, matching the XDG base directory spec and
 /// `apps/cli/src/scope.rs::data_root`.
-pub(crate) fn data_root() -> PathBuf {
+fn data_root() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
         if !xdg.is_empty() {
             return PathBuf::from(xdg).join("skill-studio");

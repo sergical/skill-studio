@@ -17,7 +17,9 @@ export function TelemetryCard() {
   const addToast = useAppStore((state) => state.addToast);
   const getTelemetryEnabled = useAppStore((state) => state.getTelemetryEnabled);
   const setTelemetryEnabled = useAppStore((state) => state.setTelemetryEnabled);
-  const telemetry = useLoad("telemetry", getTelemetryEnabled, {
+  const telemetryRevision = useAppStore((state) => state.telemetryRevision);
+  const telemetry = useLoad(`telemetry:${telemetryRevision}`, getTelemetryEnabled, {
+    keepPreviousData: true,
     onFailed: (message) =>
       addToast({ type: "error", title: "Couldn't read your Telemetry setting", message }),
   });
