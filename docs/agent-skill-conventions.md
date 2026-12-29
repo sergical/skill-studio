@@ -5,6 +5,14 @@ and what the agentskills.io spec requires. Verified against the linked docs on
 2026-08-22. Re-verify a row before relying on it if the agent shipped a major
 release since then.
 
+## Before you say how an agent behaves
+
+Run it. Skill Studio depends on what each agent really does, so test every
+supported agent and every way Skill Studio changes a skill, not one of them.
+List that grid first, then fill it. Use each agent's real terminal app in a
+throwaway home, change the skills with Skill Studio's own CLI, and use a
+stand-in model that logs its prompts. When a cell cannot run, say what blocks it.
+
 ## Adding a harness
 
 Register the harness in [the Rust catalog](../crates/skill-studio-core/src/harness/registration.rs).
