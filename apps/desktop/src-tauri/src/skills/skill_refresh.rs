@@ -2887,7 +2887,7 @@ impl skill_studio_core::ports::LeaseProvider for CallerHoldsLease {
 /// The one [`ScanMemo`](skill_studio_core::scan_memo::ScanMemo) of this
 /// app process. Each scan reads, hashes and tokenizes only the skill
 /// folders that changed since the scan before.
-fn desktop_scan_memo() -> std::sync::Arc<skill_studio_core::scan_memo::ScanMemo> {
+pub(super) fn desktop_scan_memo() -> std::sync::Arc<skill_studio_core::scan_memo::ScanMemo> {
     static MEMO: std::sync::LazyLock<std::sync::Arc<skill_studio_core::scan_memo::ScanMemo>> =
         std::sync::LazyLock::new(Default::default);
     MEMO.clone()

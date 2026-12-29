@@ -53,6 +53,7 @@ use skill_studio_core::listing_visibility::ListingRequest;
 use skill_studio_core::ops::{self, Operation, Outcome, ResultEnvelope};
 use skill_studio_core::ops_skill_links::SkillLinksRequest;
 use skill_studio_core::ports::{OpContext, Runtime};
+use skill_studio_core::scan_memo::ScanMemo;
 use skill_studio_core::skill_sessions::SkillSessionsRequest;
 use skill_studio_core::view::ViewRequest;
 use skill_studio_core::CoreError;
@@ -344,6 +345,18 @@ fn build_runtime(
     Runtime::new(runtime_scope, ports).map(skill_studio_host::with_remotes)
 }
 
+/// The one [`ScanMemo`] of this server process, for calls that only read.
+/// A write or a dry run must not get it: a change is planned on facts read
+/// from disk in the same call.
+fn read_scan_memo() -> Arc<ScanMemo> {
+    static MEMO: std::sync::LazyLock<Arc<ScanMemo>> = std::sync::LazyLock::new(Arc::default);
+    MEMO.clone()
+}
+
+/// Set on a call to a tool published with `read_only_hint = true`.
+#[derive(Clone, Copy)]
+struct ReadOnlyCall;
+
 pub(crate) fn pack_remote(rt: &Runtime, remote: bool) -> Option<skill_studio_host::GitPackRemote> {
     rt.ports
         .spawner
@@ -380,6 +393,7 @@ pub fn run_op_envelope_in_project<
         operation,
         with_history,
         project,
+        None,
         Arc::new(skill_studio_core::ports::NeverCancel),
         call,
     )
@@ -400,6 +414,7 @@ fn run_op_envelope_with_cancel<T: Outcome + serde::Serialize + schemars::JsonSch
     operation: Operation,
     with_history: bool,
     project: Option<&std::path::Path>,
+    scan_memo: Option<Arc<ScanMemo>>,
     cancel: Arc<dyn skill_studio_core::ports::CancelToken>,
     call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> McpEnvelope<T> {
@@ -412,7 +427,8 @@ fn run_op_envelope_with_cancel<T: Outcome + serde::Serialize + schemars::JsonSch
         scope::add_project(&mut runtime_scope, project);
     }
     let envelope = match build_runtime(operation, with_history, &runtime_scope, lease_root) {
-        Ok(rt) => {
+        Ok(mut rt) => {
+            rt.ports.scan_memo = scan_memo;
             let ctx = OpContext::with_cancel(correlation_id, cancel);
             let result = call(&rt, &ctx);
             ResultEnvelope::from_result(operation, &rt.scope, &ctx, result)
@@ -512,11 +528,12 @@ async fn run_op_viewed<T: Outcome + serde::Serialize + schemars::JsonSchema + 's
 ) -> CallToolResult {
     let envelope = with_tool_progress(context, || {
         let run = || {
-            if let Some(cancel) = context.extensions.get::<Arc<LookupCancellation>>() {
-                run_op_envelope_with_cancel(operation, with_history, project, cancel.clone(), call)
-            } else {
-                run_op_envelope_in_project(operation, with_history, project, call)
-            }
+            let scan_memo = context
+                .extensions
+                .get::<ReadOnlyCall>()
+                .map(|_| read_scan_memo());
+            let cancel = agent_tools::call_cancel(context);
+            run_op_envelope_with_cancel(operation, with_history, project, scan_memo, cancel, call)
         };
         // Leave a runtime worker available to receive EOF and cancellation
         // while synchronous core operations wait on external tools.
@@ -1638,6 +1655,12 @@ impl ServerHandler for SkillStudioServer {
             .get(&request.name)
             .map_or("unknown", |tool| tool.name.as_ref());
         let tool = self.tool_router.get(&request.name).cloned();
+        let read_only = tool
+            .as_ref()
+            .and_then(|tool| tool.annotations.as_ref()?.read_only_hint);
+        if read_only == Some(true) {
+            context.extensions.insert(ReadOnlyCall);
+        }
         let arguments = request.arguments.clone().unwrap_or_default();
         let call = async {
             let refused = tool

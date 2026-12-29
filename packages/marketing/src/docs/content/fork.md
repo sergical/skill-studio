@@ -10,6 +10,8 @@ Use an eligible shared Global skill installed from Git, with no independent agen
 2. For a fork of a GitHub skill, select **Check for updates** on **Home**. This check needs signed-in `gh`. When the fork has an upstream update, open it and choose **Pull latest**. Edits in different places are merged. If you and upstream changed the same lines, your skill stays as it was and a draft opens in your editor: resolve the conflict markers, save, and choose **Pull latest** again. For a skill from another Git host, pull with the CLI or MCP steps below.
 3. Back up any edits you want to keep before choosing **Un-fork**. Confirm that the skill is reinstalled from its original source.
 
+A fork of a skill that was pinned to one commit takes updates from the default branch. A fork that follows a branch or tag keeps following it.
+
 If Fork is missing, check that the skill is the shared Global copy and has a recorded Git source.
 
 ## CLI
