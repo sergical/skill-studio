@@ -25,6 +25,10 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 
 `skill_studio.usage.week_active` counts each surface once per week (Monday, UTC), after a CLI command, an MCP tool call, or a click or key press in the app. Attributes: `surface`, `weeks_since_first_use` (`0`, `1`, `2`, `3`, `4-7`, `8+`), `first_this_week` and `internal`. There is no ID: the Mac keeps its first week in `usage.json` in the data folder and sends only the distance to it. Each count has a trace of its own, so a query cannot join it to the command that caused it. Its time, release and architecture are still visible, as for any metric.
 
+`skill_studio.usage.job` counts each finished job a person would name: `install`, `update`, `park`, `unpark`, `turn_off`, `turn_on`, `remove`, `fix`, `undo` or `fork`. A pack or a batch is one job. A dry run, a plan and a read are none. Attributes: `surface`, `job`, `result` (`ok` or `error`), `caller`, `weeks_since_first_use` and `internal`. `caller` is `person`, `script` or an agent from a fixed list. The CLI reads it from the environment variables agents set, and the MCP server from its client's name; any other name becomes `other-agent`.
+
+`skill_studio.usage.first_job` counts the first time a job works on a Mac. It adds `days_since_first_use`: `0`, `1-6`, `7-27` or `28+`. The jobs that worked are kept in `usage.json`.
+
 - Active Macs in a week: sum where `first_this_week` is true.
 - Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.
 - Leave out our own Macs: filter `internal` to false. Run `skill-studio telemetry internal` once on each Mac of someone who works on Skill Studio. It is hidden from `--help`.

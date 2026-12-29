@@ -35,7 +35,7 @@ pub use feedback::{
 pub use structured_logs::{
     record_desktop_data_folder, record_desktop_startup, record_desktop_update_check,
 };
-pub use usage::{mark_internal, record_active};
+pub use usage::{mark_internal, record_active, set_mcp_client};
 pub use webview::{WebviewBundle, WebviewItem, WebviewTelemetry, WEBVIEW_ERROR_CAP};
 
 /// Run-time fallback for the compile-time DSN; see [`resolve_dsn`].
@@ -769,6 +769,7 @@ fn capture_command_failure(
 
 impl Telemetry for SentryTelemetry {
     fn record(&self, record: OpRecord) {
+        usage::record_job(&record);
         let ok = matches!(record.outcome, OpOutcome::Ok);
         let elapsed = Duration::from_millis(record.timing.elapsed_ms);
         let timestamp = SystemTime::now();

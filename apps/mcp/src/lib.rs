@@ -1626,6 +1626,9 @@ impl ServerHandler for SkillStudioServer {
         }
         let timing = skill_studio_host::telemetry::Invocation::start();
         if let Some(root) = scope::usage_counts_root() {
+            if let Some(client) = context.peer.peer_info() {
+                skill_studio_host::telemetry::set_mcp_client(&client.client_info.name);
+            }
             skill_studio_host::telemetry::record_active(&root, || {
                 dirs::home_dir().is_some_and(|home| {
                     skill_studio_host::telemetry::told_about_usage_counts(&home)
