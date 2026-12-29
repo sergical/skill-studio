@@ -89,7 +89,14 @@ export type LocationAction =
       scopeLabel: string;
       projectPath: string | null;
     }
-  | { kind: "turn-on-agent"; target: LifecycleTarget; agent: AgentId; agentLabel: string }
+  | {
+      kind: "turn-on-agent";
+      target: LifecycleTarget;
+      agent: AgentId;
+      agentLabel: string;
+      /** The plugin the copy came with. */
+      plugin: Deployment["plugin"];
+    }
   | { kind: "remove-scope"; scopeLabel: string; projectPath: string | null }
   | { kind: "remove-deployment"; scopeLabel: string; deployment: Deployment }
   | { kind: "install-again" }
@@ -1029,6 +1036,7 @@ export function turnOnActionFor(
     target: row.lifecycleTarget,
     agent: row.harness,
     agentLabel: row.harnessLabel,
+    plugin: row.deployment?.plugin ?? null,
   };
 }
 

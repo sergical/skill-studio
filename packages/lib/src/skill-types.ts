@@ -87,6 +87,7 @@ export type {
   AgentOffCheck,
   AgentOffOutcome,
   AgentOnOutcome,
+  OpenSessions,
   AgentOffRefusal,
   SkillDetails,
   InstallCount,

@@ -33,6 +33,7 @@ import type {
   FixSkillOutcome,
   HarnessesChoice,
   InstalledSkill,
+  OpenSessions,
   PastedSkillCheck,
   ProjectFolder,
   RemoveOutcome,
@@ -710,6 +711,22 @@ export function installMockTauri(
     ["pi", { file: `${HARNESS_HOME}/.pi/agent/settings.json`, disabledBy: "pi-settings" }],
     ["grok-build", { file: `${HARNESS_HOME}/.grok/config.toml`, disabledBy: "grok-config" }],
   ]);
+
+  /** Mirrors `open_sessions` in the core's `harness.rs`. */
+  function openSessionsAfter(change: "setting" | "folder", agent: AgentId): OpenSessions {
+    if (agent === "pi") return { state: "command", command: "/reload" };
+    const restarts = change === "setting" ? ["codex", "grok-build", "cursor"] : ["cursor"];
+    return { state: restarts.includes(agent) ? "restart" : "updated" };
+  }
+
+  /** As the core's park and unpark: absent when no single agent owns the folder the copy is from. */
+  function openSessionsAfterMove(item: InstalledSkill, id: string | null | undefined) {
+    const copy = item.deployments.find((d) => d.id === id);
+    const agent = agentIdSchema.safeParse(
+      copy?.parked_origin?.kind ?? agentIdFromDeploymentLabel(copy?.agent ?? ""),
+    );
+    return agent.success ? openSessionsAfter("folder", agent.data) : undefined;
+  }
 
   /** The agent's switch for `copy`, or nothing: only Codex has one for a project's or a plugin's copy. */
   function agentSwitch(copy: Deployment, agent: AgentId) {
@@ -1770,8 +1787,9 @@ export function installMockTauri(
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
           const item = copyToMove({ deployment_id, owner_id }, true);
+          const open_sessions = openSessionsAfterMove(item, deployment_id);
           const event = await moveCopies(item.name, true, targetIdsOf(item, deployment_id));
-          return { event_id: event.id };
+          return { event_id: event.id, open_sessions };
         }
         case "park_check":
           return { git_tracked: false };
@@ -1804,8 +1822,9 @@ export function installMockTauri(
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
           const item = copyToMove({ deployment_id, owner_id }, false);
+          const open_sessions = openSessionsAfterMove(item, deployment_id);
           const event = await moveCopies(item.name, false, targetIdsOf(item, deployment_id));
-          return { event_id: event.id };
+          return { event_id: event.id, open_sessions };
         }
 
         case "split_skill_targets": {
@@ -1882,6 +1901,7 @@ export function installMockTauri(
               copies: [],
               parked_path: null,
               update_note: null,
+              open_sessions: openSessionsAfter("setting", agent),
             } satisfies AgentOffOutcome;
           }
           if (parksOwnCopy(shared, agent)) {
@@ -1901,6 +1921,7 @@ export function installMockTauri(
               settings_file: null,
               parked_path: next.deployments.find((d) => !before.has(d))?.path ?? null,
               update_note: null,
+              open_sessions: openSessionsAfter("folder", agent),
             } satisfies AgentOffOutcome;
           }
           const refused = turnOffRefusal(item, shared, agent);
@@ -1929,6 +1950,7 @@ export function installMockTauri(
             settings_file: null,
             parked_path: parked.path,
             update_note: SPLIT_UPDATE_NOTE,
+            open_sessions: openSessionsAfter("folder", agent),
           } satisfies AgentOffOutcome;
         }
         case "turn_on_for_agent": {
@@ -1942,6 +1964,7 @@ export function installMockTauri(
             agent,
             settings_file: file,
             restored_path: null,
+            open_sessions: openSessionsAfter("setting", agent),
           } satisfies AgentOnOutcome;
         }
 

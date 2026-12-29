@@ -8,6 +8,10 @@ Use a shared skill you can write to, or an independent copy for the agent you wa
 
 Open the skill and find the agent in its locations. Turn that agent off and review the confirmation. For a shared skill in Codex, Claude Code or OpenCode, Skill Studio turns it off in that agent's own settings and moves no files. Turn the switch on again to take it back. Claude Code and OpenCode apply this to every project. For any other agent, Skill Studio splits the shared skill into agent copies and parks the selected agent's copy. For an independent copy, park just that location. Check the other agents' locations are still active. Turn the parked location on again to keep the split, or restore the split event from **Activity** to get the shared layout back.
 
+## Sessions that are already open
+
+After each change, Skill Studio says whether open sessions use it. Claude Code and OpenCode use it from the next message. In pi, type `/reload` in the open session. Restart Codex or Grok Build Terminal when Skill Studio asks for it. A session that already used the skill may keep following it.
+
 ## CLI
 
 Replace the name and agent with yours.

@@ -22,8 +22,8 @@ use crate::agent::agent_writes::{
 };
 use crate::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOffRefusal, AgentOffRequest, AgentOnOutcome,
-    DeploymentDto, InstalledSkillDto, Inventory, ParkCheckRequest, ParkRequest, ScanRequest,
-    SplitRequest, TurnOffWay, UnparkRequest,
+    DeploymentDto, InstalledSkillDto, Inventory, OpenSessions, ParkCheckRequest, ParkRequest,
+    ScanRequest, SplitRequest, TurnOffWay, UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::harness::{deployment_visible_to, RootRole, ScopeLevel};
@@ -246,6 +246,7 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
                 agent: req.agent.clone(),
                 settings_file: None,
                 restored_path: Some(back.restored_path),
+                open_sessions: back.open_sessions,
             });
         }
         refuse_plugin_copy(rt, &targets.inventory, req, false)?;
@@ -258,8 +259,10 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
                 ),
             )
         })?;
+        let event_id = switch.set(rt, ctx, false)?;
         Ok(AgentOnOutcome {
-            event_id: switch.set(rt, ctx, false)?,
+            open_sessions: event_id.as_ref().map(|_| switch.open_sessions(rt)),
+            event_id,
             skill: switch.skill.clone(),
             agent: req.agent.clone(),
             settings_file: Some(switch.file(rt)),
@@ -435,6 +438,7 @@ fn turn_off_for_agent_body(
             event_id,
             deployment_id: req.deployment_id.clone(),
             settings_file: Some(switch.file(rt)),
+            open_sessions: switch.open_sessions(rt),
             skill: switch.skill,
             agent: req.agent.clone(),
             copies: Vec::new(),
@@ -465,6 +469,7 @@ fn turn_off_for_agent_body(
             copies: Vec::new(),
             parked_path: Some(parked.parked_path),
             update_note: None,
+            open_sessions: after_folder_move(rt, &req.agent),
         });
     }
     // Plan after `MutationSession::begin` reconciles split folders. A plan
@@ -504,7 +509,27 @@ fn turn_off_for_agent_body(
         copies: split.copies,
         parked_path: Some(parked_path),
         update_note: Some(split.update_note),
+        open_sessions: after_folder_move(rt, &req.agent),
     })
+}
+
+/// [`after_folder_move`] for the agent that owns the folder `kind`; `None`
+/// for a folder that belongs to no single agent.
+pub(crate) fn after_owner_folder_move(rt: &Runtime, kind: &RootKind) -> Option<OpenSessions> {
+    match kind {
+        RootKind::Harness(owner) | RootKind::Legacy(owner) => Some(after_folder_move(rt, owner)),
+        _ => None,
+    }
+}
+
+/// What `agent`'s open sessions do after a skill folder it reads moved.
+pub(crate) fn after_folder_move(rt: &Runtime, agent: &AgentId) -> OpenSessions {
+    rt.ports
+        .catalog
+        .get(agent)
+        .map_or(OpenSessions::Restart, |facts| {
+            facts.open_sessions.after_folder.clone()
+        })
 }
 
 fn harness_label(rt: &Runtime, id: &AgentId) -> String {
