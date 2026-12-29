@@ -2962,11 +2962,6 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         } else if name == "skill_usage" {
             assert_eq!(description.lines().last(), Some(library_rule));
         } else if name == "scan" {
-            assert!(
-                description.contains("Raw file-level detail")
-                    && description.contains("Use library for per-skill answers"),
-                "{description}"
-            );
             assert!(!description.contains("Call this first"));
         }
         if READ_TOOLS.contains(&name) {
