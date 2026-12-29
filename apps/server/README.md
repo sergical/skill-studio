@@ -48,6 +48,24 @@ Other refusals, also before the cache and the rate limit:
 `contents`. Every other field is unchanged, and leaving the flag out keeps the
 full answer the desktop reads. Both share one cached copy.
 
+### Blocked sources
+
+Search and list answers leave out every skill whose `source` is in
+[`src/blocked-sources.json`](src/blocked-sources.json), the sources known to
+spread malware. The match is on the whole `owner/repo` or domain, in any letter
+case. An answer can therefore hold fewer skills than `limit` or `per_page`. The
+detail route is not filtered.
+
+- To block a source, add it to the entry for its report, or add an entry with
+  `why`, a `report` link and the date `added`. Block only a source with
+  published or recorded evidence.
+- To unblock a source listed by mistake, delete its line and say why in the PR.
+
+The merge deploys the Worker; no app release is needed. Answers cached before
+the deploy last up to 5 minutes more. An empty list or an entry that is not an
+`owner/repo` or a domain throws when the module loads, so the tests and the
+deploy fail and the last good version keeps running.
+
 A skills.sh answer over 8 MiB is a `502` with
 `{ "error": "skills.sh answer is larger than the 8388608-byte limit" }`. The
 proxy stops reading at the limit. The largest detail answer measured on
