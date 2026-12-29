@@ -329,9 +329,12 @@ fn body_has_item_type(body: &[u8], item_type: &str) -> bool {
 /// take longer. With this set it waits for the sink's answer, however late.
 const WAIT_FOR_SENDS: (&str, &str) = ("SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS", "1");
 
+/// Turns a `watch` that never scans or never sends into a failure instead of a
+/// hang. No passing test comes near it.
+const HANG: Duration = Duration::from_mins(5);
+
 /// A running `watch`. The test interrupts it once it has seen the scans it
-/// needs. `--max-seconds` only turns a `watch` that never scans or never sends
-/// into a failure instead of a hang.
+/// needs, and a failed test kills it.
 struct Watch {
     child: std::process::Child,
     scans: std::sync::mpsc::Receiver<()>,
@@ -345,7 +348,7 @@ impl Watch {
             .env("HOME", home)
             .env("SKILL_STUDIO_SENTRY_DSN", dsn)
             .env(WAIT_FOR_SENDS.0, WAIT_FOR_SENDS.1)
-            .args(["watch", "--max-seconds", "300", "--json", "--time"])
+            .args(["watch", "--json", "--time"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -367,25 +370,20 @@ impl Watch {
     fn wait_for_scans(&self, count: usize) {
         for scan in 1..=count {
             assert!(
-                self.scans.recv().is_ok(),
-                "watch exited before it finished scan {scan} of {count}"
+                self.scans.recv_timeout(HANG).is_ok(),
+                "watch exited or hung before it finished scan {scan} of {count}"
             );
         }
     }
 
-    /// Waits for a scan that starts after this call. The first one to finish
-    /// may have started before it, so it does not count.
-    fn wait_for_a_new_scan(&self) {
-        while self.scans.try_recv().is_ok() {}
-        self.wait_for_scans(2);
-    }
-
     fn wait_for_open_request(&mut self, sink: &Sink) {
+        let started = std::time::Instant::now();
         while sink.in_flight.load(Ordering::Relaxed) == 0 {
             assert!(
                 self.child.try_wait().expect("poll watch").is_none(),
                 "watch exited before it opened a request"
             );
+            assert!(started.elapsed() < HANG, "watch opened no request");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -774,7 +772,7 @@ fn telemetry_off_stops_a_running_watch() {
         .expect("save telemetry off");
     sink.release_hold();
 
-    watch.wait_for_a_new_scan();
+    // `watch` queues its closing trace after the opt-out, so that is held to it too.
     watch.interrupt();
     assert_eq!(
         sink.hits(),
