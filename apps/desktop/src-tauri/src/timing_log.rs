@@ -14,8 +14,10 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::error::{CoreError, ErrorCode};
 use skill_studio_core::health::{Outcome, TimingRow};
-use skill_studio_core::timing::StepTiming;
+use skill_studio_core::ports::Clock;
+use skill_studio_core::timing::{step, StepTiming};
 use skill_studio_host::telemetry::{CommandFailure, CommandSpan, TraceParent, Trigger};
+use skill_studio_host::SystemClock;
 use tauri::ipc::{CommandArg, CommandItem, InvokeError};
 use tauri::{AppHandle, Manager};
 
@@ -323,6 +325,21 @@ pub(crate) async fn time_core_command_blocking<T: Send + 'static>(
     command: &'static str,
     f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
 ) -> Result<T, String> {
+    time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, |_| {
+        (f(), Vec::new())
+    })
+    .await
+}
+
+/// [`time_core_command_blocking`] for a command whose log line lists its
+/// steps. `f` receives the waits before it ran as the first steps, adds its
+/// own and returns them all, also when it fails.
+pub(crate) async fn time_core_command_with_steps<T: Send + 'static>(
+    app: &AppHandle,
+    trace: IpcTrace,
+    command: &'static str,
+    f: impl FnOnce(Vec<StepTiming>) -> (Result<T, CommandError>, Vec<StepTiming>) + Send + 'static,
+) -> Result<T, String> {
     time_blocking_after_recovery(app, trace, command, RecoveryGate::Succeeded, f).await
 }
 
@@ -334,7 +351,10 @@ pub(crate) async fn time_command_after_recovery_attempt<T: Send + 'static>(
     command: &'static str,
     f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
 ) -> Result<T, String> {
-    time_blocking_after_recovery(app, trace, command, RecoveryGate::Finished, f).await
+    time_blocking_after_recovery(app, trace, command, RecoveryGate::Finished, |_| {
+        (f(), Vec::new())
+    })
+    .await
 }
 
 /// What a command waits for from startup recovery before it runs.
@@ -351,26 +371,47 @@ async fn time_blocking_after_recovery<T: Send + 'static>(
     trace: IpcTrace,
     command: &'static str,
     gate: RecoveryGate,
-    f: impl FnOnce() -> Result<T, CommandError> + Send + 'static,
+    f: impl FnOnce(Vec<StepTiming>) -> (Result<T, CommandError>, Vec<StepTiming>) + Send + 'static,
 ) -> Result<T, String> {
     let span = trace.start_span();
-    let start = std::time::Instant::now();
+    let clock = SystemClock::new();
+    let start = clock.monotonic();
+    let blocking_clock = clock.clone();
     let ready = app
         .try_state::<crate::skills::event_commands::EventStoreState>()
         .map(|state| state.recovery_ready());
     let joined = tauri::async_runtime::spawn_blocking(move || {
-        span.enter(|| run_after_startup_recovery(ready.as_deref(), gate, f))
+        let clock = blocking_clock;
+        let mut steps = vec![step(&clock, "blocking_pool_wait", start)];
+        let recovery_start = clock.monotonic();
+        let mut logged = Vec::new();
+        let result = span.enter(|| {
+            run_after_startup_recovery(ready.as_deref(), gate, || {
+                steps.push(step(&clock, "startup_recovery_wait", recovery_start));
+                let (result, all) = f(steps);
+                logged = all;
+                result
+            })
+        });
+        (result, logged)
     })
     .await;
-    let result = join_result_to_err(command, joined);
+    let mut steps = Vec::new();
+    let result = join_result_to_err(
+        command,
+        joined.map(|(result, logged)| {
+            steps = logged;
+            result
+        }),
+    );
     let failure = result.as_ref().err().map(|error| error.failure);
     let (outcome, error) = result.outcome();
     record_command(
         app,
         command,
         span,
-        start.elapsed().as_millis() as u64,
-        &[],
+        clock.monotonic().saturating_sub(start).as_millis() as u64,
+        &steps,
         "worker",
         outcome,
         error,

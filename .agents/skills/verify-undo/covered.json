@@ -34,7 +34,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "6e1ab43022c0bf8d7b2865d1d381ef40c521260188b3795c07bdada93794b63a"
+      "sha256": "dcd33e3e55e0a1b941289576451dabdec4ead54f733d3d799e4c2920c0477dec"
     },
     {
       "file": "crates/skill-studio-core/src/ops_materialize.rs",
@@ -112,9 +112,15 @@
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",
-      "function": "begin_with_hold",
+      "function": "begin_undo_with_hold",
+      "mirrors": ["YouAskCoreToUndo", "RecoveryEnds"],
+      "sha256": "e4efb025ca26f48fb38d484c799157d003ea6f15640360fb645979f800995028"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ports.rs",
+      "function": "begin_inner",
       "mirrors": ["YouAskCoreToUndo", "AnotherWriteStarts", "RecoveryEnds"],
-      "sha256": "5d63b593d4f240c1da3c6d82ce6cdde2ec6746bcfe8e9693dfa52721d3248e89"
+      "sha256": "791dd441de22553c84fac51a452309d5a58d2d09d77cc8aa533c05b39e5e2093"
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",
