@@ -30,8 +30,7 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 `skill_studio.usage.feature_used` says that a feature was used in a week: `install`, `update`, `park`, `unpark`, `turn_off`, `turn_on`, `remove`, `fix`, `undo` or `fork`. Attributes: `feature`, `surface`, `caller`, `first_use` (the feature was never counted on this Mac before), `weeks_since_first_use` and `internal`. It is sent once a week for each feature, surface and caller, so it does not say how often: a batch, a retry or an agent in a loop would count for more than a person. For run counts and failures, read the operation traces.
 
 - `caller` is `person`, `script` or an agent from a fixed list. The CLI reads it from the environment variables agents set, and the MCP server from its client's name; any other name becomes `other-agent`.
-- The app and the CLI count an operation that ended without an error. An install that stopped to ask whether to trust its source also counts, and so does an install or update whose installer failed for each skill. The MCP server counts a tool call that changed something, under the tool's name.
-- A dry run, a plan, a check and a read are not use.
+- An operation counts when its result reports a change. A failure, an install that stops to ask whether to trust its source, an update that finds nothing newer, a dry run, a check and a read are not use. The MCP server counts a tool call under the tool's name.
 - On a Mac that used Skill Studio before counts existed, `first_use` is true for the first count and not for the first use. To look at new people only, filter `weeks_since_first_use` to `0`.
 
 Counts made at about the same moment travel in one request. Sentry stores each one by itself, with no ID that joins them.

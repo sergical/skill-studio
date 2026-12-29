@@ -16,7 +16,7 @@ use chrono::{DateTime, Datelike, Utc};
 use sentry::metrics;
 use serde::{Deserialize, Serialize};
 use skill_studio_core::ops::Operation;
-use skill_studio_core::ports::{OpOutcome, OpRecord};
+use skill_studio_core::ports::OpRecord;
 
 use super::{CommandSpan, Hub, Surface, Trigger, PROCESS};
 
@@ -96,12 +96,11 @@ pub fn record_active(data_root: &Path, told: impl FnOnce() -> bool) {
     });
 }
 
-/// Counts the feature a finished operation belongs to. A dry run has no
-/// telemetry port, so it never gets here. The MCP server counts its calls with
-/// [`record_feature_used`] instead: one call can run operations of another
-/// name, such as an unpark to undo a park.
+/// Counts the feature of a finished operation that changed something. The MCP
+/// server counts its calls with [`record_feature_used`] instead: one call can
+/// run operations of another name, such as an unpark to undo a park.
 pub(super) fn record_operation(record: &OpRecord) {
-    if worked(record) && sending_surface() != Some(Surface::Mcp) {
+    if record.changed && sending_surface() != Some(Surface::Mcp) {
         record_feature_used(record.operation);
     }
 }
@@ -141,25 +140,6 @@ fn sending_surface() -> Option<Surface> {
 /// to another count.
 fn in_own_trace(send: impl FnOnce()) {
     CommandSpan::start(Trigger::User, None).enter(send);
-}
-
-/// Whether an operation did something. A pack or an update of all skills also
-/// answers `Ok` when it only made a plan or when every skill in it failed, so
-/// it needs a skill it changed.
-fn worked(record: &OpRecord) -> bool {
-    use Operation::{
-        Install, PackAdd, PackRemove, PackUpdate, PullUpstream, Remove, Update, UpdateAll,
-    };
-    if !matches!(record.outcome, OpOutcome::Ok) {
-        return false;
-    }
-    !matches!(
-        record.operation,
-        PackAdd | PackRemove | PackUpdate | UpdateAll
-    ) || record.nested.iter().any(|nested| {
-        matches!(nested.operation, Install | Update | PullUpstream | Remove)
-            && matches!(nested.outcome, OpOutcome::Ok)
-    })
 }
 
 /// The feature a person would name for an operation that changes skills.
@@ -436,50 +416,6 @@ mod tests {
         assert_eq!(count("person", "2027-01-10"), None, "the same week");
         assert_eq!(count("codex", "2027-01-10"), Some((false, "0")));
         assert_eq!(count("person", "2027-01-11"), Some((false, "1")));
-    }
-
-    fn record(operation: Operation, nested: &[(Operation, bool)]) -> OpRecord {
-        let timing = || skill_studio_core::timing::OpTiming {
-            op: String::new(),
-            elapsed_ms: 0,
-            steps: Vec::new(),
-        };
-        OpRecord {
-            operation,
-            correlation_id: skill_studio_core::identity::CorrelationId("test".into()),
-            outcome: OpOutcome::Ok,
-            timing: timing(),
-            nested: nested
-                .iter()
-                .map(|(operation, ok)| skill_studio_core::ports::NestedOp {
-                    operation: *operation,
-                    outcome: if *ok {
-                        OpOutcome::Ok
-                    } else {
-                        OpOutcome::Err {
-                            code: skill_studio_core::error::ErrorCode::Incomplete,
-                            io_cause: None,
-                        }
-                    },
-                    timing: timing(),
-                    depth: 1,
-                    offset_ms: 0,
-                })
-                .collect(),
-            scanned_skill_counts: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn a_pack_counts_only_when_it_changed_a_skill() {
-        use Operation::{Install, PackAdd, Scan, Update, UpdateAll};
-        let pack = |nested| worked(&record(PackAdd, nested));
-        assert!(!pack(&[(Scan, true)]), "a plan");
-        assert!(pack(&[(Install, false), (Install, true)]));
-        assert!(
-            !worked(&record(UpdateAll, &[(Update, false)])),
-            "the batch answers Ok when every skill failed"
-        );
     }
 
     #[test]

@@ -1697,6 +1697,12 @@ pub struct SplitCopiesOutcome {
     pub copy_error_code: Option<ErrorCode>,
 }
 
+impl crate::ops::Outcome for SplitCopiesOutcome {
+    fn changed(&self) -> bool {
+        !self.updated.is_empty()
+    }
+}
+
 /// Writes one fetched version of a split skill to every live split copy,
 /// without recreating the shared Universal folder.
 ///

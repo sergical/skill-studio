@@ -235,6 +235,13 @@ pub trait Outcome {
         false
     }
 
+    /// True when this call changed something. Every change writes an Activity
+    /// event, so a result that names one did. A result that holds several
+    /// calls answers for them.
+    fn changed(&self) -> bool {
+        self.event_id().is_some() || !self.event_ids().is_empty()
+    }
+
     /// All undoable events when this operation can write one event per skill copy.
     fn event_ids(&self) -> Vec<EventId> {
         Vec::new()
@@ -351,6 +358,10 @@ impl Outcome for RestoreOutcome {
     }
 }
 impl Outcome for crate::dto::BatchParkOutcome {
+    fn changed(&self) -> bool {
+        self.items.iter().any(Outcome::changed)
+    }
+
     fn status(&self) -> OpStatus {
         if self.failure.is_some() && self.items.is_empty() {
             OpStatus::Error
@@ -372,6 +383,10 @@ impl Outcome for crate::dto::BatchParkOutcome {
     }
 }
 impl Outcome for crate::dto::BatchUnparkOutcome {
+    fn changed(&self) -> bool {
+        self.items.iter().any(Outcome::changed)
+    }
+
     fn status(&self) -> OpStatus {
         if self.failure.is_some() && self.items.is_empty() {
             OpStatus::Error
@@ -461,11 +476,23 @@ impl Outcome for crate::dto::RemoveOutcome {
     }
 }
 impl Outcome for crate::dto::UpdateOutcome {
+    /// An update that found nothing newer still records its event.
+    fn changed(&self) -> bool {
+        self.tree_hash_before != self.tree_hash_after
+    }
+
     fn event_id(&self) -> Option<EventId> {
         Some(self.event_id.clone())
     }
 }
 impl Outcome for crate::dto::UpdateAllOutcome {
+    fn changed(&self) -> bool {
+        self.items
+            .iter()
+            .filter_map(|item| item.outcome.as_ref())
+            .any(Outcome::changed)
+    }
+
     fn status(&self) -> OpStatus {
         if self.errors.is_empty() {
             OpStatus::Ok
@@ -524,6 +551,14 @@ impl Outcome for OutdatedReport {
 /// the cap or returns an error - so it wraps in an envelope over `()`,
 /// taking every `Outcome` default (always `Ok`, no event).
 impl Outcome for () {}
+/// Answers read from sources and the review dates kept for skills.
+impl<K, V> Outcome for std::collections::BTreeMap<K, V> {}
+/// Skills handled together, each with its own result.
+impl<T: Outcome> Outcome for Vec<Result<T, CoreError>> {
+    fn changed(&self) -> bool {
+        self.iter().flatten().any(Outcome::changed)
+    }
+}
 
 /// The envelope every surface returns.
 ///
@@ -11630,6 +11665,8 @@ mod tests {
             );
             let record = &records[0];
             assert_eq!(record.operation, Operation::UpdateAll);
+            assert_eq!(record.outcome, OpOutcome::Ok);
+            assert!(!record.changed, "both updates failed");
             // Derived from the fixture, not from a run: two installed skills
             // means two `update` calls in `update_all`'s loop.
             let update_count = record

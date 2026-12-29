@@ -842,8 +842,17 @@ fn a_feature_is_counted_once_without_the_name_of_its_skill() {
     .unwrap();
 
     let check = ["turn-off", "private-name", "--agent", "codex", "--check"];
+    let untrusted = [
+        "add",
+        "acme/tools",
+        "--method",
+        "dotagents",
+        "--name",
+        "private-tool",
+    ];
     for args in [
         &check[..],
+        &untrusted,
         &["park", "private-name"],
         &["unpark", "private-name"],
         &["park", "private-name"],
@@ -860,7 +869,7 @@ fn a_feature_is_counted_once_without_the_name_of_its_skill() {
     assert_eq!(
         sink.counts("skill_studio.usage.feature_used", ["feature", "caller"]),
         [row("park"), row("unpark")],
-        "a check is not use, and a second park in the week is not counted"
+        "a check and an install that asks for trust are not use, and a second park in the week is not counted"
     );
     let sent = serde_json::to_string(&*sink.metrics.lock().unwrap()).unwrap();
     assert!(!sent.contains("private-name"), "{sent}");

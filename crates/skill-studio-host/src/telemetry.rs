@@ -948,6 +948,7 @@ pub fn record_early_refusal(
         return;
     }
     port(surface, env!("CARGO_PKG_VERSION")).record(OpRecord {
+        changed: false,
         operation,
         correlation_id: correlation_id.clone(),
         outcome: OpOutcome::Err {
@@ -1398,6 +1399,7 @@ mod tests {
 
     fn three_step_record(op: &str) -> OpRecord {
         OpRecord {
+            changed: false,
             operation: Operation::Scan,
             correlation_id: CorrelationId("c-telemetry".into()),
             outcome: OpOutcome::Ok,
@@ -1518,6 +1520,7 @@ mod tests {
     #[test]
     fn a_failed_op_record_carries_the_error_code_tag_and_error_status() {
         let record = OpRecord {
+            changed: false,
             operation: Operation::Install,
             correlation_id: CorrelationId("01ARZ3NDEKTSV4RRFFQ69G5FAV".into()),
             outcome: OpOutcome::Err {
@@ -1692,6 +1695,7 @@ mod tests {
     #[test]
     fn a_diagnose_shaped_record_keeps_the_nested_scan_inside_the_transaction() {
         let mut record = OpRecord {
+            changed: false,
             operation: Operation::Diagnose,
             correlation_id: CorrelationId("c-diagnose".into()),
             outcome: OpOutcome::Ok,

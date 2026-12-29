@@ -1535,6 +1535,8 @@ pub struct OpRecord {
     pub correlation_id: CorrelationId,
     /// Whether it succeeded, and the error code if not.
     pub outcome: OpOutcome,
+    /// Whether its result reports a change ([`crate::ops::Outcome::changed`]).
+    pub changed: bool,
     /// Elapsed time and step timings, as filed through [`OpContext::record_timing`].
     /// Empty `steps` when the op failed before recording them.
     pub timing: crate::timing::OpTiming,
@@ -1885,7 +1887,7 @@ impl Runtime {
     /// every op nested inside it attached as a [`NestedOp`]; an inner one
     /// only appends to `ctx.observations` and records nothing of its own, so
     /// `doctor` sends one transaction, not three.
-    pub fn run<T>(
+    pub fn run<T: crate::ops::Outcome>(
         &self,
         operation: crate::ops::Operation,
         ctx: &OpContext,
@@ -1947,6 +1949,7 @@ impl Runtime {
                 operation,
                 correlation_id: ctx.correlation_id.clone(),
                 outcome,
+                changed: result.as_ref().is_ok_and(crate::ops::Outcome::changed),
                 timing: timing.clone(),
                 nested,
                 scanned_skill_counts,
