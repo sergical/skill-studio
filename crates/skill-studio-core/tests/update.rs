@@ -17,9 +17,11 @@ use skill_studio_core::dto::{
     ScanRequest, UpdateOutcome, UpdateRequest,
 };
 use skill_studio_core::error::ErrorCode;
+use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, LifecycleOwnerKind, RootScope, SkillName};
+use skill_studio_core::identity::{AgentId, EventId, LifecycleOwnerKind, RootScope, SkillName};
 use skill_studio_core::ops;
+use skill_studio_core::ops_invocation::{self, InvocationRequest};
 use skill_studio_core::ports::{
     CancelToken, CoreNotice, EventSink, LeaseHandle, LeaseKey, LeaseMode, LeaseProvider,
     MutationSession, OpState, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
@@ -419,6 +421,44 @@ fn undo_after_an_update_restores_the_previous_tree_with_the_same_tree_hash_or_na
         tree_hash_after_undo, tree_hash_before,
         "undo must bring the tree back to the exact pre-update TreeHash"
     );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: update a skill, make it manual, then undo both, the last change first.
+/// Failure: Undo of the setting leaves the `agents` folder it made, so Undo of
+/// the update refuses a skill that nobody edited.
+#[test]
+fn undo_of_a_setting_leaves_the_skill_as_the_update_wrote_it_so_the_update_can_be_undone() {
+    let home = unique_temp_dir("undo_setting_then_update");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "beta", "v1");
+    let rt = runtime_for(&home, "v2");
+    let skill = home.join(UNIVERSAL_ROOT_RELATIVE).join("beta");
+    let updated = ops::update(&rt, &ctx(), &copy_request("beta", "v2")).unwrap();
+    let request = InvocationRequest {
+        skill: Some(SkillName("beta".into())),
+        policy: Some(InvocationPolicy::UserOnly),
+        deployment_id: None,
+    };
+    let set = ops_invocation::invocation(&rt, &ctx(), &request).unwrap();
+    let undo = |event_id: &EventId| {
+        let request = RestoreRequest {
+            event_id: event_id.clone(),
+            force: false,
+        };
+        ops::restore_event(&rt, &ctx(), &request).unwrap()
+    };
+
+    let undone = undo(&set.event_ids[0]);
+    assert!(!skill.join("agents").exists());
+    let redone = undo(&undone.restore_event_id);
+    assert!(skill.join("agents/openai.yaml").is_file());
+    undo(&redone.restore_event_id);
+    undo(&updated.event_id);
+    assert!(std::fs::read_to_string(skill.join("SKILL.md"))
+        .unwrap()
+        .contains("v1"));
 
     std::fs::remove_dir_all(&home).ok();
 }
