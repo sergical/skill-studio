@@ -708,9 +708,7 @@ fn fork_links(
     owner: LifecycleOwnerKind,
 ) -> Result<Vec<(PathBuf, PathBuf)>, CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let home = &rt.scope.home.lexical;
     let name = &skill.name.0;
-    ops_remove::refuse_unbacked_cli_deletions(fs, home, owner, name, &RootScope::Global, live)?;
     if skill.deployments.iter().any(|d| {
         d.root.scope == RootScope::Global
             && d.path != live
@@ -806,7 +804,6 @@ impl ForkRecord {
                 "Invalid local fork target",
             ));
         }
-        let owner_kind = self.origin_tool.lifecycle_owner();
         let dotagents = dotagents_ledger::read_dotagents_ledger(fs, &home.join(".agents"))?
             .into_iter()
             .find(|e| e.name == name);
@@ -842,47 +839,37 @@ impl ForkRecord {
                 "The skill's install source changed. Check its owner before continuing.",
             ));
         }
-        if !managed {
-            ops_remove::refuse_unbacked_cli_deletions(
+        if !managed && self.origin_tool == OriginTool::SkillsSh {
+            let found = ops_remove::cli_agent_folder_backups(
+                &rt.scope,
                 fs,
-                home,
-                owner_kind,
-                name,
                 &RootScope::Global,
+                name,
                 &expected_path,
+                &[],
             )?;
-            if self.origin_tool == OriginTool::SkillsSh {
-                let found = ops_remove::cli_agent_folder_backups(
-                    &rt.scope,
-                    fs,
-                    &RootScope::Global,
-                    name,
-                    &expected_path,
-                    &[],
-                )?;
-                let live = fs.canonicalize(&expected_path).ok();
-                if let Some(path) = found.folders.first() {
-                    return Err(unsupported(
-                        "Move the independent agent copy before detaching this skill",
-                    )
-                    .at(path));
+            let live = fs.canonicalize(&expected_path).ok();
+            if let Some(path) = found.folders.first() {
+                return Err(unsupported(
+                    "Move the independent agent copy before detaching this skill",
+                )
+                .at(path));
+            }
+            for (path, target) in found.links {
+                if live
+                    .as_ref()
+                    .is_some_and(|root| fs.canonicalize(&path).as_ref().ok() == Some(root))
+                    || links.iter().any(|(saved_path, saved_target)| {
+                        saved_path == &path && saved_target == &target
+                    })
+                {
+                    continue;
                 }
-                for (path, target) in found.links {
-                    if live
-                        .as_ref()
-                        .is_some_and(|root| fs.canonicalize(&path).as_ref().ok() == Some(root))
-                        || links.iter().any(|(saved_path, saved_target)| {
-                            saved_path == &path && saved_target == &target
-                        })
-                    {
-                        continue;
-                    }
-                    return Err(CoreError::new(
-                        ErrorCode::DriftConflict,
-                        "An agent link changed. Move it aside before detaching this skill.",
-                    )
-                    .at(path));
-                }
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "An agent link changed. Move it aside before detaching this skill.",
+                )
+                .at(path));
             }
         }
         Ok(true)

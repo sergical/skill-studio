@@ -1,15 +1,15 @@
 //! Where `ops::install` writes for a chosen harness set, following `skills`
-//! CLI 1.8.1 for skills.sh installs. Native Copy and dotagents keep pi
+//! CLI 1.12.2 for skills.sh installs. Native Copy and dotagents keep pi
 //! in its own agent folder. These rules follow `installSkillForAgent`,
 //! `createSymlink`, and the mode choice in `add`:
 //!
 //! - The shared copy lives at `<scope>/.agents/skills/<name>`. Codex,
 //!   `OpenCode`, Cursor, and the `universal` pseudo id read it directly.
-//!   skills.sh installs also put pi here.
-//! - Claude Code (`.claude/skills`) and Grok Build (`.grok/skills`) have
-//!   their own folder. Native Copy and dotagents also use pi's own folder
-//!   (`.pi/agent/skills` globally, `.pi/skills` in a project). `Link` puts
-//!   a relative symlink there; `Copy` a real folder.
+//!   skills.sh installs also put pi and Grok Build here.
+//! - Claude Code (`.claude/skills`) has its own folder. Native Copy and
+//!   dotagents also use pi's own folder (`.pi/agent/skills` globally,
+//!   `.pi/skills` in a project) and Grok Build's (`.grok/skills`). `Link`
+//!   puts a relative symlink there; `Copy` a real folder.
 //! - When the chosen harnesses name one folder or fewer, `Copy` is forced.
 //! - A harness folder that already resolves to the shared folder (a
 //!   whole-folder link such as `~/.claude/skills -> ~/.agents/skills`) gets
@@ -20,11 +20,8 @@
 //! through it. `install` refuses, so it never writes into a folder the user
 //! keeps elsewhere (for example a dotfiles checkout).
 //!
-//! The CLI skips a missing `.grok` project folder only for an
-//! agent it detected itself; an agent named with `--agent` gets the folder
-//! created. `install` skips it for every request, and applies the same
-//! rule to native pi folders, per the brief for this
-//! feature, and reports the skip.
+//! `install` skips a missing `.pi` or `.grok` project folder when it would
+//! write there, and reports the skip.
 //!
 //! [`SkillDestination::PerHarness`] (`Copy` only) is Skill Studio's own
 //! choice, not the CLI's: every chosen harness gets a real folder in its own
@@ -476,28 +473,24 @@ mod tests {
     }
 
     #[test]
-    fn skills_sh_pi_reads_shared_but_native_copy_keeps_its_own_folder() {
-        let pi = AgentId::from(AgentId::PI);
-        assert_eq!(
-            folder_for(
-                &pi,
-                &RootScope::Global,
-                SkillDestination::Universal,
-                InstallMethod::SkillsSh
-            )
-            .unwrap(),
-            Folder::Shared
-        );
-        assert!(matches!(
-            folder_for(
-                &pi,
-                &RootScope::Global,
-                SkillDestination::Universal,
-                InstallMethod::Copy
-            )
-            .unwrap(),
-            Folder::Own { .. }
-        ));
+    fn skills_sh_pi_and_grok_read_shared_but_native_copy_keeps_their_own_folder() {
+        for agent in [AgentId::PI, AgentId::GROK_BUILD] {
+            let folder = |method| {
+                let agent = AgentId::from(agent);
+                folder_for(
+                    &agent,
+                    &RootScope::Global,
+                    SkillDestination::Universal,
+                    method,
+                )
+                .unwrap()
+            };
+            assert_eq!(folder(InstallMethod::SkillsSh), Folder::Shared, "{agent}");
+            assert!(
+                matches!(folder(InstallMethod::Copy), Folder::Own { .. }),
+                "{agent}"
+            );
+        }
         assert_eq!(
             effective_link_mode(
                 InstallMethod::SkillsSh,

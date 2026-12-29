@@ -129,9 +129,9 @@ Choose a scope and a destination separately:
 
 Global Universal deployments go in `~/.agents/skills`. Project Universal deployments
 go in `.agents/skills`. Codex, OpenCode, pi, Cursor, and Grok Build read these paths
-directly. For each selected agent with its own folder (Claude Code and Grok Build,
-and pi for native Copy and dotagents installs), a Universal install also writes into
-that folder, as skills CLI 1.8.1 does: a per-skill link to the shared copy with Link,
+directly. For each selected agent with its own folder (Claude Code, and pi and Grok
+Build for native Copy and dotagents installs), a Universal install also writes into
+that folder, as skills CLI 1.12.2 does: a per-skill link to the shared copy with Link,
 a real folder with Copy. The shared copy in `.agents/skills` is written with Link, or
 with Copy when a selected agent reads that folder (`install_targets.rs`). In Copy mode
 the agents you pick decide which folders get a copy.
@@ -993,7 +993,7 @@ On macOS, the desktop app started from Finder does not receive shell environment
 restore at a tag, and npm sync. It uses the offline smart-HTTP git fixture in
 `tests/support/git_pack.rs`. Upstream changes overwrite local edits; unchanged
 skills keep edits, and update does not add new upstream skills. Adding with one
-selected agent defaults to copies in 1.8.1; restore and update can create links.
+selected agent defaults to copies in 1.12.2 and an update keeps them; a restore links.
 The tests set the host-agent identity to Claude so updates target the same agent
 when run from Codex or another agent.
 
@@ -1002,5 +1002,13 @@ access. Run `cargo test --workspace --all-features -- --ignored skills_cli_contr
 The non-required `skills-cli-contract` workflow runs on pull requests and weekly.
 It also checks the app's universal/pi flags and verifies that every folder
 created by an all-agent install is covered by the removal backup table.
-skills 1.8.1 places pi, Codex, and fx in the shared folder; legacy per-agent
-folders remain readable by Skill Studio but are not cleared by the CLI.
+skills 1.12.2 places every agent that reads `.agents/skills` there, Codex, pi, Cursor,
+OpenCode and Grok Build among them. In such an agent's own folder it deletes only a link
+to the shared copy, on a removal and on an update. A real folder there stays, so after a
+removal Skill Studio still shows it as a separate copy.
+
+Skill Studio sets `SKILLS_NO_CONFIG=1`, so a `skills.config.yaml` does not change the scope,
+agents or lock file of a run it starts. Turn telemetry off with `DISABLE_TELEMETRY=1`.
+For a skill from a public GitHub repo, the CLI asks skills.sh for security audits before an
+update and refuses when it receives a critical finding. The update goes on when the service
+does not answer, or when `DISABLE_TELEMETRY` or `DO_NOT_TRACK` is set. An install passes `--yes`, which the CLI takes as agreement.

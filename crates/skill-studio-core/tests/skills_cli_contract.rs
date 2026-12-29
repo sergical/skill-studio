@@ -9,7 +9,9 @@ use std::process::Command;
 use git_pack::{run, skill_body, GitPack};
 use serde_json::{json, Value};
 use skill_studio_core::identity::RootScope;
-use skill_studio_core::skills_cli_agents::{cli_env_pins, cli_removal_targets, SKILLS_CLI_PACKAGE};
+use skill_studio_core::skills_cli_agents::{
+    cli_env_pins, cli_removal_targets, cli_unlink_targets, SKILLS_CLI_PACKAGE,
+};
 
 struct Contract {
     root: tempfile::TempDir,
@@ -73,7 +75,7 @@ fn skills_cli_contract_global_pack() {
     assert!(!c.home.join(".agents/.skill-lock.json").exists());
     assert!(!c.home.join("skills-lock.json").exists());
     assert!(!c.home.join(".claude/skills").exists());
-    // W2 and W3. One selected agent defaults to copies in skills 1.8.1.
+    // W2 and W3. One selected agent defaults to copies in skills 1.12.2.
     c.global(&[
         "add",
         &c.pack.url,
@@ -113,7 +115,7 @@ fn skills_cli_contract_global_pack() {
     c.pack.publish("v2");
     c.global(&["update", "-g", "-y"]);
     assert_skill(&c.home, "a", "v2");
-    assert!(c.home.join(".claude/skills/a").is_symlink());
+    assert!(!c.home.join(".claude/skills/a").is_symlink());
     assert_skill(&c.home, "b", "local");
     assert_eq!(c.lock()["skills"]["b"], lock["skills"]["b"]);
     assert_ne!(
@@ -128,7 +130,7 @@ fn skills_cli_contract_global_pack() {
     c.pack.publish("v3");
     c.global(&["update", "b", "-g", "-y"]);
     assert_skill(&c.home, "b", "v3");
-    assert!(c.home.join(".claude/skills/b").is_symlink());
+    assert!(!c.home.join(".claude/skills/b").is_symlink());
     assert_ne!(
         c.lock()["skills"]["b"]["skillFolderHash"],
         lock["skills"]["b"]["skillFolderHash"]
@@ -288,8 +290,8 @@ fn skills_cli_contract_agent_removal_paths() {
     ]);
     let mut installed = Vec::new();
     installed_skills(&c.home, &mut installed);
-    assert!(installed.len() > 40);
-    let backed_up = cli_removal_targets(&c.home, &c.home.join(".codex"), &RootScope::Global, "a");
+    assert!(installed.len() > 20);
+    let backed_up = cli_removal_targets(&c.home, &RootScope::Global, "a");
     for path in &installed {
         assert!(
             backed_up.contains(path),
@@ -303,10 +305,20 @@ fn skills_cli_contract_agent_removal_paths() {
         std::fs::create_dir_all(path).unwrap();
         std::fs::write(path.join("SKILL.md"), "legacy skill").unwrap();
     }
-    c.global(&["remove", "a", "--yes", "--global"]);
-    for path in installed {
-        assert!(!path.exists(), "CLI left {path:?}");
+    let eve_home = c.home.join("agent/skills/a");
+    std::fs::create_dir_all(&eve_home).unwrap();
+    std::fs::write(eve_home.join("SKILL.md"), "not the CLI's").unwrap();
+    let mut links = cli_unlink_targets(&c.home, &RootScope::Global, "a");
+    links.retain(|path| !legacy.contains(path) && !installed.contains(path));
+    for link in &links {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(c.home.join(".agents/skills/a"), link).unwrap();
     }
+    c.global(&["remove", "a", "--yes", "--global"]);
+    for path in installed.into_iter().chain(links) {
+        assert!(path.symlink_metadata().is_err(), "CLI left {path:?}");
+    }
+    assert!(eve_home.exists(), "a global remove leaves ~/agent/skills");
     for path in legacy {
         assert_eq!(
             std::fs::read_to_string(path.join("SKILL.md")).unwrap(),

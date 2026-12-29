@@ -142,6 +142,10 @@ impl ProcessSpawner for FakeNpxUpdateSpawner {
                 ),
             )
             .unwrap();
+            // Grok Build and Amp read the shared folder: the real CLI drops their links.
+            for dir in [".grok/skills", ".config/agents/skills"] {
+                std::fs::remove_file(cwd.join(dir).join(&skill)).ok();
+            }
             for dir in &self.links_into {
                 let link = cwd.join(dir).join(&skill);
                 if link.symlink_metadata().is_err() {
@@ -1707,8 +1711,9 @@ fn undoing_a_dotagents_update_refuses_over_an_edited_sibling_and_force_keeps_the
 /// Flow: `alpha` has a shared copy and the user's own, different copy in
 /// Claude Code's folder; `npx skills update` rewrites both. Undo must bring
 /// the user's text back, and the links `npm install` made in the skill.
-/// Fails when only the shared copy was backed up, or when a link inside a
-/// backup stops the undo.
+/// The CLI also drops Grok Build's and Amp's links to the shared copy, which
+/// must come back. Fails when only the shared copy was backed up, or when a link inside
+/// a backup stops the undo.
 #[test]
 fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_skill() {
     let home = siblings_home("update_agent_copy_undo");
@@ -1719,14 +1724,21 @@ fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_sk
     std::fs::create_dir_all(own.parent().unwrap()).unwrap();
     let mine = "---\nname: alpha\ndescription: mine\n---\nMy own steps.\n";
     std::fs::write(&own, mine).unwrap();
+    let links = [".grok/skills/alpha", ".config/agents/skills/alpha"].map(|link| home.join(link));
+    for link in &links {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir_of(&home, "alpha"), link).unwrap();
+    }
     let npx = FakeNpxUpdateSpawner::new(home.clone(), "v2").copying_into(&[".claude/skills"]);
     let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(npx)));
     let outcome = ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap();
     assert_ne!(std::fs::read_to_string(&own).unwrap(), mine);
+    assert!(links.iter().all(|link| link.symlink_metadata().is_err()));
 
     undo(&rt, outcome.event_id, false).unwrap();
 
     assert_eq!(std::fs::read_to_string(&own).unwrap(), mine);
+    assert!(links.iter().all(|link| link.join("SKILL.md").exists()));
     assert_eq!(
         std::fs::read_link(bin.join("tsx")).unwrap(),
         PathBuf::from("../tsx/cli.mjs")
@@ -3490,7 +3502,7 @@ fn confirmed_request(rt: &Runtime, skill: &str, method: InstallMethod) -> Update
 }
 
 /// Flow: the user confirms an update of a skills.sh skill that also has a
-/// real copy in Claude Code's folder and one in Windsurf's (an agent only
+/// real copy in Claude Code's folder and one in Trae's (an agent only
 /// the skills CLI knows), then something changes before the update runs: an
 /// edit saved to the skill, an edit saved to either agent's copy, or the
 /// skill's folder removed. Expectation: the update is refused
@@ -3510,7 +3522,7 @@ fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unsee
         std::fs::create_dir_all(&home).unwrap();
         seed_installed_skill(&home, "delta", "v1");
         let agent_copy = home.join(".claude/skills/delta");
-        let cli_only_copy = home.join(".codeium/windsurf/skills/delta");
+        let cli_only_copy = home.join(".trae/skills/delta");
         for copy in [&agent_copy, &cli_only_copy] {
             std::fs::create_dir_all(copy).unwrap();
             std::fs::write(copy.join("SKILL.md"), "the agent's copy").unwrap();

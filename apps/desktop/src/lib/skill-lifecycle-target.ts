@@ -1124,23 +1124,17 @@ export function skillUpdateToast(
 }
 
 /**
- * Whether `npx skills remove` deletes whatever sits at this folder's path. Skills CLI 1.7.0
- * (`removeCommand`) runs `rm -rf <skills dir>/<name>` for every agent's skills directory:
- * all six first-class agents' plural `skills` folders in the global scope, and in a project
- * only Claude Code, Grok Build and pi, because Codex, Cursor and OpenCode read the project's
- * `.agents/skills` there. It never touches OpenCode's singular `skill` folder. The folder is
- * judged by agent, scope and its parent folder's name, so a moved config home still matches.
- * The CLI also clears folders of agents that are not first-class: a project's `skills`,
- * `agent/skills` and `data/skills`, Eve's subagent folders, and `~/agent/skills`. The backend
- * refuses a removal that would delete a real folder there (`refuse_unbacked_cli_deletions`).
+ * Whether `npx skills remove` deletes whatever sits at this folder's path. Of the six
+ * first-class agents, skills CLI 1.12.2 clears only Claude Code's `skills` folder: the others
+ * read `.agents/skills`, and in their own folders it deletes only a link to the removed copy.
+ * The folder is judged by agent and its parent folder's name, so a moved config home still
+ * matches. The CLI also clears folders of agents that are not first-class: a project's
+ * `agent/skills` and `data/skills`, and Eve's subagent folders. The backend refuses a removal
+ * that would delete a real folder there (`refuse_unbacked_cli_deletions`).
  */
 function skillsCliRemovesFolderAt(deployment: Deployment): boolean {
   if (deployment.plugin || basename(parentDirectory(deployment.path)) !== "skills") return false;
-  const agent = agentIdFromDeploymentLabel(deployment.agent);
-  if (deployment.scope === "global") {
-    return agent !== null && agent !== "shared";
-  }
-  return agent === "claude-code" || agent === "grok-build" || agent === "pi";
+  return agentIdFromDeploymentLabel(deployment.agent) === "claude-code";
 }
 
 /** Describe the managed deployment group and linked locations removed by one exact target. */
