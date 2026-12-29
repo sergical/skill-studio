@@ -323,8 +323,7 @@ function App() {
               color: "var(--color-text-primary)",
             },
             classNames: {
-              description: "select-text text-text-secondary",
-              actionButton: "!bg-bg-tertiary !text-text-primary !border !border-border",
+              description: "select-text !text-text-secondary",
             },
           }}
         />
