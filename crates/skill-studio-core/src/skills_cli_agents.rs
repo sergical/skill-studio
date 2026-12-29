@@ -8,9 +8,70 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::identity::RootScope;
+use crate::ports::{FileKind, ProcessSpec, Runtime};
 
 /// Pinned CLI whose install, update, and removal behavior this crate supports.
+///
+/// To change it, set the version in `crates/skill-studio-host/skills-cli/package.json` too and
+/// run `npm install --package-lock-only --ignore-scripts` there; a host test compares them.
 pub const SKILLS_CLI_PACKAGE: &str = "skills@1.8.1";
+
+/// The oldest Node.js (major, minor) [`SKILLS_CLI_PACKAGE`] declares it runs on.
+pub const SKILLS_CLI_MIN_NODE: (u32, u32) = (22, 20);
+
+/// The skills CLI's entry file inside an npm install folder.
+pub const SKILLS_CLI_ENTRY: &str = "node_modules/skills/bin/cli.mjs";
+
+/// The skills CLI's compiled code, which the entry file loads.
+const SKILLS_CLI_CODE: &str = "node_modules/skills/dist/cli.mjs";
+
+/// Where Skill Studio keeps its own copy of [`SKILLS_CLI_PACKAGE`]. The host builds the copy
+/// next to this folder and renames it into place, so a folder at this path is complete.
+pub fn own_skills_cli_dir(data_root: &Path) -> PathBuf {
+    data_root.join("skills-cli").join(SKILLS_CLI_PACKAGE)
+}
+
+/// The process that runs an owner tool. `args` start with [`SKILLS_CLI_PACKAGE`] for the skills
+/// CLI, or are dotagents' own `npx` arguments. `npx` costs about half a second before the tool
+/// starts, so the skills CLI runs from Skill Studio's own copy when there is one. The choice is
+/// made here, before the tool runs; a failed run is never repeated the other way.
+pub(crate) fn owner_tool_process(
+    rt: &Runtime,
+    mut args: Vec<String>,
+    cwd: Option<PathBuf>,
+) -> ProcessSpec {
+    let mut program = "npx".to_string();
+    if args.first().is_some_and(|arg| arg == SKILLS_CLI_PACKAGE) {
+        if let Some((node, entry)) = own_skills_cli(rt) {
+            program = node.display().to_string();
+            args[0] = entry.display().to_string();
+        }
+    }
+    ProcessSpec {
+        program,
+        args,
+        cwd,
+        env: cli_environment(&rt.scope),
+        timeout_ms: 120_000,
+    }
+}
+
+/// `node` and the entry file of Skill Studio's own skills CLI. `None` in a dry run, which only
+/// names the command to the user.
+fn own_skills_cli(rt: &Runtime) -> Option<(PathBuf, PathBuf)> {
+    let fs = rt.ports.fs.as_ref();
+    let copy = own_skills_cli_dir(rt.scope.data_root.as_deref()?);
+    let entry = copy.join(SKILLS_CLI_ENTRY);
+    let is_file = |path: &Path| {
+        fs.symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind == FileKind::File)
+    };
+    if fs.is_dry_run() || !is_file(&entry) || !is_file(&copy.join(SKILLS_CLI_CODE)) {
+        return None;
+    }
+    let node = rt.ports.tools.as_ref()?.find_binary("node")?;
+    Some((node, entry))
+}
 
 /// From skills CLI 1.8.1 `dist/cli.mjs`, the `agents` table. Folders the CLI reads from an env
 /// var (see [`cli_env_pins`]) are listed at their default location: `ops::remove` pins those

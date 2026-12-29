@@ -485,13 +485,7 @@ fn update_via_cli(
     };
     let cwd = cwd
         .or_else(|| (req.method == InstallMethod::SkillsSh).then(|| rt.scope.home.lexical.clone()));
-    let spec = crate::ports::ProcessSpec {
-        program: "npx".to_string(),
-        args,
-        cwd,
-        env: crate::skills_cli_agents::cli_environment(&rt.scope),
-        timeout_ms: 120_000,
-    };
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         let command = match (req.method, from_source) {
@@ -2219,13 +2213,8 @@ fn run_skills_update(
         )
     })?;
     let (args, cwd) = update_cli_args_and_cwd(InstallMethod::SkillsSh, skills, scope);
-    let spec = crate::ports::ProcessSpec {
-        program: "npx".to_string(),
-        args,
-        cwd: cwd.or_else(|| Some(rt.scope.home.lexical.clone())),
-        env: crate::skills_cli_agents::cli_environment(&rt.scope),
-        timeout_ms: 120_000,
-    };
+    let cwd = cwd.or_else(|| Some(rt.scope.home.lexical.clone()));
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         return Err(cli_failure("skills update", &output));

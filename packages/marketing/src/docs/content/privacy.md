@@ -11,6 +11,7 @@ Skill Studio reads skill folders, local install records, agent settings and proj
 - The Skill Store uses Skill Studio's proxy to browse and search skills.sh, or goes directly to skills.sh if configured with a key.
 - Feedback sent from Settings, the CLI or an MCP agent goes to Sentry. The section "Feedback you send" below says what it holds.
 - Installs, updates, forks and pulls can contact npm and the skill source. The pack upstream check uses Git. The installed-skill update check uses GitHub through `gh`.
+- The app and the MCP server download the skills.sh command-line tool from npm once per version, so later installs, updates and removals start sooner. `SKILL_STUDIO_AUTO_UPDATE=0` stops this download.
 - Public install-count lookups use GitHub and skills.sh. The app's own update check uses GitHub Releases.
 - An MCP client can pass tool results, including local skill names and paths, to its model. The client's data settings apply to that exchange.
 
