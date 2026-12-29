@@ -3040,7 +3040,7 @@
           }
         ],
         "default": null,
-        "description": "Exact deployment selected when the user opened the action."
+        "description": "Exact deployment to act on."
       },
       "skill": {
         "$ref": "#/$defs/SkillName",
@@ -6944,6 +6944,10 @@
             "type": "string",
             "x-untrusted": true
           },
+          "how_to_resolve": {
+            "description": "Instructions for the agent or person who resolves the draft.",
+            "type": "string"
+          },
           "new_upstream": {
             "description": "Upstream now.",
             "type": "string",
@@ -6958,7 +6962,8 @@
         "required": [
           "folder",
           "old_upstream",
-          "new_upstream"
+          "new_upstream",
+          "how_to_resolve"
         ],
         "type": "object"
       }
@@ -6975,7 +6980,7 @@
         "x-untrusted": true
       },
       "conflicts": {
-        "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nboth sides changed that Pull could not merge, such as an image.",
+        "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nboth sides changed that Pull could not fully merge, such as an image or\none where `keep_mine` chose the local lines.",
         "items": {
           "type": "string"
         },
@@ -7017,7 +7022,7 @@
         "x-untrusted": true
       },
       "message": {
-        "description": "An already-current result or desktop editor error.",
+        "description": "An already-current result, what `keep_mine` did, or a desktop editor error.",
         "type": [
           "string",
           "null"
@@ -7052,6 +7057,49 @@
       "unchanged"
     ],
     "title": "PullResult",
+    "type": "object"
+  },
+  "crates/skill-studio-core/schema/pull_upstream_request.schema.json": {
+    "$defs": {
+      "DeploymentId": {
+        "description": "Opaque deployment id.",
+        "type": "string"
+      },
+      "SkillName": {
+        "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
+        "type": "string",
+        "x-untrusted": true
+      }
+    },
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "description": "Pull a fork's upstream into the local copy.",
+    "properties": {
+      "deployment_id": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/DeploymentId"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "default": null,
+        "description": "Exact deployment to act on."
+      },
+      "keep_mine": {
+        "default": false,
+        "description": "Where edits overlap, keep the local side.",
+        "type": "boolean"
+      },
+      "skill": {
+        "$ref": "#/$defs/SkillName",
+        "description": "Name of the installed skill."
+      }
+    },
+    "required": [
+      "skill"
+    ],
+    "title": "PullUpstreamRequest",
     "type": "object"
   },
   "crates/skill-studio-core/schema/recovery_drop_outcome.schema.json": {

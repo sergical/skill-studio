@@ -536,7 +536,7 @@
               "type": "null"
             }
           ],
-          "description": "Exact deployment selected when the user opened the action."
+          "description": "Exact deployment to act on."
         },
         "skill": {
           "description": "Name of the installed skill.",
@@ -1594,7 +1594,12 @@
               "type": "null"
             }
           ],
-          "description": "Exact deployment selected when the user opened the action."
+          "description": "Exact deployment to act on."
+        },
+        "keep_mine": {
+          "default": false,
+          "description": "Where edits overlap, keep the local side.",
+          "type": "boolean"
         },
         "skill": {
           "description": "Name of the installed skill.",
@@ -2684,7 +2689,7 @@
               "type": "null"
             }
           ],
-          "description": "Exact deployment selected when the user opened the action."
+          "description": "Exact deployment to act on."
         },
         "skill": {
           "description": "Name of the installed skill.",

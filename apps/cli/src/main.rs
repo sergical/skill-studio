@@ -941,7 +941,13 @@ enum RecoveryCommand {
 #[derive(clap::Subcommand)]
 enum ForkCommand {
     /// Pull upstream changes into your fork, and list files that need you.
-    Pull(ForkActionArgs),
+    Pull {
+        #[command(flatten)]
+        args: ForkActionArgs,
+        /// Where you and upstream changed the same lines, keep yours.
+        #[arg(long)]
+        keep_mine: bool,
+    },
     /// Go back to the original skill.
     ///
     /// Reinstalls it from its source. The `undo` command brings your copy back.
@@ -1370,13 +1376,19 @@ fn dispatch(cli: Cli) -> ExitCode {
                 skill_studio_core::ops_fork::unfork,
                 receipts_text::unforked,
             ),
-            Some(ForkCommand::Pull(args)) => run_fork_job(
+            Some(ForkCommand::Pull { args, keep_mine }) => run_fork_job(
                 args.skill,
                 &args.scope,
                 args.json,
                 time,
                 Operation::PullUpstream,
-                skill_studio_core::ops_fork::pull_upstream,
+                |rt, ctx, fork| {
+                    let request = skill_studio_core::ops_fork::PullUpstreamRequest {
+                        fork: fork.clone(),
+                        keep_mine,
+                    };
+                    skill_studio_core::ops_fork::pull_upstream(rt, ctx, &request)
+                },
                 receipts_text::pulled,
             ),
             None => match skill {

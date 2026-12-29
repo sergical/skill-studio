@@ -70,12 +70,26 @@ Open each PNG. Do not sample. For every shot, check:
 - At `min`, nothing needs horizontal scroll, and the first screen still shows
   the main answer. At `wide`, nothing stretches into a line too long to read.
 
+**Finish**
+
+- The page looks finished, not only correct. Start with the personas that have
+  the least, and say how far down the window the content reaches at each size.
+  A mostly empty window is a problem to report.
+- A design choice you show to the owner includes a sparse setup, not only the
+  fullest one.
+
 **Meaning**
 
 - Every chart has a legend of marks and labelled axes, not a sentence.
 - Color means one thing: red broken, amber cut or drift, the data color for
   counts. A control that looks pressable is pressable.
 - The same fact uses the same word everywhere on the screen.
+
+After a later edit, render into a second `SCREEN_STATES` folder, because the same
+folder overwrites the shots you inspected. Compare the two pixel by pixel
+(`pngjs` is installed), on the same day, since the fixtures use today's date.
+Open each shot that differs. A class cleanup that looked safe once moved the
+chart in 81 of 93 shots.
 
 ## 3. Report
 

@@ -5,6 +5,14 @@ and what the agentskills.io spec requires. Verified against the linked docs on
 2026-08-22. Re-verify a row before relying on it if the agent shipped a major
 release since then.
 
+## Before you say how an agent behaves
+
+Run it. Skill Studio depends on what each agent really does, so test every
+supported agent and every way Skill Studio changes a skill, not one of them.
+List that grid first, then fill it. Use each agent's real terminal app in a
+throwaway home, change the skills with Skill Studio's own CLI, and use a
+stand-in model that logs its prompts. When a cell cannot run, say what blocks it.
+
 ## Adding a harness
 
 Register the harness in [the Rust catalog](../crates/skill-studio-core/src/harness/registration.rs).
@@ -87,7 +95,9 @@ writes the controls to all editable copies of the named skill. OpenCode v2.2.6
 uses `metadata["opencode/autoinvoke"]` when set, otherwise it uses
 `disable-model-invocation`, otherwise model invocation is allowed. Manual mode
 sets the frontmatter flag and changes an existing auto-invoke override to false.
-Grok Build reports unsupported. The setter does not change harness config files.
+Grok Build follows the same flag. Measured with 2.0.31: an open session drops the
+skill from the model's list, and `/name` still runs it. An agent without a known
+control reports unsupported. The setter does not change harness config files.
 
 ### Other Claude Code frontmatter fields
 
@@ -350,6 +360,13 @@ conflict markers would break it. The merge waits in `forks/<name>/draft/merged`,
 with the new upstream in `draft/upstream`. The CLI and MCP return the paths, and
 the desktop opens the files in the editor. The next Pull applies the draft once no
 marker is left. A draft nobody edited is made again from the latest upstream.
+
+The waiting result carries `how_to_resolve`, so an agent that did not make the
+edits can finish the merge. Keep mine (`fork pull --keep-mine`, `keep_mine` in MCP)
+skips the draft: overlapping lines, and files Pull cannot merge, stay as they are
+locally, and every other upstream change is taken. An overlapping block can hold
+unedited lines next to the edit, and those stay at their old text too. It refuses when the draft has
+edits. The result names the files where the local side won.
 
 The saved upstream folder advances to the pulled commit when the skill folder
 changes. Activity Undo restores the local edits and the preceding
@@ -674,7 +691,7 @@ and pi publish listing formats that can be rendered without a budget setting.
 See [the six-client evidence](research/harness-listing-evidence.md) for version and session coverage. `near_limit` starts at 80%;
 `over_limit` means the estimate exceeds the budget. These are warning findings.
 
-Manual-only checks are per harness. Claude, pi, and Cursor read
+Manual-only checks are per harness. Claude, pi, Cursor, and Grok Build read
 `disable-model-invocation: true`; Codex reads
 `policy.allow_implicit_invocation: false` in `agents/openai.yaml`; OpenCode reads
 `metadata["opencode/autoinvoke"]: false`. A restriction for one harness does not

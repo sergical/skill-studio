@@ -90,7 +90,12 @@ export function HeroCliWindow() {
             <RotateCcw size={13} aria-hidden="true" />
             <span>Replay</span>
           </Button>
-          <CopyButton label="command" command={command} descriptionId={commandId} />
+          <CopyButton
+            label="command"
+            command={command}
+            countAs="cli_demo"
+            descriptionId={commandId}
+          />
         </div>
       </div>
 
@@ -184,7 +189,11 @@ export function HeroMcpWindow() {
             <span {...stylex.props(styles.agentServer)}>skill-studio MCP</span>
           </span>
         </div>
-        <CopyButton label="MCP setup prompt" command={AGENT_SETUP_PROMPT} />
+        <CopyButton
+          label="MCP setup prompt"
+          command={AGENT_SETUP_PROMPT}
+          countAs="mcp_setup_prompt"
+        />
       </div>
 
       <div {...stylex.props(styles.subHeader)}>

@@ -594,10 +594,11 @@ pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
         }
         let _ = writeln!(
             text,
-            "\nEdit the draft, then run the same command again to finish.\n  Draft: {}\n  Upstream before: {}\n  Upstream now: {}",
+            "\n  Draft: {}\n  Upstream before: {}\n  Upstream now: {}\n\n{}",
             shown(&draft.folder, view),
             shown(&draft.old_upstream, view),
-            shown(&draft.new_upstream, view)
+            shown(&draft.new_upstream, view),
+            draft.how_to_resolve
         );
         return Receipt::one(text, None);
     }
@@ -619,7 +620,7 @@ pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
     if !outcome.conflicts.is_empty() {
         let _ = writeln!(
             text,
-            "Both sides changed {} that could not be merged. Check:",
+            "Both sides changed {} that could not be fully merged. Check:",
             counted(outcome.conflicts.len(), "file")
         );
         for path in &outcome.conflicts {

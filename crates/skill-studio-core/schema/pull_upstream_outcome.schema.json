@@ -32,7 +32,7 @@
       "x-untrusted": true
     },
     "conflicts": {
-      "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nboth sides changed that Pull could not merge, such as an image.",
+      "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nboth sides changed that Pull could not fully merge, such as an image or\none where `keep_mine` chose the local lines.",
       "type": "array",
       "items": {
         "type": "string"
@@ -73,7 +73,7 @@
       ]
     },
     "message": {
-      "description": "An already-current result or desktop editor error.",
+      "description": "An already-current result, what `keep_mine` did, or a desktop editor error.",
       "type": [
         "string",
         "null"
@@ -112,12 +112,17 @@
           "description": "Upstream now.",
           "type": "string",
           "x-untrusted": true
+        },
+        "how_to_resolve": {
+          "description": "Instructions for the agent or person who resolves the draft.",
+          "type": "string"
         }
       },
       "required": [
         "folder",
         "old_upstream",
-        "new_upstream"
+        "new_upstream",
+        "how_to_resolve"
       ]
     }
   }

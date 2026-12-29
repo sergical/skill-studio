@@ -256,7 +256,7 @@ pub fn pack_add(
         } else {
             (req.skills.iter().cloned().collect(), Vec::new())
         };
-        let inventory = pack::scan(rt, ctx)?;
+        let inventory = crate::ops::scan_named_for_report(rt, ctx, names.iter().cloned())?;
         let mut steps: Vec<PackStep> = names
             .into_iter()
             .map(|name| {
@@ -855,9 +855,12 @@ fn no_source(inventory: &Inventory, name: &str) -> CoreError {
 }
 
 fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
-    let request = crate::ops_fork::ForkRequest {
-        skill: SkillName(step.skill.clone()),
-        deployment_id: None,
+    let request = crate::ops_fork::PullUpstreamRequest {
+        fork: crate::ops_fork::ForkRequest {
+            skill: SkillName(step.skill.clone()),
+            deployment_id: None,
+        },
+        keep_mine: false,
     };
     let pull = ctx
         .checkpoint()

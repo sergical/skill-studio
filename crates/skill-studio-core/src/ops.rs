@@ -726,6 +726,21 @@ fn scan_report_inventory(
     scan_inventory(rt, ctx, &ScanRequest::default(), mode, None)
 }
 
+/// [`scan_for_report`] that reads only the skills in `names`; no names means
+/// all. A link to a skill folder with another name gets no owner from it.
+pub(crate) fn scan_named_for_report(
+    rt: &Runtime,
+    ctx: &OpContext,
+    names: impl Iterator<Item = String>,
+) -> Result<Inventory, CoreError> {
+    let _folder_guard = rt.ports.history.guard_read_data_folder()?;
+    let req = ScanRequest {
+        skills: names.map(SkillName).collect(),
+        ..ScanRequest::default()
+    };
+    scan_inventory(rt, ctx, &req, ScanMode::Report, None)
+}
+
 /// Reads listing metadata for the home and only the requested project.
 pub(crate) fn scan_for_listing(
     rt: &Runtime,

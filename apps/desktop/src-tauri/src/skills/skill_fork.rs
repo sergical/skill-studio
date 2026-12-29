@@ -9,8 +9,8 @@ use super::skill_process::{
     run_controlled_command_to_file, AddOperationControl, ControlledProcessError,
     MAX_PROCESS_OUTPUT_BYTES,
 };
-use skill_studio_core::ops_fork::ForkRequest;
 pub use skill_studio_core::ops_fork::PullResult;
+use skill_studio_core::ops_fork::{ForkRequest, PullUpstreamRequest};
 
 // ============================================================================
 // Traits - real implementations shell out / hit the network; tests use fakes.
@@ -445,7 +445,10 @@ pub async fn pull_fork_upstream(
         "pull_fork_upstream",
         move || {
             use skill_studio_core::ops::Operation;
-            let request = fork_target(&target)?;
+            let request = PullUpstreamRequest {
+                fork: fork_target(&target)?,
+                keep_mine: false,
+            };
             let rt = super::core_runtime::build_runtime_write()?;
             let ctx = fork_context();
             let result = skill_studio_core::ops_fork::pull_upstream(&rt, &ctx, &request);
@@ -473,7 +476,7 @@ pub async fn pull_fork_upstream(
             super::skill_park::emit_snapshot_for_names(
                 &app,
                 "pull_fork_upstream",
-                vec![request.skill.0],
+                vec![request.fork.skill.0],
             );
             Ok(report)
         },
