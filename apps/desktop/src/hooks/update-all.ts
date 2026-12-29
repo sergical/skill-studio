@@ -37,7 +37,7 @@ interface UpdateAllTally {
   /** True when a stop request left skills unattempted; `skillsSucceeded` then counts only skills that finished. */
   stopped?: boolean;
   errors: string[];
-  /** Skills whose pull left conflict markers; set only when there are any. */
+  /** Skills whose pull waits in a draft, so they did not change; set only when there are any. */
   conflicted?: string[];
   /** The skills every copy of which was updated, so their rows can say so. */
   updated: string[];
@@ -225,8 +225,8 @@ export async function updateAllOutdatedSkills(
         : () => pullFork(lifecycleTargetForPark(skill));
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- update-all runs sequentially on purpose; concurrent `npx skills update` calls race on ~/.agents/.skill-lock.json
       const pull = await pullOne();
-      if (pull.conflicts.length > 0) (tally.conflicted ??= []).push(skill.name);
-      tally.succeeded += 1;
+      if (pull.draft) (tally.conflicted ??= []).push(skill.name);
+      else tally.succeeded += 1;
     } catch (error) {
       failedSkillNames.add(skill.name);
       if (makesFork && !(error instanceof ForkPullError)) copyFailedNames.add(skill.name);
@@ -327,7 +327,11 @@ export async function updateAllOutdatedSkills(
   }
 
   // Core can report one requested skill under two names, so the difference can go below zero.
-  const notUpdated = new Set([...failedSkillNames, ...skippedSkillNames]);
+  const notUpdated = new Set([
+    ...failedSkillNames,
+    ...skippedSkillNames,
+    ...(tally.conflicted ?? []),
+  ]);
   tally.skillsSucceeded = Math.max(0, tally.skillsAttempted - notUpdated.size);
   const requested = [...forks.map((skill) => skill.name), ...ownerSkillNames];
   const requestedNames = new Set(requested);

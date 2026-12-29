@@ -209,15 +209,21 @@ export function useGuardedSkillUpdate() {
         throw error;
       });
       addToast(pullUpstreamToast(pull));
-      if (others.attempted > 0) addToast(skillUpdateToast(skill.name, others));
+      const updatedName = pull.draft ? `${skill.name}'s other copies` : skill.name;
+      if (others.attempted > 0) addToast(skillUpdateToast(updatedName, others));
       for (const failure of plugins?.failures ?? []) {
         addToast(pluginFailureToast(failure));
       }
-      const failures = [...others.failures, ...(plugins?.failures ?? [])];
-      await options.onFinished?.({
-        success: failures.length === 0,
-        error: failures.map((failure) => failure.message).join("; "),
-      });
+      const failures = [...others.failures, ...(plugins?.failures ?? [])].map(
+        (failure) => failure.message,
+      );
+      if (pull.draft) failures.unshift("Your edits overlap upstream's. The fork is unchanged.");
+      const error = failures.join("; ");
+      await options.onFinished?.(
+        pull.draft
+          ? { success: false, failure: "fork-pull", error }
+          : { success: failures.length === 0, error },
+      );
     });
 
   const dialog = (
@@ -254,7 +260,11 @@ export function useGuardedSkillUpdate() {
         let failed = false;
         await pullForkAndUpdatePlugins(
           skill,
-          () => pullForkUpstream(lifecycleTargetForPark(skill)),
+          async () => {
+            const pull = await pullForkUpstream(lifecycleTargetForPark(skill));
+            if (pull.draft) failed = true;
+            return pull;
+          },
           (toast) => {
             if (toast.type === "error") failed = true;
             addToast(toast);
