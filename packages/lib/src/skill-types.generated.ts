@@ -3725,7 +3725,8 @@ export interface BulkTargetResult {
    */
   error: string | null;
   /**
-   * The Activity event a park or unpark wrote, which an Undo reverses.
+   * The Activity event the change wrote, which an Undo reverses. A removal
+   * that failed after it deleted something has one too.
    */
   event_id: string | null;
 }
