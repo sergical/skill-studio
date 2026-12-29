@@ -129,6 +129,8 @@ describe("setUpPageThenStartSiteSentry", () => {
 });
 
 describe("siteSentryInitOptions", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it("masks all text and inputs, blocks media, and sends no personal data", () => {
     // Failure: a replay records visitor text or media, or the SDK attaches IP, cookies, or headers.
     const sdk = fakeSdk();
@@ -140,6 +142,7 @@ describe("siteSentryInitOptions", () => {
   it("adds a masked, uncompressed replay once the page has loaded", async () => {
     // Failure: a replay records visitor text or media, or compressed recordings pass the
     // envelope scrub as bytes and send the full page URL.
+    vi.stubGlobal("document", new EventTarget());
     const sdk = fakeSdk();
     const replayIntegration = vi.fn<SiteSentryReplay["replayIntegration"]>(
       Sentry.replayIntegration,
