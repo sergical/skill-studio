@@ -160,6 +160,25 @@ impl Sink {
             .collect()
     }
 
+    /// The named attributes of each count called `name`, in the order sent.
+    fn counts<const N: usize>(&self, name: &str, attributes: [&str; N]) -> Vec<[String; N]> {
+        std::thread::sleep(Duration::from_millis(300));
+        self.metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|metric| metric["name"] == name)
+            .map(|metric| {
+                attributes.map(|attribute| {
+                    metric["attributes"][attribute]["value"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("no text in {attribute}: {metric}"))
+                        .to_owned()
+                })
+            })
+            .collect()
+    }
+
     fn crashes(&self) -> usize {
         self.crashes.load(Ordering::Relaxed)
     }
@@ -802,4 +821,45 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     std::fs::write(&state, saved.to_string()).unwrap();
     run(home, &["harnesses"], &env);
     assert_eq!(sink.weeks_active()[1..], [("1".to_owned(), true)]);
+}
+
+/// The count says which job an agent asked for and nothing about the skill.
+#[test]
+fn a_job_is_counted_without_the_name_of_its_skill() {
+    assert!(skill_studio_host::telemetry::compiled_dsn().is_none());
+    let sink = Sink::start();
+    let dsn = sink.dsn();
+    let env = [
+        ("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()),
+        ("CLAUDECODE", "1"),
+    ];
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let home = home.path();
+    let skill = home.join(".agents/skills/private-name");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: private-name\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    for job in ["park", "unpark", "park"] {
+        let output = run(home, &[job, "private-name"], &env);
+        assert!(output.status.success(), "{job}: {}", text(&output.stderr));
+    }
+
+    let row = |job: &str| [job, "claude-code", "ok"].map(str::to_owned);
+    assert_eq!(
+        sink.counts("skill_studio.usage.job", ["job", "caller", "result"]),
+        [row("park"), row("unpark"), row("park")]
+    );
+    assert_eq!(
+        sink.counts(
+            "skill_studio.usage.first_job",
+            ["job", "days_since_first_use"]
+        ),
+        [["park", "0"], ["unpark", "0"]].map(|row| row.map(str::to_owned))
+    );
+    let sent = serde_json::to_string(&*sink.metrics.lock().unwrap()).unwrap();
+    assert!(!sent.contains("private-name"), "{sent}");
 }
