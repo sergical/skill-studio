@@ -1082,15 +1082,17 @@ fn finish_removal(
         });
     if let Err(e) = write_result {
         // The CLI drops the lock row last, so a failed call can leave it. Undo
-        // expects the row as it is now.
+        // then expects the saved row; any other row is someone else's write.
         if let Some(mut lock) = lock_undo {
-            lock.expected = crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)
-                .unwrap_or_default();
-            let _ = session.store.patch_inverse(
-                &session.guard,
-                id,
-                serde_json::json!({ "lock_row_undo": lock }),
-            );
+            let live = crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill);
+            if live.is_ok_and(|row| row == lock.previous) {
+                lock.expected.clone_from(&lock.previous);
+                let _ = session.store.patch_inverse(
+                    &session.guard,
+                    id,
+                    serde_json::json!({ "lock_row_undo": lock }),
+                );
+            }
         }
         if unchanged {
             // Nothing was deleted, so Undo has nothing to put back.
