@@ -374,6 +374,8 @@ type AfterWrite = (
 
 /// The skills in the agents' own folders that `dotagents install` may move to
 /// the shared one: it empties such a folder and puts a link in its place.
+/// These are all the folders of dotagents 3.5.0 (`dist/targets/definitions`
+/// and `skill-symlinks.js`). Codex, `OpenCode`, Pi and VS Code have none there.
 fn own_skills_dotagents_may_move(
     rt: &Runtime,
     scope: &RootScope,
@@ -382,17 +384,27 @@ fn own_skills_dotagents_may_move(
 ) -> Vec<PathBuf> {
     let fs = rt.ports.fs.as_ref();
     let base = ops_install::scope_root(rt, scope);
-    let config = plan.original_config.parse::<toml_edit::DocumentMut>();
-    let config = config.unwrap_or_default();
-    let named = config
-        .get("symlinks")
-        .and_then(|symlinks| symlinks.get("targets")?.as_array());
-    let named = named.into_iter().flatten().filter_map(|name| name.as_str());
-    let mut folders = crate::ops::harness_own_skill_roots(rt, scope);
-    let others = [".claude", ".gemini/config"].into_iter().chain(named);
-    folders.extend(others.map(|agent| base.join(agent).join("skills")));
+    // Claude Code and Cursor.
+    let mut agents = vec![base.join(".claude")];
+    if *scope == RootScope::Global {
+        let copilot = rt
+            .scope
+            .agent_home_roots
+            .get(crate::scope::COPILOT_HOME_ROOT);
+        agents.push(copilot.map_or_else(|| base.join(".copilot"), |root| root.lexical.clone()));
+        // Antigravity.
+        agents.push(base.join(".gemini/config"));
+    } else {
+        let config = plan.original_config.parse::<toml_edit::DocumentMut>();
+        let config = config.unwrap_or_default();
+        let named = config
+            .get("symlinks")
+            .and_then(|symlinks| symlinks.get("targets")?.as_array());
+        let named = named.into_iter().flatten().filter_map(|name| name.as_str());
+        agents.extend(named.map(|name| base.join(name)));
+    }
     let mut skills = Vec::new();
-    for folder in folders {
+    for folder in agents.iter().map(|agent| agent.join("skills")) {
         let names = skill_folder_names(fs, &folder).unwrap_or_default();
         skills.extend(names.iter().map(|name| folder.join(name)));
     }
@@ -991,11 +1003,14 @@ fn replaced_folders(
                 .map(|dir| dir.join(&req.skill.0))
                 .collect()
         };
+        let shared = fs.canonicalize(destination).ok();
         for entry in entries {
             let is_real_folder = fs
                 .symlink_metadata(&entry)
                 .is_ok_and(|facts| facts.kind != FileKind::Symlink);
-            if is_real_folder && !folders.contains(&entry) {
+            // Through a linked agent folder this is `destination` itself.
+            let is_copy = is_real_folder && fs.canonicalize(&entry).ok() != shared;
+            if is_copy && !folders.contains(&entry) {
                 folders.push(entry);
             }
         }

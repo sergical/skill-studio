@@ -57,6 +57,10 @@ pub enum HistoryBinding {
     Override,
 }
 
+/// `agent_home_roots` key for Copilot's folder when `$COPILOT_HOME` moves it
+/// out of `~/.copilot`.
+pub const COPILOT_HOME_ROOT: &str = "copilot-home";
+
 /// Adapter-supplied description of the roots one call may read or write.
 ///
 /// Invariant: every path is absolute. The core reads no environment variable

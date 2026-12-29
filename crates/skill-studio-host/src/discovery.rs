@@ -50,6 +50,7 @@ fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
         ".pi/agent" => "PI_CODING_AGENT_DIR",
         ".grok" => "GROK_HOME",
         skill_studio_core::pack::SKILLS_CLI_STATE_ROOT => "XDG_STATE_HOME",
+        skill_studio_core::scope::COPILOT_HOME_ROOT => "COPILOT_HOME",
         _ => return None,
     };
     let path = PathBuf::from(std::env::var_os(variable).filter(|v| !v.is_empty())?);
@@ -101,6 +102,7 @@ pub fn resolve_agent_homes(
             ".pi/agent",
             ".grok",
             skill_studio_core::pack::SKILLS_CLI_STATE_ROOT,
+            skill_studio_core::scope::COPILOT_HOME_ROOT,
         ] {
             if let Some(root) = agent_home_override(&scope.home_root, relative) {
                 scope.agent_home_roots.insert(relative.into(), root);
