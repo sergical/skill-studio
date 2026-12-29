@@ -192,7 +192,9 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   1. `opencode.json` and `opencode.jsonc` in the user's config folder.
   2. The same two in each folder from `/` down to that folder. The top of the
      git repository does not stop it, so a repository's file counts in every
-     folder below, and `~/opencode.json` in every project under the home.
+     folder below, and `~/opencode.json` in every project under the home. For a
+     project opened through a link, OpenCode goes up from the real folder, not
+     from the link.
   3. `.opencode/opencode.json` and `.jsonc`, in the same folders.
 
   In one file `tools` comes first, then `permission`, then the newer
@@ -204,13 +206,17 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   them, whichever file it is in. It stands under `agent.<name>` or `mode.<name>`
   (with `permission` and `tools`), under `agents.<name>` (with `permissions`),
   or in the header of a Markdown file in `agent/`, `agents/`, `mode/` or
-  `modes/` of the config folder or an `.opencode` folder. In one file `mode`
+  `modes/` of the config folder or an `.opencode` folder; links to folders
+  count too. In one file `mode`
   replaces `agent`, and `agents` replaces both. `explore` has a skill only when
   a rule allows it. A copy counts as off only when none of these agents loads
   it. Measured with OpenCode 2.6.7 in throwaway homes.
 - **Where a change does not hold.** A turn-off, a turn-on and their undo name
   each project, and each of OpenCode's agents, that the settings give the
-  opposite, with the file that decides (`AgentSettings::exceptions`). They say
+  opposite, with the file that decides (`AgentSettings::exceptions`). A file in
+  the home, such as `~/.opencode/opencode.json`, does not count for a project
+  outside it, so it is named too. A change is refused only when it would hold
+  nowhere, and the message names each file and agent to edit. They say
   what the settings do after the change, not what the change meant to do.
 - **Global copies only.** A name also hides a project's skill of the same name
   in Claude Code, Codex, OpenCode and Grok Build. pi's own file leaves project
@@ -237,8 +243,8 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
 
 Skill Studio does not write a file that chezmoi renders whole, a link or a
 read-only file: it names the line to add. It never writes `opencode.jsonc`; when
-a rule there, or in another file read later, would still win, it names that file
-and changes nothing. A chezmoi `modify_` script keeps the agent's edits, so its file is written. History
+rules there, or in other files read later, would still win everywhere, it names
+those files and changes nothing. A chezmoi `modify_` script keeps the agent's edits, so its file is written. History
 records the entries a change took out and put in, and the file. Agents and
 people write these files too, so Undo puts back only what is still as the switch
 left it:

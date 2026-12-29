@@ -177,9 +177,17 @@ pub fn turn_off_check(
 ) -> Result<AgentOffCheck, CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req)? {
+        let checked = match already_off(rt, &switch) {
+            Some(why) => Err(why),
+            None => switch.check_off(rt).map_err(|error| error.message),
+        };
+        let (exceptions, why) = match checked {
+            Ok(exceptions) => (exceptions, None),
+            Err(why) => (Vec::new(), Some(why)),
+        };
         return Ok(AgentOffCheck {
-            exceptions: switch.exceptions_when_off(rt),
-            refusal: switch_refusal(rt, &switch),
+            exceptions,
+            refusal: why.map(|why| refusal(why, false)),
             way: TurnOffWay::Setting,
             settings_file: Some(switch.file(rt)),
             git_tracked: None,
@@ -416,12 +424,6 @@ fn already_off(rt: &Runtime, switch: &Switch) -> Option<String> {
         let (why, _) = switch.already(rt, false, &harness_label(rt, &switch.agent));
         format!("{} is {why}", switch.skill)
     })
-}
-
-fn switch_refusal(rt: &Runtime, switch: &Switch) -> Option<AgentOffRefusal> {
-    already_off(rt, switch)
-        .or_else(|| switch.refusal(rt, true).map(|error| error.message))
-        .map(|why| refusal(why, false))
 }
 
 pub(crate) struct Plan {

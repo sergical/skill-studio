@@ -3374,9 +3374,13 @@ export interface SkillException {
    */
   agent: string;
   /**
-   * The project it is about; none for everywhere.
+   * The project it is about; none for everywhere, or for the home.
    */
   project?: string | null;
+  /**
+   * Whether it is about the home folder and every project in it.
+   */
+  in_home?: boolean;
   /**
    * Which of the agent's own agents it is about, such as `plan` of
    * `OpenCode`; empty for all of them.

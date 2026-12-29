@@ -39,6 +39,10 @@
             ],
             "x-untrusted": true
           },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
           "on": {
             "description": "Whether it loads the skill there.",
             "type": "boolean"
@@ -52,7 +56,7 @@
             "x-untrusted": true
           },
           "project": {
-            "description": "The project it is about; none for everywhere.",
+            "description": "The project it is about; none for everywhere, or for the home.",
             "type": [
               "string",
               "null"
@@ -233,6 +237,10 @@
             ],
             "x-untrusted": true
           },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
           "on": {
             "description": "Whether it loads the skill there.",
             "type": "boolean"
@@ -246,7 +254,7 @@
             "x-untrusted": true
           },
           "project": {
-            "description": "The project it is about; none for everywhere.",
+            "description": "The project it is about; none for everywhere, or for the home.",
             "type": [
               "string",
               "null"
@@ -474,6 +482,10 @@
             ],
             "x-untrusted": true
           },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
           "on": {
             "description": "Whether it loads the skill there.",
             "type": "boolean"
@@ -487,7 +499,7 @@
             "x-untrusted": true
           },
           "project": {
-            "description": "The project it is about; none for everywhere.",
+            "description": "The project it is about; none for everywhere, or for the home.",
             "type": [
               "string",
               "null"
@@ -8429,6 +8441,10 @@
             ],
             "x-untrusted": true
           },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
           "on": {
             "description": "Whether it loads the skill there.",
             "type": "boolean"
@@ -8442,7 +8458,7 @@
             "x-untrusted": true
           },
           "project": {
-            "description": "The project it is about; none for everywhere.",
+            "description": "The project it is about; none for everywhere, or for the home.",
             "type": [
               "string",
               "null"

@@ -294,7 +294,7 @@ const HIDDEN: [&str; 3] = ["compaction", "title", "summary"];
 
 /// The files with rules in one of `OpenCode`'s config folders, in the order
 /// it reads them. An agent's Markdown file comes with the name its path gives
-/// the agent.
+/// the agent. It follows links, as `OpenCode` does, into each real folder once.
 pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<String>)> {
     let mut files = vec![
         (opencode_json_path(folder), None),
@@ -312,10 +312,22 @@ pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<
         }
         let mut found = Vec::new();
         let mut folders = vec![root.clone()];
+        let mut seen = Vec::new();
         while let Some(dir) = folders.pop() {
+            let real = fs.canonicalize(&dir).ok();
+            if seen.contains(&real) {
+                continue;
+            }
+            seen.push(real);
             for entry in fs.read_dir(&dir).unwrap_or_default() {
                 let path = dir.join(&entry.name);
-                if entry.kind == FileKind::Dir {
+                let links_to_folder = || {
+                    let real = fs.canonicalize(&path).ok()?;
+                    Some(fs.symlink_metadata(&real).ok()?.kind == FileKind::Dir)
+                };
+                if entry.kind == FileKind::Dir
+                    || entry.kind == FileKind::Symlink && links_to_folder() == Some(true)
+                {
                     folders.extend(deep.then_some(path));
                 } else if path.extension().is_some_and(|end| end == "md") {
                     found.push(path);

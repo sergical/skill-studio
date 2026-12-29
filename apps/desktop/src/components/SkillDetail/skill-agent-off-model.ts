@@ -154,7 +154,7 @@ export function exceptionsText(
 ): string | undefined {
   if (!exceptions?.length) return undefined;
   return exceptions
-    .map(({ project, own_agents: own = [], on, file }) => {
+    .map(({ project, in_home, own_agents: own = [], on, file }) => {
       const names = [own.slice(0, -1).join(", "), own.slice(-1).join("")]
         .filter(Boolean)
         .join(" and ");
@@ -162,10 +162,15 @@ export function exceptionsText(
       const who = names ? `${agentLabel}'s ${names} agent${many ? "s" : ""}` : agentLabel;
       const load = on && !many ? "loads" : "load";
       const does = on ? `still ${load}` : `${many ? "do" : "does"} not ${load}`;
+      const place = in_home
+        ? " in your home folder and the projects in it"
+        : project
+          ? ` in ${basename(project)}`
+          : "";
       const by = file
-        ? `: ${homeRelativePath(file)} turns it ${on ? "on" : "off"}${project ? " there" : ""}`
+        ? `: ${homeRelativePath(file)} turns it ${on ? "on" : "off"}${place ? " there" : ""}`
         : "";
-      return `${who} ${does} it${project ? ` in ${basename(project)}` : ""}${by}.`;
+      return `${who} ${does} it${place}${by}.`;
     })
     .join(" ");
 }
@@ -244,7 +249,7 @@ export function undoneSwitchToast(
   const message = openSessionsText(open_sessions, agentLabel, on ? "On" : "Off");
   if (!movedCopy) {
     // By a rule for everywhere the undo changed nothing for the agent.
-    const isStill = exceptions?.some((by) => !by.project && !by.own_agents?.length);
+    const isStill = exceptions?.some((by) => !by.project && !by.in_home && !by.own_agents?.length);
     const state = `${isStill ? "still " : ""}${on ? "on" : "off"}`;
     const title = `${switchedSkillName(skillName, plugin)} is ${state} for ${agentLabel}`;
     const except = exceptionsText(agentLabel, exceptions);

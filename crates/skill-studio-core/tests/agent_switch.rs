@@ -780,7 +780,8 @@ fn write_in(dir: &Path, file: &str, text: &str) {
 
 /// Flow: a person turns `alpha` off for `OpenCode`, twice, while another
 /// file `OpenCode` reads allows it: for its `build` agent alone, or for the
-/// whole git repository above the project.
+/// whole git repository above the project, also when the person opened that
+/// project through a link to a folder elsewhere.
 /// Expectation: both answers name who still loads it, where, and the file,
 /// as real `OpenCode` 2.6.7 does; the scan calls it off only when none of
 /// its agents loads it.
@@ -811,10 +812,19 @@ fn turning_off_for_opencode_names_its_agent_or_the_repo_that_still_has_the_skill
             "repo/pkg",
             true,
         ),
+        (
+            "repo/opencode.json",
+            build,
+            "OpenCode's build agent",
+            "link/pkg",
+            true,
+        ),
     ] {
         let home = home("agent_switch_opencode_agents");
-        let project = home.join("repo/pkg");
-        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(home.join("repo/pkg")).unwrap();
+        std::fs::create_dir_all(home.join("link")).unwrap();
+        std::os::unix::fs::symlink("../repo/pkg", home.join("link/pkg")).unwrap();
+        let project = home.join(if place.is_empty() { "repo/pkg" } else { place });
         write_in(&home, file, text);
         let rt = runtime_with(&home, vec![project]);
 
@@ -835,35 +845,55 @@ fn turning_off_for_opencode_names_its_agent_or_the_repo_that_still_has_the_skill
     }
 }
 
-/// Flow: a person whose `OpenCode` settings are all in `opencode.jsonc`
-/// turns `alpha` off.
-/// Expectation: the denial goes in an `opencode.json` beside it, which
-/// `OpenCode` reads too, and the `opencode.jsonc` keeps every byte. Only
-/// when a rule in it allows `alpha`, and so wins, nothing is written and the
-/// refusal names it.
-/// A failure means the switch refuses a change that works, or says "off"
-/// for one that does not.
+/// Flow: a person turns `alpha` off for `OpenCode` while another settings
+/// file has rules too: an `opencode.jsonc` with others, one that allows
+/// `alpha`, or `~/.opencode` that does, for the projects under the home. Then
+/// a person turns `alpha` on while each of `OpenCode`'s agents denies it.
+/// Expectation: the denial goes in `opencode.json`, and the other file keeps
+/// every byte. Only when the change would hold nowhere, nothing is written
+/// and the refusal names the file and the agents its rules are for.
+/// A failure means the switch refuses a change that works, or says "off" or
+/// "on" for one that does nothing.
 #[test]
-fn an_opencode_jsonc_stops_a_turn_off_only_when_its_own_rule_wins() {
+fn a_rule_in_another_opencode_file_stops_a_change_only_when_the_change_would_hold_nowhere() {
     let mine = "// mine\n{\"permission\": {\"bash\": \"ask\"},}\n";
-    for (text, works) in [(mine, true), (OPENCODE_ALLOWS, false)] {
-        let home = home("agent_switch_opencode_jsonc");
-        let folder = home.join(OPENCODE_DIR);
-        std::fs::remove_file(folder.join("opencode.json")).unwrap();
-        write_in(&folder, "opencode.jsonc", text);
-        let rt = runtime(&home);
+    let jsonc = ".config/opencode/opencode.jsonc";
+    for (file, text, works, scan_says_off) in [
+        (jsonc, mine, true, true),
+        (jsonc, OPENCODE_ALLOWS, false, false),
+        (".opencode/opencode.json", OPENCODE_ALLOWS, true, false),
+    ] {
+        let home = home("agent_switch_opencode_files");
+        let elsewhere = unique_temp_dir("agent_switch_opencode_elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let settings = home.join(".config/opencode/opencode.json");
+        std::fs::remove_file(&settings).unwrap();
+        write_in(&home, file, text);
+        let rt = runtime_with(&home, vec![elsewhere.canonicalize().unwrap()]);
 
         let answer = agent_writes::turn_off(&rt, &ctx(), &request("open-code"));
 
-        assert_eq!(folder.join("opencode.json").exists(), works, "{answer:?}");
-        assert_eq!(!hidden_from(&rt).is_empty(), works);
-        let kept = std::fs::read_to_string(folder.join("opencode.jsonc")).unwrap();
-        assert_eq!(kept, text);
-        if !works {
-            assert!(answer.unwrap_err().message.contains("opencode.jsonc"));
-        }
+        assert_eq!(settings.exists(), works, "{answer:?}");
+        assert_eq!(!hidden_from(&rt).is_empty(), scan_says_off, "{file}");
+        assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), text);
+        let said = match answer {
+            Ok(answer) => answer.warnings.join(" "),
+            Err(error) => error.message,
+        };
+        assert_eq!(said.contains(file), text == OPENCODE_ALLOWS, "{said}");
         std::fs::remove_dir_all(&home).ok();
+        std::fs::remove_dir_all(&elsewhere).ok();
     }
+
+    let home = home("agent_switch_opencode_all_deny");
+    let rule = r#"{"permission":{"skill":{"alpha":"deny"}}}"#;
+    let text = format!(r#"{{"agent":{{"build":{rule},"plan":{rule},"general":{rule}}}}}"#);
+    write_in(&home, ".config/opencode/opencode.json", &text);
+    let rt = runtime(&home);
+    let refused = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap_err();
+    let rules = "opencode.json for build, plan, general";
+    assert!(refused.message.contains(rules), "{}", refused.message);
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: a person turns `alpha` off and on for `OpenCode`, then allows it in

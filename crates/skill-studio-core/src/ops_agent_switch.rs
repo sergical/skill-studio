@@ -291,35 +291,67 @@ impl Switch {
         self.is_set_in(rt, &current_text(rt, &self.file(rt)), true)
     }
 
-    /// Whether the settings in `text` leave the skill `off`, or on.
+    /// Whether the settings in `text` leave the skill `off`, or on. It is off
+    /// too when each of the agent's own agents has it off.
     fn is_set_in(&self, rt: &Runtime, text: &[u8], off: bool) -> bool {
-        self.file_against(rt, text, off).is_none()
+        self.rules_against(rt, text, off).is_none()
+            || off
+                && self.copies.iter().all(|copy| {
+                    let of_copy = self.rules_for_all(rt, text, copy, true);
+                    !of_copy.is_empty()
+                })
     }
 
-    /// The agent's own file that keeps a copy otherwise than `off` once the
-    /// one this switch edits holds `text`: that one, or another that `agent`
-    /// reads after it, such as an `opencode.jsonc`.
-    fn file_against(&self, rt: &Runtime, text: &[u8], off: bool) -> Option<PathBuf> {
+    /// The rules that keep a copy otherwise than `off` once the file this
+    /// switch edits holds `text`, in words: in that file, or in another that
+    /// `agent` reads after it, such as an `opencode.jsonc`. A rule that counts
+    /// in some places only is an exception, not one of these.
+    fn rules_against(&self, rt: &Runtime, text: &[u8], off: bool) -> Option<String> {
         let fs = rt.ports.fs.as_ref();
         let settings = AgentSettings::with_own(fs, &rt.scope, &self.agent, text, false);
         self.copies.iter().find_map(|copy| {
             let by = settings.everywhere(fs, self.agent.as_str(), &copy.named());
-            (by.is_some_and(|(is_off, _)| is_off) != off)
-                .then(|| by.map_or_else(|| self.file(rt), |(_, file)| file.to_path_buf()))
+            if by.is_some_and(|(is_off, _)| is_off) != off {
+                let file = by.map_or_else(|| self.file(rt), |(_, file)| file.to_path_buf());
+                return Some(file.display().to_string());
+            }
+            let rules = self.rules_for_all(rt, text, copy, !off);
+            let said = rules.iter().map(|(file, own)| match own.as_slice() {
+                [] => file.display().to_string(),
+                own => format!("{} for {}", file.display(), own.join(", ")),
+            });
+            let said: Vec<String> = said.collect();
+            (!said.is_empty()).then(|| said.join(" and "))
         })
+    }
+
+    /// [`AgentSettings::rules_against`] with `text` in the file this switch
+    /// edits. The projects' files are read only when the home's leave no
+    /// agent with the skill as asked.
+    fn rules_for_all(
+        &self,
+        rt: &Runtime,
+        text: &[u8],
+        copy: &SwitchCopy,
+        on: bool,
+    ) -> Vec<(PathBuf, Vec<String>)> {
+        let fs = rt.ports.fs.as_ref();
+        let rules =
+            |in_projects| {
+                AgentSettings::with_own(fs, &rt.scope, &self.agent, text, in_projects)
+                    .rules_against(fs, &self.agent, &copy.named(), on)
+            };
+        let in_home = rules(false);
+        if in_home.is_empty() {
+            return in_home;
+        }
+        rules(true)
     }
 
     /// Where the skill is otherwise than `on`, or off, now.
     pub(crate) fn exceptions(&self, rt: &Runtime, on: bool) -> Vec<SkillException> {
         let now = current_text(rt, &self.file(rt));
         exceptions_with(rt, &self.agent, &self.copies, &now, on)
-    }
-
-    /// Where the skill will still be on once this switch has it off.
-    pub(crate) fn exceptions_when_off(&self, rt: &Runtime) -> Vec<SkillException> {
-        let now = current_text(rt, &self.file(rt));
-        let next = self.edit(rt, &now, true).map_or(now, |(next, _)| next);
-        exceptions_with(rt, &self.agent, &self.copies, &next, false)
     }
 
     /// That the skill is `on`, or off, already for `agent`, and where it is
@@ -376,8 +408,11 @@ impl Switch {
             Ok((entries.into_bytes()?, Edits { removed, added }))
         };
         let (next, edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
-        if let Some(file) = self.file_against(rt, &next, off) {
-            return Err(edit_by_hand(&file, "Another rule decides this skill"));
+        if let Some(rules) = self.rules_against(rt, &next, off) {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!("Another rule decides this skill in {rules}. Edit it by hand."),
+            ));
         }
         Ok((next, edits))
     }
@@ -401,13 +436,15 @@ impl Switch {
         closed_file(rt, &self.file(rt), &format!("{verb} {rule}"))
     }
 
-    /// Why this switch cannot be set from here, if it cannot.
-    pub(crate) fn refusal(&self, rt: &Runtime, off: bool) -> Option<CoreError> {
-        self.closed(rt, off).or_else(|| {
-            self.edit(rt, &current_text(rt, &self.file(rt)), off)
-                .and_then(|(_, edits)| self.refuse_shared_name(rt, &edits))
-                .err()
-        })
+    /// What turning the skill off would do: where it would still be on, or
+    /// why it cannot go off from here.
+    pub(crate) fn check_off(&self, rt: &Runtime) -> Result<Vec<SkillException>, CoreError> {
+        if let Some(closed) = self.closed(rt, true) {
+            return Err(closed);
+        }
+        let (next, edits) = self.edit(rt, &current_text(rt, &self.file(rt)), true)?;
+        self.refuse_shared_name(rt, &edits)?;
+        Ok(exceptions_with(rt, &self.agent, &self.copies, &next, false))
     }
 
     /// Turns the skill off or on for the agent, and says what the agent's

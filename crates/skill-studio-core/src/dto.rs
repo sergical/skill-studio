@@ -1186,10 +1186,13 @@ pub struct AgentSetting {
 pub struct SkillException {
     /// The agent.
     pub agent: AgentId,
-    /// The project it is about; none for everywhere.
+    /// The project it is about; none for everywhere, or for the home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub project: Option<PathBuf>,
+    /// Whether it is about the home folder and every project in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_home: bool,
     /// Which of the agent's own agents it is about, such as `plan` of
     /// `OpenCode`; empty for all of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1206,7 +1209,7 @@ pub struct SkillException {
 impl SkillException {
     /// Whether the change holds nowhere, by a rule for everywhere.
     pub fn is_everywhere(&self) -> bool {
-        self.project.is_none() && self.own_agents.is_empty()
+        self.project.is_none() && !self.in_home && self.own_agents.is_empty()
     }
 
     /// The sentence about `skill`. `agent` is the agent's name for people.
@@ -1223,7 +1226,12 @@ impl SkillException {
             (false, true) => "do not load",
         };
         let place = self.project.as_ref();
-        let place = place.map(|project| format!(" in {}", project.display()));
+        let place = place
+            .map(|project| format!(" in {}", project.display()))
+            .or_else(|| {
+                let in_home = " in your home folder and the projects in it";
+                self.in_home.then(|| in_home.to_owned())
+            });
         let by = self.file.as_ref().map(|file| {
             let to = if self.on { "on" } else { "off" };
             let there = if place.is_some() { " there" } else { "" };
