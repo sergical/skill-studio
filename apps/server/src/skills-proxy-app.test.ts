@@ -12,6 +12,7 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HTTPException } from "hono/http-exception";
+import { BLOCKED_SOURCES } from "./blocked-sources";
 import {
   createSkillsProxyApp,
   proxyGet,
@@ -23,6 +24,26 @@ import {
 afterEach(() => {
   vi.unstubAllGlobals();
 });
+
+// Flow: someone browses or searches while skills.sh still serves a source known to spread malware.
+// Expectation: its skills are gone from the answer, and a source with a similar name stays.
+// Failure: the malware is offered for install, or an innocent source disappears.
+it.each(["/api/v1/skills?view=hot", "/api/v1/skills/search?q=uv"])(
+  "drops skills from a blocked source and keeps similar names: %s",
+  async (path) => {
+    const [blocked] = [...BLOCKED_SOURCES].filter((source) => source.includes("/"));
+    const similar = [`${blocked}-2`, `x${blocked}`, blocked.split("/")[0]];
+    const data = [blocked.toUpperCase(), ...similar].map((source) => ({ source, slug: "uv" }));
+    const app = createSkillsProxyApp({
+      apiKey: "sk-test",
+      fetch: vi.fn().mockResolvedValue(Response.json({ data })),
+    });
+
+    const response = await app.request(`http://localhost${path}`);
+
+    expect(await response.json()).toEqual({ data: data.slice(1) });
+  },
+);
 
 describe("proxyGet", () => {
   it("sends the bearer token and relays the upstream's status and body", async () => {
