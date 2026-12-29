@@ -68,11 +68,7 @@ impl ProcessSpawner for FixtureCli {
             assert!(spec.args.iter().any(|arg| arg == "install"));
             write_skill(&self.0, "alpha", "after update");
             write_skill(&self.0, "gamma", "created by update");
-            std::fs::write(
-                self.0.join(".agents/agents.lock"),
-                "# after update\n[skills.gamma]\nsource = \"o/r\"\n",
-            )
-            .unwrap();
+            std::fs::write(self.0.join(".agents/agents.lock"), "# after update\n").unwrap();
         }
         Ok(ProcessOutput {
             status: Some(0),
