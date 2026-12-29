@@ -23,6 +23,7 @@ struct Sink {
     traces: Arc<AtomicUsize>,
     crashes: Arc<AtomicUsize>,
     last_crash: Arc<std::sync::Mutex<String>>,
+    metrics: Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
     /// When set, each accepted POST waits here before the response is written,
     /// so a test can opt out while envelopes are still queued behind an
     /// in-flight request.
@@ -52,6 +53,7 @@ impl Sink {
         let traces = Arc::new(AtomicUsize::new(0));
         let crashes = Arc::new(AtomicUsize::new(0));
         let last_crash = Arc::new(std::sync::Mutex::new(String::new()));
+        let metrics = Arc::new(std::sync::Mutex::new(Vec::new()));
         let hold = hold_responses
             .then(|| Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new())));
         let in_flight = Arc::new(AtomicUsize::new(0));
@@ -61,6 +63,7 @@ impl Sink {
         let traces_thread = Arc::clone(&traces);
         let crashes_thread = Arc::clone(&crashes);
         let last_crash_thread = Arc::clone(&last_crash);
+        let metrics_thread = Arc::clone(&metrics);
         let hold_thread = hold.clone();
         let in_flight_thread = Arc::clone(&in_flight);
         let rate_limited_thread = Arc::clone(&rate_limited);
@@ -78,6 +81,7 @@ impl Sink {
                                 traces: &traces_thread,
                                 crashes: &crashes_thread,
                                 last_crash: &last_crash_thread,
+                                metrics: &metrics_thread,
                                 in_flight: &in_flight_thread,
                             },
                             hold_thread.as_ref(),
@@ -97,6 +101,7 @@ impl Sink {
             traces,
             crashes,
             last_crash,
+            metrics,
             hold,
             in_flight,
             stop,
@@ -137,6 +142,24 @@ impl Sink {
         self.traces.load(Ordering::Relaxed)
     }
 
+    /// `(weeks_since_first_use, first_this_week)` of each `week_active` count.
+    fn weeks_active(&self) -> Vec<(String, bool)> {
+        std::thread::sleep(Duration::from_millis(300));
+        self.metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|metric| metric["name"] == "skill_studio.usage.week_active")
+            .map(|metric| {
+                let value = |name: &str| metric["attributes"][name]["value"].clone();
+                (
+                    value("weeks_since_first_use").as_str().unwrap().to_owned(),
+                    value("first_this_week").as_bool().unwrap(),
+                )
+            })
+            .collect()
+    }
+
     fn crashes(&self) -> usize {
         self.crashes.load(Ordering::Relaxed)
     }
@@ -173,6 +196,7 @@ struct PostCounts<'a> {
     traces: &'a AtomicUsize,
     crashes: &'a AtomicUsize,
     last_crash: &'a std::sync::Mutex<String>,
+    metrics: &'a std::sync::Mutex<Vec<serde_json::Value>>,
     in_flight: &'a AtomicUsize,
 }
 
@@ -247,6 +271,16 @@ fn count_post(
         let body = envelope_body(&buf);
         if body_has_item_type(body, "transaction") {
             counts.traces.fetch_add(1, Ordering::Relaxed);
+        }
+        // An envelope is one JSON document a line; metrics come as `items`.
+        let items = String::from_utf8_lossy(body)
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .filter_map(|line| line["items"].as_array().cloned())
+            .flatten()
+            .collect::<Vec<_>>();
+        if let Ok(mut stored) = counts.metrics.lock() {
+            stored.extend(items);
         }
         if body_has_item_type(body, "event") {
             counts.crashes.fetch_add(1, Ordering::Relaxed);
@@ -726,4 +760,46 @@ fn telemetry_off_stops_a_running_watch() {
         hits_while_held,
         "telemetry off must drop envelopes queued behind an in-flight request"
     );
+}
+
+/// Someone who saw the notice before it named usage counts sees it again, and
+/// then this Mac counts once a week with how many weeks ago it started.
+#[test]
+fn a_week_of_use_is_counted_once_after_the_new_notice() {
+    assert!(skill_studio_host::telemetry::compiled_dsn().is_none());
+    let sink = Sink::start();
+    let dsn = sink.dsn();
+    let env = [("SKILL_STUDIO_SENTRY_DSN", dsn.as_str())];
+    // A home under the system's temporary folder is never counted.
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let home = home.path();
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    std::fs::write(
+        home.join(".agents/skill-studio.json"),
+        r#"{"write_version":1,"telemetry_notice_shown":true}"#,
+    )
+    .unwrap();
+
+    let first = run(home, &["harnesses"], &env);
+    assert!(
+        text(&first.stderr).contains("usage counts"),
+        "{}",
+        text(&first.stderr)
+    );
+    assert_eq!(sink.weeks_active(), [("0".to_owned(), true)]);
+
+    let second = run(home, &["harnesses"], &env);
+    assert!(!text(&second.stderr).contains("usage counts"));
+    assert_eq!(sink.weeks_active().len(), 1, "a week counts once");
+
+    let state = home.join(".local/share/skill-studio/usage.json");
+    let mut saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&state).unwrap()).unwrap();
+    for (saved_at, back) in [("/first_day", 7), ("/active/cli", 1)] {
+        let saved_at = saved.pointer_mut(saved_at).unwrap();
+        *saved_at = (saved_at.as_i64().unwrap() - back).into();
+    }
+    std::fs::write(&state, saved.to_string()).unwrap();
+    run(home, &["harnesses"], &env);
+    assert_eq!(sink.weeks_active()[1..], [("1".to_owned(), true)]);
 }

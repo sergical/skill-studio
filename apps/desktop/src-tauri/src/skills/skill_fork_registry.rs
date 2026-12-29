@@ -205,6 +205,11 @@ pub struct ForkRegistry {
     /// `telemetry_commands`.
     #[serde(default)]
     pub telemetry_enabled: bool,
+    /// The person has been told that telemetry includes usage counts: on the
+    /// welcome screen, in Settings, or in the notice for people who turned
+    /// telemetry on before counts existed. The app sends no count until then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usage_notice_shown: bool,
     /// Skip background app update checks and downloads. Older registries default to checking.
     #[serde(default)]
     pub automatic_app_updates_disabled: bool,
@@ -266,6 +271,7 @@ impl Default for ForkRegistry {
             projects: None,
             discovery: DiscoverySources::default(),
             telemetry_enabled: false,
+            usage_notice_shown: false,
             automatic_app_updates_disabled: false,
             harnesses: None,
             unknown: serde_json::Map::new(),
@@ -280,7 +286,7 @@ pub fn fork_registry_path(home: &Path) -> PathBuf {
 
 /// `<app data>/skill-studio/forks/<name>/base` - the last-synced snapshot of
 /// a forked skill, used as the "base" `pull_fork_upstream` diffs against to
-/// find files both sides changed and write conflict markers into.
+/// find what each side changed.
 pub fn fork_snapshot_dir(app_data: &Path, name: &str) -> PathBuf {
     skill_studio_core::scope::fork_storage_root(app_data)
         .join(name)
@@ -734,6 +740,7 @@ mod tests {
             telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = skill_studio_core::ports::Runtime::new(
             &skill_studio_core::scope::RuntimeScope::fixture(home),

@@ -208,7 +208,8 @@ pub struct DeploymentDto {
     pub content_fingerprint: Option<Fingerprint>,
     /// Why the deployment is off, when it is.
     pub disabled_by: Option<DisabledBy>,
-    /// Readers of a universal deployment that have it disabled.
+    /// Agents other than the folder's own that read it and have this copy off.
+    /// A plugin copy names its own agent here.
     pub disabled_readers: Vec<AgentId>,
     /// Spec violations, verbatim messages.
     #[schemars(extend("x-untrusted" = true))]
@@ -911,11 +912,31 @@ pub struct RestoreOutcome {
     /// Paths put back.
     #[schemars(extend("x-untrusted" = true))]
     pub restored_paths: Vec<PathBuf>,
-    /// The other changes of the same park or unpark of several skills that
-    /// this undo also reverted, newest first. Their paths are in
+    /// The other changes of the same park, unpark or remove of several skills
+    /// that this undo also reverted, newest first. Their paths are in
     /// `restored_paths`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also_reverted: Vec<EventId>,
+    /// Set when the undo turned a skill off or on for one agent. Of several
+    /// agents, the one whose open sessions need the most from the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_switch: Option<AgentSwitched>,
+}
+
+/// What an undo of a turn-off or turn-on left for the agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentSwitched {
+    /// The agent.
+    pub agent: AgentId,
+    /// The plugin whose copy it is. The user's own copy of the same name is
+    /// not changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub plugin: Option<String>,
+    /// Whether the skill is on for it now.
+    pub on: bool,
+    /// What the agent's sessions that are already open do now.
+    pub open_sessions: OpenSessions,
 }
 
 /// One command's health over the rollup window (see [`crate::health::health_rollup`]):
@@ -1026,6 +1047,10 @@ pub struct ParkOutcome {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub warnings: Vec<String>,
+    /// What the open sessions of the agent whose folder it is do now. Absent
+    /// for the Universal folder, which many agents read, and when nothing moved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<OpenSessions>,
 }
 
 /// Request to delete one real copy: a parked copy or a live one. Undo is in
@@ -1066,12 +1091,18 @@ pub struct UnparkOutcome {
     /// Where the directory now lives: the folder it was parked from.
     #[schemars(extend("x-untrusted" = true))]
     pub restored_path: PathBuf,
+    /// What the open sessions of the agent whose folder it is do now. Absent
+    /// for the Universal folder, which many agents read, and when the agent's
+    /// own settings still turn the skill off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<OpenSessions>,
 }
 
 /// Request to split one Universal deployment into per-harness copies.
 ///
 /// Every harness in `harnesses` gets a real folder copy; every other
-/// harness that read the Universal folder loses the skill.
+/// harness that read the Universal folder loses the skill, unless it has a
+/// separate copy of its own or reads another harness's folder with one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SplitRequest {
     /// The Universal deployment to split.
@@ -1112,41 +1143,76 @@ pub struct SplitOutcome {
     pub update_note: String,
 }
 
-/// Request to turn a skill in the shared folder off for one agent: give every
-/// agent that reads the folder its own copy, then park that agent's copy.
+/// How a copy goes off for one agent alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnOffWay {
+    /// One entry in the agent's own settings; no file moves.
+    Setting,
+    /// The shared folder is split into a copy per agent, and this agent's
+    /// copy is parked.
+    Split,
+    /// The copy in the agent's own folder is parked.
+    Park,
+}
+
+/// Request to turn one copy of a skill off for one agent.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentOffRequest {
-    /// The live Universal (shared folder) copy, at global or project scope.
+    /// A live copy the agent reads, at global or project scope.
     pub deployment_id: DeploymentId,
-    /// The agent that loses the skill. Must read the shared folder.
+    /// The agent that loses the skill.
     pub agent: AgentId,
+}
+
+// The variants go from least to most for the person to do, so the greatest of
+// several covers them all.
+/// What a session that is already open does after a skill is turned off or on.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum OpenSessions {
+    /// It uses the change from its next message.
+    Updated,
+    /// It does so when it runs in the agent's own terminal app. A session that
+    /// another app runs must be restarted there.
+    TerminalUpdated,
+    /// The person types `command` in it first.
+    Command {
+        /// Such as `/reload`.
+        command: String,
+    },
+    /// The agent must be restarted.
+    Restart,
 }
 
 /// Result of `turn_off_for_agent`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct AgentOffOutcome {
-    /// The one event Activity can undo: it puts the shared folder back and
-    /// removes the per-agent copies and the parked copy.
+    /// The one event Activity can undo. For a split, it puts the shared
+    /// folder back and removes the per-agent copies and the parked copy.
     pub event_id: EventId,
-    /// The Universal deployment that was split.
+    /// The copy that was turned off.
     pub deployment_id: DeploymentId,
     /// The skill's name.
     pub skill: SkillName,
     /// The agent the skill is now off for.
     pub agent: AgentId,
     /// The agent's settings file that now hides the skill. `None` when the
-    /// agent has no such setting and the shared folder was split instead.
+    /// agent has no such setting and a copy was parked instead.
     #[schemars(extend("x-untrusted" = true))]
     pub settings_file: Option<PathBuf>,
     /// After a split, one entry per agent that got its own copy, including
     /// `agent`.
     pub copies: Vec<SplitCopy>,
-    /// After a split, where `agent`'s copy now lives, under the parked root.
+    /// Where `agent`'s copy now lives, under the parked root, if it was
+    /// parked.
     #[schemars(extend("x-untrusted" = true))]
     pub parked_path: Option<PathBuf>,
     /// After a split: `npx skills update` updates only a Universal copy, so
     /// these copies no longer get updates from it.
     pub update_note: Option<String>,
+    /// What the agent's sessions that are already open do now.
+    pub open_sessions: OpenSessions,
 }
 
 /// Result of `turn_on_for_agent`.
@@ -1158,9 +1224,17 @@ pub struct AgentOnOutcome {
     pub skill: SkillName,
     /// The agent the skill is now on for.
     pub agent: AgentId,
-    /// The agent's settings file.
+    /// The agent's settings file. `None` when a parked copy came back
+    /// instead.
     #[schemars(extend("x-untrusted" = true))]
-    pub settings_file: PathBuf,
+    pub settings_file: Option<PathBuf>,
+    /// Where the copy parked from the agent's folder is again, when an
+    /// earlier turn-off had parked it.
+    #[schemars(extend("x-untrusted" = true))]
+    pub restored_path: Option<PathBuf>,
+    /// What the agent's sessions that are already open do now. `None` when
+    /// the skill was already on, or the agent's settings still turn it off.
+    pub open_sessions: Option<OpenSessions>,
 }
 
 /// Why `turn_off_for_agent` would write nothing.
@@ -1178,8 +1252,9 @@ pub struct AgentOffRefusal {
 pub struct AgentOffCheck {
     /// Set when `turn_off_for_agent` would refuse.
     pub refusal: Option<AgentOffRefusal>,
-    /// The agent's settings file the turn-off would edit. `None` when it
-    /// would split the shared folder instead.
+    /// How it would turn the skill off.
+    pub way: TurnOffWay,
+    /// The agent's settings file the turn-off would edit.
     #[schemars(extend("x-untrusted" = true))]
     pub settings_file: Option<PathBuf>,
     /// The shared folder's `park_check` answer: git tracks it, so the move

@@ -24,15 +24,36 @@
       "$ref": "#/$defs/AgentIdentity"
     },
     "settings_file": {
-      "description": "The agent's settings file.",
-      "type": "string",
+      "description": "The agent's settings file. `None` when a parked copy came back\ninstead.",
+      "type": [
+        "string",
+        "null"
+      ],
       "x-untrusted": true
+    },
+    "restored_path": {
+      "description": "Where the copy parked from the agent's folder is again, when an\nearlier turn-off had parked it.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-untrusted": true
+    },
+    "open_sessions": {
+      "description": "What the agent's sessions that are already open do now. `None` when\nthe skill was already on, or the agent's settings still turn it off.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OpenSessions"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "skill",
-    "agent",
-    "settings_file"
+    "agent"
   ],
   "$defs": {
     "EventId": {
@@ -47,6 +68,68 @@
     "AgentIdentity": {
       "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
       "type": "string"
+    },
+    "OpenSessions": {
+      "description": "What a session that is already open does after a skill is turned off or on.",
+      "oneOf": [
+        {
+          "description": "It uses the change from its next message.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "updated"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "It does so when it runs in the agent's own terminal app. A session that\nanother app runs must be restarted there.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "terminal_updated"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        },
+        {
+          "description": "The person types `command` in it first.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "command"
+            },
+            "command": {
+              "description": "Such as `/reload`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "command"
+          ]
+        },
+        {
+          "description": "The agent must be restarted.",
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string",
+              "const": "restart"
+            }
+          },
+          "required": [
+            "state"
+          ]
+        }
+      ]
     }
   }
 }

@@ -7,8 +7,10 @@ Use an eligible shared Global skill installed from Git, with no independent agen
 ## Desktop
 
 1. Open the skill and choose **Fork**. Check that the skill shows its fork source, then choose **Edit** to change it.
-2. For a fork of a GitHub skill, select **Check for updates** on **Home**. This check needs signed-in `gh`. When the fork has an upstream update, open it and choose **Pull latest**. Review the files it changed. If both sides changed the same file, resolve the conflict markers and save the file. For a skill from another Git host, pull with the CLI or MCP steps below.
+2. For a fork of a GitHub skill, select **Check for updates** on **Home**. This check needs signed-in `gh`. When the fork has an upstream update, open it and choose **Pull latest**. Edits in different places are merged. If you and upstream changed the same lines, your skill stays as it was and a draft opens in your editor: resolve the conflict markers, save, and choose **Pull latest** again. For a skill from another Git host, pull with the CLI or MCP steps below.
 3. Back up any edits you want to keep before choosing **Un-fork**. Confirm that the skill is reinstalled from its original source.
+
+A fork of a skill that was pinned to one commit takes updates from the default branch. A fork that follows a branch or tag keeps following it.
 
 If Fork is missing, check that the skill is the shared Global copy and has a recorded Git source.
 
@@ -20,11 +22,11 @@ npx -y skill-studio@latest fork pull fixture-greeting
 npx -y skill-studio@latest fork undo fixture-greeting
 ```
 
-`fork pull` lists the files with conflicts. `fork undo` reinstalls the original.
+When edits overlap, `fork pull` leaves the skill as it was and prints a draft folder. Resolve the conflict markers there and run the command again, or ask your agent to: the output tells it how. To keep your lines wherever both sides changed them, run `fork pull fixture-greeting --keep-mine`. `fork undo` reinstalls the original.
 
 ## MCP
 
-Call `fork`, `pull_upstream` or `unfork` with `{"skill":"fixture-greeting"}`.
+Call `fork`, `pull_upstream` or `unfork` with `{"skill":"fixture-greeting"}`. When edits overlap, `pull_upstream` returns a `draft` with the versions to resolve and `how_to_resolve` with the steps; call it again to finish. Add `"keep_mine": true` to keep your lines instead.
 
 ## Switch a pack's source
 

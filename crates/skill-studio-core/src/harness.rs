@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::dto::OpenSessions;
 use crate::identity::{AgentId, RootKind};
 use crate::ports::{CancelToken, NeverCancel, ProcessSpawner, ProcessSpec, ScopeFs, ToolLookup};
 
@@ -141,6 +142,8 @@ pub enum DisableMechanism {
     /// pi `settings.json` `skills` exclusions (`!pattern`, `-path`), also
     /// written by `pi config`.
     PiSettings,
+    /// Grok Build `config.toml` `[skills] disabled`.
+    GrokSkillsConfig,
     /// Skill Studio removes the per-skill link under `~/.claude/skills`.
     ClaudeLinkRemoved,
     /// Skill Studio moves the folder into `.skill-studio-disabled`.
@@ -149,8 +152,7 @@ pub enum DisableMechanism {
 
 /// Why a deployment is off, as shown to the user.
 ///
-/// Invariant: the first four names match the desktop wire today; the last
-/// two are new and only appear once the matching mechanism is supported.
+/// Invariant: the names match the desktop wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum DisabledBy {
@@ -164,8 +166,10 @@ pub enum DisabledBy {
     StudioMoved,
     /// Claude Code `skillOverrides` set to `off`.
     ClaudeSkillOverrides,
-    /// pi per-skill toggle.
+    /// pi `settings.json` `skills` exclusion.
     PiSettings,
+    /// Grok Build `[skills] disabled`.
+    GrokConfig,
 }
 
 /// Native disable facts for one harness.
@@ -221,6 +225,19 @@ pub struct RunnerSpec {
     pub support: Support,
 }
 
+/// What an open session of the harness does after a skill changes, by the
+/// kind of change. `Restart` where it was not measured: a new start always
+/// reads the disk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct OpenSessionsSpec {
+    /// After an edit of the harness's own off/on setting.
+    pub after_setting: OpenSessions,
+    /// After a skill folder was moved or added.
+    pub after_folder: OpenSessions,
+    /// Evidence.
+    pub evidence: Evidence,
+}
+
 /// All facts about one harness.
 ///
 /// Invariant: discovery facts (`roots`, `reads_universal_root`) say only what
@@ -251,6 +268,8 @@ pub struct HarnessFacts {
     pub skips_hidden_entries: Support,
     /// Native per-skill disable, when one exists.
     pub native_disable: Option<NativeDisableSpec>,
+    /// When a session that is already open uses a change.
+    pub open_sessions: OpenSessionsSpec,
     /// A switch that turns every skill (or the skill tool) off at once.
     /// Recorded from the capability matrix; no operation uses it yet.
     pub all_skills_disable: Support,
@@ -435,6 +454,9 @@ const PI_PACKAGES_DOC: &str =
     "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/packages.md";
 const CURSOR_SKILLS_DOC: &str = "https://cursor.com/docs/context/skills";
 const GROK_SKILLS_DOC: &str = "https://docs.x.ai/build/features/skills-plugins-marketplaces";
+const GROK_SKILL_FIELDS_DOC: &str = "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md";
+const OPEN_SESSIONS_MEASURED: &str =
+    "docs/agent-skill-conventions.md, \"When an open session uses a change\"";
 const CODE_SURVEY: &str = "apps/desktop/src-tauri/src/skills/agents.rs";
 const CLAUDE_TRANSCRIPT_READER: &str = "crates/skill-studio-host/src/skill_uses.rs";
 const CODEX_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/codex.rs";
@@ -445,6 +467,14 @@ const OPENCODE_USE_READER: &str = "crates/skill-studio-core/src/skill_uses/openc
 const OPENCODE_CONFIG_WRITER: &str = "crates/skill-studio-core/src/opencode_config.rs";
 const ONE_LEVEL_READER: &str =
     "one-level readers never reach <root>/.skill-studio-disabled/<skill>/SKILL.md";
+
+fn open_sessions(after_setting: OpenSessions, after_folder: OpenSessions) -> OpenSessionsSpec {
+    OpenSessionsSpec {
+        after_setting,
+        after_folder,
+        evidence: Evidence::inferred(OPEN_SESSIONS_MEASURED),
+    }
+}
 
 fn root(level: ScopeLevel, path: &str, role: RootRole, recursive: bool, ev: Evidence) -> RootSpec {
     RootSpec {
@@ -476,10 +506,8 @@ fn claude_code() -> HarnessFacts {
             // Nested `<subdir>/.claude/skills` folders are discovered up to
             // the repo root (see `CLAUDE_SKILLS_DOC_2026_09_16`), but that is
             // a host discovery job that finds more `.claude/skills` roots
-            // elsewhere in the repo (the same shape as the pi nested-project
-            // walk in `crates/skill-studio-host/src/discovery.rs`), not a
-            // reader that walks inside this one root. `recursive` stays
-            // `false`.
+            // elsewhere in the repo, not a reader that walks inside this one
+            // root. `recursive` stays `false`.
             root(
                 ScopeLevel::Project,
                 CatalogAgent::ClaudeCode.project_path(),
@@ -499,6 +527,7 @@ fn claude_code() -> HarnessFacts {
         follows_per_skill_link: Support::Yes(Evidence::verified(CLAUDE_SKILLS_DOC_2026_09_16)),
         follows_whole_dir_link: Support::Yes(Evidence::verified(CLAUDE_SKILLS_DOC_2026_09_16)),
         skips_hidden_entries: Support::Yes(Evidence::inferred(ONE_LEVEL_READER)),
+        open_sessions: open_sessions(OpenSessions::Updated, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::ClaudeSkillOverrides,
@@ -575,6 +604,7 @@ fn codex() -> HarnessFacts {
         follows_per_skill_link: Support::Yes(ev()),
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Yes(Evidence::inferred(ONE_LEVEL_READER)),
+        open_sessions: open_sessions(OpenSessions::Restart, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::CodexSkillsConfig,
@@ -677,6 +707,7 @@ fn open_code() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Yes(Evidence::inferred(ONE_LEVEL_READER)),
+        open_sessions: open_sessions(OpenSessions::Updated, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::OpencodePermission,
@@ -762,16 +793,20 @@ fn pi() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
+        open_sessions: {
+            let reload = OpenSessions::Command {
+                command: "/reload".into(),
+            };
+            open_sessions(reload.clone(), reload)
+        },
         // `--no-skills` is a CLI flag only, no settings key.
         all_skills_disable: Support::Partial(ev()),
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::PiSettings,
             scopes: vec![ScopeLevel::Global, ScopeLevel::Project],
-            // The `settings.json` `skills` array accepts `!pattern` and
-            // `-path` exclusions, but the exact entry the interactive
-            // `pi config` writes is undocumented, so Skill Studio writes
-            // none: Park is the off path.
-            writable: Support::Unknown,
+            // The user's `skills` array hides global skills; a project's
+            // own settings hide that project's.
+            writable: Support::Yes(Evidence::verified(PI_PACKAGES_DOC)),
             disabled_by: DisabledBy::PiSettings,
             evidence: Evidence::verified(PI_PACKAGES_DOC),
         }),
@@ -846,6 +881,14 @@ fn cursor() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
+        open_sessions: OpenSessionsSpec {
+            after_setting: OpenSessions::Restart,
+            after_folder: OpenSessions::Restart,
+            evidence: Evidence {
+                source: "not measured".into(),
+                confidence: Confidence::Unknown,
+            },
+        },
         all_skills_disable: Support::Unknown,
         // The docs name no per-skill off switch, only
         // `disable-model-invocation`; Park is the off path.
@@ -906,14 +949,13 @@ fn grok_build() -> HarnessFacts {
             doc(),
         ),
     ];
+    // Both by default; `[compat.claude]` or `[compat.cursor]` `skills = false`
+    // in its config.toml turns one off, which Skill Studio does not read.
     for level in [ScopeLevel::Global, ScopeLevel::Project] {
-        roots.push(root(
-            level,
-            ".claude/skills",
-            RootRole::CrossHarness,
-            false,
-            doc(),
-        ));
+        for path in [".claude/skills", ".cursor/skills"] {
+            let ev = Evidence::verified(GROK_SKILL_FIELDS_DOC);
+            roots.push(root(level, path, RootRole::CrossHarness, false, ev));
+        }
     }
     HarnessFacts {
         id: AgentId::from(AgentId::GROK_BUILD),
@@ -923,14 +965,19 @@ fn grok_build() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
+        open_sessions: open_sessions(OpenSessions::Restart, OpenSessions::Updated),
         all_skills_disable: Support::Unknown,
-        // The docs name no per-skill off switch, only the `user-invocable`
-        // frontmatter field; Park is the off path.
-        native_disable: None,
+        native_disable: Some(NativeDisableSpec {
+            mechanism: DisableMechanism::GrokSkillsConfig,
+            scopes: vec![ScopeLevel::Global],
+            writable: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
+            disabled_by: DisabledBy::GrokConfig,
+            evidence: Evidence::verified(GROK_SKILL_FIELDS_DOC),
+        }),
         invocation_control: InvocationControlSpec {
-            model_invocation: Support::Unknown,
-            user_invocation: Support::Unknown,
-            mechanism: String::new(),
+            model_invocation: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
+            user_invocation: Support::Yes(Evidence::verified(GROK_SKILL_FIELDS_DOC)),
+            mechanism: "SKILL.md frontmatter `disable-model-invocation`, `user-invocable`".into(),
         },
         plugin_cache: PluginCacheSpec {
             layout: Support::Unknown,
@@ -1528,18 +1575,27 @@ pub fn builtin_adapters() -> impl Iterator<Item = &'static dyn HarnessAdapter> {
 /// Whether `facts`'s harness reads `deployment`'s root: its own root, the
 /// shared root when it reads it, and another harness's folder that it lists
 /// as a cross-harness root (`OpenCode`, Cursor and Grok Build read the Claude
-/// Code folder; Cursor also reads the Codex one). Parked and disabled
+/// Code folder; Cursor also reads the Codex one, Grok Build the Cursor one).
+/// Parked and disabled
 /// copies still count; callers decide what those mean.
 pub(crate) fn deployment_visible_to(
     deployment: &crate::dto::DeploymentDto,
     facts: &HarnessFacts,
 ) -> bool {
-    deployment.harness.as_ref() == Some(&facts.id)
-        || deployment.root.kind == RootKind::Universal && facts.reads_universal_root.is_yes()
-        || matches!(&deployment.root.kind, RootKind::Harness(owner) if facts.roots.iter().any(|root| {
+    deployment.harness.as_ref() == Some(&facts.id) || root_visible_to(&deployment.root.kind, facts)
+}
+
+/// Whether `facts`'s harness reads skills folders of `kind`.
+pub(crate) fn root_visible_to(kind: &RootKind, facts: &HarnessFacts) -> bool {
+    match kind {
+        RootKind::Universal => facts.reads_universal_root.is_yes(),
+        RootKind::Harness(owner) | RootKind::Legacy(owner) if *owner == facts.id => true,
+        RootKind::Harness(owner) => facts.roots.iter().any(|root| {
             root.role == RootRole::CrossHarness
                 && cross_root_owner(&root.relative_path) == Some(owner.as_str())
-        }))
+        }),
+        _ => false,
+    }
 }
 
 /// The harness whose own skills folder a cross-harness root is.
@@ -1547,6 +1603,7 @@ fn cross_root_owner(relative_path: &str) -> Option<&'static str> {
     match relative_path {
         ".claude/skills" => Some(AgentId::CLAUDE_CODE),
         ".codex/skills" => Some(AgentId::CODEX),
+        ".cursor/skills" => Some(AgentId::CURSOR),
         _ => None,
     }
 }

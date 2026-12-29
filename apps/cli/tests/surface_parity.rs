@@ -4,7 +4,7 @@ use serde_json::json;
 
 #[path = "support/headless.rs"]
 mod headless;
-use headless::{cli, mcp};
+use headless::{cli, mcp, mcp_with_env};
 
 fn shared(home: &std::path::Path) {
     let root = home.join(".agents/skills/gamma");
@@ -16,58 +16,55 @@ fn shared(home: &std::path::Path) {
     .unwrap();
 }
 
+/// pi has no setting that hides one project's copy, so turning it off there
+/// splits the project's shared folder and parks pi's copy.
 #[test]
-fn turn_off_parks_only_pi_or_names_the_surface() {
+fn turn_off_parks_only_pi_in_a_project_or_names_the_surface() {
     for surface in ["cli", "mcp"] {
         let home = tempfile::tempdir().unwrap();
-        shared(home.path());
+        let project = home.path().join("work");
+        shared(&project);
+        let folder = project.to_str().unwrap();
         if surface == "cli" {
             // The CLI shows the refusal and git state, then needs --confirm.
-            let scan = cli(home.path(), &["scan"]);
+            let cli = |args: &[&str]| cli(home.path(), &[args, &["--project", folder]].concat());
+            let scan = cli(&["scan"]);
             let id = scan["data"]["skills"][0]["deployments"][0]["id"]
                 .as_str()
                 .unwrap()
                 .to_owned();
-            let preview = cli(
-                home.path(),
-                &["turn-off", "--id", &id, "--agent", "pi", "--check"],
-            );
+            let preview = cli(&["turn-off", "--id", &id, "--agent", "pi", "--check"]);
             assert_eq!(preview["status"], "ok", "{preview}");
             assert!(preview["data"]["refusal"].is_null(), "{preview}");
-            let refused = cli(home.path(), &["turn-off", "--id", &id, "--agent", "pi"]);
+            let refused = cli(&["turn-off", "--id", &id, "--agent", "pi"]);
             assert_eq!(refused["errors"][0]["code"], "invalid_request", "{refused}");
-            assert!(home.path().join(".agents/skills/gamma/SKILL.md").exists());
-            let result = cli(
-                home.path(),
-                &["turn-off", "--id", &id, "--agent", "pi", "--confirm"],
-            );
+            assert!(project.join(".agents/skills/gamma/SKILL.md").exists());
+            let result = cli(&["turn-off", "--id", &id, "--agent", "pi", "--confirm"]);
             assert_eq!(result["data"]["agent"], "pi", "{result}");
         } else {
             // MCP applies at once (rule 5) and answers what moved.
-            let result = mcp(
+            let result = mcp_with_env(
                 home.path(),
                 "turn_off",
                 &json!({"skills":["gamma"],"agent":"pi"}),
+                &[("SKILL_STUDIO_PROJECT".into(), folder.into())],
             )["result"]["structuredContent"]
                 .clone();
             assert!(result.get("error").is_none(), "{result}");
-            assert_eq!(result["changed"][0]["to"], "parked/pi", "{result}");
             assert!(result["undo"].is_string(), "{result}");
         }
-        assert!(
-            !home.path().join(".pi/agent/skills/gamma").exists(),
-            "{surface}"
-        );
+        assert!(!project.join(".pi/skills/gamma").exists(), "{surface}");
         for path in [
-            ".config/opencode/skills/gamma/SKILL.md",
+            ".opencode/skills/gamma/SKILL.md",
             ".codex/skills/gamma/SKILL.md",
             ".cursor/skills/gamma/SKILL.md",
-            ".agents/skills-parked/pi/gamma/SKILL.md",
         ] {
-            assert!(home.path().join(path).exists(), "{surface}: missing {path}");
+            assert!(project.join(path).exists(), "{surface}: missing {path}");
         }
-        assert!(!home.path().join(".codex/config.toml").exists());
-        assert!(!home.path().join(".claude/settings.json").exists());
+        let parked = home.path().join(".agents/skills-parked/projects");
+        let slot = std::fs::read_dir(parked).unwrap().next().unwrap().unwrap();
+        assert!(slot.path().join("pi/gamma/SKILL.md").exists(), "{surface}");
+        assert!(!home.path().join(".pi/agent/settings.json").exists());
     }
 }
 
@@ -170,11 +167,11 @@ fn assert_linked_agent_roots_refused(surface: &str) {
     if surface == "cli" {
         let preview = cli(
             home.path(),
-            &["turn-off", "--id", id, "--agent", "pi", "--check"],
+            &["turn-off", "--id", id, "--agent", "cursor", "--check"],
         );
         let result = cli(
             home.path(),
-            &["turn-off", "--id", id, "--agent", "pi", "--confirm"],
+            &["turn-off", "--id", id, "--agent", "cursor", "--confirm"],
         );
         for name in ["pi", "Cursor"] {
             assert!(
@@ -190,7 +187,7 @@ fn assert_linked_agent_roots_refused(surface: &str) {
         let result = mcp(
             home.path(),
             "turn_off",
-            &json!({"skills":["gamma"],"agent":"pi"}),
+            &json!({"skills":["gamma"],"agent":"cursor"}),
         )["result"]["structuredContent"]
             .clone();
         assert_eq!(result["error"]["code"], "unsupported", "{result}");
@@ -267,6 +264,7 @@ fn turn_off_check_sees_pending_claude_after_outside_install() {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let rt = Runtime::new(&scope, ports).unwrap();
     ops_materialize::convert_root(

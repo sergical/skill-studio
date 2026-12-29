@@ -13,6 +13,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { z } from "zod";
 import {
   agentIdFromDeploymentLabel,
+  deploymentMatchesHarness,
   deploymentLabelFromAgentId,
   HARNESS_CATALOG,
   INSTALL_HARNESSES,
@@ -23,6 +24,7 @@ import type {
   AddSkillOperationEvent,
   AgentId,
   AgentOffOutcome,
+  RestoreOutcome,
   AgentOnOutcome,
   AgentOffRefusal,
   BackgroundStatus,
@@ -33,6 +35,7 @@ import type {
   FixSkillOutcome,
   HarnessesChoice,
   InstalledSkill,
+  OpenSessions,
   PastedSkillCheck,
   ProjectFolder,
   RemoveOutcome,
@@ -142,9 +145,14 @@ interface HarnessControl {
   feedbackSends(): string[];
   catalogRequests(): number;
   setCatalogOnline(online: boolean): void;
-  /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
+  /** Keeps each update or remove command running until `releaseUpdateCommands`, so a test can act mid-command. */
   holdUpdateCommands(): void;
   releaseUpdateCommands(): void;
+  /** Makes a fork's pulls wait in a draft until it is resolved. */
+  holdPull(skill: string, held: boolean): void;
+  /** Makes every removal of the skill fail with `reason`, as a folder the CLI cannot delete does.
+   * With `partly`, the links to the folder are gone by then, and Undo can bring them back. */
+  refuseRemoval(skill: string, reason: string, partly?: boolean): void;
 }
 
 declare global {
@@ -312,7 +320,9 @@ export function installMockTauri(
   const parkedFrom = new Map<string, Deployment[]>();
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
-  let telemetryEnabled = false;
+  // `?usage-notice` starts as someone who turned telemetry on before it included usage counts.
+  let usageNoticeDue = new URLSearchParams(location.search).has("usage-notice");
+  let telemetryEnabled = usageNoticeDue;
   let feedbackFailOnceUsed = false;
   const feedbackSends: string[] = [];
   // `null` until the welcome screen or Settings saves a choice. The welcome
@@ -610,6 +620,31 @@ export function installMockTauri(
     });
   }
 
+  /** Whether `copy` is in a folder `agent` reads: its own, another agent's, or the shared one. */
+  function readsCopy(item: InstalledSkill, copy: Deployment, agent: AgentId): boolean {
+    return copy.agent === "shared"
+      ? sharedReaders(item, copy).includes(agent)
+      : deploymentMatchesHarness(copy, deploymentLabelFromAgentId(agent));
+  }
+
+  /** Whether a turn-off parks `copy`: a real copy in `agent`'s own folder, for an agent with no
+   * switch for it. */
+  function parksOwnCopy(copy: Deployment, agent: AgentId): boolean {
+    return copy.destination === "per-harness" && !copy.is_symlink && !agentSwitch(copy, agent);
+  }
+
+  /** Mirrors `agent_writes::refuse_shared_park`: other agents that read `agent`'s folder too. */
+  function ownCopyRefusal(copy: Deployment, agent: AgentId): AgentOffRefusal | null {
+    const others = HARNESS_CATALOG.flatMap((row) =>
+      row.readsFoldersOf.some((folder) => folder === agent) ? [row.label] : [],
+    );
+    if (others.length === 0) return null;
+    return {
+      reason: `${others.join(", ")} also read the copy at ${copy.path}, so changing it for ${deploymentLabelFromAgentId(agent)} alone would change it for them too.`,
+      off_everywhere: true,
+    };
+  }
+
   /** Mirrors the refusals of `ops_agent_off::plan` the fixture can reach: a copy dotagents
    * manages, an agent that does not read the shared folder, an agent that also reads another
    * agent's folder the split would leave a copy in, and a parked copy from that agent already
@@ -663,6 +698,9 @@ export function installMockTauri(
     return null;
   }
 
+  /** The plugin whose copy a switch event changed, by event id. */
+  const switchedPlugins = new Map<string, string>();
+
   /** Mirrors `ops_agent_switch`: the settings file of an agent with a switch of its own. */
   const AGENT_SWITCH_FILES = new Map<AgentId, { file: string; disabledBy: DisabledBy }>([
     ["codex", { file: `${HARNESS_HOME}/.codex/config.toml`, disabledBy: "codex-config" }],
@@ -677,26 +715,82 @@ export function installMockTauri(
         disabledBy: "opencode-permission",
       },
     ],
+    ["pi", { file: `${HARNESS_HOME}/.pi/agent/settings.json`, disabledBy: "pi-settings" }],
+    ["grok-build", { file: `${HARNESS_HOME}/.grok/config.toml`, disabledBy: "grok-config" }],
   ]);
 
-  /** The agent's switch for `copy`, or nothing: only Codex has one for a project copy. */
-  function agentSwitch(copy: Deployment, agent: AgentId) {
-    return copy.scope === "global" || agent === "codex" ? AGENT_SWITCH_FILES.get(agent) : undefined;
+  /** Mirrors `open_sessions` in the core's `harness.rs`, with Codex's shared server running. */
+  function openSessionsAfter(change: "setting" | "folder", agent: AgentId): OpenSessions {
+    if (agent === "pi") return { state: "command", command: "/reload" };
+    if (agent === "codex" && change === "setting") return { state: "terminal_updated" };
+    const restarts = change === "setting" ? ["grok-build", "cursor"] : ["cursor"];
+    return { state: restarts.includes(agent) ? "restart" : "updated" };
   }
 
-  /** Sets the agent's switch for the skill on its own folder, or as a reader of the shared one. */
-  async function setAgentSwitch(item: InstalledSkill, agent: AgentId, off: boolean) {
+  /** As the core's Undo: `agent` is the one agent whose skill the undo turned off or on. */
+  function restoreOutcome(
+    event: SkillEvent,
+    restoreId: string,
+    agent: AgentId | null,
+    already = false,
+  ): RestoreOutcome {
+    const change = event.kind.startsWith("agent_switch") ? "setting" : "folder";
+    return {
+      already_restored: already,
+      restore_event_id: restoreId,
+      reverted_event_id: event.id,
+      restored_paths: [],
+      agent_switch: agent && {
+        agent,
+        plugin: switchedPlugins.get(event.id),
+        on: event.kind !== "agent_switch_on" && event.kind !== "unpark",
+        open_sessions: openSessionsAfter(change, agent),
+      },
+    };
+  }
+
+  /** The one agent whose own folder a live or parked copy is from, if any. */
+  function ownerOfCopy(copy: Deployment | undefined): AgentId | null {
+    const agent = copy?.parked_origin?.kind ?? agentIdFromDeploymentLabel(copy?.agent ?? "");
+    return agentIdSchema.safeParse(agent).data ?? null;
+  }
+
+  /** As the core's park and unpark: absent when no single agent owns the folder the copy is from. */
+  function openSessionsAfterMove(item: InstalledSkill, id: string | null | undefined) {
+    const agent = ownerOfCopy(item.deployments.find((d) => d.id === id));
+    return agent ? openSessionsAfter("folder", agent) : undefined;
+  }
+
+  /** The agent's switch for `copy`, or nothing: only Codex has one for a project's or a plugin's copy. */
+  function agentSwitch(copy: Deployment, agent: AgentId) {
+    if (copy.plugin && agentIdFromDeploymentLabel(copy.agent) !== agent) return undefined;
+    return (copy.scope === "global" && !copy.plugin) || agent === "codex"
+      ? AGENT_SWITCH_FILES.get(agent)
+      : undefined;
+  }
+
+  /** Sets the agent's switch for the skill on its own folder, and as a reader of the others. A
+   * plugin's copy has a switch of its own. */
+  async function setAgentSwitch(
+    item: InstalledSkill,
+    copy: Deployment,
+    agent: AgentId,
+    off: boolean,
+  ) {
     const found = AGENT_SWITCH_FILES.get(agent);
     if (!found) throw new Error(`harness: ${agent} has no switch`);
-    const own = item.deployments.some(
-      (d) => d.scope === "global" && agentIdFromDeploymentLabel(d.agent) === agent,
-    );
     const next: InstalledSkill = {
       ...item,
       deployments: item.deployments.map((d) => {
-        if (d.scope !== "global") return d;
-        const config = off ? [{ agent, path: found.file }] : [];
-        if (own && agentIdFromDeploymentLabel(d.agent) === agent) {
+        const covered = copy.plugin
+          ? d.id === copy.id
+          : !d.plugin && d.scope === "global" && readsCopy(item, d, agent);
+        if (!covered) return d;
+        const config = [
+          ...(d.disabling_config_files ?? []).filter((each) => each.agent !== agent),
+          ...(off ? [{ agent, path: found.file }] : []),
+        ];
+        if (agentIdFromDeploymentLabel(d.agent) === agent) {
           return {
             ...d,
             disabled: off,
@@ -704,19 +798,17 @@ export function installMockTauri(
             disabling_config_files: config,
           };
         }
-        if (!own && d.agent === "shared") {
-          const others = (d.disabled_readers ?? []).filter((each) => each !== agent);
-          return {
-            ...d,
-            disabled_readers: off ? [...others, agent] : others,
-            disabling_config_files: config,
-          };
-        }
-        return d;
+        const others = (d.disabled_readers ?? []).filter((each) => each !== agent);
+        return {
+          ...d,
+          disabled_readers: off ? [...others, agent] : others,
+          disabling_config_files: config,
+        };
       }),
     };
     await updateSkill(item.name, () => next);
     const event = recordEvent(off ? "agent_switch_off" : "agent_switch_on", item.name, true, agent);
+    if (copy.plugin) switchedPlugins.set(event.id, copy.plugin.name);
     rememberInverse(event.id, item, next);
     return { event, file: found.file };
   }
@@ -785,6 +877,15 @@ export function installMockTauri(
 
   /** The copy an update of `target` replaces, as `resolve_lifecycle_target` picks it: the named
    * copy, or for an owner its canonical copy before any other. */
+  /** The backend takes a fork only by its folder (skill_fork.rs, `fork_target`). */
+  const forkTarget = z.object({
+    deployment_id: z.string({ error: "Select one global shared skill folder" }),
+    owner_id: z.null().optional(),
+  });
+
+  /** Forks whose pull waits in a draft. */
+  const heldPulls = new Set<string>();
+
   function updateCopy(target: z.infer<typeof lifecycleTarget>, name: string) {
     const copies = currentSnapshot.skills.find((s) => s.name === name)?.deployments ?? [];
     if (target.deployment_id) return copies.find((d) => d.id === target.deployment_id);
@@ -915,6 +1016,72 @@ export function installMockTauri(
       : currentSnapshot.skills.find((each) => each.name === skillNameForTarget(target));
     if (!item) throw new Error(`The scan found no copy with ID ${id ?? target.owner_id}.`);
     return item;
+  }
+
+  const refusedRemovals = new Map<string, { reason: string; partly: boolean }>();
+  /** The removals of one call, oldest first, by each one's event id: Undo of any undoes them all. */
+  const removalBatches = new Map<string, SkillEvent[]>();
+
+  /** Takes the copy `target` names, and the links to it, out of the snapshot in memory; the caller
+   * publishes it once. Every other copy of the skill stays. `error` is set when the copy stays too
+   * and only its links went. */
+  function removeInMemory(target: z.infer<typeof lifecycleTarget>) {
+    const name = skillNameForTarget(target);
+    const refusal = refusedRemovals.get(name);
+    if (refusal && !refusal.partly) throw new Error(refusal.reason);
+    const before = currentSnapshot.skills.find((s) => s.name === name);
+    const copy = updateCopy(target, name);
+    if (!before || !copy) throw new Error(`The scan found no copy for ${JSON.stringify(target)}.`);
+    const deployments = before.deployments.filter(
+      (d) =>
+        (d !== copy || refusal !== undefined) &&
+        !(d.backing.kind === "linked-to" && d.backing.deployment_id === copy.id),
+    );
+    const after = deployments.length > 0 ? { ...before, deployments } : null;
+    currentSnapshot = {
+      ...currentSnapshot,
+      skills: currentSnapshot.skills.flatMap((s) => (s.name === name ? (after ?? []) : s)),
+    };
+    const event = recordEvent("remove", name, true);
+    if (refusal) event.status = "failed";
+    rememberInverse(event.id, before, after);
+    return { event, name, copy, error: refusal?.reason ?? null };
+  }
+
+  /** Mirrors `ops::remove_batch`: one result per target, in the order they were sent. */
+  function removeEachInMemory(targets: z.infer<typeof lifecycleTarget>[]): BulkTargetResult[] {
+    const batch: SkillEvent[] = [];
+    return targets.map((target) => {
+      try {
+        const { event, error } = removeInMemory(target);
+        batch.push(event);
+        removalBatches.set(event.id, batch);
+        return { error, event_id: event.id };
+      } catch (error) {
+        return { error: error instanceof Error ? error.message : String(error), event_id: null };
+      }
+    });
+  }
+
+  /** Puts back what `event` took out, in memory; the caller publishes it once. */
+  function restoreInMemory(event: SkillEvent): SkillEvent {
+    const inverse = inverses.get(event.id);
+    if (inverse) {
+      const isThere = currentSnapshot.skills.some((each) => each.name === event.skill);
+      currentSnapshot = {
+        ...currentSnapshot,
+        skills: isThere
+          ? currentSnapshot.skills.map((each) =>
+              each.name === event.skill ? applyInverse(each, inverse) : each,
+            )
+          : [...currentSnapshot.skills, inverse.skill],
+      };
+    }
+    const restore = recordEvent("restore", event.skill, false);
+    event.restorable = false;
+    event.force_restorable = false;
+    event.reverted_by = restore.id;
+    return restore;
   }
 
   /** One target's result in a batch, with the event its move wrote. */
@@ -1232,10 +1399,7 @@ export function installMockTauri(
         case "open_skill_path":
           return undefined;
         case "unfork_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
-          const name = skillNameForTarget(target);
+          const name = skillNameForTarget(forkTarget.parse(payload.target));
           const prior = currentSnapshot.skills.find((skill) => skill.name === name);
           if (!prior) throw new Error("The fork is missing");
           const next: InstalledSkill = {
@@ -1282,7 +1446,15 @@ export function installMockTauri(
         case "set_telemetry_enabled":
           telemetryEnabled = z.boolean().parse(payload.enabled);
           savedTelemetryChoice = telemetryEnabled;
+          usageNoticeDue = false;
           return telemetryEnabled;
+        case "usage_notice_due":
+          return usageNoticeDue;
+        case "save_usage_notice_shown":
+          usageNoticeDue = false;
+          return undefined;
+        case "record_usage_active":
+          return undefined;
         case "feedback_available":
           return true;
         case "send_feedback": {
@@ -1658,8 +1830,9 @@ export function installMockTauri(
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
           const item = copyToMove({ deployment_id, owner_id }, true);
+          const open_sessions = openSessionsAfterMove(item, deployment_id);
           const event = await moveCopies(item.name, true, targetIdsOf(item, deployment_id));
-          return { event_id: event.id };
+          return { event_id: event.id, open_sessions };
         }
         case "park_check":
           return { git_tracked: false };
@@ -1692,8 +1865,9 @@ export function installMockTauri(
             .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
             .parse(payload.target);
           const item = copyToMove({ deployment_id, owner_id }, false);
+          const open_sessions = openSessionsAfterMove(item, deployment_id);
           const event = await moveCopies(item.name, false, targetIdsOf(item, deployment_id));
-          return { event_id: event.id };
+          return { event_id: event.id, open_sessions };
         }
 
         case "split_skill_targets": {
@@ -1733,11 +1907,19 @@ export function installMockTauri(
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
           const own = agentSwitch(shared, agent);
-          if (own && sharedReaders(item, shared).includes(agent)) {
-            return { refusal: null, settings_file: own.file, git_tracked: null, project: null };
+          if (own && readsCopy(item, shared, agent)) {
+            return {
+              refusal: null,
+              way: "setting",
+              settings_file: own.file,
+              git_tracked: null,
+              project: null,
+            };
           }
+          const park = parksOwnCopy(shared, agent);
           return {
-            refusal: turnOffRefusal(item, shared, agent),
+            refusal: park ? ownCopyRefusal(shared, agent) : turnOffRefusal(item, shared, agent),
+            way: park ? "park" : "split",
             settings_file: null,
             git_tracked: false,
             project: shared.project_path ?? null,
@@ -1751,8 +1933,8 @@ export function installMockTauri(
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
-          if (agentSwitch(shared, agent) && sharedReaders(item, shared).includes(agent)) {
-            const { event, file } = await setAgentSwitch(item, agent, true);
+          if (agentSwitch(shared, agent) && readsCopy(item, shared, agent)) {
+            const { event, file } = await setAgentSwitch(item, shared, agent, true);
             return {
               event_id: event.id,
               deployment_id: shared.id,
@@ -1762,6 +1944,28 @@ export function installMockTauri(
               copies: [],
               parked_path: null,
               update_note: null,
+              open_sessions: openSessionsAfter("setting", agent),
+            } satisfies AgentOffOutcome;
+          }
+          if (parksOwnCopy(shared, agent)) {
+            const refusedPark = ownCopyRefusal(shared, agent);
+            if (refusedPark) throw new Error(refusedPark.reason);
+            const event = await moveCopies(item.name, true, new Set([shared.id]));
+            event.harness = agent;
+            const [parkedId] = movedCopies.get(event.id) ?? [];
+            const parkedCopy = currentSnapshot.skills
+              .find((each) => each.name === item.name)
+              ?.deployments.find((d) => d.id === parkedId);
+            return {
+              event_id: event.id,
+              deployment_id: shared.id,
+              skill: item.name,
+              agent,
+              copies: [],
+              settings_file: null,
+              parked_path: parkedCopy?.path ?? null,
+              update_note: null,
+              open_sessions: openSessionsAfter("folder", agent),
             } satisfies AgentOffOutcome;
           }
           const refused = turnOffRefusal(item, shared, agent);
@@ -1790,18 +1994,21 @@ export function installMockTauri(
             settings_file: null,
             parked_path: parked.path,
             update_note: SPLIT_UPDATE_NOTE,
+            open_sessions: openSessionsAfter("folder", agent),
           } satisfies AgentOffOutcome;
         }
         case "turn_on_for_agent": {
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
-          const { item } = findCopy(deployment_id ?? "");
-          const { event, file } = await setAgentSwitch(item, agent, false);
+          const { item, copy } = findCopy(deployment_id ?? "");
+          const { event, file } = await setAgentSwitch(item, copy, agent, false);
           return {
             event_id: event.id,
             skill: item.name,
             agent,
             settings_file: file,
+            restored_path: null,
+            open_sessions: openSessionsAfter("setting", agent),
           } satisfies AgentOnOutcome;
         }
 
@@ -1841,8 +2048,8 @@ export function installMockTauri(
           return targets.map(() => ({ error: null, event_id: null }));
         }
         case "skill_local_edits": {
-          // Only a Global skills.sh copy can be compared with what was installed, as in
-          // skill_local_edits.rs; every copy still reports the folders its update replaces.
+          // As in skill_local_edits.rs: a dotagents update also replaces the edits in the other
+          // skills it rewrites, and says so.
           return z
             .array(lifecycleTarget)
             .parse(payload.targets)
@@ -1850,11 +2057,16 @@ export function installMockTauri(
               const name = skillNameForTarget(target);
               const copy = updateCopy(target, name);
               if (!copy) return { edited: false, checked: false, folders: [] };
-              const checked = copy.owner_kind === "skills-sh" && copy.scope === "global";
+              const folders = replacedFolders(name, copy);
+              const edited = folders.filter((path) => editedOutsideApp.has(`${path}/SKILL.md`));
+              const names = edited.map((path) => path.slice(path.lastIndexOf("/") + 1)).sort();
               return {
-                edited: checked && editedOutsideApp.has(`${copy.path}/SKILL.md`),
-                checked,
-                folders: replacedFolders(name, copy).map(checkedFolder),
+                edited: edited.length > 0,
+                checked: true,
+                reason: names.some((other) => other !== name)
+                  ? `dotagents updates all its skills at once, and that would overwrite the local edits in ${names.join(", ")}`
+                  : undefined,
+                folders: folders.map(checkedFolder),
               };
             });
         }
@@ -1885,6 +2097,13 @@ export function installMockTauri(
               moveResult(() => {
                 const event = events.find((each) => each.id === id);
                 if (!event?.restorable) throw new Error(`harness: event ${id} cannot be restored`);
+                if (event.kind === "remove") {
+                  const batch = removalBatches.get(id) ?? [event];
+                  for (const each of [...batch].reverse()) {
+                    if (each.restorable) restoreInMemory(each);
+                  }
+                  return event;
+                }
                 return moveCopiesInMemory(
                   event.skill,
                   event.kind === "unpark",
@@ -1901,23 +2120,22 @@ export function installMockTauri(
           return undefined;
         }
 
+        case "remove_skills": {
+          const targets = z.array(lifecycleTarget).parse(payload.targets);
+          if (commandGate) await commandGate.promise;
+          const results = removeEachInMemory(targets);
+          if (results.some((result) => result.event_id !== null)) await publish(currentSnapshot);
+          return results;
+        }
         case "remove_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
-          const name = skillNameForTarget(target);
-          const removed = currentSnapshot.skills.find((s) => s.name === name);
-          const deploymentId =
-            target.deployment_id ?? removed?.deployments[0]?.id ?? `dep:v1/mock/${name}`;
-          await publish({
-            ...currentSnapshot,
-            skills: currentSnapshot.skills.filter((s) => s.name !== name),
-          });
-          const event = recordEvent("remove", name, true);
-          if (removed) rememberInverse(event.id, removed, null);
+          const target = lifecycleTarget.parse(payload.target);
+          if (commandGate) await commandGate.promise;
+          const { event, name, copy, error } = removeInMemory(target);
+          await publish(currentSnapshot);
+          if (error) throw new Error(error);
           return {
             event_id: event.id,
-            deployment_id: deploymentId,
+            deployment_id: copy.id,
             skill: name,
             tree_hash_before: "mock-tree-hash",
             quarantine_path: null,
@@ -2127,7 +2345,37 @@ export function installMockTauri(
             base_commit: "fixture",
           };
         }
-        case "pull_fork_upstream":
+        case "pull_fork_upstream": {
+          const name = skillNameForTarget(forkTarget.parse(payload.target));
+          const item = currentSnapshot.skills.find((skill) => skill.name === name);
+          const outdated = (item?.update_owner_ids.length ?? 0) > 0;
+          const pull = { added: [], removed: [], merged: [], conflicts: [], unchanged: 0 };
+          const commits = { from_commit: "fixture", to_commit: "fixture-next", message: null };
+          if (outdated && heldPulls.has(name)) {
+            const folder = `${HARNESS_HOME}/forks/${name}`;
+            return {
+              ...pull,
+              ...commits,
+              conflicts: ["SKILL.md"],
+              draft: {
+                folder: `${folder}/draft/merged`,
+                old_upstream: `${folder}/base`,
+                new_upstream: `${folder}/draft/upstream`,
+                how_to_resolve: "Edit only the draft, then pull again.",
+              },
+            };
+          }
+          if (outdated) {
+            await updateSkill(name, (skill) => ({
+              ...skill,
+              has_update: false,
+              update_owner_ids: [],
+              update_owners: [],
+              update_commit: null,
+              update_commit_at: null,
+            }));
+            return { ...pull, ...commits, merged: ["SKILL.md"] };
+          }
           return {
             added: [],
             removed: [],
@@ -2138,6 +2386,7 @@ export function installMockTauri(
             to_commit: "fixture",
             message: "Already up to date",
           };
+        }
         case "add_skill": {
           const request = addRequestSchema.parse(payload.request);
           return (await addSkills(request))[0];
@@ -2273,16 +2522,16 @@ export function installMockTauri(
           if (event?.reverted_by) {
             const receipt = events.find((each) => each.id === event.reverted_by);
             if (receipt?.kind === "restore" && receipt.status === "done" && !receipt.reverted_by)
-              return false;
+              return restoreOutcome(event, receipt.id, null, true);
           }
           if (!event?.restorable) throw new Error(`harness: event ${eventId} cannot be restored`);
           if (event.kind === "park" || event.kind === "unpark") {
-            await moveCopies(
-              event.skill,
-              event.kind === "unpark",
-              movedCopies.get(event.id) ?? new Set(),
-            );
-            return true;
+            const ids = movedCopies.get(event.id) ?? new Set();
+            const item = currentSnapshot.skills.find((each) => each.name === event.skill);
+            const moved = item?.deployments.filter((copy) => ids.has(copy.id)) ?? [];
+            const owner = moved.length === 1 ? ownerOfCopy(moved[0]) : null;
+            const move = await moveCopies(event.skill, event.kind === "unpark", ids);
+            return restoreOutcome(event, move.id, owner);
           }
           const force = z.boolean().nullish().parse(payload.force) ?? false;
           const inverse = inverses.get(eventId);
@@ -2300,24 +2549,11 @@ export function installMockTauri(
             if (before === undefined) harnessSkillContent.delete(path);
             else harnessSkillContent.set(path, before);
           }
-          if (inverse) {
-            const isThere = currentSnapshot.skills.some((each) => each.name === event.skill);
-            await publish({
-              ...currentSnapshot,
-              skills: isThere
-                ? currentSnapshot.skills.map((each) =>
-                    each.name === event.skill ? applyInverse(each, inverse) : each,
-                  )
-                : [...currentSnapshot.skills, inverse.skill],
-            });
-          } else {
-            await publish(currentSnapshot);
-          }
-          const restore = recordEvent("restore", event.skill, false);
-          event.restorable = false;
-          event.force_restorable = false;
-          event.reverted_by = restore.id;
-          return true;
+          const restore = restoreInMemory(event);
+          await publish(currentSnapshot);
+          const ofOneAgent = event.kind.startsWith("agent_switch") || event.kind === "split";
+          const agent = ofOneAgent ? agentIdSchema.nullable().parse(event.harness) : null;
+          return restoreOutcome(event, restore.id, agent);
         }
 
         case "plugin:path|home_dir":
@@ -2403,6 +2639,13 @@ export function installMockTauri(
     snapshot: () => currentSnapshot,
     publish,
     updateSkill,
+    holdPull: (skill, held) => {
+      if (held) heldPulls.add(skill);
+      else heldPulls.delete(skill);
+    },
+    refuseRemoval: (skill, reason, partly = false) => {
+      refusedRemovals.set(skill, { reason, partly });
+    },
     publishBackgroundStatus,
     publishActivity,
     homeReads: () => ({ ...homeReads }),

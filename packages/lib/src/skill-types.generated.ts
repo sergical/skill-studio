@@ -55,7 +55,7 @@ export type InvocationPolicy = "both" | "user-only" | "model-only";
 export type DeploymentId = string;
 /**
  * Which mechanism `Deployment.disabled` came from - see
- * `skill_harness_disable`. The first three are native per-harness switches;
+ * `skill_harness_disable`. Most are an agent's own setting;
  * `StudioMoved` is the universal fallback that renames the deployment's
  * directory aside into a `.skill-studio-disabled/` holding directory in its
  * skills root, for harnesses with no native switch.
@@ -64,7 +64,9 @@ export type DisabledBy =
   | ("codex-config" | "opencode-permission" | "studio-moved")
   | "claude-link-removed"
   | "claude-skill-overrides"
-  | "claude-plugin-disabled";
+  | "claude-plugin-disabled"
+  | "pi-settings"
+  | "grok-config";
 /**
  * Which CLI a forked skill was originally managed by.
  */
@@ -201,6 +203,26 @@ export type FixApplied = {
    */
   event_id: string;
 };
+/**
+ * What a session that is already open does after a skill is turned off or on.
+ */
+export type OpenSessions =
+  | {
+      state: "updated";
+    }
+  | {
+      state: "terminal_updated";
+    }
+  | {
+      state: "command";
+      /**
+       * Such as `/reload`.
+       */
+      command: string;
+    }
+  | {
+      state: "restart";
+    };
 
 /**
  * Flat list of declarations. Trust and enable settings are not evaluated.
@@ -1464,10 +1486,10 @@ export interface Deployment {
    */
   disabled_by: DisabledBy | null;
   /**
-   * For a shared-root deployment (`agent == "shared"`) only: agent ids among
-   * the native shared-root readers whose own mechanism disables this skill
-   * (Codex config / `OpenCode` permission deny) - `"codex"`, `"opencode"`.
-   * Always empty for other deployments.
+   * Ids of the other agents that read this folder and have the skill off
+   * (`"grok-build"` for a copy in Claude Code's folder), and `"claude-code"`
+   * for a global shared copy it has no link to. The folder's own agent is
+   * in `disabled_by`.
    */
   disabled_readers?: string[];
   /**
@@ -1537,7 +1559,7 @@ export interface PluginInfo {
  */
 export interface DisablingConfigFile {
   /**
-   * Agent id as in `AgentId`: `"codex"`, `"opencode"` or `"claude-code"`.
+   * Agent id as in `AgentId`, of an agent whose settings can hide a skill.
    */
   agent: string;
   path: string;
@@ -2047,8 +2069,8 @@ export interface ForkRecord {
   /**
    * The commit the local copy was last synced from - the "base"
    * `pull_fork_upstream` diffs against to tell an edited file from an
-   * untouched one, writing conflict markers (never merging) where both
-   * sides changed.
+   * untouched one, merging line by line where both sides
+   * changed.
    */
   base_commit: string;
 }
@@ -2073,7 +2095,9 @@ export interface PullResult {
    */
   merged: string[];
   /**
-   * Relative files that need a person's attention.
+   * Relative files to resolve: in `draft` when it is set, otherwise files
+   * both sides changed that Pull could not fully merge, such as an image or
+   * one where `keep_mine` chose the local lines.
    */
   conflicts: string[];
   /**
@@ -2089,9 +2113,35 @@ export interface PullResult {
    */
   unchanged: number;
   /**
-   * An already-current result or desktop editor error.
+   * Set when edits overlap. The skill is unchanged until the draft is
+   * resolved and pulled again.
+   */
+  draft?: PullDraft | null;
+  /**
+   * An already-current result, what `keep_mine` did, or a desktop editor error.
    */
   message: string | null;
+}
+/**
+ * The three versions to resolve a pull from.
+ */
+export interface PullDraft {
+  /**
+   * The merged skill. Resolve the conflict markers in this folder.
+   */
+  folder: string;
+  /**
+   * Upstream as this fork last took it.
+   */
+  old_upstream: string;
+  /**
+   * Upstream now.
+   */
+  new_upstream: string;
+  /**
+   * Instructions for the agent or person who resolves the draft.
+   */
+  how_to_resolve: string;
 }
 export interface FrontmatterRepairPreview {
   deployment_id: string;
@@ -2592,7 +2642,8 @@ export interface PackStep {
         reason: string;
       };
   /**
-   * Relative paths the local fork owner must resolve after pulling.
+   * Relative paths to resolve in a skipped fork's draft, or that both
+   * sides changed and a finished pull could not merge.
    */
   conflicts?: string[];
   /**
@@ -3017,6 +3068,11 @@ export interface ParkOutcome {
    * ran `park_check` first puts its git warning here.
    */
   warnings?: string[];
+  /**
+   * What the open sessions of the agent whose folder it is do now. Absent
+   * for the Universal folder, which many agents read, and when nothing moved.
+   */
+  open_sessions?: OpenSessions | null;
 }
 /**
  * Skills to park after all names pass validation.
@@ -3156,6 +3212,12 @@ export interface UnparkOutcome {
    * Where the directory now lives: the folder it was parked from.
    */
   restored_path: string;
+  /**
+   * What the open sessions of the agent whose folder it is do now. Absent
+   * for the Universal folder, which many agents read, and when the agent's
+   * own settings still turn the skill off.
+   */
+  open_sessions?: OpenSessions | null;
 }
 /**
  * Result of `park_check`.
@@ -3260,7 +3322,7 @@ export interface AgentOffOutcome {
   agent: string;
   /**
    * The agent's settings file that now hides the skill. `None` when the
-   * agent has no such setting and the shared folder was split instead.
+   * agent has no such setting and a copy was parked instead.
    */
   settings_file: string | null;
   /**
@@ -3269,7 +3331,8 @@ export interface AgentOffOutcome {
    */
   copies: SplitCopy[];
   /**
-   * After a split, where `agent`'s copy now lives, under the parked root.
+   * Where `agent`'s copy now lives, under the parked root, if it was
+   * parked.
    */
   parked_path: string | null;
   /**
@@ -3277,6 +3340,26 @@ export interface AgentOffOutcome {
    * these copies no longer get updates from it.
    */
   update_note: string | null;
+  /**
+   * What a session that is already open does after a skill is turned off or on.
+   */
+  open_sessions:
+    | {
+        state: "updated";
+      }
+    | {
+        state: "terminal_updated";
+      }
+    | {
+        state: "command";
+        /**
+         * Such as `/reload`.
+         */
+        command: string;
+      }
+    | {
+        state: "restart";
+      };
 }
 /**
  * Result of `turn_off_check`: what to show before the user confirms.
@@ -3287,8 +3370,11 @@ export interface AgentOffCheck {
    */
   refusal: AgentOffRefusal | null;
   /**
-   * The agent's settings file the turn-off would edit. `None` when it
-   * would split the shared folder instead.
+   * How it would turn the skill off.
+   */
+  way: "setting" | "split" | "park";
+  /**
+   * The agent's settings file the turn-off would edit.
    */
   settings_file: string | null;
   /**
@@ -3337,9 +3423,100 @@ export interface AgentOnOutcome {
    */
   agent: string;
   /**
-   * The agent's settings file.
+   * The agent's settings file. `None` when a parked copy came back
+   * instead.
    */
-  settings_file: string;
+  settings_file: string | null;
+  /**
+   * Where the copy parked from the agent's folder is again, when an
+   * earlier turn-off had parked it.
+   */
+  restored_path: string | null;
+  /**
+   * What the agent's sessions that are already open do now. `None` when
+   * the skill was already on, or the agent's settings still turn it off.
+   */
+  open_sessions: OpenSessions | null;
+}
+/**
+ * Result of `restore_event`.
+ */
+export interface RestoreOutcome {
+  /**
+   * Undo pinned the restored skill because its upstream folder changed.
+   */
+  pinned_commit?: string | null;
+  /**
+   * True when a previous call already restored this event.
+   */
+  already_restored?: boolean;
+  /**
+   * History event id (ULID string).
+   *
+   * Invariant: lexical order equals creation order inside one store.
+   */
+  restore_event_id: string;
+  /**
+   * History event id (ULID string).
+   *
+   * Invariant: lexical order equals creation order inside one store.
+   */
+  reverted_event_id: string;
+  /**
+   * Paths put back.
+   */
+  restored_paths: string[];
+  /**
+   * The other changes of the same park, unpark or remove of several skills
+   * that this undo also reverted, newest first. Their paths are in
+   * `restored_paths`.
+   */
+  also_reverted?: EventId[];
+  /**
+   * Set when the undo turned a skill off or on for one agent. Of several
+   * agents, the one whose open sessions need the most from the person.
+   */
+  agent_switch?: AgentSwitched | null;
+}
+/**
+ * What an undo of a turn-off or turn-on left for the agent.
+ */
+export interface AgentSwitched {
+  /**
+   * Kebab-case harness identifier, for example `claude-code` or `opencode`.
+   *
+   * Legacy spellings are normalized at input boundaries.
+   */
+  agent: string;
+  /**
+   * The plugin whose copy it is. The user's own copy of the same name is
+   * not changed.
+   */
+  plugin?: string | null;
+  /**
+   * Whether the skill is on for it now.
+   */
+  on: boolean;
+  /**
+   * What a session that is already open does after a skill is turned off or on.
+   */
+  open_sessions:
+    | {
+        state: "updated";
+      }
+    | {
+        state: "terminal_updated";
+      }
+    | {
+        state: "command";
+        /**
+         * Such as `/reload`.
+         */
+        command: string;
+      }
+    | {
+        state: "restart";
+      };
 }
 /**
  * Result of `remove`.
@@ -3684,24 +3861,36 @@ export interface BulkTargetResult {
    */
   error: string | null;
   /**
-   * The Activity event a park or unpark wrote, which an Undo reverses.
+   * The Activity event the change wrote, which an Undo reverses. A removal
+   * that failed after it deleted something has one too.
    */
   event_id: string | null;
 }
 /**
- * Whether one update target's installed folder differs from what the
- * install recorded, so the UI can warn before Update overwrites the edit.
+ * Whether an update of one target would replace edits, so the UI can ask
+ * first.
  */
 export interface LocalEditsDto {
   /**
-   * True only when the check ran and the folder differs from the lock hash.
+   * True when the update would replace edits, or files that could not be
+   * compared with their source.
    */
   edited: boolean;
   /**
-   * False when the check could not run (no lock hash, project scope, a
-   * dotagents or other owner, an unreadable folder); `edited` is then false.
+   * False when Update does not take this target, so nothing was compared;
+   * `edited` is then false.
    */
   checked: boolean;
+  /**
+   * Everything the update would replace, without a final period. Set when
+   * that is more than edits to the skill itself: a dotagents update
+   * rewrites all its skills.
+   */
+  reason?: string | null;
+  /**
+   * True when no edit was found but some files could not be compared.
+   */
+  unsure?: boolean;
   /**
    * The folders an update of this target replaces, as they are now. Update
    * takes them back as its `approved_folders` and refuses a folder that is
@@ -3752,6 +3941,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: false,
     readsFoldersOf: [],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,
@@ -3778,6 +3968,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: [],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -3803,6 +3994,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: ["claude-code"],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -3828,6 +4020,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: [],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,
@@ -3851,6 +4044,7 @@ export const HARNESS_CATALOG = [
     },
     readsSharedFolder: true,
     readsFoldersOf: ["claude-code", "codex"],
+    hasSkillSetting: false,
     supportsInstall: true,
     linksIntoOwnFolder: false,
     usageReader: true,
@@ -3876,7 +4070,8 @@ export const HARNESS_CATALOG = [
       project: ".grok/skills",
     },
     readsSharedFolder: true,
-    readsFoldersOf: ["claude-code"],
+    readsFoldersOf: ["claude-code", "cursor"],
+    hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,
     usageReader: true,

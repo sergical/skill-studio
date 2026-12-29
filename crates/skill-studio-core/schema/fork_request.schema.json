@@ -9,7 +9,7 @@
       "$ref": "#/$defs/SkillName"
     },
     "deployment_id": {
-      "description": "Exact deployment selected when the user opened the action.",
+      "description": "Exact deployment to act on.",
       "anyOf": [
         {
           "$ref": "#/$defs/DeploymentId"

@@ -35,6 +35,7 @@ fn runtime_for(home: &Path) -> Runtime {
 
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&RuntimeScope::fixture(home), ports).unwrap()
 }

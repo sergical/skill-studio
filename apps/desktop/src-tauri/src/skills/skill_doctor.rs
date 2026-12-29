@@ -23,6 +23,7 @@ pub const DOCTOR_EVENT: &str = "skills://doctor";
 /// The shared body: build a correlation id, run `ops::doctor`, and unwrap
 /// its envelope the way every other desktop command does.
 pub(crate) fn run_doctor(rt: &Runtime) -> Result<DoctorReport, crate::timing_log::CommandError> {
+    let rt = &super::core_runtime::for_read_only_command(rt.clone());
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = ops::doctor(
         rt,

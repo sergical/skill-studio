@@ -23,6 +23,7 @@ import {
   pluginUpdatedToast,
 } from "../../lib/skill-lifecycle-target";
 import { useAppStore } from "../../store/appStore";
+import { parkedCopyToast, turnedOnToast, unparkedCopyToast } from "./skill-agent-off-model";
 import type { TurnOffAction } from "./skill-agent-off-model";
 import { hasUpstreamOwner } from "./skill-location-status";
 import type { InvocationFile, LocationAction } from "./skill-location-status";
@@ -240,12 +241,22 @@ export function useLocationActions(
             });
           });
         }
-        return runWithErrorToast("Couldn't park skill", () =>
-          parkSkill({ deployment_id: action.deployment.id }),
+        return runWithErrorToast(
+          "Couldn't park skill",
+          () => parkSkill({ deployment_id: action.deployment.id }),
+          ({ open_sessions }) => {
+            const toast = parkedCopyToast(skill.name, action.deployment, open_sessions);
+            if (toast) addToast(toast);
+          },
         );
       case "unpark":
-        return runWithErrorToast("Couldn't turn on skill", () =>
-          unparkSkill({ deployment_id: action.deployment.id }),
+        return runWithErrorToast(
+          "Couldn't turn on skill",
+          () => unparkSkill({ deployment_id: action.deployment.id }),
+          ({ open_sessions }) => {
+            const toast = unparkedCopyToast(skill.name, action.deployment, open_sessions);
+            if (toast) addToast(toast);
+          },
         );
       case "unlist-dotagents":
         return runWithErrorToast(
@@ -272,9 +283,11 @@ export function useLocationActions(
       case "turn-off-agent":
         return new Promise((settle) => setTurnOffRequest({ action, settle }));
       case "turn-on-agent":
-        return runWithErrorToast(`Couldn't turn on for ${action.agentLabel}`, async () => {
-          await turnOnForAgent(action.target, action.agent);
-        });
+        return runWithErrorToast(
+          `Couldn't turn on for ${action.agentLabel}`,
+          () => turnOnForAgent(action.target, action.agent),
+          (outcome) => addToast(turnedOnToast(skill.name, action, outcome)),
+        );
       case "remove-scope":
         setRemoveRequest({ scopeLabel: action.scopeLabel, projectPath: action.projectPath });
         return Promise.resolve(true);

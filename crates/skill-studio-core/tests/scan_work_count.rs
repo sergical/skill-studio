@@ -386,9 +386,10 @@ fn scan_reads_each_skill_md_once_and_lists_each_directory_once() {
 /// Given the same 400-skill estate and a [`ScanMemo`], when the app rescans
 /// and nothing changed, the second scan reads no `SKILL.md` and returns the
 /// same skills. When one `SKILL.md` gets new bytes with the same size and
-/// mtime, the next scan reads that one file again (its ctime changed) and
-/// shows the new description. Fails if the memo is not used, or if a write
-/// that keeps size and mtime is hidden.
+/// mtime, the usage read's scan with the same memo reads that one file again
+/// (its ctime changed) and shows the new description, and the next rescan
+/// reuses what it read. Fails if either scan does not use the memo, or if a
+/// write that keeps size and mtime is hidden.
 #[test]
 fn a_rescan_with_a_scan_memo_reads_only_the_skill_md_that_changed() {
     let generated = estate(400, 1);
@@ -440,11 +441,12 @@ fn a_rescan_with_a_scan_memo_reads_only_the_skill_md_that_changed() {
     std::fs::write(skill_md, &after).expect("rewrite SKILL.md");
     filetime::set_file_mtime(skill_md, mtime).expect("restore SKILL.md mtime");
 
+    let usage = scan_for_usage(&rt, &ctx()).expect("usage scan");
     let third = scan(&rt, &ctx(), &ScanRequest::default()).expect("third scan");
     assert_eq!(
         CountingFs::get(&counting_fs.skill_md_reads),
         after_first + 1,
-        "a rescan must read again only the SKILL.md that changed"
+        "the usage scan and the rescan must read again only the SKILL.md that changed"
     );
     // The truth for the changed estate: a scan without a memo.
     let fresh_ports = Ports {
@@ -463,6 +465,11 @@ fn a_rescan_with_a_scan_memo_reads_only_the_skill_md_that_changed() {
         skills(&fresh),
         skills(&first),
         "the rewrite must change the skills"
+    );
+    assert_eq!(
+        skills(&usage),
+        skills(&fresh),
+        "the usage scan must return what a scan without a memo returns"
     );
     assert_eq!(
         skills(&third),
@@ -496,6 +503,7 @@ fn memo_runtime_at(
     let ports = Ports {
         clock,
         scan_memo: Some(memo),
+        codex_reload: None,
         ..materialized_ports(fs, Arc::new(FileLease::new(home.join(".leases"))))
     };
     Runtime::new(&scope_for(home, project_dirs), ports).expect("runtime")

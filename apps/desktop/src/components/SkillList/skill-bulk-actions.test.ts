@@ -13,11 +13,9 @@ import type {
 import { realCopyDeployment, universalDeployment } from "../../dev/harness/scanned-deployment";
 import {
   bulkActionToast,
-  bulkRemovalTargets,
   bulkUpdateTargets,
   bulkUpdateResult,
   planBulkAction,
-  runBulkSequentially,
   runBulkUpdate,
   withoutRunningRows,
 } from "./skill-bulk-actions";
@@ -175,32 +173,6 @@ describe("withoutRunningRows", () => {
   });
 });
 
-describe("runBulkSequentially", () => {
-  it("keeps going after one rejected call and reports it; fails if a rejection stops the rest or is lost", async () => {
-    const skills = [fixtureSkill("a"), fixtureSkill("b"), fixtureSkill("c")];
-    const run = vi.fn(async (skill: InstalledSkill) => {
-      if (skill.name === "b") throw new Error("lease held");
-    });
-    const result = await runBulkSequentially(skills, run);
-    expect(run).toHaveBeenCalledTimes(3);
-    expect(names(result.succeeded)).toEqual(["a", "c"]);
-    expect(result.failed.map((f) => [f.skill.name, f.error])).toEqual([["b", "lease held"]]);
-  });
-
-  it("never overlaps two calls; fails if the runner starts a skill before the previous one settled", async () => {
-    let active = 0;
-    let peak = 0;
-    const run = async () => {
-      active += 1;
-      peak = Math.max(peak, active);
-      await Promise.resolve();
-      active -= 1;
-    };
-    await runBulkSequentially([fixtureSkill("a"), fixtureSkill("b")], run);
-    expect(peak).toBe(1);
-  });
-});
-
 describe("bulkUpdateResult", () => {
   it("marks a skill with an error entry as failed and the rest as updated; fails if batch errors are dropped", () => {
     const a = fixtureSkill("a");
@@ -236,14 +208,6 @@ describe("bulk targets across locations", () => {
         projectFolder(name, "/work/p", { owner_kind: kind }),
       ],
     });
-
-  it("removes a skill installed globally and in a project from both locations; fails if bulk Remove targets only the first location and the row stays", () => {
-    const targets = bulkRemovalTargets(twoLocations("both"));
-    expect(targets.map((target) => target.owner_id)).toEqual([
-      "owner:v1/global/both",
-      "owner:v1/project//work/p/both",
-    ]);
-  });
 
   it("updates every location that reports a newer commit; fails if bulk Update targets only the first location", () => {
     const skill = twoLocations("both", "skills-sh");
@@ -287,6 +251,10 @@ function outdatedSkillsSh(name: string): InstalledSkill {
 
 function pullResult(conflicts: string[]): PullResult {
   return {
+    draft:
+      conflicts.length > 0
+        ? { folder: "/d", old_upstream: "/o", new_upstream: "/n", how_to_resolve: "" }
+        : undefined,
     from_commit: "a",
     to_commit: "b",
     merged: [],
@@ -345,6 +313,17 @@ describe("runBulkUpdate", () => {
     expect(names(result.succeeded)).toEqual(["edited", "plain"]);
     expect(result.conflicted).toBeUndefined();
   });
+
+  it("a_fork_whose_pull_waits_in_a_draft_is_named_and_not_counted_as_updated", async () => {
+    const result = await runBulkUpdate(
+      [edited, plain],
+      new Set(["edited"]),
+      deps(["SKILL.md"], []),
+      () => {},
+    );
+    expect(names(result.succeeded)).toEqual(["plain"]);
+    expect(result.conflicted).toEqual(["edited"]);
+  });
   /** One skills.sh skill with a global copy and a project copy, each its own update owner. */
   function withProjectCopy(name: string): InstalledSkill {
     const projectOwner = `owner:v1/project/${name}`;
@@ -392,6 +371,20 @@ describe("runBulkUpdate", () => {
       "update owner:v1/project/edited",
     ]);
     expect(names(result.succeeded)).toEqual(["edited"]);
+  });
+
+  /** Flow: bulk Update on a fork and its project copy, both outdated.
+   * Expectation: the fork is pulled and only the project copy goes to the update.
+   * Failure: the batch holds the fork, which the backend refuses. */
+  it("pulls_an_existing_fork_and_updates_its_project_copy_or_the_backend_refuses_the_fork", async () => {
+    const calls: string[] = [];
+    const both = withProjectCopy("plain");
+    both.source_kind = "fork";
+    both.deployments[0].owner_kind = "fork";
+    expect(planBulkAction([both], { kind: "update" }).applicable).toEqual([both]);
+    const result = await runBulkUpdate([both], new Set(), deps([], calls), () => {});
+    expect(calls).toEqual([`pull ${both.deployments[0].id}`, "update owner:v1/project/plain"]);
+    expect(names(result.succeeded)).toEqual(["plain"]);
   });
 
   it("fails_the_skill_when_only_its_project_copy_fails_or_the_toast_reports_a_false_success", async () => {

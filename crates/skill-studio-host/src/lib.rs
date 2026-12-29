@@ -40,6 +40,7 @@ pub mod agent_reads;
 pub mod agent_report_reads;
 mod builder;
 mod clock;
+mod codex_reload;
 mod data_folder_version;
 mod discovery;
 mod fork_remote;
@@ -52,6 +53,7 @@ mod ids;
 mod lease;
 mod opencode_db;
 mod opencode_guidance;
+mod own_skills_cli;
 mod pack_remote;
 mod pack_restore;
 pub use pack_restore::pack_restore;
@@ -74,6 +76,7 @@ pub use builder::{default_ports, default_ports_for_scope, default_ports_with_his
 /// Directory capability used by the host filesystem's confined operations.
 pub use cap_std::fs::Dir as ConfinedDir;
 pub use clock::SystemClock;
+pub use codex_reload::CodexSharedServer;
 pub use data_folder_version::{
     check_compatible, guard_read_data_folder, lock_data_folders, migrate,
     newer_data_folder_message, read_version, with_data_folder, with_data_folders, DataFolderGuard,
@@ -103,6 +106,7 @@ pub use history::{
 pub use ids::UlidIds;
 pub use lease::FileLease;
 pub use opencode_db::opencode_databases;
+pub use own_skills_cli::keep_own_skills_cli;
 pub use pack_remote::GitPackRemote;
 pub use saved_update_check::{desktop_update_check_path, UPDATE_CHECK_VERSION};
 pub use sink::NoopSink;

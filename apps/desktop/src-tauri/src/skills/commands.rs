@@ -10,8 +10,8 @@ use std::process::Command;
 
 use super::api;
 use super::skill_dto::{
-    InstallCount, InstallCountKey, InstalledSkill, LifecycleTarget, PaginatedSkillsResponse,
-    SkillDetails,
+    BulkTargetResult, InstallCount, InstallCountKey, InstalledSkill, LifecycleTarget,
+    PaginatedSkillsResponse, SkillDetails,
 };
 use super::skill_editor;
 use super::skill_lifecycle::{self, rebuild_fresh_lifecycle_snapshot, resolve_lifecycle_target};
@@ -1867,6 +1867,56 @@ mod tests {
             "remove_with_runtime did not resolve the owner target to its deployment id"
         );
     }
+
+    /// Three skills removed at once: one named by its owner, one that no
+    /// longer exists, one named by its copy. Expect both real folders gone
+    /// and the reason on the second target only, so the app brings back the
+    /// right row.
+    #[test]
+    fn remove_batch_reports_each_target_in_the_order_it_was_sent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let (snapshot, by_owner) = single_owner_target_fixture(home);
+        let foo = home.join(".agents/skills/foo");
+        let bar = home.join(".agents/skills/bar");
+        std::fs::create_dir_all(&bar).unwrap();
+        std::fs::write(bar.join("SKILL.md"), "---\nname: bar\n---\n").unwrap();
+        std::fs::write(
+            home.join(".agents/skill-studio.json"),
+            r#"{"forks":{"foo":{"origin_source":"o/r"},"bar":{"origin_source":"o/r"}}}"#,
+        )
+        .unwrap();
+        let copy = |name: &str, path: &Path| LifecycleTarget {
+            deployment_id: Some(super::super::skill_deployment::deployment_id(
+                name,
+                "global",
+                super::super::skill_deployment::SkillDestination::Universal,
+                "universal",
+                None,
+                path,
+            )),
+            owner_id: None,
+        };
+        let ghost = home.join(".agents/skills/ghost");
+        let rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
+            home,
+            &home.join("data"),
+            super::super::core_runtime::process_path_search_dirs(),
+        )
+        .unwrap();
+
+        let (results, removed) = remove_batch_with_runtime(
+            &rt,
+            &[by_owner, copy("ghost", &ghost), copy("bar", &bar)],
+            || Ok(snapshot),
+        )
+        .unwrap();
+
+        let failed: Vec<bool> = results.iter().map(|r| r.error.is_some()).collect();
+        assert_eq!(failed, [false, true, false], "{results:?}");
+        assert_eq!(removed, ["foo", "bar"]);
+        assert!(!foo.exists() && !bar.exists());
+    }
 }
 
 /// Removes one deployment through `skill_studio_core::ops::remove` - the
@@ -1928,19 +1978,11 @@ pub(crate) async fn remove_with_runtime(
         ));
     }
     let joined = crate::timing_log::spawn_blocking_in_span(move || {
-        let deployment_id = if let Some(raw) = target.deployment_id.as_deref() {
-            DeploymentId::parse(raw)?
-        } else {
-            let snapshot = resolve_snapshot()?;
-            let (_, deployment) =
-                resolve_lifecycle_target(&snapshot, &target, "Remove").map_err(|message| {
-                    crate::timing_log::CommandError::with_code(
-                        skill_studio_core::error::ErrorCode::AmbiguousTarget,
-                        message,
-                    )
-                })?;
-            DeploymentId::parse(&deployment.id)?
+        let snapshot = match target.deployment_id {
+            Some(_) => None,
+            None => Some(resolve_snapshot()?),
         };
+        let deployment_id = removal_deployment_id(&target, snapshot.as_ref())?;
         let rt = build_runtime(&deployment_id)?;
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
         let result = ops::remove(&rt, &ctx, &RemoveRequest { deployment_id });
@@ -1948,6 +1990,105 @@ pub(crate) async fn remove_with_runtime(
     })
     .await;
     crate::timing_log::join_result_to_err("remove_skill", joined)
+}
+
+/// The deployment a remove target names. Only an owner target
+/// (`{ owner_id }`) needs the snapshot.
+fn removal_deployment_id(
+    target: &LifecycleTarget,
+    snapshot: Option<&skill_refresh::SkillSnapshot>,
+) -> Result<DeploymentId, crate::timing_log::CommandError> {
+    if let Some(raw) = target.deployment_id.as_deref() {
+        return Ok(DeploymentId::parse(raw)?);
+    }
+    let snapshot = snapshot.ok_or_else(|| "Remove needs the skill list".to_string())?;
+    let (_, deployment) =
+        resolve_lifecycle_target(snapshot, target, "Remove").map_err(|message| {
+            crate::timing_log::CommandError::with_code(
+                skill_studio_core::error::ErrorCode::AmbiguousTarget,
+                message,
+            )
+        })?;
+    Ok(DeploymentId::parse(&deployment.id)?)
+}
+
+/// Removes every target with one `ops::remove_batch` and answers one result
+/// per target, in order, plus the names of the skills it removed. Owner
+/// targets share one snapshot. A target that cannot be resolved fails alone.
+pub fn remove_batch_with_runtime(
+    rt: &skill_studio_core::ports::Runtime,
+    targets: &[LifecycleTarget],
+    resolve_snapshot: impl FnOnce() -> Result<skill_refresh::SkillSnapshot, String>,
+) -> Result<(Vec<BulkTargetResult>, Vec<String>), String> {
+    let snapshot = if targets.iter().any(|target| target.deployment_id.is_none()) {
+        Some(resolve_snapshot()?)
+    } else {
+        None
+    };
+    let resolved: Vec<Result<DeploymentId, String>> = targets
+        .iter()
+        .map(|target| removal_deployment_id(target, snapshot.as_ref()).map_err(String::from))
+        .collect();
+    let ids: Vec<DeploymentId> = resolved.iter().flatten().cloned().collect();
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let removed = ops::remove_batch(rt, &ctx, &ids)
+        .map_err(|error| String::from(crate::timing_log::CommandError::from(error)))?;
+    let mut removed = removed.into_iter();
+    let mut names = Vec::new();
+    let mut results = Vec::with_capacity(resolved.len());
+    for id in resolved {
+        let (id, result) = match id {
+            Ok(id) => match removed.next() {
+                Some(result) => (id, result),
+                None => return Err("The batch returned no result for a skill.".to_string()),
+            },
+            Err(error) => {
+                results.push(BulkTargetResult {
+                    error: Some(error),
+                    event_id: None,
+                });
+                continue;
+            }
+        };
+        // A removal that failed after it deleted something names its event too.
+        let event_id = match &result {
+            Ok(outcome) => Some(outcome.event_id.0.clone()),
+            Err(error) => error.completed_events().last().map(|id| id.0.clone()),
+        };
+        if event_id.is_some() {
+            names.extend(id.skill_name().map(|name| name.0));
+        }
+        let finished =
+            super::core_runtime::finish_core_command(Operation::Remove, rt, &ctx, result);
+        results.push(BulkTargetResult {
+            error: finished.err().map(String::from),
+            event_id,
+        });
+    }
+    Ok((results, names))
+}
+
+/// Removes every target with one lease, one scan and one `npx skills remove`
+/// per scope, then refreshes the skill list once. The refreshed list is
+/// emitted before this answers, so a caller that hid the rows can trust the
+/// next list it gets.
+#[tauri::command]
+pub async fn remove_skills(
+    trace: crate::timing_log::IpcTrace,
+    targets: Vec<LifecycleTarget>,
+    app: tauri::AppHandle,
+) -> Result<Vec<BulkTargetResult>, String> {
+    let state_app = app.clone();
+    crate::timing_log::time_command_blocking(&app, trace, "remove_skills", move || {
+        let rt = super::core_runtime::build_runtime_write()?;
+        let (results, names) = remove_batch_with_runtime(&rt, &targets, || {
+            let refresh_state = state_app.state::<SkillRefreshState>();
+            rebuild_fresh_lifecycle_snapshot(&state_app, &refresh_state)
+        })?;
+        super::skill_park::emit_snapshot_for_names(&state_app, "remove_skills", names);
+        Ok(results)
+    })
+    .await
 }
 
 /// Maximum number of bytes read from an installed skill's SKILL.md, to keep
@@ -3053,11 +3194,10 @@ pub async fn set_plugin_enabled(
 /// <plugin_id> -s <scope>`). `scope` and `project_path` are the install's own,
 /// as the snapshot's plugin update owner reports them, and must match an
 /// entry of `installed_plugins.json`. Returns the CLI's `updateOutcome`
-/// (`updated`, `up_to_date`, `skipped`, ...) with its message. After a
-/// run that updated the plugin the versions are re-checked (within a short
-/// deadline), so the badge reflects the
-/// new install even when an unpinned ref moved meanwhile. Claude Code applies
-/// the update to new sessions only.
+/// (`updated`, `up_to_date`, `skipped`, ...) with its message. When
+/// the plugin is now current, its versions are re-checked in the background,
+/// so the badge reflects the new install even when an unpinned ref moved
+/// meanwhile. Claude Code applies the update to new sessions only.
 #[tauri::command]
 pub async fn update_plugin(
     trace: crate::timing_log::IpcTrace,
@@ -3093,35 +3233,38 @@ pub async fn update_plugin(
         // An up-to-date result can still follow a stale cached version, whose
         // badge would otherwise outlive the click until the next background check.
         if matches!(result.outcome.as_str(), "updated" | "up_to_date") {
-            recheck_plugin_versions(&app, &home, &plugin_id);
+            spawn_plugin_version_recheck(app, home, plugin_id);
         }
         Ok(result)
     })
     .await
 }
 
-/// Re-runs the plugin version lookups after an update and asks for a snapshot
-/// rebuild, so the badge reflects the new install. Skipped without `gh`, a
-/// writable data folder, or while a background check already refreshes;
-/// lookups still running after the deadline fail, and the next background
-/// check catches up.
-fn recheck_plugin_versions(app: &tauri::AppHandle, home: &Path, plugin_id: &str) {
-    let Ok(app_data) = app.path().app_data_dir() else {
-        return;
-    };
-    if !crate::skills::data_folder_status::data_folder_writable(app) {
-        return;
-    }
-    if let Some(gh_bin) = super::github_lookup::resolve_gh_binary() {
-        super::skill_plugin_update::try_refresh_plugin_version(
-            home,
-            &app_data,
-            &gh_bin,
-            std::time::Duration::from_secs(20),
-            plugin_id,
-        );
-        skill_refresh::request_snapshot_rebuild(app);
-    }
+/// Re-runs one plugin's version lookups on its own thread after an update,
+/// then asks for a snapshot rebuild, so the badge reflects the new install
+/// without the update waiting for GitHub. Waits for a refresh that already
+/// runs. Skipped without `gh` or a writable data folder; lookups still running
+/// after the deadline fail, and the next background check catches up.
+fn spawn_plugin_version_recheck(app: tauri::AppHandle, home: PathBuf, plugin_id: String) {
+    std::thread::spawn(move || {
+        let Ok(app_data) = app.path().app_data_dir() else {
+            return;
+        };
+        if !crate::skills::data_folder_status::data_folder_writable(&app) {
+            return;
+        }
+        if let Some(gh_bin) = super::github_lookup::resolve_gh_binary() {
+            super::skill_plugin_update::refresh_plugin_versions(
+                &home,
+                &skill_refresh::effective_project_paths(&home).unwrap_or_default(),
+                &app_data,
+                &gh_bin,
+                std::time::Duration::from_secs(20),
+                Some(&plugin_id),
+            );
+            skill_refresh::request_snapshot_rebuild(&app);
+        }
+    });
 }
 
 /// Uninstall one Claude Code plugin (`claude plugin uninstall <plugin_id>

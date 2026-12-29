@@ -59,7 +59,7 @@
           "$ref": "#/$defs/PackStepState"
         },
         "conflicts": {
-          "description": "Relative paths the local fork owner must resolve after pulling.",
+          "description": "Relative paths to resolve in a skipped fork's draft, or that both\nsides changed and a finished pull could not merge.",
           "type": "array",
           "items": {
             "type": "string"

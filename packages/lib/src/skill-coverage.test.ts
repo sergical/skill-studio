@@ -11,6 +11,7 @@ import {
   deploymentLabelFromAgentId,
   pickCompareDefaults,
   resolveCompareSelection,
+  skillReadByAgent,
   skillVisibleToAgent,
 } from "./skill-coverage";
 import { INSTALL_HARNESSES } from "./skill-install-destination";
@@ -117,6 +118,44 @@ describe("agent label <-> id", () => {
         if (!knownIds.has(text)) expect(deploymentLabelFromAgentId(text)).toBe(text);
       }),
     );
+  });
+});
+
+describe("another agent's folder", () => {
+  const claudeCopy = {
+    agent: "Claude Code",
+    path: "/home/.claude/skills/find-bugs",
+  } as const;
+
+  it("counts_out_only_the_reader_that_has_the_copy_off_or_its_icon_filter_and_grid_stay_on", () => {
+    const skill = fixtureSkill({
+      deployments: [
+        fixtureDeployment({ ...claudeCopy, disabled_readers: ["grok-build"] }),
+        // Grok Build's own copy, which the same setting hides by name.
+        fixtureDeployment({
+          agent: "Grok Build",
+          path: "/home/.grok/skills/find-bugs",
+          disabled: true,
+          disabled_by: "grok-config",
+        }),
+      ],
+    });
+
+    expect(skillReadByAgent(skill, "grok-build")).toBe("none");
+    expect(agentMatrix([skill])[0]?.cells["Grok Build"].state).toBe("none");
+    expect(skillReadByAgent(skill, "opencode")).toBe("cross");
+    expect(skillReadByAgent(skill, "claude-code")).toBe("own");
+  });
+
+  it("keeps_the_other_readers_of_a_copy_its_own_agent_has_off_or_the_app_says_nobody_reads_it", () => {
+    const skill = fixtureSkill({
+      deployments: [
+        fixtureDeployment({ ...claudeCopy, disabled: true, disabled_by: "claude-skill-overrides" }),
+      ],
+    });
+
+    expect(skillReadByAgent(skill, "claude-code")).toBe("none");
+    expect(skillReadByAgent(skill, "cursor")).toBe("cross");
   });
 });
 

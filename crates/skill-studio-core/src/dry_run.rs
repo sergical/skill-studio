@@ -5,8 +5,8 @@
 //! a history that reads the real one and keeps new rows, backups and claims
 //! in memory, no notices, no scan cache, no telemetry, and a process runner
 //! that starts nothing. The write runs its own code, so its answer is the
-//! answer it would give; [`DryRun::answer`] then drops `undo` and adds the
-//! paths it would change.
+//! answer it would give; [`DryRun::answer`] then drops `undo` and
+//! `open_sessions`, and adds the paths it would change.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::os::unix::ffi::OsStringExt as _;
@@ -83,6 +83,7 @@ impl DryRun {
         ports.ids = ids.clone();
         ports.telemetry = Arc::new(NoopTelemetry);
         ports.scan_memo = None;
+        ports.codex_reload = None;
         let scope = &rt.scope;
         let hidden = [
             Some(scope.history_root.clone()),
@@ -116,6 +117,8 @@ impl DryRun {
     /// it would change outside Skill Studio's own folders.
     pub fn answer(&self, mut answer: WriteAnswer, detail: AnswerDetail) -> WriteAnswer {
         answer.undo = None;
+        // Codex says whether its open sessions took a change only after it.
+        answer.open_sessions = None;
         answer.dry_run = true;
         match self.fs.changes() {
             Ok(changes) => {

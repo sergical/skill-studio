@@ -40,10 +40,16 @@ const INTERACTIONS = [
   ["skills-search", "Type one letter in Filter skills → the shorter list"],
   ["row-fix", "Fix on a Skills row → Fixed toast"],
   ["selection-park", "Park 5 from the selection bar → all 5 rows Parked"],
+  ["remove-1-rows", "Remove 1 from the selection bar → its row gone"],
+  ["remove-1-done", "Remove 1 from the selection bar → Removed toast"],
+  ["remove-10-rows", "Remove 10 from the selection bar → the 10 rows gone"],
+  ["remove-10-done", "Remove 10 from the selection bar → Removed toast"],
   ["activity-undo", "Restore in Activity → Restored toast"],
   ["skill-page-open", "Click a skill row → its page title"],
   ["packs-open", "Home → Packs list"],
   ["pack-update-plan", "Update on a pack → the plan's count"],
+  ["agent-switch-off", "Confirm Turn off for pi → its switch is off"],
+  ["plugin-switch-off", "Confirm Turn off for a Codex plugin's skill → its switch is off"],
 ];
 
 function parseArgs(argv) {
