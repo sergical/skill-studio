@@ -210,51 +210,51 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                 </p>
               )}
             </section>
-
-            <div className="space-y-3">
-              <label className="flex cursor-pointer items-center justify-between gap-3">
-                <span className="text-sm">
-                  Use agent history to find projects and count skill uses
-                </span>
-                <Switch checked={searchProjectFolders} onCheckedChange={setSearchProjectFolders} />
-              </label>
-
-              <div className="flex items-center gap-1">
-                <label htmlFor="telemetry-switch" className="min-w-0 cursor-pointer text-sm">
-                  Send crash reports, timings and anonymous usage counts
-                </label>
-                <RichTooltip
-                  content={<p className="max-w-72 py-1 text-pretty">{TELEMETRY_HELP}</p>}
-                  delay={100}
-                  closeOnClick={false}
-                >
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    className="-my-0.5 text-muted-foreground [&_svg]:size-3.5!"
-                    aria-label="What this sends"
-                  >
-                    <Info aria-hidden="true" />
-                  </Button>
-                </RichTooltip>
-                <Switch
-                  id="telemetry-switch"
-                  className="ml-auto"
-                  checked={telemetryEnabled}
-                  onCheckedChange={setTelemetryEnabled}
-                  disabled={!telemetryReady}
-                  aria-describedby="telemetry-help"
-                />
-                <p id="telemetry-help" className="sr-only">
-                  {TELEMETRY_HELP}
-                </p>
-              </div>
-            </div>
           </div>
         </div>
-        {/* Text that scrolls under Continue fades out instead of stopping mid-line. At the end of
-            the scroll the fade covers only the content's own bottom padding. */}
+        {/* The switches stay out of the scroll: Continue accepts them, so they must be in view.
+            Text that scrolls under them fades out instead of stopping mid-line. At the end of the
+            scroll the fade covers only the content's own bottom padding. */}
         <div className="relative mb-auto flex shrink-0 flex-col items-center gap-3 px-10 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-5 before:bg-linear-to-t before:from-bg-primary before:to-transparent">
+          <div className="mb-2 w-full max-w-md space-y-3 pt-1">
+            <label className="flex cursor-pointer items-center justify-between gap-3">
+              <span className="text-sm">
+                Use agent history to find projects and count skill uses
+              </span>
+              <Switch checked={searchProjectFolders} onCheckedChange={setSearchProjectFolders} />
+            </label>
+
+            <div className="flex items-center gap-1">
+              <label htmlFor="telemetry-switch" className="min-w-0 cursor-pointer text-sm">
+                Send crash reports, timings and anonymous usage counts
+              </label>
+              <RichTooltip
+                content={<p className="max-w-72 py-1 text-pretty">{TELEMETRY_HELP}</p>}
+                delay={100}
+                closeOnClick={false}
+              >
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  className="-my-0.5 text-muted-foreground [&_svg]:size-3.5!"
+                  aria-label="What this sends"
+                >
+                  <Info aria-hidden="true" />
+                </Button>
+              </RichTooltip>
+              <Switch
+                id="telemetry-switch"
+                className="ml-auto"
+                checked={telemetryEnabled}
+                onCheckedChange={setTelemetryEnabled}
+                disabled={!telemetryReady}
+                aria-describedby="telemetry-help"
+              />
+              <p id="telemetry-help" className="sr-only">
+                {TELEMETRY_HELP}
+              </p>
+            </div>
+          </div>
           {saveError != null && (
             <p
               role="alert"
