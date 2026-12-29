@@ -18,11 +18,11 @@ use skill_studio_core::skills_cli_agents::{
 
 /// A folder being built or removed. One this old was left by a process that stopped.
 const UNFINISHED_PREFIX: &str = ".unfinished-";
-const UNFINISHED_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const UNFINISHED_MAX_AGE: Duration = Duration::from_hours(24);
 
 /// Every start of a Skill Studio that pins a version renews that version's
 /// folder, so another version's folder this old belongs to one no longer used.
-const OTHER_VERSION_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const OTHER_VERSION_MAX_AGE: Duration = Duration::from_hours(30 * 24);
 
 /// True when `args` start the skills CLI from Skill Studio's own copy.
 pub(crate) fn is_own_skills_cli(args: &[String]) -> bool {
