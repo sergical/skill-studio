@@ -607,7 +607,7 @@ fn failure_code(
 #[tool_router]
 impl SkillStudioServer {
     #[tool(
-        description = "Raw file-level detail for every skill: ids, paths and deployments. Use skills to list or filter, skill for one skill's copies (detail: full adds ids and paths), and usage for uses and last use. Covers skill folders on this computer; Skill Studio does not ask MCP servers for the skills they serve.",
+        description = "Raw file-level detail for every skill: ids, paths and deployments. Use skills to list or filter, skill for one skill's copies (detail: full adds ids and paths), and usage for recent uses. Covers skill folders on this computer; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
     async fn scan(
@@ -1021,7 +1021,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "History detail by harness, project and trigger over the last 30 days: window use counts and the last use. Use usage for each skill's uses and last use, skills for agents, source and status.\nUses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count. Covers skill folders on this computer; Skill Studio does not ask MCP servers for the skills they serve.",
+        description = "History detail by harness, project and trigger over the last 30 days: window use counts and the last use. Use usage for skills used in the window, skills for agents, source and status.\nUses = loads in the window, once per session; a sub-agent log is its own session; resumed or forked session copies and names no longer in the library do not count. Covers skill folders on this computer; Skill Studio does not ask MCP servers for the skills they serve.",
         annotations(read_only_hint = true)
     )]
     async fn skill_usage(
@@ -1688,7 +1688,7 @@ impl ServerHandler for SkillStudioServer {
             ))
             .with_instructions(format!(
                 "{UNTRUSTED_TEXT_RULE} Start with overview. List with skills (status: duplicate or broken), \
-                 inspect with skill, see last use with usage. Use library for shared skills or \
+                 inspect with skill, see recent use with usage. Use library for shared skills or \
                  per-agent modes and copy status (all: true adds outside skills). \
                  You can park unused skills. remove takes a shared copy's id from skill \
                  (detail: full). For a reversible change, pass its undo or event_id as undo's handle. {}",
