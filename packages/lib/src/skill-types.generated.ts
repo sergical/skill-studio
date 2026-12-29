@@ -68,6 +68,10 @@ export type DisabledBy =
   | "pi-settings"
   | "grok-config";
 /**
+ * How a copy goes off for one agent alone.
+ */
+export type TurnOffWay = "setting" | "split" | "park";
+/**
  * Which CLI a forked skill was originally managed by.
  */
 export type OriginTool = "dotagents" | "skills-sh";
@@ -1511,6 +1515,12 @@ export interface Deployment {
    * from, so Unpark can say where it returns to.
    */
   parked_origin?: ParkedOrigin | null;
+  /**
+   * How this copy goes off for the agent whose own folder holds it, as
+   * the CLI and MCP do it. `None` for a shared, linked, plugin or parked
+   * copy.
+   */
+  turn_off_way?: TurnOffWay | null;
 }
 /**
  * A plugin that shipped a skill, per the agent-plugins.org convention
@@ -3291,7 +3301,7 @@ export interface AgentOffOutcome {
   agent: string;
   /**
    * The agent's settings file that now hides the skill. `None` when the
-   * agent has no such setting and the shared folder was split instead.
+   * agent has no such setting and a copy was parked instead.
    */
   settings_file: string | null;
   /**
@@ -3300,7 +3310,8 @@ export interface AgentOffOutcome {
    */
   copies: SplitCopy[];
   /**
-   * After a split, where `agent`'s copy now lives, under the parked root.
+   * Where `agent`'s copy now lives, under the parked root, if it was
+   * parked.
    */
   parked_path: string | null;
   /**
@@ -3318,8 +3329,11 @@ export interface AgentOffCheck {
    */
   refusal: AgentOffRefusal | null;
   /**
-   * The agent's settings file the turn-off would edit. `None` when it
-   * would split the shared folder instead.
+   * How a copy goes off for one agent alone.
+   */
+  way: "setting" | "split" | "park";
+  /**
+   * The agent's settings file the turn-off would edit.
    */
   settings_file: string | null;
   /**

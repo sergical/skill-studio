@@ -1,7 +1,6 @@
 //! The entries about skills in one agent's settings file, and edits to them
 //! that leave the rest of the file as it is. `ops_agent_switch` decides which
-//! entries go and which come, and history records both, so an undo reverses
-//! exactly those.
+//! entries go and which come, and history records both.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -27,66 +26,58 @@ pub(crate) enum Entry {
     Choice(String, Value),
 }
 
+/// What a row says about a skill. Its comments are not here, because history
+/// can be shown.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct CodexRow {
     pub(crate) name: Option<String>,
     pub(crate) path: Option<String>,
     enabled: Option<bool>,
-    /// The whole row as written, with its comments.
-    text: String,
 }
 
 impl CodexRow {
-    /// A row that turns off the skill `key` (`name` or `path`) selects.
-    pub(crate) fn off(key: &str, value: &str) -> Self {
-        let mut row = Table::new();
-        row[key] = toml_edit::value(value);
-        row["enabled"] = toml_edit::value(false);
-        Self::read(&row)
+    /// A row that turns off the skill named `name`.
+    pub(crate) fn name_off(name: String) -> Self {
+        Self {
+            name: Some(name),
+            path: None,
+            enabled: Some(false),
+        }
+    }
+
+    /// A row that turns off the skill whose `SKILL.md` is `path`.
+    pub(crate) fn path_off(path: String) -> Self {
+        Self {
+            name: None,
+            path: Some(path),
+            enabled: Some(false),
+        }
     }
 
     fn read(row: &Table) -> Self {
         let selector = |key: &str| row.get(key).and_then(Item::as_str).map(str::to_owned);
-        let mut rows = ArrayOfTables::new();
-        rows.push(row.clone());
-        let mut skills = Table::new();
-        skills.set_implicit(true);
-        skills.insert("config", Item::ArrayOfTables(rows));
-        let mut alone = DocumentMut::new();
-        alone.insert("skills", Item::Table(skills));
         Self {
             name: selector("name"),
             path: selector("path"),
             enabled: row.get("enabled").and_then(Item::as_bool),
-            text: alone.to_string(),
         }
     }
 
-    fn table(&self) -> Option<Table> {
-        let alone = self.text.parse::<DocumentMut>().ok()?;
-        let rows = alone.get("skills")?.get("config")?.as_array_of_tables()?;
-        let mut row = rows.get(0)?.clone();
-        // Its place in `alone` says nothing about its place in the file.
-        row.set_position(None);
-        let prefix = row.decor().prefix().and_then(|text| text.as_str());
-        if prefix.is_none_or(str::is_empty) {
-            row.decor_mut().clear();
+    fn table(&self) -> Table {
+        let mut row = Table::new();
+        for (key, selector) in [("name", &self.name), ("path", &self.path)] {
+            if let Some(selector) = selector {
+                row[key] = toml_edit::value(selector);
+            }
         }
-        Some(row)
+        if let Some(enabled) = self.enabled {
+            row["enabled"] = toml_edit::value(enabled);
+        }
+        row
     }
 }
 
 impl Entry {
-    /// Whether both are the same entry, whatever comments a row has.
-    fn same(&self, other: &Self) -> bool {
-        self.same_subject(other)
-            && match (self, other) {
-                (Self::Row(one), Self::Row(two)) => one.enabled == two.enabled,
-                (Self::Choice(_, one), Self::Choice(_, two)) => one == two,
-                _ => true,
-            }
-    }
-
     /// Whether both select the same skill the same way, for any choice.
     fn same_subject(&self, other: &Self) -> bool {
         match (self, other) {
@@ -105,6 +96,14 @@ impl Entry {
             Self::Item(_) | Self::Choice(..) => None,
         }
     }
+
+    /// The name the entry selects a skill by, if it goes by name.
+    pub(crate) fn name(&self) -> Option<&str> {
+        match self {
+            Self::Row(row) => row.name.as_deref().map(str::trim),
+            Self::Item(name) | Self::Choice(name, _) => Some(name),
+        }
+    }
 }
 
 /// `entries` as they read in the settings of `agent`, for a file the user
@@ -114,7 +113,7 @@ pub(crate) fn lines(agent: &str, entries: &[Entry]) -> String {
     let each: Vec<String> = entries
         .iter()
         .map(|entry| match entry {
-            Entry::Row(row) => row.text.clone(),
+            Entry::Row(row) => format!("[[skills.config]]\n{}", row.table()),
             Entry::Item(item) => quoted(item),
             Entry::Choice(name, choice) => format!("{}: {choice}", quoted(name)),
         })
@@ -137,36 +136,46 @@ pub(crate) struct Edits {
 }
 
 impl Edits {
-    pub(crate) fn is_empty(&self) -> bool {
-        self.removed.is_empty() && self.added.is_empty()
+    /// Every name the edits select a skill by.
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
+        self.removed
+            .iter()
+            .chain(&self.added)
+            .filter_map(Entry::name)
     }
 
-    /// Reverses these edits in `text`, and answers the edits that took. An
-    /// entry someone changed since stays as they left it.
-    pub(crate) fn reverse_in(&self, agent: &str, text: &[u8]) -> Result<(Vec<u8>, Self), String> {
-        let mut entries = SettingsEntries::parse(agent, text)?;
-        let mut made = Self::default();
-        for added in &self.added {
-            made.removed
-                .extend(entries.take(|entry| entry.same(added))?);
+    /// The edits that reverse these.
+    pub(crate) fn inverse(&self) -> Self {
+        Self {
+            removed: self.added.clone(),
+            added: self.removed.clone(),
         }
-        for removed in &self.removed {
-            let there = entries.take(|entry| entry.same_subject(removed))?;
-            let changed_since = self.added.iter().any(|added| added.same_subject(removed));
-            if there
+    }
+
+    /// Reverses only these edits in `entries`, whatever else is there now.
+    /// False when they are reversed already.
+    pub(crate) fn take_back(&self, entries: &mut SettingsEntries) -> Result<bool, &'static str> {
+        let now = entries.all()?;
+        let about = |entry: &Entry| now.iter().filter(|each| each.same_subject(entry)).count();
+        if self.removed.iter().all(|entry| now.contains(entry))
+            && !self.added.iter().any(|entry| now.contains(entry))
+        {
+            return Ok(false);
+        }
+        let as_left = self
+            .added
+            .iter()
+            .all(|entry| about(entry) == 1 && now.contains(entry))
+            && self
+                .removed
                 .iter()
-                .any(|entry| changed_since || entry.same(removed))
-            {
-                for entry in &there {
-                    entries.put(entry)?;
-                }
-                continue;
-            }
-            entries.put(removed)?;
-            made.removed.extend(there);
-            made.added.push(removed.clone());
+                .filter(|entry| !self.added.iter().any(|added| added.same_subject(entry)))
+                .all(|entry| about(entry) == 0);
+        if !as_left {
+            return Err("This skill's own entry changed since");
         }
-        Ok((entries.into_bytes()?, made))
+        entries.make(&self.inverse())?;
+        Ok(true)
     }
 
     /// What to do by hand to reverse these edits.
@@ -198,6 +207,7 @@ impl Edits {
     }
 }
 
+#[derive(Clone)]
 enum Settings {
     Toml(DocumentMut),
     Json(Map<String, Value>),
@@ -227,7 +237,7 @@ impl<'a> SettingsEntries<'a> {
     /// Takes out the entries that match.
     pub(crate) fn take(
         &mut self,
-        matches: impl Fn(&Entry) -> bool,
+        mut matches: impl FnMut(&Entry) -> bool,
     ) -> Result<Vec<Entry>, &'static str> {
         let mut taken = Vec::new();
         let mut keep = |entry: Entry| {
@@ -283,24 +293,27 @@ impl<'a> SettingsEntries<'a> {
         Ok(taken)
     }
 
+    /// Every entry, in order.
+    fn all(&mut self) -> Result<Vec<Entry>, &'static str> {
+        let mut all = Vec::new();
+        self.take(|entry| {
+            all.push(entry.clone());
+            false
+        })?;
+        Ok(all)
+    }
+
+    /// Makes `edits`: takes out what they removed, then adds the rest.
+    fn make(&mut self, edits: &Edits) -> Result<(), &'static str> {
+        self.take(|entry| edits.removed.contains(entry))?;
+        edits.added.iter().try_for_each(|entry| self.put(entry))
+    }
+
     /// Adds `entry` after the others.
     pub(crate) fn put(&mut self, entry: &Entry) -> Result<(), &'static str> {
         match (&mut self.settings, entry) {
             (Settings::Toml(doc), Entry::Row(row)) => {
-                let row = row.table().ok_or(CODEX_NOT_ROWS)?;
-                doc.entry("skills")
-                    .or_insert_with(|| {
-                        let mut skills = Table::new();
-                        skills.set_implicit(true);
-                        Item::Table(skills)
-                    })
-                    .as_table_mut()
-                    .ok_or(CODEX_NOT_ROWS)?
-                    .entry("config")
-                    .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()))
-                    .as_array_of_tables_mut()
-                    .ok_or(CODEX_NOT_ROWS)?
-                    .push(row);
+                codex_rows(doc)?.push(row.table());
             }
             (Settings::Toml(doc), Entry::Item(name)) => {
                 doc.entry("skills")
@@ -342,6 +355,87 @@ impl<'a> SettingsEntries<'a> {
         Ok(())
     }
 
+    /// The list the entries are in, as text that differs when an entry or
+    /// their order does. Empty when there is none.
+    fn list_text(&self) -> String {
+        match &self.settings {
+            Settings::Toml(doc) => {
+                let skills = doc.get("skills").and_then(Item::as_table_like);
+                let list = |key| skills.and_then(|skills| skills.get(key));
+                if self.agent == AgentId::CODEX {
+                    list("config")
+                        .and_then(Item::as_array_of_tables)
+                        .into_iter()
+                        .flatten()
+                        .map(|row| format!("{:?}\n", CodexRow::read(row)))
+                        .collect()
+                } else {
+                    list("disabled")
+                        .and_then(Item::as_array)
+                        .filter(|names| !names.is_empty())
+                        .map(ToString::to_string)
+                        .unwrap_or_default()
+                }
+            }
+            Settings::Json(root) => {
+                let mut list = root.get(self.list_path()[0]);
+                for key in &self.list_path()[1..] {
+                    list = list.and_then(|within| within.get(key));
+                }
+                let empty = |list: &&Value| {
+                    list.as_array().is_some_and(Vec::is_empty)
+                        || list.as_object().is_some_and(Map::is_empty)
+                };
+                list.filter(|list| !empty(list))
+                    .map(ToString::to_string)
+                    .unwrap_or_default()
+            }
+        }
+    }
+
+    fn list_path(&self) -> &'static [&'static str] {
+        if self.agent == AgentId::PI {
+            &["skills"]
+        } else {
+            choices_path(self.agent)
+        }
+    }
+
+    /// Gives the list back what it held in `before`, in that order, when it
+    /// still reads as `edits` left it. The rest of the file stays. False when
+    /// the list changed since.
+    pub(crate) fn put_list_back(
+        &mut self,
+        before: &Self,
+        edits: &Edits,
+    ) -> Result<bool, &'static str> {
+        let mut left = Self {
+            agent: self.agent,
+            settings: before.settings.clone(),
+        };
+        left.make(edits)?;
+        if left.list_text() != self.list_text() {
+            return Ok(false);
+        }
+        let codex = self.agent == AgentId::CODEX;
+        match (&mut self.settings, &before.settings) {
+            (Settings::Toml(now), Settings::Toml(before)) if codex => {
+                put_rows_back(now, before)?;
+            }
+            (Settings::Toml(now), Settings::Toml(before)) => put_names_back(now, before),
+            (Settings::Json(now), Settings::Json(before)) => {
+                let path = if self.agent == AgentId::PI {
+                    &["skills"]
+                } else {
+                    choices_path(self.agent)
+                };
+                put_value_back(now, before, path);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
     /// The file's new text. A list that an edit emptied goes with its last
     /// entry.
     pub(crate) fn into_bytes(self) -> Result<Vec<u8>, String> {
@@ -378,6 +472,102 @@ impl<'a> SettingsEntries<'a> {
                 bytes.push(b'\n');
                 Ok(bytes)
             }
+        }
+    }
+}
+
+/// The `[[skills.config]]` rows, made when there are none.
+fn codex_rows(doc: &mut DocumentMut) -> Result<&mut ArrayOfTables, &'static str> {
+    doc.entry("skills")
+        .or_insert_with(|| {
+            let mut skills = Table::new();
+            skills.set_implicit(true);
+            Item::Table(skills)
+        })
+        .as_table_mut()
+        .ok_or(CODEX_NOT_ROWS)?
+        .entry("config")
+        .or_insert_with(|| Item::ArrayOfTables(ArrayOfTables::new()))
+        .as_array_of_tables_mut()
+        .ok_or(CODEX_NOT_ROWS)
+}
+
+/// The rows of `before`, in its order. A row that is still in `now` stays
+/// where and as it is there.
+fn put_rows_back(now: &mut DocumentMut, before: &DocumentMut) -> Result<(), &'static str> {
+    let old: Vec<Table> = before
+        .get("skills")
+        .and_then(|skills| skills.get("config"))
+        .and_then(Item::as_array_of_tables)
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
+    let rows = codex_rows(now)?;
+    let mut kept: std::collections::VecDeque<Table> = rows.iter().cloned().collect();
+    rows.clear();
+    for mut row in old {
+        if kept
+            .front()
+            .is_some_and(|front| CodexRow::read(front) == CodexRow::read(&row))
+        {
+            rows.extend(kept.pop_front());
+        } else {
+            // Rows are written by position, and those with one position in
+            // order: this one goes right before the next that stays.
+            row.set_position(kept.front().and_then(Table::position));
+            rows.push(row);
+        }
+    }
+    Ok(())
+}
+
+/// The `disabled` names of `before`.
+fn put_names_back(now: &mut DocumentMut, before: &DocumentMut) {
+    let old = before.get("skills");
+    let names = old
+        .and_then(Item::as_table_like)
+        .and_then(|skills| skills.get("disabled"));
+    let Some(skills) = now.get_mut("skills").and_then(Item::as_table_like_mut) else {
+        // The switch took the table out with its last name.
+        if let Some(old) = old {
+            now.insert("skills", old.clone());
+        }
+        return;
+    };
+    match names {
+        Some(names) => {
+            skills.insert("disabled", names.clone());
+        }
+        None => {
+            skills.remove("disabled");
+        }
+    }
+    if old.is_none() && skills.is_empty() {
+        now.remove("skills");
+    }
+}
+
+/// The value `before` has at `path`, or none.
+fn put_value_back(now: &mut Map<String, Value>, before: &Map<String, Value>, path: &[&str]) {
+    let Some((key, rest)) = path.split_first() else {
+        return;
+    };
+    match (before.get(*key), now.get_mut(*key)) {
+        (Some(Value::Object(old)), Some(Value::Object(within))) if !rest.is_empty() => {
+            put_value_back(within, old, rest);
+        }
+        (None, Some(Value::Object(within))) if !rest.is_empty() => {
+            put_value_back(within, &Map::new(), rest);
+            if within.is_empty() {
+                now.shift_remove(*key);
+            }
+        }
+        (Some(old), _) => {
+            now.insert((*key).to_owned(), old.clone());
+        }
+        (None, _) => {
+            now.shift_remove(*key);
         }
     }
 }

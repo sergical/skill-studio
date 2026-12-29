@@ -115,11 +115,15 @@ fn request(agent: &str) -> AgentWriteRequest {
 
 /// The agents whose own settings hide `alpha`, as a scan reports them.
 fn hidden_from(rt: &Runtime) -> Vec<String> {
+    skill_hidden_from(rt, "alpha")
+}
+
+fn skill_hidden_from(rt: &Runtime, name: &str) -> Vec<String> {
     let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
     let copies: Vec<DeploymentDto> = inventory
         .skills
         .into_iter()
-        .filter(|skill| skill.name.0 == "alpha")
+        .filter(|skill| skill.name.0 == name)
         .flat_map(|skill| skill.deployments)
         .collect();
     let mut agents: Vec<String> = copies
@@ -240,31 +244,89 @@ fn a_linked_skill_goes_off_and_comes_back() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// A skill whose header names it otherwise than its folder. Codex and Grok
-/// Build go by the header, the others by the folder, so each file gets both.
+/// Two skills with crossed names: folder `alpha` says `beta` in its header,
+/// and folder `beta` says `alpha`. Codex and Grok Build go by the header, the
+/// others by the folder. Only the skill asked for goes off, for each of them.
+/// A third skill that Codex knows by the same name makes it refuse.
 #[test]
-fn a_skill_with_two_names_goes_off_and_comes_back() {
-    let home = home("agent_switch_two_names");
-    std::fs::write(
-        home.join(".agents/skills/alpha/SKILL.md"),
-        "---\nname: first-letter\ndescription: a skill\n---\nBody.\n",
-    )
-    .unwrap();
+fn of_two_skills_with_crossed_names_only_the_one_asked_for_goes_off() {
+    let home = home("agent_switch_crossed");
+    let skill = |folder: &str, header: &str| {
+        let dir = home.join(".agents/skills").join(folder);
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = format!("---\nname: {header}\ndescription: a skill\n---\nBody.\n");
+        std::fs::write(dir.join("SKILL.md"), text).unwrap();
+    };
+    skill("alpha", "beta");
+    skill("beta", "alpha");
+    for (_, file, ..) in AGENTS {
+        std::fs::remove_file(home.join(file)).unwrap();
+    }
     let rt = runtime(&home);
-    for (agent, file, text, _) in AGENTS {
+    for (agent, ..) in AGENTS {
         let id = AgentId::parse_harness(agent).unwrap().to_string();
         agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
         assert_eq!(hidden_from(&rt), [id.as_str()], "{agent}");
-        let off = std::fs::read_to_string(home.join(file)).unwrap();
-        assert!(
-            off.contains("alpha") && off.contains("first-letter"),
-            "{off}"
-        );
+        assert_eq!(skill_hidden_from(&rt, "beta"), [] as [&str; 0], "{agent}");
         agent_writes::turn_on(&rt, &ctx(), &request(agent)).unwrap();
         assert_eq!(hidden_from(&rt), [] as [&str; 0], "{agent}");
-        assert_eq!(std::fs::read_to_string(home.join(file)).unwrap(), text);
     }
+
+    skill("gamma", "beta");
+    let refused = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap_err();
+    assert!(
+        refused.message.contains("alpha and gamma as beta"),
+        "{}",
+        refused.message
+    );
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// Undo after the settings changed. While the list is as the switch left it,
+/// it gets back what it held, in the old order. Once the list changed too,
+/// only the switch's own entry goes back. And when the person set this very
+/// entry since, nothing changes and the error says what to put back.
+#[test]
+fn undo_puts_back_only_what_is_still_as_the_switch_left_it() {
+    let settings =
+        |list: &str, model: &str| format!(r#"{{"model":"{model}","skillOverrides":{{{list}}}}}"#);
+    let before = r#""alpha":"name-only","beta":"off""#;
+    for (since, undone) in [
+        (r#""beta":"off","alpha":"off""#, Some(before)),
+        (
+            r#""beta":"off","alpha":"off","gamma":"off""#,
+            Some(r#""beta":"off","gamma":"off","alpha":"name-only""#),
+        ),
+        (r#""beta":"off","alpha":"user-invocable-only""#, None),
+    ] {
+        let home = home("agent_switch_undo_steps");
+        let file = home.join(".claude/settings.json");
+        std::fs::write(&file, settings(before, "opus")).unwrap();
+        let rt = runtime(&home);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap();
+        std::fs::write(&file, settings(since, "sonnet")).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&off)),
+            force: false,
+        };
+        let answer = ops::restore_event(&rt, &ctx(), &restore);
+        // As text, because the order counts.
+        let now: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let expected = settings(undone.unwrap_or(since), "sonnet");
+        assert_eq!(now.to_string(), expected, "{answer:?}");
+        match answer {
+            Ok(_) => assert!(undone.is_some()),
+            Err(error) => assert!(
+                undone.is_none()
+                    && error
+                        .message
+                        .contains(r#"Add "skillOverrides": {"alpha": "name-only"}"#),
+                "{error:?}"
+            ),
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
 }
 
 /// Entries the user or an earlier Skill Studio wrote: the scan shows the

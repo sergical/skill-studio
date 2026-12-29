@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
-    ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome, UnparkOutcome,
-    UpdateAllOutcome, UpdateOutcome,
+    ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome, TurnOffWay,
+    UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::identity::{EventId, RootScope, SkillName};
@@ -498,11 +498,10 @@ pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt 
         let _ = writeln!(text, "  {}", shown(file, view));
     }
     if let Some(path) = &outcome.parked_path {
-        let _ = writeln!(
-            text,
-            "The shared folder is now one copy per agent. {agent}'s copy is parked:\n  {}",
-            shown(path, view)
-        );
+        if !outcome.copies.is_empty() {
+            text.push_str("The shared folder is now one copy per agent. ");
+        }
+        let _ = writeln!(text, "{agent}'s copy is parked:\n  {}", shown(path, view));
     }
     if let Some(note) = &outcome.update_note {
         let _ = writeln!(text, "{note}");
@@ -543,13 +542,19 @@ pub(super) fn turn_off_check(
             command(run)
         );
     }
-    let mut out = format!(
-        "This would replace the shared folder with one copy per agent and park {agent}'s copy.\nThe copies would no longer get updates from their source.\n"
-    );
+    let split = check.way == TurnOffWay::Split;
+    let mut out = if split {
+        format!(
+            "This would replace the shared folder with one copy per agent and park {agent}'s copy.\nThe copies would no longer get updates from their source.\n"
+        )
+    } else {
+        format!("This would park {agent}'s own copy.\n")
+    };
     if check.git_tracked == Some(true) {
-        out.push_str("Git tracks the shared folder, so the move shows as deleted files.\n");
+        out.push_str("Git tracks the folder, so the move shows as deleted files.\n");
     }
-    let _ = writeln!(out, "Do it: {}", command(&format!("{run} --confirm")));
+    let confirm = if split { " --confirm" } else { "" };
+    let _ = writeln!(out, "Do it: {}", command(&format!("{run}{confirm}")));
     out
 }
 

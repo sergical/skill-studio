@@ -270,6 +270,11 @@ pub struct Deployment {
     /// from, so Unpark can say where it returns to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parked_origin: Option<ParkedOrigin>,
+    /// How this copy goes off for the agent whose own folder holds it, as
+    /// the CLI and MCP do it. `None` for a shared, linked, plugin or parked
+    /// copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_off_way: Option<skill_studio_core::dto::TurnOffWay>,
     /// `name` in this copy's own header, which some agents' settings go by.
     /// Copies of one skill can differ. For the overlays only, never sent.
     #[serde(skip)]
@@ -318,6 +323,7 @@ impl Default for Deployment {
             spec_violations: Vec::new(),
             invocation: default_invocation(),
             parked_origin: None,
+            turn_off_way: None,
             header_name: None,
         }
     }

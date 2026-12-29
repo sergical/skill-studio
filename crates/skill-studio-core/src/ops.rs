@@ -1060,11 +1060,12 @@ fn scan_inventory(
     .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
     .collect();
     for skill in skills.values_mut() {
-        for deployment in &mut skill.deployments {
-            // An agent's setting names a skill wherever the agent reads it.
-            // Its own folder got `disabled_by`; a folder it also reads, such
-            // as the shared one or Claude Code's, gets it as a disabled reader.
-            for facts in &readers {
+        // An agent's setting names a skill wherever the agent reads it.
+        // Its own folder got `disabled_by`; a folder it also reads, such
+        // as the shared one or Claude Code's, gets it as a disabled reader.
+        let mut hidden = Vec::new();
+        for facts in &readers {
+            for (index, deployment) in skill.deployments.iter().enumerate() {
                 let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
                 // pi's own list is for skill folders, not for its packages.
                 let pi_package = facts.id.as_str() == AgentId::PI && deployment.plugin.is_some();
@@ -1074,12 +1075,17 @@ fn scan_inventory(
                     && disable_sources.settings.hides(
                         fs,
                         facts.id.as_str(),
-                        &skill_copy(deployment),
+                        &skill_copy(&skill.deployments, deployment, facts),
                     )
                 {
-                    deployment.disabled_readers.push(facts.id.clone());
+                    hidden.push((index, facts.id.clone()));
                 }
             }
+        }
+        for (index, reader) in hidden {
+            skill.deployments[index].disabled_readers.push(reader);
+        }
+        for deployment in &mut skill.deployments {
             let is_global_universal = matches!(deployment.root.kind, RootKind::Universal)
                 && matches!(deployment.root.scope, RootScope::Global);
             if is_global_universal
@@ -2207,6 +2213,8 @@ fn process_entries(
                     dir: &skill_dir,
                     header: facts.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
                     global: cx.target.scope == RootScope::Global,
+                    // An agent reads its own folder first.
+                    one_of_several: false,
                 },
             )
         });
@@ -2997,15 +3005,28 @@ impl DisableSources {
     }
 }
 
-/// `deployment` as an agent's settings name it.
-pub(crate) fn skill_copy(deployment: &DeploymentDto) -> crate::harness_switch::SkillCopy<'_> {
+/// `copy`, one of the `deployments` of its skill, as the settings of
+/// `facts`'s agent name it.
+pub(crate) fn skill_copy<'a>(
+    deployments: &[DeploymentDto],
+    copy: &'a DeploymentDto,
+    facts: &HarnessFacts,
+) -> crate::harness_switch::SkillCopy<'a> {
+    let files = |copy: &DeploymentDto| {
+        let files = copy.resolved_path.as_ref();
+        files.unwrap_or(&copy.path).clone()
+    };
     crate::harness_switch::SkillCopy {
-        dir: &deployment.path,
-        header: deployment
-            .frontmatter
-            .as_ref()
-            .and_then(|fm| fm.name.as_deref()),
-        global: deployment.root.scope == RootScope::Global,
+        dir: &copy.path,
+        header: copy.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+        global: copy.root.scope == RootScope::Global,
+        one_of_several: deployments.iter().any(|other| {
+            other.root.scope == copy.root.scope
+                && other.root.kind != RootKind::Parked
+                && other.plugin.is_none()
+                && files(other) != files(copy)
+                && crate::harness::deployment_visible_to(other, facts)
+        }),
     }
 }
 

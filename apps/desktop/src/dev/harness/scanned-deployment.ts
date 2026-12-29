@@ -173,11 +173,22 @@ const ROW_DEFAULTS = {
   spec_violations: [],
 } satisfies Partial<Deployment>;
 
-/** Recomputes `id`, `destination`, and `backing` from the row's own fields. */
+/** Core `ops_agent_off.rs` `turn_off_way` for the copy in an agent's own folder. */
+function ownCopyTurnOffWay({ agent, scope }: Deployment): Deployment["turn_off_way"] {
+  if (agent === "Codex") return "setting";
+  const byName = ["Claude Code", "OpenCode", "pi", "Grok Build"].includes(agent);
+  return byName && scope === "global" ? "setting" : "park";
+}
+
+/** Recomputes `id`, `destination`, `backing` and `turn_off_way` from the row's own fields. */
 export function withScannerIdentity(deployment: Deployment): Deployment {
+  const identity = candidateIdentity({ ...deployment, name: entryName(deployment.path) });
+  const own =
+    identity.destination === "per-harness" && !deployment.is_symlink && !deployment.plugin;
   return {
     ...deployment,
-    ...candidateIdentity({ ...deployment, name: entryName(deployment.path) }),
+    ...identity,
+    ...(own && { turn_off_way: ownCopyTurnOffWay(deployment) }),
   };
 }
 

@@ -11,22 +11,27 @@ import type { LocationAction, LocationRow, ScopeGroup } from "./skill-location-s
 export type TurnOffAction = Extract<LocationAction, { kind: "turn-off-agent" }>;
 
 /**
- * The "Turn off for <Agent>" action for one row, or `null`. Only an agent row
- * that reads a live shared folder qualifies: a synthesized reader or a link.
- * A copy already belongs to that agent alone, a plugin has its own switch, and
- * an agent hidden by its own setting is already off.
+ * The "Turn off for <Agent>" action for one row, or `null`. An agent row that
+ * reads a live shared folder qualifies, a synthesized reader or a link, and so
+ * does an agent's own copy when core says its settings turn it off. Any other
+ * own copy is parked, a plugin has its own switch, and an agent hidden by its
+ * own setting is already off.
  */
 export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAction | null {
-  const { shared } = group;
-  const folder = shared?.deployment;
-  if (!shared || !folder) return null;
-  if (folder.disabled || folder.backing.kind !== "canonical" || shared.leftBehindLive) return null;
-  if (row.kind !== "reader" && row.kind !== "link") return null;
-  if (!SPLIT_HARNESSES.includes(row.harness)) return null;
+  const own = row.kind === "copy" && row.deployment?.turn_off_way === "setting";
+  const from = own ? row : group.shared;
+  const folder = from?.deployment;
+  if (!from || !folder) return null;
+  if (folder.disabled || from.leftBehindLive) return null;
+  if (!own) {
+    if (folder.backing.kind !== "canonical") return null;
+    if (row.kind !== "reader" && row.kind !== "link") return null;
+    if (!SPLIT_HARNESSES.includes(row.harness)) return null;
+  }
   if (row.conditions.some((condition) => condition.level === "off")) return null;
   return {
     kind: "turn-off-agent",
-    target: shared.lifecycleTarget,
+    target: from.lifecycleTarget,
     agent: row.harness,
     agentLabel: row.harnessLabel,
     shared: folder,

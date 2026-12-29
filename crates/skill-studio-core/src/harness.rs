@@ -1538,12 +1538,20 @@ pub(crate) fn deployment_visible_to(
     deployment: &crate::dto::DeploymentDto,
     facts: &HarnessFacts,
 ) -> bool {
-    deployment.harness.as_ref() == Some(&facts.id)
-        || deployment.root.kind == RootKind::Universal && facts.reads_universal_root.is_yes()
-        || matches!(&deployment.root.kind, RootKind::Harness(owner) if facts.roots.iter().any(|root| {
+    deployment.harness.as_ref() == Some(&facts.id) || root_visible_to(&deployment.root.kind, facts)
+}
+
+/// Whether `facts`'s harness reads skills folders of `kind`.
+pub(crate) fn root_visible_to(kind: &RootKind, facts: &HarnessFacts) -> bool {
+    match kind {
+        RootKind::Universal => facts.reads_universal_root.is_yes(),
+        RootKind::Harness(owner) | RootKind::Legacy(owner) if *owner == facts.id => true,
+        RootKind::Harness(owner) => facts.roots.iter().any(|root| {
             root.role == RootRole::CrossHarness
                 && cross_root_owner(&root.relative_path) == Some(owner.as_str())
-        }))
+        }),
+        _ => false,
+    }
 }
 
 /// The harness whose own skills folder a cross-harness root is.

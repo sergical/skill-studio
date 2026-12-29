@@ -40,6 +40,12 @@ pub(crate) fn settings_file(agent: &AgentId) -> Option<&'static str> {
         .map(|(_, file)| *file)
 }
 
+/// Whether `agent` turns a copy off in its own settings: a global one by
+/// name; Codex a project's copy too, by path.
+pub(crate) fn has_setting_for(agent: &AgentId, global: bool) -> bool {
+    settings_file(agent).is_some() && (global || agent.as_str() == AgentId::CODEX)
+}
+
 /// What an agent's setting can name a copy by.
 #[derive(Debug, Clone, Copy)]
 pub struct SkillCopy<'a> {
@@ -49,6 +55,8 @@ pub struct SkillCopy<'a> {
     pub header: Option<&'a str>,
     /// False for a project's copy.
     pub global: bool,
+    /// Whether the agent reads other files of this skill beside these.
+    pub one_of_several: bool,
 }
 
 impl SkillCopy<'_> {
@@ -59,8 +67,25 @@ impl SkillCopy<'_> {
             .unwrap_or_default()
     }
 
-    fn header(&self) -> Option<&str> {
-        self.header.map(str::trim).filter(|name| !name.is_empty())
+    /// The name `agent` knows this copy by, which its setting must use:
+    /// Codex the header's, Grok Build the header's as a slug, the others the
+    /// folder's. Of several copies with one header name, Grok Build gives it
+    /// to the first and calls the next by its folder (`dedupe_skills` in its
+    /// `prompt/skills.rs`), so those have both names.
+    pub fn names_for(&self, agent: &str) -> Vec<String> {
+        let folder = self.folder();
+        let header = self.header.map(str::trim).filter(|name| !name.is_empty());
+        match agent {
+            AgentId::CODEX => vec![header.unwrap_or(folder).to_owned()],
+            AgentId::GROK_BUILD => {
+                let mut names = vec![grok_name(header.unwrap_or(folder))];
+                if self.one_of_several && names[0] != grok_name(folder) {
+                    names.push(grok_name(folder));
+                }
+                names
+            }
+            _ => vec![folder.to_owned()],
+        }
     }
 }
 
@@ -124,27 +149,27 @@ impl AgentRules {
         })
     }
 
-    /// Whether the rules hide `copy`, by the name that agent matches.
-    pub(crate) fn hides(&self, fs: &dyn ScopeFs, copy: &SkillCopy<'_>) -> bool {
+    fn agent(&self) -> &'static str {
         match self {
-            Self::Claude(off) => off.iter().any(|name| name == copy.folder()),
-            Self::Codex(doc) => crate::ops::codex_disables(
-                fs,
-                doc,
-                &copy.dir.join("SKILL.md"),
-                copy.header().unwrap_or_else(|| copy.folder()),
-            ),
-            Self::OpenCode(rules) => rules.is_denied(copy.folder()),
-            Self::Pi(entries) => copy.global && pi_excludes(entries, copy),
-            Self::Grok(disabled) => {
-                let name = copy
-                    .header()
-                    .map(grok_name)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or_else(|| grok_name(copy.folder()));
-                disabled.contains(&name)
-            }
+            Self::Claude(_) => AgentId::CLAUDE_CODE,
+            Self::Codex(_) => AgentId::CODEX,
+            Self::OpenCode(_) => AgentId::OPEN_CODE,
+            Self::Pi(_) => AgentId::PI,
+            Self::Grok(_) => AgentId::GROK_BUILD,
         }
+    }
+
+    /// Whether the rules hide `copy`.
+    pub(crate) fn hides(&self, fs: &dyn ScopeFs, copy: &SkillCopy<'_>) -> bool {
+        copy.names_for(self.agent()).iter().all(|name| match self {
+            Self::Claude(off) => off.contains(name),
+            Self::Codex(doc) => {
+                crate::ops::codex_disables(fs, doc, &copy.dir.join("SKILL.md"), name)
+            }
+            Self::OpenCode(rules) => rules.is_denied(name),
+            Self::Pi(entries) => copy.global && pi_excludes(entries, copy.dir, name),
+            Self::Grok(disabled) => disabled.contains(name),
+        })
     }
 }
 
@@ -166,25 +191,25 @@ fn pi_paths(dir: &Path) -> Vec<String> {
 
 /// pi's own order (`isEnabledByOverrides` in its `package-manager.ts`):
 /// `!pattern` hides, `+path` brings one back, `-path` hides whatever else
-/// matches. A pattern with no `/` names the skill's folder. pi applies the
+/// matches. A pattern with no `/` is about the skill's `name`. pi applies the
 /// user's entries to global skills only.
-fn pi_excludes(entries: &[String], copy: &SkillCopy<'_>) -> bool {
+fn pi_excludes(entries: &[String], dir: &Path, name: &str) -> bool {
     let any = |sign: char, matches: &dyn Fn(&str) -> bool| {
         entries
             .iter()
             .filter_map(|entry| entry.strip_prefix(sign))
             .any(matches)
     };
-    let exact = |path: &str| pi_path_is(path, copy.dir);
+    let exact = |path: &str| pi_path_is(path, dir);
     any('-', &exact)
         || !any('+', &exact)
             && any('!', &|pattern| {
                 if pattern.contains('/') {
-                    pi_paths(copy.dir)
+                    pi_paths(dir)
                         .iter()
                         .any(|path| pattern_matches(pattern, path))
                 } else {
-                    pattern_matches(pattern, copy.folder())
+                    pattern_matches(pattern, name)
                 }
             })
 }

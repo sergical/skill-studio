@@ -4,9 +4,8 @@
 //!
 //! A write for one agent never widens: when the copy that agent reads is
 //! also read by another agent and Skill Studio cannot keep that agent as it
-//! is, the call refuses before anything changes. A shared-folder copy is
-//! turned off through `ops_agent_off`: in the agent's own settings, or by a
-//! split that parks that agent's copy (its split row undoes both). A copy in the agent's own folder is parked.
+//! is, the call refuses before anything changes. `ops_agent_off` decides how a
+//! copy goes off.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,7 +14,7 @@ use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{parked_label, Change, Failed, Left, Unchanged, WriteAnswer};
 use crate::dto::{
-    AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, ParkRequest, ScanRequest,
+    AgentOffRequest, DeploymentDto, InstalledSkillDto, Inventory, ScanRequest, TurnOffWay,
     UnparkRequest,
 };
 use crate::error::{CoreError, ErrorCode, FixCall};
@@ -25,6 +24,7 @@ use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
+use crate::ops_agent_off::{is_link, turn_off_way, PendingLinks};
 use crate::ops_agent_switch::{Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::agent_loads_copy;
@@ -95,14 +95,14 @@ pub struct SetModeRequest {
 
 /// One change a call will make, checked before any is made.
 pub(crate) enum Step {
-    /// Split the shared copy and park `agent`'s new copy.
+    /// Turn `copy` off for `agent`, the way `ops_agent_off` decides.
     TurnOff { copy: DeploymentId, agent: AgentId },
     /// Turn a skill back on in the agent's own settings.
     SwitchOn(Switch),
-    /// Park a copy only `agent` reads.
-    Park { copy: DeploymentId },
     /// Turn a copy parked from `agent`'s folder back on.
     Unpark { copy: DeploymentId },
+    /// Leave a copy as it is, and say why.
+    Leave { skill: SkillName, why: String },
     /// Set the mode of every copy, or of `only`.
     Mode {
         skill: SkillName,
@@ -144,6 +144,15 @@ pub(crate) struct Targets {
 }
 
 impl Targets {
+    /// The targets of a call that names one copy.
+    pub(crate) fn of(inventory: Inventory) -> Self {
+        Self {
+            inventory,
+            items: Vec::new(),
+            links: std::cell::OnceCell::new(),
+        }
+    }
+
     fn links(&self, rt: &Runtime) -> &[FolderLink] {
         self.links.get_or_init(|| folder_links(rt))
     }
@@ -446,6 +455,23 @@ fn keepers(rt: &Runtime, skill: &InstalledSkillDto, agent: &AgentId) -> Vec<Stri
         .collect()
 }
 
+/// Refuses to park `copy`, in the folder of `agent`, when other agents read
+/// it too.
+pub(crate) fn refuse_shared_park(
+    rt: &Runtime,
+    targets: &Targets,
+    skill: &InstalledSkillDto,
+    copy: &DeploymentDto,
+    agent: &AgentId,
+) -> Result<(), CoreError> {
+    let others = other_readers(rt, targets, skill, copy, agent);
+    if others.is_empty() {
+        return Ok(());
+    }
+    let place = ProjectNames::for_inventory(&targets.inventory).copy_label(copy);
+    Err(shared_with(rt, &others, &place, agent))
+}
+
 fn shared_with(rt: &Runtime, others: &[AgentId], copy: &str, agent: &AgentId) -> CoreError {
     let names: Vec<String> = others.iter().map(|other| label(rt, other)).collect();
     CoreError::new(
@@ -482,26 +508,9 @@ fn plan_turn_off(
         ..Change::default()
     };
     let named = |why: &str| CoreError::new(ErrorCode::Unsupported, format!("{}: {why}", name.0));
-    // Every copy the agent reads in the shared folder, directly or through a
-    // link, then the copies it loads from other folders.
-    let mut copies: Vec<&DeploymentDto> = skill
-        .deployments
-        .iter()
-        .filter(|copy| {
-            is_shared_folder_copy(copy)
-                && only.as_ref().is_none_or(|id| *id == copy.id)
-                && crate::ops_agent_off::readers(rt, skill, copy).contains(agent)
-                && loads_files_of(skill, copy, facts)
-        })
-        .collect();
-    copies.extend(
-        loaded(skill, facts, only.as_ref())
-            .into_iter()
-            .filter(|copy| !is_shared_folder_copy(copy)),
-    );
-    // One rule by name covers every global copy, and for most agents the
-    // project copies too, so the global copies go first.
-    copies.sort_by_key(|copy| copy.root.scope != RootScope::Global);
+    let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref())
+        .into_iter()
+        .filter(|copy| loads_files_of(skill, copy, facts));
     let mut settings = SwitchPlan::new(true);
     let mut steps = Vec::new();
     for copy in copies {
@@ -522,39 +531,6 @@ fn plan_turn_off(
             }
             continue;
         }
-        if copy.plugin.is_none() && settings.hides(rt, agent, copy) {
-            continue;
-        }
-        if is_shared_folder_copy(copy) {
-            let refusal = crate::ops_agent_off::refusal_in(
-                rt,
-                &targets.inventory,
-                &AgentOffRequest {
-                    deployment_id: copy.id.clone(),
-                    agent: agent.clone(),
-                },
-            )?;
-            if let Some(refused) = refusal {
-                return Err(named(&refused.reason));
-            }
-            steps.push((
-                Step::TurnOff {
-                    copy: copy.id.clone(),
-                    agent: agent.clone(),
-                },
-                change(copy, format!("parked/{agent}")),
-            ));
-            continue;
-        }
-        // A link has no files to park. A link into the shared folder went
-        // with it.
-        if copy.is_symlink {
-            continue;
-        }
-        let others = other_readers(rt, targets, skill, copy, agent);
-        if !others.is_empty() {
-            return Err(shared_with(rt, &others, &names.copy_label(copy), agent));
-        }
         if copy.plugin.is_some() {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
@@ -565,11 +541,32 @@ fn plan_turn_off(
                 ),
             ));
         }
-        steps.push((
-            Step::Park {
-                copy: copy.id.clone(),
+        // A link has no files to park. One into the shared folder went with it.
+        if is_link(copy) || settings.hides(rt, skill, copy, facts) {
+            continue;
+        }
+        let refusal = crate::ops_agent_off::refusal_in(
+            rt,
+            targets,
+            &AgentOffRequest {
+                deployment_id: copy.id.clone(),
+                agent: agent.clone(),
             },
-            change(copy, parked_label(copy)),
+            PendingLinks::Ignore,
+        )?;
+        if let Some(refused) = refusal {
+            return Err(named(&refused.reason));
+        }
+        let to = match turn_off_way(agent, copy) {
+            TurnOffWay::Park => parked_label(copy),
+            TurnOffWay::Setting | TurnOffWay::Split => format!("parked/{agent}"),
+        };
+        steps.push((
+            Step::TurnOff {
+                copy: copy.id.clone(),
+                agent: agent.clone(),
+            },
+            change(copy, to),
         ));
     }
     if !steps.is_empty() {
@@ -603,35 +600,9 @@ fn plan_turn_on(
         .filter(|copy| copy.root.kind == RootKind::Parked)
         .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
         .collect();
-    let own: Vec<_> = parked
-        .iter()
-        .filter(|copy| crate::ops_agent_off::parked_from(copy, agent))
-        .collect();
-    for copy in &own {
-        refuse_shared_unpark(rt, targets, skill, copy, agent)?;
-    }
-    let steps: Vec<_> = own
-        .iter()
-        .map(|copy| {
-            (
-                Step::Unpark {
-                    copy: copy.id.clone(),
-                },
-                Change {
-                    skill: name.0.clone(),
-                    from: Some(names.copy_label(copy)),
-                    to: copy
-                        .parked_origin
-                        .as_ref()
-                        .map(|origin| names.root_label(origin)),
-                    ..Change::default()
-                },
-            )
-        })
-        .collect();
-    if !steps.is_empty() {
-        return Ok(Plan::Steps(steps));
-    }
+    let mut steps = Vec::new();
+    // Why a copy cannot come back. The others still do.
+    let mut refused = Vec::new();
     // Copies the agent's own settings hide. A rule by name can decide the
     // project copies too, so the global copies go first.
     let mut copies: Vec<_> = skill
@@ -641,13 +612,13 @@ fn plan_turn_on(
         .collect();
     copies.sort_by_key(|copy| (copy.root.scope != RootScope::Global, copy.is_symlink));
     let mut settings = SwitchPlan::new(false);
-    let mut steps = Vec::new();
     for copy in copies {
         let Some(switch) = Switch::find(rt, skill, copy, agent) else {
             continue;
         };
-        if settings.add(rt, &switch)? {
-            steps.push((
+        match settings.add(rt, &switch) {
+            Ok(false) => {}
+            Ok(true) => steps.push((
                 Step::SwitchOn(switch),
                 Change {
                     skill: name.0.clone(),
@@ -655,11 +626,45 @@ fn plan_turn_on(
                     to: Some(names.copy_label(copy)),
                     ..Change::default()
                 },
-            ));
+            )),
+            Err(error) => refused.push(error),
         }
     }
+    for copy in &parked {
+        if !crate::ops_agent_off::parked_from(copy, agent) {
+            continue;
+        }
+        if let Err(error) = refuse_shared_unpark(rt, targets, skill, copy, agent) {
+            refused.push(error);
+            continue;
+        }
+        steps.push((
+            Step::Unpark {
+                copy: copy.id.clone(),
+            },
+            Change {
+                skill: name.0.clone(),
+                from: Some(names.copy_label(copy)),
+                to: copy
+                    .parked_origin
+                    .as_ref()
+                    .map(|origin| names.root_label(origin)),
+                ..Change::default()
+            },
+        ));
+    }
     if !steps.is_empty() {
+        steps.extend(refused.into_iter().map(|error| {
+            let leave = Step::Leave {
+                skill: name.clone(),
+                why: error.message,
+            };
+            (leave, Change::default())
+        }));
         return Ok(Plan::Steps(steps));
+    }
+    if let Some(error) = refused.into_iter().next() {
+        return Err(error);
     }
     if !loaded(skill, facts, None).is_empty() {
         return Ok(Plan::Unchanged(format!("already on for {agent}")));
@@ -740,7 +745,9 @@ fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) 
     let hidden: Vec<AgentId> = {
         let copy = crate::harness_switch::SkillCopy {
             dir: &dir,
-            ..ops::skill_copy(&place)
+            header: place.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
+            global: place.root.scope == RootScope::Global,
+            one_of_several: false,
         };
         crate::harness_switch::AGENT_SETTINGS_FILES
             .iter()
@@ -932,18 +939,13 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
             }
         }
         Step::SwitchOn(switch) => Ran::wrote(switch.set(rt, ctx, false)?.into_iter().collect()),
-        Step::Park { copy } => Ran::wrote(
-            ops::park(
-                rt,
-                ctx,
-                &ParkRequest {
-                    deployment_id: copy.clone(),
-                },
-            )?
-            .event_id
-            .into_iter()
-            .collect(),
-        ),
+        Step::Leave { skill, why } => Ran {
+            left: vec![Left {
+                skill: skill.0.clone(),
+                why: why.clone(),
+            }],
+            ..Ran::default()
+        },
         Step::Unpark { copy } => Ran::wrote(vec![
             ops::unpark(
                 rt,

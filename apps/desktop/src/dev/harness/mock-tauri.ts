@@ -612,6 +612,13 @@ export function installMockTauri(
     });
   }
 
+  /** Whether `copy` is `agent`'s own, or the shared folder it reads. */
+  function readsCopy(item: InstalledSkill, copy: Deployment, agent: AgentId): boolean {
+    return (
+      agentIdFromDeploymentLabel(copy.agent) === agent || sharedReaders(item, copy).includes(agent)
+    );
+  }
+
   /** Mirrors the refusals of `ops_agent_off::plan` the fixture can reach: a copy dotagents
    * manages, an agent that does not read the shared folder, an agent that also reads another
    * agent's folder the split would leave a copy in, and a parked copy from that agent already
@@ -1743,11 +1750,18 @@ export function installMockTauri(
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
           const own = agentSwitch(shared, agent);
-          if (own && sharedReaders(item, shared).includes(agent)) {
-            return { refusal: null, settings_file: own.file, git_tracked: null, project: null };
+          if (own && readsCopy(item, shared, agent)) {
+            return {
+              refusal: null,
+              way: "setting",
+              settings_file: own.file,
+              git_tracked: null,
+              project: null,
+            };
           }
           return {
             refusal: turnOffRefusal(item, shared, agent),
+            way: "split",
             settings_file: null,
             git_tracked: false,
             project: shared.project_path ?? null,
@@ -1761,7 +1775,7 @@ export function installMockTauri(
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
-          if (agentSwitch(shared, agent) && sharedReaders(item, shared).includes(agent)) {
+          if (agentSwitch(shared, agent) && readsCopy(item, shared, agent)) {
             const { event, file } = await setAgentSwitch(item, agent, true);
             return {
               event_id: event.id,

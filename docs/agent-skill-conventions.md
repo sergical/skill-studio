@@ -166,8 +166,13 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
 | pi          | `$PI_CODING_AGENT_DIR/settings.json` or `~/.pi/agent/settings.json` | `"skills": ["!x"]`, globs too                            | folder (measured with pi 1.12.0)                         |
 | Grok Build  | `$GROK_HOME/config.toml` or `~/.grok/config.toml`                   | `[skills]` with `disabled = ["x"]`                       | header in lower case with dashes; the folder without one |
 
-- **Two names.** When the header name and the folder name differ, Skill Studio
-  writes one entry for each, for every global copy, so no copy stays on.
+- **One name.** Skill Studio writes only the name from the last column, one for
+  each global copy, so a skill whose header says another skill's folder name
+  does not take that skill along (`SkillCopy::names_for`). When Codex or Grok
+  Build knows two skills by one name, it refuses and names both.
+- **Several copies in Grok Build.** Of the copies with one header name, only the
+  first that Grok reads goes by it; each other goes by its folder name
+  (measured with Grok 1.0.122). Those copies get both entries.
 - **Global copies only.** A name also hides a project's skill of the same name
   in Claude Code, Codex, OpenCode and Grok Build. pi's own file leaves project
   copies alone.
@@ -182,11 +187,23 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
 Skill Studio does not write a file that chezmoi renders whole, a link, a
 read-only file or `opencode.jsonc`: it names the line to add. A chezmoi
 `modify_` script keeps the agent's edits, so its file is written. History
-records the entries a change took out and put in, and the file. Undo reverses
-exactly those in that file and restores no saved file, because agents write
-these files too. A skill a setting hides stays hidden after unpark. Older builds also wrote these files and, for
-Claude Code, removed the per-skill link. Scans still report those leftovers
-(`disabled_by`), and the journal still loads their events.
+records the entries a change took out and put in, and the file. Agents and
+people write these files too, so Undo puts back only what is still as the switch
+left it:
+
+1. The file did not change: it gets its old bytes back.
+2. The list the entry is in did not change: the list gets back what it held, in
+   the old order, and the rest of the file stays.
+3. The list changed too: only the switch's own entry goes back. When that entry
+   changed as well, or the skill would not be as before, nothing changes and the
+   error says what to put back by hand.
+
+The old bytes can hold secrets, so they stay in the journal's own folder,
+readable by the user only. Backups expire; without one, Undo starts at step 3.
+
+A skill a setting hides stays hidden after unpark. Older builds also wrote these
+files and, for Claude Code, removed the per-skill link. Scans still report those
+leftovers (`disabled_by`), and the journal still loads their events.
 Sources: [pi's settings](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/settings.md) ·
 [xAI's skill configuration](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)
 

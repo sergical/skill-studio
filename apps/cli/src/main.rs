@@ -360,8 +360,8 @@ enum Command {
     /// Turn a skill off for one agent.
     ///
     /// Every agent but Cursor has a setting that hides a global skill, and Codex one for a
-    /// project skill. Otherwise this splits a shared skill into copies and parks one, which
-    /// needs --confirm and stops source updates for the copies.
+    /// project skill. Otherwise this parks the agent's own copy, or splits a shared skill into
+    /// copies and parks one, which needs --confirm and stops source updates for the copies.
     TurnOff {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -2856,7 +2856,8 @@ impl TargetKind<'_> {
 
     fn past_tense(self) -> &'static str {
         match self {
-            TargetKind::Park | TargetKind::TurnOff(_) => "parked",
+            TargetKind::Park => "parked",
+            TargetKind::TurnOff(_) => "turned off",
             TargetKind::TurnOn(_) => "turned on",
             TargetKind::Unpark => "unparked",
             TargetKind::Remove => "removed",
@@ -2897,7 +2898,10 @@ fn resolve_target(
         if let Some(plugin) = skill.deployments.iter().find(|d| d.plugin.is_some()) {
             return Err(skill_studio_core::CoreError::new(
                 skill_studio_core::ErrorCode::Unsupported,
-                "a plugin copy cannot be parked; turn it off with /plugin in the agent",
+                format!(
+                    "a plugin copy cannot be {}; turn it off with /plugin in the agent",
+                    kind.past_tense()
+                ),
             )
             .at(&plugin.path));
         }
@@ -3809,7 +3813,7 @@ fn run_turn_off(
     json: bool,
     time: bool,
 ) -> ExitCode {
-    use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest};
+    use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest, TurnOffWay};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
     // Check needs SQLite history for pending converted-folder links, but
@@ -3852,11 +3856,9 @@ fn run_turn_off(
     }
     let result = ops_agent_off::turn_off_for_agent_with_request(&rt, &ctx, || {
         let req = request()?;
-        // One line in the agent's settings needs no confirm; a split does.
+        // Only a split needs a confirm.
         if mode == TurnOffMode::Unconfirmed
-            && ops_agent_off::turn_off_check(&rt, &ctx, &req)?
-                .settings_file
-                .is_none()
+            && ops_agent_off::turn_off_check(&rt, &ctx, &req)?.way == TurnOffWay::Split
         {
             return Err(skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest,
                 "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));

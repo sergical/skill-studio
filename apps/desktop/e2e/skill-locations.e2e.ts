@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
   await openSkillPage(page, SKILL);
 });
 
-test("Space on an agent's own copy parks it and keeps focus on its switch as the row moves, and Space again turns it back on", async ({
+test("Space on Codex's own copy turns it off in Codex's settings and keeps focus on its switch, and Space again turns it back on", async ({
   page,
 }) => {
   const codex = page.getByRole("switch", { name: "Global · Codex copy" });
@@ -17,6 +17,10 @@ test("Space on an agent's own copy parks it and keeps focus on its switch as the
   await codex.focus();
 
   await page.keyboard.press("Space");
+  const dialog = page.getByRole("dialog", { name: `Turn off ${SKILL} for Codex?` });
+  await expect(dialog).toContainText("Codex's settings");
+  await dialog.getByRole("button", { name: "Turn off for Codex" }).click();
+  await expect(dialog).toHaveCount(0);
 
   await expect(codex).not.toBeChecked();
   await expect(codex).toBeFocused();

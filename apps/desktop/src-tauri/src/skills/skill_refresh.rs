@@ -2715,7 +2715,23 @@ pub(crate) fn apply_skill_snapshot_overlays(
     for skill in skills.iter_mut() {
         let claude_cannot_see =
             std::fs::symlink_metadata(claude_skills_dir.join(&skill.name)).is_err();
+        // The files Grok Build reads after its own folder's.
+        let files = |copy: &Deployment| {
+            let files = copy.resolved_path.as_ref();
+            (
+                copy.project_path.clone(),
+                files.unwrap_or(&copy.path).clone(),
+            )
+        };
+        let grok_files: Vec<_> = skill
+            .deployments
+            .iter()
+            .filter(|copy| copy.plugin.is_none() && copy.scope != "parked")
+            .filter(|copy| ["shared", "Grok Build", "Claude Code"].contains(&copy.agent.as_str()))
+            .map(files)
+            .collect();
         for deployment in &mut skill.deployments {
+            let own_files = files(deployment);
             let shared = deployment.agent == "shared";
             if shared && deployment.scope == "global" && claude_cannot_see {
                 deployment.disabled_readers.push("claude-code".to_string());
@@ -2738,6 +2754,10 @@ pub(crate) fn apply_skill_snapshot_overlays(
                     dir: Path::new(&deployment.path),
                     header: deployment.header_name.as_deref(),
                     global: deployment.scope == "global",
+                    one_of_several: shared
+                        && grok_files
+                            .iter()
+                            .any(|other| other.0 == own_files.0 && *other != own_files),
                 };
                 if !settings.hides(&real_fs, agent, &copy) {
                     continue;

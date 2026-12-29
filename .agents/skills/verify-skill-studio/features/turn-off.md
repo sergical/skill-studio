@@ -1,6 +1,6 @@
 # Turn off for one agent
 
-For Codex, Claude Code, OpenCode, pi and Grok Build, turning a global skill off writes one entry in the agent's own settings (`.codex/config.toml`, `.claude/settings.json`, `.config/opencode/opencode.json`, `.pi/agent/settings.json`, `.grok/config.toml`) and moves no file; `turn-on` or Undo takes it out. A project's copy goes the same way for Codex only. For the other agents, a project's shared copy is split into one real copy per agent that read it, and the copy of the agent that should lose it is parked. One Undo puts the shared folder back. Cursor is refused: it also reads the Claude Code and Codex folders.
+For Codex, Claude Code, OpenCode, pi and Grok Build, turning a global skill off writes one entry in the agent's own settings (`.codex/config.toml`, `.claude/settings.json`, `.config/opencode/opencode.json`, `.pi/agent/settings.json`, `.grok/config.toml`) and moves no file; `turn-on` or Undo takes it out. A project's copy goes the same way for Codex only. A copy in the own folder of any other agent is parked, with no `--confirm`. For the other agents, a project's shared copy is split into one real copy per agent that read it, and the copy of the agent that should lose it is parked. One Undo puts the shared folder back. Cursor is refused: it also reads the Claude Code and Codex folders.
 
 ## Sub-features
 
@@ -14,13 +14,13 @@ For Codex, Claude Code, OpenCode, pi and Grok Build, turning a global skill off 
 
 - `skill-studio turn-off <skill> --agent <agent> --check`, then without it (`--confirm` when files move).
 - MCP `turn_off {skills, agent}`, which applies at once; `undo` with its handle, or `turn_on`, brings it back.
-- Desktop: the skill page's agent switch for an agent that reads the shared folder.
+- Desktop: the skill page's agent switch, for an agent that reads the shared folder and for the own copy of an agent with a setting. All three ask `ops_agent_off::turn_off_way`.
 
 ## Driving it with control-skill-studio
 
 Preconditions: `pack add` of four pack skills and `track`. Run `mkdir -p $R/home/.pi` so pi is an agent in the home.
 
-- **Global.** Run `control-skill-studio cli -- turn-off bench-skill-01 --agent pi`. Exit 0, `data.settings_file` is `$R/home/.pi/agent/settings.json`, which holds `"!bench-skill-01"`. `state`: the shared folder is unchanged. `turn-on` with the same arguments takes the entry out, or puts back a copy that an earlier version parked from the agent's folder.
+- **Global.** Run `control-skill-studio cli -- turn-off bench-skill-01 --agent pi`. Exit 0, `data.settings_file` is `$R/home/.pi/agent/settings.json`, which holds `"!bench-skill-01"`. `state`: the shared folder is unchanged. `turn-on` with the same arguments takes the entry out, or puts back a copy that an earlier version parked from the agent's folder. The entry alone proves nothing: ask the real agent, in this home, before and after. `printf '{"type":"get_commands"}\n' | HOME=$R/home pi --mode rpc --no-session` lists `skill:<name>` for each skill pi loads. Before the turn-off it must list `bench-skill-01` and `bench-skill-02`; after it, still `bench-skill-02` and no `bench-skill-01`. If a version manager's `pi` rejects `--mode` in this home, call the `bin/pi` inside the package it installed. No `pi` on the path, or no `bench-skill-02` in the answer, is not a pass: say that this part was not checked.
 - **Project check.** Put a skill in `$R/home/work/.agents/skills/local-01/SKILL.md`. Run `control-skill-studio cli -- turn-off local-01 --agent pi --project $R/home/work --check`. Exit 0, `data.refusal` null; `state` shows nothing changed.
 - **Project confirm.** Run the same command with `--confirm`. Exit 0. `data.copies` lists Codex, OpenCode, pi, Cursor and Grok Build; `data.parked_path` is under `$R/home/.agents/skills-parked/projects/`.
 - **Undo.** `control-skill-studio cli -- restore --event-id <data.event_id>`. The shared folder is back; the agent copies and the parked copy are gone.

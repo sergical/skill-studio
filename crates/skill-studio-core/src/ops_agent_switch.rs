@@ -3,22 +3,24 @@
 //! `permission.skill`, pi `skills` and Grok Build `[skills] disabled`. The
 //! skill's files, its other readers and its updates stay as they are.
 //!
-//! A global skill goes off by name, so every global copy of it goes. A
-//! project copy has a switch only in Codex, by path.
+//! A global skill goes off by the name that agent knows it by
+//! (`SkillCopy::names_for`), so every global copy of it goes. A project copy
+//! has a switch only in Codex, by path.
 //!
-//! Undo (`ops_undo_move`) reverses the entries a change took out and put in,
-//! in the file it wrote, instead of putting a saved file back: agents write
-//! these files too, so an old copy would lose edits.
+//! Agents and people write these files too, so an undo ([`reverse`]) puts
+//! back as much as is still as the switch left it: the file, or the list the
+//! entry is in, or only the entry.
 
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::agent::agent_writes::label;
 use crate::agent_settings_entries::{lines, CodexRow, Edits, Entry, SettingsEntries};
 use crate::dto::{DeploymentDto, InstalledSkillDto};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventRecord};
-use crate::harness::deployment_visible_to;
+use crate::harness::{deployment_visible_to, root_visible_to, HarnessFacts};
 use crate::harness_switch::{self, AgentRules, SkillCopy};
 use crate::identity::{AgentId, EventId, RootKind, RootScope, SkillName};
 use crate::listing_setting_edit as settings;
@@ -41,12 +43,113 @@ pub(crate) struct Switch {
     project: Option<PathBuf>,
 }
 
-/// One copy, as an agent's settings can name it.
+/// A [`SkillCopy`] of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SwitchCopy {
     dir: PathBuf,
-    /// `name` in the copy's header.
     header: Option<String>,
+    global: bool,
+    one_of_several: bool,
+}
+
+impl SwitchCopy {
+    fn of(copy: SkillCopy<'_>) -> Self {
+        Self {
+            dir: copy.dir.to_path_buf(),
+            header: copy.header.map(str::to_owned),
+            global: copy.global,
+            one_of_several: copy.one_of_several,
+        }
+    }
+
+    fn named(&self) -> SkillCopy<'_> {
+        SkillCopy {
+            dir: &self.dir,
+            header: self.header.as_deref(),
+            global: self.global,
+            one_of_several: self.one_of_several,
+        }
+    }
+
+    /// Whether the settings of `agent` in `text` hide it.
+    fn hidden_in(&self, rt: &Runtime, agent: &AgentId, text: &[u8]) -> bool {
+        AgentRules::parse(agent.as_str(), text)
+            .is_some_and(|rules| rules.hides(rt.ports.fs.as_ref(), &self.named()))
+    }
+}
+
+/// Every name `agent` knows `copies` by.
+fn names_of(agent: &AgentId, copies: &[SwitchCopy]) -> Vec<String> {
+    let mut names: Vec<String> = copies
+        .iter()
+        .flat_map(|copy| copy.named().names_for(agent.as_str()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Why no entry by one of `names` is about `skill`, whose copies are `own`,
+/// alone: `agent` knows another skill in its folders by it. Only a header can
+/// give two folders one name.
+fn shared_name(
+    rt: &Runtime,
+    agent: &AgentId,
+    skill: &SkillName,
+    own: &[SwitchCopy],
+    names: &[String],
+) -> Option<String> {
+    if !matches!(agent.as_str(), AgentId::CODEX | AgentId::GROK_BUILD) {
+        return None;
+    }
+    let fs = rt.ports.fs.as_ref();
+    let files = |dir: &Path| fs.canonicalize(dir).ok();
+    let own: Vec<_> = own.iter().map(|copy| files(&copy.dir)).collect();
+    let facts = rt.ports.catalog.get(agent)?;
+    for (_, kind, folder) in crate::ops::skills_folders(rt) {
+        if !root_visible_to(&kind, facts) {
+            continue;
+        }
+        for entry in fs.read_dir(&folder).unwrap_or_default() {
+            let dir = folder.join(&entry.name);
+            // A link to this skill under another name is this skill.
+            if entry.name == skill.0 || own.contains(&files(&dir)) {
+                continue;
+            }
+            let Some(header) = header_of(rt, &dir) else {
+                continue;
+            };
+            let copy = SkillCopy {
+                dir: &dir,
+                header: header.as_deref(),
+                global: true,
+                one_of_several: false,
+            };
+            let known = copy.names_for(agent.as_str());
+            if let Some(name) = known.iter().find(|name| names.contains(name)) {
+                return Some(format!(
+                    "{} knows both {} and {} as {name}, so its settings cannot tell them apart. Give one of them another `name` in its SKILL.md first.",
+                    label(rt, agent),
+                    skill.0,
+                    entry.name
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// `name` in the header of the `SKILL.md` in `dir`; `None` when there is no
+/// such file.
+fn header_of(rt: &Runtime, dir: &Path) -> Option<Option<String>> {
+    let limit = harness_switch::HARNESS_CONFIG_MAX_BYTES;
+    let text = rt.ports.fs.read_capped(&dir.join("SKILL.md"), limit).ok()?;
+    let header = crate::frontmatter::parse_frontmatter(&String::from_utf8_lossy(&text));
+    Some(
+        header
+            .as_frontmatter()
+            .and_then(|header| header.name.clone()),
+    )
 }
 
 impl Switch {
@@ -59,9 +162,8 @@ impl Switch {
         copy: &DeploymentDto,
         agent: &AgentId,
     ) -> Option<Self> {
-        harness_switch::settings_file(agent)?;
         let global = copy.root.scope == RootScope::Global;
-        if !(global || agent.as_str() == AgentId::CODEX) {
+        if !harness_switch::has_setting_for(agent, global) {
             return None;
         }
         let facts = rt.ports.catalog.get(agent)?;
@@ -82,10 +184,8 @@ impl Switch {
         {
             return None;
         }
-        let as_copy = |other: &DeploymentDto, dir: &Path| SwitchCopy {
-            dir: dir.to_path_buf(),
-            header: crate::ops::skill_copy(other).header.map(str::to_owned),
-        };
+        let as_copy =
+            |other| SwitchCopy::of(crate::ops::skill_copy(&skill.deployments, other, facts));
         Some(Self {
             agent: agent.clone(),
             skill: skill.name.clone(),
@@ -95,10 +195,13 @@ impl Switch {
                     .iter()
                     .filter(reads)
                     .filter(|other| other.root.scope == RootScope::Global)
-                    .map(|other| as_copy(other, &other.path))
+                    .map(as_copy)
                     .collect()
             } else {
-                vec![as_copy(copy, files)]
+                vec![SwitchCopy {
+                    dir: files.to_path_buf(),
+                    ..as_copy(copy)
+                }]
             },
             by_path: !global,
             project: match &copy.root.scope {
@@ -115,23 +218,6 @@ impl Switch {
         ))
     }
 
-    /// Every name the skill goes by: its folder's, and each copy's header
-    /// name where that differs. Agents differ in which of the two they match.
-    fn names(&self) -> Vec<String> {
-        let mut names = vec![self.skill.0.clone()];
-        for header in self.copies.iter().filter_map(|copy| copy.header.as_deref()) {
-            let name = if self.agent.as_str() == AgentId::GROK_BUILD {
-                harness_switch::grok_name(header)
-            } else {
-                header.trim().to_owned()
-            };
-            if !name.is_empty() && !names.contains(&name) {
-                names.push(name);
-            }
-        }
-        names
-    }
-
     fn skill_mds(&self) -> impl Iterator<Item = PathBuf> + '_ {
         self.copies.iter().map(|copy| copy.dir.join("SKILL.md"))
     }
@@ -141,13 +227,13 @@ impl Switch {
         if self.by_path {
             return self
                 .skill_mds()
-                .map(|path| Entry::Row(CodexRow::off("path", &path.to_string_lossy())))
+                .map(|path| Entry::Row(CodexRow::path_off(path.to_string_lossy().into_owned())))
                 .collect();
         }
-        self.names()
+        names_of(&self.agent, &self.copies)
             .into_iter()
             .map(|name| match self.agent.as_str() {
-                AgentId::CODEX => Entry::Row(CodexRow::off("name", &name)),
+                AgentId::CODEX => Entry::Row(CodexRow::name_off(name)),
                 AgentId::PI => Entry::Item(format!("!{name}")),
                 AgentId::GROK_BUILD => Entry::Item(name),
                 AgentId::CLAUDE_CODE => {
@@ -163,29 +249,11 @@ impl Switch {
         self.is_set_in(rt, &current_text(rt, &self.file(rt)), true)
     }
 
-    /// For each copy, whether the settings in `text` hide it.
-    fn hidden_in(&self, rt: &Runtime, text: &[u8]) -> Vec<bool> {
-        let rules = AgentRules::parse(self.agent.as_str(), text);
-        self.copies
-            .iter()
-            .map(|copy| {
-                rules.as_ref().is_some_and(|rules| {
-                    rules.hides(
-                        rt.ports.fs.as_ref(),
-                        &SkillCopy {
-                            dir: &copy.dir,
-                            header: copy.header.as_deref(),
-                            global: self.project.is_none(),
-                        },
-                    )
-                })
-            })
-            .collect()
-    }
-
     /// Whether the settings in `text` leave the skill `off`, or on.
     fn is_set_in(&self, rt: &Runtime, text: &[u8], off: bool) -> bool {
-        self.hidden_in(rt, text).iter().all(|hidden| *hidden == off)
+        self.copies
+            .iter()
+            .all(|copy| copy.hidden_in(rt, &self.agent, text) == off)
     }
 
     /// The bytes to write over `old` so the skill is off, or on again, and the
@@ -197,8 +265,12 @@ impl Switch {
         let fs = rt.ports.fs.as_ref();
         let form = |path: &Path| crate::ops::codex_path_form(fs, path);
         let paths: Vec<PathBuf> = self.skill_mds().map(|path| form(&path)).collect();
-        let names = self.names();
-        let is_name = |name: &str| !self.by_path && names.iter().any(|each| each == name);
+        let names = if self.by_path {
+            Vec::new()
+        } else {
+            names_of(&self.agent, &self.copies)
+        };
+        let is_name = |name: &str| names.iter().any(|each| each == name);
         let is_about_the_skill = |entry: &Entry| match entry {
             Entry::Row(row) => {
                 let path = row.path.as_deref().map(|path| form(Path::new(path)));
@@ -226,6 +298,11 @@ impl Switch {
             Ok((entries.into_bytes()?, Edits { removed, added }))
         };
         let (next, edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
+        if edits.names().next().is_some() {
+            if let Some(why) = shared_name(rt, &self.agent, &self.skill, &self.copies, &names) {
+                return Err(CoreError::new(ErrorCode::Unsupported, why));
+            }
+        }
         if !self.is_set_in(rt, &next, off) {
             return Err(edit_by_hand(&file, "Another rule decides this skill"));
         }
@@ -288,7 +365,7 @@ impl Switch {
             inverse: None,
             backup_dir: None,
         };
-        write_change(rt, ctx, session, &draft, &file, old.as_deref(), &next).map(Some)
+        write_change(rt, ctx, session, &draft, &file, old.as_deref(), Some(&next)).map(Some)
     }
 }
 
@@ -321,12 +398,24 @@ impl SwitchPlan {
         Ok(true)
     }
 
-    /// Whether the planned switches hide `copy` from `agent` too.
-    pub(crate) fn hides(&self, rt: &Runtime, agent: &AgentId, copy: &DeploymentDto) -> bool {
+    /// Whether the planned switches hide `copy` of `skill` from `facts`'s
+    /// agent too.
+    pub(crate) fn hides(
+        &self,
+        rt: &Runtime,
+        skill: &InstalledSkillDto,
+        copy: &DeploymentDto,
+        facts: &HarnessFacts,
+    ) -> bool {
         self.text
             .as_deref()
-            .and_then(|text| AgentRules::parse(agent.as_str(), text))
-            .is_some_and(|rules| rules.hides(rt.ports.fs.as_ref(), &crate::ops::skill_copy(copy)))
+            .and_then(|text| AgentRules::parse(facts.id.as_str(), text))
+            .is_some_and(|rules| {
+                rules.hides(
+                    rt.ports.fs.as_ref(),
+                    &crate::ops::skill_copy(&skill.deployments, copy, facts),
+                )
+            })
     }
 }
 
@@ -377,7 +466,8 @@ fn only_jsonc(rt: &Runtime, agent: &AgentId, file: &Path) -> bool {
         })
 }
 
-/// Records `draft` and writes `next` over `file`, which held `old`.
+/// Records `draft` and writes `next` over `file`, which held `old`. `None`
+/// is no file.
 fn write_change(
     rt: &Runtime,
     ctx: &OpContext,
@@ -385,11 +475,14 @@ fn write_change(
     draft: &EventDraft,
     file: &Path,
     old: Option<&[u8]>,
-    next: &[u8],
+    next: Option<&[u8]>,
 ) -> Result<EventId, CoreError> {
     let id = rt.ports.ids.next_event_id();
     session.store.record(&session.guard, &id, draft)?;
-    settings::write(rt, &mut session, &id, file, old, next)?;
+    match (next, old) {
+        (Some(next), _) => settings::write(rt, &mut session, &id, file, old, next)?,
+        (None, old) => settings::remove(rt, &mut session, &id, file, old.unwrap_or_default())?,
+    }
     session.finish(rt, ctx);
     Ok(id)
 }
@@ -413,7 +506,9 @@ fn recorded(row: &EventRecord) -> Option<(&AgentId, PathBuf, Edits)> {
     }
     let choice = |value: Value| Entry::Choice(row.skill.0.clone(), value);
     let rule = match agent.as_str() {
-        AgentId::CODEX => Entry::Row(CodexRow::off("path", row.payload["skill_md"].as_str()?)),
+        AgentId::CODEX => Entry::Row(CodexRow::path_off(
+            row.payload["skill_md"].as_str()?.to_owned(),
+        )),
         AgentId::CLAUDE_CODE => choice(harness_switch::CLAUDE_SKILL_OVERRIDE_OFF.into()),
         AgentId::OPEN_CODE => choice(OPENCODE_DENY.into()),
         _ => return None,
@@ -449,9 +544,9 @@ pub(crate) fn reverses(row: &EventRecord, newer: &EventRecord) -> bool {
         )
 }
 
-/// Reverses the edits `row` recorded, in the file it recorded: the process
-/// that made them may have had another home for the agent than this one.
-/// `None` when they are already reversed.
+/// Undoes the switch `row`, in the file it recorded: the process that made
+/// it may have had another home for the agent than this one. `None` when it
+/// is undone already.
 pub(crate) fn reverse(
     rt: &Runtime,
     ctx: &OpContext,
@@ -465,15 +560,25 @@ pub(crate) fn reverse(
     })?;
     let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&row.skill))?;
     let old = settings::file_contents(rt, &file)?;
-    let (next, edits) = made
-        .reverse_in(agent.as_str(), old.as_deref().unwrap_or_default())
-        .map_err(|why| edit_by_hand(&file, &why))?;
-    if edits.is_empty() && !only_jsonc(rt, agent, &file) {
+    let by_hand = made.reverse_by_hand(agent.as_str());
+    let undone = undone(rt, agent, row, &made, old.as_deref()).map_err(|why| {
+        CoreError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "{why} in {}, so nothing changed. To undo it by hand: {by_hand}",
+                file.display()
+            ),
+        )
+    })?;
+    if undone == Undone::Already && !only_jsonc(rt, agent, &file) {
         return Ok(None);
     }
-    if let Some(closed) = closed_file(rt, agent, &file, &made.reverse_by_hand(agent.as_str())) {
+    if let Some(closed) = closed_file(rt, agent, &file, &by_hand) {
         return Err(closed);
     }
+    let Undone::To(next) = undone else {
+        return Ok(None);
+    };
     let draft = EventDraft {
         kind: if row.kind() == Some(EventKind::AgentSwitchOff) {
             EventKind::AgentSwitchOn
@@ -487,13 +592,89 @@ pub(crate) fn reverse(
         payload: serde_json::json!({
             "file": file,
             "skill_md": row.payload["skill_md"],
-            "edits": edits,
+            "edits": made.inverse(),
         }),
         inverse: None,
         backup_dir: None,
     };
-    let id = write_change(rt, ctx, session, &draft, &file, old.as_deref(), &next)?;
+    let id = write_change(
+        rt,
+        ctx,
+        session,
+        &draft,
+        &file,
+        old.as_deref(),
+        next.as_deref(),
+    )?;
     Ok(Some((id, file)))
+}
+
+/// What the settings file holds once a switch is undone.
+#[derive(PartialEq)]
+enum Undone {
+    Already,
+    /// `None` is no file.
+    To(Option<Vec<u8>>),
+}
+
+/// `old`, the settings of `agent` now, without the switch `row`, which made
+/// `made`. The error says what changed since.
+fn undone(
+    rt: &Runtime,
+    agent: &AgentId,
+    row: &EventRecord,
+    made: &Edits,
+    old: Option<&[u8]>,
+) -> Result<Undone, String> {
+    let journal = settings::replaced(rt, &row.id);
+    if let Some(replaced) = &journal {
+        if old.map(crate::events::regular_file_fingerprint).as_ref() == Some(&replaced.written) {
+            return Ok(Undone::To(replaced.before.clone()));
+        }
+    }
+    let before = journal.map(|replaced| replaced.before.unwrap_or_default());
+    let mut entries = SettingsEntries::parse(agent.as_str(), old.unwrap_or_default())?;
+    if let Some(before) = &before {
+        if let Ok(before) = SettingsEntries::parse(agent.as_str(), before) {
+            if entries.put_list_back(&before, made)? {
+                return Ok(Undone::To(Some(entries.into_bytes()?)));
+            }
+        }
+    }
+    if !made.take_back(&mut entries)? {
+        return Ok(Undone::Already);
+    }
+    let next = entries.into_bytes()?;
+    // The skill, as `skill_md` found it: a project's copy, or the global one.
+    let copies: Vec<SwitchCopy> = row.payload["skill_md"]
+        .as_str()
+        .and_then(|path| Path::new(path).parent())
+        .and_then(|dir| {
+            Some(SwitchCopy {
+                dir: dir.to_path_buf(),
+                header: header_of(rt, dir)?,
+                global: row.project_path.is_none(),
+                one_of_several: false,
+            })
+        })
+        .into_iter()
+        .collect();
+    let as_before = copies.iter().all(|copy| {
+        let was = before
+            .as_ref()
+            .map_or(row.kind() == Some(EventKind::AgentSwitchOn), |before| {
+                copy.hidden_in(rt, agent, before)
+            });
+        copy.hidden_in(rt, agent, &next) == was
+    });
+    if !as_before {
+        return Err("Another rule about this skill changed since".to_owned());
+    }
+    let names: Vec<String> = made.names().map(str::to_owned).collect();
+    if let Some(why) = shared_name(rt, agent, &row.skill, &copies, &names) {
+        return Err(why);
+    }
+    Ok(Undone::To(Some(next)))
 }
 
 fn files_of(copy: &DeploymentDto) -> &Path {
