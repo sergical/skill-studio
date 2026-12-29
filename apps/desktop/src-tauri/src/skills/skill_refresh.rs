@@ -4822,6 +4822,42 @@ mod tests {
         assert_eq!(foo.update_owners.len(), 1);
     }
 
+    /// Splits the Universal `name` into Claude Code and pi copies with the real core split.
+    fn split_shared_skill(home: &Path, name: &str) {
+        let rt = super::super::test_support::fixture_runtime(home);
+        let ctx = skill_studio_core::ports::OpContext::uncancellable(
+            skill_studio_core::identity::CorrelationId("t".to_string()),
+        );
+        let universal = skill_studio_core::ops::scan(
+            &rt,
+            &ctx,
+            &skill_studio_core::dto::ScanRequest::default(),
+        )
+        .unwrap()
+        .skills
+        .iter()
+        .find(|s| s.name.0 == name)
+        .unwrap()
+        .deployments
+        .iter()
+        .find(|d| d.root.kind == skill_studio_core::identity::RootKind::Universal)
+        .unwrap()
+        .id
+        .clone();
+        skill_studio_core::ops::split(
+            &rt,
+            &ctx,
+            &skill_studio_core::dto::SplitRequest {
+                deployment_id: universal,
+                harnesses: ["claude-code", "pi"]
+                    .iter()
+                    .map(|h| skill_studio_core::identity::AgentId::parse(h).unwrap())
+                    .collect(),
+            },
+        )
+        .unwrap();
+    }
+
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code
     /// and pi copies with the real core split, runs Home's update check
     /// against a source with a newer tree, and builds the snapshot. `edit_registry`
@@ -4856,34 +4892,7 @@ mod tests {
         let ctx = skill_studio_core::ports::OpContext::uncancellable(
             skill_studio_core::identity::CorrelationId("t".to_string()),
         );
-        let universal = skill_studio_core::ops::scan(
-            &rt,
-            &ctx,
-            &skill_studio_core::dto::ScanRequest::default(),
-        )
-        .unwrap()
-        .skills
-        .iter()
-        .find(|s| s.name.0 == "foo")
-        .unwrap()
-        .deployments
-        .iter()
-        .find(|d| d.root.kind == skill_studio_core::identity::RootKind::Universal)
-        .unwrap()
-        .id
-        .clone();
-        skill_studio_core::ops::split(
-            &rt,
-            &ctx,
-            &skill_studio_core::dto::SplitRequest {
-                deployment_id: universal,
-                harnesses: ["claude-code", "pi"]
-                    .iter()
-                    .map(|h| skill_studio_core::identity::AgentId::parse(h).unwrap())
-                    .collect(),
-            },
-        )
-        .unwrap();
+        split_shared_skill(&home, "foo");
         let registry_path = home.join(".agents/skill-studio.json");
         let mut registry: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&registry_path).unwrap()).unwrap();
@@ -7290,6 +7299,42 @@ resolved_commit = "old"
                 "targeted classification for {name} diverged from the full scan"
             );
         }
+
+        // Split and Turn off publish only the named refresh, so its rows for a
+        // split skill (link and Universal folder gone, one copy per agent)
+        // must be the ones a full rebuild gives.
+        let shared = home.join(".agents/skills/echo");
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(
+            shared.join("SKILL.md"),
+            "---\nname: echo\ndescription: test\n---\nbody",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&shared, home.join(".claude/skills/echo")).unwrap();
+        let state = fixture_state();
+        let echo_rows = |snapshot: &SkillSnapshot| {
+            let echo = snapshot.skills.iter().find(|s| s.name == "echo").unwrap();
+            serde_json::to_value(echo).unwrap()
+        };
+        let before = echo_rows(&rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap());
+        split_shared_skill(&home, "echo");
+
+        let mut named = serde_json::Value::Null;
+        reconcile_skill_names_at(&home, &state, ["echo".to_string()], &[], |built| {
+            named = echo_rows(built);
+            Ok(())
+        })
+        .unwrap();
+        let full = echo_rows(&rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap());
+
+        assert_ne!(
+            named, before,
+            "the named refresh kept the rows from before the split"
+        );
+        assert_eq!(
+            named, full,
+            "the named refresh diverged from a full rebuild"
+        );
     }
 
     /// Flow: a registry written before #278 removed the trial feature still
