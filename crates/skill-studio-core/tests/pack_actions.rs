@@ -1826,31 +1826,38 @@ fn pack_switch_source_a_failed_or_undone_second_move_keeps_the_first_original() 
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// One published version of three skills: `asks` and `follows` start on their
-/// own at v1, `starts` only when asked, and v2 also changes `follows`.
-fn publish(root: &Path, version: u8, wanted: &dyn Fn(&str) -> bool) {
-    for (skill, manual) in [("asks", false), ("starts", true), ("follows", version == 2)] {
-        if !wanted(skill) {
-            continue;
-        }
-        write_skill(root, skill);
-        let dir = root.join(".agents/skills").join(skill);
-        let key = if manual {
-            "disable-model-invocation: true\n"
-        } else {
-            ""
-        };
-        std::fs::write(
-            dir.join("SKILL.md"),
-            format!("---\nname: {skill}\ndescription: A pack skill.\n{key}---\nText {version}.\n"),
-        )
-        .unwrap();
-        // As a tool that replaces the whole folder.
-        std::fs::remove_dir_all(dir.join("agents")).ok();
+/// Whether the author's `skill` starts only when asked, and its text, in each
+/// of two versions of the source. The second changes only the setting of
+/// `follows` and nothing of `stays`.
+fn published(skill: &str, version: usize) -> (bool, usize) {
+    match skill {
+        "asks" => (false, version),
+        "starts" => (true, version),
+        "follows" => (version == 2, 1),
+        "stays" => (false, 1),
+        other => panic!("{other} is not published"),
     }
 }
 
-/// Both installers with v2 at their source.
+const PUBLISHED: [&str; 4] = ["asks", "follows", "starts", "stays"];
+
+/// Puts `skill` in place as a tool that replaces the whole folder.
+fn publish(root: &Path, skill: &str, version: usize) -> String {
+    let (manual, text) = published(skill, version);
+    let dir = root.join(".agents/skills").join(skill);
+    std::fs::remove_dir_all(&dir).ok();
+    write_skill(root, skill);
+    let key = if manual {
+        "disable-model-invocation: true\n"
+    } else {
+        ""
+    };
+    let header = format!("---\nname: {skill}\ndescription: A pack skill.\n{key}---\n");
+    std::fs::write(dir.join("SKILL.md"), format!("{header}Text {text}.\n")).unwrap();
+    tree_hash_ignoring_junk(&RealFs::new(), &dir).unwrap()
+}
+
+/// A source that is at version 2, commit `def`, and both installers.
 struct SecondVersion(PathBuf);
 
 impl ProcessSpawner for SecondVersion {
@@ -1861,9 +1868,11 @@ impl ProcessSpawner for SecondVersion {
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
         // dotagents updates every skill, the skills CLI the ones it names.
         let every = spec.args.iter().any(|arg| arg == "install");
-        publish(&self.0, 2, &|skill| {
-            every || spec.args.iter().any(|arg| arg == skill)
-        });
+        for skill in PUBLISHED {
+            if every || spec.args.iter().any(|arg| arg == skill) {
+                publish(&self.0, skill, 2);
+            }
+        }
         let lock = self.0.join(".agents/agents.lock");
         if let Ok(text) = std::fs::read_to_string(&lock) {
             std::fs::write(&lock, text.replace("\"abc\"", "\"def\"")).unwrap();
@@ -1877,10 +1886,33 @@ impl ProcessSpawner for SecondVersion {
     }
 }
 
-/// What the source has at the installed commit: v1.
-struct FirstVersion;
+impl PackRemote for SecondVersion {
+    fn fetch(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &dyn CancelToken,
+    ) -> Result<RemotePack, RemoteError> {
+        let temp = tempfile::tempdir().unwrap();
+        let skill = |name: &str| RemoteSkill {
+            dir: format!("skills/{name}"),
+            name: name.to_string(),
+            tree_hash: publish(temp.path(), name, 2),
+            folder_hash: skill_studio_core::pack::skills_cli_folder_hash(
+                &RealFs::new(),
+                &temp.path().join(".agents/skills").join(name),
+            )
+            .unwrap(),
+        };
+        Ok(RemotePack {
+            commit: "def".to_string(),
+            skills: PUBLISHED.into_iter().map(skill).collect(),
+            subagents: Vec::new(),
+        })
+    }
+}
 
-impl ForkRemote for FirstVersion {
+impl ForkRemote for SecondVersion {
     fn tree_at(
         &self,
         _: &str,
@@ -1890,12 +1922,7 @@ impl ForkRemote for FirstVersion {
     ) -> Result<String, skill_studio_core::CoreError> {
         assert_eq!(commit, "abc");
         let temp = tempfile::tempdir().unwrap();
-        publish(temp.path(), 1, &|_| true);
-        let name = path.rsplit('/').next().unwrap();
-        tree_hash_ignoring_junk(
-            &RealFs::new(),
-            &temp.path().join(".agents/skills").join(name),
-        )
+        Ok(publish(temp.path(), path.rsplit('/').next().unwrap(), 1))
     }
 
     fn fetch_dir(
@@ -1909,52 +1936,39 @@ impl ForkRemote for FirstVersion {
     }
 }
 
-/// Every file of the home's shared skills, by path.
-fn skill_files(home: &Path) -> std::collections::BTreeMap<PathBuf, String> {
-    let mut files = std::collections::BTreeMap::new();
-    for skill in ["asks", "starts", "follows"] {
-        for file in ["SKILL.md", "agents/openai.yaml"] {
-            let path = home.join(".agents/skills").join(skill).join(file);
-            if let Ok(text) = std::fs::read_to_string(&path) {
-                files.insert(path, text);
-            }
-        }
-    }
-    files
-}
-
-/// Flow: a person sets `asks` to "only when I ask" and `starts` to automatic,
-/// then updates, with each installer. Expectation: every skill gets the new
-/// text, both choices stay for Claude Code and Codex, `follows` takes the
-/// author's new setting, and undo brings back the exact files. With a line of
-/// the person's own in `asks` the update waits, and when told to overwrite it
-/// replaces the line and keeps the choice.
-/// Failure means an update loses the setting, is held back by it, or treats
-/// an edit to the text as if it were the setting.
+/// Flow: a person sets `asks` and `stays` to "only when I ask" and `starts` to
+/// automatic, then runs `skill-studio update --all`, with each installer.
+/// Expectation: the new texts arrive, the choices stay for Claude Code and
+/// Codex, and undo brings back the exact files. `follows` takes the author's
+/// release that changes only the setting. `stays`, whose source did not
+/// change, counts as up to date. With a line of the person's own in `asks` the
+/// update waits, and when told to overwrite it replaces the line and keeps the
+/// choice.
+/// Failure means an update loses the setting, is held back or offered for
+/// ever by it, or takes an edit to the text for the setting.
 #[test]
 fn an_update_keeps_the_manual_or_automatic_setting_a_person_chose() {
     for dotagents in [false, true] {
         let home = home("pack_update_keeps_setting");
-        write_skill(&home, "asks");
-        if dotagents {
-            let rows = ["asks", "starts", "follows"].map(|name| (name, "other/pack"));
-            dotagents_owns(&home, &rows);
-        }
-        publish(&home, 1, &|_| true);
-        if !dotagents {
-            for skill in ["asks", "starts", "follows"] {
-                let folder = home.join(".agents/skills").join(skill);
-                let hash = tree_hash_ignoring_junk(&RealFs::new(), &folder).unwrap();
+        for skill in PUBLISHED {
+            let hash = publish(&home, skill, 1);
+            if !dotagents {
                 installed_from_pack(&home, skill, &hash);
+                publish(&home, skill, 1);
             }
-            publish(&home, 1, &|_| true);
+        }
+        if dotagents {
+            dotagents_owns(&home, &PUBLISHED.map(|name| (name, "other/pack")));
         }
         let mut rt = runtime(&home, FakeSkillsCli::new(&home));
-        rt.ports.spawner = Some(Arc::new(SecondVersion(home.clone())));
-        rt.fork_remote = Some(Arc::new(FirstVersion));
+        let source = Arc::new(SecondVersion(home.clone()));
+        rt.ports.spawner = Some(source.clone());
+        rt.pack_remote = Some(source.clone());
+        rt.fork_remote = Some(source);
         for (skill, policy) in [
             ("asks", InvocationPolicy::UserOnly),
             ("starts", InvocationPolicy::Both),
+            ("stays", InvocationPolicy::UserOnly),
         ] {
             let request = InvocationRequest {
                 skill: Some(SkillName(skill.into())),
@@ -1965,32 +1979,35 @@ fn an_update_keeps_the_manual_or_automatic_setting_a_person_chose() {
         }
         let update = |overwrite_edits: bool| {
             let request = PackUpdateRequest {
-                skills: vec!["asks".into(), "starts".into(), "follows".into()],
+                all: true,
                 overwrite_edits,
                 ..PackUpdateRequest::default()
             };
             ops::pack_update(&rt, &ctx(), &request).unwrap()
         };
+        let skills = home.join(".agents/skills");
+        let read = |file: &str| std::fs::read_to_string(skills.join(file)).unwrap();
         let assert_updated = || {
-            let files = skill_files(&home);
-            let text = |skill: &str, file: &str| {
-                files[&home.join(".agents/skills").join(skill).join(file)].clone()
-            };
-            for (skill, manual) in [("asks", true), ("starts", false), ("follows", true)] {
-                let skill_md = text(skill, "SKILL.md");
-                assert!(skill_md.ends_with("Text 2.\n"), "{skill}: {skill_md}");
-                assert_eq!(
-                    skill_md.contains("disable-model-invocation: true"),
-                    manual,
-                    "dotagents {dotagents}, {skill}: {skill_md}"
-                );
+            for (skill, manual, text) in [
+                ("asks", true, 2),
+                ("starts", false, 2),
+                ("follows", true, 1),
+                ("stays", true, 1),
+            ] {
+                let skill_md = read(&format!("{skill}/SKILL.md"));
+                assert!(skill_md.ends_with(&format!("Text {text}.\n")), "{skill_md}");
+                let is_manual = skill_md.contains("disable-model-invocation: true");
+                assert_eq!(is_manual, manual, "dotagents {dotagents}: {skill_md}");
             }
-            assert!(text("asks", "agents/openai.yaml").contains("allow_implicit_invocation: false"));
+            assert!(read("asks/agents/openai.yaml").contains("allow_implicit_invocation: false"));
         };
 
-        let before = skill_files(&home);
+        let files =
+            || PUBLISHED.map(|s| tree_hash_ignoring_junk(&RealFs::new(), &skills.join(s)).unwrap());
+        let before = files();
         let report = update(false);
         assert_updated();
+        assert_eq!(report.up_to_date, 1, "{report:?}");
         let mut events: Vec<_> = report
             .steps
             .iter()
@@ -2009,10 +2026,13 @@ fn an_update_keeps_the_manual_or_automatic_setting_a_person_chose() {
             };
             ops::restore_event(&rt, &ctx(), &request).unwrap();
         }
-        assert_eq!(skill_files(&home), before, "undo, dotagents {dotagents}");
+        assert_eq!(files(), before, "undo, dotagents {dotagents}");
 
-        let asks = home.join(".agents/skills/asks/SKILL.md");
-        std::fs::write(&asks, before[&asks].clone() + "Mine.\n").unwrap();
+        std::fs::write(
+            skills.join("asks/SKILL.md"),
+            read("asks/SKILL.md") + "Mine.\n",
+        )
+        .unwrap();
         let waits = update(false);
         assert!(
             matches!(&waits.steps[0].state, PackStepState::Skipped { reason } if reason.contains("local edits")),

@@ -643,16 +643,12 @@ impl ReplacedFolders {
                 "dotagents updates all its skills at once, and {sibling} could not be checked for local edits: {why}"
             ));
         }
-        let fs = rt.ports.fs.as_ref();
-        let seen = |folder: &Path| self.seen.iter().find(|seen| seen.path == folder);
-        let shared = seen(&self.shared)?;
-        let same = |copy: &ExpectedFolder| {
-            is_source(fs, copy, &shared.tree_hash) || is_source(fs, shared, &copy.tree_hash)
+        let hash = |folder: &Path| {
+            let seen = self.seen.iter().find(|seen| seen.path == folder)?;
+            Some(&seen.tree_hash)
         };
-        let copy = self
-            .copies
-            .iter()
-            .find(|copy| !seen(copy).is_some_and(same))?;
+        let shared = hash(&self.shared)?;
+        let copy = self.copies.iter().find(|copy| hash(copy) != Some(shared))?;
         let home = &rt.scope.home.lexical;
         let shown = copy.strip_prefix(home).map_or_else(
             |_| copy.display().to_string(),

@@ -656,7 +656,7 @@ impl InstalledPacks {
                     None
                 };
                 pack(
-                    &fs,
+                    rt,
                     key,
                     entries,
                     install_command,
@@ -1254,8 +1254,35 @@ fn local_edits(
     }
 }
 
+/// Whether the source has other files for `entry` now than when it was
+/// installed. dotagents records no hash, so the installed folder answers.
+/// One that differs from the source only in the manual or automatic setting
+/// does not: that is a person's choice or the author's change, and the source
+/// at the installed commit tells which.
+fn differs_from(
+    rt: &Runtime,
+    entry: &Entry,
+    url: &str,
+    now: &RemoteSkill,
+    cancel: &dyn CancelToken,
+) -> Option<bool> {
+    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+    let path = entry.path.as_deref()?;
+    if skills_cli_folder_hash(&fs, path).ok()? == now.folder_hash {
+        return Some(false);
+    }
+    let commit = entry.installed_commit.as_deref();
+    let only_setting = crate::invocation_setting::is_source_apart_from_setting;
+    if commit.is_none() || !only_setting(&fs, path, &now.folder_hash).ok()? {
+        return Some(true);
+    }
+    let remote = rt.fork_remote.as_ref()?;
+    let then = remote.trees_at(url, &[&now.dir], commit?, cancel).ok()?;
+    Some(then.first() != Some(&now.tree_hash))
+}
+
 fn pack(
-    fs: &dyn ScopeFs,
+    rt: &Runtime,
     key: PackKey,
     entries: Vec<Entry>,
     install_command: Option<String>,
@@ -1316,15 +1343,8 @@ fn pack(
                 Some(match recorded.map(str::len) {
                     Some(40) => recorded != Some(upstream.tree_hash.as_str()),
                     Some(_) => recorded != Some(upstream.folder_hash.as_str()),
-                    None => {
-                        let path = entry.path.as_deref()?;
-                        !crate::invocation_setting::is_source_apart_from_setting(
-                            fs,
-                            path,
-                            &upstream.folder_hash,
-                        )
-                        .ok()?
-                    }
+                    None if entry.installed_commit.as_ref() == Some(&up.commit) => false,
+                    None => differs_from(rt, &entry, git_url.as_deref()?, upstream, cancel)?,
                 })
             },
         );

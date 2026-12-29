@@ -824,7 +824,7 @@ fn update_write(
             } else {
                 refreshed
             };
-            let kept = settings.keep(rt, ctx, session, refreshed.is_ok());
+            let kept = settings.keep(rt, ctx, session);
             let refreshed = refreshed.and(kept);
             if let Err(e) = refreshed {
                 if let Some(plan) = dotagents.filter(|p| p.edited_config.is_some()) {
@@ -2154,7 +2154,7 @@ fn update_skills_sh_group(
         let called = run_skills_update(rt, ctx, &skills, &batch[0].scope);
         let kept: Vec<_> = prepared
             .iter()
-            .map(|(_, ready, _)| ready.settings.keep(rt, ctx, &session, called.is_ok()))
+            .map(|(_, ready, _)| ready.settings.keep(rt, ctx, &session))
             .collect();
         if called.is_ok() {
             for (index, _, _) in &prepared {

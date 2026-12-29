@@ -3,7 +3,6 @@ use crate::dto::DriftState;
 use crate::frontmatter::InvocationPolicy;
 use crate::identity::Fingerprint;
 use crate::identity::{AgentId, DeploymentId, DeploymentMutability, EventId, PlanId, SkillName};
-use crate::invocation_setting::InvocationSetting;
 use crate::ops::{Operation, Outcome};
 use crate::ports::{MutationSession, OpContext, PlanStatus, Runtime};
 use crate::view::ViewList;
@@ -168,8 +167,7 @@ pub fn invocation(
                 if edits.iter().any(|(path, _, _)| path == &dir) {
                     continue;
                 }
-                let setting = InvocationSetting::of_policy(policy);
-                let writes = plan_setting_writes(fs, &dir, setting)?;
+                let writes = plan_setting_writes(fs, &dir, policy)?;
                 edits.push((dir, owner, writes));
             }
             for (dir, d, writes) in edits {
@@ -276,12 +274,12 @@ pub fn invocation(
 /// A file, what it held when it was read, and its new text.
 pub(crate) type SettingWrite = (PathBuf, crate::fsops::ReadStamp, String);
 
-/// The writes that put `setting` into the skill folder `dir`, a real path.
+/// The writes that put `policy` into the skill folder `dir`, a real path.
 /// Leaves out a file that already says it.
 pub(crate) fn plan_setting_writes(
     fs: &dyn crate::ports::ScopeFs,
     dir: &Path,
-    setting: InvocationSetting,
+    policy: InvocationPolicy,
 ) -> Result<Vec<SettingWrite>, CoreError> {
     let agents = dir.join("agents");
     if fs
@@ -321,9 +319,9 @@ pub(crate) fn plan_setting_writes(
         let text = String::from_utf8(bytes)
             .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&path))?;
         let updated = if is_md {
-            crate::invocation::rewrite_invocation_frontmatter(&text, setting.policy)
+            crate::invocation::rewrite_invocation_frontmatter(&text, policy)
         } else {
-            crate::invocation::rewrite_codex_yaml(&text, setting.codex_manual)
+            crate::invocation::rewrite_codex_yaml(&text, policy == InvocationPolicy::UserOnly)
         }
         .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e).at(&path))?;
         if updated != text {
@@ -403,7 +401,14 @@ pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {
         .is_some_and(|f| f.disable_model_invocation == Some(true));
     d.frontmatter
         .as_ref()
-        .and_then(crate::invocation::opencode_autoinvoke)
+        .and_then(|f| f.metadata.as_ref())
+        .and_then(|m| m.get("opencode/autoinvoke"))
+        .and_then(|v| match v {
+            crate::yaml::Value::Bool(b) => Some(*b),
+            crate::yaml::Value::U64(n @ (0 | 1)) => Some(*n == 1),
+            crate::yaml::Value::I64(n @ (0 | 1)) => Some(*n == 1),
+            _ => None,
+        })
         .map_or(manual, |auto| !auto)
 }
 
@@ -489,8 +494,18 @@ fn codex_manual_only(rt: &Runtime, d: &crate::dto::DeploymentDto) -> Result<bool
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(CoreError::io(&d.path, e)),
     };
-    crate::invocation::codex_yaml_is_manual(&String::from_utf8_lossy(&bytes))
-        .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e).at(&d.path))
+    let text = String::from_utf8_lossy(&bytes);
+    let codex: serde_json::Value = if text.trim().is_empty() {
+        serde_json::Value::Null
+    } else {
+        crate::yaml::from_str(&text)
+            .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.to_string()).at(&d.path))?
+    };
+    Ok(codex
+        .get("policy")
+        .and_then(|p| p.get("allow_implicit_invocation"))
+        .and_then(serde_json::Value::as_bool)
+        == Some(false))
 }
 
 /// The installed copy whose own folder, not a link, is `dir`.
