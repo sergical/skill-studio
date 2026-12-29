@@ -56,30 +56,30 @@ describe("turn off for one agent: which rows offer it", () => {
     expect(actionsByAgent(sharedWithClaudeLink())["shared:shared"]).toBeNull();
   });
 
-  it("an_agent_with_its_own_copy_has_no_turn_off_for_agent_or_it_would_split_a_folder_it_does_not_read", () => {
-    const installed = skill({
-      name: "find-bugs",
-      deployments: [
-        universalDeployment({ universalPath: UNIVERSAL }),
-        realCopyDeployment({ agent: "Claude Code", path: "/home/.claude/skills/find-bugs" }),
-      ],
+  it("an_agents_own_copy_or_link_from_elsewhere_offers_it_for_that_copy_or_the_app_parks_one_that_other_agents_read", () => {
+    const project = { scope: "project", project_path: "/home/app" } as const;
+    const claude = realCopyDeployment({
+      agent: "Claude Code",
+      path: "/home/app/.claude/skills/find-bugs",
+      ...project,
+    });
+    const pi = perSkillLinkDeployment({
+      agent: "pi",
+      path: "/home/app/.pi/skills/find-bugs",
+      universalPath: "/home/dotfiles/find-bugs",
+      ...project,
     });
 
-    expect(actionsByAgent(installed)["copy:claude-code"]).toBeNull();
-  });
-
-  it("a_skill_with_no_shared_folder_has_no_turn_off_for_agent_or_there_is_nothing_to_split", () => {
-    const installed = skill({
-      name: "find-bugs",
-      deployments: [
-        realCopyDeployment({ agent: "Claude Code", path: "/home/.claude/skills/find-bugs" }),
-      ],
+    const shared = universalDeployment({
+      universalPath: "/home/app/.agents/skills/find-bugs",
+      ...project,
     });
 
-    const actions = Object.values(actionsByAgent(installed));
+    const actions = actionsByAgent(skill({ name: "find-bugs", deployments: [shared, claude, pi] }));
 
-    expect(actions.length).toBeGreaterThan(0);
-    expect(actions.every((action) => action === null)).toBe(true);
+    expect(actions["copy:claude-code"]).toMatchObject({ target: { deployment_id: claude.id } });
+    expect(actions["link:pi"]).toMatchObject({ target: { deployment_id: pi.id } });
+    expect(actions["reader:codex"]).toMatchObject({ target: { deployment_id: shared.id } });
   });
 
   it("a_parked_shared_folder_offers_nothing_or_the_user_could_turn_off_an_agent_for_a_skill_that_is_already_off", () => {

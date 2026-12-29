@@ -359,9 +359,9 @@ enum Command {
     #[allow(clippy::doc_markdown)] // Backticks would show in --help.
     /// Turn a skill off for one agent.
     ///
-    /// Codex, Claude Code and OpenCode have a setting for this. For other agents this splits a
-    /// shared skill into copies and parks one, which needs --confirm and stops source
-    /// updates for the copies.
+    /// Every agent but Cursor has a setting that hides a global skill, and Codex one for a
+    /// project skill. Otherwise this parks the agent's own copy, or splits a shared skill into
+    /// copies and parks one, which needs --confirm and stops source updates for the copies.
     TurnOff {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -379,10 +379,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Turn a skill on again in one agent's settings.
+    /// Turn a skill on again for one agent.
     ///
-    /// Reverses `turn-off` for an agent that has such a setting. For a parked
-    /// copy, use `unpark`.
+    /// Reverses `turn-off`: takes the entry out of the agent's settings, or
+    /// puts back the copy parked from the agent's own folder.
     TurnOn {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -2817,22 +2817,26 @@ fn latest_undo_request(
 /// different kind of copy, so the name matches only copies the command can
 /// act on.
 #[derive(Clone, Copy)]
-enum TargetKind {
+enum TargetKind<'a> {
     Park,
-    TurnOff,
+    TurnOff(&'a AgentId),
+    TurnOn(&'a AgentId),
     Unpark,
     Remove,
 }
 
-impl TargetKind {
-    fn candidates(
+impl TargetKind<'_> {
+    fn candidates<'s>(
         self,
-        skill: &skill_studio_core::dto::InstalledSkillDto,
-    ) -> Vec<&skill_studio_core::dto::DeploymentDto> {
+        rt: &Runtime,
+        skill: &'s skill_studio_core::dto::InstalledSkillDto,
+    ) -> Vec<&'s skill_studio_core::dto::DeploymentDto> {
         use skill_studio_core::identity::{BackingRelationship, RootKind};
+        use skill_studio_core::ops_agent_off::copies_to_switch;
         match self {
             TargetKind::Park => skill.park_candidates(true),
-            TargetKind::TurnOff => skill.park_candidates(false),
+            TargetKind::TurnOff(agent) => copies_to_switch(rt, skill, agent, true),
+            TargetKind::TurnOn(agent) => copies_to_switch(rt, skill, agent, false),
             TargetKind::Remove => skill
                 .deployments
                 .iter()
@@ -2852,7 +2856,9 @@ impl TargetKind {
 
     fn past_tense(self) -> &'static str {
         match self {
-            TargetKind::Park | TargetKind::TurnOff => "parked",
+            TargetKind::Park => "parked",
+            TargetKind::TurnOff(_) => "turned off",
+            TargetKind::TurnOn(_) => "turned on",
             TargetKind::Unpark => "unparked",
             TargetKind::Remove => "removed",
         }
@@ -2866,7 +2872,7 @@ fn resolve_target(
     rt: &Runtime,
     ctx: &OpContext,
     target: &TargetArgs,
-    kind: TargetKind,
+    kind: TargetKind<'_>,
 ) -> Result<DeploymentId, skill_studio_core::CoreError> {
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
     if let Some(id) = &target.id {
@@ -2887,12 +2893,15 @@ fn resolve_target(
             rt, ctx, name,
         ));
     };
-    let matches = kind.candidates(skill);
-    if matches.is_empty() && matches!(kind, TargetKind::Park | TargetKind::TurnOff) {
+    let matches = kind.candidates(rt, skill);
+    if matches.is_empty() && matches!(kind, TargetKind::Park | TargetKind::TurnOff(_)) {
         if let Some(plugin) = skill.deployments.iter().find(|d| d.plugin.is_some()) {
             return Err(skill_studio_core::CoreError::new(
                 skill_studio_core::ErrorCode::Unsupported,
-                "a plugin copy cannot be parked; turn it off with /plugin in the agent",
+                format!(
+                    "a plugin copy cannot be {}; turn it off with /plugin in the agent",
+                    kind.past_tense()
+                ),
             )
             .at(&plugin.path));
         }
@@ -3804,7 +3813,7 @@ fn run_turn_off(
     json: bool,
     time: bool,
 ) -> ExitCode {
-    use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest};
+    use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest, TurnOffWay};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
     // Check needs SQLite history for pending converted-folder links, but
@@ -3820,17 +3829,19 @@ fn run_turn_off(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let request = || {
-        resolve_target(&rt, &ctx, target, TargetKind::TurnOff).and_then(|deployment_id| {
-            Ok(AgentOffRequest {
-                deployment_id,
-                agent: AgentId::parse_harness(agent)?,
-            })
+    let request = || -> Result<AgentOffRequest, skill_studio_core::CoreError> {
+        let agent = AgentId::parse_harness(agent)?;
+        Ok(AgentOffRequest {
+            deployment_id: resolve_target(&rt, &ctx, target, TargetKind::TurnOff(&agent))?,
+            agent,
         })
     };
     if mode == TurnOffMode::Check {
+        let mut copy = String::new();
         let result = rt.run(operation, &ctx, || {
-            request().and_then(|req| ops_agent_off::turn_off_check(&rt, &ctx, &req))
+            let req = request()?;
+            req.deployment_id.as_str().clone_into(&mut copy);
+            ops_agent_off::turn_off_check(&rt, &ctx, &req)
         });
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
         return finish(&envelope, json, time, |envelope| {
@@ -3842,17 +3853,15 @@ fn run_turn_off(
                     (None, None) => String::new(),
                 };
                 let run = format!("turn-off {picked} --agent {}", text::shell_word(agent));
-                receipts_text::turn_off_check(check, name, &picked, agent, &run, view)
+                receipts_text::turn_off_check(check, name, &copy, agent, &run, view)
             });
         });
     }
     let result = ops_agent_off::turn_off_for_agent_with_request(&rt, &ctx, || {
         let req = request()?;
-        // One line in the agent's settings needs no confirm; a split does.
+        // Only a split needs a confirm.
         if mode == TurnOffMode::Unconfirmed
-            && ops_agent_off::turn_off_check(&rt, &ctx, &req)?
-                .settings_file
-                .is_none()
+            && ops_agent_off::way_for(&rt, &ctx, &req)? == TurnOffWay::Split
         {
             return Err(skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest,
                 "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));
@@ -3879,9 +3888,10 @@ fn run_turn_on(
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result =
         skill_studio_core::ops_agent_off::turn_on_for_agent_with_request(&rt, &ctx, || {
+            let agent = AgentId::parse_harness(agent)?;
             Ok(AgentOffRequest {
-                deployment_id: resolve_target(&rt, &ctx, target, TargetKind::TurnOff)?,
-                agent: AgentId::parse_harness(agent)?,
+                deployment_id: resolve_target(&rt, &ctx, target, TargetKind::TurnOn(&agent))?,
+                agent,
             })
         });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);

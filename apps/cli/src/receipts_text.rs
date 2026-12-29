@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
-    ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome, UnparkOutcome,
-    UpdateAllOutcome, UpdateOutcome,
+    ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome, TurnOffWay,
+    UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::identity::{EventId, RootScope, SkillName};
@@ -498,11 +498,10 @@ pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt 
         let _ = writeln!(text, "  {}", shown(file, view));
     }
     if let Some(path) = &outcome.parked_path {
-        let _ = writeln!(
-            text,
-            "The shared folder is now one copy per agent. {agent}'s copy is parked:\n  {}",
-            shown(path, view)
-        );
+        if !outcome.copies.is_empty() {
+            text.push_str("The shared folder is now one copy per agent. ");
+        }
+        let _ = writeln!(text, "{agent}'s copy is parked:\n  {}", shown(path, view));
     }
     if let Some(note) = &outcome.update_note {
         let _ = writeln!(text, "{note}");
@@ -511,12 +510,12 @@ pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt 
 }
 
 /// `turn-off --check`: what turning it off would do, then the command.
-/// `run` is that command without `--confirm`, and `picked` how it names the
-/// copy.
+/// `run` is that command without `--confirm`, and `copy` the ID of the copy
+/// that was checked. The skill's name can fit other copies too.
 pub(super) fn turn_off_check(
     check: &AgentOffCheck,
     skill: &str,
-    picked: &str,
+    copy: &str,
     agent: &str,
     run: &str,
     view: &View<'_>,
@@ -531,7 +530,7 @@ pub(super) fn turn_off_check(
             let _ = writeln!(
                 out,
                 "For every agent: {}",
-                command(&format!("park {picked}"))
+                command(&format!("park --id {}", shell_word(copy)))
             );
         }
         return out;
@@ -543,13 +542,19 @@ pub(super) fn turn_off_check(
             command(run)
         );
     }
-    let mut out = format!(
-        "This would replace the shared folder with one copy per agent and park {agent}'s copy.\nThe copies would no longer get updates from their source.\n"
-    );
+    let split = check.way == TurnOffWay::Split;
+    let mut out = if split {
+        format!(
+            "This would replace the shared folder with one copy per agent and park {agent}'s copy.\nThe copies would no longer get updates from their source.\n"
+        )
+    } else {
+        format!("This would park {agent}'s own copy.\n")
+    };
     if check.git_tracked == Some(true) {
-        out.push_str("Git tracks the shared folder, so the move shows as deleted files.\n");
+        out.push_str("Git tracks the folder, so the move shows as deleted files.\n");
     }
-    let _ = writeln!(out, "Do it: {}", command(&format!("{run} --confirm")));
+    let confirm = if split { " --confirm" } else { "" };
+    let _ = writeln!(out, "Do it: {}", command(&format!("{run}{confirm}")));
     out
 }
 
@@ -560,10 +565,12 @@ pub(super) fn turned_on(outcome: &AgentOnOutcome, view: &View<'_>) -> Receipt {
     } else {
         format!("{} is already on for {agent}.", outcome.skill.0)
     };
-    Receipt::one(
-        format!("{verb}\n  {}\n", shown(&outcome.settings_file, view)),
-        outcome.event_id.as_ref(),
-    )
+    let place = outcome
+        .restored_path
+        .as_ref()
+        .or(outcome.settings_file.as_ref());
+    let place = place.map_or_else(String::new, |path| format!("  {}\n", shown(path, view)));
+    Receipt::one(format!("{verb}\n{place}"), outcome.event_id.as_ref())
 }
 
 pub(super) fn forked(outcome: &ForkOutcome, view: &View<'_>) -> Receipt {

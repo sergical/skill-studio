@@ -24,15 +24,25 @@
       "$ref": "#/$defs/AgentIdentity"
     },
     "settings_file": {
-      "description": "The agent's settings file.",
-      "type": "string",
+      "description": "The agent's settings file. `None` when a parked copy came back\ninstead.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-untrusted": true
+    },
+    "restored_path": {
+      "description": "Where the copy parked from the agent's folder is again, when an\nearlier turn-off had parked it.",
+      "type": [
+        "string",
+        "null"
+      ],
       "x-untrusted": true
     }
   },
   "required": [
     "skill",
-    "agent",
-    "settings_file"
+    "agent"
   ],
   "$defs": {
     "EventId": {

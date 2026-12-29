@@ -127,6 +127,12 @@ impl FsJournal {
         self.plan_dir(id).join("plan.json")
     }
 
+    /// The plan `id`.
+    pub(crate) fn plan(&self, id: &PlanId) -> Result<PlanRecord, CoreError> {
+        Self::validate_id(id)?;
+        self.read_json(&self.plan_path(id))
+    }
+
     pub(crate) fn backup_path(&self, id: &PlanId, relative: &str) -> PathBuf {
         self.plan_dir(id).join("backups").join(relative)
     }
@@ -159,7 +165,13 @@ impl FsJournal {
     /// Writes `bytes` to `path` through `tmp`, fsync, and rename, so `path`
     /// only ever shows a complete write - the same durability
     /// `fsops::write_file` gives a caller's own files.
-    fn write_through_tmp(&self, path: &Path, tmp: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    fn write_through_tmp(
+        &self,
+        path: &Path,
+        tmp: &Path,
+        bytes: &[u8],
+        mode: Option<u32>,
+    ) -> std::io::Result<()> {
         let relative = |path: &Path| {
             path.strip_prefix(&self.root)
                 .map(Path::to_path_buf)
@@ -178,7 +190,10 @@ impl FsJournal {
         if self.fs.symlink_metadata(&tmp).is_ok() {
             writer.fsops_remove_file(&tmp)?;
         }
-        writer.fsops_write_new_file(&tmp, bytes)?;
+        match mode {
+            Some(mode) => writer.fsops_write_new_file_with_mode(&tmp, bytes, mode)?,
+            None => writer.fsops_write_new_file(&tmp, bytes)?,
+        }
         writer.fsops_fsync_file(&tmp)?;
         writer.fsops_rename(&tmp, &path)?;
         writer.fsops_fsync_dir(&parent)
@@ -186,12 +201,14 @@ impl FsJournal {
 
     /// Writes JSON `bytes` to `path` durably - see [`Self::write_through_tmp`].
     fn write_json(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        self.write_through_tmp(path, &path.with_extension("json.tmp"), bytes)
+        self.write_through_tmp(path, &path.with_extension("json.tmp"), bytes, None)
     }
 
-    /// Writes raw `bytes` to `path` durably - see [`Self::write_through_tmp`].
+    /// Writes the raw `bytes` of a backed-up file to `path` durably - see
+    /// [`Self::write_through_tmp`]. Only the owner can read them, because the
+    /// file can hold secrets.
     fn write_bytes(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        self.write_through_tmp(path, &path.with_extension("tmp"), bytes)
+        self.write_through_tmp(path, &path.with_extension("tmp"), bytes, Some(0o600))
     }
 
     fn read_json<T: serde::de::DeserializeOwned>(&self, path: &Path) -> Result<T, CoreError> {

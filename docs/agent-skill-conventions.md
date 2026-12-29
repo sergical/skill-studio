@@ -72,14 +72,14 @@ their invocation controls. Skill Studio implements a subset of these controls.
 [Skill uses](#skill-uses) covers recorded invocations. [Listing evidence](research/harness-listing-evidence.md)
 covers discovery, prompt rendering and session records by client version.
 
-| Agent       | Explicit invocation | Restrict model auto-invoke                                                                                       | Agent setting that hides a skill (Skill Studio reads it)                         |
-| ----------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Claude Code | `/name [args]`      | frontmatter `disable-model-invocation: true` (user only); `user-invocable: false` (model only)                   | `~/.claude/settings.json` → `skillOverrides: {"<name>": "off"}`                  |
-| Codex       | `$name`, `/skills`  | sidecar `agents/openai.yaml` → `policy.allow_implicit_invocation: false`                                         | `~/.codex/config.toml` → `[[skills.config]] path = "…/SKILL.md" enabled = false` |
-| OpenCode    | `/name`             | `disable-model-invocation: true`; `metadata["opencode/autoinvoke"]` overrides it (boolean or number 1/0, v2.2.6) | `permission.skill` in `opencode.json`: `"name": "deny"` (wildcards allowed)      |
-| pi          | `/skill:name`       | frontmatter `disable-model-invocation: true`                                                                     | none                                                                             |
-| Cursor      | `/name`             | frontmatter `disable-model-invocation: true`                                                                     | none                                                                             |
-| Grok Build  | `/name`             | frontmatter `disable-model-invocation: true` in xAI’s published implementation                                   | native `[skills].disabled` exists; Skill Studio does not read it yet             |
+| Agent       | Explicit invocation | Restrict model auto-invoke                                                                                       | Agent setting that hides a skill (Skill Studio reads it)                              |
+| ----------- | ------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Claude Code | `/name [args]`      | frontmatter `disable-model-invocation: true` (user only); `user-invocable: false` (model only)                   | `~/.claude/settings.json` → `skillOverrides: {"<name>": "off"}`                       |
+| Codex       | `$name`, `/skills`  | sidecar `agents/openai.yaml` → `policy.allow_implicit_invocation: false`                                         | `~/.codex/config.toml` → `[[skills.config]]` with `name` or `path`, `enabled = false` |
+| OpenCode    | `/name`             | `disable-model-invocation: true`; `metadata["opencode/autoinvoke"]` overrides it (boolean or number 1/0, v2.2.6) | `permission.skill` in `opencode.json`: `"name": "deny"` (wildcards allowed)           |
+| pi          | `/skill:name`       | frontmatter `disable-model-invocation: true`                                                                     | `~/.pi/agent/settings.json` → `skills: ["!<name>"]`                                   |
+| Cursor      | `/name`             | frontmatter `disable-model-invocation: true`                                                                     | none                                                                                  |
+| Grok Build  | `/name`             | frontmatter `disable-model-invocation: true` in xAI’s published implementation                                   | `~/.grok/config.toml` → `[skills] disabled = ["<name>"]`                              |
 
 Sources: https://code.claude.com/docs/en/skills · https://developers.openai.com/codex/skills ·
 https://opencode.ai/docs/skills/ · https://opencode.ai/v2/docs/skills/ · https://pi.dev/docs/latest/skills ·
@@ -153,27 +153,61 @@ an installer owns the live copy; remove it with `npx skills remove` or
 
 ### Agent settings that hide a skill
 
-Three agents have a setting that hides one skill. "Turn off for <agent>"
-writes it (`ops_agent_switch`), and the same switch takes it out. The scan
-reads it and the skill page shows "Hidden by <agent> setting":
+Every agent but Cursor has a setting that hides a skill. "Turn off for <agent>"
+writes it (`ops_agent_switch`), and the same switch takes it out. No file
+moves. The scan reads the same settings, also entries written by hand, and the
+skill page shows "Hidden by <agent> setting" (`harness_switch`):
 
-- **Claude Code**: `~/.claude/settings.json` → `skillOverrides.<name> = "off"`.
-- **Codex**: `~/.codex/config.toml` → `[[skills.config]] path = "…/SKILL.md" enabled = false`,
-  matched by the skill's canonical SKILL.md path, so one project's copy has its own switch.
-- **OpenCode**: `~/.config/opencode/opencode.json` → `permission.skill.<name-or-glob> = "deny"`.
-- **pi and Cursor**: no such setting. Turn off splits the shared folder and parks the agent's copy.
-- **Grok Build**: its native `[skills]` settings include `disabled` names and `ignore` paths.
-  Skill Studio splits and parks here too. [xAI’s skill configuration](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)
+| Agent       | File                                                                | Entry for a global skill                                 | Name the agent matches                                   |
+| ----------- | ------------------------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------- |
+| Claude Code | `~/.claude/settings.json`                                           | `"skillOverrides": {"x": "off"}`                         | folder                                                   |
+| Codex       | `~/.codex/config.toml`                                              | `[[skills.config]]` with `name = "x"`, `enabled = false` | header, or the folder without one                        |
+| OpenCode    | `~/.config/opencode/opencode.json`                                  | `"permission": {"skill": {"x": "deny"}}`, globs too      | folder                                                   |
+| pi          | `$PI_CODING_AGENT_DIR/settings.json` or `~/.pi/agent/settings.json` | `"skills": ["!x"]`, globs too                            | folder (measured with pi 1.12.0)                         |
+| Grok Build  | `$GROK_HOME/config.toml` or `~/.grok/config.toml`                   | `[skills]` with `disabled = ["x"]`                       | header in lower case with dashes; the folder without one |
 
-Claude Code and OpenCode go by name in every project, so Skill Studio sets
-their switch for global copies only. Skill Studio does not write a file that
-chezmoi renders whole, a link, a read-only file or `opencode.jsonc`: it names
-the line to add. A chezmoi `modify_` script keeps the agent's edits, so its
-file is written. Undo makes the opposite edit, because agents write these
-files too. A skill a setting hides stays hidden after unpark.
-Older builds also wrote these files and, for Claude Code, removed the per-skill
-link. Scans still report those leftovers (`disabled_by`), and the journal still
-loads their events.
+- **One name.** Skill Studio writes only the name from the last column, one for
+  each global copy, so a skill whose header says another skill's folder name
+  does not take that skill along (`SkillCopy::names_for`). When Codex or Grok
+  Build knows two skills by one name, it refuses and names both.
+- **Several copies in Grok Build.** Of the copies with one header name, only the
+  first that Grok reads goes by it; each other goes by its folder name
+  (measured with Grok 1.0.122). Those copies get both entries.
+- **Global copies only.** A name also hides a project's skill of the same name
+  in Claude Code, Codex, OpenCode and Grok Build. pi's own file leaves project
+  copies alone.
+- **Project copies.** Codex can hide one copy by its canonical SKILL.md path
+  (`path = "…/SKILL.md"`), so one project's copy has its own switch. Earlier
+  versions wrote such rows for global copies too; they still count as off, and
+  turning the skill on removes them. For the other agents, turning off a
+  project's copy splits the project's shared folder and parks the agent's copy.
+- **Cursor** has no such setting, and it reads the Claude Code and Codex
+  folders too, so a skill cannot be off for Cursor alone.
+
+Skill Studio does not write a file that chezmoi renders whole, a link, a
+read-only file or `opencode.jsonc`: it names the line to add. A chezmoi
+`modify_` script keeps the agent's edits, so its file is written. History
+records the entries a change took out and put in, and the file. Agents and
+people write these files too, so Undo puts back only what is still as the switch
+left it:
+
+1. The file did not change: it gets its old bytes back.
+2. The list the entry is in did not change: the list gets back what it held, in
+   the old order, and the rest of the file stays. What stands around the list,
+   such as `permission` in OpenCode, is never put back: when it can no longer
+   hold a list, nothing changes and the error says what to put back by hand.
+3. The list changed too: only the switch's own entry goes back. When that entry
+   changed as well, or the skill would not be as before, nothing changes and the
+   error says what to put back by hand.
+
+The old bytes can hold secrets, so they stay in the journal's own folder,
+readable by the user only. Backups expire; without one, Undo starts at step 3.
+
+A skill a setting hides stays hidden after unpark. Older builds also wrote these
+files and, for Claude Code, removed the per-skill link. Scans still report those
+leftovers (`disabled_by`), and the journal still loads their events.
+Sources: [pi's settings](https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/settings.md) ·
+[xAI's skill configuration](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md)
 
 ## Discovery paths
 
@@ -414,7 +448,7 @@ lock (`ExclusiveGuard`). These are the only such writes:
 | Set `skillFolderHash` after a skills.sh update                   | `.skill-lock.json`                                                                                                                                                                                                     | `lock_file.rs`, `set_skill_folder_hash_with_undo`                             |
 | Undo of a dotagents or skills.sh Remove or Update                | Remove: the saved `.skill-lock.json` entry, or the saved `agents.toml` and `agents.lock` sections, keeping other edits. Update: the saved `.skill-lock.json` entry, or the whole saved `agents.toml` and `agents.lock` | `ops.rs` (`restore_event_body`), `lock_file.rs`, `dotagents_saved_entries.rs` |
 | Save a skill listing budget (Agents › What it sees)              | Claude Code `settings.json`, Codex `config.toml`                                                                                                                                                                       | `listing_setting_edit.rs`                                                     |
-| Turn a skill off or on for one agent                             | Claude Code `settings.json`, Codex `config.toml`, OpenCode `opencode.json`                                                                                                                                             | `ops_agent_switch.rs`                                                         |
+| Turn a skill off or on for one agent                             | Claude Code and pi `settings.json`, Codex and Grok Build `config.toml`, OpenCode `opencode.json`                                                                                                                       | `ops_agent_switch.rs`                                                         |
 
 Turning a parked dotagents skill back on keeps no backup to restore; its backup is for
 recovery by hand. Undo of a dotagents park or turn-on runs the opposite move

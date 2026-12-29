@@ -6,9 +6,9 @@ use serde_json::{Number, Value};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventStatus};
 use crate::fsops::{FsOpsError, ReadStamp, Root};
-use crate::identity::{sha256_hex, AgentId, EventId, PlanId, SkillName};
+use crate::identity::{sha256_hex, AgentId, EventId, Fingerprint, PlanId, SkillName};
 use crate::listing_visibility::{chezmoi_source, listing_setting_file};
-use crate::ports::{FileKind, MutationSession, OpContext, PlanStatus, Runtime};
+use crate::ports::{FileKind, Journal, MutationSession, OpContext, PlanStatus, PlanStep, Runtime};
 
 const CONFIG_LIMIT: u64 = 2 * 1024 * 1024;
 
@@ -198,6 +198,86 @@ pub fn save(
     Ok(Some(id))
 }
 
+fn journal(rt: &Runtime) -> crate::journal::FsJournal {
+    crate::journal::FsJournal::new(
+        crate::ops_install::journal_root(&rt.scope.home.lexical),
+        rt.ports.fs.clone(),
+    )
+}
+
+/// What [`write`] replaced, from the journal it kept.
+pub(crate) struct Replaced {
+    /// `None` when there was no file.
+    pub(crate) before: Option<Vec<u8>>,
+    pub(crate) written: Fingerprint,
+}
+
+/// What the change `id` replaced; `None` when the journal does not hold it
+/// any more.
+pub(crate) fn replaced(rt: &Runtime, id: &EventId) -> Option<Replaced> {
+    let journal = journal(rt);
+    let id = PlanId(id.0.clone());
+    let plan = journal.plan(&id).ok()?;
+    plan.steps.into_iter().find_map(|step| match step {
+        PlanStep::WriteFile {
+            backup,
+            written: Some(written),
+            previous_link: None,
+            ..
+        } => Some(Replaced {
+            before: match backup {
+                Some(entry) => Some(journal.read_backup(&id, &entry.relative).ok()?),
+                None => None,
+            },
+            written,
+        }),
+        _ => None,
+    })
+}
+
+/// The allowed folder that holds `file`, and the place of `file` in it.
+fn within_scope<'a>(rt: &'a Runtime, file: &'a Path) -> Result<(Root<'a>, &'a Path), CoreError> {
+    let outside = || invalid("Configuration outside scope");
+    let allowed = file
+        .parent()
+        .and_then(|parent| rt.scope.root_holding(parent))
+        .ok_or_else(outside)?;
+    let root =
+        Root::open(rt.ports.fs.as_ref(), allowed.into()).map_err(|e| invalid(&e.to_string()))?;
+    let relative = file.strip_prefix(allowed).map_err(|_| outside())?;
+    Ok((root, relative))
+}
+
+/// Removes `file`, which held `old`, and finishes the change `id` that the
+/// caller recorded. Refuses when the file changed since it was read.
+pub(crate) fn remove(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    id: &EventId,
+    file: &Path,
+    old: &[u8],
+) -> Result<(), CoreError> {
+    let (root, relative) = within_scope(rt, file)?;
+    let aside = file.with_extension(format!("{}.tmp", id.0));
+    crate::fsops::remove_backed_up_file(
+        &root,
+        relative,
+        &aside,
+        Some(&crate::events::regular_file_fingerprint(old)),
+        |_| Ok(()),
+    )
+    .map_err(|err| match err {
+        FsOpsError::StaleRead { .. } => stale(),
+        _ => CoreError::new(ErrorCode::Io, err.to_string()),
+    })?;
+    root.writer()
+        .fsops_remove_file(&aside)
+        .map_err(|err| CoreError::io(&aside, err))?;
+    session
+        .store
+        .finish(&session.guard, id, EventStatus::Done, None)
+}
+
 /// Writes `next` over `file`, which held `old`, and finishes the change `id`
 /// that the caller recorded. Refuses when the file changed since it was read.
 pub(crate) fn write(
@@ -209,23 +289,9 @@ pub(crate) fn write(
     next: &[u8],
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let parent = file
-        .parent()
-        .ok_or_else(|| invalid("No configuration folder"))?;
-    let allowed = rt
-        .scope
-        .root_holding(parent)
-        .ok_or_else(|| invalid("Configuration outside scope"))?;
-    let root = Root::open(fs, allowed.into()).map_err(|e| invalid(&e.to_string()))?;
-    root.create_dirs(
-        parent
-            .strip_prefix(allowed)
-            .map_err(|_| invalid("Configuration outside scope"))?,
-    )
-    .map_err(|e| invalid(&e.to_string()))?;
-    let relative = file
-        .strip_prefix(allowed)
-        .map_err(|_| invalid("Configuration outside scope"))?;
+    let (root, relative) = within_scope(rt, file)?;
+    root.create_dirs(relative.parent().unwrap_or(Path::new("")))
+        .map_err(|e| invalid(&e.to_string()))?;
     let stamp = match old {
         None => ReadStamp::Absent,
         Some(bytes) => {
@@ -234,17 +300,14 @@ pub(crate) fn write(
         }
     };
     crate::ops_install::ensure_journal_root(rt, &session.guard, fs)?;
-    let journal = crate::journal::FsJournal::new(
-        crate::ops_install::journal_root(&rt.scope.home.lexical),
-        rt.ports.fs.clone(),
-    );
+    let journal = journal(rt);
     let plan = crate::journal::PlanWriter::begin(
         &journal,
         &session.guard,
         PlanId(id.0.clone()),
         rt.ports.clock.now(),
         "agent_settings",
-        allowed.into(),
+        root.path().to_path_buf(),
         Vec::new(),
     )?;
     crate::fsops::write_file_with_create_mode(&root, &plan, relative, next, &stamp, 0o600)
