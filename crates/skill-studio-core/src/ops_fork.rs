@@ -1155,7 +1155,7 @@ fn merge_text(base: &str, mine: &str, theirs: &str) -> String {
 
 /// A pull that waits for someone to resolve it. It sits beside the saved
 /// upstream base, so the skill that agents load stays as it was.
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 struct DraftNote {
     from_commit: String,
     to_commit: String,
@@ -1458,7 +1458,10 @@ pub fn pull_upstream(
             )
             .at(&merged_dir))
         };
-        let edited = saved.filter(|(_, note)| read.as_ref() != Some(&note.written));
+        let (edited, untouched) = match saved {
+            Some((_, note)) if read.as_ref() == Some(&note.written) => (None, Some(note)),
+            saved => (saved, None),
+        };
         let (merged, upstream) = if let Some((files, note)) = edited {
             if note.live != before[0] || note.from_commit != target.record.base_commit {
                 return Err(CoreError::new(
@@ -1522,9 +1525,9 @@ pub fn pull_upstream(
                     mode: file.mode,
                 })
                 .collect::<Vec<_>>();
-            draft_still_as_read()?;
             let merged = merge_files(&base, &local, &upstream, &mut result);
             let open = unresolved(&base, &local, &upstream, &merged);
+            draft_still_as_read()?;
             if !open.is_empty() {
                 let note = DraftNote {
                     from_commit: result.from_commit,
@@ -1533,8 +1536,10 @@ pub fn pull_upstream(
                     written: digest(&merged),
                     kept: result.conflicts,
                 };
-                ops_remove::remove_tree_best_effort(fs, &draft);
-                write_draft(rt, &session.guard, &draft, &note, &merged, &upstream)?;
+                if untouched.as_ref() != Some(&note) {
+                    // This moves an older draft to quarantine, so a late edit is kept.
+                    write_draft(rt, &session.guard, &draft, &note, &merged, &upstream)?;
+                }
                 return Ok(hold(&note.to_commit, open));
             }
             (merged, upstream)
