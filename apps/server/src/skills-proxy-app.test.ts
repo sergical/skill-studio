@@ -12,7 +12,6 @@ import type { AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HTTPException } from "hono/http-exception";
-import { BLOCKED_SOURCES } from "./blocked-sources";
 import {
   createSkillsProxyApp,
   proxyGet,
@@ -31,9 +30,12 @@ afterEach(() => {
 it.each(["/api/v1/skills?view=hot", "/api/v1/skills/search?q=uv"])(
   "drops skills from a blocked source and keeps similar names: %s",
   async (path) => {
-    const [blocked] = [...BLOCKED_SOURCES].filter((source) => source.includes("/"));
-    const similar = [`${blocked}-2`, `x${blocked}`, blocked.split("/")[0]];
-    const data = [blocked.toUpperCase(), ...similar].map((source) => ({ source, slug: "uv" }));
+    const data = [
+      "BuruviQis88/agent-skills-kit",
+      "buruviqis88/agent-skills-kit-2",
+      "xburuviqis88/agent-skills-kit",
+      "someone-else/agent-skills-kit",
+    ].map((source) => ({ source, slug: "uv" }));
     const app = createSkillsProxyApp({
       apiKey: "sk-test",
       fetch: vi.fn().mockResolvedValue(Response.json({ data })),
