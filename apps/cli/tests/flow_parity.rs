@@ -610,8 +610,12 @@ esac
             .as_str()
             .unwrap()
             .to_owned();
+        let draft = std::path::Path::new(&draft).join("SKILL.md");
         let resolved = Fixture::md("editable", "My instructions and the new upstream ones");
-        std::fs::write(std::path::Path::new(&draft).join("SKILL.md"), &resolved).unwrap();
+        // A separator left behind by hand still counts as unresolved.
+        std::fs::write(&draft, format!("{resolved}=======\n")).unwrap();
+        assert_eq!(pull()["data"]["conflicts"], json!(["SKILL.md"]));
+        std::fs::write(&draft, &resolved).unwrap();
         let pulled = pull();
         assert_eq!(pulled["data"]["conflicts"], json!([]), "{pulled}");
         assert_eq!(
@@ -633,6 +637,14 @@ esac
         assert_eq!(reverted["status"], "ok", "{reverted}");
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
+        // Undo also put back the saved upstream, so the same update waits again.
+        let repeated = pull();
+        assert_eq!(
+            repeated["data"]["conflicts"],
+            json!(["SKILL.md"]),
+            "{repeated}"
+        );
+        assert_eq!(repeated["data"]["to_commit"], pulled["data"]["to_commit"]);
         return;
     }
     if flow == "Un-fork" {

@@ -164,7 +164,8 @@ pub struct PackStep {
     pub action: PackStepAction,
     /// Where the step is.
     pub state: PackStepState,
-    /// Relative paths the local fork owner must resolve after pulling.
+    /// Relative paths to resolve in a skipped fork's draft, or that a finished
+    /// pull kept as they were because they have no text to merge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,
@@ -489,7 +490,11 @@ fn pack_update_with_limit(
             .zip(&owners)
             .any(|(step, owner)| owner.method == InstallMethod::Dotagents && step.worked());
         steps.extend(forks);
-        let conflicts: usize = steps.iter().map(|step| step.conflicts.len()).sum();
+        let conflicts: usize = steps
+            .iter()
+            .filter(|step| matches!(step.state, PackStepState::Skipped { .. }))
+            .map(|step| step.conflicts.len())
+            .sum();
         let mut report = action_report(req.dry_run, PackStepAction::Update, steps);
         report.up_to_date = up_to_date.len();
         if !up_to_date.is_empty() {

@@ -100,11 +100,13 @@ pub fn update(
         // One `dotagents install` records one change for all its skills.
         ids.extend(event.filter(|id| !ids.contains(*id)).cloned());
         if !step.conflicts.is_empty() {
-            answer.warnings.push(format!(
-                "Resolve the conflicts in {} ({place}): {}. `pull_upstream` gives the draft to edit.",
-                step.skill,
-                step.conflicts.join(", ")
-            ));
+            let files = step.conflicts.join(", ");
+            let skill = &step.skill;
+            answer.warnings.push(if matches!(step.state, PackStepState::Skipped { .. }) {
+                format!("Resolve the conflicts in {skill} ({place}): {files}. `pull_upstream` gives the draft to edit.")
+            } else {
+                format!("Kept your version in {skill} ({place}), because upstream's cannot be merged: {files}")
+            });
         }
         match &step.state {
             PackStepState::Planned | PackStepState::Done { .. } => answer.changed.push(Change {

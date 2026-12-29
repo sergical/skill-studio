@@ -2608,7 +2608,8 @@ export interface PackStep {
         reason: string;
       };
   /**
-   * Relative paths the local fork owner must resolve after pulling.
+   * Relative paths to resolve in a skipped fork's draft, or that a finished
+   * pull kept as they were because they have no text to merge.
    */
   conflicts?: string[];
   /**

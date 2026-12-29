@@ -778,12 +778,18 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
             // The error names the skill and says why.
             PackStepState::Failed { .. } => {}
         }
-        for path in &step.conflicts {
-            let _ = writeln!(text, "\nResolve in {}: {path}", label(step));
-        }
-        if !step.conflicts.is_empty() && not_run(step) {
-            let pull = command(&format!("fork pull {}", shell_word(&step.skill)));
-            let _ = writeln!(text, "  To see the draft to edit: {pull}");
+        if !step.conflicts.is_empty() {
+            let files = step.conflicts.join(", ");
+            if not_run(step) {
+                let pull = command(&format!("fork pull {}", shell_word(&step.skill)));
+                let _ = writeln!(
+                    text,
+                    "\nResolve in {}: {files}\n  To see the draft to edit: {pull}",
+                    label(step)
+                );
+            } else {
+                let _ = writeln!(text, "\nKept your version in {}: {files}", label(step));
+            }
         }
     }
     let updates = report

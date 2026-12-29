@@ -363,8 +363,8 @@ export async function runBulkUpdate(
           ? `Shares plugin ${sharedTarget.plugin_id} with a skill that failed.`
           : undefined);
       if (error === undefined) {
-        // A skill whose fork pull failed is already in `failed`.
-        if (!forkFailed.has(skill)) succeeded.add(skill);
+        // A skill whose fork pull failed is already in `failed`, and a held one in `conflicted`.
+        if (!forkFailed.has(skill) && !conflicted.includes(skill.name)) succeeded.add(skill);
       } else if (!forkFailed.has(skill)) {
         succeeded.delete(skill);
         result.failed.push({ skill, error });
