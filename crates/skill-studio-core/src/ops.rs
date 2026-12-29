@@ -6939,7 +6939,7 @@ fn restore_event_body(
         if !edit.is_null() {
             let live = crate::lock_file::read_lock_entry_value(
                 fs,
-                &crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+                Path::new(edit["path"].as_str().unwrap_or_default()),
                 edit["skill"].as_str().unwrap_or_default(),
             )?;
             if live.as_ref() == Some(&edit["previous"]) {
@@ -7923,12 +7923,9 @@ fn restore_event_body(
     let _ = session
         .store
         .patch_inverse(&session.guard, &restore_id, mirror_patch);
-    // The `.skill-lock.json` row `ops::remove` saved before the real CLI
-    // dropped it (`SkillsSh` only - see `restore_backup_inverse_with_links_and_lock`'s
-    // own doc), put back the same best-effort way as the harness links
-    // above: an event with no saved row (an old event, or `Dotagents`, whose
-    // row lives in `agents.toml`/`agents.lock` instead) parses to `None`
-    // here and writes nothing.
+    // A remove recorded before removes used `lock_row_undo` saved its global
+    // lock row here; put it back the same best-effort way as the harness links
+    // above. Every other event has none.
     if let Some((skill_name, entry)) = crate::events::parse_restore_lock_entry(inverse) {
         let lock_path = crate::lock_file::lock_file_path(&rt.scope.home.lexical);
         if let Err(error) = crate::lock_file::restore_lock_entry(

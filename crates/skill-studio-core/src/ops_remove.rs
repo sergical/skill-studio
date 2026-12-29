@@ -623,6 +623,7 @@ struct PreparedRemoval {
     links: Vec<PathBuf>,
     cli_folders: Vec<PathBuf>,
     saved_dotagents: Option<crate::dotagents_saved_entries::SavedEntries>,
+    lock_undo: Option<crate::lock_file::LockRowUndo>,
     quarantine_target: Option<PathBuf>,
 }
 
@@ -943,21 +944,26 @@ fn prepare_removal(
         .entries
         .first()
         .and_then(|e| e.fingerprint.as_ref());
-    let lock_entry = if deployment.owner_kind == LifecycleOwnerKind::SkillsSh {
-        let lock_path = crate::lock_file::lock_file_path(&rt.scope.home.lexical);
-        crate::lock_file::read_lock_entry_value(fs, &lock_path, &skill.name.0)?
+    let lock_undo = if deployment.owner_kind == LifecycleOwnerKind::SkillsSh {
+        let lock = crate::lock_file::LockRowUndo::before_write(
+            fs,
+            &rt.scope.home.lexical,
+            &deployment.root.scope,
+            &skill.name.0,
+        )?;
+        lock.previous.is_some().then_some(lock)
     } else {
         None
     };
-    let mut inverse = crate::events::restore_backup_inverse_with_links_and_lock(
+    let mut inverse = crate::events::restore_backup_inverse_with_links(
         &deployment.path,
         pre_fingerprint,
         None,
         &link_targets,
-        lock_entry
-            .as_ref()
-            .map(|entry| (skill.name.0.as_str(), entry)),
     );
+    if let Some(lock) = &lock_undo {
+        inverse["lock_row_undo"] = serde_json::json!(lock);
+    }
     if let Some(saved) = &saved_dotagents {
         inverse["dotagents_saved_entries"] = serde_json::json!(saved);
     }
@@ -1018,6 +1024,7 @@ fn prepare_removal(
         links,
         cli_folders,
         saved_dotagents,
+        lock_undo,
         quarantine_target,
     })
 }
@@ -1033,6 +1040,7 @@ fn finish_removal(
     let fs = rt.ports.fs.as_ref();
     let write_result = remove_and_link(rt, session, fs, &removal, cli_run);
     let mut saved_dotagents = removal.saved_dotagents.take();
+    let lock_undo = removal.lock_undo.take();
     let PreparedRemoval {
         id, cli_folders, ..
     } = &removal;
@@ -1073,6 +1081,17 @@ fn finish_removal(
             None => Ok(()),
         });
     if let Err(e) = write_result {
+        // The CLI drops the lock row last, so a failed call can leave it. Undo
+        // expects the row as it is now.
+        if let Some(mut lock) = lock_undo {
+            lock.expected = crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)
+                .unwrap_or_default();
+            let _ = session.store.patch_inverse(
+                &session.guard,
+                id,
+                serde_json::json!({ "lock_row_undo": lock }),
+            );
+        }
         if unchanged {
             // Nothing was deleted, so Undo has nothing to put back.
             let _ = session.store.patch_payload(
