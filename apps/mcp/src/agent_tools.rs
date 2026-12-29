@@ -49,7 +49,9 @@ use skill_studio_core::{CoreError, RuntimeScope};
 
 use skill_studio_host::read_through_lease::{DryRunLeases, ReadThroughLeases, BUSY_READ_NOTE};
 
-use crate::{build_runtime, scope, with_tool_progress, LookupCancellation, SkillStudioServer};
+use crate::{
+    build_runtime, read_scan_memo, scope, with_tool_progress, LookupCancellation, SkillStudioServer,
+};
 
 /// `_meta` of the `overview` tool: Claude Code loads its definition at
 /// start instead of on a tool search, since every job starts there.
@@ -94,7 +96,7 @@ fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Valu
 }
 
 /// The cancel token of a call that may wait on a source, else none.
-fn call_cancel(context: &RequestContext<RoleServer>) -> Arc<dyn CancelToken> {
+pub(crate) fn call_cancel(context: &RequestContext<RoleServer>) -> Arc<dyn CancelToken> {
     context
         .extensions
         .get::<Arc<LookupCancellation>>()
@@ -180,6 +182,7 @@ fn run_agent_call<T: AnswerPayload>(
             let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
             if matches!(access, Access::Read { .. }) {
                 rt.ports.leases = leases.clone();
+                rt.ports.scan_memo = Some(read_scan_memo());
             }
             let meta = AnswerMeta {
                 correlation_id: correlation_id.0.clone(),

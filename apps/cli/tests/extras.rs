@@ -198,7 +198,10 @@ fn extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity
 #[test]
 fn extras_reports_each_bad_file_as_unreadable_instead_of_exposing_parser_errors() {
     let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
     for path in [
+        ".claude.json",
         ".claude/settings.json",
         ".codex/config.toml",
         ".config/opencode/opencode.jsonc",
@@ -208,10 +211,17 @@ fn extras_reports_each_bad_file_as_unreadable_instead_of_exposing_parser_errors(
     ] {
         write(home.path(), path, "SECRET_INVALID_CONFIG");
     }
-    let cli = headless::cli(home.path(), &["extras"]);
+    let cli = headless::cli(
+        home.path(),
+        &["extras", "--project", project.to_str().unwrap()],
+    );
     assert_eq!(cli["operation"], "extras");
     let rows = cli["data"]["entries"].as_array().unwrap();
-    assert_eq!(rows.len(), 6);
+    // `.claude.json` also holds project servers, so the project reports it too.
+    assert_eq!(rows.len(), 8, "{rows:?}");
+    assert!(rows
+        .iter()
+        .any(|row| row["scope"] == "project" && row["harness"] == "claude-code"));
     assert!(rows
         .iter()
         .all(|row| row["status"] == "unreadable" && row["name"].is_null()));

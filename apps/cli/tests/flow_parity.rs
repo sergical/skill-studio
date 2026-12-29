@@ -403,7 +403,14 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     } else {
         "editable"
     };
-    let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    if matches!(
+        flow,
+        "Pull fork upstream" | "Update a pack with a local fork"
+    ) {
+        // A fork cut from a pinned commit still takes later updates.
+        manifest += &["ref = \"", sha.trim(), "\"\n"].concat();
+    }
     let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     if !retry_add {
         std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
@@ -436,7 +443,7 @@ case " $* " in
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) cp "$HOME/saved-lock" agents.lock; cp "$HOME/saved-manifest" agents.toml; case " $* " in *" --ref "*) echo "ref = \"$ref\"" >> agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
+  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
   *) exit 1 ;;
 esac
 "#;
@@ -551,10 +558,10 @@ esac
             assert!(pack["install_command"].is_null(), "{shown}");
             let args = ["pack", "update", source];
             let plan = f.raw_with_env(
-                &[args[0], args[1], args[2], "--dry-run"],
+                &["pack", "update", "--all", "--dry-run"],
                 "update",
                 "pack_update",
-                &json!({"pack":source,"dry_run":true}),
+                &json!({"all":true,"dry_run":true}),
                 &env,
             );
             match f.surface {
@@ -654,6 +661,20 @@ esac
             "{repeated}"
         );
         assert_eq!(repeated["data"]["to_commit"], pulled["data"]["to_commit"]);
+        // Un-fork reinstalls the pulled version, not the one pinned before.
+        std::fs::write(&draft, &resolved).unwrap();
+        assert_eq!(pull()["data"]["conflicts"], json!([]));
+        let reinstalled = f.raw_with_env(
+            &["fork", "undo", "editable"],
+            "unfork",
+            "unfork",
+            &json!({"skill":"editable"}),
+            &env,
+        );
+        assert_eq!(reinstalled["status"], "ok", "{reinstalled}");
+        let manifest = std::fs::read_to_string(agents.join("agents.toml")).unwrap();
+        let version = pulled["data"]["to_commit"].as_str().unwrap();
+        assert!(manifest.contains(version), "{manifest}");
         return;
     }
     if flow == "Un-fork" {

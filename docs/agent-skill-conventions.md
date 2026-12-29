@@ -351,7 +351,9 @@ CLI/MCP result. An unrelated upstream change keeps the original branch or tag. I
 back the local edits. The owner needs access to its source to reinstall.
 
 Pull compares the saved upstream folder, the local copy and the latest version
-at the fork's declared Git ref. Files changed on just one side keep those changes.
+at the fork's declared Git ref. A ref that is a full commit ID never moves, so a
+fork cut from one follows the default branch, and each pull moves the pin that
+Un-fork reinstalls at. Files changed on just one side keep those changes.
 When both sides change the same text file, Pull merges it line by line. A binary
 conflict keeps the local file. A deletion conflicting with an edit keeps the edited
 file.

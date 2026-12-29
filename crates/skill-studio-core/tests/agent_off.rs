@@ -20,7 +20,9 @@ use skill_studio_core::dto::{
 };
 use skill_studio_core::error::ErrorCode;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, DeploymentId, LifecycleOwnerKind, RootKind, SkillName};
+use skill_studio_core::identity::{
+    sha256_hex, AgentId, DeploymentId, LifecycleOwnerKind, RootKind, SkillName,
+};
 use skill_studio_core::ops;
 use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent};
 use skill_studio_core::ops_materialize::{convert_root_then_turn_off, ConvertThenTurnOffRequest};
@@ -91,10 +93,9 @@ fn project_in(home: &Path) -> PathBuf {
 
 /// Where a parked pi copy from `project` goes.
 fn parked_pi_slot(home: &Path, project: &Path) -> PathBuf {
-    use sha2::{Digest, Sha256};
     let project = std::fs::canonicalize(project).unwrap();
-    let digest = Sha256::digest(project.to_string_lossy().as_bytes());
-    let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    let digest = sha256_hex(project.to_string_lossy().as_bytes());
+    let hex = &digest[..12];
     home.join(".agents/skills-parked/projects")
         .join(format!("app-{hex}"))
         .join("pi")
