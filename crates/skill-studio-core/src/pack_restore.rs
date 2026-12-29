@@ -12,14 +12,14 @@ use crate::identity::{AgentId, EventId, RootScope, SkillName};
 use crate::install_targets;
 use crate::ops::Operation;
 use crate::pack_action::{PackActionReport, PackStep, PackStepAction, PackStepState};
-use crate::ports::{FileKind, MutationSession, OpContext, ProcessSpec, Runtime};
+use crate::ports::{FileKind, MutationSession, OpContext, Runtime};
 
 /// Restore the project copy of a pack without changing global installations.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PackRestoreRequest {
     /// A project in the runtime scope.
     pub project_path: PathBuf,
-    /// Agent folders to link. Empty selects the shared folder used by Universal agents.
+    /// Agent folders to link (`claude-code`, `codex`, ...). Empty selects the shared folder used by Universal agents.
     #[serde(default)]
     pub agents: Vec<AgentId>,
     /// Preview without writing to the selected project or recording an event.
@@ -430,18 +430,12 @@ fn run_owner(
         ]);
     }
     let output = spawner.run(
-        &ProcessSpec {
-            program: "npx".into(),
-            args,
-            cwd: Some(project.to_owned()),
-            env: crate::skills_cli_agents::cli_environment(&rt.scope),
-            timeout_ms: 120_000,
-        },
+        &crate::skills_cli_agents::owner_tool_process(rt, args, Some(project.to_owned())),
         ctx.cancel.as_ref(),
     )?;
     if output.status != Some(0) || output.timed_out {
         return Err(crate::ops_update::cli_failure(
-            &format!("npx skills {command}"),
+            &format!("skills {command}"),
             &output,
         ));
     }

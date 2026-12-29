@@ -1,8 +1,9 @@
 //! Structured logs with fixed message bodies and bounded attributes.
 
+use super::application_metrics::rounded_down;
 use super::Surface;
 
-/// Reports the first desktop inventory's counts.
+/// Reports the size range of the first desktop inventory.
 pub fn record_desktop_startup(
     elapsed: std::time::Duration,
     skills: usize,
@@ -18,9 +19,9 @@ pub fn record_desktop_startup(
     .capture();
     sentry::logger_info!(
         surface = "desktop",
-        skills = skills as u64,
+        skills = rounded_down(skills) as u64,
         agents = agents as u64,
-        projects = projects as u64,
+        projects = rounded_down(projects) as u64,
         "Desktop inventory loaded"
     );
 }

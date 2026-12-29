@@ -5,6 +5,20 @@ it, did the agent see its description, and is anything broken. Every page
 answers one of them, in the same words and the same shapes as the others.
 Read this before you add a page, a card or a string.
 
+## Before you design
+
+- Write one line for the page's or list's purpose and one for what a person must
+  see at a glance. Derive the spacing and the variants from those lines, not
+  from the layout that is there now.
+- Reuse the cells, chips and markers of the sibling pages. The dashboard, the
+  lists and the matrix share one vocabulary. Let color and icons carry the
+  meaning, and keep what a person needs in order to act on the page (see
+  Tooltips below).
+- Judge each screenshot by eye: is it centred, balanced and aligned with its
+  neighbours? Measurements that pass do not answer that.
+- Never ask for a skills.sh API key in the app. The store works through the
+  hosted proxy; `skills_sh_api_key` in the settings file is for developers.
+
 ## Words
 
 Use these words in every string a person reads. Code identifiers may keep
@@ -67,6 +81,8 @@ Use [agentDisplayName](../../packages/lib/src/agent-setup.ts) for an agent ID an
 [deploymentDisplayName](../../packages/lib/src/skill-coverage.ts) for a saved label.
 Grok Build Desktop and Grok Build Terminal have separate settings. Keep their
 existing IDs (`cursor` and `grok-build`) when reading and writing those settings.
+The first-run screen shows them as one choice, Grok Build, because people install
+one product; it keeps or removes both IDs together.
 
 ## Headlines name the consequence
 
@@ -202,6 +218,8 @@ Go to list shows the same places as the sidebar.
   icon-only button, the text an ellipsis cut, one fact the row has no room
   for (a path, what the problem causes). It never repeats the row.
 - Text that fits gets no tooltip.
+- An info icon holds the detail behind a choice whose label already says what it
+  does. It opens after 100 ms and stays open on click (`delay`, `closeOnClick`).
 - Nothing is only in a tooltip that a person needs in order to act. The page
   the row opens says it in full.
 - A row as wide as its list opens its tooltip under the row's start, beside

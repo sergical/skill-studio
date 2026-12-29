@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "skills": {
-      "description": "Only these skills; empty means all.",
+      "description": "Only these skills, by the name of the folder that holds `SKILL.md`;\nempty means all.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/SkillName"

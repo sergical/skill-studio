@@ -47,6 +47,7 @@ fn basic_scan_timing(tag: &str) -> skill_studio_core::timing::OpTiming {
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     let scope = scope_for("basic", &home);
     let rt = Runtime::new(&scope, ports).expect("runtime");

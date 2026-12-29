@@ -44,7 +44,8 @@ DTO schemas.
 - Repeat `--project <dir>` to name projects. Live scopes with no explicit
   projects use `HostProjectDiscovery`.
 
-When no choice is saved, the CLI sends crash reports and anonymized traces.
+When no choice is saved, the CLI sends crash reports, anonymized traces and
+anonymous usage counts.
 With telemetry on, agents can also send written feedback to the Skill Studio team
 through Sentry using `skill-studio feedback` or the MCP tool `send_feedback`, without
 a separate confirmation from Skill Studio.
@@ -52,7 +53,8 @@ A choice saved in the app, or with `skill-studio telemetry off`, stays off.
 `skill-studio telemetry on` turns it back on, and `skill-studio telemetry status`
 prints the live answer. Set `SKILL_STUDIO_TELEMETRY` to `0` or `false`,
 `DO_NOT_TRACK=1`, or `CI` to turn telemetry off for that process. The first
-run that sends prints one line on stderr. Other values of
+run that sends prints one line on stderr, and usage counts start after it, also
+when an agent runs the CLI and gets that line. Other values of
 `SKILL_STUDIO_TELEMETRY` leave the saved setting in effect.
 
 ## Output
@@ -151,7 +153,7 @@ human-readable output prints that ID on stderr. Pass it to
 | 130  | `status: "error"`, `code: "cancelled"`.                                                                                                                                             |
 | 141  | The reader closed the output pipe first, as in `skill-studio scan \| head`. The command stops without an error message, like a Unix tool that SIGPIPE ends.                         |
 
-A batch that updates some skills and fails on others exits 4. When every update fails, the first failure determines the exit status. Each failed item has its own `error`. The envelope’s `errors` list names each failed skill.
+A batch with a failed skill exits 4 if the update ran successfully for at least one other skill, even if it changed nothing. If it did not, for example because the others were skipped for local edits, the first failure determines the exit status. The envelope’s `errors` list names each failed skill. In `data`, a failed step has its `code` and `reason` under `state`; with `--method`, a failed item has its own `error`.
 
 See [result status](../../crates/skill-studio-core/src/ops.rs) and
 [error codes](../../crates/skill-studio-core/src/error.rs) for the full rules.

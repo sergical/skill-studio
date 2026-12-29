@@ -18,18 +18,21 @@ pnpm run tauri dev
 
 ## Local gate
 
-Before you open a pull request, run the full gate:
+Before you open a pull request, run the quick checks and the Rust tests for
+what you changed. CI runs the full suite on every pull request, on Linux, so
+run a macOS-only test yourself when you change what it covers.
 
 ```bash
-pnpm run check
+pnpm run check:fast
+cargo test --workspace --all-features <test name>
 ```
 
 `pnpm install` turns on two git hooks. `.githooks/pre-commit` checks the format and
 lint of what the commit will contain (`bun fmt --check --staged`, `bun lint
 --staged`, rustfmt on each staged Rust file) and changes nothing. `.githooks/pre-push` runs
-`pnpm run check:fast`, which is the gate without the Rust tests. When Rust
-changed, it runs the full gate and the contract snapshots. When a workflow
-changed, it also runs zizmor. CI runs everything.
+`pnpm run check:fast`, which is every check except the Rust tests and the
+contract snapshots. When a workflow changed, it also runs zizmor. CI runs
+everything.
 
 For a small change, the scoped commands below are faster. Run the ones that
 match what you touched:
@@ -42,8 +45,8 @@ pnpm run format:check
 
 # Rust
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-features --all-targets -- -D warnings
+cargo test --workspace --all-features
 ```
 
 CI runs the same checks (job `test` from `rust.yml`, job `check` from
@@ -63,9 +66,8 @@ CI runs the same checks (job `test` from `rust.yml`, job `check` from
 
 ## Commit and pull request titles
 
-Use [Conventional Commits](https://www.conventionalcommits.org/), for
-example `feat(cli): add the outdated command` or `fix(desktop): repair the
-park toggle`. Run `git log` to see recent examples from this repository.
+Say in one plain sentence what changes for the user, for example `Suggest the
+right skill when a name is mistyped`. Run `git log` to see recent examples.
 
 ## Test rule
 

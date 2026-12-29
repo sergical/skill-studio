@@ -53,6 +53,7 @@ fn ports_with(fs: Arc<dyn ScopeFs>, leases: Arc<dyn LeaseProvider>) -> Ports {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     }
 }
 

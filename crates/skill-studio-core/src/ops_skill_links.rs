@@ -34,7 +34,7 @@ const MAX_DEPTH: usize = 16;
 pub struct SkillLinksRequest {
     /// Only links from or to this skill.
     pub skill: Option<String>,
-    /// Only this agent's view.
+    /// Only this agent's view (`claude-code`, `codex`, ...).
     pub agent: Option<AgentId>,
     /// Only Needs and Hands off links that do not work for some agent.
     pub missing_only: bool,
@@ -501,8 +501,8 @@ pub(crate) fn agent_loads_copy(d: &DeploymentDto, facts: &HarnessFacts) -> bool 
 }
 
 /// Turned off for this agent: by a setting that agent owns, by Skill Studio
-/// moving it aside, or as a disabled reader of a shared copy.
-fn off_for(d: &DeploymentDto, facts: &HarnessFacts) -> bool {
+/// moving it aside, or as a disabled reader of a folder it does not own.
+pub(crate) fn off_for(d: &DeploymentDto, facts: &HarnessFacts) -> bool {
     d.disabled_by
         .is_some_and(|by| disables_reader(by, &facts.id))
         || d.disabled_readers.contains(&facts.id)

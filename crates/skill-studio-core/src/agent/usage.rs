@@ -52,7 +52,8 @@ pub struct UsageRequest {
     /// Compare agents: each skill's uses per agent, how its list shows the
     /// skill, and advice. Includes unused skills.
     pub compare: bool,
-    /// With `compare` and this agent: skills it did not use.
+    /// With `compare` and this agent (`claude-code`, `codex`, ...): skills it
+    /// did not use.
     pub not_used_by: Option<AgentId>,
     /// Also list the recent sessions with the skills each used and the
     /// skills it may have missed.

@@ -54,7 +54,7 @@ Cursor, VS Code, Gemini CLI, Claude Desktop and other clients: see the [MCP docs
 
 ## Privacy
 
-Skill Studio runs on your Mac without an account. With telemetry on, it sends crash reports and performance timings. Agents can also send written feedback through Sentry without a separate confirmation. Run `skill-studio telemetry off` to turn all three off.
+Skill Studio runs on your Mac without an account. With telemetry on, it sends crash reports, performance timings and anonymous usage counts. Agents can also send written feedback through Sentry without a separate confirmation. Run `skill-studio telemetry off` to turn all of them off. [What it sends](https://useskillstudio.com/docs/privacy/).
 
 ## License
 

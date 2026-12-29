@@ -13,13 +13,12 @@ import { invokeErrorMessage } from "../../lib/skill-command-error";
 import {
   isLiveCopy,
   lifecycleTargetForDeployment,
-  lifecycleTargetForSkill,
+  lifecycleTargetForPark,
   parkEveryAgentPlan,
   skillRemovalBlockedReason,
   skillRemovalChoices,
   pullForkAndUpdatePlugins,
   skillHasManagedUpdate,
-  skillRemovalEmptiesSkill,
   skillUpdateOwnerTargets,
   updateSkillPluginsWithToasts,
 } from "../../lib/skill-lifecycle-target";
@@ -37,6 +36,8 @@ import { useAppStore } from "../../store/appStore";
 import type { SkillCommands } from "../../store/skillCommands";
 import { useGuardedSkillUpdate } from "../../hooks/useGuardedSkillUpdate";
 import { gitWarningText } from "./skill-location-helpers";
+import { removeFromSkillPage } from "../SkillList/skill-removal";
+import type { RemovalPage } from "../SkillList/skill-removal";
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
 
 /**
@@ -95,15 +96,6 @@ export function headerUpdateLabel(
 ): "Pull latest" | "Update" | null {
   if (skill.update_owner_ids.length === 0) return null;
   return skill.source_kind === "fork" && skillHasManagedUpdate(skill) ? "Pull latest" : "Update";
-}
-
-/**
- * The header Remove button's success toast: "Removed" plus the skill name,
- * not "Updated N deployments" (unit 3.9b) - `removeSkill` takes exactly one
- * deployment off disk, so a deployment count has nothing to count.
- */
-function removeSuccessToast(skillName: string): Omit<Toast, "id"> {
-  return { type: "success", title: "Removed", message: skillName };
 }
 
 type GitCheck = (target: LifecycleTarget) => Promise<Pick<ParkCheck, "git_tracked">>;
@@ -370,13 +362,12 @@ export interface SkillPageActions {
  */
 export function useSkillPageActions(
   skill: InstalledSkill | null,
-  onRemoveComplete: () => void,
+  page: RemovalPage,
 ): SkillPageActions {
   const addToast = useAppStore((state) => state.addToast);
   const forkSkill = useAppStore((state) => state.forkSkill);
   const openSkillPath = useAppStore((state) => state.openSkillPath);
   const pullForkUpstream = useAppStore((state) => state.pullForkUpstream);
-  const removeSkill = useAppStore((state) => state.removeSkill);
   const unforkSkill = useAppStore((state) => state.unforkSkill);
   const updatePlugin = useAppStore((state) => state.updatePlugin);
   const [copied, setCopied] = useState(false);
@@ -385,7 +376,6 @@ export function useSkillPageActions(
   const [isPulling, setIsPulling] = useState(false);
   const [isUnforking, setIsUnforking] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
-  const [isRemoving, setIsRemoving] = useState(false);
   const guard = useGuardedSkillUpdate();
 
   if (!skill) {
@@ -465,7 +455,7 @@ export function useSkillPageActions(
     );
     if (!confirmed) return;
     await runAction(addToast, setIsUnforking, "Un-fork failed", async () => {
-      await unforkSkill(lifecycleTargetForSkill(skill, "global"));
+      await unforkSkill(lifecycleTargetForPark(skill));
       addToast({
         type: "success",
         title: "Un-forked",
@@ -481,7 +471,7 @@ export function useSkillPageActions(
     runAction(addToast, setIsPulling, "Pull upstream failed", () =>
       pullForkAndUpdatePlugins(
         skill,
-        () => pullForkUpstream(lifecycleTargetForSkill(skill, "global")),
+        () => pullForkUpstream(lifecycleTargetForPark(skill)),
         addToast,
         updatePluginInstall,
       ),
@@ -499,14 +489,7 @@ export function useSkillPageActions(
       okLabel: choice.label,
     });
     if (!confirmed) return;
-    await runAction(addToast, setIsRemoving, "Remove failed", async () => {
-      await removeSkill(choice.preview.target);
-      // The user may have moved on to another page, with a draft in it, while this ran.
-      const shown = useAppStore.getState().activeView;
-      const isShown = shown.kind === "skill" && shown.name === skill.name;
-      if (isShown && skillRemovalEmptiesSkill(skill, choice.selection)) onRemoveComplete();
-      addToast(removeSuccessToast(skill.name));
-    });
+    removeFromSkillPage(skill, choice, page);
   };
 
   let primaryAction: SkillPageAction | null = null;
@@ -528,7 +511,7 @@ export function useSkillPageActions(
     key: choice.key,
     label: choice.label,
     run: () => void doRemove(choice),
-    busy: isRemoving,
+    busy: false,
   }));
 
   return {

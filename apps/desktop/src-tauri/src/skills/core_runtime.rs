@@ -144,6 +144,15 @@ pub(super) fn build_runtime_for_projects(projects: &[PathBuf]) -> Result<Runtime
     build_runtime_for_projects_at(&home, &data_root(), dirs, projects)
 }
 
+/// `rt` for a command that only reads: its scan opens only the skill folders
+/// that changed since the app last read them. A write, a dry run, a repair
+/// proposal or a confirm step must not use it: a change is planned on facts
+/// read from disk in the same call.
+pub(super) fn for_read_only_command(mut rt: Runtime) -> Runtime {
+    rt.ports.scan_memo = Some(super::skill_refresh::desktop_scan_memo());
+    rt
+}
+
 /// An explicitly selected folder may belong to a teammate who has never opened it in an agent.
 pub(super) fn build_runtime_write_in_project(project: &Path) -> Result<Runtime, String> {
     let home = dirs::home_dir().ok_or("Could not find home directory")?;
@@ -225,6 +234,14 @@ pub fn build_runtime_detect() -> Result<Runtime, String> {
             .with_probe_cache(data.join("cache/version-probes.json")),
     ));
     Ok(runtime)
+}
+
+/// Gives later installs, updates and removals a skills CLI that starts without
+/// `npx`. The refresh loop starts it once, on its own thread, after the first scan.
+pub(super) fn keep_own_skills_cli() {
+    let tools = skill_studio_host::LoginShellToolLookup::new();
+    let spawner = skill_studio_host::RealProcessSpawner::with_search_path(tools.dirs().to_vec());
+    skill_studio_host::keep_own_skills_cli(&data_root(), &tools, &spawner);
 }
 
 /// Keeps the core code until the timed command sends its fixed telemetry fields.

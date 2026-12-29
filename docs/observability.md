@@ -1,6 +1,6 @@
 # Launch monitoring
 
-[Skill Studio launch dashboard](https://sergtech.sentry.io/dashboards/10949005/) covers the four Skill Studio projects in production. It shows crash-free sessions, errors per minute, p75 and p95 latency for user operations, MCP calls and child processes, npx failure rate, time to usable inventory, and MCP response sizes. Empty widgets need traffic on a version that emits their signal. The [dashboard definition](observability/launch-dashboard.json) can be reapplied with `sentry api /organizations/sergtech/dashboards/10949005/ -X PUT --input docs/observability/launch-dashboard.json`.
+[Skill Studio launch dashboard](https://sergtech.sentry.io/dashboards/10949005/) covers the four Skill Studio projects in production. It shows crash-free sessions, errors per minute, p75 and p95 latency for user operations, MCP calls and child processes, npx and skills CLI failure rate, time to usable inventory, and MCP response sizes. Empty widgets need traffic on a version that emits their signal. The [dashboard definition](observability/launch-dashboard.json) can be reapplied with `sentry api /organizations/sergtech/dashboards/10949005/ -X PUT --input docs/observability/launch-dashboard.json`.
 
 ## Coverage
 
@@ -17,9 +17,21 @@ The left side of each arrow describes the v0.4.2 configuration. The right side d
 
 All four Sentry projects have server-side IP scrubbing and default data scrubbing enabled.
 
-CLI and MCP telemetry is on when no choice is saved, and stays off for a saved off, `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1`, or `CI`. Desktop telemetry also respects `SKILL_STUDIO_TELEMETRY=0`. Native user actions and opted-in WebView screens are traced at launch volume; native background refresh samples 10%. Marketing keeps page traces and samples 10% of replays, or 100% on error. The local Node proxy is a loopback development adapter. The marketing site's Worker forwards the browser envelopes and serves assets.
+CLI and MCP telemetry is on when no choice is saved. A saved off, `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1` or `CI` turns telemetry off in the desktop app, the CLI and the MCP server. Skill and project counts are rounded down to 0, 1, 10, 50, 200 or 500 before they are sent, because an exact count can tell one Mac from another. Native user actions and opted-in WebView screens are traced at launch volume; native background refresh samples 10%. Marketing keeps page traces and samples 10% of replays, or 100% on error. The local Node proxy is a loopback development adapter. The marketing site's Worker forwards the browser envelopes and serves assets.
+
+The marketing site counts clicks in `skill_studio.site.download` (`chip`: `apple_silicon` or `intel`) and `skill_studio.site.copy_command` (`command`: `trial_prompt`, `cli_demo`, `listing`, `mcp_setup_prompt`, `docs_code` or `docs_prompt`). They count clicks, not finished downloads or people.
 
 Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DSN` from GitHub repository variables. Local builds accept the same variables at runtime. Marketing uses `VITE_SENTRY_DSN` at build time and a matching `SENTRY_DSN` in its tunnel Worker. The API Worker reads its own `SENTRY_DSN` binding. Debug-file uploads use a separate auth token.
+
+### Usage counts
+
+`skill_studio.usage.week_active` counts each surface once per week (Monday, UTC), after a CLI command, an MCP tool call, or a click or key press in the app. Attributes: `surface`, `weeks_since_first_use` (`0`, `1`, `2`, `3`, `4-7`, `8+`), `first_this_week` and `internal`. There is no ID: the Mac keeps its first week in `usage.json` in the data folder and sends only the distance to it. Each count has a trace of its own, so a query cannot join it to the command that caused it. Its time, release and architecture are still visible, as for any metric.
+
+- Active Macs in a week: sum where `first_this_week` is true.
+- Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.
+- Leave out our own Macs: filter `internal` to false. Run `skill-studio telemetry internal` once on each Mac of someone who works on Skill Studio. It is hidden from `--help`.
+- The first week of a Mac that used Skill Studio before counts existed comes from the creation date of its data folder.
+- Homes under the system's temporary folder, CLI runs with `--home` or `--fixture`, and MCP servers with `SKILL_STUDIO_HOME` or `SKILL_STUDIO_FIXTURE` send no counts.
 
 ## Alerts
 
@@ -54,8 +66,8 @@ The native binaries ran with telemetry enabled in a disposable home. The desktop
 | Desktop WebView | [WebKit error](https://sergtech.sentry.io/issues/7877807830/events/077cf9faffbc4cd395b1311d346c78d7/) · [screen trace](https://sergtech.sentry.io/explore/traces/trace/0cf91798b23740b286b87d9e1981cb82/)        | WebKit captured the browser SDK items at the IPC boundary. The native bridge forwarded them. Sentry resolved the test source at line 15 and returned seven spans, one log and one screen-open count. |
 | CLI             | [History error](https://sergtech.sentry.io/issues/7877800109/events/87bdb373872e467b8b948e04a87a4540/) · [events trace](https://sergtech.sentry.io/explore/traces/trace/60f3f6392efd2ae9e7c494cb3994af9b/)       | Two spans, one failure log and a 7.67 ms CLI duration.                                                                                                                                               |
 | MCP             | [Tool error](https://sergtech.sentry.io/issues/7877800109/events/0f279145939749f1a3d349a92ae16be5/) · [list_events trace](https://sergtech.sentry.io/explore/traces/trace/c43af5ef9a7ab1d03a477bfacd274fcb/)     | Two spans, two logs, 5.37 ms tool latency and 1,371 response bytes.                                                                                                                                  |
-| Marketing       | [Missing-root error](https://sergtech.sentry.io/issues/7877780309/events/6357e2491e104e44b5caf2178bf956e6/) · [browser trace](https://sergtech.sentry.io/explore/traces/trace/88e60a3ecbf7469bbebbc216556bbd18/) | Sentry resolved the [site entry point](../packages/marketing/src/main.tsx#L13) in a headless browser run. It returned 19 spans, one log and a 90.3 ms DOM-ready metric.                              |
-| Proxy Worker    | [Upstream 503](https://sergtech.sentry.io/issues/7877785841/events/e408e2189d1b4049857f81cd7bc933c0/) · [request trace](https://sergtech.sentry.io/explore/traces/trace/680b31c5cd094789a09df73b7980af0b/)       | Sentry resolved the bundled Worker's [status check](../apps/server/src/skills-proxy-app.ts#L77). It returned two spans, one log and a 14 ms duration metric.                                         |
+| Marketing       | [Missing-root error](https://sergtech.sentry.io/issues/7877780309/events/6357e2491e104e44b5caf2178bf956e6/) · [browser trace](https://sergtech.sentry.io/explore/traces/trace/88e60a3ecbf7469bbebbc216556bbd18/) | Sentry resolved the [site entry point](../packages/marketing/src/main.tsx) in a headless browser run. It returned 19 spans, one log and a 90.3 ms DOM-ready metric.                                  |
+| Proxy Worker    | [Upstream 503](https://sergtech.sentry.io/issues/7877785841/events/e408e2189d1b4049857f81cd7bc933c0/) · [request trace](https://sergtech.sentry.io/explore/traces/trace/680b31c5cd094789a09df73b7980af0b/)       | Sentry resolved the bundled Worker's [status check](../apps/server/src/skills-proxy-app.ts). It returned two spans, one log and a 14 ms duration metric.                                             |
 
 The CLI also installed a local test skill and tried an offline source. Both calls ran real `npx skills` under the add trace. Sentry reported [5.96 s for the successful call](https://sergtech.sentry.io/explore/traces/trace/c59737c7e237342dd4d20e436f21871c/) and [4.02 s for the failure](https://sergtech.sentry.io/explore/traces/trace/c15033c45b87e873533e92f61c814e01/), with one process failure counted.
 

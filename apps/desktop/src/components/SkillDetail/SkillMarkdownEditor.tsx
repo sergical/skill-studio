@@ -311,6 +311,7 @@ export function SkillMarkdownEditor({
           {/* `relative` paints the transparent textarea above the absolute mark. */}
           <Textarea
             ref={textareaRef}
+            readOnly={isSaving}
             className="relative max-h-[75vh] min-h-[60vh] resize-y rounded-none border-0 bg-transparent dark:bg-transparent px-3 py-2.5 font-mono text-body leading-[1.5] text-text-primary focus-visible:ring-0"
             value={content}
             onChange={(e) => handleContentChange(e.target.value)}

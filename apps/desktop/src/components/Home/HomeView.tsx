@@ -19,6 +19,7 @@ import { Button } from "@skill-studio/ui";
 import { useClientIds } from "../../hooks/useClientRows";
 import { useMcpConnections } from "../../hooks/useMcpConnections";
 import { useAppStore } from "../../store/appStore";
+import { ScanPartialBanner } from "../SkillList/ScanPartialBanner";
 import { FirstScanState, type FirstScanStateProps } from "../SkillList/FirstScanState";
 import { PageShell } from "../Shell/PageShell";
 import { dailyUses, homeAgent, mostUsed } from "./home-agents";
@@ -113,9 +114,10 @@ export function HomeView({
       reading.push(agentDisplayName(id));
     }
   }
-  // Read the agent lists on first paint and completion, not for each batch of uses.
+  // Read the agent lists on first paint, when history completes and after each read of the
+  // skills, not for each batch of uses: with 500 skills that read takes about half a second.
   const { load, retry } = useHomeListing(
-    reading.length ? -1 : (snapshot?.revision ?? 0),
+    reading.length ? -1 : (snapshot?.skills_revision ?? 0),
     active && snapshot !== undefined && Boolean(kept?.length),
   );
   const { connected } = useMcpConnections();
@@ -131,10 +133,16 @@ export function HomeView({
     );
   }
 
+  // Without this, Home says "No skills yet" or "Nothing needs you" about folders it never read.
+  const blockedNotice = snapshot.blocked_folders.length > 0 && (
+    <ScanPartialBanner snapshot={snapshot} />
+  );
+
   // Plugin skills and history count too: a user with only plugins still has a week to report.
   if (snapshot.skills.length === 0 && snapshot.invocations.length === 0)
     return (
       <PageShell title="Home">
+        {blockedNotice}
         <section aria-labelledby="home-empty-title">
           <h2 id="home-empty-title" className="text-heading font-semibold">
             No skills yet
@@ -203,6 +211,7 @@ export function HomeView({
 
   return (
     <PageShell title="Home">
+      {blockedNotice}
       <section aria-label="Your skills at a glance" className={PAGE}>
         <div className={GRID}>
           <div className={LEAD}>

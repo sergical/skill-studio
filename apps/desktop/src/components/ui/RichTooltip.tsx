@@ -17,7 +17,10 @@ import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { createTooltipHandle, Tooltip, TooltipContent, TooltipTrigger } from "@skill-studio/ui";
 import type { TooltipHandle } from "@skill-studio/ui";
 
-interface RichTooltipProps {
+interface RichTooltipProps extends Pick<
+  ComponentProps<typeof TooltipTrigger>,
+  "delay" | "closeOnClick"
+> {
   content: ReactNode;
   children: ReactElement;
 }
@@ -87,14 +90,16 @@ export function RichTooltipScope({ side, align, children }: RichTooltipScopeProp
   );
 }
 
-export function RichTooltip({ content, children }: RichTooltipProps) {
+export function RichTooltip({ content, children, ...trigger }: RichTooltipProps) {
   const handle = useContext(RichTooltipHandleContext);
   if (handle) {
-    return <TooltipTrigger handle={handle} payload={() => content} render={children} />;
+    return (
+      <TooltipTrigger handle={handle} payload={() => content} render={children} {...trigger} />
+    );
   }
   return (
     <Tooltip>
-      <TooltipTrigger render={children} />
+      <TooltipTrigger render={children} {...trigger} />
       <TooltipContent sideOffset={6} className={CONTENT_CLASS}>
         {content}
       </TooltipContent>

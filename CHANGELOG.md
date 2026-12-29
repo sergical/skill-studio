@@ -6,8 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Changed
+
+- Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.
+- Installing, updating and removing skills.sh skills starts about half a second sooner. The app and the MCP server download the `skills` tool from npm once and run that copy instead of starting `npx` each time. `SKILL_STUDIO_AUTO_UPDATE=0` stops the download; a copy that is already there is still used.
+- In the app, a skill you remove leaves the list as soon as you confirm, and the work goes on behind the page. Removing several skills at once is one step instead of one per skill. A message says when it is done and offers Undo; a skill that could not be removed comes back, with the reason.
+
 ### Fixed
 
+- The app asks before an update replaces your edits in a dotagents skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
+- Grok Build counts as reading Cursor's skill folders, `~/.cursor/skills` and a project's `.cursor/skills`, as it does. A global skill that is only there can go off for Grok Build in its own settings. Turning it off for Cursor alone now says that Grok Build reads it too; before, it took the skill from both.
+- An update keeps the manual or automatic setting you chose for a skill. Before, the update skipped the skill as edited, or put the setting back to the author's. A dotagents skill with a changed setting also held back all the others. One undo takes back the update and the setting.
+- Undo of a manual or automatic setting also removes the empty `agents` folder that the setting made. The folder counted as a change to the skill, so Undo of an earlier update refused.
+- When `npx skills remove` stops part way, each skill it did remove is recorded as removed.
+- A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
+- Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.
+- Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
+
+## v0.5.6
+
+### Changed
+
+- The app no longer reloads each time an agent writes to its history. The sidebar showed "Refreshing activity…" every few seconds while agents worked, and Home read everything again. Now a write to agent history with no skill use in it changes nothing on screen, and a skill use updates your counts with no spinner.
+- Your skills show sooner when the app opens. It waits at most 0.25 s for macOS to start watching your skill folders. On a computer with 511 skills and many agents at work, the list came up in 0.76 s instead of 1.57 s.
+- The coverage grid on the Skills page opens much sooner when you have many skills: with 1,000 skills, in 0.08 s instead of 1.5 s.
+- MCP previews of changes to many skills answer sooner: on a computer with 180 skills, a preview of parking 10 took 0.9 s instead of 3.3 s.
+- Agents read about 1,700 fewer tokens of MCP tool descriptions when they connect. The tools and their answers are the same.
+- `skill-studio --help` groups the commands by what you want to do, with a short line for each. Every option says what it does, and the options that all commands share come last. The questions about your library are in `library --help`. `enable` and `disable` still work as other names for `unpark` and `park`, but the help no longer lists them.
+
+### Fixed
+
+- Undo of an update brings back an agent's own copy of the skill. It used to stay overwritten.
+- Undo works when a skill folder contains a link. It was refused.
+- `undo` after `add` also removes the skill's row in the lock file, so nothing warns "folder is missing".
+- Skill use counts include skills that a Claude Code workflow agent reads, and skills read in parts with `sed`.
+- A skill whose `allowed-tools` is a YAML list is no longer reported as broken.
+- Retry in Add skill works more than once.
+- When you update several edited skills at once, the app asks about each one before it replaces your edits. A later question used to replace the one on screen.
+- A broken link no longer counts as a conflicting copy of a skill.
+- MCP `skill_links` gives a long list of links it could not verify in pages, like its other lists.
+- Finishing a Remove no longer closes the page of another skill you have opened.
 - "Update all" counts an edited copy that it kept as is. With one copy updated and one kept, it said "Updated 1 of 1 copies"; now it says "Updated 1 of 2 copies".
 - Activity shows the right counts for a skill named `constructor`.
 
@@ -20,7 +58,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- `skill-studio --help` groups the commands by what you want to do, with a short line for each. Every option says what it does, and the options that all commands share come last. The questions about your library are in `library --help`. `enable` and `disable` still work as other names for `unpark` and `park`, but the help no longer lists them.
 - Setup opens sooner when you have a long agent history.
 - The CLI and MCP return usage reports faster, especially for skills with many supporting files.
 - MCP has one tool to update skills: `update`, with `skills`, a `pack` or `all`. It replaces `pack_update`, `update_all` and the old `update`. The answer names what changed, groups what it skipped by reason, fits in 4 KB, and has one undo handle for the whole call.

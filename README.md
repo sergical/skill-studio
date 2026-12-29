@@ -31,7 +31,7 @@ core.
   install a skill to global or project scope, update one skill or all of them,
   and remove skills you do not need.
 - **Undo.** The Activity view records every change. You can restore most of
-  them. To reverse a park, unpark the skill.
+  them, including a park.
 - **Manage plugins.** Enable, update, or uninstall the Claude Code and Codex
   plugins that ship skills.
 
@@ -50,9 +50,10 @@ Download the DMG for
 or [Intel](https://github.com/sergical/skill-studio/releases/latest/download/Skill-Studio-intel.dmg).
 The app needs macOS 13 or later and updates itself.
 
-Crash reports and performance timings exclude skill names, files and paths.
-With telemetry on, agents can send written feedback through Sentry without a
-separate prompt. Turn both off on the first screen or in **Settings > Telemetry**.
+With telemetry on, Skill Studio sends crash reports, performance timings and
+anonymous usage counts. They have no ID and exclude skill names, contents,
+files, paths, project names and prompts. Agents can also send written feedback
+through Sentry without a separate prompt. Turn both off on the first screen or in **Settings > Telemetry**.
 You can still [send a message from Settings](packages/marketing/src/docs/content/privacy.md#feedback-you-send).
 
 ### CLI
@@ -72,7 +73,7 @@ npm install -g skill-studio
 | `conflicts`           | Find copies of the same skill that do not match                          |
 | `usage`               | Show how often each skill is used                                        |
 | `fix`                 | Repair frontmatter and report remaining problems, including broken links |
-| `doctor`              | Check skill listing budgets for each agent                               |
+| `doctor`              | Check your skills, your tools and each agent's room for descriptions     |
 | `park` / `unpark`     | Turn a skill off or on for every agent (aliases: `disable` / `enable`)   |
 | `turn-off`            | Turn a shared skill off for one agent                                    |
 | `invocation`          | Check or set how a skill can start                                       |

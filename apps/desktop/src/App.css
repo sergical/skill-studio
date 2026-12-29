@@ -382,3 +382,125 @@ details[open] > summary:not([data-own-marker])::before {
     height 220ms,
     box-shadow 200ms !important;
 }
+
+/* Toast layout. Sonner centers the icon and squeezes buttons beside the text, which leaves a long
+   message a narrow column. Here the icon sits on the title's line, and a toast with a message puts
+   its buttons on their own row, so the message gets the full width. */
+[data-sonner-toaster] {
+  /* Sonner sets its 356px inline. */
+  --width: 380px !important;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 8px;
+  padding: 14px 16px;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 20px;
+}
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  :is([data-title], [data-description]) {
+  line-height: 20px;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-icon] {
+  height: 20px;
+  margin-inline: 0;
+  color: var(--color-text-secondary);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="success"] [data-icon] {
+  color: var(--color-success);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="warning"] [data-icon] {
+  color: var(--color-warning);
+}
+[data-sonner-toaster] [data-sonner-toast][data-type="error"] [data-icon] {
+  color: var(--color-destructive);
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-icon] svg {
+  margin-inline: 0;
+}
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]:has([data-description])
+  [data-content] {
+  flex-basis: calc(100% - 24px);
+}
+/* The same shape as the app's small outline button. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
+  height: 28px;
+  padding-inline: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-primary);
+  font-size: var(--text-small);
+  transition: background-color 150ms var(--ease-out-quint);
+}
+/* The second choice is quieter, and beside the first, not across the toast from it. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button][data-cancel] {
+  border-color: transparent;
+  color: var(--color-text-secondary);
+}
+/* `data-sonner-theme` outranks Sonner's own dark fill for this button. */
+[data-sonner-toaster][data-sonner-theme]
+  [data-sonner-toast][data-styled="true"]
+  [data-button][data-cancel]:not(:hover) {
+  background: transparent;
+}
+[data-sonner-toaster][data-sonner-theme]
+  [data-sonner-toast][data-styled="true"]
+  [data-button][data-cancel]:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  [data-button][data-cancel]
+  + [data-button] {
+  margin-left: 0;
+}
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]:not(:has([data-description]))
+  [data-button] {
+  margin-block: -4px;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:hover {
+  background: var(--color-bg-hover);
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button]:active {
+  background: var(--color-bg-tertiary);
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible {
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 2px;
+}
+[data-sonner-toaster]
+  [data-sonner-toast][data-styled="true"]
+  :is([data-button], [data-close-button]):focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--color-border-focus);
+  outline-offset: 1px;
+}
+/* The close button sits in the corner of the toast, not on its edge. */
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:has([data-close-button]) {
+  padding-right: 44px;
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-close-button] {
+  top: 10px;
+  right: 10px;
+  left: auto;
+  width: 28px;
+  height: 28px;
+  transform: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"]:hover [data-close-button]:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-text-primary);
+}

@@ -1,5 +1,6 @@
 //! Read a local fork's merge base and new upstream from the same Git transport as Packs.
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use skill_studio_core::dto::InstallFile;
 use skill_studio_core::error::{CoreError, ErrorCode};
@@ -7,6 +8,7 @@ use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
 use skill_studio_core::pack::skills_cli_folder_hash;
 use skill_studio_core::ports::{CancelToken, ScopeFs};
 
+use crate::pack_remote::PackTree;
 use crate::{GitPackRemote, RealFs};
 
 struct Checkout(PathBuf);
@@ -232,52 +234,29 @@ impl ForkRemote for GitPackRemote {
         revision: &str,
         cancel: &dyn CancelToken,
     ) -> Result<Vec<String>, CoreError> {
-        let (checkout, commit) = self.fetch_commit(url, revision, false, cancel)?;
-        let git = |command: &[&str]| self.git_in(&checkout, url, command, cancel);
-        let is_root = |path: &str| path.is_empty() || path == ".";
-        let folders: Vec<&str> = paths
-            .iter()
-            .copied()
-            .filter(|path| !is_root(path))
-            .collect();
-        if !folders.iter().all(|path| relative(path)) {
-            return Err(invalid("Invalid Git source, skill folder, or ref"));
-        }
-        let mut ids = std::collections::HashMap::new();
-        if !folders.is_empty() {
-            let mut command = vec![
-                "--literal-pathspecs",
-                "ls-tree",
-                "-z",
-                "--format=%(objecttype) %(objectname)%x09%(path)",
-                &commit,
-                "--",
-            ];
-            command.extend(&folders);
-            for row in git(&command)?.split('\0') {
-                if let Some((object, path)) = row.split_once('\t') {
-                    ids.insert(path.to_owned(), tree_id(object));
-                }
-            }
-        }
-        let root = if folders.len() < paths.len() {
-            git(&["rev-parse", &format!("{commit}^{{tree}}")])?
-                .trim()
-                .to_owned()
+        let key = (url.to_owned(), revision.to_owned());
+        let known = self.commit_trees.lock().ok();
+        let known = known.and_then(|known| known.get(&key).cloned());
+        let folders = if let Some(folders) = known {
+            folders
         } else {
-            String::new()
+            let (checkout, commit) = self.fetch_commit(url, revision, false, cancel)?;
+            let git = |command: &[&str]| self.git_in(&checkout, url, command, cancel);
+            let root = git(&["rev-parse", &format!("{commit}^{{tree}}")])?;
+            let listing = git(&["ls-tree", "-r", "-t", "-z", "--full-tree", &commit])?;
+            let folders = Arc::new(PackTree::parse(&listing, root.trim()).folders);
+            if let (true, Ok(mut known)) = (commit == revision, self.commit_trees.lock()) {
+                known.insert(key, folders.clone());
+            }
+            folders
+        };
+        let id = |path: &&str| {
+            let path = path.trim_end_matches('/');
+            folders.get(if path == "." { "" } else { path }).cloned()
         };
         Ok(paths
             .iter()
-            .map(|path| {
-                if is_root(path) {
-                    root.clone()
-                } else {
-                    ids.get(path.trim_end_matches('/'))
-                        .cloned()
-                        .unwrap_or_default()
-                }
-            })
+            .map(|path| id(path).unwrap_or_default())
             .collect())
     }
 }
@@ -287,7 +266,7 @@ pub fn with_remotes(
     mut rt: skill_studio_core::ports::Runtime,
 ) -> skill_studio_core::ports::Runtime {
     if let Some(spawner) = rt.ports.spawner.clone() {
-        let git = std::sync::Arc::new(GitPackRemote::new(spawner));
+        let git = Arc::new(GitPackRemote::new(spawner));
         rt.fork_remote = Some(git.clone());
         rt.pack_remote = Some(git);
     }

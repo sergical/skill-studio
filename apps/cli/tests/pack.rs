@@ -140,6 +140,20 @@ fn pack_show_reports_one_pack_and_names_a_missing_source_on_cli_and_mcp_or_fails
     assert_eq!(skill["name"], "tracked", "{shown}");
     assert_eq!(skill["edited"], true, "{shown}");
 
+    // Only in Claude Code's folder, the skill still has every agent that reads it.
+    std::fs::create_dir_all(home.path().join(".claude/skills")).unwrap();
+    std::fs::rename(
+        home.path().join(".agents/skills/tracked"),
+        home.path().join(".claude/skills/tracked"),
+    )
+    .unwrap();
+    let shown = headless::cli(home.path(), &["pack", "show", "owner/repo"]);
+    assert_eq!(
+        shown["data"]["packs"][0]["skills"][0]["agents"],
+        json!(["claude-code", "cursor", "grok-build", "opencode"]),
+        "{shown}"
+    );
+
     let cli = headless::cli(home.path(), &["pack", "show", "nobody/none"]);
     let mcp = headless::mcp(
         home.path(),

@@ -8,6 +8,7 @@
 // ============================================================================
 
 import {
+  FOLDERS_ALSO_READ,
   agentIdFromDeploymentLabel,
   deploymentDisplayName,
   AGENTS_READING_SHARED_ROOT,
@@ -21,6 +22,8 @@ import {
   HIDDEN_CODE_WHAT,
   homeRelativePath,
   isBlockingSpecViolation,
+  isCopyOffForAgent,
+  isUnresolvedDeployment,
   specViolationSeverity,
   parentDirectory,
 } from "@skill-studio/lib";
@@ -89,7 +92,14 @@ export type LocationAction =
       scopeLabel: string;
       projectPath: string | null;
     }
-  | { kind: "turn-on-agent"; target: LifecycleTarget; agent: AgentId; agentLabel: string }
+  | {
+      kind: "turn-on-agent";
+      target: LifecycleTarget;
+      agent: AgentId;
+      agentLabel: string;
+      /** The plugin the copy came with. */
+      plugin: Deployment["plugin"];
+    }
   | { kind: "remove-scope"; scopeLabel: string; projectPath: string | null }
   | { kind: "remove-deployment"; scopeLabel: string; deployment: Deployment }
   | { kind: "install-again" }
@@ -137,6 +147,8 @@ interface BaseLocationRow {
   level: StatusLevel | null;
   /** `null` for a synthesized reader row - there is no deployment of its own to act on. */
   deployment: Deployment | null;
+  /** Set on a reader row for a copy in another agent's own folder: that copy. */
+  readsFrom?: Deployment;
   /** Exact deployment used by lifecycle actions, including synthesized reader rows. */
   lifecycleTarget: LifecycleTarget;
   switchOn: boolean;
@@ -360,10 +372,20 @@ function offCondition(deployment: Deployment): Condition {
       return hiddenBySetting("opencode", "OpenCode", "denied in", deployment);
     case "claude-skill-overrides":
       return hiddenBySetting("claude-code", "Claude Code", "switched off in", deployment);
+    case "pi-settings":
+      return hiddenBySetting("pi", "pi", "switched off in", deployment);
+    case "grok-config":
+      return hiddenBySetting("grok-build", label, "switched off in", deployment);
     case "claude-link-removed":
       return {
         ...base,
         what: "Off for Claude Code — the link under ~/.claude/skills was removed.",
+        menu: [],
+      };
+    case "claude-plugin-disabled":
+      return {
+        ...base,
+        what: `Off because the ${deployment.plugin?.name ?? "plugin"} plugin is disabled in Claude Code.`,
         menu: [],
       };
     case "studio-moved":
@@ -386,11 +408,44 @@ function offCondition(deployment: Deployment): Condition {
   }
 }
 
-/** Hidden for a synthesized reader row by the agent's own config - Codex and OpenCode only. */
-function readerOffCondition(agent: AgentId, sharedDeployment: Deployment): Condition {
-  return agent === "codex"
-    ? hiddenBySetting("codex", "Codex", "switched off in", sharedDeployment)
-    : hiddenBySetting("opencode", "OpenCode", "denied in", sharedDeployment);
+/** Hidden for a synthesized reader row by the agent's own config. */
+function readerOffCondition(agent: AgentId, copy: Deployment): Condition {
+  const verb = agent === "opencode" ? "denied in" : "switched off in";
+  return hiddenBySetting(agent, agentDisplayName(agent), verb, copy);
+}
+
+/**
+ * A row for each agent with no row yet that reads one of `copies` in another agent's own folder.
+ * An agent that reads two of them gets the one it still has on.
+ */
+function otherFolderReaders(copies: Deployment[], covered: ReadonlySet<string>): LiveLocationRow[] {
+  const readable = copies.filter(
+    (d) => !d.plugin && !isUnresolvedDeployment(d) && d.disabled_by !== "studio-moved",
+  );
+  return [...FOLDERS_ALSO_READ].flatMap(([agent, owners]): LiveLocationRow[] => {
+    if (covered.has(agent)) return [];
+    const read = readable.filter((d) => owners.some((owner) => owner === harnessId(d.agent)));
+    const from = read.find((d) => !isCopyOffForAgent(d, agent)) ?? read[0];
+    if (!from) return [];
+    const isOff = isCopyOffForAgent(from, agent);
+    const conditions = isOff ? [readerOffCondition(agent, from)] : [];
+    return [
+      {
+        kind: "reader",
+        harness: agent,
+        harnessLabel: agentDisplayName(agent),
+        path: from.path,
+        caption: hiddenCaption(conditions) || `Reads ${harnessLabelFromAgent(from.agent)}'s folder`,
+        conditions,
+        level: topLevel(conditions),
+        deployment: null,
+        readsFrom: from,
+        lifecycleTarget: { deployment_id: from.id },
+        switchOn: !isOff,
+        invocation: null,
+      },
+    ];
+  });
 }
 
 /** A global Universal skill Claude Code cannot see: `~/.claude/skills` is a real folder (or missing) with no entry for it. */
@@ -601,8 +656,8 @@ function scopeLabelOf(key: string): string {
 /**
  * Builds every scope block for `skill`'s Locations card: the Universal folder
  * (when it has one), harness/copy/plugin rows, synthesized reader rows for
- * agents that read the Universal folder natively with no deployment of their
- * own, and each row's/folder's dot and tooltip.
+ * agents that read the Universal folder, or another agent's own folder, with
+ * no deployment of their own, and each row's/folder's dot and tooltip.
  */
 function pluginUpdatesFor(skill: InstalledSkill, deployment: Deployment) {
   const pluginId = deployment.plugin?.id;
@@ -611,6 +666,12 @@ function pluginUpdatesFor(skill: InstalledSkill, deployment: Deployment) {
     (target) => target.plugin_id === pluginId,
   );
   return pluginUpdates.length > 0 ? { pluginUpdates } : {};
+}
+
+/** The agents whose own row says how they get the skill. A plugin's skill is another skill, so its
+ * agent reads a folder's one too. */
+function coveredBy(rows: LocationRow[]): Set<string> {
+  return new Set(rows.flatMap((r) => (r.kind === "plugin" ? [] : [r.harness])));
 }
 
 export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
@@ -693,18 +754,15 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
     });
 
     if (shared) {
-      const covered = new Set(rows.map((r) => r.harness));
+      const covered = coveredBy(rows);
       const disabledReaders = new Set(sharedDeployment?.disabled_readers ?? []);
       for (const agent of AGENTS_READING_SHARED_ROOT) {
         if (covered.has(agent)) continue;
         const disabledForReader = disabledReaders.has(agent);
-        const hiddenBySetting =
-          sharedDeployment != null &&
-          disabledForReader &&
-          (agent === "codex" || agent === "opencode");
-        const conditions: Condition[] = hiddenBySetting
-          ? [readerOffCondition(agent, sharedDeployment)]
-          : [];
+        const conditions: Condition[] =
+          sharedDeployment != null && disabledForReader
+            ? [readerOffCondition(agent, sharedDeployment)]
+            : [];
         rows.push({
           kind: "reader",
           harness: agent,
@@ -737,9 +795,11 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
       }
     }
 
+    rows.push(...otherFolderReaders(restDeployments, coveredBy(rows)));
+
     // A harness with its own entry carries its own dot, so it never rolls
     // into the folder - only the shared row and synthesized reader rows do.
-    const readers = rows.filter((r) => r.kind === "reader");
+    const readers = rows.filter(isFolderReader);
     const entries: LabeledCondition[] = [
       ...(shared?.conditions.map((c) => ({ condition: c, label: "" })) ?? []),
       ...readers.flatMap((r) => r.conditions.map((c) => ({ condition: c, label: r.harnessLabel }))),
@@ -791,13 +851,15 @@ export function buildScopeGroups(skill: InstalledSkill): ScopeGroup[] {
   });
 }
 
+const isFolderReader = (row: LocationRow) => row.kind === "reader" && !row.readsFrom;
+
 /** Rows that hang inside the folder accordion: only readers with no entry of their own. */
 export function folderReaders(group: ScopeGroup): LocationRow[] {
-  return group.rows.filter((row) => row.kind === "reader");
+  return group.rows.filter(isFolderReader);
 }
-/** Rows beside the accordion: every harness with its own filesystem entry. */
+/** Rows beside the accordion: every harness with its own filesystem entry, and the readers of one. */
 export function siblingRows(group: ScopeGroup): LocationRow[] {
-  return group.rows.filter((row) => row.kind !== "reader");
+  return group.rows.filter((row) => !isFolderReader(row));
 }
 
 interface LabeledCondition {
@@ -1007,14 +1069,14 @@ export function parkActionFor(
 
 /**
  * The action that takes a skill out of the agent setting that hides it, or
- * `null`. Claude Code and OpenCode hide by name in every project, so only a
- * global row may turn it back on; Codex names one copy.
+ * `null`. Agents hide a global skill by name, so only a global row may turn it
+ * back on; Codex can also name one project's copy.
  */
 export function turnOnActionFor(
   row: LocationRow,
   projectPath: string | null,
 ): Extract<LocationAction, { kind: "turn-on-agent" }> | null {
-  if (row.kind === "shared" || row.kind === "parked" || row.kind === "plugin") return null;
+  if (row.kind === "shared" || row.kind === "parked") return null;
   if (!row.conditions.some((c) => c.agentSetting)) return null;
   if (projectPath !== null && row.harness !== "codex") return null;
   return {
@@ -1022,6 +1084,7 @@ export function turnOnActionFor(
     target: row.lifecycleTarget,
     agent: row.harness,
     agentLabel: row.harnessLabel,
+    plugin: row.deployment?.plugin ?? null,
   };
 }
 
@@ -1100,10 +1163,13 @@ export function rowMenu(
       false,
     );
   } else if (row.kind === "reader") {
+    const folder = row.readsFrom
+      ? `the ${harnessLabelFromAgent(row.readsFrom.agent)} copy`
+      : "the Universal folder";
     push(
       {
-        label: "Reveal Universal folder in Finder",
-        action: { kind: "reveal", path: row.path, label: "the Universal folder" },
+        label: `Reveal ${folder} in Finder`,
+        action: { kind: "reveal", path: row.path, label: folder },
       },
       false,
     );

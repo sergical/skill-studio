@@ -218,6 +218,9 @@ Do not add these tests:
     the rules above and put the script in the PR. A new flow compares with
     the way users reached the same result before, or says that its first
     numbers are the baseline.
+  - The product goal is about 100 times less time and tokens than doing the job
+    by hand, counted for a correct, finished job with its retries. "About the
+    same" and "2 times faster" do not count as value.
   - A cost that goes up needs a reason in the PR. A cost that can go down
     without losing what the user sees is a review finding, not a follow-up.
 - Undo: a model checker tries every order of Undo's steps, with a crash
@@ -258,10 +261,12 @@ an issue:
 1. Commit. The pre-commit hook checks the format and lint of what the commit
    will contain (under 1 s). It changes nothing; a failure names its fix
    (`pnpm run format`, `cargo fmt`).
-2. Push. The pre-push hook runs `pnpm run check:fast` (about 1 minute). When
-   Rust changed, it runs `pnpm run check` and the contract snapshots instead
-   (about 6 minutes). When a workflow changed, it also runs zizmor. Fix what
-   fails. Do not use `--no-verify`.
+2. Push. The pre-push hook runs `pnpm run check:fast`, and zizmor when a
+   workflow changed. Fix what fails. Do not use `--no-verify`. The hook runs no
+   Rust tests: run the ones for what you changed yourself, and leave the full
+   suite and the contract snapshots to CI, which blocks the merge if they fail.
+   CI runs that suite on Linux, so run a macOS-only test
+   (`cfg(target_os = "macos")`) yourself when you change what it covers.
 3. Open the PR with `.github/PULL_REQUEST_TEMPLATE.md`. Run
    `scripts/gate/gate risk --json` locally before enabling auto-merge, **and
    re-run it after every subsequent push**:
@@ -304,6 +309,9 @@ an issue:
    `Needed from you and why` section.
 
 ## Reference docs
+
+Do not add a document for the decision behind one feature or component. Put the
+reason in the PR description; `docs/` holds what applies across the system.
 
 - [Machine requirements](docs/capabilities.md) lists what each feature needs
   and what users see when a requirement is missing.

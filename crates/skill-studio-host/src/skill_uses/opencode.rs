@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{params_from_iter, Connection};
 use skill_studio_core::skill_uses::{
     parse_opencode_message, parse_opencode_part, OpenCodeMessageRow, OpenCodePartRow,
 };
@@ -18,6 +18,13 @@ use crate::skill_uses::IndexedDatabase;
 /// written moments earlier (out-of-order commit), so the next refresh
 /// re-queries slightly before the last watermark rather than exactly at it.
 const WATERMARK_SLACK_MS: i64 = 60_000;
+
+/// How many rows below the highest known rowid a refresh checks for changes.
+/// `OpenCode` adds a message or tool row when it starts and updates that row
+/// until it ends, so only recent rows change. A row can wait on a permission
+/// prompt while other sessions add rows, hence the wide margin. Tests use a
+/// small one, so that their few rows do not all fall inside it.
+const RECHECKED_ROWS: i64 = if cfg!(test) { 3 } else { 2_000 };
 
 /// Re-reads `path` into `entry`: `true` and `entry` updated on success,
 /// `false` and `entry` unchanged on any open, query, or row-shape failure
@@ -63,6 +70,45 @@ fn since_and_maybe_reset(entry: &mut IndexedDatabase, table: &str, new_mark: i64
         return i64::MIN;
     }
     old_mark.saturating_sub(WATERMARK_SLACK_MS)
+}
+
+/// Moves the marks of `tables`, which share the time mark of the first one, to
+/// their current end. Returns the parameters that select the rows to read: the
+/// `time_updated` floor, then the rowid floor of each table. `None` when the
+/// tables are empty. `time_updated` has no index, so the rowid floors spare a
+/// refresh the older rows. They hold only if the rows above them reach the old
+/// time mark; if not, that row was deleted and the whole tables are read.
+fn advance_marks(
+    conn: &Connection,
+    entry: &mut IndexedDatabase,
+    tables: &[&str],
+) -> rusqlite::Result<Option<Vec<i64>>> {
+    let max = |column: &str, table: &str, after: i64| -> rusqlite::Result<Option<i64>> {
+        let sql = format!("SELECT MAX({column}) FROM {table} WHERE rowid > ?1");
+        conn.query_row(&sql, [after], |row| row.get(0))
+    };
+    let mut floors = Vec::new();
+    let mut new_mark = None;
+    for table in tables {
+        let new_max = max("rowid", table, i64::MIN)?.unwrap_or(0);
+        let old_max = entry.watermarks.insert(format!("{table}.rowid"), new_max);
+        let floor = old_max.map_or(i64::MIN, |old_max| old_max.min(new_max) - RECHECKED_ROWS);
+        new_mark = new_mark.max(max("time_updated", table, floor)?);
+        floors.push(floor);
+    }
+    if new_mark < entry.watermarks.get(tables[0]).copied() {
+        floors.fill(i64::MIN);
+        new_mark = None;
+        for table in tables {
+            new_mark = new_mark.max(max("time_updated", table, i64::MIN)?);
+        }
+    }
+    let Some(new_mark) = new_mark else {
+        return Ok(None);
+    };
+    floors.insert(0, since_and_maybe_reset(entry, tables[0], new_mark));
+    entry.watermarks.insert(tables[0].to_string(), new_mark);
+    Ok(Some(floors))
 }
 
 /// Removes every cached key of `table` that wasn't in `returned_ids` this
@@ -116,17 +162,14 @@ fn read_session_message_table(
     entry: &mut IndexedDatabase,
 ) -> rusqlite::Result<()> {
     let split = table_exists(conn, "session_part")?;
-    let mark_sql = if split {
-        "SELECT MAX(t) FROM (SELECT MAX(time_updated) AS t FROM session_message
-                            UNION ALL SELECT MAX(time_updated) FROM session_part)"
+    let tables: &[&str] = if split {
+        &["session_message", "session_part"]
     } else {
-        "SELECT MAX(time_updated) FROM session_message"
+        &["session_message"]
     };
-    let new_mark: Option<i64> = conn.query_row(mark_sql, [], |row| row.get(0))?;
-    let Some(new_mark) = new_mark else {
+    let Some(floors) = advance_marks(conn, entry, tables)? else {
         return Ok(());
     };
-    let since = since_and_maybe_reset(entry, "session_message", new_mark);
 
     let has_v2 = table_exists(conn, "session_v2")?;
     let has_v1 = table_exists(conn, "session")?;
@@ -162,14 +205,14 @@ fn read_session_message_table(
         sql.push_str(" LEFT JOIN session s ON s.id = m.session_id");
     }
     sql.push_str(
-        " WHERE m.time_updated >= ?1 AND (m.type = 'skill' OR (m.type = 'assistant' AND \
+        " WHERE m.rowid > ?2 AND m.time_updated >= ?1 AND (m.type = 'skill' OR (m.type = 'assistant' AND \
          (m.data LIKE '%\"name\":\"skill\"%' OR m.data LIKE '%SKILL.md%')))",
     );
     if split {
         sql.push_str(
             r#" OR (m.type = 'assistant' AND m.id IN (
                 SELECT message_id FROM session_part
-                WHERE time_updated >= ?1 AND type = 'tool'
+                WHERE rowid > ?3 AND time_updated >= ?1 AND type = 'tool'
                   AND (instr(data, '"skill"') OR instr(data, 'SKILL.md'))
             ))"#,
         );
@@ -177,7 +220,7 @@ fn read_session_message_table(
 
     let mut statement = conn.prepare(&sql)?;
     let mut returned_ids: BTreeSet<String> = BTreeSet::new();
-    let mut rows = statement.query([since])?;
+    let mut rows = statement.query(params_from_iter(&floors))?;
     while let Some(row) = rows.next()? {
         let Ok(id) = row.get::<_, String>(0) else {
             continue;
@@ -207,9 +250,6 @@ fn read_session_message_table(
     }
 
     prune_missing_rows(conn, entry, "session_message", &returned_ids)?;
-    entry
-        .watermarks
-        .insert("session_message".to_string(), new_mark);
     Ok(())
 }
 
@@ -223,12 +263,9 @@ fn read_part_columns(
 }
 
 fn read_part_table(conn: &Connection, entry: &mut IndexedDatabase) -> rusqlite::Result<()> {
-    let new_mark: Option<i64> =
-        conn.query_row("SELECT MAX(time_updated) FROM part", [], |row| row.get(0))?;
-    let Some(new_mark) = new_mark else {
+    let Some(floors) = advance_marks(conn, entry, &["part"])? else {
         return Ok(());
     };
-    let since = since_and_maybe_reset(entry, "part", new_mark);
 
     let has_session = table_exists(conn, "session")?;
     let directory_expr = if has_session { "s.directory" } else { "NULL" };
@@ -238,13 +275,13 @@ fn read_part_table(conn: &Connection, entry: &mut IndexedDatabase) -> rusqlite::
         sql.push_str(" LEFT JOIN session s ON s.id = p.session_id");
     }
     sql.push_str(
-        " WHERE p.time_updated >= ?1 AND (p.data LIKE '%\"tool\":\"skill\"%' OR \
+        " WHERE p.rowid > ?2 AND p.time_updated >= ?1 AND (p.data LIKE '%\"tool\":\"skill\"%' OR \
          (p.data LIKE '%\"tool\":\"read\"%' AND p.data LIKE '%SKILL.md%'))",
     );
 
     let mut statement = conn.prepare(&sql)?;
     let mut returned_ids: BTreeSet<String> = BTreeSet::new();
-    let mut rows = statement.query([since])?;
+    let mut rows = statement.query(params_from_iter(&floors))?;
     while let Some(row) = rows.next()? {
         let Ok(id) = row.get::<_, String>(0) else {
             continue;
@@ -272,6 +309,5 @@ fn read_part_table(conn: &Connection, entry: &mut IndexedDatabase) -> rusqlite::
     }
 
     prune_missing_rows(conn, entry, "part", &returned_ids)?;
-    entry.watermarks.insert("part".to_string(), new_mark);
     Ok(())
 }

@@ -75,6 +75,12 @@ export function RowActionSwitch({
   focusKey?: string;
 }) {
   const [phase, setPhase] = useState<RowSwitchPhase>({ kind: "idle" });
+  // One switch turns off and on again, so a new state from the scan ends the last action's.
+  const [scanned, setScanned] = useState(checked);
+  if (scanned !== checked) {
+    setScanned(checked);
+    if (phase.kind === "held") setPhase({ kind: "idle" });
+  }
   const { shown, busy } = rowSwitchView({ checked, changesAtOnce, phase });
   return (
     <TooltipControl content={title ?? ariaLabel}>
