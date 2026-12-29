@@ -13,8 +13,12 @@ use skill_studio_core::ports::{
     NeverCancel, ProcessOutput, ProcessSpawner, ProcessSpec, ToolLookup,
 };
 use skill_studio_core::skills_cli_agents::{
-    own_skills_cli_dir, SKILLS_CLI_ENTRY, SKILLS_CLI_PACKAGE,
+    own_skills_cli_dir, SKILLS_CLI_ENTRY, SKILLS_CLI_MIN_NODE, SKILLS_CLI_PACKAGE,
 };
+
+/// The pinned package and the exact versions and hashes of what it needs, for `npm ci`.
+const MANIFEST: &str = include_str!("../skills-cli/package.json");
+const LOCKFILE: &str = include_str!("../skills-cli/package-lock.json");
 
 /// A folder being built or removed. One this old was left by a process that stopped.
 const UNFINISHED_PREFIX: &str = ".unfinished-";
@@ -50,8 +54,15 @@ pub fn keep_own_skills_cli(data_root: &Path, tools: &dyn ToolLookup, spawner: &d
 fn install(data_root: &Path, tools: &dyn ToolLookup, spawner: &dyn ProcessSpawner) -> Option<()> {
     let copy = own_skills_cli_dir(data_root);
     let folder = copy.parent()?;
-    remove_unused(folder, &copy);
     let node = tools.find_binary("node")?;
+    std::fs::create_dir_all(folder).ok()?;
+    // The CLI cannot start on an older Node, so a copy could be neither built
+    // nor checked: leave what is there for when a newer Node is back.
+    let version = run(spawner, &node, folder, vec!["--version".to_string()])?;
+    if node_version(&version.stdout)? < SKILLS_CLI_MIN_NODE {
+        return None;
+    }
+    remove_unused(folder, &copy);
     if copy.exists() {
         // A failed start of `node` says nothing about the copy.
         let checked = run(spawner, &node, &copy, version_args(&copy))?;
@@ -70,17 +81,17 @@ fn install(data_root: &Path, tools: &dyn ToolLookup, spawner: &dyn ProcessSpawne
         return None;
     }
     let staging = unfinished(folder);
-    std::fs::create_dir_all(&staging).ok()?;
+    std::fs::create_dir(&staging).ok()?;
+    std::fs::write(staging.join("package.json"), MANIFEST).ok()?;
+    std::fs::write(staging.join("package-lock.json"), LOCKFILE).ok()?;
     let args = [
-        "install",
+        "ci",
         "--prefix",
         staging.to_str()?,
         "--ignore-scripts",
         "--no-audit",
         "--no-fund",
-        "--save-exact",
         "--fetch-retries=0",
-        SKILLS_CLI_PACKAGE,
     ];
     let ready = run(spawner, &npm, &staging, args.map(String::from).to_vec())
         .filter(|output| output.status == Some(0))
@@ -108,6 +119,12 @@ fn run(
     };
     let output = spawner.run(&spec, &NeverCancel).ok()?;
     (!output.timed_out).then_some(output)
+}
+
+/// (major, minor) from `node --version`, such as `v22.20.0`.
+fn node_version(output: &str) -> Option<(u32, u32)> {
+    let mut parts = output.trim().trim_start_matches('v').split('.');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
 fn version_args(copy: &Path) -> Vec<String> {
@@ -162,5 +179,24 @@ fn remove_unused(folder: &Path, current: &Path) {
         if old && entry.path() != current {
             discard(folder, &entry.path());
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lockfile_installs_the_pinned_skills_cli_or_a_version_bump_leaves_it_behind() {
+        let manifest: serde_json::Value = serde_json::from_str(MANIFEST).unwrap();
+        let lockfile: serde_json::Value = serde_json::from_str(LOCKFILE).unwrap();
+        let (name, version) = SKILLS_CLI_PACKAGE.split_once('@').unwrap();
+        let (major, minor) = SKILLS_CLI_MIN_NODE;
+        let packages = &lockfile["packages"];
+        let locked = &packages[format!("node_modules/{name}")];
+        assert_eq!(manifest["dependencies"][name], version);
+        assert_eq!(packages[""]["dependencies"], manifest["dependencies"]);
+        assert_eq!(locked["version"], version);
+        assert_eq!(locked["engines"]["node"], format!(">={major}.{minor}.0"));
     }
 }

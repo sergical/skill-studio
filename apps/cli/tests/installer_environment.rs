@@ -265,8 +265,11 @@ writeFileSync(`${{process.env.HOME}}/installed-by`, `{name} ${{process.argv[2]}}
             .join(".skill-studio/skills-cli")
             .join(copy)
             .join(skill_studio_core::skills_cli_agents::SKILLS_CLI_ENTRY);
+        let code = entry.parent().unwrap().with_file_name("dist");
         std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
-        std::fs::write(entry, installer(copy)).unwrap();
+        std::fs::create_dir_all(&code).unwrap();
+        std::fs::write(code.join("cli.mjs"), installer(copy)).unwrap();
+        std::fs::write(entry, "import \"../dist/cli.mjs\";\n").unwrap();
     }
     std::fs::write(home.path().join("npx.mjs"), installer("npx")).unwrap();
     let npx = "#!/bin/sh\nexec node \"$HOME/npx.mjs\" \"$@\"\n";

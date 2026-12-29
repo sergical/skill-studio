@@ -10,10 +10,19 @@ use crate::identity::RootScope;
 use crate::ports::{FileKind, ProcessSpec, Runtime};
 
 /// Pinned CLI whose install, update, and removal behavior this crate supports.
+///
+/// To change it, set the version in `crates/skill-studio-host/skills-cli/package.json` too and
+/// run `npm install --package-lock-only --ignore-scripts` there; a host test compares them.
 pub const SKILLS_CLI_PACKAGE: &str = "skills@1.8.1";
+
+/// The oldest Node.js (major, minor) [`SKILLS_CLI_PACKAGE`] declares it runs on.
+pub const SKILLS_CLI_MIN_NODE: (u32, u32) = (22, 20);
 
 /// The skills CLI's entry file inside an npm install folder.
 pub const SKILLS_CLI_ENTRY: &str = "node_modules/skills/bin/cli.mjs";
+
+/// The skills CLI's compiled code, which the entry file loads.
+const SKILLS_CLI_CODE: &str = "node_modules/skills/dist/cli.mjs";
 
 /// Where Skill Studio keeps its own copy of [`SKILLS_CLI_PACKAGE`]. The host builds the copy
 /// next to this folder and renames it into place, so a folder at this path is complete.
@@ -50,8 +59,13 @@ pub(crate) fn owner_tool_process(
 /// names the command to the user.
 fn own_skills_cli(rt: &Runtime) -> Option<(PathBuf, PathBuf)> {
     let fs = rt.ports.fs.as_ref();
-    let entry = own_skills_cli_dir(rt.scope.data_root.as_deref()?).join(SKILLS_CLI_ENTRY);
-    if fs.is_dry_run() || fs.symlink_metadata(&entry).ok()?.kind != FileKind::File {
+    let copy = own_skills_cli_dir(rt.scope.data_root.as_deref()?);
+    let entry = copy.join(SKILLS_CLI_ENTRY);
+    let is_file = |path: &Path| {
+        fs.symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind == FileKind::File)
+    };
+    if fs.is_dry_run() || !is_file(&entry) || !is_file(&copy.join(SKILLS_CLI_CODE)) {
         return None;
     }
     let node = rt.ports.tools.as_ref()?.find_binary("node")?;

@@ -73,7 +73,9 @@ A catalog requiring more than ten pages fails as incomplete.
 
 Starting the skills CLI through `npx` costs about half a second each time. The desktop app (after its first scan) and the MCP server (10 seconds after it starts) install the pinned version once with `npm`, in the background, into `skills-cli/` in Skill Studio's data folder (`~/.local/share/skill-studio`, 5.8 MB). Installs, updates, removals and forks from the app, the CLI and MCP then start that copy with `node`. The CLI does not install the copy itself. Without a complete copy of the pinned version, and always for dotagents, they run `npx`. Each start of the app or MCP server checks the copy and replaces a damaged one. A copy of another version goes after 30 days without use.
 
-Without a network or `npm` nothing is shown, and the next start tries again. `SKILL_STUDIO_AUTO_UPDATE=0` turns the download off. A run with `SKILL_STUDIO_HOME` or `SKILL_STUDIO_FIXTURE` never downloads. [Launcher](../crates/skill-studio-core/src/skills_cli_agents.rs), [installer](../crates/skill-studio-host/src/own_skills_cli.rs)
+The copy needs Node.js 22.20 or later, the oldest version the skills CLI supports; with an older Node nothing is installed, checked or removed. A [lockfile](../crates/skill-studio-host/skills-cli/package-lock.json) fixes the version and hash of every package, and npm downloads them from the registry you have set.
+
+Without a network or `npm` nothing is shown, and the next start tries again. `SKILL_STUDIO_AUTO_UPDATE=0` stops the download; a copy that is already there is still used. A run with `SKILL_STUDIO_HOME` or `SKILL_STUDIO_FIXTURE` never downloads. [Launcher](../crates/skill-studio-core/src/skills_cli_agents.rs), [installer](../crates/skill-studio-host/src/own_skills_cli.rs)
 
 ## Automatic app updates
 
