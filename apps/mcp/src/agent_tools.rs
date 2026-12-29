@@ -601,7 +601,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills off for one agent",
-        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. Every agent but Cursor hides a global skill in its own settings, by name; a project skill of the same name is hidden too, except in pi. Otherwise (Cursor, or a project skill except in Codex) a shared-folder skill becomes one copy per agent, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. Every agent but Cursor hides a global skill by name in its own settings; all but pi then hide it in projects too. Otherwise a shared-folder skill becomes one copy per agent, and the named agent's copy is parked. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "kept_by", "warnings"])

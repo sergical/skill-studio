@@ -186,7 +186,8 @@ impl Switch {
                 .map(|(key, value)| {
                     format!("[[skills.config]]\n{key} = \"{value}\"\nenabled = false\n")
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+                .concat(),
             AgentId::CLAUDE_CODE => format!(
                 "\"skillOverrides\": {{{}}}",
                 each(&|name| format!("\"{name}\": \"off\""))
