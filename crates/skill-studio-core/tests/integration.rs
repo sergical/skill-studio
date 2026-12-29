@@ -1,9 +1,12 @@
 //! Every test file of this crate, built as one program.
 //!
 //! Cargo builds one program per file in `tests/`, and each links the whole
-//! crate again: 64 times here. `autotests = false` in `Cargo.toml` turns
+//! crate again: 62 times here. `autotests = false` in `Cargo.toml` turns
 //! that off, so a new file needs a `mod` line below. Run one file with
 //! `cargo test --workspace --all-features <file name>::`.
+//!
+//! `codex_adapter` sets a process-wide environment variable and `dry_run_fs` the
+//! file permission mask, so each stays a program of its own.
 
 #![allow(clippy::unwrap_used)]
 
@@ -14,7 +17,6 @@ mod architecture;
 mod claude_code_skill_overrides;
 mod cli_mcp_parity;
 mod cli_parity;
-mod codex_adapter;
 mod confine_properties;
 mod diagnose_next_action_agreement;
 mod diagnosis_golden;
@@ -23,7 +25,6 @@ mod doctor;
 mod doctor_readonly;
 mod dotagents_path_entry_ownership;
 mod dotagents_project_scope;
-mod dry_run_fs;
 mod fix_and_conflicts;
 mod frontmatter_compatibility;
 mod frontmatter_repair_properties;
@@ -82,7 +83,9 @@ fn every_test_file_is_listed() {
         .filter_map(|entry| {
             let name = entry.unwrap().file_name().into_string().unwrap();
             let name = name.strip_suffix(".rs")?.to_owned();
-            (name != "integration" && !listed.contains(&format!("mod {name};"))).then_some(name)
+            let elsewhere: &[&str] = &["codex_adapter", "dry_run_fs", "integration"];
+            (!elsewhere.contains(&name.as_str()) && !listed.contains(&format!("mod {name};")))
+                .then_some(name)
         })
         .collect();
     assert!(missing.is_empty(), "add `mod` lines for {missing:?}");

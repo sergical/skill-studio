@@ -60,3 +60,11 @@ required-features = ["testing"]
 [[test]]
 name = "integration"
 path = "tests/integration.rs"
+
+[[test]]
+name = "codex_adapter"
+path = "tests/codex_adapter.rs"
+
+[[test]]
+name = "dry_run_fs"
+path = "tests/dry_run_fs.rs"

@@ -82,8 +82,10 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
   `du -sh .claude/worktrees .scratch 2>/dev/null` and say what is left and why.
 - **Build with one command shape.** Each package selection, toolchain or flag
   set gets its own full copy (1 to 2 GB). Always pass
-  `--workspace --all-features` and narrow with a test-name filter; `<file name>::`
-  picks one test file. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
+  `--workspace --all-features` and narrow with a test-name filter: `<file name>::`
+  picks one test file. The few files that are programs of their own, such as
+  `mcp_server`, are `[[test]]` entries or the only file in `tests/`; for those
+  use `--test <file name>`, because `<file name>::` runs no tests. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
 - **Stay above the free-disk floor.** Do not start a build below 30 GB free.
   Run `pnpm run clean:target` yourself first; it runs `mbx gc` and only
   empties build folders that nobody uses, so it needs no approval. If less than 30 GB is free after

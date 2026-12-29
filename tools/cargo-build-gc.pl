@@ -51,8 +51,11 @@ my $max_age   = ($ENV{CARGO_BUILD_GC_MAX_DAYS} // 3) * 86400;
 my $min_idle  = ($ENV{CARGO_BUILD_GC_MIN_IDLE_MIN} // 60) * 60;
 my $dry_run   = ($ENV{CARGO_BUILD_GC_DRY_RUN} // '') eq '1';
 
+# A failed `mbx gc` fails this script, after the folders below are done.
+my $mbx_failed = 0;
+END { $? = 1 if $mbx_failed && !$? }
 if (grep { -x "$_/mbx" } split /:/, $ENV{PATH} // '') {
-    system('mbx', 'gc', $dry_run ? '--dry-run' : ());
+    $mbx_failed = system('mbx', 'gc', $dry_run ? '--dry-run' : ()) != 0;
 }
 
 my $cargo_home = $ENV{CARGO_HOME} // "$ENV{HOME}/.cargo";
