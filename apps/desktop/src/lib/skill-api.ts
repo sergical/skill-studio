@@ -845,10 +845,9 @@ export async function splitSkillTargets(
 }
 
 /**
- * Turn the skill off for one agent that reads the shared folder: in the
- * agent's own settings, or, when it has no switch there, by a split into a
- * copy per agent and a park of that agent's copy. `target` names the shared
- * (Universal) deployment. One Activity event holds the undo.
+ * Turn the skill off for one agent that reads the copy `target` names: in the
+ * agent's own settings, or, when it has no switch there, by a park of its own
+ * copy or a split of the shared folder. One Activity event holds the undo.
  */
 export async function turnOffForAgent(
   target: LifecycleTarget,

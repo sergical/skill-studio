@@ -1180,6 +1180,7 @@ pub(crate) fn disables_reader(by: DisabledBy, reader: &AgentId) -> bool {
         DisabledBy::OpencodePermission => AgentId::OPEN_CODE,
         DisabledBy::ClaudeLinkRemoved | DisabledBy::ClaudeSkillOverrides => AgentId::CLAUDE_CODE,
         DisabledBy::PiSettings => AgentId::PI,
+        DisabledBy::GrokConfig => AgentId::GROK_BUILD,
     };
     reader.as_str() == owner
 }

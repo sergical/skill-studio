@@ -873,17 +873,20 @@ fn read_claude_sessions(
     for dir in dirs {
         jsonl_files(rt, &dir, &mut files);
     }
-    let mut out = Vec::new();
-    for path in newest(files, since, limit) {
-        ctx.checkpoint()?;
-        let mut parser = ClaudeSessionParser::default();
-        if read_lines(rt, &path, |line| parser.line_bytes(line)) {
-            let mut session = parser.finish();
-            session.transcript = path;
-            out.push(session);
-        }
-    }
-    Ok(out)
+    let sessions = crate::skill_update_check::run_pooled(
+        newest(files, since, limit),
+        ctx.cancel.as_ref(),
+        |path| {
+            let mut parser = ClaudeSessionParser::default();
+            read_lines(rt, &path, |line| parser.line_bytes(line)).then(|| {
+                let mut session = parser.finish();
+                session.transcript = path;
+                session
+            })
+        },
+    );
+    ctx.checkpoint()?;
+    Ok(sessions.into_iter().flatten().flatten().collect())
 }
 
 /// Folders the system clears: one-off runs such as evals, not the owner's

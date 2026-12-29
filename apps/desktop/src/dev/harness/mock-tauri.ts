@@ -615,6 +615,31 @@ export function installMockTauri(
     });
   }
 
+  /** Whether `copy` is `agent`'s own, or the shared folder it reads. */
+  function readsCopy(item: InstalledSkill, copy: Deployment, agent: AgentId): boolean {
+    return (
+      agentIdFromDeploymentLabel(copy.agent) === agent || sharedReaders(item, copy).includes(agent)
+    );
+  }
+
+  /** Whether a turn-off parks `copy`: a real copy in `agent`'s own folder, for an agent with no
+   * switch for it. */
+  function parksOwnCopy(copy: Deployment, agent: AgentId): boolean {
+    return copy.destination === "per-harness" && !copy.is_symlink && !agentSwitch(copy, agent);
+  }
+
+  /** Mirrors `agent_writes::refuse_shared_park`: other agents that read `agent`'s folder too. */
+  function ownCopyRefusal(copy: Deployment, agent: AgentId): AgentOffRefusal | null {
+    const others = HARNESS_CATALOG.flatMap((row) =>
+      row.readsFoldersOf.some((folder) => folder === agent) ? [row.label] : [],
+    );
+    if (others.length === 0) return null;
+    return {
+      reason: `${others.join(", ")} also read the copy at ${copy.path}, so changing it for ${deploymentLabelFromAgentId(agent)} alone would change it for them too.`,
+      off_everywhere: true,
+    };
+  }
+
   /** Mirrors the refusals of `ops_agent_off::plan` the fixture can reach: a copy dotagents
    * manages, an agent that does not read the shared folder, an agent that also reads another
    * agent's folder the split would leave a copy in, and a parked copy from that agent already
@@ -682,6 +707,8 @@ export function installMockTauri(
         disabledBy: "opencode-permission",
       },
     ],
+    ["pi", { file: `${HARNESS_HOME}/.pi/agent/settings.json`, disabledBy: "pi-settings" }],
+    ["grok-build", { file: `${HARNESS_HOME}/.grok/config.toml`, disabledBy: "grok-config" }],
   ]);
 
   /** The agent's switch for `copy`, or nothing: only Codex has one for a project copy. */
@@ -1809,11 +1836,19 @@ export function installMockTauri(
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
           const own = agentSwitch(shared, agent);
-          if (own && sharedReaders(item, shared).includes(agent)) {
-            return { refusal: null, settings_file: own.file, git_tracked: null, project: null };
+          if (own && readsCopy(item, shared, agent)) {
+            return {
+              refusal: null,
+              way: "setting",
+              settings_file: own.file,
+              git_tracked: null,
+              project: null,
+            };
           }
+          const park = parksOwnCopy(shared, agent);
           return {
-            refusal: turnOffRefusal(item, shared, agent),
+            refusal: park ? ownCopyRefusal(shared, agent) : turnOffRefusal(item, shared, agent),
+            way: park ? "park" : "split",
             settings_file: null,
             git_tracked: false,
             project: shared.project_path ?? null,
@@ -1827,7 +1862,7 @@ export function installMockTauri(
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
           const { item, copy: shared } = findCopy(deployment_id ?? "");
-          if (agentSwitch(shared, agent) && sharedReaders(item, shared).includes(agent)) {
+          if (agentSwitch(shared, agent) && readsCopy(item, shared, agent)) {
             const { event, file } = await setAgentSwitch(item, agent, true);
             return {
               event_id: event.id,
@@ -1837,6 +1872,25 @@ export function installMockTauri(
               settings_file: file,
               copies: [],
               parked_path: null,
+              update_note: null,
+            } satisfies AgentOffOutcome;
+          }
+          if (parksOwnCopy(shared, agent)) {
+            const refusedPark = ownCopyRefusal(shared, agent);
+            if (refusedPark) throw new Error(refusedPark.reason);
+            const next = parkCopies(item, new Set([shared.id]));
+            const before = new Set(item.deployments);
+            await updateSkill(item.name, () => next);
+            const event = recordEvent("park", item.name, true, agent);
+            rememberInverse(event.id, item, next);
+            return {
+              event_id: event.id,
+              deployment_id: shared.id,
+              skill: item.name,
+              agent,
+              copies: [],
+              settings_file: null,
+              parked_path: next.deployments.find((d) => !before.has(d))?.path ?? null,
               update_note: null,
             } satisfies AgentOffOutcome;
           }
@@ -1878,6 +1932,7 @@ export function installMockTauri(
             skill: item.name,
             agent,
             settings_file: file,
+            restored_path: null,
           } satisfies AgentOnOutcome;
         }
 

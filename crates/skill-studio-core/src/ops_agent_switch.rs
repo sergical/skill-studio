@@ -1,283 +1,333 @@
 //! Turns one skill off or on for one agent through that agent's own setting:
 //! Codex `[[skills.config]]`, Claude Code `skillOverrides`, `OpenCode`
-//! `permission.skill`. The skill's files, its other readers and its updates
-//! stay as they are.
+//! `permission.skill`, pi `skills` and Grok Build `[skills] disabled`. The
+//! skill's files, its other readers and its updates stay as they are.
 //!
-//! Undo makes the opposite edit (`ops_undo_move`) instead of putting a saved
-//! file back: agents write these files too, so an old copy would lose edits.
+//! A global skill goes off by the name that agent knows it by
+//! (`SkillCopy::names_for`), so every global copy of it goes. A project copy
+//! has a switch only in Codex, by path.
+//!
+//! Agents and people write these files too, so an undo ([`reverse`]) puts
+//! back as much as is still as the switch left it: the file, or the list the
+//! entry is in, or only the entry.
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
+use crate::agent::agent_writes::label;
+use crate::agent_settings_entries::{lines, CodexRow, Edits, Entry, SettingsEntries};
 use crate::dto::{DeploymentDto, InstalledSkillDto};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventRecord};
-use crate::harness::deployment_visible_to;
+use crate::harness::{deployment_visible_to, root_visible_to, HarnessFacts};
+use crate::harness_switch::{self, AgentRules, SkillCopy};
 use crate::identity::{AgentId, EventId, RootKind, RootScope, SkillName};
 use crate::listing_setting_edit as settings;
 use crate::ports::{MutationSession, OpContext, Runtime};
+
+/// The `permission.skill` value that hides a skill from `OpenCode`.
+const OPENCODE_DENY: &str = "deny";
 
 /// One skill's entry in one agent's settings file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Switch {
     pub(crate) agent: AgentId,
     pub(crate) skill: SkillName,
-    /// The copy's `SKILL.md`, which Codex's rule names. The others go by name.
-    skill_md: PathBuf,
+    /// Every global copy the agent reads, or the one project copy.
+    copies: Vec<SwitchCopy>,
+    /// The rule names the copy's `SKILL.md`, not the skill: Codex, for a
+    /// project copy.
+    by_path: bool,
     /// The project of a project copy.
     project: Option<PathBuf>,
 }
 
+/// A [`SkillCopy`] of its own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SwitchCopy {
+    dir: PathBuf,
+    header: Option<String>,
+    global: bool,
+    one_of_several: bool,
+}
+
+impl SwitchCopy {
+    fn of(copy: SkillCopy<'_>) -> Self {
+        Self {
+            dir: copy.dir.to_path_buf(),
+            header: copy.header.map(str::to_owned),
+            global: copy.global,
+            one_of_several: copy.one_of_several,
+        }
+    }
+
+    fn named(&self) -> SkillCopy<'_> {
+        SkillCopy {
+            dir: &self.dir,
+            header: self.header.as_deref(),
+            global: self.global,
+            one_of_several: self.one_of_several,
+        }
+    }
+
+    /// Whether the settings of `agent` in `text` hide it.
+    fn hidden_in(&self, rt: &Runtime, agent: &AgentId, text: &[u8]) -> bool {
+        AgentRules::parse(agent.as_str(), text)
+            .is_some_and(|rules| rules.hides(rt.ports.fs.as_ref(), &self.named()))
+    }
+}
+
+/// Every name `agent` knows `copies` by.
+fn names_of(agent: &AgentId, copies: &[SwitchCopy]) -> Vec<String> {
+    let mut names: Vec<String> = copies
+        .iter()
+        .flat_map(|copy| copy.named().names_for(agent.as_str()))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Why no entry by one of `names` is about `skill`, whose copies are `own`,
+/// alone: `agent` knows another skill in its folders by it. Only a header can
+/// give two folders one name.
+fn shared_name(
+    rt: &Runtime,
+    agent: &AgentId,
+    skill: &SkillName,
+    own: &[SwitchCopy],
+    names: &[String],
+) -> Option<String> {
+    if !matches!(agent.as_str(), AgentId::CODEX | AgentId::GROK_BUILD) {
+        return None;
+    }
+    let fs = rt.ports.fs.as_ref();
+    let files = |dir: &Path| fs.canonicalize(dir).ok();
+    let own: Vec<_> = own.iter().map(|copy| files(&copy.dir)).collect();
+    let facts = rt.ports.catalog.get(agent)?;
+    for (_, kind, folder) in crate::ops::skills_folders(rt) {
+        if !root_visible_to(&kind, facts) {
+            continue;
+        }
+        for entry in fs.read_dir(&folder).unwrap_or_default() {
+            let dir = folder.join(&entry.name);
+            // A link to this skill under another name is this skill.
+            if entry.name == skill.0 || own.contains(&files(&dir)) {
+                continue;
+            }
+            let Ok(header) = header_of(rt, &dir) else {
+                continue;
+            };
+            let copy = SkillCopy {
+                dir: &dir,
+                header: header.as_deref(),
+                global: true,
+                one_of_several: false,
+            };
+            let known = copy.names_for(agent.as_str());
+            if let Some(name) = known.iter().find(|name| names.contains(name)) {
+                return Some(format!(
+                    "{} knows both {} and {} as {name}, so its settings cannot tell them apart. Give one of them another `name` in its SKILL.md first.",
+                    label(rt, agent),
+                    skill.0,
+                    entry.name
+                ));
+            }
+        }
+    }
+    None
+}
+
+/// `name` in the header of the `SKILL.md` in `dir`. Fails when there is no
+/// such file.
+fn header_of(rt: &Runtime, dir: &Path) -> std::io::Result<Option<String>> {
+    let limit = harness_switch::HARNESS_CONFIG_MAX_BYTES;
+    let text = rt.ports.fs.read_capped(&dir.join("SKILL.md"), limit)?;
+    let header = crate::frontmatter::parse_frontmatter(&String::from_utf8_lossy(&text));
+    Ok(header
+        .as_frontmatter()
+        .and_then(|header| header.name.clone()))
+}
+
 impl Switch {
     /// The switch that hides `copy` from `agent`, or `None` when that agent
-    /// has no switch of its own or does not read the copy. Claude Code and
-    /// `OpenCode` go by name in every project, so a project copy has none.
+    /// has no switch of its own or does not read the copy. The agents but
+    /// Codex go by name only, so for them a project copy has none.
     pub(crate) fn find(
         rt: &Runtime,
         skill: &InstalledSkillDto,
         copy: &DeploymentDto,
         agent: &AgentId,
     ) -> Option<Self> {
-        let by_path = agent.as_str() == AgentId::CODEX;
-        let by_name = matches!(agent.as_str(), AgentId::CLAUDE_CODE | AgentId::OPEN_CODE);
-        if !(by_path || by_name && copy.root.scope == RootScope::Global)
-            || copy.plugin.is_some()
-            || copy.root.kind == RootKind::Parked
-        {
+        let global = copy.root.scope == RootScope::Global;
+        if !harness_switch::has_setting_for(agent, global) {
             return None;
         }
         let facts = rt.ports.catalog.get(agent)?;
+        let reads = |other: &&DeploymentDto| {
+            other.plugin.is_none()
+                && other.root.kind != RootKind::Parked
+                && !other.symlink_is_broken
+                && deployment_visible_to(other, facts)
+        };
         let files = files_of(copy);
-        skill
-            .deployments
-            .iter()
-            .any(|other| {
-                other.root.kind != RootKind::Parked
-                    && !other.symlink_is_broken
-                    && files_of(other) == files
-                    && deployment_visible_to(other, facts)
-            })
-            .then(|| Self {
-                agent: agent.clone(),
-                skill: skill.name.clone(),
-                skill_md: files.join("SKILL.md"),
-                project: match &copy.root.scope {
-                    RootScope::Global => None,
-                    RootScope::Project(project) => Some(project.0.clone()),
-                },
-            })
-    }
-
-    /// The change `row` recorded.
-    fn recorded(row: &EventRecord) -> Option<Self> {
+        if copy.plugin.is_some()
+            || copy.root.kind == RootKind::Parked
+            || !skill
+                .deployments
+                .iter()
+                .filter(reads)
+                .any(|other| files_of(other) == files)
+        {
+            return None;
+        }
+        let as_copy =
+            |other| SwitchCopy::of(crate::ops::skill_copy(&skill.deployments, other, facts));
         Some(Self {
-            agent: row.harness.clone()?,
-            skill: row.skill.clone(),
-            skill_md: PathBuf::from(row.payload["skill_md"].as_str()?),
-            project: row.project_path.clone(),
+            agent: agent.clone(),
+            skill: skill.name.clone(),
+            copies: if global {
+                skill
+                    .deployments
+                    .iter()
+                    .filter(reads)
+                    .filter(|other| other.root.scope == RootScope::Global)
+                    .map(as_copy)
+                    .collect()
+            } else {
+                vec![SwitchCopy {
+                    dir: files.to_path_buf(),
+                    ..as_copy(copy)
+                }]
+            },
+            by_path: !global,
+            project: match &copy.root.scope {
+                RootScope::Global => None,
+                RootScope::Project(project) => Some(project.0.clone()),
+            },
         })
     }
 
     /// The settings file this switch edits.
     pub(crate) fn file(&self, rt: &Runtime) -> PathBuf {
-        match self.agent.as_str() {
-            AgentId::CODEX => rt.scope.codex_home.join("config.toml"),
-            AgentId::CLAUDE_CODE => rt
-                .scope
-                .global_root_path(Path::new(".claude"))
-                .join("settings.json"),
-            _ => crate::opencode_config::opencode_json_path(&opencode_dir(rt)),
+        rt.scope.global_root_path(Path::new(
+            harness_switch::settings_file(&self.agent).unwrap_or_default(),
+        ))
+    }
+
+    fn skill_mds(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.copies.iter().map(|copy| copy.dir.join("SKILL.md"))
+    }
+
+    /// The entries that turn the skill off.
+    fn off_entries(&self) -> Vec<Entry> {
+        if self.by_path {
+            return self
+                .skill_mds()
+                .map(|path| Entry::Row(CodexRow::path_off(path.to_string_lossy().into_owned())))
+                .collect();
         }
-    }
-
-    /// The line that turns the skill off, for a file the user must edit.
-    fn rule(&self) -> String {
-        let name = &self.skill.0;
-        match self.agent.as_str() {
-            AgentId::CODEX => format!(
-                "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
-                self.skill_md.display()
-            ),
-            AgentId::CLAUDE_CODE => format!("\"skillOverrides\": {{\"{name}\": \"off\"}}"),
-            _ => format!("\"permission\": {{\"skill\": {{\"{name}\": \"deny\"}}}}"),
-        }
-    }
-
-    /// Whether the agent's settings hide the skill now.
-    pub(crate) fn is_off(&self, rt: &Runtime) -> bool {
-        settings::file_contents(rt, &self.file(rt))
-            .ok()
-            .flatten()
-            .is_some_and(|text| self.is_off_in(rt, &text))
-    }
-
-    fn is_off_in(&self, rt: &Runtime, text: &[u8]) -> bool {
-        let name = &self.skill.0;
-        match self.agent.as_str() {
-            AgentId::CODEX => std::str::from_utf8(text)
-                .ok()
-                .and_then(|text| text.parse().ok())
-                .is_some_and(|doc| {
-                    crate::ops::codex_disables(rt.ports.fs.as_ref(), &doc, &self.skill_md, name)
-                }),
-            AgentId::CLAUDE_CODE => serde_json::from_slice::<Value>(text).is_ok_and(|root| {
-                root["skillOverrides"][name] == crate::harness_switch::CLAUDE_SKILL_OVERRIDE_OFF
-            }),
-            _ => crate::opencode_config::parse_skill_rules(text).is_denied(name),
-        }
-    }
-
-    fn rules_path(&self) -> &'static [&'static str] {
-        if self.agent.as_str() == AgentId::CLAUDE_CODE {
-            &["skillOverrides"]
-        } else {
-            &["permission", "skill"]
-        }
-    }
-
-    /// The choice `text` holds for this skill, in an agent that goes by name.
-    fn choice_in(&self, text: &[u8]) -> Option<Value> {
-        if self.agent.as_str() == AgentId::CODEX {
-            return None;
-        }
-        let root: Value = serde_json::from_slice(text).ok()?;
-        self.rules_path()
-            .iter()
-            .try_fold(&root, |value, key| value.get(*key))?
-            .get(&self.skill.0)
-            .cloned()
-    }
-
-    /// The bytes to write over `old` so the skill is off, or on again.
-    /// Fails when another rule in the file would still decide otherwise.
-    /// `before` is the choice an undo puts back, such as `name-only`.
-    fn edit(
-        &self,
-        rt: &Runtime,
-        old: Option<&[u8]>,
-        off: bool,
-        before: Option<&Value>,
-    ) -> Result<Vec<u8>, CoreError> {
-        let file = self.file(rt);
-        let name = self.skill.0.as_str();
-        let by_hand = |why: &str| {
-            CoreError::new(
-                ErrorCode::Unsupported,
-                format!("{why} in {}. Edit it by hand.", file.display()),
-            )
-        };
-        let next = if self.agent.as_str() == AgentId::CODEX {
-            let mut doc = std::str::from_utf8(old.unwrap_or_default())
-                .ok()
-                .and_then(|text| text.parse::<toml_edit::DocumentMut>().ok())
-                .ok_or_else(|| by_hand("Skill Studio cannot read the TOML"))?;
-            let skills = doc.entry("skills").or_insert_with(|| {
-                let mut table = toml_edit::Table::new();
-                table.set_implicit(true);
-                toml_edit::Item::Table(table)
-            });
-            let rows = skills
-                .as_table_mut()
-                .map(|table| {
-                    table.entry("config").or_insert_with(|| {
-                        toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new())
-                    })
-                })
-                .and_then(toml_edit::Item::as_array_of_tables_mut)
-                .ok_or_else(|| by_hand("Skill Studio cannot edit `skills.config` as written"))?;
-            let fs = rt.ports.fs.as_ref();
-            let wanted = crate::ops::codex_path_form(fs, &self.skill_md);
-            rows.retain(|row| {
-                row.get("path")
-                    .and_then(toml_edit::Item::as_str)
-                    .is_none_or(|path| crate::ops::codex_path_form(fs, Path::new(path)) != wanted)
-            });
-            if off {
-                let mut row = toml_edit::Table::new();
-                row["path"] = toml_edit::value(self.skill_md.to_string_lossy().into_owned());
-                row["enabled"] = toml_edit::value(false);
-                rows.push(row);
-            }
-            doc.to_string().into_bytes()
-        } else {
-            let mut root: Map<String, Value> = match old {
-                Some(text) => serde_json::from_slice(text)
-                    .map_err(|_| by_hand("Skill Studio cannot read the JSON"))?,
-                None => Map::new(),
-            };
-            let claude = self.agent.as_str() == AgentId::CLAUDE_CODE;
-            let mut rules = &mut root;
-            for key in self.rules_path() {
-                let item = rules
-                    .entry(*key)
-                    .or_insert_with(|| Value::Object(Map::new()));
-                // OpenCode also takes one word for every skill: `"skill": "ask"`.
-                if let (Value::String(word), "skill") = (&*item, *key) {
-                    *item = serde_json::json!({ "*": word });
+        names_of(&self.agent, &self.copies)
+            .into_iter()
+            .map(|name| match self.agent.as_str() {
+                AgentId::CODEX => Entry::Row(CodexRow::name_off(name)),
+                AgentId::PI => Entry::Item(format!("!{name}")),
+                AgentId::GROK_BUILD => Entry::Item(name),
+                AgentId::CLAUDE_CODE => {
+                    Entry::Choice(name, harness_switch::CLAUDE_SKILL_OVERRIDE_OFF.into())
                 }
-                rules = item
-                    .as_object_mut()
-                    .ok_or_else(|| by_hand(&format!("`{key}` is not a list of rules")))?;
-            }
-            // The last match wins in OpenCode, so the rule goes at the end.
-            rules.shift_remove(name);
-            if off {
-                rules.insert(name.to_owned(), if claude { "off" } else { "deny" }.into());
-            } else if let Some(before) = before {
-                rules.insert(name.to_owned(), before.clone());
-            }
-            let mut bytes = serde_json::to_vec_pretty(&root)
-                .map_err(|e| CoreError::new(ErrorCode::Internal, e.to_string()))?;
-            bytes.push(b'\n');
-            bytes
+                _ => Entry::Choice(name, OPENCODE_DENY.into()),
+            })
+            .collect()
+    }
+
+    /// Whether the agent's settings hide every copy now.
+    pub(crate) fn is_off(&self, rt: &Runtime) -> bool {
+        self.is_set_in(rt, &current_text(rt, &self.file(rt)), true)
+    }
+
+    /// Whether the settings in `text` leave the skill `off`, or on.
+    fn is_set_in(&self, rt: &Runtime, text: &[u8], off: bool) -> bool {
+        self.copies
+            .iter()
+            .all(|copy| copy.hidden_in(rt, &self.agent, text) == off)
+    }
+
+    /// The bytes to write over `old` so the skill is off, or on again, and the
+    /// edits that make them. Fails when another rule in the file would still
+    /// decide otherwise. Turning off takes the skill's other entries out too,
+    /// such as a `name-only` choice.
+    fn edit(&self, rt: &Runtime, old: &[u8], off: bool) -> Result<(Vec<u8>, Edits), CoreError> {
+        let file = self.file(rt);
+        let fs = rt.ports.fs.as_ref();
+        let form = |path: &Path| crate::ops::codex_path_form(fs, path);
+        let paths: Vec<PathBuf> = self.skill_mds().map(|path| form(&path)).collect();
+        let names = if self.by_path {
+            Vec::new()
+        } else {
+            names_of(&self.agent, &self.copies)
         };
-        if self.is_off_in(rt, &next) != off {
-            return Err(by_hand("Another rule decides this skill"));
+        let is_name = |name: &str| names.iter().any(|each| each == name);
+        let is_about_the_skill = |entry: &Entry| match entry {
+            Entry::Row(row) => {
+                let path = row.path.as_deref().map(|path| form(Path::new(path)));
+                path.is_some_and(|path| paths.contains(&path))
+                    || row.name.as_deref().map(str::trim).is_some_and(is_name)
+            }
+            Entry::Item(item) if self.agent.as_str() == AgentId::PI => {
+                // `pi config` writes `-path`.
+                item.strip_prefix('!').is_some_and(is_name)
+                    || item.strip_prefix('-').is_some_and(|path| {
+                        self.copies
+                            .iter()
+                            .any(|copy| harness_switch::pi_path_is(path, &copy.dir))
+                    })
+            }
+            Entry::Item(name) | Entry::Choice(name, _) => is_name(name),
+        };
+        let edited = || -> Result<(Vec<u8>, Edits), String> {
+            let mut entries = SettingsEntries::parse(self.agent.as_str(), old)?;
+            let removed = entries.take(is_about_the_skill)?;
+            let added = if off { self.off_entries() } else { Vec::new() };
+            for entry in &added {
+                entries.put(entry)?;
+            }
+            Ok((entries.into_bytes()?, Edits { removed, added }))
+        };
+        let (next, edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
+        if !self.is_set_in(rt, &next, off) {
+            return Err(edit_by_hand(&file, "Another rule decides this skill"));
         }
-        Ok(next)
+        Ok((next, edits))
+    }
+
+    /// Refuses `edits` by a name the agent knows another skill by too. Reads
+    /// every other skill, so once for each change, under its lease.
+    fn refuse_shared_name(&self, rt: &Runtime, edits: &Edits) -> Result<(), CoreError> {
+        if edits.names().next().is_none() {
+            return Ok(());
+        }
+        let names = names_of(&self.agent, &self.copies);
+        shared_name(rt, &self.agent, &self.skill, &self.copies, &names).map_or(Ok(()), |why| {
+            Err(CoreError::new(ErrorCode::Unsupported, why))
+        })
+    }
+
+    /// Why Skill Studio may not write the settings file, if it may not.
+    fn closed(&self, rt: &Runtime, off: bool) -> Option<CoreError> {
+        let verb = if off { "Add" } else { "Remove" };
+        let rule = lines(self.agent.as_str(), &self.off_entries());
+        closed_file(rt, &self.agent, &self.file(rt), &format!("{verb} {rule}"))
     }
 
     /// Why this switch cannot be set from here, if it cannot.
     pub(crate) fn refusal(&self, rt: &Runtime, off: bool) -> Option<CoreError> {
-        self.refusal_to(rt, off, None)
-    }
-
-    fn refusal_to(&self, rt: &Runtime, off: bool, before: Option<&Value>) -> Option<CoreError> {
-        let file = self.file(rt);
-        let unsupported = |message| Some(CoreError::new(ErrorCode::Unsupported, message));
-        if let Some(source) = chezmoi_whole_file(rt, &file) {
-            return unsupported(format!(
-                "chezmoi manages {}. {} {} in {}, then apply it.",
-                file.display(),
-                if off { "Add" } else { "Remove" },
-                self.rule(),
-                source.display()
-            ));
-        }
-        if settings::editable_path(rt, &file).is_none() {
-            return unsupported(format!(
-                "{} is read-only or a link, so Skill Studio cannot change it.",
-                file.display()
-            ));
-        }
-        if self.only_jsonc(rt) {
-            return unsupported(format!(
-                "OpenCode's settings are in opencode.jsonc. {} {} there by hand.",
-                if off { "Add" } else { "Remove" },
-                self.rule()
-            ));
-        }
-        settings::file_contents(rt, &file)
-            .and_then(|old| self.edit(rt, old.as_deref(), off, before))
-            .err()
-    }
-
-    /// Whether the agent's settings are in a format Skill Studio does not read.
-    pub(crate) fn only_jsonc(&self, rt: &Runtime) -> bool {
-        self.agent.as_str() == AgentId::OPEN_CODE
-            && crate::opencode_config::detect_config_kind(rt.ports.fs.as_ref(), &opencode_dir(rt))
-                == Some(crate::opencode_config::OpencodeConfigKind::Jsonc)
+        self.closed(rt, off).or_else(|| {
+            self.edit(rt, &current_text(rt, &self.file(rt)), off)
+                .and_then(|(_, edits)| self.refuse_shared_name(rt, &edits))
+                .err()
+        })
     }
 
     /// Turns the skill off or on for the agent. `None` when it already is.
@@ -287,60 +337,163 @@ impl Switch {
         ctx: &OpContext,
         off: bool,
     ) -> Result<Option<EventId>, CoreError> {
-        self.set_to(rt, ctx, off, None)
-    }
-
-    fn set_to(
-        &self,
-        rt: &Runtime,
-        ctx: &OpContext,
-        off: bool,
-        before: Option<&Value>,
-    ) -> Result<Option<EventId>, CoreError> {
-        let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
-        if self.is_off(rt) == off && !self.only_jsonc(rt) {
+        let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
+        let file = self.file(rt);
+        if self.is_set_in(rt, &current_text(rt, &file), off) && !only_jsonc(rt, &self.agent, &file)
+        {
             return Ok(None);
         }
-        if let Some(refused) = self.refusal_to(rt, off, before) {
-            return Err(refused);
+        if let Some(closed) = self.closed(rt, off) {
+            return Err(closed);
         }
-        let file = self.file(rt);
         let old = settings::file_contents(rt, &file)?;
-        let next = self.edit(rt, old.as_deref(), off, before)?;
-        let id = rt.ports.ids.next_event_id();
-        session.store.record(
-            &session.guard,
-            &id,
-            &EventDraft {
-                kind: if off {
-                    EventKind::AgentSwitchOff
-                } else {
-                    EventKind::AgentSwitchOn
-                },
-                skill: self.skill.clone(),
-                harness: Some(self.agent.clone()),
-                scope: Some(
-                    if self.project.is_some() {
-                        "project"
-                    } else {
-                        "global"
-                    }
-                    .to_owned(),
-                ),
-                project_path: self.project.clone(),
-                payload: serde_json::json!({
-                    "file": file,
-                    "skill_md": self.skill_md,
-                    "before": old.as_deref().and_then(|text| self.choice_in(text)),
-                }),
-                inverse: None,
-                backup_dir: None,
+        let (next, edits) = self.edit(rt, old.as_deref().unwrap_or_default(), off)?;
+        self.refuse_shared_name(rt, &edits)?;
+        let draft = EventDraft {
+            kind: if off {
+                EventKind::AgentSwitchOff
+            } else {
+                EventKind::AgentSwitchOn
             },
-        )?;
-        settings::write(rt, &mut session, &id, &file, old.as_deref(), &next)?;
-        session.finish(rt, ctx);
-        Ok(Some(id))
+            skill: self.skill.clone(),
+            harness: Some(self.agent.clone()),
+            scope: Some(
+                if self.project.is_some() {
+                    "project"
+                } else {
+                    "global"
+                }
+                .to_owned(),
+            ),
+            project_path: self.project.clone(),
+            payload: serde_json::json!({
+                "file": file,
+                "skill_md": self.skill_mds().next(),
+                "edits": edits,
+            }),
+            inverse: None,
+            backup_dir: None,
+        };
+        write_change(rt, ctx, session, &draft, &file, old.as_deref(), Some(&next)).map(Some)
     }
+}
+
+/// The switches one call sets for one agent. Each is checked against the
+/// settings as the ones before it leave them, because one rule by name can
+/// decide several copies.
+pub(crate) struct SwitchPlan {
+    off: bool,
+    /// The settings file with the planned switches set. `None` before the
+    /// first.
+    text: Option<Vec<u8>>,
+}
+
+impl SwitchPlan {
+    pub(crate) fn new(off: bool) -> Self {
+        Self { off, text: None }
+    }
+
+    /// Plans `switch`. False when the skill is already as asked by then.
+    pub(crate) fn add(&mut self, rt: &Runtime, switch: &Switch) -> Result<bool, CoreError> {
+        let file = switch.file(rt);
+        let text = self.text.get_or_insert_with(|| current_text(rt, &file));
+        if switch.is_set_in(rt, text, self.off) && !only_jsonc(rt, &switch.agent, &file) {
+            return Ok(false);
+        }
+        if let Some(closed) = switch.closed(rt, self.off) {
+            return Err(closed);
+        }
+        *text = switch.edit(rt, text, self.off)?.0;
+        Ok(true)
+    }
+
+    /// Whether the planned switches hide `copy` of `skill` from `facts`'s
+    /// agent too.
+    pub(crate) fn hides(
+        &self,
+        rt: &Runtime,
+        skill: &InstalledSkillDto,
+        copy: &DeploymentDto,
+        facts: &HarnessFacts,
+    ) -> bool {
+        self.text
+            .as_deref()
+            .and_then(|text| AgentRules::parse(facts.id.as_str(), text))
+            .is_some_and(|rules| {
+                rules.hides(
+                    rt.ports.fs.as_ref(),
+                    &crate::ops::skill_copy(&skill.deployments, copy, facts),
+                )
+            })
+    }
+}
+
+/// What `file` holds now; empty when it is not there or cannot be read.
+fn current_text(rt: &Runtime, file: &Path) -> Vec<u8> {
+    settings::file_contents(rt, file)
+        .ok()
+        .flatten()
+        .unwrap_or_default()
+}
+
+fn edit_by_hand(file: &Path, why: &str) -> CoreError {
+    CoreError::new(
+        ErrorCode::Unsupported,
+        format!("{why} in {}. Edit it by hand.", file.display()),
+    )
+}
+
+/// Why Skill Studio may not write `file`, the settings of `agent`, if it may
+/// not. `by_hand` is the edit to make there instead.
+fn closed_file(rt: &Runtime, agent: &AgentId, file: &Path, by_hand: &str) -> Option<CoreError> {
+    let why = if let Some(source) = chezmoi_whole_file(rt, file) {
+        format!(
+            "chezmoi manages {}. {by_hand} in {}, then apply it.",
+            file.display(),
+            source.display()
+        )
+    } else if settings::editable_path(rt, file).is_none() {
+        format!(
+            "Skill Studio cannot change {}: it is read-only, a link or outside the home folder. {by_hand} there by hand.",
+            file.display()
+        )
+    } else if only_jsonc(rt, agent, file) {
+        format!("OpenCode's settings are in opencode.jsonc. {by_hand} there by hand.")
+    } else {
+        return None;
+    };
+    Some(CoreError::new(ErrorCode::Unsupported, why))
+}
+
+/// Whether the settings of `agent` next to `file` are in a format Skill
+/// Studio does not read.
+fn only_jsonc(rt: &Runtime, agent: &AgentId, file: &Path) -> bool {
+    agent.as_str() == AgentId::OPEN_CODE
+        && file.parent().is_some_and(|dir| {
+            crate::opencode_config::detect_config_kind(rt.ports.fs.as_ref(), dir)
+                == Some(crate::opencode_config::OpencodeConfigKind::Jsonc)
+        })
+}
+
+/// Records `draft` and writes `next` over `file`, which held `old`. `None`
+/// is no file.
+fn write_change(
+    rt: &Runtime,
+    ctx: &OpContext,
+    mut session: MutationSession,
+    draft: &EventDraft,
+    file: &Path,
+    old: Option<&[u8]>,
+    next: Option<&[u8]>,
+) -> Result<EventId, CoreError> {
+    let id = rt.ports.ids.next_event_id();
+    session.store.record(&session.guard, &id, draft)?;
+    match (next, old) {
+        (Some(next), _) => settings::write(rt, &mut session, &id, file, old, next)?,
+        (None, old) => settings::remove(rt, &mut session, &id, file, old.unwrap_or_default())?,
+    }
+    session.finish(rt, ctx);
+    Ok(id)
 }
 
 /// Whether `row` is one of this module's changes.
@@ -351,43 +504,190 @@ pub(crate) fn is_switch(row: &EventRecord) -> bool {
     )
 }
 
+/// The agent, settings file and edits that `row` recorded. A row with no
+/// `edits` is from a release that made one edit: the skill's path for Codex,
+/// or its folder name, where `before` holds the choice it replaced.
+fn recorded(row: &EventRecord) -> Option<(&AgentId, PathBuf, Edits)> {
+    let agent = row.harness.as_ref()?;
+    let file = PathBuf::from(row.payload["file"].as_str()?);
+    if let Some(edits) = row.payload.get("edits") {
+        return Some((agent, file, serde_json::from_value(edits.clone()).ok()?));
+    }
+    let choice = |value: Value| Entry::Choice(row.skill.0.clone(), value);
+    let rule = match agent.as_str() {
+        AgentId::CODEX => Entry::Row(CodexRow::path_off(
+            row.payload["skill_md"].as_str()?.to_owned(),
+        )),
+        AgentId::CLAUDE_CODE => choice(harness_switch::CLAUDE_SKILL_OVERRIDE_OFF.into()),
+        AgentId::OPEN_CODE => choice(OPENCODE_DENY.into()),
+        _ => return None,
+    };
+    let before = Some(&row.payload["before"])
+        .filter(|value| value.is_string())
+        .map(|value| choice(value.clone()));
+    let edits = if row.kind() == Some(EventKind::AgentSwitchOff) {
+        Edits {
+            removed: before.into_iter().collect(),
+            added: vec![rule],
+        }
+    } else {
+        Edits {
+            removed: vec![before.unwrap_or(rule)],
+            added: Vec::new(),
+        }
+    };
+    Some((agent, file, edits))
+}
+
 /// Whether `newer` set the same entry as `row` the other way.
 pub(crate) fn reverses(row: &EventRecord, newer: &EventRecord) -> bool {
     is_switch(row)
         && is_switch(newer)
         && newer.kind != row.kind
-        && Switch::recorded(newer) == Switch::recorded(row)
+        && newer.skill == row.skill
+        && newer.project_path == row.project_path
+        && recorded(newer).zip(recorded(row)).is_some_and(
+            |((agent, file, edits), (row_agent, row_file, row_edits))| {
+                agent == row_agent && file == row_file && edits.overlaps(&row_edits)
+            },
+        )
 }
 
-/// Makes the opposite edit of `row`. `None` when it is already made.
+/// Undoes the switch `row`, in the file it recorded: the process that made
+/// it may have had another home for the agent than this one. `None` when it
+/// is undone already.
 pub(crate) fn reverse(
     rt: &Runtime,
     ctx: &OpContext,
     row: &EventRecord,
 ) -> Result<Option<(EventId, PathBuf)>, CoreError> {
-    let switch = Switch::recorded(row).ok_or_else(|| {
+    let (agent, file, made) = recorded(row).ok_or_else(|| {
         CoreError::new(
             ErrorCode::Unsupported,
             format!("The {} of {} names no agent setting.", row.kind, row.skill),
         )
     })?;
-    let off = row.kind() == Some(EventKind::AgentSwitchOn);
-    Ok(switch
-        .set_to(
-            rt,
-            ctx,
-            off,
-            Some(&row.payload["before"]).filter(|v| !v.is_null()),
-        )?
-        .map(|id| (id, switch.file(rt))))
+    let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&row.skill))?;
+    let old = settings::file_contents(rt, &file)?;
+    let by_hand = made.reverse_by_hand(agent.as_str());
+    let undone = undone(rt, agent, row, &made, old.as_deref()).map_err(|why| {
+        CoreError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "{why} in {}, so nothing changed. To undo it by hand: {by_hand}",
+                file.display()
+            ),
+        )
+    })?;
+    if undone == Undone::Already && !only_jsonc(rt, agent, &file) {
+        return Ok(None);
+    }
+    if let Some(closed) = closed_file(rt, agent, &file, &by_hand) {
+        return Err(closed);
+    }
+    let Undone::To(next) = undone else {
+        return Ok(None);
+    };
+    let draft = EventDraft {
+        kind: if row.kind() == Some(EventKind::AgentSwitchOff) {
+            EventKind::AgentSwitchOn
+        } else {
+            EventKind::AgentSwitchOff
+        },
+        skill: row.skill.clone(),
+        harness: row.harness.clone(),
+        scope: row.scope.clone(),
+        project_path: row.project_path.clone(),
+        payload: serde_json::json!({
+            "file": file,
+            "skill_md": row.payload["skill_md"],
+            "edits": made.inverse(),
+        }),
+        inverse: None,
+        backup_dir: None,
+    };
+    let id = write_change(
+        rt,
+        ctx,
+        session,
+        &draft,
+        &file,
+        old.as_deref(),
+        next.as_deref(),
+    )?;
+    Ok(Some((id, file)))
+}
+
+/// What the settings file holds once a switch is undone.
+#[derive(PartialEq)]
+enum Undone {
+    Already,
+    /// `None` is no file.
+    To(Option<Vec<u8>>),
+}
+
+/// `old`, the settings of `agent` now, without the switch `row`, which made
+/// `made`. The error says what changed since.
+fn undone(
+    rt: &Runtime,
+    agent: &AgentId,
+    row: &EventRecord,
+    made: &Edits,
+    old: Option<&[u8]>,
+) -> Result<Undone, String> {
+    let journal = settings::replaced(rt, &row.id);
+    if let Some(replaced) = &journal {
+        if old.map(crate::events::regular_file_fingerprint).as_ref() == Some(&replaced.written) {
+            return Ok(Undone::To(replaced.before.clone()));
+        }
+    }
+    let before = journal.map(|replaced| replaced.before.unwrap_or_default());
+    let mut entries = SettingsEntries::parse(agent.as_str(), old.unwrap_or_default())?;
+    if let Some(before) = &before {
+        if let Ok(before) = SettingsEntries::parse(agent.as_str(), before) {
+            if entries.put_list_back(&before, made)? {
+                return Ok(Undone::To(Some(entries.into_bytes()?)));
+            }
+        }
+    }
+    if !made.take_back(&mut entries)? {
+        return Ok(Undone::Already);
+    }
+    let next = entries.into_bytes()?;
+    // The skill, as `skill_md` found it: a project's copy, or the global one.
+    let copies: Vec<SwitchCopy> = row.payload["skill_md"]
+        .as_str()
+        .and_then(|path| Path::new(path).parent())
+        .and_then(|dir| {
+            Some(SwitchCopy {
+                dir: dir.to_path_buf(),
+                header: header_of(rt, dir).ok()?,
+                global: row.project_path.is_none(),
+                one_of_several: false,
+            })
+        })
+        .into_iter()
+        .collect();
+    let as_before = copies.iter().all(|copy| {
+        let was = before
+            .as_ref()
+            .map_or(row.kind() == Some(EventKind::AgentSwitchOn), |before| {
+                copy.hidden_in(rt, agent, before)
+            });
+        copy.hidden_in(rt, agent, &next) == was
+    });
+    if !as_before {
+        return Err("Another rule about this skill changed since".to_owned());
+    }
+    let names: Vec<String> = made.names().map(str::to_owned).collect();
+    if let Some(why) = shared_name(rt, agent, &row.skill, &copies, &names) {
+        return Err(why);
+    }
+    Ok(Undone::To(Some(next)))
 }
 
 fn files_of(copy: &DeploymentDto) -> &Path {
     copy.resolved_path.as_deref().unwrap_or(&copy.path)
-}
-
-fn opencode_dir(rt: &Runtime) -> PathBuf {
-    rt.scope.global_root_path(Path::new(".config/opencode"))
 }
 
 /// The chezmoi source that renders all of `file`. A `modify_` script only
