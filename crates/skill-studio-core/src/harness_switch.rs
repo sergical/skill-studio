@@ -108,21 +108,34 @@ pub fn folders_with_settings(
     let places: Vec<&Path> = folders.iter().map(|(_, real)| real.as_path()).collect();
     let mut found = BTreeSet::new();
     for (agent, own_file, _) in AGENT_SETTINGS_FILES {
+        // The home's own files count everywhere, so also beside a folder's.
+        let (of_home, in_folders): (Vec<_>, Vec<_>) =
+            files_read(fs, agent, &home.join(own_file), &home, &places)
+                .into_iter()
+                .partition(|(place, ..)| place.holds(Some(&home)));
+        let read = |path: &Path, own_agent: Option<&str>| {
+            AgentRules::read(fs, &home, agent, path, own_agent)
+        };
+        let of_home: Vec<_> = of_home
+            .iter()
+            .filter(|_| agent == AgentId::OPEN_CODE)
+            .filter_map(
+                |(_, path, own_agent)| match read(path, own_agent.as_deref()) {
+                    Ok(Some(AgentRules::OpenCode(rules))) => Some(rules),
+                    _ => None,
+                },
+            )
+            .collect();
         // Many folders can share one file above them.
         let mut known = HashMap::new();
-        for (place, path, own_agent) in files_read(fs, agent, &home.join(own_file), &home, &places)
-        {
-            if place.holds(Some(&home)) {
-                continue;
-            }
-            let has_setting =
-                *known.entry(path).or_insert_with_key(|path| {
-                    match AgentRules::read(fs, &home, agent, path, own_agent.as_deref()) {
-                        Ok(Some(AgentRules::OpenCode(rules))) => rules.has_rules(),
-                        Ok(rules) => rules.is_some(),
-                        Err(_) => true,
-                    }
-                });
+        for (place, path, own_agent) in in_folders {
+            let has_setting = *known.entry(path).or_insert_with_key(|path| {
+                match read(path, own_agent.as_deref()) {
+                    Ok(Some(AgentRules::OpenCode(rules))) => rules.can_decide_beside(&of_home),
+                    Ok(rules) => rules.is_some(),
+                    Err(_) => true,
+                }
+            });
             if has_setting {
                 let here = folders.iter().filter(|(_, real)| place.holds(Some(real)));
                 found.extend(here.map(|(folder, _)| (*folder).clone()));
@@ -310,7 +323,12 @@ impl AgentRules {
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .filter_map(|entry| Some(entry.as_str()?.to_owned()))
+                    .filter_map(|entry| {
+                        let entry = entry.as_str()?;
+                        let sign = entry.len() - entry.trim_start_matches(['!', '+', '-']).len();
+                        let path = from_home(home, &entry[sign..]);
+                        Some(format!("{}{}", &entry[..sign], path.display()))
+                    })
                     .collect(),
             ),
             AgentId::GROK_BUILD => {
@@ -325,7 +343,7 @@ impl AgentRules {
                 };
                 Self::Grok {
                     disabled: list("disabled").map(str::to_owned).collect(),
-                    ignored: list("ignore").map(|path| grok_path(home, path)).collect(),
+                    ignored: list("ignore").map(|path| from_home(home, path)).collect(),
                 }
             }
             _ => return None,
@@ -369,9 +387,10 @@ impl AgentRules {
     }
 }
 
-/// A path from Grok Build's `ignore`, where `~` is the home. It hides every
-/// skill at or under it, whichever link leads there (measured with 1.0.122).
-fn grok_path(home: &Path, path: &str) -> PathBuf {
+/// A path from Grok Build's `ignore` or pi's `skills`, where `~` is the home.
+/// Grok Build hides every skill at or under it, whichever link leads there
+/// (measured with 1.0.122).
+fn from_home(home: &Path, path: &str) -> PathBuf {
     path.strip_prefix("~/")
         .map_or_else(|| PathBuf::from(path), |rest| home.join(rest))
 }
@@ -394,8 +413,10 @@ fn pi_paths(dir: &Path) -> Vec<String> {
 
 /// pi's own order (`isEnabledByOverrides` in its `package-manager.ts`):
 /// `!pattern` hides, `+path` brings one back, `-path` hides whatever else
-/// matches. A pattern with no `/` is about the skill's `name`. `None` when no
-/// entry matches.
+/// matches. A pattern can match the path of the folder or of its `SKILL.md`,
+/// or one of these two names (measured with pi 1.12.0, whose `minimatch` has the
+/// rules of `glob` with these options). Left out: `{a,b}`. `None` when no entry
+/// matches.
 fn pi_excludes(entries: &[String], dir: &Path, name: &str) -> Option<bool> {
     let any = |sign: char, matches: &dyn Fn(&str) -> bool| {
         entries
@@ -404,14 +425,19 @@ fn pi_excludes(entries: &[String], dir: &Path, name: &str) -> Option<bool> {
             .any(matches)
     };
     let exact = |path: &str| pi_path_is(path, dir);
+    let options = glob::MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: true,
+    };
     let pattern = |pattern: &str| {
-        if pattern.contains('/') {
-            pi_paths(dir)
-                .iter()
-                .any(|path| pattern_matches(pattern, path))
-        } else {
-            pattern_matches(pattern, name)
-        }
+        // `glob` takes no `**` beside other text, such as `zt**`.
+        let Ok(glob) = glob::Pattern::new(pattern) else {
+            return pattern_matches(pattern, name);
+        };
+        let paths = pi_paths(dir);
+        let mut all = paths.iter().map(String::as_str).chain([name, "SKILL.md"]);
+        all.any(|path| glob.matches_with(path, options))
     };
     if any('-', &exact) {
         Some(true)

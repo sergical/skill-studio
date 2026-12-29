@@ -200,6 +200,9 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   The project's file wins over the user's in both directions, so a skill the
   user turned off can be on in one project. In pi each list is about the copies
   beside it: the user's about the global ones, the project's about its own.
+  A turn-off of a global copy names each project whose own copy pi still loads.
+  In pi's patterns `*` stays in one folder and `**/` can be none (`minimatch`;
+  Skill Studio uses `glob`, without `{a,b}`).
   Measured with Claude Code 2.1.358, OpenCode 2.6.7, pi 1.12.0, Codex 0.180.0
   and Grok 1.0.122 in throwaway homes.
 

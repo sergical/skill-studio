@@ -175,10 +175,19 @@ impl OpencodeRules {
         })
     }
 
-    /// Whether the file has a rule about skills. One of `OpenCode`'s agents
-    /// with only a model or a color has none.
-    pub(crate) fn has_rules(&self) -> bool {
-        !self.general.is_empty() || self.agents.iter().any(|agent| !agent.rules.is_empty())
+    /// Whether the file can change what loads beside `users`, the user's own
+    /// files: by a rule about skills, or by a new agent. That one goes by the
+    /// general rules, so it differs only where another agent has its own.
+    pub(crate) fn can_decide_beside(&self, users: &[Self]) -> bool {
+        let mut own = users.iter().flat_map(|file| &file.agents);
+        let has_rules = |agent: &OwnAgent| !agent.rules.is_empty();
+        let is_known = |name: &str| {
+            let mut own = users.iter().flat_map(|file| &file.agents);
+            BUILT_IN.contains(&name) || HIDDEN.contains(&name) || own.any(|by| by.name == name)
+        };
+        !self.general.is_empty()
+            || self.agents.iter().any(has_rules)
+            || own.any(has_rules) && self.agents.iter().any(|agent| !is_known(&agent.name))
     }
 
     /// Whether the file says nothing that could decide a skill.

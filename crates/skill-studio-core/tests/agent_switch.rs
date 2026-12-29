@@ -603,9 +603,10 @@ fn undo_of_turn_on_puts_back_the_row_that_was_there() {
 }
 
 /// A tracked project and the global folder both hold `alpha`. Codex's one
-/// row by name decides both, so turning it off and on by name sets one row.
+/// row by name decides both, so turning it off and on by name sets one row. In
+/// pi the global copy goes off alone, so the answer names the project.
 #[test]
-fn a_skill_in_a_project_too_goes_off_for_codex_and_comes_back() {
+fn a_skill_in_a_project_too_goes_off_for_codex_and_stays_in_the_project_for_pi() {
     let home = home("agent_switch_project_too");
     let project = home.join("work/app");
     let copy = project.join(".agents/skills/alpha");
@@ -615,7 +616,7 @@ fn a_skill_in_a_project_too_goes_off_for_codex_and_comes_back() {
         copy.join("SKILL.md"),
     )
     .unwrap();
-    let rt = runtime_with(&home, vec![project]);
+    let rt = runtime_with(&home, vec![project.clone()]);
     let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
     assert!(off.failed.is_none(), "{off:?}");
     assert_eq!(hidden_from(&rt), ["codex"]);
@@ -624,6 +625,21 @@ fn a_skill_in_a_project_too_goes_off_for_codex_and_comes_back() {
     assert_eq!(hidden_from(&rt), [] as [&str; 0]);
     let config = std::fs::read_to_string(home.join(".codex/config.toml")).unwrap();
     assert_eq!(config, CODEX);
+
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut copies = inventory.skills.iter().flat_map(|skill| &skill.deployments);
+    let shared = home.join(".agents/skills/alpha");
+    let global = AgentOffRequest {
+        deployment_id: copies.find(|copy| copy.path == shared).unwrap().id.clone(),
+        agent: AgentId::from(AgentId::PI),
+    };
+    let off = turn_off_for_agent(&rt, &ctx(), &global).unwrap();
+    let still: Vec<_> = off
+        .exceptions
+        .iter()
+        .map(|by| (by.on, &by.project))
+        .collect();
+    assert_eq!(still, [(true, &Some(project))], "{off:?}");
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -1050,7 +1066,7 @@ fn a_projects_settings_decide_what_loads_there() {
     // The agent, the settings, what the scan says.
     type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a [&'a str]);
     #[rustfmt::skip]
-    let cases: [Case<'_>; 10] = [
+    let cases: [Case<'_>; 12] = [
         ("claude-code", &[(".claude/settings.json", CLAUDE_OFF), ("work/one/.claude/settings.local.json", CLAUDE_ON)],
             &["global: off by .claude/settings.json", "two: off by .claude/settings.json"]),
         // Both files of the project say off: the local one decides.
@@ -1068,6 +1084,11 @@ fn a_projects_settings_decide_what_loads_there() {
         // Each list of pi is about the copies beside it.
         ("pi", &[("work/one/.pi/settings.json", pi_off)], &["one: off by work/one/.pi/settings.json"]),
         ("pi", &[(".pi/agent/settings.json", pi_off)], &["global: off by .pi/agent/settings.json"]),
+        // In a pattern of pi `*` stays in one folder, and `**` can be none.
+        ("pi", &[("work/one/.pi/settings.json", r#"{"skills":["!*/SKILL.md"]}"#), ("work/two/.pi/settings.json", r#"{"skills":["!skills/**/alpha"]}"#)],
+            &["two: off by work/two/.pi/settings.json"]),
+        ("pi", &[("work/one/.pi/settings.json", r#"{"skills":["!skills/alpha/**"]}"#), ("work/two/.pi/settings.json", r#"{"skills":["!*.md"]}"#)],
+            &["one: off by work/one/.pi/settings.json", "two: off by work/two/.pi/settings.json"]),
         ("codex", &[("work/one/.codex/config.toml", codex_off)], &[]),
         ("grok-build", &[("work/one/.grok/config.toml", grok_off)], &[]),
         ("grok-build", &[(".grok/config.toml", "[skills]\nignore = [\"~/work/one/.agents\", \"~/work/one/.claude\"]\n")],

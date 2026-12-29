@@ -38,6 +38,8 @@ pub(crate) struct Switch {
     pub(crate) skill: SkillName,
     /// Every global copy the agent reads, or the one project copy.
     copies: Vec<SwitchCopy>,
+    /// The projects' own copies it reads, beside global ones.
+    in_projects: Vec<SwitchCopy>,
     /// The rule names the copy's `SKILL.md`, not the skill: Codex, for a
     /// project copy.
     by_path: bool,
@@ -86,11 +88,13 @@ impl SwitchCopy {
 }
 
 /// Where `agent` has `copies` otherwise than `on`, or off, once its own file
-/// holds `text`.
+/// holds `text`. Off in pi is about global copies only, so it names each project
+/// whose own copy, one of `in_projects`, pi still loads.
 fn exceptions_with(
     rt: &Runtime,
     agent: &AgentId,
     copies: &[SwitchCopy],
+    in_projects: &[SwitchCopy],
     text: &[u8],
     on: bool,
 ) -> Vec<SkillException> {
@@ -102,6 +106,21 @@ fn exceptions_with(
             if !found.contains(&by) {
                 found.push(by);
             }
+        }
+    }
+    for copy in in_projects {
+        let is_named = found.iter().any(|by| by.project == copy.project);
+        let is_off = || settings.turned_off(fs, agent, &copy.named()).is_some();
+        if !on && agent.as_str() == AgentId::PI && !is_named && !is_off() {
+            found.push(SkillException {
+                agent: agent.clone(),
+                project: copy.project.clone(),
+                in_home: false,
+                own_agents: Vec::new(),
+                on: true,
+                file: None,
+                unread: false,
+            });
         }
     }
     found
@@ -245,6 +264,13 @@ impl Switch {
                     ..as_copy(copy)
                 }]
             },
+            in_projects: skill
+                .deployments
+                .iter()
+                .filter(|other| global && plugin.is_none() && reads(other))
+                .filter(|other| other.root.scope != RootScope::Global)
+                .map(as_copy)
+                .collect(),
             by_path: !global,
             project: match &copy.root.scope {
                 RootScope::Global => None,
@@ -353,7 +379,7 @@ impl Switch {
     /// Where the skill is otherwise than `on`, or off, now.
     pub(crate) fn exceptions(&self, rt: &Runtime, on: bool) -> Vec<SkillException> {
         let now = current_text(rt, &self.file(rt));
-        exceptions_with(rt, &self.agent, &self.copies, &now, on)
+        exceptions_with(rt, &self.agent, &self.copies, &self.in_projects, &now, on)
     }
 
     /// That the skill is `on`, or off, already for `agent`, and where it is
@@ -449,7 +475,14 @@ impl Switch {
         let now = settings::file_contents(rt, &self.file(rt))?.unwrap_or_default();
         let (next, edits) = self.edit(rt, &now, true)?;
         self.refuse_shared_name(rt, &edits)?;
-        Ok(exceptions_with(rt, &self.agent, &self.copies, &next, false))
+        Ok(exceptions_with(
+            rt,
+            &self.agent,
+            &self.copies,
+            &self.in_projects,
+            &next,
+            false,
+        ))
     }
 
     /// Turns the skill off or on for the agent, and says what the agent's
@@ -744,7 +777,7 @@ pub(crate) fn reverse(
     )?;
     // Another file can have been written since, and decide otherwise.
     let copies = recorded_copies(rt, row);
-    let exceptions = exceptions_with(rt, agent, &copies, &current_text(rt, &file), to);
+    let exceptions = exceptions_with(rt, agent, &copies, &[], &current_text(rt, &file), to);
     let switched = AgentSwitched {
         agent: agent.clone(),
         plugin: row.payload["plugin"].as_str().map(str::to_owned),
