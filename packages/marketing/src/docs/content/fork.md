@@ -22,11 +22,11 @@ npx -y skill-studio@latest fork pull fixture-greeting
 npx -y skill-studio@latest fork undo fixture-greeting
 ```
 
-When edits overlap, `fork pull` leaves the skill as it was and prints a draft folder. Resolve the conflict markers there and run the command again. `fork undo` reinstalls the original.
+When edits overlap, `fork pull` leaves the skill as it was and prints a draft folder. Resolve the conflict markers there and run the command again, or ask your agent to: the output tells it how. To keep your lines wherever both sides changed them, run `fork pull fixture-greeting --keep-mine`. `fork undo` reinstalls the original.
 
 ## MCP
 
-Call `fork`, `pull_upstream` or `unfork` with `{"skill":"fixture-greeting"}`. When edits overlap, `pull_upstream` returns a `draft` with the versions to resolve; call it again to finish.
+Call `fork`, `pull_upstream` or `unfork` with `{"skill":"fixture-greeting"}`. When edits overlap, `pull_upstream` returns a `draft` with the versions to resolve and `how_to_resolve` with the steps; call it again to finish. Add `"keep_mine": true` to keep your lines instead.
 
 ## Switch a pack's source
 
