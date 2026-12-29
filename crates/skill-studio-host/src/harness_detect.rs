@@ -1365,7 +1365,7 @@ int main(int argc, char **argv) {
     fn a_failed_npx_names_the_program_argv_and_node_it_ran_or_names_the_missing_part() {
         let tmp = tempfile::tempdir().unwrap();
         write_script(&tmp.path().join("npx"), "echo boom >&2; exit 1");
-        write_script(&tmp.path().join("node"), "echo v22.20.0");
+        write_script(&tmp.path().join("node"), "echo v22.0.0");
 
         let output = run_fake_npx(tmp.path());
 

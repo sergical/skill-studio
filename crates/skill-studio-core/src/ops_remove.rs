@@ -320,7 +320,7 @@ fn remove_via_cli(
         )
     })?;
     if owner_kind == LifecycleOwnerKind::SkillsSh {
-        crate::install_tools::require_skills_cli(rt)?;
+        crate::install_tools::require_skills_cli(rt, crate::install_tools::change_cwd(rt, scope))?;
     } else {
         crate::install_tools::require_node(rt)?;
     }

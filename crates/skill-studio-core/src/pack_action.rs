@@ -246,11 +246,11 @@ pub fn pack_add(
     remote: Option<&dyn PackRemote>,
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackAdd, ctx, || {
-        crate::install_tools::require_skills_cli(rt)?;
         let scope = match &req.project_path {
             Some(path) => pack::selected_scopes(rt, Some(path))?.remove(0).0,
             None => RootScope::Global,
         };
+        crate::install_tools::require_skills_cli(rt, crate::install_tools::add_cwd(&scope))?;
         let (names, subagents) = if req.skills.is_empty() {
             upstream_skills(req, remote, ctx)?
         } else {
@@ -1255,7 +1255,10 @@ fn require_installers<'a>(
 ) -> Result<(), CoreError> {
     steps
         .filter(|(step, _)| step.state == PackStepState::Planned)
-        .try_for_each(|(_, method)| crate::install_tools::require_installer(rt, method))
+        .try_for_each(|(step, method)| {
+            let cwd = crate::install_tools::change_cwd(rt, &step.scope);
+            crate::install_tools::require_installer(rt, method, cwd)
+        })
 }
 
 fn upstream_skills(

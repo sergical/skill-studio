@@ -793,7 +793,7 @@ impl ForkRecord {
             args.push("-y".into());
         }
         match self.origin_tool {
-            OriginTool::SkillsSh => crate::install_tools::require_skills_cli(rt)?,
+            OriginTool::SkillsSh => crate::install_tools::require_skills_cli(rt, home)?,
             OriginTool::Dotagents => crate::install_tools::require_node(rt)?,
         }
         let spawner = rt

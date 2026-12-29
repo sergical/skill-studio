@@ -1923,7 +1923,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
     // dotagents updates `beside` with `shared`, so the printed command works
     // only when it names both.
     for tool in ["node", "npx"] {
-        std::fs::write(home.join(tool), "#!/bin/sh\necho v22.20.0\n").unwrap();
+        std::fs::write(home.join(tool), "#!/bin/sh\necho v20.0.0\n").unwrap();
         std::fs::set_permissions(home.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let shown = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)

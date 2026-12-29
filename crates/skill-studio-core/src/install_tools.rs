@@ -3,8 +3,11 @@
 //! update, remove and the pack actions all check here, so each path says
 //! the same thing.
 
+use std::path::Path;
+
 use crate::dto::InstallMethod;
 use crate::error::{CoreError, ErrorCode};
+use crate::identity::RootScope;
 use crate::ports::{NeverCancel, ProcessSpec, Runtime};
 use crate::skills_cli_agents::{node_runs_skills_cli, SKILLS_CLI_MIN_NODE};
 
@@ -16,7 +19,7 @@ pub const NODE_MISSING: &str =
 pub fn node_too_old(found: &str) -> String {
     let (major, minor) = SKILLS_CLI_MIN_NODE;
     format!(
-        "The skills CLI, which adds, updates and removes skills, needs Node.js {major}.{minor} \
+        "The skills CLI, which adds, updates and removes skills.sh skills, needs Node.js {major}.{minor} \
          or later. Skill Studio found {found}. Update Node.js from nodejs.org, then try again."
     )
 }
@@ -56,12 +59,20 @@ pub(crate) fn require_node(rt: &Runtime) -> Result<(), CoreError> {
 /// [`require_node`], and fails with [`node_too_old`] when the skills CLI
 /// does not support that Node. A Node that does not say its version is left
 /// for the CLI's own run to report. A Node that passed is not asked again.
-pub(crate) fn require_skills_cli(rt: &Runtime) -> Result<(), CoreError> {
+///
+/// `cwd` is the folder the CLI will run in: a version manager such as Volta
+/// or mise can start another Node in each folder.
+pub(crate) fn require_skills_cli(rt: &Runtime, cwd: &Path) -> Result<(), CoreError> {
     require_node(rt)?;
     let (Some(tools), Some(spawner)) = (&rt.ports.tools, &rt.ports.spawner) else {
         return Ok(());
     };
-    if rt.node_runs_skills_cli.get().is_some() {
+    let passed = || {
+        rt.node_passed_in
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if passed().contains(cwd) {
         return Ok(());
     }
     let Some(node) = tools.find_binary("node") else {
@@ -70,7 +81,7 @@ pub(crate) fn require_skills_cli(rt: &Runtime) -> Result<(), CoreError> {
     let spec = ProcessSpec {
         program: node.display().to_string(),
         args: vec!["--version".to_string()],
-        cwd: None,
+        cwd: Some(cwd.to_path_buf()),
         env: Vec::new(),
         timeout_ms: 10_000,
     };
@@ -84,18 +95,39 @@ pub(crate) fn require_skills_cli(rt: &Runtime) -> Result<(), CoreError> {
             return Err(CoreError::new(ErrorCode::Unsupported, node_too_old(found)));
         }
         Some(true) => {
-            rt.node_runs_skills_cli.get_or_init(|| ());
+            passed().insert(cwd.to_path_buf());
         }
         None => {}
     }
     Ok(())
 }
 
-/// Checks what `method`'s installer needs, before it runs.
-pub(crate) fn require_installer(rt: &Runtime, method: InstallMethod) -> Result<(), CoreError> {
+/// Checks what `method`'s installer needs, before it runs in `cwd`.
+pub(crate) fn require_installer(
+    rt: &Runtime,
+    method: InstallMethod,
+    cwd: &Path,
+) -> Result<(), CoreError> {
     match method {
         InstallMethod::Copy => Ok(()),
         InstallMethod::Dotagents => require_node(rt),
-        InstallMethod::SkillsSh => require_skills_cli(rt),
+        InstallMethod::SkillsSh => require_skills_cli(rt, cwd),
+    }
+}
+
+/// Where an installer adds a skill: the project, or for a global add the
+/// folder Skill Studio was started in.
+pub(crate) fn add_cwd(scope: &RootScope) -> &Path {
+    match scope {
+        RootScope::Global => Path::new("."),
+        RootScope::Project(project) => &project.0,
+    }
+}
+
+/// Where an installer updates or removes a skill: the project, or the home.
+pub(crate) fn change_cwd<'a>(rt: &'a Runtime, scope: &'a RootScope) -> &'a Path {
+    match scope {
+        RootScope::Global => &rt.scope.home.lexical,
+        RootScope::Project(project) => &project.0,
     }
 }

@@ -178,6 +178,8 @@ impl Probe<'_> {
             ));
         }
         if let Some(fix) = too_old {
+            // The MCP server and dotagents run on an older Node.
+            check.needed_for = "Installing, updating and removing skills.sh skills".to_string();
             check = check.failed(RequirementState::TooOld, fix);
         }
         // `npm ping` uses the registry npm is set up with, the one npx uses.
@@ -498,10 +500,11 @@ mod tests {
 
     #[test]
     fn node_too_old_for_the_skills_cli_says_which_version_it_found() {
-        let checks = check_on(ALL_TOOLS, &with(&[("/bin/node --version", "v20.20.0\n")]));
+        let checks = check_on(ALL_TOOLS, &with(&[("/bin/node --version", "v22.19.0\n")]));
         assert_eq!(checks[0].state, RequirementState::TooOld);
-        assert_eq!(checks[0].version.as_deref(), Some("20.20.0"));
-        assert_eq!(checks[0].fix, Some(node_too_old("20.20.0")));
+        assert_eq!(checks[0].version.as_deref(), Some("22.19.0"));
+        let fix = checks[0].fix.as_deref().unwrap();
+        assert!(fix.contains("22.20") && fix.contains("22.19.0"), "{fix}");
         assert_eq!(checks[3].state, RequirementState::Ready, "npm still works");
     }
 

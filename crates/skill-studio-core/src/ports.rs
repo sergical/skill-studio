@@ -1850,9 +1850,9 @@ pub struct Runtime {
     pub scope: NormalizedScope,
     /// The ports every operation uses.
     pub ports: Ports,
-    /// Set once Node.js was found new enough for the skills CLI, so a batch
-    /// asks for its version once.
-    pub(crate) node_runs_skills_cli: std::sync::OnceLock<()>,
+    /// Folders where Node.js was found new enough for the skills CLI, so a
+    /// batch asks for its version once.
+    pub(crate) node_passed_in: Arc<std::sync::Mutex<std::collections::BTreeSet<PathBuf>>>,
 }
 
 impl Runtime {
@@ -1870,7 +1870,7 @@ impl Runtime {
             ports,
             fork_remote: None,
             pack_remote: None,
-            node_runs_skills_cli: std::sync::OnceLock::new(),
+            node_passed_in: Arc::default(),
         })
     }
 

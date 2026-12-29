@@ -281,7 +281,7 @@ fn run_restore(
     session: &mut MutationSession,
     rows: &mut [Restoration],
 ) -> Result<(), CoreError> {
-    crate::install_tools::require_skills_cli(rt)?;
+    crate::install_tools::require_skills_cli(rt, &req.project_path)?;
     let mut pending = Vec::new();
     for (index, row) in rows
         .iter()
@@ -448,7 +448,7 @@ pub fn preview_dependency_lock(
     ctx: &OpContext,
     staged: &Path,
 ) -> Result<BTreeMap<String, LockedSkill>, CoreError> {
-    crate::install_tools::require_skills_cli(rt)?;
+    crate::install_tools::require_skills_cli(rt, staged)?;
     run_owner(rt, ctx, staged, &[], true, &[])?;
     crate::lock_file::read_project_lock_entries(
         rt.ports.fs.as_ref(),
