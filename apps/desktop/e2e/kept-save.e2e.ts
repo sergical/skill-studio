@@ -14,4 +14,6 @@ test("a save kept aside by a crash is named once when the app starts", async ({ 
   await expect(kept).toHaveCount(1);
   await expect(kept).toBeVisible();
   await expect(kept).toContainText("~/.agents/skills/find-bugs/SKILL.md");
+  await page.getByRole("button", { name: "Close toast" }).click();
+  await expect(kept).toHaveCount(0);
 });

@@ -67,6 +67,8 @@ Use [agentDisplayName](../../packages/lib/src/agent-setup.ts) for an agent ID an
 [deploymentDisplayName](../../packages/lib/src/skill-coverage.ts) for a saved label.
 Grok Build Desktop and Grok Build Terminal have separate settings. Keep their
 existing IDs (`cursor` and `grok-build`) when reading and writing those settings.
+The first-run screen shows them as one choice, Grok Build, because people install
+one product; it keeps or removes both IDs together.
 
 ## Headlines name the consequence
 

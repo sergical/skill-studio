@@ -249,7 +249,7 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   await expect(page.getByRole("gridcell", { name: cursorOnly, exact: true })).toBeVisible();
 
   await openFirstRun(page, "/?persona=claude-history-cursor-skill");
-  await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
+  await page.getByRole("checkbox", { name: "Grok Build", exact: true }).press("Space");
   await continueToHome(page);
   home = page.getByRole("region", { name: "Your skills at a glance" });
   await addCursorHistory(page);
@@ -280,7 +280,7 @@ test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not
   page,
 }) => {
   await openFirstRun(page, "/?persona=claude-history-cursor-skill");
-  await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
+  await page.getByRole("checkbox", { name: "Grok Build", exact: true }).press("Space");
   await continueToHome(page);
   const [byCursor, byClaude] = await page.evaluate(() => {
     const harness = window.__harness;
