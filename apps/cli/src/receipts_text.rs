@@ -496,6 +496,9 @@ pub(super) fn split(outcome: &SplitOutcome, view: &View<'_>) -> Receipt {
 fn open_sessions_text(state: &OpenSessions, agent: &str, now: &str) -> String {
     match state {
         OpenSessions::Updated => format!("{now} from the next message in open sessions."),
+        OpenSessions::TerminalUpdated => format!(
+            "{now} from the next message in open {agent} terminal sessions. Restart {agent} in other apps."
+        ),
         OpenSessions::Command { command } => {
             format!("Type {command} in open {agent} sessions to apply this.")
         }

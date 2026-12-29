@@ -62,6 +62,7 @@ fn in_memory_runtime(
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     let mut scope = RuntimeScope::fixture(Path::new(HOME));
     if !projects.is_empty() {

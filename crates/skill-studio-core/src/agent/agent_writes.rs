@@ -953,10 +953,13 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                 ..Ran::wrote(vec![outcome.event_id])
             }
         }
-        Step::SwitchOn(switch) => Ran {
-            open_sessions: Some(switch.open_sessions(rt)),
-            ..Ran::wrote(switch.set(rt, ctx, false)?.into_iter().collect())
-        },
+        Step::SwitchOn(switch) => {
+            let (id, open_sessions) = switch.set(rt, ctx, false)?.unzip();
+            Ran {
+                open_sessions,
+                ..Ran::wrote(id.into_iter().collect())
+            }
+        }
         Step::Leave { skill, why } => Ran {
             left: vec![Left {
                 skill: skill.0.clone(),

@@ -106,6 +106,8 @@ function openSessionsText(state: OpenSessions, agentLabel: string, now: "Off" | 
   switch (state.state) {
     case "updated":
       return `${now} from the next message in open sessions.`;
+    case "terminal_updated":
+      return `${now} from the next message in open ${agentLabel} terminal sessions. Restart ${agentLabel} in other apps.`;
     case "command":
       return `Type ${state.command} in open ${agentLabel} sessions to apply this.`;
     case "restart":

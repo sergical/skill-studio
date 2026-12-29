@@ -259,9 +259,9 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
                 ),
             )
         })?;
-        let event_id = switch.set(rt, ctx, false)?;
+        let (event_id, open_sessions) = switch.set(rt, ctx, false)?.unzip();
         Ok(AgentOnOutcome {
-            open_sessions: event_id.as_ref().map(|_| switch.open_sessions(rt)),
+            open_sessions,
             event_id,
             skill: switch.skill.clone(),
             agent: req.agent.clone(),
@@ -428,7 +428,7 @@ fn turn_off_for_agent_body(
         if let Some(why) = already_off(rt, &switch) {
             return Err(CoreError::new(ErrorCode::Unsupported, why));
         }
-        let event_id = switch.set(rt, ctx, true)?.ok_or_else(|| {
+        let (event_id, open_sessions) = switch.set(rt, ctx, true)?.ok_or_else(|| {
             CoreError::new(
                 ErrorCode::DriftConflict,
                 "another change turned it off first",
@@ -438,7 +438,7 @@ fn turn_off_for_agent_body(
             event_id,
             deployment_id: req.deployment_id.clone(),
             settings_file: Some(switch.file(rt)),
-            open_sessions: switch.open_sessions(rt),
+            open_sessions,
             skill: switch.skill,
             agent: req.agent.clone(),
             copies: Vec::new(),

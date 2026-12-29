@@ -1429,7 +1429,8 @@ fn as_real(mut dry: serde_json::Value) -> serde_json::Value {
 /// and a turn-off for Codex.
 /// Expectation: each dry run leaves every byte under the home as it was,
 /// history included, lists the paths the change moves or removes, and
-/// answers what the real call then answers, without an undo handle.
+/// answers what the real call then answers, without an undo handle or what
+/// open sessions do.
 /// A failure means a preview changed the person's skills, or promised a
 /// change the write does not make.
 #[tokio::test]
@@ -1468,6 +1469,8 @@ async fn a_dry_run_changes_nothing_and_answers_what_the_real_write_then_does() {
             real.as_object_mut().unwrap().remove("undo"),
             Some("<undo>".into())
         );
+        // Known only once the change is made.
+        real.as_object_mut().unwrap().remove("open_sessions");
         assert_files_match_the_real_run(&dry["files"], &before, &complete_folder_tree(&home));
         assert_eq!(as_real(dry), real, "{tool}");
         undo = handle;

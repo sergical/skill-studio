@@ -264,6 +264,7 @@ fn turn_off_check_sees_pending_claude_after_outside_install() {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let rt = Runtime::new(&scope, ports).unwrap();
     ops_materialize::convert_root(
