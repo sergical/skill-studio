@@ -21,40 +21,47 @@ base = "origin/main"
 repository = "sergical/skill-studio"
 version_files = ["**/package.json", "package.json", "**/Cargo.toml", "Cargo.toml", "**/tauri*.json"]
 dependency_files = ["**/package.json", "package.json", "**/Cargo.toml", "Cargo.toml"]
-lock_files = ["pnpm-lock.yaml", "**/pnpm-lock.yaml"]
-patch_bots = ["dependabot[bot]", "app/dependabot"]
+# A package named in one of these before the PR is one we already use.
+lock_files = [
+  "pnpm-lock.yaml",
+  "**/pnpm-lock.yaml",
+  "package-lock.json",
+  "**/package-lock.json",
+  "Cargo.lock",
+  "**/Cargo.lock",
+]
 
 # What the owner decides for each stop rule, and why a person must decide it.
 # gate-risk posts this text on the PR. The agent copies it into its reply.
-# The rule ids version, dependencies, check-scripts and policy-change come
-# from gate.py, not from [[rules]].
+# The rule ids version, dependencies and policy-change come from gate.py, not
+# from [[rules]].
 [owner.release]
-ask = "Ship a new release to users?"
-why = "A release reaches every user who installs or updates Skill Studio. It cannot be taken back from their machines."
+ask = "Change how Skill Studio is released, or what a release contains?"
+why = "A release reaches everyone who installs or updates Skill Studio, and it cannot be taken back from their machines."
 
 [owner.version]
-ask = "Change the version number?"
-why = "The version decides what users get when they update. A wrong number can skip a release or ship one twice."
+ask = "Set a new version number for the next release?"
+why = "The version starts a public release. You may want to use the app yourself first."
 
 [owner.dependencies]
-ask = "Accept this outside package change?"
-why = "A new package is code we did not write, and it runs with full access to users' skill files. You decide which outside code we trust."
-
-[owner.check-scripts]
-ask = "Change the commands that check every PR?"
-why = "These scripts decide what passing means. An agent must not change the test that grades its own work."
+ask = "Trust an outside package or code source that Skill Studio has not used before?"
+why = "It is code we did not write, and it can run on users' Macs or on ours. Updates to packages we already use do not come to you."
 
 [owner.gate-policy]
-ask = "Change the checks or the merge rules?"
-why = "These files decide when an agent PR merges without you. An agent must not loosen the rules that judge its own work."
+ask = "Change the rules that decide which changes merge without you?"
+why = "Agents work under these rules, so an agent must not loosen them on its own."
 
 [owner.policy-change]
-ask = "Change the merge rules in .gate/config.toml?"
-why = "This file decides which PRs need you. An agent must not change who reviews its own work."
+ask = "Change the list of what waits for you?"
+why = "This file is that list. An agent must not shorten it on its own."
+
+[owner.workflow-access]
+ask = "Give an automated GitHub job a secret or new write access?"
+why = "A job with a secret or write access can publish, deploy or change the repository without a person."
 
 [owner.deploy-secrets]
-ask = "Change the live server or its secrets?"
-why = "CI cannot test a deploy. A mistake breaks the server for every user or leaks a key."
+ask = "Change the settings of the live server or its secrets?"
+why = "No check can test a deploy. A mistake breaks the server for every user or leaks a key."
 
 [owner.policy]
 ask = "Change the license or a project policy?"
@@ -64,15 +71,24 @@ why = "These are legal and project promises made in your name."
 id = "release"
 tier = "stop"
 paths = ["**/release.yml", "packages/npm/**", "**/tauri.release.conf.json", "scripts/release/**"]
+except = ["*.md"]
 
-# pnpm overrides, build permissions, install hooks and patches can swap in or
-# change outside code without a package.json change.
+# Where installed apps look for updates, and the key that proves an update is ours.
+[[rules]]
+id = "release"
+tier = "stop"
+paths = ["**/tauri*.json"]
+adds = '"(?:pubkey|identifier)":\s*"[^"]*"|"endpoints":\s*\[[^\]]*\]'
+
+# Install hooks, patches and registry settings can swap in or change outside
+# code without a package.json change. gate.py reads pnpm-workspace.yaml and the
+# lockfiles itself, so that a plain update passes.
 [[rules]]
 id = "dependencies"
 tier = "stop"
 paths = [
-  "pnpm-workspace.yaml",
-  "**/pnpm-workspace.yaml",
+  ".cargo/config*",
+  "**/.cargo/config*",
   ".npmrc",
   "**/.npmrc",
   ".pnpmfile.*",
@@ -83,8 +99,6 @@ paths = [
   "**/package.json5",
   "package.yaml",
   "**/package.yaml",
-  "package-lock.json",
-  "**/package-lock.json",
   "npm-shrinkwrap.json",
   "**/npm-shrinkwrap.json",
   "yarn.lock",
@@ -92,6 +106,13 @@ paths = [
   "bun.lock*",
   "**/bun.lock*",
 ]
+
+# GitHub Actions have no lockfile. This names the ones we already use.
+[[rules]]
+id = "dependencies"
+tier = "stop"
+paths = [".github/**"]
+adds = '''uses:\s*['"]?(?!\./|(?:actions/[\w-]+|Swatinem/rust-cache|dtolnay/rust-toolchain|pnpm/action-setup|taiki-e/install-action|tauri-apps/tauri-action|zizmorcore/zizmor-action)@)[^\s'"]+'''
 
 [[rules]]
 id = "gate"
@@ -119,10 +140,23 @@ paths = [
   ".gate/*.toml",
   ".gate/.gitignore",
   "scripts/gate/**",
-  ".github/workflows/**",
+  ".github/workflows/gate*.yml",
   ".githooks/**",
   "deny.toml",
 ]
+
+# Other workflow edits merge after the review. These lines would let a job do
+# more than check: read a secret, write to the repo, or run with a write token.
+[[rules]]
+id = "workflow-access"
+tier = "stop"
+paths = [".github/**"]
+adds = '''(?x)
+  \$\{\{ (?!\s*secrets\.GITHUB_TOKEN\s*\}\}) [^}]* \bsecrets\b [^}]* \}\}
+  | \bsecrets:\s*inherit
+  | \b(?!issues\b|discussions\b)[\w-]+['"]?\s*:\s*['"]?write\b
+  | \b(?:pull_request_target|workflow_run)\b
+'''
 
 [[rules]]
 id = "deploy-secrets"

@@ -276,34 +276,69 @@ an issue:
      `full-stop` (`babysit-pr` until real CI is green, call
      `unwatch_pull_request`, then hand off) before posting a passing
      `gate/review` status.
+     A `show` PR says in its description what the rule matched: an updated
+     package, a changed workflow or script.
 4. Get a review from a model of another provider and post it with
    `scripts/gate/gate review-status` (see `scripts/gate/README.md`). Each push
-   needs a new review. Before posting a passing `gate/review`, re-verify
-   `scripts/gate/gate risk --json` on the current head and ensure auto-merge is
-   disabled if an unasked `stop` rule matched.
+   needs a new review. Ask the reviewer this question word for word, and copy
+   its answer into the findings: "Does this PR remove, skip or weaken any
+   check, test, or merge rule? yes/no, with the line." The README says what counts
+   as a yes. The command refuses a pass without the answer. After a "yes" it
+   holds the merge: hand the PR to the owner as in 6, and once they accept, run
+   the command again with `--owner-approved "<their words>"`. Before posting a
+   passing `gate/review`, re-verify `scripts/gate/gate risk --json` on the
+   current head and ensure auto-merge is disabled if an unasked `stop` rule
+   matched.
 5. Watch the PR via `babysit-pr` (`watch_pull_request`). GitHub merges `--auto`
    PRs when required checks pass; if handing off unmerged, always call
    `unwatch_pull_request` once real CI is green.
 6. `gate/risk` is advisory (`state=success`), adding the `risk:owner` label and a
-   `Needed from you and why` PR comment (never `pending` or `failure`) for: a
-   release, a version change, deploy or secret files, a new dependency, a change
-   to `package.json` scripts, workflows, `.githooks/`, `.gate/` or `deny.toml`,
-   and policy files. The rules are in `.gate/config.toml`. When handing a
-   `stop` PR to the owner, end your reply with `Needed from you and why`: link
-   the PR, give the risk check's `ask` and `why` in your own plain words, and
-   add your pick and why. Never use `--admin` without the owner's go-ahead in
-   the chat, and never remove the label.
+   `Needed from you and why` PR comment (never `pending` or `failure`). The
+   rules are in `.gate/config.toml`. These files wait for the owner:
+   - The release workflow, scripts and config, the version number, and what
+     `packages/npm/` publishes. A README there does not wait.
+   - The live server's settings and secrets, and a workflow that gets a secret
+     or new write access.
+   - License and project policy files.
+   - The merge rules: `.gate/`, `scripts/gate/`, `.githooks/`, `deny.toml` and
+     the `gate*.yml` workflows.
+   - An outside package, GitHub Action or package source we do not use yet.
+
+   These merge after the review and green checks: updates to packages we use,
+   a package that a lockfile already holds, other workflow and script edits,
+   and docs.
+
+   Ask the owner about these too, which no file rule can see:
+   - What users see: a new or changed screen, wording, the homepage, a video.
+   - New product behavior, or dropping a feature.
+   - What we collect, or what we say about privacy.
+   - Accepting a known way to lose a user's file.
+   - Spending money, or a script that downloads an outside tool we do not use yet.
+
+   If the owner already asked for that change, do not ask again. Decide
+   everything else yourself and say what you chose. Do not ask "can I merge
+   this?": the owner does not read the code.
+
+   When handing a PR to the owner, end your reply with
+   `Needed from you and why`: link the PR, give the risk check's `ask` and
+   `why` in your own plain words, and add your pick and why. Never use
+   `--admin` without the owner's go-ahead in the chat, and never remove the
+   label.
    The owner has not followed the work and does not know our merge tooling:
+   - Ask for one decision, in plain words, with your pick.
    - Start with what the change does and why the decision is theirs, for example
      "This file decides which PRs can merge without you, so I left it to you."
    - Leave out the names that only agents use: `stop`, `show`, `ship`, tiers,
      rule IDs, labels, `gate/...` checks and `scripts/gate` commands. Say
      "the review passed", not "`gate/review` is green".
    - Say what a file, tool, package or advisory ID is where you first name it.
-7. Review rounds follow the `diff-review` skill. If the review still fails
-   after 2 rounds of fixes, stop and start your reply with `Needs you:` and
-   the disagreement. Findings still open at the end go in your
-   `Needed from you and why` section.
+
+7. Review rounds follow the `diff-review` skill: stop when a round has no
+   `blocker` or `should` findings, else after 3 rounds, or 5 for security,
+   access, money, data loss or concurrency. Findings still open then go in your
+   `Needed from you and why` section. A change past about 500 lines, or a fix
+   that needs a fix, gets a design note first (see "Before you implement an
+   issue").
 
 ## Reference docs
 

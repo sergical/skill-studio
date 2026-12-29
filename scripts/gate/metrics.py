@@ -18,7 +18,7 @@ def collect(cfg, since, until):
         if not path.exists():
             path.write_text(json.dumps(loader()))
         return json.loads(path.read_text())
-    prs = json.loads(run('gh', 'pr', 'list', '--repo', repo, '--state', 'merged', '--base', default_branch, '--limit', '1000', '--json', 'number,title,mergedAt,mergeCommit,headRefOid,author,body', '--search', f'merged:>={since}'))
+    prs = json.loads(run('gh', 'pr', 'list', '--repo', repo, '--state', 'merged', '--base', default_branch, '--limit', '1000', '--json', 'number,title,mergedAt,mergeCommit,headRefOid,body', '--search', f'merged:>={since}'))
     if len(prs) == 1000:
         raise ValueError('History exceeds 1000 PRs; narrow --since to avoid a truncated report')
     end = datetime.fromisoformat(until).replace(tzinfo=timezone.utc) + timedelta(days=1)
@@ -33,7 +33,7 @@ def collect(cfg, since, until):
         at_merge = [s for s in statuses if s['context'] == 'gate/review' and s['created_at'] <= pr['mergedAt']]
         pr['review_pass'] = bool(at_merge and at_merge[0]['state'] == 'success')
         # Use current policy against historical commits. Snapshot coverage did not exist then.
-        pr['risk'] = classify(cfg, parent, pr['mergeCommit']['oid'], author=pr['author']['login'])
+        pr['risk'] = classify(cfg, parent, pr['mergeCommit']['oid'])
         return pr
     # Fetch merge commits before classifying. GitHub's public PR refs keep closed heads reachable.
     run('git', 'fetch', 'origin', default_branch, '--quiet')

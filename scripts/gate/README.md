@@ -13,7 +13,7 @@ command output and JSON data, so edits to CLI or MCP implementation files alone
 do not stop a PR.
 
 Tiers: **ship** and **show** PRs merge by auto-merge when CI and the review
-pass. A **stop** PR gets the `risk:owner` label and an advisory `gate/risk = success` status; agents run `gate risk` locally to decide whether to hold for the owner (`full-stop`) or auto-merge when explicitly requested.
+pass. The description of a **show** PR also says what the rule matched. A **stop** PR gets the `risk:owner` label and an advisory `gate/risk = success` status; agents run `gate risk` locally to decide whether to hold for the owner (`full-stop`) or auto-merge when explicitly requested.
 
 Each stop rule has an `[owner.<rule id>]` table with `ask` (the decision the
 owner makes) and `why` (why a person must make it). `gate risk --json` returns
@@ -21,7 +21,14 @@ them in `needs_you`, one entry per rule with the files that matched. A stop rule
 without this text still stops, and its `why` says the text is missing.
 `comment.jq` turns `needs_you` into a `Needed from you and why` PR comment:
 the decision, why a person must make it, and the files and rule that matched,
-then what a merge means and where to change a rule that asks too often.
+then what a merge means. It names no rule: the owner does not know the rules.
+`gate risk --json` has the rule IDs.
+
+A rule matches `paths`, minus the paths in `except`. A rule with `adds` matches
+only when text that fits that regular expression occurs more often after the PR,
+counted over all matched files. `workflow-access` uses it to find a workflow
+that gets a secret or write access, and one `dependencies` rule uses it to find
+a GitHub Action we do not use yet.
 
 A rule named in `[additive_migrations]` ships a drizzle migration that only adds:
 new tables, indexes and foreign keys on them, and columns that are nullable or
@@ -39,8 +46,19 @@ contain the committed JSON schemas. A stale snapshot fails the check.
 reasons. `--base` defaults to the configured base; the comparison uses the merge
 base. `--head` allows a historical commit. Renames include both old and new paths.
 `--raise stop --reason "..."` prints a higher tier for this invocation.
-New manifest dependencies stop. Dependabot patch-only changes ship unless an
-independent rule stops them. Lockfiles remain covered by normal CI.
+
+A dependency stops when no lockfile in `lock_files` holds its name before the PR;
+crates and npm packages are looked up apart. It also stops when it comes from
+outside the registry: a git URL, a tarball, a folder outside the repo, a patch
+or a registry setting. A new version of a package we use is `show`, at any size,
+in a manifest, a lockfile or the `overrides` of `pnpm-workspace.yaml`. So is a
+package that a lockfile already holds and that becomes a direct dependency.
+Packages that such an update pulls in do not stop: the reviewer sees them in the
+lockfile, and `cargo deny` checks the crates. Changed `package.json` scripts are
+`show`.
+
+The files cannot tell if a workflow or script edit weakens a check. The reviewer
+answers that; see "Intent and review".
 
 ## Adopt in a TypeScript web app
 
@@ -73,10 +91,22 @@ Git's private directory. `gate start --issue <HTTPS URL>` can link an issue.
 Author model is optional. If both model names are known, a matching reviewer
 is refused. Use exact provider model IDs, not aliases.
 
-Write findings as `{"head":"<full SHA>","findings":[{"severity":"high",
-"resolved":false}]}`. Run `gate review-status --verdict pass --reviewer <model>
+Write findings as `{"head":"<full SHA>","weakens_checks":"no",
+"findings":[{"severity":"high","resolved":false}]}`. Run `gate review-status --verdict pass --reviewer <model>
 --findings findings.json`. Any unresolved high or critical finding posts failure.
-A deferred finding remains unresolved. Unknown authors are permitted and are not
+A deferred finding remains unresolved.
+
+`weakens_checks` is the reviewer's answer to "Does this PR remove, skip or weaken
+any check, test, or merge rule? yes/no, with the line." Write `"no"` or
+`"yes: <file:line, and what is lost>"`. A pass without it is refused. "Yes" means
+that a break which a check, a test or a merge rule stops today could merge after
+this PR. The rules for agents in AGENTS.md count as merge rules. It is a "no" to
+delete a test that another test repeats, a test of a feature that is gone, or a
+report that never blocks a PR. With a "yes", a pass posts `gate/review` as
+pending, so GitHub does not merge the PR. After the owner accepts it, run the
+command again with `--owner-approved "<what they said>"`.
+
+Unknown authors are permitted and are not
 proof of model independence. Statuses belong to the head SHA; pushes need a new
 review. Run review-status only after the review is complete.
 

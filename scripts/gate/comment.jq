@@ -9,6 +9,6 @@ $marker + "\n## Needed from you and why\n\n"
 + ([.needs_you[]
     | "**Decision:** \(.ask)\n**Why you:** \(.why)"
       + (if .rule == "manual" then ""
-         else "\n**Change:** \(.files | names), matched by rule `\(.rule)` in `.gate/config.toml`." end)]
+         else "\n**Change:** \(.files | names)" end)]
    | join("\n\n"))
-+ "\n\nTo say yes, merge this PR. To say no, tell the agent. If a rule asks about changes that do not need you, change it in `.gate/config.toml`. That change also needs you."
++ "\n\nTo say yes, merge this PR. To say no, tell the agent. If you do not want to be asked about changes like this one, tell the agent that too."
