@@ -45,6 +45,7 @@ fn runtime_with(home: &Path, fs: Arc<dyn ScopeFs>) -> Runtime {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&RuntimeScope::fixture(home), ports).unwrap()
 }
@@ -664,7 +665,11 @@ fn interrupted_update_flow(test: &str, boundary: &'static str) {
             .unwrap();
     let lock_before = read_lock(&home);
     let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--nocapture"])
+        .args([
+            "--exact",
+            &format!("split_copy_update::{test}"),
+            "--nocapture",
+        ])
         .env("SPLIT_UPDATE_CRASH_HOME", &home)
         .status()
         .unwrap();

@@ -36,6 +36,11 @@
 //! row's backup of the destination, taken before this call, is what stands
 //! in for the "old tree" a crash mid-CLI-call would otherwise lose.
 //!
+//! Both tools write the source's files whole, so the manual or automatic
+//! setting a person chose is written into the new files right after
+//! ([`crate::invocation_setting`]), before the row is finished: one undo takes
+//! back both.
+//!
 //! `Dotagents` never uses `dotagents add`: in dotagents 3.1.0 `add` looks
 //! for plugins before skills and fails on a repo whose marketplace lists
 //! `"source": "./"` (upstream getsentry/dotagents#198), and it ignores the
@@ -63,6 +68,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::events::{fingerprint_path, EventDraft, EventKind, EventStatus};
 use crate::fsops::{self, Root};
 use crate::identity::{EventId, PlanId, RootScope, SkillName, UNIVERSAL_ROOT_RELATIVE};
+use crate::invocation_setting::SettingsBeforeUpdate;
 use crate::journal::{FsJournal, PlanWriter};
 use crate::ops::Operation;
 use crate::ops_install;
@@ -479,13 +485,7 @@ fn update_via_cli(
     };
     let cwd = cwd
         .or_else(|| (req.method == InstallMethod::SkillsSh).then(|| rt.scope.home.lexical.clone()));
-    let spec = crate::ports::ProcessSpec {
-        program: "npx".to_string(),
-        args,
-        cwd,
-        env: crate::skills_cli_agents::cli_environment(&rt.scope),
-        timeout_ms: 120_000,
-    };
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         let command = match (req.method, from_source) {
@@ -744,6 +744,7 @@ fn update_write(
     copy_registry: Option<CopyRegistryRead>,
     dotagents: Option<&DotagentsPlan>,
     siblings: &[PathBuf],
+    settings: &SettingsBeforeUpdate,
 ) -> Result<Option<serde_json::Value>, CoreError> {
     let fs = rt.ports.fs.as_ref();
     // The folders are listed and compared once more at the last moment
@@ -817,6 +818,8 @@ fn update_write(
             } else {
                 refreshed
             };
+            let kept = settings.keep(rt, ctx, session);
+            let refreshed = refreshed.and(kept);
             if let Err(e) = refreshed {
                 if let Some(plan) = dotagents.filter(|p| p.edited_config.is_some()) {
                     // Best effort: the original error is the one to report.
@@ -891,7 +894,7 @@ fn update_then_release(
 /// `destination`; for a CLI method, the skill's real folder in an agent's
 /// skills folder of the scope (the CLI rewrites a copy it made there, while
 /// a link there shows `destination`'s own files), in each agent Skill Studio
-/// knows and, for `SkillsSh`, each agent the skills CLI knows; and for
+/// knows or, for `SkillsSh`, each folder the skills CLI writes; and for
 /// `Dotagents`, `siblings`, since one `dotagents install` rewrites every
 /// declared skill of its scope.
 fn replaced_folders(
@@ -903,20 +906,20 @@ fn replaced_folders(
     let mut folders = vec![destination.to_path_buf()];
     if req.method != InstallMethod::Copy {
         let fs = rt.ports.fs.as_ref();
-        let known = crate::ops::harness_own_skill_roots(rt, &req.scope)
-            .into_iter()
-            .map(|dir| dir.join(&req.skill.0));
-        let cli = if req.method == InstallMethod::SkillsSh {
-            crate::skills_cli_agents::cli_removal_targets(
-                &rt.scope.home.lexical,
-                &rt.scope.codex_home,
+        let entries: Vec<PathBuf> = if req.method == InstallMethod::SkillsSh {
+            crate::skills_cli_agents::cli_update_targets(
+                fs,
+                &rt.scope,
                 &req.scope,
                 &crate::ops_remove::cli_sanitize_name(&req.skill.0),
             )
         } else {
-            Vec::new()
+            crate::ops::harness_own_skill_roots(rt, &req.scope)
+                .into_iter()
+                .map(|dir| dir.join(&req.skill.0))
+                .collect()
         };
-        for entry in known.chain(cli) {
+        for entry in entries {
             let is_real_folder = fs
                 .symlink_metadata(&entry)
                 .is_ok_and(|facts| facts.kind != FileKind::Symlink);
@@ -1171,6 +1174,7 @@ fn update_body(
         prepared.copy_registry.take(),
         prepared.dotagents.as_ref(),
         &prepared.siblings,
+        &prepared.settings,
     );
     if written.is_ok() {
         on_stage(UpdateStage::ToolReturned);
@@ -1202,6 +1206,8 @@ struct PreparedUpdate {
     dotagents: Option<DotagentsPlan>,
     /// The other skill folders a `Dotagents` install rewrites.
     siblings: Vec<PathBuf>,
+    /// The manual or automatic setting of each folder it replaces.
+    settings: SettingsBeforeUpdate,
     /// The fingerprint of each of `backup_targets` before the write.
     backed_up: BTreeMap<PathBuf, Option<crate::identity::Fingerprint>>,
 }
@@ -1300,6 +1306,8 @@ fn prepare_update(
     let replaced = replaced_folders(rt, req, &destination, &siblings);
     // Before the backup row, so a refusal writes nothing.
     refuse_changed_folders(rt, req, &replaced)?;
+    let lock_row = lock_undo.as_ref().and_then(|lock| lock.previous.as_ref());
+    let settings = SettingsBeforeUpdate::read(rt, req, lock_row, &replaced);
     for folder in replaced {
         if !backup_targets.contains(&folder) {
             backup_targets.push(folder);
@@ -1358,6 +1366,7 @@ fn prepare_update(
         copy_registry,
         dotagents,
         siblings,
+        settings,
         backed_up: manifest
             .entries
             .into_iter()
@@ -2137,12 +2146,16 @@ fn update_skills_sh_group(
             .map(|(index, _, _)| batch[*index].skill.clone())
             .collect();
         let called = run_skills_update(rt, ctx, &skills, &batch[0].scope);
+        let kept: Vec<_> = prepared
+            .iter()
+            .map(|(_, ready, _)| ready.settings.keep(rt, ctx, &session))
+            .collect();
         if called.is_ok() {
             for (index, _, _) in &prepared {
                 on_tool_returned(batch[*index]);
             }
         }
-        for (index, ready, held_before) in prepared {
+        for ((index, ready, held_before), kept) in prepared.into_iter().zip(kept) {
             let req = batch[index];
             // Also after a failed run: it can add links before it fails.
             let cleaned = remove_links_the_cli_added(
@@ -2158,7 +2171,7 @@ fn update_skills_sh_group(
                     CoreError::new(ErrorCode::Io, "the CLI removed the expected destination")
                         .at(&ready.destination),
                 ),
-                Ok(()) => cleaned.map(|()| None),
+                Ok(()) => cleaned.and(kept).map(|()| None),
             };
             results[index] = Some(finish_update(rt, &mut session, req, ready, written));
         }
@@ -2200,13 +2213,8 @@ fn run_skills_update(
         )
     })?;
     let (args, cwd) = update_cli_args_and_cwd(InstallMethod::SkillsSh, skills, scope);
-    let spec = crate::ports::ProcessSpec {
-        program: "npx".to_string(),
-        args,
-        cwd: cwd.or_else(|| Some(rt.scope.home.lexical.clone())),
-        env: crate::skills_cli_agents::cli_environment(&rt.scope),
-        timeout_ms: 120_000,
-    };
+    let cwd = cwd.or_else(|| Some(rt.scope.home.lexical.clone()));
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         return Err(cli_failure("skills update", &output));

@@ -187,7 +187,7 @@ pub fn machine_lease_root() -> PathBuf {
 
 /// `$XDG_DATA_HOME/skill-studio`, or `~/.local/share/skill-studio` when
 /// `XDG_DATA_HOME` is unset, matching the XDG base directory spec.
-fn data_root() -> PathBuf {
+pub fn data_root() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
         if !xdg.is_empty() {
             return PathBuf::from(xdg).join("skill-studio");

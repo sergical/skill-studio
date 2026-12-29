@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -240,4 +239,70 @@ fn cli_default_home_preserves_npm_and_git_overrides_or_names_the_lost_config() {
 #[test]
 fn mcp_default_home_preserves_npm_and_git_overrides_or_names_the_lost_config() {
     poisoned_installer("mcp", false);
+}
+
+/// Adds a skill in a home that holds `copies` of the skills CLI (folder names
+/// under the data folder) and says which program installed it.
+fn installed_by(copies: &[&str]) -> String {
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink(executable("node"), bin.join("node")).unwrap();
+    let installer = |name: &str| {
+        format!(
+            r#"import {{ mkdirSync, writeFileSync }} from "node:fs";
+const skill = `${{process.env.HOME}}/.agents/skills/gamma`;
+mkdirSync(skill, {{ recursive: true }});
+writeFileSync(`${{skill}}/SKILL.md`, "---\nname: gamma\ndescription: probe\n---\n");
+writeFileSync(`${{process.env.HOME}}/installed-by`, `{name} ${{process.argv[2]}}`);
+"#
+        )
+    };
+    for copy in copies {
+        let entry = home
+            .path()
+            .join(".skill-studio/skills-cli")
+            .join(copy)
+            .join(skill_studio_core::skills_cli_agents::SKILLS_CLI_ENTRY);
+        let code = entry.parent().unwrap().with_file_name("dist");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&code).unwrap();
+        std::fs::write(code.join("cli.mjs"), installer(copy)).unwrap();
+        std::fs::write(entry, "import \"../dist/cli.mjs\";\n").unwrap();
+    }
+    std::fs::write(home.path().join("npx.mjs"), installer("npx")).unwrap();
+    let npx = "#!/bin/sh\nexec node \"$HOME/npx.mjs\" \"$@\"\n";
+    std::fs::write(bin.join("npx"), npx).unwrap();
+    std::fs::set_permissions(
+        bin.join("npx"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let env = [(
+        "PATH".to_string(),
+        format!("{}:/usr/bin:/bin", bin.display()),
+    )];
+    let args = [
+        "add",
+        "owner/repo",
+        "--method",
+        "skills-sh",
+        "--name",
+        "gamma",
+    ];
+    let result = headless::cli_with_env(home.path(), &args, &env);
+    assert_eq!(result["status"], "ok", "{result}");
+    std::fs::read_to_string(home.path().join("installed-by")).unwrap()
+}
+
+#[test]
+fn install_runs_skill_studios_own_skills_cli_or_starts_npx_without_need() {
+    let pinned = skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE;
+    assert_eq!(installed_by(&[pinned]), format!("{pinned} add"));
+}
+
+#[test]
+fn install_uses_npx_without_the_pinned_copy_or_runs_another_version() {
+    let pinned = skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE;
+    assert_eq!(installed_by(&["skills@0.0.1"]), format!("npx {pinned}"));
 }

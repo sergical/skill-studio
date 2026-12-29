@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
-    ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome, UnparkOutcome,
-    UpdateAllOutcome, UpdateOutcome,
+    OpenSessions, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome,
+    TurnOffWay, UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::identity::{EventId, RootScope, SkillName};
@@ -408,6 +408,15 @@ pub(super) fn restored(outcome: &RestoreOutcome, also: &[SkillName], view: &View
             short(commit)
         );
     }
+    if let Some(switch) = &outcome.agent_switch {
+        let agent = agent_name(switch.agent.as_str());
+        let now = if switch.on { "On" } else { "Off" };
+        let _ = writeln!(
+            text,
+            "{}",
+            open_sessions_text(&switch.open_sessions, agent, now)
+        );
+    }
     Receipt {
         redo: true,
         ..Receipt::one(text, Some(&outcome.restore_event_id))
@@ -491,37 +500,68 @@ pub(super) fn split(outcome: &SplitOutcome, view: &View<'_>) -> Receipt {
     Receipt::one(text, Some(&outcome.event_id))
 }
 
-pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt {
+/// Whether the agent's open sessions use the change, or what the person does
+/// first.
+fn open_sessions_text(state: &OpenSessions, agent: &str, now: &str) -> String {
+    match state {
+        OpenSessions::Updated => format!("{now} from the next message in open sessions."),
+        OpenSessions::TerminalUpdated => format!(
+            "{now} from the next message in open {agent} terminal sessions. Restart {agent} in other apps."
+        ),
+        OpenSessions::Command { command } => {
+            format!("Type {command} in open {agent} sessions to apply this.")
+        }
+        OpenSessions::Restart => format!("Restart open {agent} sessions to apply this."),
+    }
+}
+
+/// Said when the user named a project and the change is to a global copy.
+fn beyond_project(copy: &str, in_project: bool) -> &'static str {
+    if in_project && copy.starts_with("dep:v1/global/") {
+        "This is the global copy, so the change also applies outside the project.\n"
+    } else {
+        ""
+    }
+}
+
+pub(super) fn turned_off(outcome: &AgentOffOutcome, in_project: bool, view: &View<'_>) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let mut text = format!("Turned off {} for {agent}.\n", outcome.skill.0);
+    text.push_str(beyond_project(outcome.deployment_id.as_str(), in_project));
     if let Some(file) = &outcome.settings_file {
         let _ = writeln!(text, "  {}", shown(file, view));
     }
     if let Some(path) = &outcome.parked_path {
-        let _ = writeln!(
-            text,
-            "The shared folder is now one copy per agent. {agent}'s copy is parked:\n  {}",
-            shown(path, view)
-        );
+        if !outcome.copies.is_empty() {
+            text.push_str("The shared folder is now one copy per agent. ");
+        }
+        let _ = writeln!(text, "{agent}'s copy is parked:\n  {}", shown(path, view));
     }
     if let Some(note) = &outcome.update_note {
         let _ = writeln!(text, "{note}");
     }
+    let _ = writeln!(
+        text,
+        "{} A session that already used the skill may keep following it.",
+        open_sessions_text(&outcome.open_sessions, agent, "Off")
+    );
     Receipt::one(text, Some(&outcome.event_id))
 }
 
 /// `turn-off --check`: what turning it off would do, then the command.
-/// `run` is that command without `--confirm`, and `picked` how it names the
-/// copy.
+/// `run` is that command without `--confirm`, and `copy` the ID of the copy
+/// that was checked. The skill's name can fit other copies too.
 pub(super) fn turn_off_check(
     check: &AgentOffCheck,
     skill: &str,
-    picked: &str,
+    copy: &str,
     agent: &str,
     run: &str,
+    in_project: bool,
     view: &View<'_>,
 ) -> String {
     let agent = agent_name(agent);
+    let beyond = beyond_project(copy, in_project);
     if let Some(refusal) = &check.refusal {
         let mut out = format!(
             "Cannot turn off {skill} for {agent} alone. {}\n",
@@ -531,39 +571,71 @@ pub(super) fn turn_off_check(
             let _ = writeln!(
                 out,
                 "For every agent: {}",
-                command(&format!("park {picked}"))
+                command(&format!("park --id {}", shell_word(copy)))
             );
         }
         return out;
     }
     if let Some(file) = &check.settings_file {
         return format!(
-            "This would turn off {skill} for {agent} in its settings: {}\nDo it: {}\n",
+            "This would turn off {skill} for {agent} in its settings: {}\n{beyond}Do it: {}\n",
             shown(file, view),
             command(run)
         );
     }
-    let mut out = format!(
-        "This would replace the shared folder with one copy per agent and park {agent}'s copy.\nThe copies would no longer get updates from their source.\n"
-    );
+    let split = check.way == TurnOffWay::Split;
+    let mut out = if split {
+        format!(
+            "This would replace the shared folder with one copy per agent and park {agent}'s copy.\nThe copies would no longer get updates from their source.\n"
+        )
+    } else {
+        format!("This would park {agent}'s own copy.\n")
+    };
     if check.git_tracked == Some(true) {
-        out.push_str("Git tracks the shared folder, so the move shows as deleted files.\n");
+        out.push_str("Git tracks the folder, so the move shows as deleted files.\n");
     }
-    let _ = writeln!(out, "Do it: {}", command(&format!("{run} --confirm")));
+    out.push_str(beyond);
+    let confirm = if split { " --confirm" } else { "" };
+    let _ = writeln!(out, "Do it: {}", command(&format!("{run}{confirm}")));
     out
 }
 
-pub(super) fn turned_on(outcome: &AgentOnOutcome, view: &View<'_>) -> Receipt {
+/// `copy` is the ID that was turned on.
+pub(super) fn turned_on(
+    outcome: &AgentOnOutcome,
+    copy: &str,
+    in_project: bool,
+    view: &View<'_>,
+) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
-    let verb = if outcome.event_id.is_some() {
-        format!("Turned on {} for {agent}.", outcome.skill.0)
+    let skill = &outcome.skill.0;
+    let still_off = outcome.restored_path.is_some() && outcome.open_sessions.is_none();
+    let verb = if still_off {
+        format!("Put back the {agent} copy of {skill}, but {agent}'s settings still turn the skill off.")
+    } else if outcome.event_id.is_some() {
+        format!("Turned on {skill} for {agent}.")
     } else {
-        format!("{} is already on for {agent}.", outcome.skill.0)
+        format!("{skill} is already on for {agent}.")
     };
-    Receipt::one(
-        format!("{verb}\n  {}\n", shown(&outcome.settings_file, view)),
-        outcome.event_id.as_ref(),
-    )
+    let place = outcome
+        .restored_path
+        .as_ref()
+        .or(outcome.settings_file.as_ref());
+    let place = place.map_or_else(String::new, |path| format!("  {}\n", shown(path, view)));
+    let mut text = format!("{verb}\n{place}");
+    // A parked copy has a global ID wherever it came from, and its path is above.
+    if outcome.event_id.is_some() && outcome.restored_path.is_none() {
+        text.push_str(beyond_project(copy, in_project));
+    }
+    if still_off {
+        let id = outcome.agent.as_str();
+        let again = command(&format!("turn-on {} --agent {id}", shell_word(skill)));
+        let _ = writeln!(text, "Turn it on: {again}");
+    }
+    if let Some(state) = &outcome.open_sessions {
+        let _ = writeln!(text, "{}", open_sessions_text(state, agent, "On"));
+    }
+    Receipt::one(text, outcome.event_id.as_ref())
 }
 
 pub(super) fn forked(outcome: &ForkOutcome, view: &View<'_>) -> Receipt {
@@ -583,7 +655,25 @@ fn short(commit: &str) -> &str {
     commit.get(..7).unwrap_or(commit)
 }
 
-pub(super) fn pulled(outcome: &PullResult, _view: &View<'_>) -> Receipt {
+pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
+    if let Some(draft) = &outcome.draft {
+        let mut text = format!(
+            "Upstream changed the same lines as your edits, so nothing changed yet.\n{} to resolve:\n",
+            counted(outcome.conflicts.len(), "file")
+        );
+        for path in &outcome.conflicts {
+            let _ = writeln!(text, "  {path}");
+        }
+        let _ = writeln!(
+            text,
+            "\n  Draft: {}\n  Upstream before: {}\n  Upstream now: {}\n\n{}",
+            shown(&draft.folder, view),
+            shown(&draft.old_upstream, view),
+            shown(&draft.new_upstream, view),
+            draft.how_to_resolve
+        );
+        return Receipt::one(text, None);
+    }
     let mut text = if outcome.event_id.is_none() {
         format!(
             "Already up to date with the source, at {}.\n",
@@ -602,7 +692,7 @@ pub(super) fn pulled(outcome: &PullResult, _view: &View<'_>) -> Receipt {
     if !outcome.conflicts.is_empty() {
         let _ = writeln!(
             text,
-            "{} for you to resolve:",
+            "Both sides changed {} that could not be fully merged. Check:",
             counted(outcome.conflicts.len(), "file")
         );
         for path in &outcome.conflicts {
@@ -761,8 +851,22 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
             // The error names the skill and says why.
             PackStepState::Failed { .. } => {}
         }
-        for path in &step.conflicts {
-            let _ = writeln!(text, "\nResolve in {}: {path}", label(step));
+        if !step.conflicts.is_empty() {
+            let files = step.conflicts.join(", ");
+            if not_run(step) {
+                let pull = command(&format!("fork pull {}", shell_word(&step.skill)));
+                let _ = writeln!(
+                    text,
+                    "\nResolve in {}: {files}\n  To see the draft to edit: {pull}",
+                    label(step)
+                );
+            } else {
+                let _ = writeln!(
+                    text,
+                    "\nBoth sides changed, check in {}: {files}",
+                    label(step)
+                );
+            }
         }
     }
     let updates = report

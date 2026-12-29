@@ -10,6 +10,7 @@ import type { SkillSnapshot } from "@skill-studio/lib";
 function snapshot(revision: number, scannedAt: string): SkillSnapshot {
   return {
     revision,
+    skills_revision: revision,
     skills: [],
     projects: [],
     invocations: [],
@@ -26,6 +27,7 @@ function snapshot(revision: number, scannedAt: string): SkillSnapshot {
     scan_partial: false,
     scan_observations: [],
     unread_roots: [],
+    blocked_folders: [],
   };
 }
 

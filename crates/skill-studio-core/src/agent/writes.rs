@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
-use crate::dto::{DeploymentDto, Inventory, RestoreRequest};
+use crate::dto::{AgentSwitched, DeploymentDto, Inventory, OpenSessions, RestoreRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventKind, EventRecord};
 use crate::identity::{DeploymentId, EventId, RootKind};
@@ -96,6 +96,10 @@ pub struct WriteAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub not_tried: Vec<String>,
+    /// For `turn_off`, `turn_on` and `undo`: what the agent's sessions that
+    /// are already open do now. Tell the person when they must do something.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_sessions: Option<OpenSessions>,
     /// Things to tell the person, such as a moved folder that git tracks.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
@@ -103,7 +107,7 @@ pub struct WriteAnswer {
     /// A dry run: nothing changed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
-    /// Dry run only.
+    /// Dry run only: the paths it would change.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileChange>,
     /// How many paths, when `files` was cut to fit the size limit.
@@ -577,7 +581,7 @@ fn reverse_of(
 
 /// What reversing one change did.
 enum Reversed {
-    Changed(Box<Change>, EventId),
+    Changed(Box<Change>, EventId, Option<AgentSwitched>),
     Unchanged,
 }
 
@@ -593,7 +597,9 @@ fn reverse_one(
         Reverse::Done => Ok(Reversed::Unchanged),
         Reverse::Move => match ops_undo_move::move_back(rt, ctx, row)? {
             ops_undo_move::MoveBack::AlreadyBack => Ok(Reversed::Unchanged),
-            ops_undo_move::MoveBack::Switched { event, .. } => {
+            ops_undo_move::MoveBack::Switched {
+                event, switched, ..
+            } => {
                 let agent = row.harness.as_ref().map_or("", |agent| agent.as_str());
                 let (from, to) = if row.kind() == Some(EventKind::AgentSwitchOff) {
                     ("off", "on")
@@ -609,9 +615,15 @@ fn reverse_one(
                         ..Change::default()
                     }),
                     event,
+                    switched,
                 ))
             }
-            ops_undo_move::MoveBack::Moved { copy, event, .. } => {
+            ops_undo_move::MoveBack::Moved {
+                copy,
+                event,
+                switched,
+                ..
+            } => {
                 let to = if row.kind() == Some(EventKind::Park) {
                     copy.parked_origin
                         .as_ref()
@@ -628,6 +640,7 @@ fn reverse_one(
                         ..Change::default()
                     }),
                     event,
+                    switched,
                 ))
             }
         },
@@ -661,6 +674,7 @@ fn reverse_one(
                     ..Change::default()
                 }),
                 outcome.restore_event_id,
+                outcome.agent_switch,
             ))
         }
     }
@@ -709,8 +723,10 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     let mut remaining = rows.iter().rev();
     while let Some((row, how)) = remaining.next() {
         match reverse_one(rt, ctx, row, how, req.force, &projects) {
-            Ok(Reversed::Changed(change, event)) => {
+            Ok(Reversed::Changed(change, event, switched)) => {
                 answer.changed.push(*change);
+                let open_sessions = switched.map(|switched| switched.open_sessions);
+                answer.open_sessions = answer.open_sessions.max(open_sessions);
                 redo.push(event);
             }
             Ok(Reversed::Unchanged) => answer.unchanged.push(Unchanged {

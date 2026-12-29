@@ -1302,6 +1302,10 @@ impl ScopeFs for FailingFs {
         }
         self.inner.fsops_fsync_dir(path)
     }
+    fn fsops_write_out_dir(&self, path: &Path) -> std::io::Result<()> {
+        // Not the full flush that `fail_next_fsops_fsync_dir` fails.
+        self.inner.fsops_write_out_dir(path)
+    }
     fn fsops_create_dir(&self, path: &Path) -> std::io::Result<()> {
         if self.fail_next_create_dir.swap(false, Ordering::SeqCst) {
             return Err(std::io::Error::other(
@@ -1642,6 +1646,12 @@ impl Normalizer {
     }
 }
 
+/// The TOML in `text` as JSON, so a test can check an agent's settings file
+/// without a TOML package of its own.
+pub fn toml_as_json(text: &str) -> serde_json::Value {
+    toml::from_str(text).unwrap()
+}
+
 /// Named [`FixtureBuilder`]s covering the scanner scenarios the core and its
 /// adapters test against: a clean home, ordinary per-harness and shared
 /// deployments, broken and whole-directory symlinks, spec violations,
@@ -1897,6 +1907,7 @@ pub mod golden {
             catalog: Arc::new(HarnessCatalog::builtin()),
             telemetry: Arc::new(crate::ports::NoopTelemetry),
             scan_memo: None,
+            codex_reload: None,
         }
     }
 

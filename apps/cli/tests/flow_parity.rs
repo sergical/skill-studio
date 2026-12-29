@@ -1,10 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
-#[allow(dead_code)]
-#[path = "support/undo_fixtures.rs"]
-mod undo_fixtures;
+use crate::headless;
+use crate::undo_fixtures;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -403,7 +400,14 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     } else {
         "editable"
     };
-    let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    if matches!(
+        flow,
+        "Pull fork upstream" | "Update a pack with a local fork"
+    ) {
+        // A fork cut from a pinned commit still takes later updates.
+        manifest += &["ref = \"", sha.trim(), "\"\n"].concat();
+    }
     let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     if !retry_add {
         std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
@@ -436,7 +440,7 @@ case " $* " in
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) cp "$HOME/saved-lock" agents.lock; cp "$HOME/saved-manifest" agents.toml; case " $* " in *" --ref "*) echo "ref = \"$ref\"" >> agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
+  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
   *) exit 1 ;;
 esac
 "#;
@@ -516,7 +520,8 @@ esac
         flow,
         "Pull fork upstream" | "Update a pack with a local fork"
     ) {
-        let theirs = Fixture::md("editable", "New upstream instructions");
+        let theirs = Fixture::md("editable", "New upstream instructions")
+            .replace("a parity fixture", "a new upstream description");
         std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
         std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
         for args in [
@@ -551,10 +556,10 @@ esac
             assert!(pack["install_command"].is_null(), "{shown}");
             let args = ["pack", "update", source];
             let plan = f.raw_with_env(
-                &[args[0], args[1], args[2], "--dry-run"],
+                &["pack", "update", "--all", "--dry-run"],
                 "update",
                 "pack_update",
-                &json!({"pack":source,"dry_run":true}),
+                &json!({"all":true,"dry_run":true}),
                 &env,
             );
             match f.surface {
@@ -568,30 +573,18 @@ esac
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             let request = json!({"pack":source});
             let changed = f.raw_with_env(&args, "update", "pack_update", &request, &env);
-            let event = match f.surface {
+            match f.surface {
                 Surface::Cli => {
                     let member = &changed["data"]["steps"][0];
                     assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
-                    &member["state"]["event_id"]
+                    assert_eq!(member["state"]["state"], "skipped", "{changed}");
                 }
                 Surface::Mcp => {
                     let warning = changed["warnings"][0].as_str().unwrap();
                     assert!(warning.contains("SKILL.md"), "{changed}");
-                    &changed["undo"]
+                    assert!(changed["undo"].is_null(), "{changed}");
                 }
-            };
-            let event = event.as_str().unwrap();
-            assert!(std::fs::read_to_string(f.path("editable"))
-                .unwrap()
-                .contains(&edits));
-            let undo = f.raw_with_env(
-                &["restore", "--event-id", event],
-                "restore_event",
-                "restore_event",
-                &json!({"event_id":event}),
-                &env,
-            );
-            assert_eq!(undo["status"], "ok", "{undo}");
+            }
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             return;
         }
@@ -604,18 +597,57 @@ esac
                 &env,
             )
         };
-        let pulled = pull();
-        assert_eq!(pulled["data"]["conflicts"], json!(["SKILL.md"]), "{pulled}");
-        let markers = std::fs::read_to_string(f.path("editable")).unwrap();
-        assert!(
-            markers.contains(&edits) && markers.contains(&theirs),
-            "{markers}"
-        );
+        // The app hides an update check that ran before this time.
+        let pulled_at = || {
+            let registry = std::fs::read(agents.join("skill-studio.json")).unwrap();
+            let registry: Value = serde_json::from_slice(&registry).unwrap();
+            registry["forks"]["editable"]["pulled_at"].clone()
+        };
         let guide = agents.join("skills/editable/guide.md");
+        // Overlapping edits leave the skill alone until the draft is resolved.
+        for _ in 0..2 {
+            let held = pull();
+            assert_eq!(held["data"]["conflicts"], json!(["SKILL.md"]), "{held}");
+            assert!(held["event_id"].is_null(), "{held}");
+            assert!(pulled_at().is_null());
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+            assert!(!guide.exists());
+            let folder = held["data"]["draft"]["folder"].as_str().unwrap();
+            let draft = std::path::Path::new(folder).join("SKILL.md");
+            let text = std::fs::read_to_string(&draft).unwrap();
+            assert!(text.contains("<<<<<<< mine"), "{text}");
+            std::fs::write(&draft, format!("{text}Half resolved\n")).unwrap();
+        }
+        let draft = pull()["data"]["draft"]["folder"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let draft = std::path::Path::new(&draft).join("SKILL.md");
+        let resolved = Fixture::md("editable", "My instructions and the new upstream ones");
+        // A separator left behind by hand still counts as unresolved.
+        std::fs::write(&draft, format!("{resolved}=======\n")).unwrap();
+        assert_eq!(pull()["data"]["conflicts"], json!(["SKILL.md"]));
+        std::fs::write(&draft, &resolved).unwrap();
+        // A draft Pull cannot read can hold edits, so it stays.
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o000);
+        assert_eq!(pull()["status"], "error");
+        mode(0o644);
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
+        let pulled = pull();
+        assert_eq!(pulled["data"]["conflicts"], json!([]), "{pulled}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            resolved
+        );
         assert_eq!(
             std::fs::read_to_string(&guide).unwrap(),
             "A new upstream guide"
         );
+        assert!(pulled_at().is_string());
         let undo = pulled["event_id"].as_str().unwrap();
         let reverted = f.raw_with_env(
             &["restore", "--event-id", undo],
@@ -625,18 +657,52 @@ esac
             &env,
         );
         assert_eq!(reverted["status"], "ok", "{reverted}");
+        assert!(pulled_at().is_null());
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
+        // Undo also put back the saved upstream, so the same update waits again.
         let repeated = pull();
         assert_eq!(
             repeated["data"]["conflicts"],
             json!(["SKILL.md"]),
             "{repeated}"
         );
+        assert_eq!(repeated["data"]["to_commit"], pulled["data"]["to_commit"]);
+        // Keep mine settles the overlap at once, but never drops an edited draft.
+        let keep_mine = || {
+            f.raw_with_env(
+                &["fork", "pull", "editable", "--keep-mine"],
+                "pull_upstream",
+                "pull_upstream",
+                &json!({"skill":"editable","keep_mine":true}),
+                &env,
+            )
+        };
+        let waiting = std::fs::read_to_string(&draft).unwrap();
+        std::fs::write(&draft, &resolved).unwrap();
+        assert_eq!(keep_mine()["status"], "error");
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
+        std::fs::write(&draft, waiting).unwrap();
+        let kept = keep_mine();
+        assert!(kept["event_id"].is_string(), "{kept}");
+        assert_eq!(kept["data"]["conflicts"], json!(["SKILL.md"]), "{kept}");
         assert_eq!(
-            std::fs::read_to_string(&guide).unwrap(),
-            "A new upstream guide"
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            edits.replace("a parity fixture", "a new upstream description")
         );
+        assert!(guide.exists() && !draft.exists());
+        // Un-fork reinstalls the pulled version, not the one pinned before.
+        let reinstalled = f.raw_with_env(
+            &["fork", "undo", "editable"],
+            "unfork",
+            "unfork",
+            &json!({"skill":"editable"}),
+            &env,
+        );
+        assert_eq!(reinstalled["status"], "ok", "{reinstalled}");
+        let manifest = std::fs::read_to_string(agents.join("agents.toml")).unwrap();
+        let version = pulled["data"]["to_commit"].as_str().unwrap();
+        assert!(manifest.contains(version), "{manifest}");
         return;
     }
     if flow == "Un-fork" {
@@ -1266,52 +1332,63 @@ esac
         }
         "Turn off for one agent" => {
             let id = f.deployment("universal");
-            // Codex has a setting for it, so nothing moves.
-            let input = json!({"skills":["gamma"],"agent":"codex"});
-            let config = f.home.path().join(".codex/config.toml");
-            for (args, tool, operation, off) in [
-                ("turn-off", "turn_off", "turn_off_for_agent", true),
-                ("turn-on", "turn_on", "turn_on_for_agent", false),
+            // One entry in the agent's own settings, by the skill's name, so
+            // nothing moves and every global copy goes.
+            for (agent, file, list, entry, open_sessions) in [
+                (
+                    "codex",
+                    ".codex/config.toml",
+                    "/skills/config",
+                    json!({"name": "gamma", "enabled": false}),
+                    json!({"state": "restart"}),
+                ),
+                (
+                    "pi",
+                    ".pi/agent/settings.json",
+                    "/skills",
+                    json!("!gamma"),
+                    json!({"state": "command", "command": "/reload"}),
+                ),
+                (
+                    "grok-build",
+                    ".grok/config.toml",
+                    "/skills/disabled",
+                    json!("gamma"),
+                    json!({"state": "restart"}),
+                ),
             ] {
-                f.write(
-                    &[args, "--id", &id, "--agent", "codex"],
-                    tool,
-                    operation,
-                    &input,
-                );
-                let text = std::fs::read_to_string(&config).unwrap_or_default();
-                assert_eq!(text.contains("enabled = false"), off, "{args}: {text}");
-                assert!(f.path("gamma").exists());
+                let input = json!({"skills":["gamma"],"agent":agent});
+                let config = f.home.path().join(file);
+                for (args, tool, operation, off) in [
+                    ("turn-off", "turn_off", "turn_off_for_agent", true),
+                    ("turn-on", "turn_on", "turn_on_for_agent", false),
+                ] {
+                    let answer = f.write(
+                        &[args, "--id", &id, "--agent", agent],
+                        tool,
+                        operation,
+                        &input,
+                    );
+                    let said = match f.surface {
+                        Surface::Cli => &answer["data"]["open_sessions"],
+                        Surface::Mcp => &answer["open_sessions"],
+                    };
+                    assert_eq!(*said, open_sessions, "{agent} {args}: {answer}");
+                    let text = std::fs::read_to_string(&config).unwrap();
+                    let settings: Value = if agent == "pi" {
+                        serde_json::from_str(&text).unwrap()
+                    } else {
+                        skill_studio_core::testing::toml_as_json(&text)
+                    };
+                    let expected = off.then(|| json!([entry]));
+                    assert_eq!(
+                        settings.pointer(list),
+                        expected.as_ref(),
+                        "{agent} {args}: {text}"
+                    );
+                    assert!(f.path("gamma").exists());
+                }
             }
-            let parked = if matches!(f.surface, Surface::Cli) {
-                let check = f.call(
-                    &["turn-off", "--id", &id, "--agent", "pi", "--check"],
-                    "",
-                    "turn_off_for_agent",
-                    &json!({}),
-                );
-                assert!(check["data"]["refusal"].is_null(), "{check}");
-                let result = f.call(
-                    &["turn-off", "--id", &id, "--agent", "pi", "--confirm"],
-                    "",
-                    "turn_off_for_agent",
-                    &json!({}),
-                );
-                assert_eq!(result["data"]["agent"], "pi");
-                PathBuf::from(result["data"]["parked_path"].as_str().unwrap())
-            } else {
-                let result = f.write(
-                    &[],
-                    "turn_off",
-                    "turn_off_for_agent",
-                    &json!({"skills":["gamma"],"agent":"pi"}),
-                );
-                assert_eq!(result["changed"][0]["to"], "parked/pi", "{result}");
-                f.home.path().join(".agents/skills-parked/pi/gamma")
-            };
-            assert!(!f.path("gamma").exists());
-            assert!(parked.join("SKILL.md").exists());
-            assert!(f.home.path().join(".cursor/skills/gamma/SKILL.md").exists());
         }
         "Split" => {
             let id = f.deployment("universal");
@@ -1601,7 +1678,7 @@ executable_coverage! {
     "Update all" => (cli_update_all_replaces_each_copy_or_names_the_stale_skill, mcp_update_all_replaces_each_copy_or_names_the_stale_skill),
     "Park / unpark" => (cli_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path, mcp_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path),
     "Park for every agent" => (cli_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path, mcp_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path),
-    "Turn off for one agent" => (cli_agent_off_parks_pi_and_keeps_cursor_or_names_the_wrong_agent, mcp_agent_off_parks_pi_and_keeps_cursor_or_names_the_wrong_agent),
+    "Turn off for one agent" => (cli_agent_off_changes_only_its_settings_or_names_the_moved_skill, mcp_agent_off_changes_only_its_settings_or_names_the_moved_skill),
     "Split" => (cli_split_writes_claude_and_codex_copies_or_names_the_missing_copy, mcp_split_writes_claude_and_codex_copies_or_names_the_missing_copy),
     "Remove + undo" => (cli_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore, mcp_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore),
     "Fix" => (cli_fix_repairs_yaml_or_names_the_still_broken_header, mcp_fix_repairs_yaml_or_names_the_still_broken_header),
@@ -1849,7 +1926,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         std::fs::write(home.join(tool), "#!/bin/sh\necho v22.0.0\n").unwrap();
         std::fs::set_permissions(home.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let shown = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+    let shown = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
         .args(["outdated", "--project", project.to_str().unwrap()])
         .args(["--home", home.to_str().unwrap()])
         .envs(env.iter().cloned())

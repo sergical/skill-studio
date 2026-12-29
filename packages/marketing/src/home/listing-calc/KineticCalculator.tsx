@@ -208,7 +208,7 @@ export function KineticCalculator() {
         </div>
         <div {...stylex.props(styles.ctaBar)}>
           <span>Measure your real list</span>
-          <CopyButton command={LISTING_COMMAND} />
+          <CopyButton command={LISTING_COMMAND} countAs="listing" />
         </div>
       </div>
     </div>

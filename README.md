@@ -50,9 +50,10 @@ Download the DMG for
 or [Intel](https://github.com/sergical/skill-studio/releases/latest/download/Skill-Studio-intel.dmg).
 The app needs macOS 13 or later and updates itself.
 
-Crash reports and performance timings exclude skill names, files and paths.
-With telemetry on, agents can send written feedback through Sentry without a
-separate prompt. Turn both off on the first screen or in **Settings > Telemetry**.
+With telemetry on, Skill Studio sends crash reports, performance timings and
+anonymous usage counts. They have no ID and exclude skill names, contents,
+files, paths, project names and prompts. Agents can also send written feedback
+through Sentry without a separate prompt. Turn both off on the first screen or in **Settings > Telemetry**.
 You can still [send a message from Settings](packages/marketing/src/docs/content/privacy.md#feedback-you-send).
 
 ### CLI

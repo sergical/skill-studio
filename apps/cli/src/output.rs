@@ -215,6 +215,9 @@ pub fn write_schemas(out: Option<PathBuf>) -> ExitCode {
         ("fork_request", || {
             schemars::schema_for!(skill_studio_core::ops_fork::ForkRequest)
         }),
+        ("pull_upstream_request", || {
+            schemars::schema_for!(skill_studio_core::ops_fork::PullUpstreamRequest)
+        }),
         ("pull_upstream_outcome", || {
             schemars::schema_for!(skill_studio_core::ops_fork::PullResult)
         }),

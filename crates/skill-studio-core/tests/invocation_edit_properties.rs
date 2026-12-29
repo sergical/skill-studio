@@ -10,13 +10,17 @@
 //! - setting the same policy again changes no byte, so it records no second
 //!   change, and neither does setting the policy already in force (#907);
 //! - only the lines that hold the setting change; the rest stay as they were,
-//!   in order, and a CRLF file stays CRLF.
+//!   in order, and a CRLF file stays CRLF;
+//! - the exact files before the edits are among those Skill Studio compares
+//!   with the source, so a changed setting never reads as a local edit (#1047).
 
 use std::fmt::Write as _;
 
 use proptest::prelude::*;
 use skill_studio_core::frontmatter::{invocation_policy, parse_frontmatter, InvocationPolicy};
-use skill_studio_core::invocation::{rewrite_codex_yaml, rewrite_invocation_frontmatter};
+use skill_studio_core::invocation::{
+    before_invocation_edit, rewrite_codex_yaml, rewrite_invocation_frontmatter,
+};
 
 const SETTING_KEYS: [&str; 4] = [
     "disable-model-invocation",
@@ -209,4 +213,64 @@ proptest! {
         }
         prop_assert_eq!(user_lines(&text), user_lines(&original));
     }
+}
+
+proptest! {
+    // Each case tries every guess at the old files.
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    #[test]
+    fn the_exact_files_before_the_edits_are_among_the_ones_compared_with_the_source(
+        header in header(),
+        codex in prop::option::of(codex_yaml()),
+        crlf in any::<bool>(),
+        first in policy(),
+        then in policy(),
+    ) {
+        let skill_md = with_eol(&format!("---\n{header}\n---\nBody.\n"), crlf);
+        let codex = codex.map(|yaml| with_eol(&yaml, crlf));
+        let mut now = (skill_md.clone(), codex.clone().unwrap_or_default());
+        for wanted in [first, then] {
+            now = (
+                rewrite_invocation_frontmatter(&now.0, wanted).unwrap(),
+                rewrite_codex_yaml(&now.1, wanted == InvocationPolicy::UserOnly).unwrap(),
+            );
+        }
+        let codex_now = Some(now.1.as_str()).filter(|text| !text.is_empty());
+        let before = before_invocation_edit(&now.0, codex_now);
+        prop_assert!(
+            before.iter().any(|b| b.skill_md == skill_md && b.codex_yaml == codex),
+            "{:?} {:?} not found from {:?}", skill_md, codex, now
+        );
+    }
+}
+
+/// Flow: a person adds a comment at the setting that Skill Studio wrote, or
+/// changes only the `OpenCode` key by hand. Expectation: no guess at the old
+/// files leaves that out, so it counts as an edit. Failure means an update
+/// replaces something the person wrote.
+#[test]
+fn what_a_person_wrote_at_the_setting_is_never_left_out() {
+    let source = "---\nname: a\ndescription: b\n---\n";
+    let skill_md = rewrite_invocation_frontmatter(source, InvocationPolicy::UserOnly).unwrap();
+    let codex = rewrite_codex_yaml("", true).unwrap();
+    let is_source = |skill_md: &str, codex: &str| {
+        before_invocation_edit(skill_md, Some(codex))
+            .iter()
+            .any(|before| before.skill_md == source && before.codex_yaml.is_none())
+    };
+    assert!(is_source(&skill_md, &codex));
+    let commented = skill_md.replace("invocation: true", "invocation: true # mine");
+    assert!(!is_source(&commented, &codex));
+    for commented in [
+        codex.replace("policy:\n", "policy:\n  # mine\n"),
+        codex.replace("policy:", "policy: # mine"),
+        codex.replace("invocation: false", "invocation: false # mine"),
+    ] {
+        assert!(!is_source(&skill_md, &commented), "{commented}");
+    }
+
+    let by_hand = "---\nname: a\nmetadata:\n  opencode/autoinvoke: false\n---\n";
+    let before = before_invocation_edit(by_hand, None);
+    assert!(before.iter().all(|b| b.skill_md == by_hand), "{before:?}");
 }

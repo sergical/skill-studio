@@ -38,7 +38,6 @@ use super::agents;
 use super::skill_assembly;
 use super::skill_dto::{Deployment, InstalledSkill};
 use super::skill_fork_registry::ForkRegistry;
-use super::skill_harness_disable;
 use super::skill_plugin_update;
 use super::skill_update_check::{self, UpdateCheckSummary};
 use skill_studio_core::lock_file;
@@ -81,6 +80,13 @@ const WATCHED_REBUILD_WAIT_FACTOR: u32 = 4;
 /// change made outside the app must still show within this time.
 const WATCHED_REBUILD_MAX_WAIT: Duration = Duration::from_mins(2);
 
+/// How long the refresh loop waits for macOS to start watching the skill
+/// folders. It normally takes under 100 ms, but `fseventsd` answers slowly on a
+/// busy Mac: 302 folders took 0.05 to 8 s, and once 153 s (measured 2026-12-28).
+/// Past this wait the loop scans anyway, and scans once more when the watch is
+/// live, because it may have missed a change.
+const WATCH_START_WAIT: Duration = Duration::from_millis(250);
+
 /// Everything the frontend needs about installed skills, discovered
 /// projects, and invocation history, built together in one background pass.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -89,6 +95,10 @@ pub struct SkillSnapshot {
     /// from older serialized data that predates revisions.
     #[serde(default)]
     pub revision: u64,
+    /// The `revision` that last read or edited the skills. An activity refresh
+    /// keeps it, so a report about the skills is not read again for a use.
+    #[serde(default)]
+    pub skills_revision: u64,
     pub skills: Vec<InstalledSkill>,
     pub projects: Vec<String>,
     pub invocations: Vec<SkillInvocationStats>,
@@ -124,6 +134,12 @@ pub struct SkillSnapshot {
     /// partial-scan banner counts them as locations.
     #[serde(default)]
     pub unread_roots: Vec<PathBuf>,
+    /// The folders macOS keeps this app out of (`Desktop`, `Documents`,
+    /// `Downloads`) that hold one of `unread_roots` or a tracked pattern such
+    /// as `~/Documents/*`. The user can allow each one in System Settings.
+    /// See `blocked_privacy_folders`.
+    #[serde(default)]
+    pub blocked_folders: Vec<String>,
 }
 
 /// One filesystem path the background watcher should track, and whether
@@ -161,6 +177,9 @@ pub struct SkillRefreshState {
     /// `SkillInvocationIndex::stats_at` (24h/7d/14d/30d, `by_day`) get rebuilt on
     /// an hour boundary even when nothing on disk changed.
     last_built_hour: Arc<Mutex<Option<(NaiveDate, u32)>>>,
+    /// The hour of the last successful save of `invocation_index`. `None` at
+    /// launch and after a failed save, so the next history pass saves.
+    last_saved_hour: Arc<Mutex<Option<(NaiveDate, u32)>>>,
     cache_path: PathBuf,
     /// `<app data dir>/skill-studio/update-check.json`, where
     /// `skill_update_check` persists its result - read on every full rebuild
@@ -248,6 +267,7 @@ impl SkillRefreshState {
             catching_up: Arc::default(),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
             last_built_hour: Arc::new(Mutex::new(None)),
+            last_saved_hour: Arc::default(),
             cache_path: PathBuf::new(),
             update_check_path: PathBuf::new(),
         }
@@ -280,6 +300,7 @@ pub fn init(app: &AppHandle, launched: Instant) -> SkillRefreshState {
         catching_up: Arc::default(),
         invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
         last_built_hour: Arc::new(Mutex::new(None)),
+        last_saved_hour: Arc::default(),
         cache_path,
         update_check_path: skill_update_check::update_check_path(
             &app.path()
@@ -1100,7 +1121,15 @@ fn merge_partial_scan_skills(
 
 fn store_skill_snapshot(
     state: &SkillRefreshState,
+    built: SkillSnapshot,
+) -> Result<SkillSnapshot, String> {
+    store_snapshot(state, built, true)
+}
+
+fn store_snapshot(
+    state: &SkillRefreshState,
     mut built: SkillSnapshot,
+    skills_read: bool,
 ) -> Result<SkillSnapshot, String> {
     let mut guard = state
         .snapshot
@@ -1113,6 +1142,9 @@ fn store_skill_snapshot(
             .ok_or("snapshot revision exhausted")?,
         None => 1,
     };
+    if skills_read {
+        built.skills_revision = built.revision;
+    }
     skill_assembly::settle_snapshot_health(&mut built.skills);
     *guard = Some(built.clone());
     Ok(built)
@@ -1193,8 +1225,8 @@ pub fn reconcile_skill_names_and_emit(
 ///
 /// A scan that comes back `Partial`, or names unread roots, is not applied:
 /// the targeted scan has no row for a skill whose `SKILL.md` it could not
-/// read, so replacing the rows at that skill's paths would delete a skill
-/// that is still on disk. Skills go dirty instead, and the full rebuild keeps
+/// read, so replacing that skill's rows would drop a skill that is still on
+/// disk. Skills go dirty instead, and the full rebuild keeps
 /// the previous rows under the unread roots and sets `scan_partial` for the
 /// banner.
 fn reconcile_skill_names_at(
@@ -1260,31 +1292,6 @@ fn reconcile_skill_names_at(
     let core_skills = scan.skills;
     let lock_only = scan.lock_only;
 
-    // `targeted_paths` still needs every root/holding-dir path the names
-    // could be at, even for a name the core scan found nothing at (a
-    // deletion), so the "no longer present" branch below still removes it -
-    // that's the lexical half. The scanned deployments' own paths fill in
-    // the rest (a symlink alias, a plugin skill dir, ...) that lexical
-    // guessing alone wouldn't reconstruct.
-    let mut targeted_paths: BTreeSet<PathBuf> = agents::skill_roots(home, &projects)
-        .into_iter()
-        .flat_map(|root| {
-            names.iter().flat_map(move |name| {
-                [
-                    root.path.join(name),
-                    root.path
-                        .join(skill_harness_disable::STUDIO_DISABLED_DIR_NAME)
-                        .join(name),
-                ]
-            })
-        })
-        .collect();
-    targeted_paths.extend(
-        core_skills
-            .iter()
-            .flat_map(|skill| skill.deployments.iter())
-            .map(|deployment| deployment.path.clone()),
-    );
     let lock_fs = skill_studio_host::RealFs::new();
     let lock =
         lock_file::read_lock_file(&lock_fs, &lock_file::lock_file_path(home)).map_err(|error| {
@@ -1297,18 +1304,12 @@ fn reconcile_skill_names_at(
     })?;
     let mut replacements =
         skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
-    let current_owner_ids: Vec<String> = current
-        .skills
-        .iter()
-        .flat_map(|skill| skill.deployments.iter())
-        .filter(|deployment| !targeted_paths.contains(Path::new(&deployment.path)))
-        .chain(
-            replacements
-                .iter()
-                .flat_map(|skill| skill.deployments.iter()),
-        )
-        .filter_map(|deployment| deployment.owner_id.clone())
-        .collect();
+    // The assembly also returns a row for every other skill in the lock file.
+    replacements.retain(|skill| names.contains(&skill.name));
+    let mut built = current;
+    drop_scanned_deployments(&mut built.skills, &names, &projects);
+    let mut current_owner_ids = snapshot_owner_ids(&built.skills);
+    current_owner_ids.extend(snapshot_owner_ids(&replacements));
     let update_store = skill_update_check::read_update_check_store_at(&state.update_check_path);
     apply_skill_snapshot_overlays(
         home,
@@ -1319,10 +1320,8 @@ fn reconcile_skill_names_at(
         &skill_plugin_update::read_plugin_versions_beside(&state.update_check_path),
         &current_owner_ids,
     )?;
-    sort_snapshot_skills(&mut replacements);
-
-    let mut built = current;
-    replace_snapshot_deployments(&mut built.skills, &targeted_paths, replacements);
+    built.skills.extend(replacements);
+    sort_snapshot_skills(&mut built.skills);
     built.scanned_at = Utc::now().to_rfc3339();
     state.mark_skills_dirty();
     let built = store_skill_snapshot(state, built)?;
@@ -1335,19 +1334,25 @@ fn reconcile_skill_names_at(
     Ok(())
 }
 
-fn replace_snapshot_deployments(
+/// Drops every copy of `names` that a complete scan of `names` over `projects`
+/// would have found again. A copy in a project outside that scan stays.
+fn drop_scanned_deployments(
     skills: &mut Vec<InstalledSkill>,
-    targeted_paths: &BTreeSet<PathBuf>,
-    replacements: Vec<InstalledSkill>,
+    names: &BTreeSet<String>,
+    projects: &[PathBuf],
 ) {
-    for skill in skills.iter_mut() {
-        skill
-            .deployments
-            .retain(|deployment| !targeted_paths.contains(Path::new(&deployment.path)));
-    }
-    skills.retain(|skill| !skill.deployments.is_empty());
-    skills.extend(replacements);
-    sort_snapshot_skills(skills);
+    skills.retain_mut(|skill| {
+        if !names.contains(&skill.name) {
+            return true;
+        }
+        skill.deployments.retain(|deployment| {
+            deployment
+                .project_path
+                .as_deref()
+                .is_some_and(|project| !projects.iter().any(|p| p == Path::new(project)))
+        });
+        !skill.deployments.is_empty()
+    });
 }
 
 fn sort_snapshot_skills(skills: &mut [InstalledSkill]) {
@@ -1365,7 +1370,8 @@ fn sort_snapshot_skills(skills: &mut [InstalledSkill]) {
 /// `skills`/`projects` from the current snapshot rather than rescanning skill
 /// directories. Cheaper than `rebuild_snapshot_now`, used for the frequent
 /// case of "a transcript changed" so a burst of agent activity doesn't
-/// trigger a full directory rescan every few seconds.
+/// trigger a full directory rescan every few seconds. Publishes only when the
+/// usage data changed or a new hour began.
 fn rebuild_invocations_only(app: &AppHandle, state: &SkillRefreshState) -> Result<(), String> {
     super::background_work::run(
         app,
@@ -1418,9 +1424,6 @@ pub(crate) fn rebuild_invocations_at(
         .map_err(|e| format!("invocation index lock poisoned: {e}"))?;
     before_indexing();
     let report = invocation_index.refresh(home, &sources);
-    let persistence = invocation_index
-        .save(&state.cache_path)
-        .map_err(|error| format!("failed to save invocation cache: {error}"));
 
     // Captured once and threaded through stats/heatmap/scanned_at/mark_built_at
     // below, so a rebuild that straddles an hour boundary doesn't record the
@@ -1432,6 +1435,33 @@ pub(crate) fn rebuild_invocations_at(
     };
     let (invocations, agents_with_history) = invocation_index.stats_with_history_at(now, &filter);
     let heatmap = invocation_index.heatmap_at(now, &filter);
+    let same_counts = state
+        .snapshot
+        .read()
+        .map_err(|error| format!("snapshot lock poisoned: {error}"))?
+        .as_ref()
+        .is_some_and(|snapshot| {
+            snapshot.invocations == invocations
+                && snapshot.agents_with_history.as_ref() == Some(&agents_with_history)
+                && snapshot.history_status == report.history_status
+                && snapshot.heatmap == heatmap
+        });
+    // Saving writes the whole cache (megabytes), and a restart reads unsaved
+    // transcript lines again. The hourly save limits how many. An incomplete
+    // pass is progress through a long history, so keep it.
+    let mut last_saved_hour = state
+        .last_saved_hour
+        .lock()
+        .map_err(|error| format!("saved hour lock poisoned: {error}"))?;
+    let hour = Some(hour_key(now));
+    let persistence = if same_counts && !report.incomplete && *last_saved_hour == hour {
+        Ok(())
+    } else {
+        let saved = invocation_index.save(&state.cache_path);
+        *last_saved_hour = hour.filter(|_| saved.is_ok());
+        saved.map_err(|error| format!("failed to save invocation cache: {error}"))
+    };
+    drop(last_saved_hour);
     drop(invocation_index);
 
     state.catching_up.store(
@@ -1463,6 +1493,12 @@ pub(crate) fn rebuild_invocations_at(
             state.invocations_dirty.store(true, Ordering::SeqCst);
             return persistence;
         }
+        // Most transcript writes hold no skill use, and publishing sends the
+        // whole snapshot (megabytes on a large setup) to the webview. A new
+        // hour still publishes: Home and Activity read "today" from `scanned_at`.
+        if !state.is_hour_stale(now) && same_counts {
+            return persistence;
+        }
         let mut built = snapshot.clone();
         built.invocations = invocations;
         built.agents_with_history = Some(agents_with_history);
@@ -1471,7 +1507,7 @@ pub(crate) fn rebuild_invocations_at(
         built.scanned_at = now.to_rfc3339();
         built
     };
-    let built = store_skill_snapshot(state, built)?;
+    let built = store_snapshot(state, built, false)?;
     publish(&built)?;
     state.mark_built_at(now);
     persistence
@@ -1551,7 +1587,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
 
     let (tx, rx) = mpsc::channel();
     let config = DebounceConfig::default().with_timeout(DEBOUNCE);
-    let mut debouncer = match new_debouncer_opt::<_, SkillWatcher>(config, tx) {
+    let debouncer = match new_debouncer_opt::<_, SkillWatcher>(config, tx) {
         Ok(d) => d,
         Err(e) => {
             super::background_work::report_watcher_start_failure(
@@ -1564,17 +1600,12 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             return;
         }
     };
-    let mut watches = SkillWatches::default();
+    let mut watcher = FolderWatcher::spawn(watch_folders(app.clone(), debouncer));
 
-    // Start watching before the initial scan so a change made while the
+    // Ask for the watch before the initial scan so a change made while the
     // first scan is running is never missed.
     let initial_projects = effective_project_paths(&home).unwrap_or_default();
-    reconcile_watchers(
-        &app,
-        &mut debouncer,
-        &mut watches,
-        &desired_watch_paths(&home, &initial_projects),
-    );
+    watcher.watch(desired_watch_paths(&home, &initial_projects));
 
     // Unit 3.9b: the sweep runs once, right after the first scan, on this
     // loop's own background thread (never the UI task) - `ops::remove`'s own
@@ -1616,13 +1647,14 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                     );
                 }
                 watched_rebuild.finish(started, Instant::now());
-                reconcile_watchers_from_snapshot(&app, &home, &state, &mut debouncer, &mut watches);
+                watch_snapshot_folders(&home, &state, &mut watcher);
                 result.map(|_| ())
             },
             super::core_runtime::build_runtime_write,
         )
     });
     run_startup_doctor_pass(&app);
+    std::thread::spawn(super::core_runtime::keep_own_skills_cli);
 
     let mut last_invocations_rebuild = Instant::now();
     let mut retry_not_before: Option<Instant> = None;
@@ -1730,13 +1762,6 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
         }
 
         let now = Instant::now();
-        if watches.restart_at.is_some_and(|at| now >= at) {
-            watches.commit(&app, debouncer.watcher().paths_mut());
-            if watches.restart_at.is_none() {
-                // A change may have landed while the stream was down.
-                watched_rebuild.queue();
-            }
-        }
         let wall = Utc::now();
         // On macOS the uptime clock stops during sleep. Time spent on a
         // long scan advances both clocks and does not request another scan.
@@ -1766,7 +1791,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             invocations_due: now.duration_since(last_invocations_rebuild) >= state.history_delay(),
             hour_stale: state.is_hour_stale(wall),
             retry_due: retry_not_before.is_none_or(|at| now >= at),
-            watched_change_due: watched_rebuild.is_due(now),
+            watched_change_due: watcher.rebuild_due(&mut watched_rebuild, now),
         });
 
         let failed = match step {
@@ -1801,13 +1826,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
                             eprintln!("skill refresh: full check found changes missing from the published snapshot");
                         }
                     }
-                    reconcile_watchers_from_snapshot(
-                        &app,
-                        &home,
-                        &state,
-                        &mut debouncer,
-                        &mut watches,
-                    );
+                    watch_snapshot_folders(&home, &state, &mut watcher);
                     false
                 } else {
                     if full_check || requested {
@@ -2160,16 +2179,10 @@ impl Watcher for SkillWatcher {
     }
 }
 
-/// Reconcile the watch set against the paths implied by the current
-/// snapshot's projects (falling back to a fresh discovery pass if there's no
-/// snapshot yet, which only happens before the very first rebuild).
-fn reconcile_watchers_from_snapshot(
-    app: &AppHandle,
-    home: &Path,
-    state: &SkillRefreshState,
-    debouncer: &mut Debouncer<SkillWatcher>,
-    watches: &mut SkillWatches,
-) {
+/// Watches the folders the current snapshot's projects imply (falling back to
+/// a fresh discovery pass if there's no snapshot yet, which only happens
+/// before the very first rebuild).
+fn watch_snapshot_folders(home: &Path, state: &SkillRefreshState, watcher: &mut FolderWatcher) {
     let projects: Vec<PathBuf> = match state
         .snapshot
         .read()
@@ -2182,12 +2195,96 @@ fn reconcile_watchers_from_snapshot(
             Err(_) => return,
         },
     };
-    reconcile_watchers(
-        app,
-        debouncer,
-        watches,
-        &desired_watch_paths(home, &projects),
-    );
+    watcher.watch(desired_watch_paths(home, &projects));
+}
+
+/// One step of the watch thread.
+enum WatchStep {
+    /// Watch exactly these folders.
+    Folders(Vec<WatchPath>),
+    /// Start a stream that failed to start, once its backoff is over.
+    Retry,
+}
+
+/// Owns the thread that starts and stops folder watching, so a slow
+/// `fseventsd` never holds up a scan.
+struct FolderWatcher {
+    requests: mpsc::Sender<(Vec<WatchPath>, mpsc::Sender<bool>)>,
+    retried: mpsc::Receiver<()>,
+    /// Requests still running when `watch` stopped waiting for them.
+    late: Vec<mpsc::Receiver<bool>>,
+}
+
+impl FolderWatcher {
+    /// `step` returns whether it restarted the watch.
+    fn spawn(mut step: impl FnMut(WatchStep) -> bool + Send + 'static) -> Self {
+        let (requests, incoming) = mpsc::channel::<(Vec<WatchPath>, mpsc::Sender<bool>)>();
+        let (retry_done, retried) = mpsc::channel();
+        std::thread::spawn(move || loop {
+            match incoming.recv_timeout(POLL_INTERVAL) {
+                Ok((folders, done)) => {
+                    let _ = done.send(step(WatchStep::Folders(folders)));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    if step(WatchStep::Retry) {
+                        let _ = retry_done.send(());
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        });
+        Self {
+            requests,
+            retried,
+            late: Vec::new(),
+        }
+    }
+
+    /// Asks for a watch on `folders` and waits at most `WATCH_START_WAIT`.
+    fn watch(&mut self, folders: Vec<WatchPath>) {
+        let (reply, done) = mpsc::channel();
+        if self.requests.send((folders, reply)).is_ok()
+            && done.recv_timeout(WATCH_START_WAIT) == Err(mpsc::RecvTimeoutError::Timeout)
+        {
+            self.late.push(done);
+        }
+    }
+
+    /// Whether a full rebuild is due. Queues one first when the watch restarted
+    /// while nobody waited for it, because a change may have been missed.
+    fn rebuild_due(&mut self, rebuild: &mut WatchedRebuildGate, now: Instant) -> bool {
+        let mut missed = self.retried.try_iter().count() > 0;
+        self.late.retain(|done| match done.try_recv() {
+            Ok(restarted) => {
+                missed |= restarted;
+                false
+            }
+            Err(error) => error == mpsc::TryRecvError::Empty,
+        });
+        if missed {
+            rebuild.queue();
+        }
+        rebuild.is_due(now)
+    }
+}
+
+fn watch_folders(
+    app: AppHandle,
+    mut debouncer: Debouncer<SkillWatcher>,
+) -> impl FnMut(WatchStep) -> bool + Send {
+    let mut watches = SkillWatches::default();
+    move |step| match step {
+        WatchStep::Folders(folders) => {
+            reconcile_watchers(&app, &mut debouncer, &mut watches, &folders)
+        }
+        WatchStep::Retry => {
+            let due = watches.restart_at.is_some_and(|at| Instant::now() >= at);
+            if due {
+                watches.commit(&app, debouncer.watcher().paths_mut());
+            }
+            due && watches.restart_at.is_none()
+        }
+    }
 }
 
 #[derive(Default)]
@@ -2221,17 +2318,18 @@ impl SkillWatches {
 /// unwatch every currently-watched path that's no longer in `desired` (it
 /// vanished, or the project it belonged to left the desired set). Notify
 /// errors are logged, never propagated: a watch failure on one path
-/// shouldn't stop the others from being (un)watched.
+/// shouldn't stop the others from being (un)watched. Returns whether the watch
+/// was restarted and is live.
 fn reconcile_watchers(
     app: &AppHandle,
     debouncer: &mut Debouncer<SkillWatcher>,
     watches: &mut SkillWatches,
     desired: &[WatchPath],
-) {
-    // The refresh loop restarts the stream after backoff and queues a full
-    // scan to catch both missed changes and new folders.
+) -> bool {
+    // `WatchStep::Retry` restarts the stream after backoff, and the refresh
+    // loop then queues a full scan to catch both missed changes and new folders.
     if watches.restart_at.is_some() {
-        return;
+        return false;
     }
     let mut first_error = None;
     let desired_paths: BTreeSet<&PathBuf> = desired.iter().map(|w| &w.path).collect();
@@ -2247,7 +2345,7 @@ fn reconcile_watchers(
         .filter(|wp| !watches.registered.contains(&wp.path) && wp.path.exists())
         .collect();
     if stale.is_empty() && added.is_empty() {
-        return;
+        return false;
     }
 
     // Opening a batch stops the FSEvents stream. Finish the filesystem checks
@@ -2285,6 +2383,7 @@ fn reconcile_watchers(
             CoreError::new(ErrorCode::Io, error),
         );
     }
+    watches.restart_at.is_none()
 }
 
 /// The on-disk paths `build_snapshot` reads from, grouped so the function
@@ -2358,7 +2457,14 @@ pub(crate) fn opencode_config_root(home: &Path) -> PathBuf {
     }
 }
 
-/// Recompute registry, update, disable, and invocation fields on freshly
+/// Whether a fork took a newer upstream after an update check ran.
+fn pulled_after(fork: &super::skill_fork_registry::ForkRecord, checked_at: &str) -> bool {
+    let time = |text: &str| DateTime::parse_from_rfc3339(text).ok();
+    let pulled = fork.pulled_at.as_deref().and_then(time);
+    matches!((pulled, time(checked_at)), (Some(pulled), Some(checked)) if pulled > checked)
+}
+
+/// Recompute registry, update, settings file, and invocation fields on freshly
 /// assembled skills. Both full and targeted discovery use this same path.
 /// `pub(crate)` (rather than private) so a `commands.rs` test can rebuild
 /// overlays from a fixture `UpdateCheckStore` and assert `has_update` stays
@@ -2383,11 +2489,6 @@ pub(crate) fn apply_skill_snapshot_overlays(
         skill.parked = false;
         skill.parked_at = None;
         for deployment in &mut skill.deployments {
-            if deployment.disabled_by != Some(super::skill_dto::DisabledBy::StudioMoved) {
-                deployment.disabled = false;
-                deployment.disabled_by = None;
-            }
-            deployment.disabled_readers.clear();
             deployment.codex_implicit_invocation = None;
         }
     }
@@ -2490,6 +2591,14 @@ pub(crate) fn apply_skill_snapshot_overlays(
             let Some(state) =
                 skill_update_check::state_for_owner(update_store, owner_id, current_owner_ids)
                     .filter(|state| skill_update_check::has_update(state))
+                    // A check says nothing about a fork pulled since, here or by an agent.
+                    .filter(|state| {
+                        deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::Fork
+                            || !fork_registry
+                                .forks
+                                .get(&skill.name)
+                                .is_some_and(|fork| pulled_after(fork, &state.checked_at))
+                    })
             else {
                 continue;
             };
@@ -2595,99 +2704,48 @@ pub(crate) fn apply_skill_snapshot_overlays(
         }
     }
 
-    // Per-harness disable: each harness's own config says whether it is off
-    // - Codex's `config.toml`, OpenCode's `opencode.json`, and Claude Code's
-    // `settings.json` `skillOverrides` (global, so it covers project rows
-    // too). Claude links an older build removed as its off switch leave no
-    // Claude Code row; the Universal row lists `claude-code` as a disabled
-    // reader instead, like any skill Claude Code cannot see.
-    let real_fs = skill_studio_host::RealFs::new();
-    let codex_disabled_paths = skill_studio_core::ops::codex_disabled_skill_md_paths(
-        &real_fs,
-        &skill_studio_host::codex_home(home),
-    );
-    let codex_disables = |deployment_path: &str| {
-        let skill_md = PathBuf::from(deployment_path).join("SKILL.md");
-        codex_disabled_paths.contains(&skill_studio_core::ops::codex_path_form(
-            &real_fs, &skill_md,
-        ))
+    // The scan says which agents have a copy off; the page also names the
+    // settings file that does it. Claude Code is a disabled reader for want of
+    // a link, not by a setting.
+    use super::skill_dto::DisabledBy;
+    let config_file = |file: &Path| {
+        if let Ok(rest) = file.strip_prefix(".codex") {
+            skill_studio_host::codex_home(home).join(rest)
+        } else if let Ok(rest) = file.strip_prefix(".config/opencode") {
+            opencode_config_root(home).join(rest)
+        } else {
+            skill_studio_host::agent_path(home, &file.to_string_lossy())
+        }
     };
-    let opencode_config_dir = opencode_config_root(home);
-    let config_file = |agent: &str, path: PathBuf| super::skill_dto::DisablingConfigFile {
-        agent: agent.to_string(),
-        path: path.to_string_lossy().into_owned(),
-    };
-    let codex_config_file = config_file(
-        "codex",
-        skill_studio_host::codex_home(home).join("config.toml"),
-    );
-    let opencode_config_file = config_file(
-        "opencode",
-        skill_studio_core::opencode_config::opencode_json_path(&opencode_config_dir),
-    );
-    let claude_config_file = config_file(
-        "claude-code",
-        skill_studio_host::agent_path(home, ".claude").join("settings.json"),
-    );
-    let opencode_rules =
-        skill_studio_core::opencode_config::read_skill_rules(&real_fs, &opencode_config_dir);
-    let claude_overrides = skill_studio_core::harness::read_claude_skill_overrides(
-        &real_fs,
-        home,
-        Some(&skill_studio_host::agent_home(home, ".claude")),
-    );
-    let claude_skills_dir = skill_studio_host::agent_path(home, ".claude").join("skills");
     for skill in skills.iter_mut() {
-        let claude_off = claude_overrides
-            .get(&skill.name)
-            .and_then(|value| value.as_str())
-            == Some("off");
-        let claude_cannot_see =
-            std::fs::symlink_metadata(claude_skills_dir.join(&skill.name)).is_err();
         for deployment in &mut skill.deployments {
+            let own = deployment.disabled_by.and_then(|by| match by {
+                DisabledBy::ClaudeSkillOverrides => Some("claude-code"),
+                DisabledBy::CodexConfig => Some("codex"),
+                DisabledBy::OpencodePermission => Some("opencode"),
+                DisabledBy::PiSettings => Some("pi"),
+                DisabledBy::GrokConfig => Some("grok-build"),
+                DisabledBy::ClaudeLinkRemoved
+                | DisabledBy::StudioMoved
+                | DisabledBy::ClaudePluginDisabled => None,
+            });
+            let readers = deployment.disabled_readers.iter().map(String::as_str);
+            deployment.disabling_config_files =
+                skill_studio_core::harness_switch::AGENT_SETTINGS_FILES
+                    .iter()
+                    .filter(|(agent, _)| {
+                        own == Some(*agent)
+                            || *agent != "claude-code"
+                                && readers.clone().any(|reader| reader == *agent)
+                    })
+                    .map(|(agent, file)| super::skill_dto::DisablingConfigFile {
+                        agent: (*agent).to_string(),
+                        path: config_file(Path::new(file)).to_string_lossy().into_owned(),
+                    })
+                    .collect();
             if deployment.agent == "Codex" {
-                if codex_disables(&deployment.path) {
-                    deployment.disabled = true;
-                    deployment.disabled_by = Some(super::skill_dto::DisabledBy::CodexConfig);
-                    deployment
-                        .disabling_config_files
-                        .push(codex_config_file.clone());
-                }
                 deployment.codex_implicit_invocation =
                     read_codex_allow_implicit_invocation(&PathBuf::from(&deployment.path));
-            } else if deployment.agent == "OpenCode" {
-                if opencode_rules.is_denied(&skill.name) {
-                    deployment.disabled = true;
-                    deployment.disabled_by = Some(super::skill_dto::DisabledBy::OpencodePermission);
-                    deployment
-                        .disabling_config_files
-                        .push(opencode_config_file.clone());
-                }
-            } else if deployment.agent == "Claude Code" {
-                if claude_off && deployment.plugin.is_none() {
-                    deployment.disabled = true;
-                    deployment.disabled_by =
-                        Some(super::skill_dto::DisabledBy::ClaudeSkillOverrides);
-                    deployment
-                        .disabling_config_files
-                        .push(claude_config_file.clone());
-                }
-            } else if deployment.agent == "shared" {
-                if deployment.scope == "global" && claude_cannot_see {
-                    deployment.disabled_readers.push("claude-code".to_string());
-                }
-                if codex_disables(&deployment.path) {
-                    deployment.disabled_readers.push("codex".to_string());
-                    deployment
-                        .disabling_config_files
-                        .push(codex_config_file.clone());
-                }
-                if opencode_rules.is_denied(&skill.name) {
-                    deployment.disabled_readers.push("opencode".to_string());
-                    deployment
-                        .disabling_config_files
-                        .push(opencode_config_file.clone());
-                }
             }
         }
     }
@@ -2785,7 +2843,7 @@ impl skill_studio_core::ports::LeaseProvider for CallerHoldsLease {
 /// The one [`ScanMemo`](skill_studio_core::scan_memo::ScanMemo) of this
 /// app process. Each scan reads, hashes and tokenizes only the skill
 /// folders that changed since the scan before.
-fn desktop_scan_memo() -> std::sync::Arc<skill_studio_core::scan_memo::ScanMemo> {
+pub(super) fn desktop_scan_memo() -> std::sync::Arc<skill_studio_core::scan_memo::ScanMemo> {
     static MEMO: std::sync::LazyLock<std::sync::Arc<skill_studio_core::scan_memo::ScanMemo>> =
         std::sync::LazyLock::new(Default::default);
     MEMO.clone()
@@ -2909,6 +2967,51 @@ fn core_scan_with_watcher(
             }
         }
     }
+}
+
+/// The home folders macOS asks the user about before an app may list them.
+const PRIVACY_FOLDERS: [&str; 3] = ["Desktop", "Documents", "Downloads"];
+
+/// True when macOS refuses to list `dir` for privacy: it answers `EPERM`.
+/// Missing file permissions answer `EACCES`, which System Settings can't fix.
+fn macos_denies_listing(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_err_and(|error| error.raw_os_error() == Some(libc::EPERM))
+}
+
+/// The folder a tracked pattern lists: `~/Documents` for `~/Documents/*`.
+/// Its projects are found before the scan, so a refusal there is not in
+/// `unread_roots`.
+fn tracked_pattern_parents(home: &Path, tracked: &TrackedProjects) -> Vec<PathBuf> {
+    tracked
+        .added
+        .iter()
+        .filter(|added| tracked_projects::is_pattern(added))
+        .filter_map(|added| Some(tracked_projects::expand_home(added, home).parent()?.into()))
+        .collect()
+}
+
+/// The [`PRIVACY_FOLDERS`] that hold one of `dirs` macOS refuses to list.
+/// Paths are compared after links resolve, which needs no permission: a
+/// skill folder elsewhere can link into Documents.
+fn blocked_privacy_folders(
+    home: &Path,
+    dirs: &[PathBuf],
+    is_denied: impl Fn(&Path) -> bool,
+) -> Vec<String> {
+    if dirs.is_empty() {
+        return Vec::new();
+    }
+    let resolve = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let dirs: Vec<PathBuf> = dirs.iter().map(|dir| resolve(dir)).collect();
+    PRIVACY_FOLDERS
+        .iter()
+        .filter(|name| {
+            let folder = resolve(&home.join(name));
+            dirs.iter()
+                .any(|dir| dir.starts_with(&folder) && is_denied(dir))
+        })
+        .map(|name| (*name).to_string())
+        .collect()
 }
 
 /// Formats one core `Observation` for `SkillSnapshot::scan_observations`:
@@ -3067,6 +3170,11 @@ fn build_snapshot_releasing(
         .map_err(|error| format!("Skill refresh could not read lock file: {error}"))?;
     let fork_registry = super::skill_fork_registry::read_fork_registry(home)
         .map_err(|error| format!("Skill refresh could not read lifecycle registry: {error}"))?;
+    let mut maybe_blocked = unread_roots.clone();
+    if let Some(tracked) = &fork_registry.projects {
+        maybe_blocked.extend(tracked_pattern_parents(home, tracked));
+    }
+    let blocked_folders = blocked_privacy_folders(home, &maybe_blocked, macos_denies_listing);
     let assembly_start = Instant::now();
     let mut skills = skill_assembly::assemble_installed_skills(&core_skills, &lock, &lock_only);
     let assembly_ms = assembly_start.elapsed().as_millis();
@@ -3138,6 +3246,7 @@ fn build_snapshot_releasing(
 
     let snapshot = SkillSnapshot {
         revision: 0,
+        skills_revision: 0,
         skills,
         projects: project_paths
             .into_iter()
@@ -3156,6 +3265,7 @@ fn build_snapshot_releasing(
         scan_partial,
         scan_observations,
         unread_roots,
+        blocked_folders,
     };
 
     let total_ms = total_start.elapsed().as_millis();
@@ -3645,6 +3755,33 @@ mod tests {
             })
         );
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Flow: `fseventsd` takes long to start the watch while the app opens.
+    /// Expectation: the refresh loop goes on to its scan before the watch is
+    /// live, and has one more scan due when it is.
+    /// Fails if a scan waits for the watch, or if a change made in between
+    /// stays hidden until the next full check.
+    #[test]
+    fn a_slow_watch_start_holds_no_scan_and_makes_one_more_due_when_it_is_live() {
+        let limit = Duration::from_secs(10);
+        let (go_live, live) = mpsc::channel::<()>();
+        let mut watcher = FolderWatcher::spawn(move |step| {
+            matches!(step, WatchStep::Folders(_)) && live.recv_timeout(limit).is_ok()
+        });
+        let mut rebuild = WatchedRebuildGate::default();
+
+        watcher.watch(Vec::new());
+        assert!(!watcher.rebuild_due(&mut rebuild, Instant::now()));
+
+        go_live.send(()).unwrap();
+        let deadline = Instant::now() + limit;
+        while !watcher.rebuild_due(&mut rebuild, Instant::now()) {
+            assert!(Instant::now() < deadline, "the late watch caused no scan");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        rebuild.start();
+        assert!(!watcher.rebuild_due(&mut rebuild, Instant::now()));
     }
 
     #[test]
@@ -4587,6 +4724,7 @@ mod tests {
                 path: "skills/find-bugs".to_string(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
             },
         );
         registry.projects.get_or_insert_default().added = vec![project.clone()];
@@ -4696,6 +4834,52 @@ mod tests {
         assert_eq!(foo.update_owner_ids, vec![seeded_owner_id]);
         assert_eq!(foo.update_commit.as_deref(), Some("b".repeat(40).as_str()));
         assert_eq!(foo.update_owners.len(), 1);
+    }
+
+    #[test]
+    fn a_fork_shows_its_update_until_it_is_pulled_after_the_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let skill = home.join(".agents/skills/foo");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: foo\ndescription: test\n---\nbody",
+        )
+        .unwrap();
+        let update_check_path = tmp.path().join("update-check.json");
+        let store = serde_json::json!({
+            "version": 3,
+            "checked_at": Utc::now().to_rfc3339(),
+            "gh_status": { "kind": "ok" },
+            "owners": { "owner:v1/global/foo": {
+                "repo": "someorg/foo", "path": "skills/foo",
+                "installed_commit": "a".repeat(40), "latest_commit": "b".repeat(40),
+                "latest_commit_at": Utc::now().to_rfc3339(),
+                "checked_at": Utc::now().to_rfc3339(), "error": null,
+            }}
+        });
+        fs::write(&update_check_path, store.to_string()).unwrap();
+        let now = Utc::now();
+        let has_update = |pulled_at: Option<DateTime<Utc>>| {
+            let fork = serde_json::json!({ "version": 4, "forks": { "foo": {
+                "forked_at": "2026-01-01T00:00:00Z", "origin_tool": "dotagents",
+                "origin_source": "someorg/foo", "repo": "someorg/foo", "path": "skills/foo",
+                "declared_ref": null, "base_commit": "c".repeat(40), "pulled_at": pulled_at,
+            }}});
+            fs::write(home.join(".agents/skill-studio.json"), fork.to_string()).unwrap();
+            let paths = BuildPaths {
+                cache_path: &tmp.path().join("cache.json"),
+                update_check_path: &update_check_path,
+            };
+            let mut index = SkillInvocationIndex::default();
+            let (snapshot, _) = build_snapshot(&home, &mut index, paths, Utc::now()).unwrap();
+            snapshot.skills[0].has_update
+        };
+        // A skill checked before it was forked still has its update.
+        assert!(has_update(None));
+        assert!(has_update(Some(now - chrono::Duration::days(1))));
+        assert!(!has_update(Some(now + chrono::Duration::seconds(1))));
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code
@@ -5213,6 +5397,7 @@ mod tests {
 
         SkillSnapshot {
             revision: 0,
+            skills_revision: 0,
             skills: vec![InstalledSkill {
                 name: "foo".to_string(),
                 source: "manual".to_string(),
@@ -5264,6 +5449,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         }
     }
 
@@ -5293,6 +5479,7 @@ mod tests {
             catching_up: Arc::default(),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
             last_built_hour: Arc::new(Mutex::new(None)),
+            last_saved_hour: Arc::default(),
             cache_path: PathBuf::from("/dev/null"),
             update_check_path: PathBuf::from("/dev/null"),
         }
@@ -5726,6 +5913,40 @@ resolved_commit = "old"
         );
     }
 
+    /// Flow: the user clicked Don't Allow for Documents. A project there, a
+    /// skill folder in `~/src` that links into Documents and the tracked
+    /// pattern `~/Documents/*` all need it. A folder outside the three macOS
+    /// asks about is unread too.
+    /// Expectation: the app names Documents, and only Documents.
+    /// Failure: skills go missing and the app can't say which folder to allow.
+    #[test]
+    fn blocked_privacy_folders_names_the_folder_macos_refuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let project = home.join("Documents/app/.claude/skills");
+        let linked = home.join("src/site/.claude/skills");
+        let elsewhere = home.join("src/other/.claude/skills");
+        for dir in [&project, &elsewhere, linked.parent().unwrap()] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(&project, &linked).unwrap();
+
+        let tracked = TrackedProjects {
+            added: vec!["~/Documents/*".into()],
+            ..Default::default()
+        };
+        let pattern = tracked_pattern_parents(home, &tracked).remove(0);
+
+        for unread in [project, linked, pattern] {
+            let roots = [unread, elsewhere.clone()];
+            assert_eq!(
+                blocked_privacy_folders(home, &roots, |_| true),
+                ["Documents"]
+            );
+            assert!(blocked_privacy_folders(home, &roots, |_| false).is_empty());
+        }
+    }
+
     /// N2 fix: `core_scan_installed_skills`'s total-failure branch (the
     /// `Runtime` itself failed to build) must carry over `CODEX_HOME` too,
     /// not just `home` and tracked projects - `CODEX_HOME` can live outside
@@ -6021,84 +6242,7 @@ resolved_commit = "old"
     }
 
     #[test]
-    fn targeted_replacement_adds_updates_removes_and_sorts_without_touching_unrelated_skills() {
-        let mut unrelated = fixture_snapshot(Path::new("/unrelated")).skills.remove(0);
-        unrelated.name = "middle".to_string();
-        unrelated.description = Some("preserve me".to_string());
-        let mut update = fixture_snapshot(Path::new("/old")).skills.remove(0);
-        update.name = "zulu".to_string();
-        let mut remove = fixture_snapshot(Path::new("/remove")).skills.remove(0);
-        remove.name = "remove".to_string();
-        let mut skills = vec![update, unrelated, remove];
-
-        let mut added = fixture_snapshot(Path::new("/add")).skills.remove(0);
-        added.name = "alpha".to_string();
-        let mut updated = fixture_snapshot(Path::new("/new")).skills.remove(0);
-        updated.name = "zulu".to_string();
-        updated.description = Some("updated".to_string());
-        updated.deployments.push(Deployment {
-            id: "a".to_string(),
-            path: "/new/a".to_string(),
-            ..Default::default()
-        });
-        updated.deployments[0].id = "z".to_string();
-        let targeted_paths = ["/old", "/remove"].into_iter().map(PathBuf::from).collect();
-
-        replace_snapshot_deployments(&mut skills, &targeted_paths, vec![updated, added]);
-
-        assert_eq!(
-            skills
-                .iter()
-                .map(|skill| skill.name.as_str())
-                .collect::<Vec<_>>(),
-            vec!["alpha", "middle", "zulu"]
-        );
-        assert_eq!(skills[1].description.as_deref(), Some("preserve me"));
-        assert_eq!(skills[2].description.as_deref(), Some("updated"));
-        assert_eq!(
-            skills[2]
-                .deployments
-                .iter()
-                .map(|deployment| deployment.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["a", "z"]
-        );
-    }
-
-    #[test]
-    fn targeted_replacement_removes_prior_row_by_lexical_deployment_path() {
-        let mut stale = fixture_snapshot(Path::new("/root/lexical-name"))
-            .skills
-            .remove(0);
-        stale.name = "different-name".to_string();
-        let unrelated = fixture_snapshot(Path::new("/root/unrelated"))
-            .skills
-            .remove(0);
-        let mut replacement = fixture_snapshot(Path::new("/root/lexical-name"))
-            .skills
-            .remove(0);
-        replacement.name = "lexical-name".to_string();
-        replacement.spec_violations = vec![
-            "name \"different-name\" does not match its directory name \"lexical-name\""
-                .to_string(),
-        ];
-        let targeted_paths = [PathBuf::from("/root/lexical-name")].into_iter().collect();
-        let mut skills = vec![stale, unrelated];
-
-        replace_snapshot_deployments(&mut skills, &targeted_paths, vec![replacement]);
-
-        assert_eq!(skills.len(), 2);
-        assert!(skills.iter().any(|skill| skill.name == "foo"));
-        let refreshed = skills
-            .iter()
-            .find(|skill| skill.name == "lexical-name")
-            .unwrap();
-        assert!(refreshed.spec_violations[0].contains("does not match"));
-        assert!(!skills.iter().any(|skill| skill.name == "different-name"));
-    }
-
-    #[test]
-    fn targeted_overlay_recomputation_clears_stale_native_and_update_state() {
+    fn targeted_overlay_recomputation_clears_stale_update_state() {
         let temp = tempfile::tempdir().unwrap();
         let mut skill = fixture_snapshot(&temp.path().join("skill"))
             .skills
@@ -6109,9 +6253,6 @@ resolved_commit = "old"
             .frontmatter_fields
             .insert("disable-model-invocation".to_string(), "true".to_string());
         skill.deployments[0].agent = "Codex".to_string();
-        skill.deployments[0].disabled = true;
-        skill.deployments[0].disabled_by = Some(super::super::skill_dto::DisabledBy::CodexConfig);
-        skill.deployments[0].disabled_readers = vec!["opencode".to_string()];
         skill.deployments[0].codex_implicit_invocation = Some(true);
 
         apply_skill_snapshot_overlays(
@@ -6131,9 +6272,6 @@ resolved_commit = "old"
             skill.invocation,
             super::super::frontmatter::InvocationPolicy::UserOnly
         );
-        assert!(!skill.deployments[0].disabled);
-        assert_eq!(skill.deployments[0].disabled_by, None);
-        assert!(skill.deployments[0].disabled_readers.is_empty());
         assert_eq!(skill.deployments[0].codex_implicit_invocation, None);
     }
 
@@ -6380,6 +6518,7 @@ resolved_commit = "old"
         use skill_studio_core::identity::CorrelationId;
         use skill_studio_core::ports::{OpContext, Runtime};
         use skill_studio_core::RuntimeScope;
+        use std::io::Write as _;
 
         let fixture: serde_json::Value = serde_json::from_str(include_str!(
             "../../../../../fixtures/removed-skill-usage.json"
@@ -6452,7 +6591,26 @@ resolved_commit = "old"
             Ok(())
         };
         rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        // Transcript lines without a skill use must add nothing to `published`.
+        let append = |line: &str| {
+            let mut log = fs::OpenOptions::new()
+                .append(true)
+                .open(logs.join("session.jsonl"))
+                .unwrap();
+            writeln!(log, "{line}").unwrap();
+        };
+        // They must not write the whole cache again either.
+        let saved = fs::read(&state.cache_path).unwrap();
+        append(r#"{"type":"system","text":"no skill use"}"#);
+        rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        assert!(
+            fs::read(&state.cache_path).unwrap() == saved,
+            "a transcript line without a skill use rewrote the saved uses"
+        );
+        let blocked = tmp.path().join("blocked");
+        fs::write(&blocked, "").unwrap();
         let restarted = SkillRefreshState {
+            cache_path: blocked.join("invocations.json"),
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::load_or_empty(
                 &state.cache_path,
             ))),
@@ -6501,6 +6659,38 @@ resolved_commit = "old"
             skill_studio_core::ops::scan(&runtime, &ctx, &ScanRequest::default()).unwrap();
         let usage = skill_studio_host::usage_report(&home, &inventory, 30, None);
         assert_eq!(json!(usage.unused), fixture["unused"]);
+
+        // A real use is published, but does not count as a new read of the skills.
+        append(&read.to_string().replace("skills/removed", "skills/idle"));
+        let mut idle_uses = Vec::new();
+        rebuild_invocations_at(
+            &home,
+            &state,
+            || {},
+            |next| {
+                let idle = next.invocations.iter().find(|row| row.skill == "idle");
+                idle_uses.push((idle.map(|row| row.last_30_days), next.skills_revision));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(idle_uses, [(Some(1), snapshot.skills_revision)]);
+
+        // The restarted app reads on from its older cache and counts the same uses.
+        // A save that fails, as on a full disk, is tried again on the next pass.
+        rebuild_invocations_at(&home, &restarted, || {}, |_| Ok(())).unwrap_err();
+        let counts = |state: &SkillRefreshState| {
+            let snapshot = state.snapshot.read().unwrap();
+            json!(snapshot.as_ref().unwrap().invocations)
+        };
+        assert_eq!(counts(&restarted), counts(&state));
+        fs::remove_file(&blocked).unwrap();
+        rebuild_invocations_at(&home, &restarted, || {}, |_| Ok(())).unwrap();
+        assert!(
+            SkillInvocationIndex::load_or_empty(&restarted.cache_path)
+                == *restarted.invocation_index.lock().unwrap(),
+            "the uses of a failed save were not saved by the next pass"
+        );
     }
 
     fn snapshot_for_home(tmp: &Path, home: &Path) -> SkillSnapshot {
@@ -6523,7 +6713,8 @@ resolved_commit = "old"
     /// rescan, or a restart, which reads the same files).
     /// Expectation: in every layout that gives Claude Code a row, that row is
     /// off with `disabled_by: claude-skill-overrides`, so the switch still
-    /// shows off.
+    /// shows off. A skill of a plugin that Claude Code has disabled is off
+    /// with `claude-plugin-disabled`, so its menu offers to enable the plugin.
     #[test]
     fn snapshot_shows_the_claude_code_row_off_from_skill_overrides_in_every_layout_or_names_the_layout_shown_on(
     ) {
@@ -6572,6 +6763,61 @@ resolved_commit = "old"
                 "{layout:?}: the Claude Code row names the wrong off reason"
             );
         }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let plugin = home.join(".claude/plugins/cache/mk/plug/1.0.0");
+        fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+        fs::write(
+            plugin.join(".claude-plugin/plugin.json"),
+            r#"{"name":"plug"}"#,
+        )
+        .unwrap();
+        fs::create_dir_all(plugin.join("skills/alpha")).unwrap();
+        fs::write(
+            plugin.join("skills/alpha/SKILL.md"),
+            "---\nname: alpha\ndescription: A test skill.\n---\nBody.\n",
+        )
+        .unwrap();
+        fs::write(
+            home.join(".claude/settings.json"),
+            r#"{"enabledPlugins":{"plug@mk":false}}"#,
+        )
+        .unwrap();
+        let snapshot = snapshot_for_home(tmp.path(), &home);
+        assert_eq!(
+            snapshot.skills[0].deployments[0].disabled_by,
+            Some(super::super::skill_dto::DisabledBy::ClaudePluginDisabled),
+            "the row of a disabled plugin offers to disable it again"
+        );
+    }
+
+    /// Flow: a skill only in Claude Code's folder, which Grok Build reads too,
+    /// turned off in Grok Build's settings.
+    /// Expectation: the snapshot names Grok Build and its settings file on the
+    /// copy, which stays on for Claude Code. Otherwise the page shows Grok
+    /// Build as on and offers no way back.
+    #[test]
+    fn snapshot_names_the_other_reader_that_has_claude_codes_copy_off() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        install_claude_layout(&home, "alpha", ClaudeLayout::RealCopy);
+        fs::remove_dir_all(home.join(".agents/skills/alpha")).ok();
+        fs::create_dir_all(home.join(".grok")).unwrap();
+        let config = home.join(".grok/config.toml");
+        fs::write(&config, "[skills]\ndisabled = [\"alpha\"]\n").unwrap();
+
+        let snapshot = snapshot_for_home(tmp.path(), &home);
+        let alpha = snapshot.skills.iter().find(|skill| skill.name == "alpha");
+        let [copy] = alpha.unwrap().deployments.as_slice() else {
+            panic!("one copy: {alpha:?}");
+        };
+        assert!(!copy.disabled);
+        assert_eq!(copy.disabled_readers, ["grok-build"]);
+        assert_eq!(
+            copy.disabling_config_files[0].path,
+            config.to_string_lossy()
+        );
     }
 
     /// Flow: a global Universal skill that Claude Code cannot see, because
@@ -7140,6 +7386,80 @@ resolved_commit = "old"
         }
     }
 
+    /// Flow: a skills.sh skill with a Claude Code link is parked, turned on
+    /// again and split, next to another skills.sh skill. Expectation: after
+    /// each write the named refresh, the only one the page waits for, lists
+    /// what a full rebuild lists. Failure it catches: an old row that stays
+    /// beside the new one, or an extra row for the other skill.
+    #[test]
+    fn named_refresh_after_park_turn_on_and_split_lists_what_a_full_rebuild_lists() {
+        use skill_studio_core::{dto, identity::AgentId, identity::DeploymentId, ops};
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".claude/skills")).unwrap();
+        for name in ["echo", "other"] {
+            let dir = home.join(".agents/skills").join(name);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: test\n---\nbody"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&dir, home.join(".claude/skills").join(name)).unwrap();
+        }
+        let entry = serde_json::json!({
+            "source": "someorg/pack", "sourceType": "github",
+            "sourceUrl": "https://github.com/someorg/pack",
+            "skillPath": "skills/x/SKILL.md", "skillFolderHash": "abc",
+            "installedAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-01-01T00:00:00Z"
+        });
+        fs::write(
+            home.join(".agents/.skill-lock.json"),
+            serde_json::json!({"version": 3, "skills": {"echo": entry, "other": entry}})
+                .to_string(),
+        )
+        .unwrap();
+        let rt = super::super::test_support::fixture_runtime(&home);
+        let ctx = skill_studio_core::ports::OpContext::uncancellable(
+            skill_studio_core::identity::CorrelationId("t".to_string()),
+        );
+        let state = fixture_state();
+        let rebuild = || {
+            rebuild_snapshot_at(&home, &state, |_| Ok(()))
+                .unwrap()
+                .skills
+        };
+        let echo_id = |skills: &[InstalledSkill], folder: &str| {
+            let echo = skills.iter().find(|s| s.name == "echo").unwrap();
+            let copy = echo.deployments.iter().find(|d| d.path.contains(folder));
+            DeploymentId::parse(&copy.unwrap().id).unwrap()
+        };
+        let named_and_full_agree = |write: &str| {
+            reconcile_skill_names_at(&home, &state, ["echo".to_string()], &[], |_| Ok(())).unwrap();
+            let named = state.snapshot.read().unwrap().clone().unwrap().skills;
+            let full = rebuild();
+            assert_eq!(
+                serde_json::to_value(named).unwrap(),
+                serde_json::to_value(&full).unwrap(),
+                "the named refresh after {write} diverged from a full rebuild"
+            );
+            full
+        };
+
+        let deployment_id = echo_id(&rebuild(), ".agents/skills/");
+        ops::park(&rt, &ctx, &dto::ParkRequest { deployment_id }).unwrap();
+        let deployment_id = echo_id(&named_and_full_agree("Park"), "skills-parked");
+        ops::unpark(&rt, &ctx, &dto::UnparkRequest { deployment_id }).unwrap();
+        let deployment_id = echo_id(&named_and_full_agree("Turn on"), ".agents/skills/");
+        let harnesses = ["claude-code", "pi"].map(|h| AgentId::parse(h).unwrap());
+        let request = dto::SplitRequest {
+            deployment_id,
+            harnesses: harnesses.to_vec(),
+        };
+        ops::split(&rt, &ctx, &request).unwrap();
+        named_and_full_agree("Split");
+    }
+
     /// Flow: a registry written before #278 removed the trial feature still
     /// has a populated `trials` bucket for a skill whose deployment sits
     /// untouched on disk (an active trial never moves what it's tracking).
@@ -7623,6 +7943,7 @@ resolved_commit = "old"
                 path: "skills/alpha".into(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
             },
         );
         super::super::skill_fork_registry::write_fork_registry(&home, &mut saved).unwrap();

@@ -40,6 +40,8 @@ interface SkillListSelectionBarProps {
   packProjectPath: string | null;
   /** The skills whose rows are checked, in list order. */
   selectedSkills: InstalledSkill[];
+  /** The skill with its plugin copies, which its row leaves out. */
+  readerSkill?: (name: string) => InstalledSkill | undefined;
   onCancel: () => void;
   /** Called after a bulk action; the caller clears the selection unless `hadFailures`. */
   onActionFinished: (hadFailures: boolean) => void;
@@ -91,6 +93,7 @@ function BarButton({
 
 export function SkillListSelectionBar({
   selectedSkills,
+  readerSkill,
   onCancel,
   onActionFinished,
   onAct,
@@ -114,7 +117,10 @@ export function SkillListSelectionBar({
       projectPath: packProjectPath,
     });
   };
-  const { running, progress, run, updatePrompt } = useSkillBulkActions(onActionFinished);
+  const { running, progress, run, updatePrompt } = useSkillBulkActions(
+    onActionFinished,
+    readerSkill,
+  );
   const busy = running !== null;
 
   const parkPlan = planBulkAction(selectedSkills, { kind: "park" });
@@ -236,7 +242,6 @@ export function SkillListSelectionBar({
         </BarButton>
         <BarButton
           running={running}
-          kind="remove"
           disabledReason={bulkDisabledReason({ kind: "remove" }, removePlan)}
           onClick={() => setConfirmingRemove(true)}
           className="rounded-sm px-2 text-error"
@@ -269,6 +274,7 @@ export function SkillListSelectionBar({
         isBulk
         canFork={updatePrompt?.canFork ?? true}
         unforkableSkillNames={updatePrompt?.unforkableSkillNames ?? []}
+        losses={updatePrompt?.losses ?? []}
         onFork={(choice) => updatePrompt?.fork(choice)}
         onOverwrite={() => updatePrompt?.overwrite()}
         onCancel={() => updatePrompt?.cancel()}
@@ -283,7 +289,7 @@ export function SkillListSelectionBar({
             </AlertDialogTitle>
             <AlertDialogDescription>
               This removes each skill's folders and the links to them. Separate copies elsewhere
-              stay. This cannot be undone.
+              stay. You can undo this.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <ul className="m-0 max-h-48 list-none overflow-y-auto p-0 text-small text-text-primary">

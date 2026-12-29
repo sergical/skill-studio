@@ -342,6 +342,7 @@ fn core_scan(
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     let mut scope = RuntimeScope::fixture(home);
     scope.opencode_config_root = Some(opencode_config_root.map_or_else(
@@ -611,6 +612,7 @@ fn fork_record_owns_the_fork() {
             path: String::new(),
             declared_ref: None,
             base_commit: "deadbeef".to_string(),
+            pulled_at: None,
         },
     );
     write_fixture_fork_registry(&home, &registry).unwrap();

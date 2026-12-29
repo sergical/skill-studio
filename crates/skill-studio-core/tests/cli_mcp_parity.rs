@@ -44,10 +44,21 @@ const EXCLUSIONS: &[Exclusion] = &[
                   source with `pack add`, which calls it",
     },
     Exclusion {
+        name: "remove_batch",
+        reason: "several removes in one call for callers that hold a list; the CLI and MCP \
+                  remove one skill with `remove` and a set with `pack remove`, which calls it",
+    },
+    Exclusion {
         name: "update_all_unbounded",
         reason: "`update_all` without the batch limit, for a set that comes from saved state \
                   (the desktop's \"Update all\", `pack update`); a request that lists its own \
                   skills calls `update_all`",
+    },
+    Exclusion {
+        name: "update_losses",
+        reason: "a read helper for a caller that asks the user before an update replaces edits \
+                  (the desktop's edit check); the CLI and MCP `update` skip those skills and \
+                  say why, unless told to overwrite",
     },
     Exclusion {
         name: "update_replaced_folders",
@@ -661,7 +672,7 @@ fn the_app_map_matches_the_code_or_names_the_first_stale_line() {
         };
         panic!(
             "docs/map.md is stale at line {}.{spacing}\n  code says: {want}\n  file says: {have}\n\
-             Run `UPDATE_GOLDENS=1 cargo test --workspace --all-features --test cli_mcp_parity` \
+             Run `UPDATE_GOLDENS=1 cargo test --workspace --all-features cli_mcp_parity::` \
              or `pnpm run regen`.",
             line + 1
         );

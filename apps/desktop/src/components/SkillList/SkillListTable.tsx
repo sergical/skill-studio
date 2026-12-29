@@ -399,6 +399,7 @@ export function SkillListTable({
 
         {selectedPaths.size > 0 && (
           <SkillListSelectionBar
+            readerSkill={readerSkill}
             selectedSkills={rows.filter((skill) => selectedPaths.has(rowPath(skill) ?? ""))}
             packProjectPath={packProjectPath}
             onCancel={clearSkillSelection}

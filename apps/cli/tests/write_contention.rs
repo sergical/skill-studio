@@ -1,8 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[allow(dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use serde_json::Value;
 use skill_studio_core::ports::{LeaseKey, LeaseMode, LeaseProvider};

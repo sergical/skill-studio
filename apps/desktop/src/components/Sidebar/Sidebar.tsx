@@ -432,15 +432,15 @@ export function Sidebar({
 
   const indexing = Object.values(snapshot?.history_status ?? {}).includes("indexing");
   const running = backgroundStatus?.tasks.filter((task) => task.running);
+  // Agents write transcripts all day, so the app rescans and rereads activity every few seconds.
+  // Once there is a list to use, that work shows nothing; Sync has its own spinner.
   const progress = indexing
     ? "Reading history"
     : running?.some((task) => task.worker === "update_check")
       ? "Checking for updates"
-      : running?.some((task) => task.worker === "scan")
+      : !snapshot && running?.some((task) => task.worker === "scan")
         ? "Scanning skills"
-        : running?.some((task) => task.worker === "invocations")
-          ? "Refreshing activity"
-          : null;
+        : null;
 
   const { spinning, handleRefresh } = useSidebarRescan(
     snapshot?.revision,
@@ -452,7 +452,7 @@ export function Sidebar({
     <nav className="flex w-60 shrink-0 flex-col overflow-hidden">
       {/* The top row lines up with the page header: 9px down (the window's 8px inset plus the
           page panel's 1px border) and 44px tall. The window's traffic lights sit at its left
-          (`trafficLightPosition` in tauri.conf.json), so the title starts after them. Full screen
+          (`window_buttons.rs` centers them on this row), so the title starts after them. Full screen
           hides them, so there the title starts at the nav's left edge. The row's empty space drags
           the window. */}
       <div data-tauri-drag-region className="shrink-0 pt-[9px]">

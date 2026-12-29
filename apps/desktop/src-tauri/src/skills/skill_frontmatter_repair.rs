@@ -728,6 +728,7 @@ mod tests {
         use super::super::SourceKind;
         skill_refresh::SkillSnapshot {
             revision: 1,
+            skills_revision: 1,
             skills: vec![InstalledSkill {
                 name: "sample".to_string(),
                 source: "manual".to_string(),
@@ -772,6 +773,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         }
     }
 
@@ -1535,6 +1537,7 @@ mod tests {
                 path: "skills/sample".to_string(),
                 declared_ref: None,
                 base_commit: "abc".to_string(),
+                pulled_at: None,
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();
@@ -1633,6 +1636,7 @@ mod tests {
                 path: "skills/sample".to_string(),
                 declared_ref: None,
                 base_commit: "abc".to_string(),
+                pulled_at: None,
             },
         );
         write_fork_registry(&home, &mut registry).unwrap();

@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, dead_code)]
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 use std::io::{Read, Write};
 use std::net::TcpListener;

@@ -10,8 +10,8 @@
 //! `RealFs`, and scanned in memory through `FixtureFs`. Both are normalized
 //! (temp root -> `$HOME`) and must produce byte-identical JSON, so the two
 //! `ScopeFs` implementations agree. The materialized run is compared against
-//! a committed golden file; `UPDATE_GOLDENS=1 cargo test -p skill-studio-core
-//! --test scan_golden` regenerates them.
+//! a committed golden file; `UPDATE_GOLDENS=1 cargo test --workspace
+//! --all-features scan_golden::` regenerates them.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -76,6 +76,7 @@ fn run_in_memory(name: &str, home: &Path) -> serde_json::Value {
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     let scope = scope_for(name, home);
     let rt = Runtime::new(&scope, ports).expect("runtime");

@@ -5,6 +5,7 @@ edition = "2021"
 description = "Real-world adapters (filesystem, clock, ids, leases, notices) for skill-studio-core"
 license = "MIT"
 publish = false
+autotests = false
 
 [lib]
 name = "skill_studio_host"
@@ -113,3 +114,7 @@ sentry = { version = "0.49", default-features = false, features = [
   "transport",
   "test",
 ] }
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"

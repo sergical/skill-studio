@@ -21,6 +21,8 @@ import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
 import type { PackIntent } from "../../store/appStore";
+import { forkConflictPrompt } from "../../lib/fork-conflict-prompt";
+import { CopyTextButton } from "../ui/CopyTextButton";
 import { ClippedTooltip } from "../ui/RichTooltip";
 import { TooltipControl } from "../ui/TooltipControl";
 import { advancePackPlan, plannedCount } from "./pack-plan-phase";
@@ -182,11 +184,15 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
       {steps[0].action === "pull_upstream" && state === "planned" && (
         <span className="text-small text-text-secondary">Pull upstream into your local fork</span>
       )}
-      {steps[0].conflicts?.length ? (
-        <span className="break-words text-small text-warning">
-          Resolve {steps[0].conflicts.join(", ")}
-        </span>
-      ) : null}
+      {steps.map((step) =>
+        step.conflicts?.length ? (
+          <span key={stepKey(step)} className="break-words text-small text-warning">
+            {step.state.state === "skipped"
+              ? `Your edits overlap upstream's in ${step.conflicts.join(", ")}. Copy a prompt for your agent, or open ${step.skill} and choose Pull latest`
+              : `Check ${step.conflicts.join(", ")} in ${step.skill}: both sides changed and could not be merged`}
+          </span>
+        ) : null,
+      )}
     </li>
   );
 }
@@ -226,6 +232,9 @@ export function PackPlanDialog({ intent, onClose }: PackPlanDialogProps) {
   const toRun = state.phase === "planned" || running ? plannedCount(state.plan) : 0;
   const finished = state.phase === "done" || state.phase === "failed";
   const steps = report ? report.steps : [];
+  const heldForks = steps.flatMap((step) =>
+    step.state.state === "skipped" && step.conflicts?.length ? [step.skill] : [],
+  );
   const groups = groupSteps(steps);
   const showScope = new Set(steps.map(scopeKey)).size > 1;
   const labels = showScope ? scopeLabels(steps) : null;
@@ -269,7 +278,12 @@ export function PackPlanDialog({ intent, onClose }: PackPlanDialogProps) {
         )}
         <AlertDialogFooter>
           {finished ? (
-            <AlertDialogCancel onClick={onClose}>Close</AlertDialogCancel>
+            <>
+              <AlertDialogCancel onClick={onClose}>Close</AlertDialogCancel>
+              {heldForks.length > 0 && (
+                <CopyTextButton text={forkConflictPrompt(heldForks)} label="Copy prompt" />
+              )}
+            </>
           ) : (
             <>
               <AlertDialogCancel onClick={onClose} disabled={running}>

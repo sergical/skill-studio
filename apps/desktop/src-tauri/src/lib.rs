@@ -19,6 +19,8 @@
 mod atomic_file;
 pub mod skills;
 pub mod timing_log;
+#[cfg(target_os = "macos")]
+mod window_buttons;
 
 use std::path::Path;
 
@@ -345,6 +347,13 @@ pub fn run() {
                 .windows
                 .first()
                 .ok_or("tauri.conf.json declares no main window")?;
+            // Set in the config, because the builder's own setter reaches only
+            // the web view, and the window loses the position after full screen.
+            #[cfg(target_os = "macos")]
+            let window_config = &tauri::utils::config::WindowConfig {
+                traffic_light_position: window_buttons::position(),
+                ..window_config.clone()
+            };
             tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?
                 .on_new_window(|url, _features| route_new_window(&url))
                 .build()?;
@@ -359,9 +368,9 @@ pub fn run() {
                 .as_ref()
                 .and_then(|home| skills::skill_fork_registry::read_fork_registry(home).ok())
                 .is_some_and(|registry| registry.telemetry_enabled);
-            let telemetry_enabled = skill_studio_host::telemetry::resolve_consent(
-                std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
+            let telemetry_enabled = skill_studio_host::telemetry::consent_with_env(
                 registry_telemetry_enabled,
+                &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
             );
             // Re-check a saved off before each send so a CLI `telemetry off`
             // stops an already-open desktop session without a restart.
@@ -465,6 +474,7 @@ pub fn run() {
             skills::commands::get_install_counts,
             skills::commands::get_installed_skills,
             skills::commands::remove_skill,
+            skills::commands::remove_skills,
             skills::commands::update_skill,
             skills::commands::update_all_skills,
             skills::commands::cancel_update_all,
@@ -480,6 +490,9 @@ pub fn run() {
             skills::telemetry_commands::get_saved_telemetry_choice,
             skills::telemetry_commands::get_telemetry_enabled,
             skills::telemetry_commands::set_telemetry_enabled,
+            skills::telemetry_commands::usage_notice_due,
+            skills::telemetry_commands::save_usage_notice_shown,
+            skills::telemetry_commands::record_usage_active,
             skills::telemetry_commands::feedback_available,
             skills::telemetry_commands::send_feedback,
             skills::telemetry_commands::get_webview_telemetry,

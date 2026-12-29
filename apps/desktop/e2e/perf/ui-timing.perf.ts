@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
-import { skillRow, toasts } from "../app-harness";
+import { openSkillPage, shipInPlugins, skillRow, toasts } from "../app-harness";
 import { bootSample, installUiProbe, measure } from "./ui-probe";
 import type { Sample } from "./ui-probe";
 
@@ -31,7 +31,20 @@ const FIX_SKILL = "release-notes-draft";
 const RESTORE_SKILL = "code-review";
 const PAGE_SKILL = "code-review";
 const PACK = "getsentry/skills";
+/** In the Universal folder, which pi reads. */
+const SWITCH_SKILL = "test-flake-hunt";
 const PARK_COUNT = 5;
+/** How long the harness holds each remove call, about one real `npx skills remove`. */
+const REMOVE_CALL_MS = 600;
+/** Skills at the top of the list that keep a separate copy after a Remove, so their row stays. */
+const LEAVES_A_COPY = [
+  "api-contract-diff",
+  "bundle-size-audit",
+  "commit",
+  "load-test-plan",
+  "release-notes",
+  "release-notes-draft",
+];
 
 /** A skill row, not a group header: only skill rows carry `aria-selected`. */
 const SKILL_ROW = '[role="row"][aria-selected]';
@@ -92,6 +105,15 @@ function allParked(doc: Document, names: string[]): Element | null {
   return parked ? grid : null;
 }
 
+/** None of the named rows is in the Skills grid. */
+function noneListed(doc: Document, names: string[]): Element | null {
+  const grid = doc.querySelector('[role="grid"][aria-label="Skills"]');
+  const cells = [...(grid?.querySelectorAll('[role="gridcell"]:nth-child(2) span.truncate') ?? [])];
+  return cells.length > 0 && !cells.some((cell) => names.includes(cell.textContent ?? ""))
+    ? grid
+    : null;
+}
+
 /** "Restored" is in a toast and Activity no longer offers Restore. */
 function restored(doc: Document): Element | null {
   const toast = [...doc.querySelectorAll('[aria-label^="Notifications"] [data-sonner-toast]')].find(
@@ -122,6 +144,10 @@ function planShown(doc: Document): Element | null {
   return status && /^\d+ to update$/.test(status.textContent?.trim() ?? "") ? status : null;
 }
 
+function switchedOff(doc: Document, label: string): Element | null {
+  return doc.querySelector(`[role="switch"][aria-label="${label}"][aria-checked="false"]`);
+}
+
 // --- Flows --------------------------------------------------------------------------------
 
 async function openApp(page: Page, context: BrowserContext): Promise<void> {
@@ -130,8 +156,62 @@ async function openApp(page: Page, context: BrowserContext): Promise<void> {
   await expect(page.getByRole("region", { name: "Your skills at a glance" })).toBeVisible();
 }
 
+/** Times the confirm in "Turn off for <agent>", from its click to the switch named `label` off. */
+async function turnOff(page: Page, agent: string, label: string): Promise<Sample> {
+  const row = page.getByRole("switch", { name: label, exact: true });
+  await row.click();
+  const confirm = page.getByRole("button", { name: `Turn off for ${agent}`, exact: true });
+  await expect(confirm).toBeEnabled();
+  const off = await measure(page, { outcome: switchedOff, arg: label, confirm: row }, () =>
+    confirm.click(),
+  );
+  await expect(row).not.toBeChecked();
+  return off;
+}
+
 function sidebar(page: Page, name: string | RegExp) {
   return page.getByRole("navigation").getByRole("button", { name, exact: true });
+}
+
+/** Removes `count` skills from the selection bar: the click on the confirm to the rows gone, and
+ * to the outcome toast. The two run on their own pages, since `measure` waits for its outcome. */
+async function removeFlow(page: Page, context: BrowserContext, count: number) {
+  const samples: Record<string, Sample> = {};
+  for (const until of ["rows", "done"] as const) {
+    const each = until === "rows" ? page : await context.newPage();
+    await openApp(each, context);
+    await sidebar(each, /^Skills/).click();
+    const grid = each.getByRole("grid", { name: "Skills" });
+    await expect(grid).toBeVisible();
+    const live = grid.locator(`${SKILL_ROW}:not(.text-text-tertiary)`);
+    const names: string[] = [];
+    for (let i = 0; names.length < count; i++) {
+      const row = live.nth(i);
+      const name = (await row.locator(NAME_CELL).textContent()) ?? "";
+      if (LEAVES_A_COPY.includes(name)) continue;
+      names.push(name);
+      await row.focus();
+      await each.keyboard.press("x");
+    }
+    await each.getByRole("button", { name: "Remove", exact: true }).click();
+    const confirm = each.getByRole("alertdialog").getByRole("button", { name: /^Remove \d+$/ });
+    await expect(confirm).toBeEnabled();
+    await each.evaluate((ms) => window.__harness!.setLatency(ms), REMOVE_CALL_MS);
+    const remove = () => confirm.click();
+    samples[`remove-${count}-${until}`] =
+      until === "rows"
+        ? await measure(each, { outcome: noneListed, arg: names, confirm: grid }, remove)
+        : await measure(
+            each,
+            {
+              outcome: toastSays,
+              arg: "Removed ",
+              confirm: toasts(each).getByText(/^Removed /),
+            },
+            remove,
+          );
+  }
+  return samples;
 }
 
 const FLOWS = {
@@ -205,6 +285,9 @@ const FLOWS = {
     return { "selection-park": park };
   },
 
+  "remove-1": (page, context) => removeFlow(page, context, 1),
+  "remove-10": (page, context) => removeFlow(page, context, 10),
+
   async restore(page, context) {
     await openApp(page, context);
     await sidebar(page, /^Skills/).click();
@@ -258,6 +341,20 @@ const FLOWS = {
     );
     await expect(dialog.getByRole("status")).toHaveText(/^\d+ to update$/);
     return { "packs-open": packsOpen, "pack-update-plan": plan };
+  },
+
+  async "agent-switch"(page, context) {
+    await openApp(page, context);
+    await openSkillPage(page, SWITCH_SKILL);
+    await page.getByRole("button", { name: "Global", exact: true }).click();
+    return { "agent-switch-off": await turnOff(page, "pi", "Global · pi") };
+  },
+
+  async "plugin-switch"(page, context) {
+    await openApp(page, context);
+    await openSkillPage(page, SWITCH_SKILL);
+    await shipInPlugins(page, SWITCH_SKILL);
+    return { "plugin-switch-off": await turnOff(page, "Codex", "Global · Codex plugin") };
   },
 } satisfies Record<string, Flow>;
 

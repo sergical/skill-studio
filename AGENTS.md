@@ -55,26 +55,21 @@ full set locally; `--file <path>` with `--all-features` checks one module.
 
 Parallel worktree builds once filled 156 GB in a night. These rules are firm:
 
-- **One build folder per worktree, outside the checkout.** Set once per machine
-  in `~/.cargo/config.toml`:
-
-  ```toml
-  [build]
-  build-dir = "{cargo-cache-home}/build/{workspace-path-hash}"
-  incremental = false
-  [profile.test]
-  debug = false
-  ```
-
-  Do not set `CARGO_BUILD_BUILD_DIR` or `--target-dir`, and set
-  `CARGO_TARGET_DIR` only for `pnpm run perf:baseline` (see
-  `docs/perf/README.md`): worktrees that share a `target/` overwrite each
-  other's binaries.
-
-- **Old build folders go automatically.** Cargo never deletes them;
-  `tools/cargo-build-gc.pl` does, and its header gives the limits and what it
-  leaves alone. Run it every 15 minutes from launchd, or once with
-  `pnpm run clean:target`.
+- **Use mbx, a build cache that stands in for `cargo`.** `mbx setup` installs
+  it once per machine, and `mbx doctor` checks it. It keeps each worktree's
+  build folder in its own cache, shares compiled crates between worktrees, and
+  deletes old folders itself. Its three limits add up, so give it one:
+  `mbx settings set gc.max_total_size 40GiB`. Do not set
+  `CARGO_BUILD_BUILD_DIR` or `--target-dir`, and set `CARGO_TARGET_DIR` only
+  for `pnpm run perf:baseline` (see `docs/perf/README.md`).
+- **Linked programs are the cost that no cache removes.** Each test file used
+  to be a program of its own that linked the whole crate. Add a test file as a
+  `mod` line in the crate's `tests/integration.rs`, not as a new `[[test]]`,
+  unless its tests change the process, such as its environment variables.
+- **Without mbx**, set `build-dir =
+  "{cargo-cache-home}/build/{workspace-path-hash}"` and `incremental = false`
+  under `[build]` in `~/.cargo/config.toml`. Cargo never deletes those folders;
+  `tools/cargo-build-gc.pl` does, and its header gives the limits.
 - **Clean up when the work is done.** When a worktree's PR merges or closes, or
   the session ends with its work pushed, run `git worktree remove <path>`. If
   the worktree has uncommitted changes, keep it, delete its `target/` and
@@ -87,11 +82,13 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
   `du -sh .claude/worktrees .scratch 2>/dev/null` and say what is left and why.
 - **Build with one command shape.** Each package selection, toolchain or flag
   set gets its own full copy (1 to 2 GB). Always pass
-  `--workspace --all-features` and narrow with `--test <file>` or a test-name
-  filter. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
+  `--workspace --all-features` and narrow with a test-name filter: `<file name>::`
+  picks one test file. The few files that are programs of their own, such as
+  `mcp_server`, are `[[test]]` entries or the only file in `tests/`; for those
+  use `--test <file name>`, because `<file name>::` runs no tests. Never set `RUSTFLAGS`, `RUSTC_WRAPPER`, or `RUSTC_WORKSPACE_WRAPPER`.
 - **Stay above the free-disk floor.** Do not start a build below 30 GB free.
-  Run `pnpm run clean:target` yourself first; it only empties build folders
-  that nobody uses, so it needs no approval. If less than 30 GB is free after
+  Run `pnpm run clean:target` yourself first; it runs `mbx gc` and only
+  empties build folders that nobody uses, so it needs no approval. If less than 30 GB is free after
   the cleanup, start no build: finish the work that needs none, and say which
   checks did not run and why. Do not ask the owner to free space.
   Run at most 2 Rust builds at once.
@@ -218,6 +215,9 @@ Do not add these tests:
     the rules above and put the script in the PR. A new flow compares with
     the way users reached the same result before, or says that its first
     numbers are the baseline.
+  - The product goal is about 100 times less time and tokens than doing the job
+    by hand, counted for a correct, finished job with its retries. "About the
+    same" and "2 times faster" do not count as value.
   - A cost that goes up needs a reason in the PR. A cost that can go down
     without losing what the user sees is a review finding, not a follow-up.
 - Undo: a model checker tries every order of Undo's steps, with a crash
@@ -258,10 +258,12 @@ an issue:
 1. Commit. The pre-commit hook checks the format and lint of what the commit
    will contain (under 1 s). It changes nothing; a failure names its fix
    (`pnpm run format`, `cargo fmt`).
-2. Push. The pre-push hook runs `pnpm run check:fast` (about 1 minute). When
-   Rust changed, it runs `pnpm run check` and the contract snapshots instead
-   (about 6 minutes). When a workflow changed, it also runs zizmor. Fix what
-   fails. Do not use `--no-verify`.
+2. Push. The pre-push hook runs `pnpm run check:fast`, and zizmor when a
+   workflow changed. Fix what fails. Do not use `--no-verify`. The hook runs no
+   Rust tests: run the ones for what you changed yourself, and leave the full
+   suite and the contract snapshots to CI, which blocks the merge if they fail.
+   CI runs that suite on Linux, so run a macOS-only test
+   (`cfg(target_os = "macos")`) yourself when you change what it covers.
 3. Open the PR with `.github/PULL_REQUEST_TEMPLATE.md`. Run
    `scripts/gate/gate risk --json` locally before enabling auto-merge, **and
    re-run it after every subsequent push**:
@@ -304,6 +306,9 @@ an issue:
    `Needed from you and why` section.
 
 ## Reference docs
+
+Do not add a document for the decision behind one feature or component. Put the
+reason in the PR description; `docs/` holds what applies across the system.
 
 - [Machine requirements](docs/capabilities.md) lists what each feature needs
   and what users see when a requirement is missing.

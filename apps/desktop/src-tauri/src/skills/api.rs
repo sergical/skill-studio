@@ -157,6 +157,14 @@ struct SkillDetailsResponse {
     files: Vec<SkillFileEntry>,
 }
 
+/// The one field the install-count lookup reads from a details answer. It is
+/// separate from `SkillDetailsResponse` so that a Browse answer without file
+/// contents still fails instead of showing a blank skill.
+#[derive(Debug, Deserialize)]
+struct SkillInstallsResponse {
+    installs: u32,
+}
+
 /// Picks the skill body out of a `/skills/{source}/{slug}` response's
 /// `files`: `SKILL.md` (by final path component, case-insensitive) first,
 /// then `AGENTS.md`, then the first `.md` file, else `None`.
@@ -504,25 +512,46 @@ fn decoded_path(url: &reqwest::Url) -> Option<Vec<String>> {
         .collect()
 }
 
-/// `get_skill_details` for an id already split into owner, repo and slug,
-/// with the URL built per segment (see `skill_details_url`).
-pub async fn get_skill_details_by_segments(
+/// One skill's install count, from the same details endpoint as
+/// `get_skill_details`.
+pub async fn get_skill_installs(
     access: &SkillsShAccess,
     owner: &str,
     repo: &str,
     skill: &str,
-) -> Result<SkillDetails, DetailsFailure> {
-    let url = skill_details_url(access, &[owner, repo, skill])?;
-    send_skill_details(access, url, CatalogRequest::InstallCount).await
+) -> Result<u32, DetailsFailure> {
+    let url = skill_installs_url(access, &[owner, repo, skill])?;
+    let data: SkillInstallsResponse =
+        send_skill_details(access, url, CatalogRequest::InstallCount).await?;
+    Ok(data.installs)
+}
+
+/// The details URL, asking the Skill Studio proxy to leave out every file's
+/// contents. The flag is the proxy's own; skills.sh is not known to accept
+/// it, so `Direct` requests go without.
+fn skill_installs_url(access: &SkillsShAccess, parts: &[&str]) -> Result<reqwest::Url, String> {
+    let mut url = skill_details_url(access, parts)?;
+    if matches!(access, SkillsShAccess::Server { .. }) {
+        url.query_pairs_mut().append_pair("contents", "false");
+    }
+    Ok(url)
 }
 
 async fn fetch_skill_details(
     access: &SkillsShAccess,
     url: reqwest::Url,
 ) -> Result<SkillDetails, String> {
-    send_skill_details(access, url, CatalogRequest::Browse)
+    let data: SkillDetailsResponse = send_skill_details(access, url, CatalogRequest::Browse)
         .await
-        .map_err(|failure| failure.message)
+        .map_err(|failure| failure.message)?;
+    Ok(SkillDetails {
+        id: data.id,
+        source: data.source,
+        slug: data.slug,
+        installs: data.installs,
+        hash: data.hash,
+        skill_md: pick_skill_md(&data.files),
+    })
 }
 
 /// Why a details request failed; `rate_limit_wait` is set for a 429 so the
@@ -585,11 +614,11 @@ fn rate_limit_wait_or(headers: &reqwest::header::HeaderMap, fallback: Duration) 
 
 const DEFAULT_RATE_LIMIT_WAIT: Duration = Duration::from_mins(15);
 
-async fn send_skill_details(
+async fn send_skill_details<T: serde::de::DeserializeOwned>(
     access: &SkillsShAccess,
     url: reqwest::Url,
     request: CatalogRequest,
-) -> Result<SkillDetails, DetailsFailure> {
+) -> Result<T, DetailsFailure> {
     let (client, headers) = client_for(access)?;
     let response = client
         .get(url)
@@ -606,19 +635,10 @@ async fn send_skill_details(
         return Err(status_error(access, response, request).await);
     }
 
-    let data: SkillDetailsResponse = response
+    Ok(response
         .json()
         .await
-        .map_err(|e| body_error("skill details", &e))?;
-
-    Ok(SkillDetails {
-        id: data.id,
-        source: data.source,
-        slug: data.slug,
-        installs: data.installs,
-        hash: data.hash,
-        skill_md: pick_skill_md(&data.files),
-    })
+        .map_err(|e| body_error("skill details", &e))?)
 }
 
 #[cfg(test)]
@@ -749,7 +769,7 @@ mod tests {
         let (access, held) = stalled_skills_server("HTTP/1.1 429 Too Many Requests\r\nContent-Type: application/json\r\nContent-Length: 64\r\n\r\n").await;
         let result = tokio::time::timeout(
             REQUEST_TIMEOUT,
-            get_skill_details_by_segments(&access, "owner", "repo", "skill"),
+            get_skill_installs(&access, "owner", "repo", "skill"),
         )
         .await
         .expect("the quota headers must reach the scheduler before its deadline");
@@ -827,6 +847,43 @@ mod tests {
         assert_eq!(
             details.skill_md.as_deref(),
             Some("---\nname: tdd\n---\nWrite the test first.")
+        );
+    }
+
+    /// Flow: the user opens an installed skill's page and its install count is
+    /// looked up.
+    /// Expectation: the proxy is asked to leave out the file contents, and the
+    /// count is read from an answer without them. skills.sh itself is asked
+    /// without the flag.
+    /// A failure here means the count downloads every file of the skill, or
+    /// does not show at all.
+    #[tokio::test]
+    async fn an_install_count_lookup_leaves_out_the_file_contents() {
+        use super::super::skill_install_counts::{InstallsApi, SkillsShInstallsApi};
+        let (access, request) = fake_skills_server(
+            "200 OK",
+            r#"{"id":"obra/tdd/tdd","source":"obra/tdd","slug":"tdd","installs":7,"hash":"abc","files":[{"path":"SKILL.md"}]}"#,
+        )
+        .await;
+
+        let installs = SkillsShInstallsApi { access }
+            .installs("obra/tdd", "tdd")
+            .await;
+
+        assert_eq!(
+            request.await.unwrap(),
+            "GET /api/v1/skills/obra/tdd/tdd?contents=false HTTP/1.1"
+        );
+        assert_eq!(installs, Ok(7));
+
+        let direct = SkillsShAccess::Direct {
+            api_key: "key".to_string(),
+        };
+        assert_eq!(
+            skill_installs_url(&direct, &["obra", "tdd", "tdd"])
+                .unwrap()
+                .query(),
+            None
         );
     }
 

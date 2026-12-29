@@ -4,8 +4,7 @@
 //! Short answers: one call gives an agent the answer, not the raw data to
 //! filter. The CLI and the MCP server must return the same answer.
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 use headless::run_printed;
 
 use serde_json::json;
@@ -49,7 +48,11 @@ fn invocation_mismatches_list_only_the_skills_that_disagree() {
     );
     assert_eq!(
         cli["data"],
-        json!({"skills": [{"skill": "split", "manual": ["claude-code"], "auto": ["codex"]}]}),
+        json!({"skills": [{
+            "skill": "split",
+            "manual": ["claude-code", "cursor", "grok-build", "opencode"],
+            "auto": ["codex", "cursor"],
+        }]}),
     );
 }
 
@@ -455,7 +458,7 @@ fn an_unknown_view_field_is_refused_on_the_cli_and_mcp() {
     let home = tempfile::tempdir().unwrap();
     write_skill(&home.path().join(".agents/skills"), "alpha", "Body.");
 
-    let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
+    let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
         .args(["library", "--fields", "nope", "--json", "--home"])
         .arg(home.path())
         .env("SKILL_STUDIO_TELEMETRY", "0")
@@ -684,7 +687,7 @@ fn doctor_conflicts_and_extras_answers_stay_bounded() {
 
 /// What a person sees: `args` without `--json`, on `home`.
 fn text(home: &Path, args: &[&str]) -> String {
-    let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home)
+    let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home)
         .args(args)
         .args(["--home", home.to_str().unwrap()])
         .env("HOME", home)
@@ -905,7 +908,7 @@ fn a_mistyped_skill_gets_the_right_name_and_never_all_is_well() {
         ),
         (&["outdated", "--skill", "hepler"], false),
     ] {
-        let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args(args)
             .args(["--home", home.to_str().unwrap()])
             .env("SKILL_STUDIO_TELEMETRY", "0")
@@ -1046,7 +1049,7 @@ fn a_partial_scan_is_not_a_clean_answer() {
         "listing",
         "sessions",
     ] {
-        let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args([command, "--scan-budget-ms", "0", "--home"])
             .arg(&home)
             .output()

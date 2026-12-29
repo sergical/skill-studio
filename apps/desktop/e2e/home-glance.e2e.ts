@@ -2,22 +2,15 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import removedUsage from "../../../fixtures/removed-skill-usage.json" with { type: "json" };
 import { deployment, HARNESS_HOME, skill } from "../src/dev/harness/skill-fixture";
-import { continueToHome, openApp, openFirstRun, openSkillsPage, skillRow } from "./app-harness";
-
-/** The clipboard keeps what was copied on the page, where the test can read it. */
-async function catchClipboard(page: Page) {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async (text: string) => {
-          document.documentElement.dataset.copied = text;
-        },
-      },
-    });
-  });
-}
-const copiedText = async (page: Page) =>
-  (await page.locator("html").getAttribute("data-copied")) ?? "";
+import {
+  catchClipboard,
+  continueToHome,
+  copiedText,
+  openApp,
+  openFirstRun,
+  openSkillsPage,
+  skillRow,
+} from "./app-harness";
 
 async function openHome(page: Page, persona: string) {
   await openApp(page, `/?persona=${persona}`);
@@ -249,7 +242,7 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   await expect(page.getByRole("gridcell", { name: cursorOnly, exact: true })).toBeVisible();
 
   await openFirstRun(page, "/?persona=claude-history-cursor-skill");
-  await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
+  await page.getByRole("checkbox", { name: "Grok Build", exact: true }).press("Space");
   await continueToHome(page);
   home = page.getByRole("region", { name: "Your skills at a glance" });
   await addCursorHistory(page);
@@ -280,7 +273,7 @@ test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not
   page,
 }) => {
   await openFirstRun(page, "/?persona=claude-history-cursor-skill");
-  await page.getByRole("checkbox", { name: "Grok Build Desktop", exact: true }).press("Space");
+  await page.getByRole("checkbox", { name: "Grok Build", exact: true }).press("Space");
   await continueToHome(page);
   const [byCursor, byClaude] = await page.evaluate(() => {
     const harness = window.__harness;
@@ -360,6 +353,43 @@ test("Home shows activity as it arrives and waits for history before offering un
   await sidebar.getByRole("button", { name: "Home" }).click();
   await expect(progress).toHaveCount(0);
   await expect(home.getByRole("button", { name: /unused skills?$/ })).toBeVisible();
+});
+
+test("Home reads the agents' lists again only after a scan, and compares skills again only when the unused ones change", async ({
+  page,
+}) => {
+  const home = await openHome(page, "unused-pile");
+  const used = home.getByRole("region", { name: "Most used this week" });
+  const reads = () => page.evaluate(() => window.__harness!.homeReads());
+  await expect.poll(async () => (await reads()).listing).toBeGreaterThan(0);
+  await expect.poll(async () => (await reads()).compare).toBeGreaterThan(0);
+  const before = await reads();
+
+  const name = await page.evaluate(async () => {
+    const [first, ...rest] = window.__harness!.snapshot().invocations;
+    const more = {
+      ...first,
+      by_harness_30_days: { "claude-code": 900 },
+      by_hour: first.by_hour.map((hour) => ({ ...hour, count: 300 })),
+    };
+    await window.__harness!.publishActivity({ invocations: [more, ...rest] });
+    return first.skill;
+  });
+  await expect(used.getByRole("button").first()).toHaveAccessibleName(
+    new RegExp(`^${name} [\\d,.]+K? uses$`),
+  );
+  expect(await reads()).toEqual(before);
+
+  // Its last use is now over 30 days old, so Home lists it as unused and needs advice for it.
+  await page.evaluate(() =>
+    window.__harness!.publishActivity({
+      invocations: window.__harness!.snapshot().invocations.slice(1),
+    }),
+  );
+  await expect.poll(reads).toEqual({ listing: before.listing, compare: before.compare + 1 });
+
+  await page.evaluate(() => window.__harness!.publish(window.__harness!.snapshot()));
+  await expect.poll(async () => (await reads()).listing).toBe(before.listing + 1);
 });
 
 test("a returning user sees progress until the first scan arrives", async ({ page }) => {
