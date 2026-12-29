@@ -234,7 +234,7 @@ export async function runBulkUpdate(
   const forked = skills.filter(isForked);
   const allRest = skills.filter((skill) => !isForked(skill));
   const result: BulkRunResult = { succeeded: [], failed: [] };
-  const conflicted: string[] = [];
+  const conflicted = new Set<string>();
   // A skill whose outdated managed copy is ambiguous is not updated at all, plugins included.
   const rest = allRest.filter((skill) => !managedUpdateBlocked(skill));
   for (const skill of allRest.filter((skill) => managedUpdateBlocked(skill))) {
@@ -279,7 +279,7 @@ export async function runBulkUpdate(
     try {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- each fork and pull takes an exclusive lease, so the calls must not overlap
       const pull = await forkThenPull(forkTargetForSkill(skill), deps.fork, deps.pullFork);
-      if (pull.draft) conflicted.push(skill.name);
+      if (pull.draft) conflicted.add(skill.name);
       else result.succeeded.push(skill);
     } catch (error) {
       forkFailed.add(skill);
@@ -364,7 +364,7 @@ export async function runBulkUpdate(
           : undefined);
       if (error === undefined) {
         // A skill whose fork pull failed is already in `failed`, and a held one in `conflicted`.
-        if (!forkFailed.has(skill) && !conflicted.includes(skill.name)) succeeded.add(skill);
+        if (!forkFailed.has(skill) && !conflicted.has(skill.name)) succeeded.add(skill);
       } else if (!forkFailed.has(skill)) {
         succeeded.delete(skill);
         result.failed.push({ skill, error });
@@ -374,10 +374,9 @@ export async function runBulkUpdate(
   }
   result.copies = {
     attempted: forked.length + batchTargets.length + pluginsAttempted,
-    succeeded:
-      forked.length - forkFailed.size - conflicted.length + batchSucceeded + pluginSucceeded,
+    succeeded: forked.length - forkFailed.size - conflicted.size + batchSucceeded + pluginSucceeded,
   };
-  if (conflicted.length > 0) result.conflicted = conflicted;
+  if (conflicted.size > 0) result.conflicted = [...conflicted];
   return result;
 }
 
