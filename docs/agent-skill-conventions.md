@@ -508,6 +508,17 @@ Un-fork reinstalls the skill through its original installer at its recorded
 source and ref. Activity Undo restores the editable copy, its saved upstream
 folder and the fork record. The CLI and MCP return the event ID.
 
+### Following a repo with your own skill
+
+`fork <skill> --from owner/repo/folder` makes a fork of a skill that no
+installer manages, for example one kept in dotfiles or a rewrite under another
+name. The skill's text stays as it is. The saved base is the upstream text at that
+moment, or at the commit after `#`, so Pull brings only what changes upstream
+after it. The record has `linked: true`. Un-fork then keeps the text and deletes
+the record and the note, because there is no installer to go back to. A
+skill that an installer manages forks without `--from` and follows the source it
+came from.
+
 ### The note in the skill folder
 
 Fork and Pull write `.skill-upstream.json` into the skill folder: the fork record

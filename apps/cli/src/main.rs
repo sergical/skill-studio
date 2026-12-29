@@ -299,6 +299,13 @@ enum Command {
         /// Installed skill in the global shared folder.
         #[arg(required = true)]
         skill: Option<String>,
+        /// For a skill you wrote or copied: the repo to take updates from.
+        ///
+        /// OWNER/REPO/FOLDER or a GitHub folder link. Leave out the folder when
+        /// the skill has the same name there. Add #BRANCH to follow a branch, or
+        /// #COMMIT for the version you copied. Your text stays as it is.
+        #[arg(long, value_name = "REPO")]
+        from: Option<String>,
         #[command(subcommand)]
         action: Option<ForkCommand>,
         #[command(flatten)]
@@ -969,6 +976,7 @@ enum ForkCommand {
     /// Go back to the original skill.
     ///
     /// Reinstalls it from its source. The `undo` command brings your copy back.
+    /// A skill forked with --from keeps your text and only stops following.
     Undo(ForkActionArgs),
 }
 
@@ -1386,6 +1394,7 @@ fn dispatch(cli: Cli) -> ExitCode {
         }
         Command::Fork {
             skill,
+            from,
             action,
             scope,
             json,
@@ -1421,7 +1430,13 @@ fn dispatch(cli: Cli) -> ExitCode {
                     json,
                     time,
                     Operation::Fork,
-                    skill_studio_host::fork,
+                    |rt, ctx, fork| {
+                        let request = skill_studio_core::ops_fork::ForkFromRequest {
+                            fork: fork.clone(),
+                            from,
+                        };
+                        skill_studio_host::fork(rt, ctx, &request)
+                    },
                     receipts_text::forked,
                 ),
                 None => unreachable!("clap requires a skill name or a fork action"),

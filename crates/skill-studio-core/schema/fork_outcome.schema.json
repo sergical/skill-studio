@@ -77,6 +77,10 @@
             "string",
             "null"
           ]
+        },
+        "linked": {
+          "description": "True for a skill that no installer manages and that follows this repo.\n`origin_tool` then only says which kind of pack lists it, and Un-fork\nstops following instead of reinstalling.",
+          "type": "boolean"
         }
       },
       "required": [

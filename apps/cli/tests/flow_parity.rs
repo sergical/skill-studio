@@ -819,6 +819,101 @@ esac
         .contains("skills.editable"));
 }
 
+/// A skill the user wrote follows a skill with another name in a Git repo.
+fn follow_a_repo(f: &Fixture) {
+    use std::process::Command;
+    let home = f.home.path();
+    let upstream = home.join("upstream");
+    let git = |args: &[&str]| {
+        let identity = ["-c", "user.name=F", "-c", "user.email=f@example.invalid"];
+        let mut git = Command::new("git");
+        let run = git.current_dir(&upstream).args(identity).args(args);
+        assert!(run.status().unwrap().success());
+    };
+    let theirs = upstream.join("skills/theirs");
+    for name in ["theirs", "other"] {
+        let folder = upstream.join("skills").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), Fixture::md(name, "Upstream body")).unwrap();
+    }
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "upstream"]);
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[url \"file://{}\"]\n    insteadOf = https://github.com/fixture/pack.git\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+    let folder = home.join(".agents/skills/mine");
+    let mine = Fixture::md("mine", "I rewrote all of this");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), &mine).unwrap();
+    let text = || std::fs::read_to_string(folder.join("SKILL.md")).unwrap();
+    let note = folder.join(".skill-upstream.json");
+    let env = [("PATH".into(), "/usr/bin:/bin".into())];
+    let follow = |from: &str| {
+        let (args, request) = (
+            ["fork", "mine", "--from", from],
+            json!({"skill":"mine","from":from}),
+        );
+        f.raw_with_env(&args, "fork", "fork", &request, &env)
+    };
+    let act = |action: &str, operation: &str| {
+        let request = json!({"skill":"mine"});
+        f.raw_with_env(
+            &["fork", action, "mine"],
+            operation,
+            operation,
+            &request,
+            &env,
+        )
+    };
+    let restore = |change: &Value| {
+        let event = change["event_id"].as_str().unwrap();
+        let args = ["restore", "--event-id", event];
+        let request = json!({"event_id":event});
+        let restored = f.raw_with_env(&args, "restore_event", "restore_event", &request, &env);
+        assert_eq!(restored["status"], "ok", "{restored}");
+    };
+
+    // No skill there has this name, so the answer lists the folders to pick from.
+    let commit = std::fs::read_to_string(upstream.join(".git/refs/heads/main")).unwrap();
+    for from in ["fixture/pack", &format!("fixture/pack#{}", commit.trim())] {
+        let unclear = follow(from);
+        assert_eq!(unclear["errors"][0]["code"], "invalid_request", "{unclear}");
+        assert!(unclear.to_string().contains("skills/theirs"), "{unclear}");
+    }
+    let followed = follow("https://github.com/fixture/pack/tree/HEAD/skills/theirs");
+    assert_eq!(followed["status"], "ok", "{followed}");
+    assert_eq!(text(), mine);
+    assert!(note.exists());
+    restore(&followed);
+    assert_eq!(text(), mine);
+    assert!(!note.exists());
+
+    // Only what upstream changes from now on arrives.
+    assert_eq!(follow("fixture/pack/skills/theirs")["status"], "ok");
+    assert!(act("pull", "pull_upstream")["event_id"].is_null());
+    std::fs::write(theirs.join("guide.md"), "A new guide").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Add a guide"]);
+    let pulled = act("pull", "pull_upstream");
+    assert_eq!(pulled["data"]["added"], json!(["guide.md"]), "{pulled}");
+    assert_eq!(text(), mine);
+
+    // No installer has the skill, so Un-fork only stops following.
+    let stopped = act("undo", "unfork");
+    assert_eq!(stopped["status"], "ok", "{stopped}");
+    assert_eq!(text(), mine);
+    assert!(folder.join("guide.md").exists() && !note.exists());
+    assert_eq!(act("pull", "pull_upstream")["status"], "error");
+    restore(&stopped);
+    assert_eq!(act("pull", "pull_upstream")["status"], "ok");
+}
+
 #[test]
 fn retrying_managed_add_preserves_a_fork_and_recognizes_its_restored_owner() {
     fork_and_restore(&Fixture::new(Surface::Cli), "Repeat Add after Fork");
@@ -902,6 +997,9 @@ fn exercise(flow: &str, surface: Surface) {
             | "Un-fork"
     ) {
         return fork_and_restore(&f, flow);
+    }
+    if flow == "Follow a repo with your own skill" {
+        return follow_a_repo(&f);
     }
     if flow == "Share an installed pack" {
         return share_installed_pack(&f);
@@ -1714,6 +1812,7 @@ executable_coverage! {
     "Pull fork upstream" => (cli_pull_merges_upstream_and_undo_recovers_edits, mcp_pull_merges_upstream_and_undo_recovers_edits),
     "Un-fork" => (cli_unfork_reinstalls_and_undo_recovers_the_fork, mcp_unfork_reinstalls_and_undo_recovers_the_fork),
     "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),
+    "Follow a repo with your own skill" => (cli_your_own_skill_follows_a_repo_and_keeps_its_text, mcp_your_own_skill_follows_a_repo_and_keeps_its_text),
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
     "Restore npm pack skills" => (cli_restores_npm_pack_and_undo_keeps_the_dependency, mcp_restores_npm_pack_and_undo_keeps_the_dependency),

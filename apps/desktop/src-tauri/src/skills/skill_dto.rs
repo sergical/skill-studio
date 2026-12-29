@@ -317,6 +317,9 @@ pub struct ForkInfo {
     pub repo: String,
     pub base_commit: String,
     pub forked_at: String,
+    /// It follows a repo but no installer put it there, so Un-fork keeps the text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked: bool,
 }
 
 /// Installed skill with parsed data

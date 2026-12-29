@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Added
 
 - A fork remembers where it came from in its own folder, in a small `.skill-upstream.json` file. Copy the folder to another computer, for example with your dotfiles, and the skill is a fork there too, with its updates.
+- A skill you wrote or copied can take updates from any GitHub repo, also when it has another name there: `skill-studio fork my-review --from owner/repo/skills/code-review`. Your text stays as it is, and later changes there arrive with `fork pull`. Agents do the same with `from` on the `fork` MCP tool.
 
 ### Changed
 
