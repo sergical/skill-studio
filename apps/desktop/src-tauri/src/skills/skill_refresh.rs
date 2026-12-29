@@ -135,6 +135,11 @@ pub struct SkillSnapshot {
     /// partial-scan banner counts them as locations.
     #[serde(default)]
     pub unread_roots: Vec<PathBuf>,
+    /// The folders macOS keeps this app out of (`Desktop`, `Documents`,
+    /// `Downloads`) that hold one of `unread_roots`. The user can allow each
+    /// one in System Settings. See `blocked_privacy_folders`.
+    #[serde(default)]
+    pub blocked_folders: Vec<String>,
 }
 
 /// One filesystem path the background watcher should track, and whether
@@ -3007,6 +3012,40 @@ fn core_scan_with_watcher(
     }
 }
 
+/// The home folders macOS asks the user about before an app may list them.
+const PRIVACY_FOLDERS: [&str; 3] = ["Desktop", "Documents", "Downloads"];
+
+/// True when macOS refuses to list `dir` for privacy: it answers `EPERM`.
+/// Missing file permissions answer `EACCES`, which System Settings can't fix.
+fn macos_denies_listing(dir: &Path) -> bool {
+    std::fs::read_dir(dir).is_err_and(|error| error.raw_os_error() == Some(libc::EPERM))
+}
+
+/// The [`PRIVACY_FOLDERS`] that hold an unread root macOS refuses to list.
+/// Paths are compared after links resolve, which needs no permission: a
+/// skill folder elsewhere can link into Documents.
+fn blocked_privacy_folders(
+    home: &Path,
+    unread_roots: &[PathBuf],
+    is_denied: impl Fn(&Path) -> bool,
+) -> Vec<String> {
+    if unread_roots.is_empty() {
+        return Vec::new();
+    }
+    let resolve = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let unread: Vec<PathBuf> = unread_roots.iter().map(|root| resolve(root)).collect();
+    PRIVACY_FOLDERS
+        .iter()
+        .filter(|name| {
+            let folder = resolve(&home.join(name));
+            unread
+                .iter()
+                .any(|root| root.starts_with(&folder) && is_denied(root))
+        })
+        .map(|name| (*name).to_string())
+        .collect()
+}
+
 /// Formats one core `Observation` for `SkillSnapshot::scan_observations`:
 /// the message, prefixed by a display of its root when it has one.
 fn describe_observation(observation: &skill_studio_core::dto::Observation) -> String {
@@ -3156,6 +3195,7 @@ fn build_snapshot_releasing(
     }
     let core_skills = core_result.skills;
     let unread_roots = core_result.unread_roots;
+    let blocked_folders = blocked_privacy_folders(home, &unread_roots, macos_denies_listing);
     let lock_only = core_result.lock_only;
 
     let lock_fs = skill_studio_host::RealFs::new();
@@ -3253,6 +3293,7 @@ fn build_snapshot_releasing(
         scan_partial,
         scan_observations,
         unread_roots,
+        blocked_folders,
     };
 
     let total_ms = total_start.elapsed().as_millis();
@@ -5389,6 +5430,7 @@ mod tests {
             scan_partial: false,
             scan_observations: Vec::new(),
             unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
         }
     }
 
@@ -5849,6 +5891,33 @@ resolved_commit = "old"
             names.contains(&"beta"),
             "a skill this run did find must still publish: {names:?}"
         );
+    }
+
+    /// Flow: the user clicked Don't Allow for Documents. A project there and
+    /// a skill folder in `~/src` that links into Documents are both unread,
+    /// and so is a folder outside the three macOS asks about.
+    /// Expectation: the app names Documents, and only Documents.
+    /// Failure: skills go missing and the app can't say which folder to allow.
+    #[test]
+    fn blocked_privacy_folders_names_the_folder_macos_refuses() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let project = home.join("Documents/app/.claude/skills");
+        let linked = home.join("src/site/.claude/skills");
+        let elsewhere = home.join("src/other/.claude/skills");
+        for dir in [&project, &elsewhere, linked.parent().unwrap()] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(&project, &linked).unwrap();
+
+        for unread in [project, linked] {
+            let roots = [unread, elsewhere.clone()];
+            assert_eq!(
+                blocked_privacy_folders(home, &roots, |_| true),
+                ["Documents"]
+            );
+            assert!(blocked_privacy_folders(home, &roots, |_| false).is_empty());
+        }
     }
 
     /// N2 fix: `core_scan_installed_skills`'s total-failure branch (the

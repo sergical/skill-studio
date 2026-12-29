@@ -155,12 +155,7 @@ export function SkillsView({
           onReset={resetSkillListFilter}
         />
       )}
-      {snapshot?.scan_partial && (
-        <ScanPartialBanner
-          observations={snapshot.scan_observations}
-          unreadLocationCount={snapshot.unread_roots.length}
-        />
-      )}
+      {snapshot?.scan_partial && <ScanPartialBanner snapshot={snapshot} />}
       {showCoverage ? (
         <SkillCoverageMatrix
           skills={matches.map((skill) => skillForCoverageScope(readerOf(skill), filter.scope))}

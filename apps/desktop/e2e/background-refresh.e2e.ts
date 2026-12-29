@@ -5,7 +5,7 @@
 
 import { expect, test } from "@playwright/test";
 import type { BackgroundStatus, BackgroundWorker } from "@skill-studio/lib";
-import { openApp, setLatency } from "./app-harness";
+import { openApp, openSidebarPage, openSkillsPage, setLatency } from "./app-harness";
 
 function status(
   revision: number,
@@ -174,4 +174,41 @@ test("Sync without an error starts a rescan and opens nothing", async ({ page })
     .poll(() => page.evaluate(() => window.__harness!.snapshot().revision))
     .toBeGreaterThan(revisionBefore);
   await expect(page.getByRole("dialog", { name: "Sync error" })).toHaveCount(0);
+});
+
+test("when macOS blocks Documents, Home and Skills name the folder and where to allow it, until a scan can read it", async ({
+  page,
+}) => {
+  await openApp(page);
+  const notice = page.getByRole("status").filter({ hasText: "System Settings" });
+  await expect(notice).toHaveCount(0);
+
+  await page.evaluate(() => {
+    const harness = window.__harness!;
+    const project = "/Users/dev/Documents/app";
+    return harness.publish({
+      ...harness.snapshot(),
+      scan_partial: true,
+      scan_observations: [`project ${project} claude-code root: could not read root`],
+      unread_roots: [`${project}/.claude/skills`],
+      blocked_folders: ["Documents"],
+    });
+  });
+  await expect(notice).toContainText("Documents");
+  await openSkillsPage(page);
+  await expect(notice).toContainText("Documents");
+
+  await page.evaluate(() => {
+    const harness = window.__harness!;
+    return harness.publish({
+      ...harness.snapshot(),
+      scan_partial: false,
+      scan_observations: [],
+      unread_roots: [],
+      blocked_folders: [],
+    });
+  });
+  await expect(notice).toHaveCount(0);
+  await openSidebarPage(page, "Home");
+  await expect(notice).toHaveCount(0);
 });
