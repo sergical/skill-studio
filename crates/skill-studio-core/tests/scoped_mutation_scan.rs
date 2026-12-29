@@ -248,7 +248,7 @@ fn park_of_one_deployment_reads_only_that_skills_skill_md() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Given a home with 25 skills, when one of them is exported or planned in a
+/// Given 25 skills and a plugin's skill, when one is exported or planned in a
 /// pack add, expect only that skill's `SKILL.md` to be read, and a misspelled
 /// export name to still get its suggestion. Fails if either plan reads every
 /// skill again, or if the export looks for the suggestion in the named scan.
@@ -256,6 +256,19 @@ fn park_of_one_deployment_reads_only_that_skills_skill_md() {
 fn pack_export_and_add_plans_read_only_the_named_skills() {
     let home = unique_temp_dir("scoped_pack_plans");
     crowded_home(&home);
+    let plugin = home.join(".claude/plugins/cache/market/tools/1.0.0");
+    std::fs::create_dir_all(plugin.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        plugin.join(".claude-plugin/plugin.json"),
+        r#"{"name":"tools"}"#,
+    )
+    .unwrap();
+    std::fs::create_dir_all(plugin.join("skills/plugin-skill")).unwrap();
+    std::fs::write(
+        plugin.join("skills/plugin-skill/SKILL.md"),
+        "---\nname: plugin-skill\ndescription: from a plugin\n---\nBody.\n",
+    )
+    .unwrap();
     let log = Arc::new(SkillMdReadLog::wrap(Arc::new(RealFs::new())));
     let rt = runtime_over(&home, log.clone());
     let export = |skill: &str| PackExportRequest {
