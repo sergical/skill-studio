@@ -1218,8 +1218,13 @@ pub struct SkillException {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub own_agents: Vec<String>,
-    /// Whether it loads the skill there.
+    /// Whether it loads the skill there; with `own_copy`, only that no setting
+    /// turns that copy off.
     pub on: bool,
+    /// It is about the project's own copy, which a change of the global one
+    /// leaves as it is. Whether the agent loads that copy is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_copy: bool,
     /// The settings file that decides; none when no rule does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
@@ -1252,9 +1257,7 @@ impl SkillException {
                 "Skill Studio could not read {file}, so it does not know what {agent} does with {skill} by the rules there."
             );
         }
-        if let (true, None, [], Some(project)) =
-            (self.on, &file, self.own_agents.as_slice(), &self.project)
-        {
+        if let Some(project) = self.project.as_ref().filter(|_| self.own_copy) {
             return format!(
                 "{} has its own copy of {skill}, which this does not turn off for {agent}.",
                 project.display()

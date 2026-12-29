@@ -118,6 +118,7 @@ fn exceptions_with(
                 in_home: false,
                 own_agents: Vec::new(),
                 on: true,
+                own_copy: true,
                 file: None,
                 unread: false,
             });

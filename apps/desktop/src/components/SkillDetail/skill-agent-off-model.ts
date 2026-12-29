@@ -154,10 +154,10 @@ export function exceptionsText(
 ): string | undefined {
   if (!exceptions?.length) return undefined;
   return exceptions
-    .map(({ project, in_home, own_agents: own = [], on, file, unread }) => {
+    .map(({ project, in_home, own_agents: own = [], on, own_copy, file, unread }) => {
       if (file && unread)
         return `Skill Studio could not read ${homeRelativePath(file)}, so it does not know what ${agentLabel} does by the rules there.`;
-      if (on && project && !file && !own.length)
+      if (own_copy && project)
         return `${basename(project)} has its own copy, which this does not turn off for ${agentLabel}.`;
       const names = [own.slice(0, -1).join(", "), own.slice(-1).join("")]
         .filter(Boolean)

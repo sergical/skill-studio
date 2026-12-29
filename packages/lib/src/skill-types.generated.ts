@@ -3406,9 +3406,15 @@ export interface SkillException {
    */
   own_agents?: string[];
   /**
-   * Whether it loads the skill there.
+   * Whether it loads the skill there; with `own_copy`, only that no setting
+   * turns that copy off.
    */
   on: boolean;
+  /**
+   * It is about the project's own copy, which a change of the global one
+   * leaves as it is. Whether the agent loads that copy is not known.
+   */
+  own_copy?: boolean;
   /**
    * The settings file that decides; none when no rule does.
    */

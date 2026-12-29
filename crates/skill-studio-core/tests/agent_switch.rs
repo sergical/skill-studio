@@ -637,7 +637,7 @@ fn a_skill_in_a_project_too_goes_off_for_codex_and_stays_in_the_project_for_pi()
     let still: Vec<_> = off
         .exceptions
         .iter()
-        .map(|by| (by.on, &by.project))
+        .map(|by| (by.own_copy, &by.project))
         .collect();
     assert_eq!(still, [(true, &Some(project))], "{off:?}");
     std::fs::remove_dir_all(&home).ok();
@@ -889,9 +889,11 @@ fn turning_off_for_opencode_names_its_agent_or_the_repo_that_still_has_the_skill
 /// file has rules too: an `opencode.jsonc` with others, one that allows
 /// `alpha`, or `~/.opencode` that does, for the projects under the home. Then
 /// a person turns `alpha` on while each of `OpenCode`'s agents denies it.
+/// Then only a repo has an agent that loads it.
 /// Expectation: the denial goes in `opencode.json`, and the other file keeps
 /// every byte. Only when the change would hold nowhere, nothing is written
-/// and the refusal names the file and the agents its rules are for.
+/// and the refusal names the file and the agents its rules are for. Where it
+/// holds in the repo alone, the answer says so.
 /// A failure means the switch refuses a change that works, or says "off" or
 /// "on" for one that does nothing.
 #[test]
@@ -933,6 +935,21 @@ fn a_rule_in_another_opencode_file_stops_a_change_only_when_the_change_would_hol
     let refused = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap_err();
     let rules = "opencode.json for build, plan, general";
     assert!(refused.message.contains(rules), "{}", refused.message);
+
+    // Build, the one agent left, denies it. A repo has only Plan, by no rule.
+    let deny = r#""permission":{"skill":{"alpha":"deny"}}"#;
+    let off = r#"{"disable":true}"#;
+    let text = format!(
+        r#"{{{deny},"agent":{{"build":{rule},"plan":{off},"general":{off},"explore":{off}}}}}"#
+    );
+    write_in(&home, ".config/opencode/opencode.json", &text);
+    let text = format!(r#"{{"agent":{{"build":{off},"plan":{{"disable":false}}}}}}"#);
+    write_in(&home, "repo/opencode.json", &text);
+    let repo = home.join("repo");
+    let rt = runtime_with(&home, vec![repo.clone()]);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
+    let expected = format!("OpenCode still loads alpha in {}.", repo.display());
+    assert!(on.warnings.contains(&expected), "{on:?}");
     std::fs::remove_dir_all(&home).ok();
 }
 

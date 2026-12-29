@@ -44,7 +44,7 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there.",
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
             "type": "boolean"
           },
           "own_agents": {
@@ -54,6 +54,10 @@
             },
             "type": "array",
             "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
           },
           "project": {
             "description": "The project it is about; none for everywhere, or for the home.",
@@ -246,7 +250,7 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there.",
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
             "type": "boolean"
           },
           "own_agents": {
@@ -256,6 +260,10 @@
             },
             "type": "array",
             "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
           },
           "project": {
             "description": "The project it is about; none for everywhere, or for the home.",
@@ -495,7 +503,7 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there.",
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
             "type": "boolean"
           },
           "own_agents": {
@@ -505,6 +513,10 @@
             },
             "type": "array",
             "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
           },
           "project": {
             "description": "The project it is about; none for everywhere, or for the home.",
@@ -8485,7 +8497,7 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there.",
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
             "type": "boolean"
           },
           "own_agents": {
@@ -8495,6 +8507,10 @@
             },
             "type": "array",
             "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
           },
           "project": {
             "description": "The project it is about; none for everywhere, or for the home.",

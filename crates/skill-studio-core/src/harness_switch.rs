@@ -801,6 +801,7 @@ impl AgentSettings {
             in_home: false,
             own_agents: Vec::new(),
             on,
+            own_copy: false,
             file: None,
             unread: false,
         };
