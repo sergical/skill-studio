@@ -203,6 +203,7 @@ fn runtime_with_history(
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope, ports).unwrap()
 }
@@ -1143,6 +1144,7 @@ fn project_dotagents_update_edits_the_project_root_agents_toml_runs_project_inst
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let rt = Runtime::new(&scope, ports).unwrap();
 
@@ -2703,6 +2705,7 @@ fn update_all_runs_one_dotagents_install_in_each_scope() {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let rt = Runtime::new(&scope, ports).unwrap();
 

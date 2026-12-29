@@ -73,6 +73,7 @@ fn runtime_for(home: &Path) -> Runtime {
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&scope, ports).unwrap()
 }
@@ -994,6 +995,7 @@ fn a_restore_whose_write_fails_releases_the_claim_for_a_later_retry() {
             telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         Runtime::new(&scope, ports).unwrap()
     };

@@ -10145,6 +10145,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let ctx = OpContext::uncancellable(CorrelationId("c4".into()));
 
@@ -10209,6 +10210,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
         let ctx = OpContext::uncancellable(CorrelationId("c5".into()));
@@ -10281,6 +10283,7 @@ mod tests {
             telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
             scan_memo: None,
+            codex_reload: None,
         };
         let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
         let ctx = OpContext::uncancellable(CorrelationId("c6".into()));
@@ -10798,6 +10801,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             Runtime::new(scope, ports).unwrap()
         }
@@ -10832,6 +10836,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
@@ -11065,6 +11070,7 @@ mod tests {
                     catalog: Arc::new(HarnessCatalog::builtin()),
                     telemetry: Arc::new(crate::ports::NoopTelemetry),
                     scan_memo: None,
+                    codex_reload: None,
                 },
             )
             .unwrap();
@@ -11143,6 +11149,7 @@ mod tests {
                 telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
 
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
@@ -11200,6 +11207,7 @@ mod tests {
                 catalog: Arc::new(HarnessCatalog::builtin()),
                 telemetry,
                 scan_memo: None,
+                codex_reload: None,
             };
             Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap()
         }
@@ -11397,6 +11405,7 @@ mod tests {
                 catalog: Arc::new(HarnessCatalog::builtin()),
                 telemetry: Arc::clone(&telemetry) as Arc<dyn crate::ports::Telemetry>,
                 scan_memo: None,
+                codex_reload: None,
             };
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let ctx = OpContext::uncancellable(CorrelationId("c-noop".into()));

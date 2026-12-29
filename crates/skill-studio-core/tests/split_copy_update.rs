@@ -45,6 +45,7 @@ fn runtime_with(home: &Path, fs: Arc<dyn ScopeFs>) -> Runtime {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(&RuntimeScope::fixture(home), ports).unwrap()
 }

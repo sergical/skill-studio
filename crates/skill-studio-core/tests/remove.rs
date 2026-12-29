@@ -281,6 +281,7 @@ fn runtime_with_scope(
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
 
         scan_memo: None,
+        codex_reload: None,
     };
     Runtime::new(scope, ports).unwrap()
 }
@@ -1500,6 +1501,7 @@ fn project_install(label: &str) -> ProjectInstall {
         catalog: Arc::new(HarnessCatalog::builtin()),
         telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
         scan_memo: None,
+        codex_reload: None,
     };
     let rt = Runtime::new(&scope, ports).unwrap();
     ProjectInstall {

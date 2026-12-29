@@ -224,16 +224,6 @@ impl Switch {
         ))
     }
 
-    /// What the agent's open sessions do after this switch was set.
-    pub(crate) fn open_sessions(&self, rt: &Runtime) -> OpenSessions {
-        rt.ports
-            .catalog
-            .get(&self.agent)
-            .map_or(OpenSessions::Restart, |facts| {
-                facts.open_sessions.after_setting.clone()
-            })
-    }
-
     fn skill_mds(&self) -> impl Iterator<Item = PathBuf> + '_ {
         self.copies.iter().map(|copy| copy.dir.join("SKILL.md"))
     }
@@ -348,13 +338,14 @@ impl Switch {
         })
     }
 
-    /// Turns the skill off or on for the agent. `None` when it already is.
+    /// Turns the skill off or on for the agent, and says what the agent's
+    /// open sessions do now. `None` when it already is.
     pub(crate) fn set(
         &self,
         rt: &Runtime,
         ctx: &OpContext,
         off: bool,
-    ) -> Result<Option<EventId>, CoreError> {
+    ) -> Result<Option<(EventId, OpenSessions)>, CoreError> {
         let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
         let file = self.file(rt);
         if self.is_set_in(rt, &current_text(rt, &file), off) && !only_jsonc(rt, &self.agent, &file)
@@ -494,8 +485,8 @@ fn only_jsonc(rt: &Runtime, agent: &AgentId, file: &Path) -> bool {
         })
 }
 
-/// Records `draft` and writes `next` over `file`, which held `old`. `None`
-/// is no file.
+/// Records `draft`, writes `next` over `file`, which held `old`, and says what
+/// the agent's open sessions do now. `None` is no file.
 fn write_change(
     rt: &Runtime,
     ctx: &OpContext,
@@ -504,7 +495,7 @@ fn write_change(
     file: &Path,
     old: Option<&[u8]>,
     next: Option<&[u8]>,
-) -> Result<EventId, CoreError> {
+) -> Result<(EventId, OpenSessions), CoreError> {
     let id = rt.ports.ids.next_event_id();
     session.store.record(&session.guard, &id, draft)?;
     match (next, old) {
@@ -512,7 +503,24 @@ fn write_change(
         (None, old) => settings::remove(rt, &mut session, &id, file, old.unwrap_or_default())?,
     }
     session.finish(rt, ctx);
-    Ok(id)
+    Ok((id, reach_open_sessions(rt, draft.harness.as_ref(), file)))
+}
+
+/// Asks the agent's open sessions to use `file` as it is now, where the agent
+/// takes such a request, and says what those sessions do now. The change is
+/// already saved, so a refusal does not fail it.
+fn reach_open_sessions(rt: &Runtime, agent: Option<&AgentId>, file: &Path) -> OpenSessions {
+    let Some(facts) = agent.and_then(|agent| rt.ports.catalog.get(agent)) else {
+        return OpenSessions::Restart;
+    };
+    if facts.id.as_str() == AgentId::CODEX {
+        if let (Some(codex), Some(codex_home)) = (&rt.ports.codex_reload, file.parent()) {
+            if codex.reload_settings(codex_home) {
+                return OpenSessions::TerminalUpdated;
+            }
+        }
+    }
+    facts.open_sessions.after_setting.clone()
 }
 
 /// Whether `row` is one of this module's changes.
@@ -628,7 +636,7 @@ pub(crate) fn reverse(
         inverse: None,
         backup_dir: None,
     };
-    let id = write_change(
+    let (id, _) = write_change(
         rt,
         ctx,
         session,

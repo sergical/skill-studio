@@ -120,6 +120,19 @@
             "type": "object"
           },
           {
+            "description": "It does so when it runs in the agent's own terminal app. A session that\nanother app runs must be restarted there.",
+            "properties": {
+              "state": {
+                "const": "terminal_updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
             "description": "The person types `command` in it first.",
             "properties": {
               "command": {
@@ -290,6 +303,19 @@
             "properties": {
               "state": {
                 "const": "updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It does so when it runs in the agent's own terminal app. A session that\nanother app runs must be restarted there.",
+            "properties": {
+              "state": {
+                "const": "terminal_updated",
                 "type": "string"
               }
             },
@@ -7007,6 +7033,19 @@
             "type": "object"
           },
           {
+            "description": "It does so when it runs in the agent's own terminal app. A session that\nanother app runs must be restarted there.",
+            "properties": {
+              "state": {
+                "const": "terminal_updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
             "description": "The person types `command` in it first.",
             "properties": {
               "command": {
@@ -9485,6 +9524,19 @@
             "properties": {
               "state": {
                 "const": "updated",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "It does so when it runs in the agent's own terminal app. A session that\nanother app runs must be restarted there.",
+            "properties": {
+              "state": {
+                "const": "terminal_updated",
                 "type": "string"
               }
             },
