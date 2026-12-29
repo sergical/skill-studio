@@ -51,16 +51,13 @@ const IN_APP_PREFIX: &str = "skill_studio";
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
 
 /// How long one request, and the wait for it at exit or in a crash, may take:
-/// [`SHUTDOWN_FLUSH`]. A debug build reads `SKILL_STUDIO_TELEMETRY_SEND_SECONDS`
-/// first, so a test on a busy machine doesn't lose the envelope it waits for.
+/// [`SHUTDOWN_FLUSH`]. With `SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS=1` a debug
+/// build waits for the answer instead, so a test does not race a clock.
 fn send_budget() -> Duration {
-    if cfg!(debug_assertions) {
-        if let Some(seconds) = std::env::var("SKILL_STUDIO_TELEMETRY_SEND_SECONDS")
-            .ok()
-            .and_then(|value| value.parse().ok())
-        {
-            return Duration::from_secs(seconds);
-        }
+    if cfg!(debug_assertions)
+        && std::env::var_os("SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS").is_some_and(|v| v == "1")
+    {
+        return Duration::MAX;
     }
     SHUTDOWN_FLUSH
 }

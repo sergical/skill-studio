@@ -325,12 +325,13 @@ fn body_has_item_type(body: &[u8], item_type: &str) -> bool {
     String::from_utf8_lossy(body).contains(&needle)
 }
 
-/// The CLI gives a request two seconds, then drops it. A busy machine can
-/// take longer, so these tests give it more; an answer still ends the wait.
-const SEND_BUDGET: (&str, &str) = ("SKILL_STUDIO_TELEMETRY_SEND_SECONDS", "120");
+/// The CLI gives a request two seconds, then drops it, and a busy machine can
+/// take longer. With this set it waits for the sink's answer, however late.
+const WAIT_FOR_SENDS: (&str, &str) = ("SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS", "1");
 
-/// A running `watch`. Ends when the test interrupts it, not after a number of
-/// seconds in which a busy machine may not finish the scans.
+/// A running `watch`. The test interrupts it once it has seen the scans it
+/// needs. `--max-seconds` only turns a `watch` that never scans or never sends
+/// into a failure instead of a hang.
 struct Watch {
     child: std::process::Child,
     scans: std::sync::mpsc::Receiver<()>,
@@ -343,8 +344,8 @@ impl Watch {
             .env("PATH", std::env::var_os("PATH").unwrap_or_default())
             .env("HOME", home)
             .env("SKILL_STUDIO_SENTRY_DSN", dsn)
-            .env(SEND_BUDGET.0, SEND_BUDGET.1)
-            .args(["watch", "--json", "--time"])
+            .env(WAIT_FOR_SENDS.0, WAIT_FOR_SENDS.1)
+            .args(["watch", "--max-seconds", "300", "--json", "--time"])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
             .spawn()
@@ -370,6 +371,13 @@ impl Watch {
                 "watch exited before it finished scan {scan} of {count}"
             );
         }
+    }
+
+    /// Waits for a scan that starts after this call. The first one to finish
+    /// may have started before it, so it does not count.
+    fn wait_for_a_new_scan(&self) {
+        while self.scans.try_recv().is_ok() {}
+        self.wait_for_scans(2);
     }
 
     fn wait_for_open_request(&mut self, sink: &Sink) {
@@ -407,7 +415,7 @@ fn run(home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
-        .env(SEND_BUDGET.0, SEND_BUDGET.1)
+        .env(WAIT_FOR_SENDS.0, WAIT_FOR_SENDS.1)
         .args(args)
         .current_dir(home);
     for (key, value) in env {
@@ -766,7 +774,7 @@ fn telemetry_off_stops_a_running_watch() {
         .expect("save telemetry off");
     sink.release_hold();
 
-    watch.wait_for_scans(2);
+    watch.wait_for_a_new_scan();
     watch.interrupt();
     assert_eq!(
         sink.hits(),
