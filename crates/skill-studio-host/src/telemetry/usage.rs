@@ -303,7 +303,7 @@ fn mark_active(
 /// What one `feature_used` count says about this Mac.
 #[derive(Debug, PartialEq, Eq)]
 struct FeatureUsed {
-    /// Nobody used this feature on this Mac before.
+    /// This feature was never counted on this Mac before.
     first_use: bool,
     weeks_since_first_use: &'static str,
     internal: bool,

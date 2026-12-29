@@ -2,22 +2,15 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import removedUsage from "../../../fixtures/removed-skill-usage.json" with { type: "json" };
 import { deployment, HARNESS_HOME, skill } from "../src/dev/harness/skill-fixture";
-import { continueToHome, openApp, openFirstRun, openSkillsPage, skillRow } from "./app-harness";
-
-/** The clipboard keeps what was copied on the page, where the test can read it. */
-async function catchClipboard(page: Page) {
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      value: {
-        writeText: async (text: string) => {
-          document.documentElement.dataset.copied = text;
-        },
-      },
-    });
-  });
-}
-const copiedText = async (page: Page) =>
-  (await page.locator("html").getAttribute("data-copied")) ?? "";
+import {
+  catchClipboard,
+  continueToHome,
+  copiedText,
+  openApp,
+  openFirstRun,
+  openSkillsPage,
+  skillRow,
+} from "./app-harness";
 
 async function openHome(page: Page, persona: string) {
   await openApp(page, `/?persona=${persona}`);

@@ -627,6 +627,7 @@ mod tests {
                 path: "skills/find-bugs".to_string(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
             },
         );
         write_fork_registry(tmp.path(), &mut reg).unwrap();
