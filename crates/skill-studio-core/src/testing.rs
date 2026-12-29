@@ -1302,6 +1302,10 @@ impl ScopeFs for FailingFs {
         }
         self.inner.fsops_fsync_dir(path)
     }
+    fn fsops_write_out_dir(&self, path: &Path) -> std::io::Result<()> {
+        // Not the full flush that `fail_next_fsops_fsync_dir` fails.
+        self.inner.fsops_write_out_dir(path)
+    }
     fn fsops_create_dir(&self, path: &Path) -> std::io::Result<()> {
         if self.fail_next_create_dir.swap(false, Ordering::SeqCst) {
             return Err(std::io::Error::other(
