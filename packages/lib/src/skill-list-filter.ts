@@ -85,8 +85,9 @@ function matchesScope(skill: InstalledSkill, scope: SkillListFilterScope): boole
   return skill.deployments.some((d) => d.project_path === scope.project);
 }
 
-/** The client filter matches its own install folder and the shared folder for its native readers. */
+/** Whether the agent labelled `harness` reads the folder this copy is in. A plugin's copy has only its own agent. */
 export function deploymentMatchesHarness(deployment: Deployment, harness: string): boolean {
+  if (deployment.plugin || deployment.scope === "plugin") return deployment.agent === harness;
   return agentsCoveredByDeployment(deployment.agent).includes(harness);
 }
 

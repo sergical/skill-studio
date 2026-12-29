@@ -124,6 +124,19 @@ struct Cli {
     command: Command,
 }
 
+/// The end of `split --help`: who keeps a skill through another folder.
+fn folders_also_read() -> String {
+    let rows = skill_studio_core::harness::BUILTIN_HARNESSES.iter();
+    let lines = rows.filter_map(|row| {
+        let owners = row.reads_folders_of().join(", ");
+        (!owners.is_empty()).then(|| format!("\n  {:<12}{owners}", row.agent.cli_name()))
+    });
+    format!(
+        "Harnesses that also read another one's folder:{}",
+        lines.collect::<String>()
+    )
+}
+
 // `help.rs` sorts the commands into the groups that `--help` prints. The first
 // paragraph of each is its line there; `hide = true` keeps a command out.
 #[derive(Subcommand)]
@@ -690,8 +703,9 @@ enum Command {
         action: TelemetryCommand,
     },
     /// Replace a Universal skill folder with one real copy per chosen
-    /// harness. Harnesses not named lose the skill.
-    #[command(hide = true)]
+    /// harness. Harnesses not named lose the skill, unless they have a
+    /// separate copy of their own or read another harness's folder with one.
+    #[command(hide = true, after_help = folders_also_read())]
     Split {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -3816,6 +3830,7 @@ fn run_turn_off(
     use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest, TurnOffWay};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
+    let in_project = !scope.project_paths().is_empty();
     // Check needs SQLite history for pending converted-folder links, but
     // must stay fixture-safe (unlike build_runtime_write). Confirm still
     // uses the write runtime.
@@ -3853,7 +3868,7 @@ fn run_turn_off(
                     (None, None) => String::new(),
                 };
                 let run = format!("turn-off {picked} --agent {}", text::shell_word(agent));
-                receipts_text::turn_off_check(check, name, &copy, agent, &run, view)
+                receipts_text::turn_off_check(check, name, &copy, agent, &run, in_project, view)
             });
         });
     }
@@ -3869,7 +3884,9 @@ fn run_turn_off(
         Ok(req)
     });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::turned_off)
+    finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {
+        receipts_text::turned_off(outcome, in_project, view)
+    })
 }
 
 fn run_turn_on(
@@ -3881,6 +3898,7 @@ fn run_turn_on(
 ) -> ExitCode {
     use skill_studio_core::dto::{AgentOffRequest, AgentOnOutcome};
     let operation = Operation::TurnOnForAgent;
+    let mut copy = String::new();
     let rt = match build_runtime_write::<AgentOnOutcome>(scope, operation, json) {
         Ok(rt) => rt,
         Err(code) => return code,
@@ -3889,13 +3907,18 @@ fn run_turn_on(
     let result =
         skill_studio_core::ops_agent_off::turn_on_for_agent_with_request(&rt, &ctx, || {
             let agent = AgentId::parse_harness(agent)?;
+            let id = resolve_target(&rt, &ctx, target, TargetKind::TurnOn(&agent))?;
+            id.as_str().clone_into(&mut copy);
             Ok(AgentOffRequest {
-                deployment_id: resolve_target(&rt, &ctx, target, TargetKind::TurnOn(&agent))?,
+                deployment_id: id,
                 agent,
             })
         });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::turned_on)
+    finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {
+        let in_project = !scope.project_paths().is_empty();
+        receipts_text::turned_on(outcome, &copy, in_project, view)
+    })
 }
 
 fn run_extras(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> ExitCode {

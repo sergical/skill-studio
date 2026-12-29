@@ -410,7 +410,6 @@ mod tests {
             spec_violations: Vec::new(),
             invocation: InvocationPolicy::Both,
             parked_origin: None,
-            header_name: None,
         }
     }
 

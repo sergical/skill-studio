@@ -49,7 +49,11 @@ fn invocation_mismatches_list_only_the_skills_that_disagree() {
     );
     assert_eq!(
         cli["data"],
-        json!({"skills": [{"skill": "split", "manual": ["claude-code"], "auto": ["codex"]}]}),
+        json!({"skills": [{
+            "skill": "split",
+            "manual": ["claude-code", "cursor", "grok-build", "opencode"],
+            "auto": ["codex", "cursor"],
+        }]}),
     );
 }
 

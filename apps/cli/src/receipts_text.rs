@@ -515,9 +515,19 @@ fn open_sessions_text(state: &OpenSessions, agent: &str, now: &str) -> String {
     }
 }
 
-pub(super) fn turned_off(outcome: &AgentOffOutcome, view: &View<'_>) -> Receipt {
+/// Said when the user named a project and the change is to a global copy.
+fn beyond_project(copy: &str, in_project: bool) -> &'static str {
+    if in_project && copy.starts_with("dep:v1/global/") {
+        "This is the global copy, so the change also applies outside the project.\n"
+    } else {
+        ""
+    }
+}
+
+pub(super) fn turned_off(outcome: &AgentOffOutcome, in_project: bool, view: &View<'_>) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let mut text = format!("Turned off {} for {agent}.\n", outcome.skill.0);
+    text.push_str(beyond_project(outcome.deployment_id.as_str(), in_project));
     if let Some(file) = &outcome.settings_file {
         let _ = writeln!(text, "  {}", shown(file, view));
     }
@@ -547,9 +557,11 @@ pub(super) fn turn_off_check(
     copy: &str,
     agent: &str,
     run: &str,
+    in_project: bool,
     view: &View<'_>,
 ) -> String {
     let agent = agent_name(agent);
+    let beyond = beyond_project(copy, in_project);
     if let Some(refusal) = &check.refusal {
         let mut out = format!(
             "Cannot turn off {skill} for {agent} alone. {}\n",
@@ -566,7 +578,7 @@ pub(super) fn turn_off_check(
     }
     if let Some(file) = &check.settings_file {
         return format!(
-            "This would turn off {skill} for {agent} in its settings: {}\nDo it: {}\n",
+            "This would turn off {skill} for {agent} in its settings: {}\n{beyond}Do it: {}\n",
             shown(file, view),
             command(run)
         );
@@ -582,12 +594,19 @@ pub(super) fn turn_off_check(
     if check.git_tracked == Some(true) {
         out.push_str("Git tracks the folder, so the move shows as deleted files.\n");
     }
+    out.push_str(beyond);
     let confirm = if split { " --confirm" } else { "" };
     let _ = writeln!(out, "Do it: {}", command(&format!("{run}{confirm}")));
     out
 }
 
-pub(super) fn turned_on(outcome: &AgentOnOutcome, view: &View<'_>) -> Receipt {
+/// `copy` is the ID that was turned on.
+pub(super) fn turned_on(
+    outcome: &AgentOnOutcome,
+    copy: &str,
+    in_project: bool,
+    view: &View<'_>,
+) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let skill = &outcome.skill.0;
     let still_off = outcome.restored_path.is_some() && outcome.open_sessions.is_none();
@@ -604,6 +623,10 @@ pub(super) fn turned_on(outcome: &AgentOnOutcome, view: &View<'_>) -> Receipt {
         .or(outcome.settings_file.as_ref());
     let place = place.map_or_else(String::new, |path| format!("  {}\n", shown(path, view)));
     let mut text = format!("{verb}\n{place}");
+    // A parked copy has a global ID wherever it came from, and its path is above.
+    if outcome.event_id.is_some() && outcome.restored_path.is_none() {
+        text.push_str(beyond_project(copy, in_project));
+    }
     if still_off {
         let id = outcome.agent.as_str();
         let again = command(&format!("turn-on {} --agent {id}", shell_word(skill)));
