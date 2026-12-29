@@ -218,6 +218,9 @@ Do not add these tests:
     the rules above and put the script in the PR. A new flow compares with
     the way users reached the same result before, or says that its first
     numbers are the baseline.
+  - The product goal is about 100 times less time and tokens than doing the job
+    by hand, counted for a correct, finished job with its retries. "About the
+    same" and "2 times faster" do not count as value.
   - A cost that goes up needs a reason in the PR. A cost that can go down
     without losing what the user sees is a review finding, not a follow-up.
 - Undo: a model checker tries every order of Undo's steps, with a crash
@@ -306,6 +309,9 @@ an issue:
    `Needed from you and why` section.
 
 ## Reference docs
+
+Do not add a document for the decision behind one feature or component. Put the
+reason in the PR description; `docs/` holds what applies across the system.
 
 - [Machine requirements](docs/capabilities.md) lists what each feature needs
   and what users see when a requirement is missing.
