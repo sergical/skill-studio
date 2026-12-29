@@ -32,4 +32,4 @@ The reports leave out skill names and contents, local skill and project paths, s
 
 ## This website
 
-useskillstudio.com sends page visits, load times and page errors to Sentry. It also counts clicks on the download links and on the buttons that copy a command or a prompt. It records how the page is used in about one visit out of ten, and in visits where Sentry detects an error while the page is open. A recording hides all text, everything you type and all images. The site sends nothing when your browser asks sites not to track you, through Do Not Track or Global Privacy Control.
+useskillstudio.com sends page visits, load times and page errors to Sentry. It also counts clicks on the download links and on the buttons that copy a command, a prompt or a code example. It records how the page is used in about one visit out of ten, and in visits where Sentry detects an error while the page is open. A recording hides all text, everything you type and all images. The site sends nothing when your browser asks sites not to track you, through Do Not Track or Global Privacy Control.

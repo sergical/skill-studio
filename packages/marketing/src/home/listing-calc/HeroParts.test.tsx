@@ -43,7 +43,7 @@ it("counts which download and which prompt a visitor chose, and no other click",
     </>,
   );
   await user.click(screen.getByRole("button", { name: /copy agent prompt/i }));
-  await user.click(screen.getByText("Download for macOS"));
+  await user.click(screen.getByRole("link", { name: "Download for macOS" }));
   await user.click(screen.getByRole("link", { name: "Intel build" }));
   await user.click(screen.getByRole("button", { name: /send to my mac/i }));
 
