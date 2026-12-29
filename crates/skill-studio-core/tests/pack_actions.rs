@@ -98,7 +98,7 @@ impl ProcessSpawner for FakeSkillsCli {
         let cwd = spec.cwd.clone().unwrap_or_else(|| self.home.clone());
         let mut status = 0;
         if let Some(code) = *self.fail_auth.lock().unwrap() {
-            // skills@1.8.1 prints its diagnostic code on stdout.
+            // skills@1.12.2 prints its diagnostic code on stdout.
             return Ok(ProcessOutput {
                 status: Some(1),
                 stdout: format!("Failed to clone repository\n[{code}] Access denied.\n"),
@@ -122,7 +122,7 @@ impl ProcessSpawner for FakeSkillsCli {
                 }
             }
         } else if self.die_in_remove.load(Ordering::SeqCst) {
-            for copy in std::fs::read_dir(cwd.join(".cursor/skills")).unwrap() {
+            for copy in std::fs::read_dir(cwd.join(".continue/skills")).unwrap() {
                 std::fs::remove_dir_all(copy.unwrap().path()).unwrap();
             }
             panic!("the app died");
@@ -1049,7 +1049,7 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
 }
 
 /// Flow: a person clicks Update on a global skill that three agents hold as
-/// real copies with other text, one of them Gemini, whose copy the skills CLI
+/// real copies with other text, one of them Gemini, whose own copy the skills CLI
 /// leaves alone; then they also edit the shared copy.
 /// Failure means the question names one copy and the update also replaces
 /// another, or it warns about a copy that stays.
@@ -1060,7 +1060,7 @@ fn the_app_names_every_agent_copy_an_update_replaces_and_no_other() {
     let shared = home.join(".agents/skills/alpha");
     let hash = tree_hash_ignoring_junk(&RealFs::new(), &shared).unwrap();
     installed_from_pack(&home, "alpha", &hash);
-    for agent in [".claude", ".codeium/windsurf", ".gemini"] {
+    for agent in [".claude", ".trae", ".gemini"] {
         let copy = home.join(agent).join("skills/alpha");
         std::fs::create_dir_all(&copy).unwrap();
         std::fs::write(copy.join("SKILL.md"), format!("Text for {agent}.\n")).unwrap();
@@ -1079,7 +1079,7 @@ fn the_app_names_every_agent_copy_an_update_replaces_and_no_other() {
         let losses = ops::update_losses(&rt, &ctx(), std::slice::from_ref(&request)).unwrap();
         losses[0].reasons.clone()
     };
-    let copies = "the copies in ~/.claude/skills/alpha, ~/.codeium/windsurf/skills/alpha are not the same as the shared one, and this would overwrite them";
+    let copies = "the copies in ~/.claude/skills/alpha, ~/.trae/skills/alpha are not the same as the shared one, and this would overwrite them";
     assert_eq!(reasons(), [copies]);
 
     std::fs::write(shared.join("SKILL.md"), "Mine.\n").unwrap();
@@ -1375,13 +1375,13 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
     }
     installed_from_pack(&home, "edited", EDITED_TREE);
     // The fake CLI leaves agent copies, as the real one does when it cannot delete one.
-    let cursor = cursor_copy(&home, "c-copy-stays")
+    let agent_folder = continue_copy(&home, "c-copy-stays")
         .parent()
         .unwrap()
         .to_owned();
     let set_mode = |mode| {
         let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
-        std::fs::set_permissions(&cursor, mode).unwrap();
+        std::fs::set_permissions(&agent_folder, mode).unwrap();
     };
     set_mode(0o555);
     let cli = FakeSkillsCli::new(&home);
@@ -1465,8 +1465,8 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-fn cursor_copy(home: &Path, skill: &str) -> PathBuf {
-    let copy = home.join(".cursor/skills").join(skill);
+fn continue_copy(home: &Path, skill: &str) -> PathBuf {
+    let copy = home.join(".continue/skills").join(skill);
     std::fs::create_dir_all(&copy).unwrap();
     let file = home.join(".agents/skills").join(skill).join("SKILL.md");
     std::fs::copy(file, copy.join("SKILL.md")).unwrap();
@@ -1481,7 +1481,7 @@ fn undo_after_a_pack_remove_was_cut_off_brings_back_every_deleted_agent_copy() {
     let home = home("pack_remove_cut_off");
     let copies = ["a", "b"].map(|skill| {
         installed_from_pack(&home, skill, "deadbeef");
-        cursor_copy(&home, skill)
+        continue_copy(&home, skill)
     });
     let cli = FakeSkillsCli::new(&home);
     cli.die_in_remove.store(true, Ordering::SeqCst);

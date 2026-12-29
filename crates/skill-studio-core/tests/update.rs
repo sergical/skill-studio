@@ -3380,7 +3380,7 @@ fn confirmed_request(rt: &Runtime, skill: &str, method: InstallMethod) -> Update
 }
 
 /// Flow: the user confirms an update of a skills.sh skill that also has a
-/// real copy in Claude Code's folder and one in Windsurf's (an agent only
+/// real copy in Claude Code's folder and one in Trae's (an agent only
 /// the skills CLI knows), then something changes before the update runs: an
 /// edit saved to the skill, an edit saved to either agent's copy, or the
 /// skill's folder removed. Expectation: the update is refused
@@ -3400,7 +3400,7 @@ fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unsee
         std::fs::create_dir_all(&home).unwrap();
         seed_installed_skill(&home, "delta", "v1");
         let agent_copy = home.join(".claude/skills/delta");
-        let cli_only_copy = home.join(".codeium/windsurf/skills/delta");
+        let cli_only_copy = home.join(".trae/skills/delta");
         for copy in [&agent_copy, &cli_only_copy] {
             std::fs::create_dir_all(copy).unwrap();
             std::fs::write(copy.join("SKILL.md"), "the agent's copy").unwrap();

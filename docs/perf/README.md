@@ -110,7 +110,7 @@ the `npx` calls of each job. The count is the deterministic part, and
 every commit. The times are for one machine and are not compared in CI; a
 `cargo` build running at the same time doubles them.
 
-`npx skills@1.8.1` writes no lock row for a loopback git URL, so the script
+`npx skills@1.12.2` writes no lock row for a loopback git URL, so the script
 writes the rows it writes for a remote git source after `pack add`, with each
 folder's hash as `npx skills` computes it (its own `computeSkillFolderHash`). Without them `pack update` finds no pack, and with an
 empty hash `npx skills update` skips the skill without fetching.
@@ -136,7 +136,7 @@ undone with `undo`; `set_mode` and its `undo` follow Set invocation. The run
 stops if Fix repairs nothing, and if Park, Unpark, `undo`, `turn_off`,
 `turn_on`, `set_mode`, `split`, `fix` or `set_review` runs `npx` even once. It
 drives the built CLI and one `skill-studio mcp` process per run (kept open,
-as an agent keeps it), with the real `npx skills@1.8.1` and the local pack,
+as an agent keeps it), with the real `npx skills@1.12.2` and the local pack,
 `npx` wrapper and clean environment of `tools/perf-writes.py`.
 
 Each run uses a new temporary home shaped like a real one

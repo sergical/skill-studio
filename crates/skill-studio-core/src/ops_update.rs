@@ -83,7 +83,7 @@ use crate::ports::{
 /// Both run with the process cwd set to the project path for a
 /// project-scope update (`commands.rs`'s `run_update_skill`:
 /// `command.current_dir(project_path)`), the same fix `install`'s own
-/// `cli_args_and_cwd` carries for a project-scope install (`skills@1.8.1`
+/// `cli_args_and_cwd` carries for a project-scope install (`skills@1.12.2`
 /// has no `--cwd` flag). `skills update` without a scope flag means scope
 /// "both", so a project update names `--project` to leave the global copy of
 /// the same name alone.

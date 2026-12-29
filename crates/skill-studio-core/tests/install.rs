@@ -90,7 +90,6 @@ impl ProcessSpawner for FakeNpxSpawner {
             .filter(|w| w[0] == "--agent")
             .map(|w| match w[1].as_str() {
                 "claude-code" => ".claude/skills",
-                "grok" => ".grok/skills",
                 _ => UNIVERSAL_ROOT_RELATIVE,
             })
             .collect();
@@ -740,7 +739,7 @@ fn skills_sh_install_with_claude_code_keeps_the_cli_link_or_names_the_eexist_fai
 }
 
 /// `skills_sh_project_install_runs_npx_in_the_project_dir_not_via_a_cwd_flag_or_names_the_stray_write`:
-/// `skills@1.8.1` has no `--cwd` flag, so a project-scope skills.sh install
+/// `skills@1.12.2` has no `--cwd` flag, so a project-scope skills.sh install
 /// must carry the project path as the spawned process's own cwd, not as an
 /// argv token - otherwise the CLI writes into whatever directory the host
 /// process happened to start in instead of the project (the bug this test
@@ -772,7 +771,7 @@ fn skills_sh_project_install_runs_npx_in_the_project_dir_not_via_a_cwd_flag_or_n
     let (args, cwd) = &recorded[0];
     assert!(
         !args.contains(&"--cwd".to_string()),
-        "skills@1.8.1 has no --cwd flag; the argv must not carry one: {args:?}"
+        "skills@1.12.2 has no --cwd flag; the argv must not carry one: {args:?}"
     );
     assert_eq!(
         cwd.as_deref(),
@@ -806,7 +805,7 @@ fn skills_sh_project_install_runs_npx_in_the_project_dir_not_via_a_cwd_flag_or_n
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// skills 1.8.1 serves pi from the shared folder without creating `.pi`.
+/// skills 1.12.2 serves pi from the shared folder without creating `.pi`.
 #[test]
 fn skills_sh_project_pi_reads_shared_without_a_pi_folder() {
     let home = unique_temp_dir("install_skills_sh_skipped_pi");
@@ -847,12 +846,10 @@ fn skills_sh_project_pi_reads_shared_without_a_pi_folder() {
 }
 
 /// `skills_sh_project_install_with_one_served_harness_copies_into_its_folder_or_names_the_missing_destination`:
-/// `add --harness claude-code --harness grok-build` in a project with no `.grok`. The
-/// plan skips Grok, so only the Claude Code folder is served. The skills CLI
-/// sees one distinct folder and copies into `.claude/skills/<name>` on its
-/// own, so core must expect a copy there. Fails when core still expects
-/// a shared copy plus a link: the install errors with "the CLI did not create
-/// the expected destination".
+/// `add --harness claude-code` in a project. The skills CLI sees one distinct
+/// folder and copies into `.claude/skills/<name>` on its own, so core must
+/// expect a copy there. Fails when core expects a shared copy plus a link:
+/// the install errors with "the CLI did not create the expected destination".
 #[test]
 fn skills_sh_project_install_with_one_served_harness_copies_into_its_folder_or_names_the_missing_destination(
 ) {
@@ -862,10 +859,7 @@ fn skills_sh_project_install_with_one_served_harness_copies_into_its_folder_or_n
     let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
     let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
     let mut req = cli_request("one-served", InstallMethod::SkillsSh);
-    req.harnesses = vec![
-        AgentId::from(AgentId::CLAUDE_CODE),
-        AgentId::from(AgentId::GROK_BUILD),
-    ];
+    req.harnesses = vec![AgentId::from(AgentId::CLAUDE_CODE)];
     req.scope = RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()));
 
     let outcome = ops::install(&rt, &ctx(), &req).expect("the install must succeed");
