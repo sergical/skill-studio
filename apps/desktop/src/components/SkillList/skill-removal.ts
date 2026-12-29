@@ -67,9 +67,9 @@ export async function removeSkillsBehindPage(
     .catch((error) => ({ ...failedRun(plan.applicable, invokeErrorMessage(error)), undoable: [] }));
 
   const gone = new Set(emptied);
-  const removed = result.succeeded.map(({ name }) => name).filter((name) => gone.has(name));
-  store.settleSkills(removed, REMOVED);
-  const hidden = new Set(removed);
+  const removed = result.succeeded.filter(({ name }) => gone.has(name));
+  const hidden = new Set(removed.map(({ name }) => name));
+  store.settleSkills([...hidden], REMOVED);
   store.releaseSkills([...held].filter((name) => !hidden.has(name)));
   const toast = only ? oneSkillToast(only, "Removed", "remove", result) : bulkToast(plan, result);
   showOutcome(
