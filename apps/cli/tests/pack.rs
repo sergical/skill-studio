@@ -130,6 +130,52 @@ fn pack_update_caps_the_total_plan_over_mcp_only_before_running_owner_tools() {
     assert!(!root.join("bin/owner-called").exists());
 }
 
+/// Flow: a skill is updated, the next update fails without changing a file
+/// (no network), and the person runs `undo`.
+/// Expectation: history offers no undo for the failed run, and `undo` takes
+/// back the update that did change the skill.
+/// Failure: `undo` picks the failed run and refuses with "the file changed",
+/// about a file nobody touched.
+#[cfg(unix)]
+#[test]
+fn undo_after_an_update_that_changed_nothing_takes_back_the_update_before_it() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = home();
+    let root = home.path();
+    let skill = root.join(".agents/skills/tracked/SKILL.md");
+    let before = std::fs::read_to_string(&skill).unwrap();
+    let npx = |script: &str| {
+        write(root, "bin/npx", &format!("#!/bin/sh\n{script}\n"));
+        std::fs::set_permissions(root.join("bin/npx"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+    };
+    let path = format!("{}:/usr/bin:/bin", root.join("bin").display());
+    let env = [("PATH".to_string(), path)];
+    let run = |args: &[&str]| headless::cli_with_env(root, args, &env);
+    let update = ["pack", "update", "owner/repo", "--overwrite-edits"];
+
+    npx("echo 'New upstream line.' >> \"${0%/*}/../.agents/skills/tracked/SKILL.md\"");
+    let updated = run(&update);
+    assert_eq!(updated["status"], "ok", "{updated}");
+    let after = std::fs::read_to_string(&skill).unwrap();
+    assert!(after.ends_with("New upstream line.\n"), "{after}");
+
+    npx("echo 'npm error network' >&2; exit 1");
+    let failed = run(&update);
+    assert_eq!(failed["status"], "error", "{failed}");
+    let events = run(&["events"]);
+    assert_eq!(events["data"][0]["status"], "failed", "{events}");
+    assert_ne!(
+        events["data"][0]["restore"]["restorable"], "yes",
+        "{events}"
+    );
+
+    let undone = run(&["undo"]);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), before);
+}
+
 #[test]
 fn pack_show_reports_one_pack_and_names_a_missing_source_on_cli_and_mcp_or_fails_silently() {
     let home = home();

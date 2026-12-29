@@ -1517,11 +1517,27 @@ fn finish_update(
         Ok(undo) => (undo, None),
         Err(e) => {
             // A stale proposal stops before the write: the change is the user's.
-            let replaced = e.code != ErrorCode::StaleProposal
-                && backed_up.iter().any(|(path, before)| {
-                    fingerprint_path(fs, path).is_ok_and(|now| now != *before)
-                });
-            if !replaced {
+            let stopped_before_write = e.code == ErrorCode::StaleProposal;
+            let changed = if stopped_before_write {
+                Ok(false)
+            } else {
+                left_changes(
+                    fs,
+                    &universal_root,
+                    &backed_up,
+                    lock_undo.as_ref(),
+                    dotagents.as_ref().map(|_| folders_before.as_slice()),
+                )
+            };
+            if !matches!(changed, Ok(true)) {
+                // What could not be read may have changed, so its Undo stays.
+                if changed.is_ok() {
+                    let _ = session.store.patch_payload(
+                        &session.guard,
+                        &id,
+                        serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
+                    );
+                }
                 let _ = session
                     .store
                     .finish(&session.guard, &id, EventStatus::Failed, None);
@@ -1661,6 +1677,38 @@ fn finish_update(
         deployment_path: destination,
         tree_hash_before,
         tree_hash_after,
+    })
+}
+
+/// Whether a failed run left anything else than it found: in the paths it
+/// backed up, in the skill's lock row, or a new skill folder.
+/// `folders_before` is `None` for a tool that creates no other folder.
+fn left_changes(
+    fs: &dyn ScopeFs,
+    universal_root: &Path,
+    backed_up: &BTreeMap<PathBuf, Option<crate::identity::Fingerprint>>,
+    lock: Option<&crate::lock_file::LockRowUndo>,
+    folders_before: Option<&[String]>,
+) -> Result<bool, CoreError> {
+    let mut unread = None;
+    for (path, before) in backed_up {
+        match fingerprint_path(fs, path) {
+            Ok(now) if now != *before => return Ok(true),
+            Ok(_) => {}
+            Err(error) => unread = Some(error),
+        }
+    }
+    if let Some(error) = unread {
+        return Err(error);
+    }
+    if let Some(lock) = lock {
+        if crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)? != lock.previous {
+            return Ok(true);
+        }
+    }
+    folders_before.map_or(Ok(false), |before| {
+        let now = skill_folder_names(fs, universal_root)?;
+        Ok(now.iter().any(|name| !before.contains(name)))
     })
 }
 
