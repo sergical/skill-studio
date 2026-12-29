@@ -1135,9 +1135,9 @@ const TELEMETRY_NOTICE_VERSION: u32 = 2;
 /// server instructions. Stdout of the MCP server stays the JSON-RPC stream.
 pub const TELEMETRY_NOTICE: &str = "\
 Skill Studio sends crash reports, anonymized traces and anonymous usage counts. \
-They leave out skill names, contents, paths, project names, prompts, arguments, and your name. \
-Agents can also send written feedback about Skill Studio through Sentry without a separate prompt. \
-Turn this off with `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0, or DO_NOT_TRACK=1.";
+They omit skill and project names, contents, paths, prompts, arguments and your name. \
+Agents can send feedback through Sentry without asking. \
+Turn it off: `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0 or DO_NOT_TRACK=1.";
 
 /// The process environment that can force telemetry off.
 /// Passed in, not read here, so a test does not depend on the machine's `CI`.
