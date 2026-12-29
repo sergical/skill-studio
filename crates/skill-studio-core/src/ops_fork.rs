@@ -1739,15 +1739,11 @@ pub fn pull_upstream(
         session
             .store
             .finish(&session.guard, &id, EventStatus::Done, primary)?;
-        // Move the draft first, so an edit saved from here on is not deleted.
-        let applied = draft.with_file_name(format!("applied-{}", id.0));
-        if fs.fsops_rename_new(&draft, &applied).is_ok() {
-            let now = read_draft(fs, &applied).map(|saved| saved.map(|(files, _)| digest(&files)));
-            if now.is_ok_and(|now| now == read) {
-                ops_remove::remove_tree_best_effort(fs, &applied);
-            } else {
-                let _ = fs.fsops_rename_new(&applied, &draft);
-            }
+        if draft_still_as_read().is_ok() {
+            // Moved, not deleted: an open editor can still save into it. The
+            // swap of the saved upstream above created this folder.
+            let quarantine = draft.with_file_name(crate::doctor::QUARANTINE_DIR_NAME);
+            let _ = fs.fsops_rename_new(&draft, &quarantine.join(format!("draft-{}", id.0)));
         }
         session.finish(rt, ctx);
         result.event_id = Some(id);
