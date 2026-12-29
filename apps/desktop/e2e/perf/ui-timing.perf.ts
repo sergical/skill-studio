@@ -11,7 +11,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import type { BrowserContext, Page } from "@playwright/test";
-import { skillRow, toasts } from "../app-harness";
+import { openSkillPage, shipInPlugins, skillRow, toasts } from "../app-harness";
 import { bootSample, installUiProbe, measure } from "./ui-probe";
 import type { Sample } from "./ui-probe";
 
@@ -31,6 +31,8 @@ const FIX_SKILL = "release-notes-draft";
 const RESTORE_SKILL = "code-review";
 const PAGE_SKILL = "code-review";
 const PACK = "getsentry/skills";
+/** In the Universal folder, which pi reads. */
+const SWITCH_SKILL = "test-flake-hunt";
 const PARK_COUNT = 5;
 
 /** A skill row, not a group header: only skill rows carry `aria-selected`. */
@@ -122,12 +124,29 @@ function planShown(doc: Document): Element | null {
   return status && /^\d+ to update$/.test(status.textContent?.trim() ?? "") ? status : null;
 }
 
+function switchedOff(doc: Document, label: string): Element | null {
+  return doc.querySelector(`[role="switch"][aria-label="${label}"][aria-checked="false"]`);
+}
+
 // --- Flows --------------------------------------------------------------------------------
 
 async function openApp(page: Page, context: BrowserContext): Promise<void> {
   await installUiProbe(context);
   await page.goto(APP);
   await expect(page.getByRole("region", { name: "Your skills at a glance" })).toBeVisible();
+}
+
+/** Times the confirm in "Turn off for <agent>", from its click to the switch named `label` off. */
+async function turnOff(page: Page, agent: string, label: string): Promise<Sample> {
+  const row = page.getByRole("switch", { name: label, exact: true });
+  await row.click();
+  const confirm = page.getByRole("button", { name: `Turn off for ${agent}`, exact: true });
+  await expect(confirm).toBeEnabled();
+  const off = await measure(page, { outcome: switchedOff, arg: label, confirm: row }, () =>
+    confirm.click(),
+  );
+  await expect(row).not.toBeChecked();
+  return off;
 }
 
 function sidebar(page: Page, name: string | RegExp) {
@@ -258,6 +277,20 @@ const FLOWS = {
     );
     await expect(dialog.getByRole("status")).toHaveText(/^\d+ to update$/);
     return { "packs-open": packsOpen, "pack-update-plan": plan };
+  },
+
+  async "agent-switch"(page, context) {
+    await openApp(page, context);
+    await openSkillPage(page, SWITCH_SKILL);
+    await page.getByRole("button", { name: "Global", exact: true }).click();
+    return { "agent-switch-off": await turnOff(page, "pi", "Global · pi") };
+  },
+
+  async "plugin-switch"(page, context) {
+    await openApp(page, context);
+    await openSkillPage(page, SWITCH_SKILL);
+    await shipInPlugins(page, SWITCH_SKILL);
+    return { "plugin-switch-off": await turnOff(page, "Codex", "Global · Codex plugin") };
   },
 } satisfies Record<string, Flow>;
 

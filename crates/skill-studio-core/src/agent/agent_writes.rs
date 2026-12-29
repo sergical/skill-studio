@@ -25,7 +25,7 @@ use crate::identity::{
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
 use crate::ops_agent_off::{is_link, turn_off_way, PendingLinks};
-use crate::ops_agent_switch::{Switch, SwitchPlan};
+use crate::ops_agent_switch::{plugin_refusal, Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::agent_loads_copy;
 use crate::ports::{OpContext, Runtime};
@@ -317,8 +317,15 @@ fn loaded<'a>(
         .iter()
         .filter(|copy| copy.root.kind != RootKind::Parked)
         .filter(|copy| only.is_none_or(|id| *id == copy.id))
-        .filter(|copy| agent_loads_copy(copy, facts))
+        .filter(|copy| agent_loads_copy(copy, facts) && !plugin_is_off(copy))
         .collect()
+}
+
+/// Whether `copy` came with a plugin that its agent has disabled.
+fn plugin_is_off(copy: &DeploymentDto) -> bool {
+    copy.plugin
+        .as_ref()
+        .is_some_and(|from| from.enabled == Some(false))
 }
 
 /// The folder whose files `copy` is: a link's target, or the copy itself.
@@ -510,7 +517,7 @@ fn plan_turn_off(
     let named = |why: &str| CoreError::new(ErrorCode::Unsupported, format!("{}: {why}", name.0));
     let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref())
         .into_iter()
-        .filter(|copy| loads_files_of(skill, copy, facts));
+        .filter(|copy| loads_files_of(skill, copy, facts) && !plugin_is_off(copy));
     let mut settings = SwitchPlan::new(true);
     let mut steps = Vec::new();
     for copy in copies {
@@ -531,15 +538,8 @@ fn plan_turn_off(
             }
             continue;
         }
-        if copy.plugin.is_some() {
-            return Err(CoreError::new(
-                ErrorCode::Unsupported,
-                format!(
-                    "{} comes from a plugin; turn it off with /plugin in {}.",
-                    name.0,
-                    label(rt, agent)
-                ),
-            ));
+        if let Some(reason) = plugin_refusal(rt, name, copy, agent, true) {
+            return Err(CoreError::new(ErrorCode::Unsupported, reason));
         }
         // A link has no files to park. One into the shared folder went with it.
         if is_link(copy) || settings.hides(rt, skill, copy, facts) {
@@ -666,6 +666,17 @@ fn plan_turn_on(
     if let Some(error) = refused.into_iter().next() {
         return Err(error);
     }
+    if loaded(skill, facts, only.as_ref()).is_empty() {
+        let refused = skill
+            .deployments
+            .iter()
+            .filter(|copy| only.as_ref().is_none_or(|id| *id == copy.id))
+            .find(|copy| copy.harness.as_ref() == Some(agent) && plugin_is_off(copy))
+            .and_then(|copy| plugin_refusal(rt, name, copy, agent, false));
+        if let Some(reason) = refused {
+            return Err(CoreError::new(ErrorCode::Unsupported, reason));
+        }
+    }
     if !loaded(skill, facts, None).is_empty() {
         return Ok(Plan::Unchanged(format!("already on for {agent}")));
     }
@@ -748,6 +759,7 @@ fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) 
             header: place.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
             global: place.root.scope == RootScope::Global,
             one_of_several: false,
+            plugin: None,
         };
         crate::harness_switch::AGENT_SETTINGS_FILES
             .iter()

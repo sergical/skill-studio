@@ -1067,10 +1067,7 @@ fn scan_inventory(
         for facts in &readers {
             for (index, deployment) in skill.deployments.iter().enumerate() {
                 let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
-                // pi's own list is for skill folders, not for its packages.
-                let pi_package = facts.id.as_str() == AgentId::PI && deployment.plugin.is_some();
                 if !own
-                    && !pi_package
                     && crate::harness::deployment_visible_to(deployment, facts)
                     && disable_sources.settings.hides(
                         fs,
@@ -2215,6 +2212,7 @@ fn process_entries(
                     global: cx.target.scope == RootScope::Global,
                     // An agent reads its own folder first.
                     one_of_several: false,
+                    plugin: None,
                 },
             )
         });
@@ -3027,6 +3025,7 @@ pub(crate) fn skill_copy<'a>(
                 && files(other) != files(copy)
                 && crate::harness::deployment_visible_to(other, facts)
         }),
+        plugin: copy.plugin.as_ref().map(|from| from.plugin.as_str()),
     }
 }
 

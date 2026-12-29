@@ -19,11 +19,12 @@ function filesOf(row: LocationRow | null): string | undefined {
  * The "Turn off for <Agent>" action for one live agent row, or `null`. It names
  * the copy only; core's `turn_off_check` says how that goes off, or why not. A
  * reader, or a link into the shared folder, shows that folder's copy; any other
- * row shows its own. A plugin has its own switch, and an agent hidden by its own
- * setting is off.
+ * row shows its own. Of the plugins' skills only Codex can hide one alone, and an
+ * agent hidden by its own setting is off.
  */
 export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAction | null {
-  if (row.kind !== "copy" && row.kind !== "link" && row.kind !== "reader") return null;
+  if (row.kind === "shared" || row.kind === "parked") return null;
+  if (row.kind === "plugin" && row.harness !== "codex") return null;
   if (!SPLIT_HARNESSES.includes(row.harness)) return null;
   const own = row.deployment !== null && filesOf(row) !== filesOf(group.shared);
   const from = own ? row : group.shared;
@@ -46,15 +47,23 @@ export function turnOffActionFor(group: ScopeGroup, row: LocationRow): TurnOffAc
 /**
  * The confirm text: what the backend does, in the words the user sees. A
  * global skill goes off by name, so every project is affected, except in pi,
- * whose own list leaves project copies alone.
+ * whose own list leaves project copies alone. A plugin's skill has a name of its own.
  */
 export function turnOffConfirmText(
   skillName: string,
-  { agent, agentLabel, projectPath }: Pick<TurnOffAction, "agent" | "agentLabel" | "projectPath">,
+  {
+    agent,
+    agentLabel,
+    shared,
+    projectPath,
+  }: Pick<TurnOffAction, "agent" | "agentLabel" | "shared" | "projectPath">,
   way: AgentOffCheck["way"],
 ): string {
   if (way === "park") {
     return `Skill Studio parks ${agentLabel}'s own copy of ${skillName}. ${agentLabel} stops seeing it until you turn it back on. Other agents do not read this copy.`;
+  }
+  if (way === "setting" && shared.plugin) {
+    return `Skill Studio turns ${skillName} off in ${agentLabel}'s settings, and it stays off when the ${shared.plugin.name} plugin updates. The rest of the plugin stays on.`;
   }
   if (way === "setting") {
     const where =
