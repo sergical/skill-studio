@@ -587,7 +587,8 @@ pub struct LocalEditsDto {
 pub struct BulkTargetResult {
     /// `None` when the target was written; otherwise why it was not.
     pub error: Option<String>,
-    /// The Activity event the change wrote, which an Undo reverses.
+    /// The Activity event the change wrote, which an Undo reverses. A removal
+    /// that failed after it deleted something has one too.
     pub event_id: Option<String>,
 }
 
