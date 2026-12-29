@@ -1441,9 +1441,6 @@ pub(crate) fn rebuild_invocations_at(
         .map_err(|e| format!("invocation index lock poisoned: {e}"))?;
     before_indexing();
     let report = invocation_index.refresh(home, &sources);
-    let persistence = invocation_index
-        .save(&state.cache_path)
-        .map_err(|error| format!("failed to save invocation cache: {error}"));
 
     // Captured once and threaded through stats/heatmap/scanned_at/mark_built_at
     // below, so a rebuild that straddles an hour boundary doesn't record the
@@ -1455,6 +1452,30 @@ pub(crate) fn rebuild_invocations_at(
     };
     let (invocations, agents_with_history) = invocation_index.stats_with_history_at(now, &filter);
     let heatmap = invocation_index.heatmap_at(now, &filter);
+    // Most transcript writes hold no skill use. Publishing sends the whole
+    // snapshot (megabytes on a large setup) to the webview, and saving writes
+    // the whole cache. A restart reads the unsaved transcript lines again. A
+    // new hour still does both: Home and Activity read "today" from `scanned_at`.
+    let unchanged = !state.is_hour_stale(now)
+        && state
+            .snapshot
+            .read()
+            .map_err(|error| format!("snapshot lock poisoned: {error}"))?
+            .as_ref()
+            .is_some_and(|snapshot| {
+                snapshot.invocations == invocations
+                    && snapshot.agents_with_history.as_ref() == Some(&agents_with_history)
+                    && snapshot.history_status == report.history_status
+                    && snapshot.heatmap == heatmap
+            });
+    // An incomplete pass is progress through a long history, so keep it.
+    let persistence = if unchanged && !report.incomplete {
+        Ok(())
+    } else {
+        invocation_index
+            .save(&state.cache_path)
+            .map_err(|error| format!("failed to save invocation cache: {error}"))
+    };
     drop(invocation_index);
 
     state.catching_up.store(
@@ -1486,15 +1507,7 @@ pub(crate) fn rebuild_invocations_at(
             state.invocations_dirty.store(true, Ordering::SeqCst);
             return persistence;
         }
-        // Most transcript writes hold no skill use, and publishing sends the
-        // whole snapshot (megabytes on a large setup) to the webview. A new
-        // hour still publishes: Home and Activity read "today" from `scanned_at`.
-        if !state.is_hour_stale(now)
-            && snapshot.invocations == invocations
-            && snapshot.agents_with_history.as_ref() == Some(&agents_with_history)
-            && snapshot.history_status == report.history_status
-            && snapshot.heatmap == heatmap
-        {
+        if unchanged {
             return persistence;
         }
         let mut built = snapshot.clone();
@@ -6586,8 +6599,14 @@ resolved_commit = "old"
                 .unwrap();
             writeln!(log, "{line}").unwrap();
         };
+        // They must not write the whole cache again either.
+        let saved = fs::read(&state.cache_path).unwrap();
         append(r#"{"type":"system","text":"no skill use"}"#);
         rebuild_invocations_at(&home, &state, || {}, &mut collect).unwrap();
+        assert!(
+            fs::read(&state.cache_path).unwrap() == saved,
+            "a transcript line without a skill use rewrote the saved uses"
+        );
         let restarted = SkillRefreshState {
             invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::load_or_empty(
                 &state.cache_path,
