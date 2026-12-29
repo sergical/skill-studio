@@ -17,6 +17,7 @@ use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
+use skill_studio_core::skill_health;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
@@ -757,9 +758,15 @@ fn a_codex_plugin_skill_goes_off_alone_and_stays_off_when_the_plugin_updates() {
         "{}",
         refused.message
     );
-    // The user runs that command, then asks for the skill back.
+    // The user runs that command, so Claude Code stops loading the plugin's
+    // copy, then asks for the skill back.
+    let plugin_readers =
+        || skill_health::readers_of_copies(&[&plugin_of("claude-code")], &rt.ports.catalog);
+    let claude = AgentId::from(AgentId::CLAUDE_CODE);
+    assert_eq!(plugin_readers(), [claude].into(), "plugin on");
     let settings = home.join(".claude/settings.json");
     std::fs::write(&settings, r#"{"enabledPlugins":{"plug@mk":false}}"#).unwrap();
+    assert_eq!(plugin_readers(), [].into(), "plugin off");
     let refused = agent_writes::turn_on(&rt, &ctx(), &request("claude-code")).unwrap_err();
     assert!(
         refused.message.contains("claude plugin enable plug@mk"),
