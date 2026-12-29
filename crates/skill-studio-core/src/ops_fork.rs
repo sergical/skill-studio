@@ -160,6 +160,17 @@ pub struct ForkOutcome {
     pub fork: ForkRecord,
 }
 
+/// The branch or tag that a fork takes updates from. A full commit ID says
+/// which version was installed, and it never moves, so a fork cut from one
+/// follows the default branch (`None`).
+pub(crate) fn followed_ref(declared: Option<&str>) -> Option<&str> {
+    declared.filter(|reference| !is_full_commit(reference))
+}
+
+pub(crate) fn is_full_commit(reference: &str) -> bool {
+    reference.len() == 40 && reference.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn unsupported(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::Unsupported, message)
 }
@@ -1506,7 +1517,7 @@ pub fn pull_upstream(
                 &scope_git(&target.record.repo)?,
                 &target.record.path,
                 ForkRevision::Latest {
-                    reference: target.record.declared_ref.as_deref(),
+                    reference: followed_ref(target.record.declared_ref.as_deref()),
                     since: &target.record.base_commit,
                 },
                 ctx.cancel.as_ref(),
@@ -1559,6 +1570,15 @@ pub fn pull_upstream(
         }
         let mut next = target.original.clone();
         next["base_commit"] = serde_json::json!(result.to_commit);
+        // Un-fork reinstalls at this pin, so it must not go back to an older version.
+        if target
+            .record
+            .declared_ref
+            .as_deref()
+            .is_some_and(is_full_commit)
+        {
+            next["declared_ref"] = serde_json::json!(result.to_commit);
+        }
         let mut inverse =
             crate::events::restore_backup_inverse(&target.live, before[0].as_ref(), None);
         let registry = ops_install::guarded_registry_undo(

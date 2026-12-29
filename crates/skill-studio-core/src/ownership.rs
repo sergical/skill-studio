@@ -195,8 +195,8 @@ pub(crate) struct ForkRecord {
     /// The upstream path within `repo`, paired with `repo` above.
     #[serde(default)]
     pub path: String,
-    /// The branch, tag or commit that a pull of this fork reads. `None` for
-    /// the default branch.
+    /// The branch, tag or commit that Un-fork reinstalls at. A pull follows
+    /// the branch or tag; for a full commit or `None`, the default branch.
     #[serde(default)]
     pub declared_ref: Option<String>,
     /// The commit the local copy was last synced from - the "installed"
