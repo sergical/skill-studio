@@ -226,17 +226,19 @@ Find the cause before updating the baseline.
 desktop app on the dev harness, in WebKit (the engine of the Tauri window on
 macOS) and Chromium:
 
-| Interaction        | From                              | To (first painted frame that shows it)    |
-| ------------------ | --------------------------------- | ----------------------------------------- |
-| `app-open`         | navigation start                  | Home's "Your skills at a glance"          |
-| `skills-open`      | click Skills in the sidebar       | the Skills heading and a skill row        |
-| `skills-search`    | press `v` in empty Filter skills  | the list with its new, shorter row count  |
-| `row-fix`          | click Fix on a Skills row         | the "Fixed" toast                         |
-| `selection-park`   | click Park 5 in the selection bar | all 5 rows show Parked                    |
-| `activity-undo`    | click Restore in Activity         | the "Restored" toast, and no Restore left |
-| `skill-page-open`  | click a skill row                 | the skill page title                      |
-| `packs-open`       | click Packs in the sidebar        | the `getsentry/skills` pack row           |
-| `pack-update-plan` | click Update on that pack         | the plan's "N to update" count            |
+| Interaction         | From                                        | To (first painted frame that shows it)    |
+| ------------------- | ------------------------------------------- | ----------------------------------------- |
+| `app-open`          | navigation start                            | Home's "Your skills at a glance"          |
+| `skills-open`       | click Skills in the sidebar                 | the Skills heading and a skill row        |
+| `skills-search`     | press `v` in empty Filter skills            | the list with its new, shorter row count  |
+| `row-fix`           | click Fix on a Skills row                   | the "Fixed" toast                         |
+| `selection-park`    | click Park 5 in the selection bar           | all 5 rows show Parked                    |
+| `activity-undo`     | click Restore in Activity                   | the "Restored" toast, and no Restore left |
+| `skill-page-open`   | click a skill row                           | the skill page title                      |
+| `packs-open`        | click Packs in the sidebar                  | the `getsentry/skills` pack row           |
+| `pack-update-plan`  | click Update on that pack                   | the plan's "N to update" count            |
+| `agent-switch-off`  | confirm Turn off for pi                     | pi's switch is off                        |
+| `plugin-switch-off` | confirm Turn off for a Codex plugin's skill | that row's switch is off                  |
 
 The app opens as a returning user (`?returning=1`, a saved agent choice), so
 `app-open` is one interval from navigation start to Home, with no first-run

@@ -181,6 +181,16 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   versions wrote such rows for global copies too; they still count as off, and
   turning the skill on removes them. For the other agents, turning off a
   project's copy splits the project's shared folder and parks the agent's copy.
+- **Plugin skills.** Only Codex can hide one skill of a plugin, as
+  `name = "plugin:skill"` (`plugin:` plus the header name, or the folder
+  without one). Measured with Codex 0.180.0: a `path` row works too, but it
+  names a version folder of the plugin cache and stops working when the plugin
+  updates; a plain `name = "skill"` hides the user's own skill and not the
+  plugin's. The name leaves out the marketplace, so two plugins with the same
+  name share the row. Claude Code ignores `skillOverrides` for plugin skills:
+  `claude plugin disable <plugin>@<marketplace>` turns off the whole plugin,
+  and open sessions then need `/reload-plugins`. Skill Studio refuses with that
+  command.
 - **Cursor** has no such setting, and it reads the Claude Code and Codex
   folders too, so a skill cannot be off for Cursor alone.
 
@@ -618,7 +628,8 @@ uses document paths as identity. Each distinct file keeps its own locator.
 The [parser](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/skills/src/parser.rs)
 rejects descriptions that are empty after whitespace normalization.
 `[[skills.config]] enabled = false` selects a document by canonical path or
-frontmatter name in any root, including Universal. Rules apply in order; later
+frontmatter name (`plugin:name` for a plugin's skill) in any root, including
+Universal. Rules apply in order; later
 matching rules override earlier rules. Other readers of that file stay enabled.
 The [config loader](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/config/src/loader/mod.rs)
 loads project layers from the project root to the working directory. It checks
