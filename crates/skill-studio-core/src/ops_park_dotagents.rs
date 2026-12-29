@@ -363,7 +363,7 @@ pub(crate) fn recorded(payload: &serde_json::Value) -> Option<RecordedDotagents>
     })
 }
 
-fn manifest_dir(rt: &Runtime, scope: &RootScope) -> PathBuf {
+pub(crate) fn manifest_dir(rt: &Runtime, scope: &RootScope) -> PathBuf {
     let project = match scope {
         RootScope::Global => None,
         RootScope::Project(project) => Some(project.0.as_path()),
@@ -371,7 +371,7 @@ fn manifest_dir(rt: &Runtime, scope: &RootScope) -> PathBuf {
     crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project)
 }
 
-fn read_text(fs: &dyn ScopeFs, path: &Path) -> Result<Option<String>, CoreError> {
+pub(crate) fn read_text(fs: &dyn ScopeFs, path: &Path) -> Result<Option<String>, CoreError> {
     let bytes = match fs.read_capped(path, crate::dotagents_ledger::DOTAGENTS_FILE_MAX_BYTES) {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -386,7 +386,7 @@ fn read_text(fs: &dyn ScopeFs, path: &Path) -> Result<Option<String>, CoreError>
     })
 }
 
-fn parse(path: &Path, text: &str) -> Result<toml_edit::DocumentMut, CoreError> {
+pub(crate) fn parse(path: &Path, text: &str) -> Result<toml_edit::DocumentMut, CoreError> {
     text.parse::<toml_edit::DocumentMut>().map_err(|e| {
         CoreError::new(
             ErrorCode::InvalidRequest,
@@ -396,7 +396,7 @@ fn parse(path: &Path, text: &str) -> Result<toml_edit::DocumentMut, CoreError> {
     })
 }
 
-fn read_manifest(
+pub(crate) fn read_manifest(
     fs: &dyn ScopeFs,
     config: &Path,
 ) -> Result<Option<(String, toml_edit::DocumentMut)>, CoreError> {
@@ -407,28 +407,28 @@ fn read_manifest(
     Ok(Some((text, doc)))
 }
 
-fn rows(doc: &toml_edit::DocumentMut) -> impl Iterator<Item = &toml_edit::Table> {
+pub(crate) fn rows(doc: &toml_edit::DocumentMut) -> impl Iterator<Item = &toml_edit::Table> {
     doc.get("skills")
         .and_then(toml_edit::Item::as_array_of_tables)
         .into_iter()
         .flat_map(toml_edit::ArrayOfTables::iter)
 }
 
-fn row_str<'a>(row: &'a toml_edit::Table, key: &str) -> Option<&'a str> {
+pub(crate) fn row_str<'a>(row: &'a toml_edit::Table, key: &str) -> Option<&'a str> {
     row.get(key).and_then(toml_edit::Item::as_str)
 }
 
-fn row_name(row: &toml_edit::Table) -> Option<&str> {
+pub(crate) fn row_name(row: &toml_edit::Table) -> Option<&str> {
     row_str(row, "name")
 }
 
-fn excludes(row: &toml_edit::Table, name: &str) -> bool {
+pub(crate) fn excludes(row: &toml_edit::Table, name: &str) -> bool {
     row.get("exclude")
         .and_then(toml_edit::Item::as_array)
         .is_some_and(|list| list.iter().any(|item| item.as_str() == Some(name)))
 }
 
-fn lists_explicitly(doc: &toml_edit::DocumentMut, name: &str) -> bool {
+pub(crate) fn lists_explicitly(doc: &toml_edit::DocumentMut, name: &str) -> bool {
     rows(doc).any(|row| row_name(row) == Some(name))
 }
 
@@ -480,7 +480,7 @@ fn had_exclude(row: &toml_edit::Table, wildcards: &[WildcardRef]) -> bool {
 /// entry has none. A multi-line list keeps its layout: the new item takes the
 /// indent of the last one, and a comment after the last item's comma stays
 /// on that line.
-fn add_exclude(row: &mut toml_edit::Table, name: &str) {
+pub(crate) fn add_exclude(row: &mut toml_edit::Table, name: &str) {
     if row.get("exclude").is_none() {
         row["exclude"] = toml_edit::value(toml_edit::Array::new());
     }
@@ -1485,7 +1485,7 @@ fn render(doc: &toml_edit::DocumentMut, crlf: bool) -> String {
 
 /// [`render`], refusing text that no longer parses: an edit that breaks the
 /// file must fail the operation, not be written.
-fn render_checked(
+pub(crate) fn render_checked(
     path: &Path,
     doc: &toml_edit::DocumentMut,
     crlf: bool,
@@ -1504,7 +1504,7 @@ fn render_checked(
     Ok(text)
 }
 
-fn write_text(
+pub(crate) fn write_text(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     path: &Path,
@@ -1535,7 +1535,7 @@ fn comment_before(comment: &str, text: &str) -> String {
 /// `add_exclude` moved into the item's prefix goes back to where it was, and
 /// when the item was the last of a list with no trailing comma its line break
 /// goes back to the new last item. Reports whether the name was there.
-fn lift_exclude(exclude: &mut toml_edit::Array, name: &str) -> bool {
+pub(crate) fn lift_exclude(exclude: &mut toml_edit::Array, name: &str) -> bool {
     let mut lifted = false;
     loop {
         let found = exclude.iter().position(|item| item.as_str() == Some(name));

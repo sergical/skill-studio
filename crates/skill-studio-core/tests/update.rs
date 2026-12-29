@@ -57,7 +57,8 @@ struct FakeNpxUpdateSpawner {
     /// Same, but the fake CLI writes a real folder instead of a link.
     copies_into: Vec<&'static str>,
     /// Skill folders a `dotagents install` adds beside the declared ones,
-    /// as it does for an entry another machine declared.
+    /// as it does for an entry another machine declared. Not one that an
+    /// `exclude` list names.
     installs_new: Vec<&'static str>,
 }
 
@@ -119,6 +120,12 @@ impl ProcessSpawner for FakeNpxUpdateSpawner {
                 .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
                 .filter(|name| declared.contains(&format!("name = \"{name}\"")))
                 .chain(self.installs_new.iter().map(|s| (*s).to_string()))
+                .filter(|name| {
+                    let named = format!("\"{name}\"");
+                    let mut excludes = declared.lines().filter(|l| l.starts_with("exclude"));
+                    !excludes.any(|line| line.contains(&named))
+                        || declared.contains(&format!("name = {named}"))
+                })
                 .collect()
         } else {
             // `skills update <name>... --global|--project`: every name before
@@ -1650,6 +1657,34 @@ fn undoing_a_dotagents_update_restores_the_sibling_folders_the_install_rewrote()
         LOCK_BEFORE
     );
 
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the person wrote the shared skill `mine`. The source of a `*` entry
+/// brings a skill of that name, and the person updates `alpha` to a new ref.
+/// Expectation: `mine` is as they wrote it, and only that ref is new in
+/// `agents.toml`.
+/// Failure: the install writes over `mine`, or `agents.toml` keeps the names
+/// that the update excluded for the time of the install.
+#[test]
+fn a_dotagents_update_from_a_wildcard_source_leaves_the_persons_own_skill_alone() {
+    let home = siblings_home("update_wildcard_own_skill");
+    let config = home.join(".agents/agents.toml");
+    let text =
+        format!("{SIBLINGS_TOML}\n# all\n[[skills]]\nname = \"*\" # mine\nsource = \"o/r\"\n");
+    std::fs::write(&config, &text).unwrap();
+    seed_installed_skill(&home, "mine", "home");
+    let spawner = FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["mine"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+
+    pinned_alpha_update(&rt);
+
+    assert!(skill_body(&home, "alpha").contains("Body at v2"));
+    assert!(skill_body(&home, "mine").contains("Body at home"));
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        text.replace("aaa", "bbb")
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 

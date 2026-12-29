@@ -60,6 +60,8 @@
 //! creates is recorded for removal, but not one that it moved there from an
 //! agent's own folder. When such a move filled the place of a skill the
 //! install deleted, undo refuses until the person moves theirs (`moved_in`).
+//! A `*` entry never writes over the person's own shared skills
+//! ([`crate::own_skill_excludes`]).
 //! Plugins and other runtime files that `install` may rewrite are outside the
 //! backup: undo does not restore them.
 
@@ -76,6 +78,7 @@ use crate::invocation_setting::SettingsBeforeUpdate;
 use crate::journal::{FsJournal, PlanWriter};
 use crate::ops::Operation;
 use crate::ops_install;
+use crate::own_skill_excludes::with_own_skills_excluded;
 use crate::ports::{
     ExclusiveGuard, FileKind, MutationSession, OpContext, PlanStatus, Runtime, ScopeFs,
 };
@@ -354,7 +357,10 @@ fn remove_recreated_shared_folders(
 }
 
 /// Names of the skill-shaped entries directly under `universal_root`.
-fn skill_folder_names(fs: &dyn ScopeFs, universal_root: &Path) -> Result<Vec<String>, CoreError> {
+pub(crate) fn skill_folder_names(
+    fs: &dyn ScopeFs,
+    universal_root: &Path,
+) -> Result<Vec<String>, CoreError> {
     let entries = match fs.read_dir(universal_root) {
         Ok(entries) => entries,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -545,6 +551,7 @@ fn validate_cli_request(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreErr
 fn update_via_cli(
     rt: &Runtime,
     ctx: &OpContext,
+    guard: &ExclusiveGuard,
     req: &UpdateRequest,
     from_source: Option<&str>,
     destination: &Path,
@@ -571,7 +578,12 @@ fn update_via_cli(
     let cwd = cwd
         .or_else(|| (req.method == InstallMethod::SkillsSh).then(|| rt.scope.home.lexical.clone()));
     let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
-    let output = spawner.run(&spec, ctx.cancel.as_ref())?;
+    let run = || spawner.run(&spec, ctx.cancel.as_ref());
+    let output = if req.method == InstallMethod::Dotagents {
+        with_own_skills_excluded(rt, guard, &req.scope, run)?
+    } else {
+        run()?
+    };
     if output.timed_out || output.status != Some(0) {
         let command = match (req.method, from_source) {
             (InstallMethod::Dotagents, _) => "dotagents install",
@@ -883,7 +895,7 @@ fn update_write(
                 }
             }
             let held_before = harness_dirs_holding(rt, &req.scope, &req.skill);
-            let refreshed = update_via_cli(rt, ctx, req, from_source, destination);
+            let refreshed = update_via_cli(rt, ctx, &session.guard, req, from_source, destination);
             // Also after a failed run: it can add links before it fails.
             let refreshed = if req.method == InstallMethod::SkillsSh {
                 refreshed.and(remove_links_the_cli_added(
@@ -906,7 +918,13 @@ fn update_write(
             let kept = settings.keep(rt, ctx, session);
             let refreshed = refreshed.and(kept);
             if let Err(e) = refreshed {
-                if let Some(plan) = dotagents.filter(|p| p.edited_config.is_some()) {
+                // Not over a change the person made during the install.
+                let still_edited = |plan: &&DotagentsPlan| {
+                    plan.edited_config.as_ref().is_some_and(|text| {
+                        read_dotagents_files(rt, &req.scope)[0].as_deref() == Some(text.as_bytes())
+                    })
+                };
+                if let Some(plan) = dotagents.filter(still_edited) {
                     // Best effort: the original error is the one to report.
                     let _ = crate::ports::confine_write_through(&rt.scope, fs, &plan.config).map(
                         |scoped| {

@@ -447,7 +447,7 @@ fn install_group(
             })
             .collect();
         let checks = match made_root
-            .and_then(|()| install_via_cli_batch(rt, ctx, first, &targets, &served))
+            .and_then(|()| install_via_cli_batch(rt, ctx, &session.guard, first, &targets, &served))
         {
             Ok(each) => each,
             Err(e) => targets.iter().map(|_| Err(e.for_each_item())).collect(),
@@ -1601,6 +1601,7 @@ fn install_and_link(
         install_via_cli(
             rt,
             ctx,
+            &session.guard,
             req,
             &plan.served_harnesses(),
             &prepared.destination,

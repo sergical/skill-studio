@@ -84,6 +84,7 @@ pub mod ops_skill_links;
 pub mod ops_split;
 pub mod ops_undo_move;
 mod ops_update;
+mod own_skill_excludes;
 mod ownership;
 pub mod pack;
 pub mod pack_action;

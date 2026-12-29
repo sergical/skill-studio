@@ -10,7 +10,8 @@ use crate::dto::{InstallLinkMode, InstallMethod, InstallRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, RootScope, SkillName, UNIVERSAL_ROOT_RELATIVE};
 use crate::install_targets;
-use crate::ports::{FileKind, OpContext, Runtime};
+use crate::own_skill_excludes::with_own_skills_excluded;
+use crate::ports::{ExclusiveGuard, FileKind, OpContext, Runtime};
 
 /// The `npx` package an [`InstallMethod`] shells out to, or `None` for
 /// `Copy` (which never calls `npx`). A plain lookup rather than an
@@ -146,6 +147,7 @@ pub(crate) struct CliTarget<'a> {
 pub(crate) fn install_via_cli(
     rt: &Runtime,
     ctx: &OpContext,
+    guard: &ExclusiveGuard,
     req: &InstallRequest,
     harnesses: &[AgentId],
     destination: &Path,
@@ -154,7 +156,15 @@ pub(crate) fn install_via_cli(
         skill: &req.skill,
         destination,
     };
-    install_via_cli_batch(rt, ctx, req, std::slice::from_ref(&target), harnesses)?.remove(0)
+    install_via_cli_batch(
+        rt,
+        ctx,
+        guard,
+        req,
+        std::slice::from_ref(&target),
+        harnesses,
+    )?
+    .remove(0)
 }
 
 /// [`install_via_cli`] for several skills of one `req.source` in one CLI
@@ -165,6 +175,7 @@ pub(crate) fn install_via_cli(
 pub(crate) fn install_via_cli_batch(
     rt: &Runtime,
     ctx: &OpContext,
+    guard: &ExclusiveGuard,
     req: &InstallRequest,
     targets: &[CliTarget<'_>],
     harnesses: &[AgentId],
@@ -224,7 +235,12 @@ pub(crate) fn install_via_cli_batch(
         })
         .collect();
     let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
-    let output = spawner.run(&spec, ctx.cancel.as_ref())?;
+    let run = || spawner.run(&spec, ctx.cancel.as_ref());
+    let output = if req.method == InstallMethod::Dotagents {
+        with_own_skills_excluded(rt, guard, &req.scope, run)?
+    } else {
+        run()?
+    };
     // skills prints one of these codes, on stdout, when access is denied or
     // the repository does not exist.
     let no_access = ["[SKILLS_GIT_AUTH_FAILED]", "[SKILLS_GIT_SAML_SSO_BLOCKED]"];

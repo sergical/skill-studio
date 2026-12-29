@@ -127,6 +127,29 @@ impl ProcessSpawner for FakeNpxSpawner {
     }
 }
 
+/// `dotagents add` in a home with a `*` entry: it adds an entry to
+/// `agents.toml` and installs everything, also a skill `mine` from the `*`
+/// source, unless that entry excludes it.
+struct AddsBesideWildcard(FakeNpxSpawner);
+
+const ADDED_ENTRY: &str = "\n[[skills]]\nname = \"zeta\"\nsource = \"zeta\"\n";
+
+impl ProcessSpawner for AddsBesideWildcard {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        let agents = self.0.home.join(".agents");
+        let config = std::fs::read_to_string(agents.join("agents.toml")).unwrap();
+        if !config.contains("\"mine\"") {
+            std::fs::write(agents.join("skills/mine/SKILL.md"), "upstream").unwrap();
+        }
+        std::fs::write(agents.join("agents.toml"), config + ADDED_ENTRY).unwrap();
+        self.0.run(spec, cancel)
+    }
+}
+
 fn runtime_with(
     home: &std::path::Path,
     fs: Arc<dyn skill_studio_core::ports::ScopeFs>,
@@ -426,6 +449,37 @@ fn install_untrusted_dotagents_source_returns_needs_trust_or_names_the_bytes_it_
         "NeedsTrust must not record a journal row"
     );
 
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the person wrote the shared skill `mine`, and a `*` entry's source
+/// has one of that name. They install another skill with dotagents.
+/// Expectation: `mine` is as they wrote it, and `agents.toml` has only the new
+/// entry more, with their own `exclude` list and its comment as they were.
+/// Failure: installing one skill writes over another, or leaves names in
+/// `agents.toml` that nobody put there.
+#[test]
+fn a_dotagents_install_beside_a_wildcard_source_leaves_the_persons_own_skill_alone() {
+    let home = unique_temp_dir("install_beside_wildcard");
+    let mine = home.join(UNIVERSAL_ROOT_RELATIVE).join("mine/SKILL.md");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(&mine, "handwritten").unwrap();
+    let config = home.join(".agents/agents.toml");
+    let text =
+        "[[skills]]\nname = \"*\"\nsource = \"o/r\"\nexclude = [\n  \"old\", # too long\n]\n";
+    std::fs::write(&config, text).unwrap();
+    let spawner = AddsBesideWildcard(FakeNpxSpawner::new(home.clone()));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+
+    let request = cli_request("zeta", InstallMethod::Dotagents);
+    let outcome = ops::install(&rt, &ctx(), &request).unwrap();
+
+    assert!(matches!(outcome, InstallOutcome::Installed { .. }));
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "handwritten");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        text.to_owned() + ADDED_ENTRY
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 
