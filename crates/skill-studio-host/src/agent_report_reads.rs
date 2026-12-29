@@ -6,6 +6,8 @@
 //! the MCP server and the CLI give the same answer.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use skill_studio_core::agent::check_updates::{
@@ -27,7 +29,7 @@ use skill_studio_core::agent::{AnswerPayload, ProjectNames};
 use skill_studio_core::dto::{Completeness, ListEventsRequest, ScanRequest};
 use skill_studio_core::identity::{EventId, SkillName};
 use skill_studio_core::listing_visibility::ListingRequest;
-use skill_studio_core::ports::{OpContext, Runtime};
+use skill_studio_core::ports::{CancelToken, OpContext, Runtime};
 use skill_studio_core::{CoreError, ErrorCode};
 
 use crate::usage_report::{parse_usage_time, SkillUsage, UsageFilter, DEFAULT_USAGE_DAYS};
@@ -427,36 +429,74 @@ pub fn packs_answer(
     Ok(answer)
 }
 
+/// Stops the pack check when the request is cancelled, or when the skill
+/// check failed and nothing will read the packs.
+struct PackCheckCancel {
+    request: Arc<dyn CancelToken>,
+    skills_failed: AtomicBool,
+}
+
+impl CancelToken for PackCheckCancel {
+    fn is_cancelled(&self) -> bool {
+        self.skills_failed.load(Ordering::Acquire) || self.request.is_cancelled()
+    }
+}
+
 /// The `check_updates` answer: asks each skill's source, and with `packs`
-/// each git pack's source. A pack check that fails as a whole leaves the
-/// skill answer, marked partial.
+/// each git pack's source at the same time. A pack check that fails as a
+/// whole leaves the skill answer, marked partial.
 pub fn check_updates_answer(
     rt: &Runtime,
     ctx: &OpContext,
     request: &CheckUpdatesRequest,
     packs: Option<&dyn skill_studio_core::pack::PackRemote>,
 ) -> Result<CheckUpdatesAnswer, CoreError> {
-    let report = crate::check_for_updates(rt, ctx, &ScanRequest::default())?;
+    let cancel = Arc::new(PackCheckCancel {
+        request: ctx.cancel.clone(),
+        skills_failed: AtomicBool::new(false),
+    });
+    // A context tracks one running operation, so the pack check has its own.
+    let pack_ctx = OpContext::with_cancel(ctx.correlation_id.clone(), cancel.clone());
+    let (skills, packs) = std::thread::scope(|scope| {
+        let packs = packs.map(|remote| {
+            let check = || {
+                let list = skill_studio_core::pack::PackListRequest {
+                    project_path: None,
+                    remote: true,
+                };
+                skill_studio_core::ops::pack_list(rt, &pack_ctx, &list, Some(remote))
+            };
+            #[cfg(feature = "telemetry")]
+            let check = crate::telemetry::CommandSpan::bind_current(check);
+            scope.spawn(check)
+        });
+        let skills = crate::check_for_updates(rt, ctx, &ScanRequest::default());
+        if skills.is_err() {
+            cancel.skills_failed.store(true, Ordering::Release);
+        }
+        let packs = packs.map(|check| {
+            check
+                .join()
+                .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+        });
+        (skills, packs)
+    });
+    let report = skills?;
     let mut answer = build_check_updates(&report.records, request.detail);
     if report.completeness == Completeness::Partial {
         answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
     }
-    if let Some(remote) = packs {
-        let list = skill_studio_core::pack::PackListRequest {
-            project_path: None,
-            remote: true,
-        };
-        match skill_studio_core::ops::pack_list(rt, ctx, &list, Some(remote)) {
-            Ok(report) => {
-                if report.completeness == Completeness::Partial {
-                    answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
-                }
-                add_pack_updates(&mut answer, &report, request.detail);
+    match packs {
+        Some(Ok(report)) => {
+            if report.completeness == Completeness::Partial {
+                answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
             }
-            Err(error) => {
-                answer.mark_partial(format!("Packs could not be checked: {}", error.text()));
-            }
+            add_pack_updates(&mut answer, &report, request.detail);
         }
+        Some(Err(error)) => {
+            answer.mark_partial(format!("Packs could not be checked: {}", error.text()));
+        }
+        None => {}
     }
     Ok(answer)
 }

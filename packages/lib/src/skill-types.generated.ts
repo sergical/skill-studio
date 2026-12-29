@@ -1216,6 +1216,13 @@ export interface SkillSnapshot {
    * partial-scan banner counts them as locations.
    */
   unread_roots: string[];
+  /**
+   * The folders macOS keeps this app out of (`Desktop`, `Documents`,
+   * `Downloads`) that hold one of `unread_roots` or a tracked pattern such
+   * as `~/Documents/*`. The user can allow each one in System Settings.
+   * See `blocked_privacy_folders`.
+   */
+  blocked_folders: string[];
 }
 /**
  * Installed skill with parsed data
@@ -2040,8 +2047,8 @@ export interface ForkRecord {
   /**
    * The commit the local copy was last synced from - the "base"
    * `pull_fork_upstream` diffs against to tell an edited file from an
-   * untouched one, writing conflict markers (never merging) where both
-   * sides changed.
+   * untouched one, merging line by line where both sides
+   * changed.
    */
   base_commit: string;
 }
@@ -2066,7 +2073,8 @@ export interface PullResult {
    */
   merged: string[];
   /**
-   * Relative files that need a person's attention.
+   * Relative files to resolve: in `draft` when it is set, otherwise files
+   * both sides changed that Pull could not merge, such as an image.
    */
   conflicts: string[];
   /**
@@ -2082,9 +2090,31 @@ export interface PullResult {
    */
   unchanged: number;
   /**
+   * Set when edits overlap. The skill is unchanged until the draft is
+   * resolved and pulled again.
+   */
+  draft?: PullDraft | null;
+  /**
    * An already-current result or desktop editor error.
    */
   message: string | null;
+}
+/**
+ * The three versions to resolve a pull from.
+ */
+export interface PullDraft {
+  /**
+   * The merged skill. Resolve the conflict markers in this folder.
+   */
+  folder: string;
+  /**
+   * Upstream as this fork last took it.
+   */
+  old_upstream: string;
+  /**
+   * Upstream now.
+   */
+  new_upstream: string;
 }
 export interface FrontmatterRepairPreview {
   deployment_id: string;
@@ -2585,7 +2615,8 @@ export interface PackStep {
         reason: string;
       };
   /**
-   * Relative paths the local fork owner must resolve after pulling.
+   * Relative paths to resolve in a skipped fork's draft, or that both
+   * sides changed and a finished pull could not merge.
    */
   conflicts?: string[];
   /**

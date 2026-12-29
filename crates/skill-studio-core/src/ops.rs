@@ -687,7 +687,7 @@ pub fn scan_for_usage(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreEr
 /// Count recorded uses across all installed skills without hashing supporting files.
 pub fn scan_for_usage_counts(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
     rt.run(Operation::SkillUsage, ctx, || {
-        scan_report_inventory(rt, ctx, ScanMode::Metadata)
+        scan_metadata_for_report(rt, ctx)
     })
 }
 
@@ -706,6 +706,15 @@ fn scan_body(
 /// Reads report data with a shared lease on each root only while scanning it.
 pub(crate) fn scan_for_report(rt: &Runtime, ctx: &OpContext) -> Result<Inventory, CoreError> {
     scan_report_inventory(rt, ctx, ScanMode::Report)
+}
+
+/// [`scan_for_report`] without reading supporting files: no folder hashes,
+/// sizes or token counts, and no [`LifecycleOwnerKind::Copy`] owner.
+pub(crate) fn scan_metadata_for_report(
+    rt: &Runtime,
+    ctx: &OpContext,
+) -> Result<Inventory, CoreError> {
+    scan_report_inventory(rt, ctx, ScanMode::Metadata)
 }
 
 fn scan_report_inventory(

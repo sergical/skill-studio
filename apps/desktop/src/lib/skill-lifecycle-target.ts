@@ -873,37 +873,42 @@ export async function forkEditedAndUpdate(
 }
 
 /**
- * Builds the toast for a finished `pull_fork_upstream` call. Conflicts win
- * over `message` when both are set - the only case that happens in
- * practice is a failed editor open after a conflicted pull, where
- * `message` names the file and the open error (see `skill_fork.rs`'s
- * `pull_fork_upstream`) and would otherwise silently replace the conflict
- * count and title. `message` alone (the "Already up to date" case) still
- * gets its own info toast.
+ * Builds the toast for a finished `pull_fork_upstream` call. With a draft, the
+ * skill did not change: its files wait in the editor, and `message` says when
+ * the editor could not open. `message` alone is "Already up to date".
  */
 export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
-  if (result.conflicts.length > 0) {
-    const conflictText = result.conflicts.join(", ");
+  const files = result.conflicts.join(", ");
+  if (result.draft) {
     return {
       type: "warning",
-      title: `${result.conflicts.length} conflicts — open the editor to resolve`,
-      message: result.message ? `${conflictText} ${result.message}` : conflictText,
+      title: "Not updated: your edits overlap upstream's",
+      message: [
+        result.message,
+        `Resolve ${files} in ${result.draft.folder}, then choose Pull latest again.`,
+      ]
+        .filter(Boolean)
+        .join(" "),
+    };
+  }
+  if (result.conflicts.length > 0) {
+    return {
+      type: "warning",
+      title: "Updated, but check the files both sides changed",
+      message: files,
     };
   }
   if (result.message) {
     return { type: "info", title: result.message };
   }
-  // No conflicts and no message: every file here was a clean pull from
-  // upstream (nothing merged - a file both sides changed would have
-  // landed in `result.conflicts` instead, with markers).
   const updatedCount = result.merged.length + result.added.length + result.removed.length;
   return { type: "success", title: `Updated ${updatedCount} files` };
 }
 
-/** Short toast line naming the skills whose pull left conflict markers, or `undefined` when none did. */
+/** Short toast line naming the skills whose pull waits in a draft, or `undefined` when none does. */
 export function conflictedSkillsNote(skillNames: string[]): string | undefined {
   if (skillNames.length === 0) return undefined;
-  return `Conflicts to resolve in the editor: ${skillNames.join(", ")}`;
+  return `Not updated, because your edits overlap upstream's: ${skillNames.join(", ")}. Resolve the drafts in your editor, then update again`;
 }
 
 /**

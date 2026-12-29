@@ -164,7 +164,8 @@ pub struct PackStep {
     pub action: PackStepAction,
     /// Where the step is.
     pub state: PackStepState,
-    /// Relative paths the local fork owner must resolve after pulling.
+    /// Relative paths to resolve in a skipped fork's draft, or that both
+    /// sides changed and a finished pull could not merge.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,
@@ -489,7 +490,11 @@ fn pack_update_with_limit(
             .zip(&owners)
             .any(|(step, owner)| owner.method == InstallMethod::Dotagents && step.worked());
         steps.extend(forks);
-        let conflicts: usize = steps.iter().map(|step| step.conflicts.len()).sum();
+        let conflicts: usize = steps
+            .iter()
+            .filter(|step| matches!(step.state, PackStepState::Skipped { .. }))
+            .map(|step| step.conflicts.len())
+            .sum();
         let mut report = action_report(req.dry_run, PackStepAction::Update, steps);
         report.up_to_date = up_to_date.len();
         if !up_to_date.is_empty() {
@@ -862,6 +867,9 @@ fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
             step.conflicts = pull.conflicts;
             match pull.event_id {
                 Some(event_id) => PackStepState::Done { event_id },
+                None if pull.draft.is_some() => PackStepState::Skipped {
+                    reason: FORK_NEEDS_RESOLVING.into(),
+                },
                 None => PackStepState::Skipped {
                     reason: FORK_UP_TO_DATE.into(),
                 },
@@ -1283,6 +1291,9 @@ fn cancelled_or_failed(err: &CoreError) -> PackStepState {
 pub(crate) const ALREADY_UP_TO_DATE: &str = "already up to date";
 /// The same for a local fork.
 pub(crate) const FORK_UP_TO_DATE: &str = "the fork already has the latest upstream";
+/// The fork is unchanged; its merge waits in a draft.
+pub(crate) const FORK_NEEDS_RESOLVING: &str =
+    "upstream changed the same lines as your edits, so your copy stays as it was";
 
 fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners: &[StepOwner]) {
     let mut by_scope: BTreeMap<RootScope, Vec<usize>> = BTreeMap::new();

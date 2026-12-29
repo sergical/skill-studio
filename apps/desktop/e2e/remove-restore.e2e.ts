@@ -10,6 +10,7 @@ import {
   skillRow,
   toasts,
 } from "./app-harness";
+import { scannerOwnerId } from "../src/dev/harness/scanned-deployment";
 
 const SKILL = "code-review";
 
@@ -87,8 +88,20 @@ test("Activity shows the revision held by an Undo after the forked skill changed
 });
 
 test("Un-fork in the skill page and restore the editable fork from Activity", async ({ page }) => {
-  await page.evaluate(() =>
-    window.__harness!.updateSkill("code-review", (skill) => ({ ...skill, source_kind: "fork" })),
+  // The scanner gives a fork's folder an owner id (crates/skill-studio-core/src/ops.rs, `classify_owner`).
+  const owner = scannerOwnerId("global", null, "code-review");
+  await page.evaluate(
+    (ownerId) =>
+      window.__harness!.updateSkill("code-review", (skill) => ({
+        ...skill,
+        source_kind: "fork",
+        deployments: skill.deployments.map((copy) =>
+          copy.scope === "global" && copy.destination === "universal"
+            ? { ...copy, owner_id: ownerId, owner_kind: "fork" as const }
+            : copy,
+        ),
+      })),
+    owner,
   );
   await openSkillPage(page, "code-review");
   await page.getByRole("button", { name: "Un-fork", exact: true }).click();

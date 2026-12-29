@@ -221,8 +221,9 @@ skill it covered.
 dotagents skills of one scope share one event, and restoring it undoes all of
 them. Update and remove skip plugin and npm packs, and skip local edits to
 installer-managed skills. Update pulls upstream into a detached fork using
-its saved base. The result lists files with conflicts, and its event restores
-the fork to its state before the merge. Remove and Move leave forks in place. Update also skips a skills.sh skill
+its saved base. A fork whose edits overlap upstream's is skipped and stays as it
+was; the result lists the files to resolve in its draft. The event of a finished
+pull restores the fork to its state before the merge. Remove and Move leave forks in place. Update also skips a skills.sh skill
 with no shared copy in `.agents/skills` (turned off for an agent, split, or
 deleted), because `npx skills update` updates only that copy.
 

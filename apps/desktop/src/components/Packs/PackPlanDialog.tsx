@@ -182,11 +182,15 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
       {steps[0].action === "pull_upstream" && state === "planned" && (
         <span className="text-small text-text-secondary">Pull upstream into your local fork</span>
       )}
-      {steps[0].conflicts?.length ? (
-        <span className="break-words text-small text-warning">
-          Resolve {steps[0].conflicts.join(", ")}
-        </span>
-      ) : null}
+      {steps.map((step) =>
+        step.conflicts?.length ? (
+          <span key={stepKey(step)} className="break-words text-small text-warning">
+            {step.state.state === "skipped"
+              ? `Resolve ${step.conflicts.join(", ")}: open ${step.skill} and choose Pull latest`
+              : `Check ${step.conflicts.join(", ")} in ${step.skill}: both sides changed and could not be merged`}
+          </span>
+        ) : null,
+      )}
     </li>
   );
 }

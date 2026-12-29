@@ -43,8 +43,17 @@ pub(super) fn record_snapshot_duration(step: &'static str, elapsed_ms: u64) {
         .capture();
 }
 
+/// The start of the size range `count` falls in. An exact count of skills or
+/// projects is nearly unique to one Mac, so it would tell Macs apart.
+pub(super) fn rounded_down(count: usize) -> usize {
+    [500, 200, 50, 10, 1]
+        .into_iter()
+        .find(|start| count >= *start)
+        .unwrap_or(0)
+}
+
 pub(super) fn record_scan_count(surface: Surface, count: usize) {
-    metrics::distribution("skill_studio.scan.skills", count as f64)
+    metrics::distribution("skill_studio.scan.skills", rounded_down(count) as f64)
         .attribute("surface", surface.as_str())
         .capture();
 }

@@ -103,7 +103,7 @@ export async function loadLaunchChoice(effects: {
 interface FirstRunScreenState {
   rows: HarnessDetection[] | null;
   kept: Set<string>;
-  toggleRow: (id: string, checked: boolean) => void;
+  toggleRows: (ids: string[], checked: boolean) => void;
   searchProjectFolders: boolean;
   setSearchProjectFolders: (value: boolean) => void;
   telemetryEnabled: boolean;
@@ -247,10 +247,12 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
     };
   }, []);
 
-  function toggleRow(id: string, checked: boolean) {
+  function toggleRows(ids: string[], checked: boolean) {
     const next = new Set(kept);
-    if (checked) next.add(id);
-    else next.delete(id);
+    for (const id of ids) {
+      if (checked) next.add(id);
+      else next.delete(id);
+    }
     setKept(next);
   }
 
@@ -292,7 +294,7 @@ export function useFirstRunScreen(onSaved: () => void): FirstRunScreenState {
   return {
     rows,
     kept,
-    toggleRow,
+    toggleRows,
     searchProjectFolders,
     setSearchProjectFolders,
     telemetryEnabled,

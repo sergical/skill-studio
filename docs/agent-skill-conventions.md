@@ -337,13 +337,22 @@ CLI/MCP result. An unrelated upstream change keeps the original branch or tag. I
 back the local edits. The owner needs access to its source to reinstall.
 
 Pull compares the saved upstream folder, the local copy and the latest version
-at the fork's declared Git ref. Files changed on just one side keep those changes.
-When both sides change the same text file, Pull writes conflict markers. A binary
+at the fork's declared Git ref. A ref that is a full commit ID never moves, so a
+fork cut from one follows the default branch, and each pull moves the pin that
+Un-fork reinstalls at. Files changed on just one side keep those changes.
+When both sides change the same text file, Pull merges it line by line. A binary
 conflict keeps the local file. A deletion conflicting with an edit keeps the edited
-file. The CLI and MCP list conflict paths. The desktop also opens them in the editor.
+file.
 
-The saved upstream folder advances to the pulled commit, including when a file
-needs resolution. Activity Undo restores the local edits and the preceding
+When both sides change the same lines, or the merged `SKILL.md` header does not
+parse, Pull changes nothing in the skill folder: agents load that file, and
+conflict markers would break it. The merge waits in `forks/<name>/draft/merged`,
+with the new upstream in `draft/upstream`. The CLI and MCP return the paths, and
+the desktop opens the files in the editor. The next Pull applies the draft once no
+marker is left. A draft nobody edited is made again from the latest upstream.
+
+The saved upstream folder advances to the pulled commit when the skill folder
+changes. Activity Undo restores the local edits and the preceding
 upstream folder and commit. An already-current pull writes no event.
 
 Un-fork reinstalls the skill through its original installer at its recorded

@@ -280,7 +280,7 @@ pub fn fork_registry_path(home: &Path) -> PathBuf {
 
 /// `<app data>/skill-studio/forks/<name>/base` - the last-synced snapshot of
 /// a forked skill, used as the "base" `pull_fork_upstream` diffs against to
-/// find files both sides changed and write conflict markers into.
+/// find what each side changed.
 pub fn fork_snapshot_dir(app_data: &Path, name: &str) -> PathBuf {
     skill_studio_core::scope::fork_storage_root(app_data)
         .join(name)

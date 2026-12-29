@@ -111,7 +111,7 @@ pub fn invocation(
                     "choose a skill to set invocation",
                 )
             })?;
-            let mut session = MutationSession::begin(rt, ctx)?;
+            let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&skill))?;
             let targets: Vec<_> = session
                 .fresh
                 .skills
@@ -122,7 +122,7 @@ pub fn invocation(
                 .cloned()
                 .collect();
             if !session.fresh.skills.iter().any(|s| s.name == skill) {
-                return Err(session.fresh.missing_skill(&skill.0));
+                return Err(crate::missing_skill::missing_skill(rt, ctx, &skill.0));
             }
             if targets.is_empty() {
                 return Err(session
@@ -136,18 +136,16 @@ pub fn invocation(
                     .canonicalize(&d.path)
                     .map_err(|e| CoreError::io(&d.path, e))?;
                 crate::ports::confine(&rt.scope, fs, &dir)?;
-                let owner = session
-                    .fresh
-                    .skills
-                    .iter()
-                    .flat_map(|s| &s.deployments)
-                    .find(|candidate| {
-                        !is_link(candidate)
-                            && fs
-                                .canonicalize(&candidate.path)
-                                .is_ok_and(|path| path == dir)
-                    })
-                    .or((!is_link(d)).then_some(d));
+                let mut owner =
+                    folder_owner(fs, &session.fresh, &dir).or((!is_link(d)).then(|| d.clone()));
+                if owner.is_none() {
+                    // A link can point at a skill folder with another name,
+                    // which a scan for this name does not hold. Scan every
+                    // skill under the lease already held.
+                    session.fresh =
+                        crate::ops::scan_inner(rt, ctx, &crate::dto::ScanRequest::default())?;
+                    owner = folder_owner(fs, &session.fresh, &dir);
+                }
                 let Some(owner) = owner else {
                     return Err(
                         CoreError::new(ErrorCode::Unsupported, "skill is read only").at(&dir)
@@ -225,7 +223,7 @@ pub fn invocation(
                         writes.push((path, stamp, updated));
                     }
                 }
-                edits.push((dir, owner.clone(), writes));
+                edits.push((dir, owner, writes));
             }
             for (dir, d, writes) in edits {
                 let Some(((primary, _, primary_text), secondary)) = writes.split_first() else {
@@ -480,6 +478,20 @@ fn codex_manual_only(rt: &Runtime, d: &crate::dto::DeploymentDto) -> Result<bool
         .and_then(|p| p.get("allow_implicit_invocation"))
         .and_then(serde_json::Value::as_bool)
         == Some(false))
+}
+
+/// The installed copy whose own folder, not a link, is `dir`.
+fn folder_owner(
+    fs: &dyn crate::ports::ScopeFs,
+    inventory: &crate::dto::Inventory,
+    dir: &Path,
+) -> Option<crate::dto::DeploymentDto> {
+    inventory
+        .skills
+        .iter()
+        .flat_map(|s| &s.deployments)
+        .find(|d| !is_link(d) && fs.canonicalize(&d.path).is_ok_and(|path| path == dir))
+        .cloned()
 }
 
 fn is_link(d: &crate::dto::DeploymentDto) -> bool {

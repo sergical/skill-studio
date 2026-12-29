@@ -6,8 +6,29 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+## v0.5.6
+
+### Changed
+
+- The app no longer reloads each time an agent writes to its history. The sidebar showed "Refreshing activity…" every few seconds while agents worked, and Home read everything again. Now a write to agent history with no skill use in it changes nothing on screen, and a skill use updates your counts with no spinner.
+- Your skills show sooner when the app opens. It waits at most 0.25 s for macOS to start watching your skill folders. On a computer with 511 skills and many agents at work, the list came up in 0.76 s instead of 1.57 s.
+- The coverage grid on the Skills page opens much sooner when you have many skills: with 1,000 skills, in 0.08 s instead of 1.5 s.
+- MCP previews of changes to many skills answer sooner: on a computer with 180 skills, a preview of parking 10 took 0.9 s instead of 3.3 s.
+- Agents read about 1,700 fewer tokens of MCP tool descriptions when they connect. The tools and their answers are the same.
+- `skill-studio --help` groups the commands by what you want to do, with a short line for each. Every option says what it does, and the options that all commands share come last. The questions about your library are in `library --help`. `enable` and `disable` still work as other names for `unpark` and `park`, but the help no longer lists them.
+
 ### Fixed
 
+- Undo of an update brings back an agent's own copy of the skill. It used to stay overwritten.
+- Undo works when a skill folder contains a link. It was refused.
+- `undo` after `add` also removes the skill's row in the lock file, so nothing warns "folder is missing".
+- Skill use counts include skills that a Claude Code workflow agent reads, and skills read in parts with `sed`.
+- A skill whose `allowed-tools` is a YAML list is no longer reported as broken.
+- Retry in Add skill works more than once.
+- When you update several edited skills at once, the app asks about each one before it replaces your edits. A later question used to replace the one on screen.
+- A broken link no longer counts as a conflicting copy of a skill.
+- MCP `skill_links` gives a long list of links it could not verify in pages, like its other lists.
+- Finishing a Remove no longer closes the page of another skill you have opened.
 - "Update all" counts an edited copy that it kept as is. With one copy updated and one kept, it said "Updated 1 of 1 copies"; now it says "Updated 1 of 2 copies".
 - Activity shows the right counts for a skill named `constructor`.
 
@@ -20,7 +41,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- `skill-studio --help` groups the commands by what you want to do, with a short line for each. Every option says what it does, and the options that all commands share come last. The questions about your library are in `library --help`. `enable` and `disable` still work as other names for `unpark` and `park`, but the help no longer lists them.
 - Setup opens sooner when you have a long agent history.
 - The CLI and MCP return usage reports faster, especially for skills with many supporting files.
 - MCP has one tool to update skills: `update`, with `skills`, a `pack` or `all`. It replaces `pack_update`, `update_all` and the old `update`. The answer names what changed, groups what it skipped by reason, fits in 4 KB, and has one undo handle for the whole call.

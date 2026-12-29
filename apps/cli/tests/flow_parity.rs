@@ -403,7 +403,14 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     } else {
         "editable"
     };
-    let manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    if matches!(
+        flow,
+        "Pull fork upstream" | "Update a pack with a local fork"
+    ) {
+        // A fork cut from a pinned commit still takes later updates.
+        manifest += &["ref = \"", sha.trim(), "\"\n"].concat();
+    }
     let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     if !retry_add {
         std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
@@ -436,7 +443,7 @@ case " $* " in
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) cp "$HOME/saved-lock" agents.lock; cp "$HOME/saved-manifest" agents.toml; case " $* " in *" --ref "*) echo "ref = \"$ref\"" >> agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
+  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
   *) exit 1 ;;
 esac
 "#;
@@ -551,10 +558,10 @@ esac
             assert!(pack["install_command"].is_null(), "{shown}");
             let args = ["pack", "update", source];
             let plan = f.raw_with_env(
-                &[args[0], args[1], args[2], "--dry-run"],
+                &["pack", "update", "--all", "--dry-run"],
                 "update",
                 "pack_update",
-                &json!({"pack":source,"dry_run":true}),
+                &json!({"all":true,"dry_run":true}),
                 &env,
             );
             match f.surface {
@@ -568,30 +575,18 @@ esac
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             let request = json!({"pack":source});
             let changed = f.raw_with_env(&args, "update", "pack_update", &request, &env);
-            let event = match f.surface {
+            match f.surface {
                 Surface::Cli => {
                     let member = &changed["data"]["steps"][0];
                     assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
-                    &member["state"]["event_id"]
+                    assert_eq!(member["state"]["state"], "skipped", "{changed}");
                 }
                 Surface::Mcp => {
                     let warning = changed["warnings"][0].as_str().unwrap();
                     assert!(warning.contains("SKILL.md"), "{changed}");
-                    &changed["undo"]
+                    assert!(changed["undo"].is_null(), "{changed}");
                 }
-            };
-            let event = event.as_str().unwrap();
-            assert!(std::fs::read_to_string(f.path("editable"))
-                .unwrap()
-                .contains(&edits));
-            let undo = f.raw_with_env(
-                &["restore", "--event-id", event],
-                "restore_event",
-                "restore_event",
-                &json!({"event_id":event}),
-                &env,
-            );
-            assert_eq!(undo["status"], "ok", "{undo}");
+            }
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             return;
         }
@@ -604,14 +599,45 @@ esac
                 &env,
             )
         };
-        let pulled = pull();
-        assert_eq!(pulled["data"]["conflicts"], json!(["SKILL.md"]), "{pulled}");
-        let markers = std::fs::read_to_string(f.path("editable")).unwrap();
-        assert!(
-            markers.contains(&edits) && markers.contains(&theirs),
-            "{markers}"
-        );
         let guide = agents.join("skills/editable/guide.md");
+        // Overlapping edits leave the skill alone until the draft is resolved.
+        for _ in 0..2 {
+            let held = pull();
+            assert_eq!(held["data"]["conflicts"], json!(["SKILL.md"]), "{held}");
+            assert!(held["event_id"].is_null(), "{held}");
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+            assert!(!guide.exists());
+            let folder = held["data"]["draft"]["folder"].as_str().unwrap();
+            let draft = std::path::Path::new(folder).join("SKILL.md");
+            let text = std::fs::read_to_string(&draft).unwrap();
+            assert!(text.contains("<<<<<<< mine"), "{text}");
+            std::fs::write(&draft, format!("{text}Half resolved\n")).unwrap();
+        }
+        let draft = pull()["data"]["draft"]["folder"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let draft = std::path::Path::new(&draft).join("SKILL.md");
+        let resolved = Fixture::md("editable", "My instructions and the new upstream ones");
+        // A separator left behind by hand still counts as unresolved.
+        std::fs::write(&draft, format!("{resolved}=======\n")).unwrap();
+        assert_eq!(pull()["data"]["conflicts"], json!(["SKILL.md"]));
+        std::fs::write(&draft, &resolved).unwrap();
+        // A draft Pull cannot read can hold edits, so it stays.
+        let mode = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&draft, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(0o000);
+        assert_eq!(pull()["status"], "error");
+        mode(0o644);
+        assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
+        let pulled = pull();
+        assert_eq!(pulled["data"]["conflicts"], json!([]), "{pulled}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            resolved
+        );
         assert_eq!(
             std::fs::read_to_string(&guide).unwrap(),
             "A new upstream guide"
@@ -627,16 +653,28 @@ esac
         assert_eq!(reverted["status"], "ok", "{reverted}");
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
+        // Undo also put back the saved upstream, so the same update waits again.
         let repeated = pull();
         assert_eq!(
             repeated["data"]["conflicts"],
             json!(["SKILL.md"]),
             "{repeated}"
         );
-        assert_eq!(
-            std::fs::read_to_string(&guide).unwrap(),
-            "A new upstream guide"
+        assert_eq!(repeated["data"]["to_commit"], pulled["data"]["to_commit"]);
+        // Un-fork reinstalls the pulled version, not the one pinned before.
+        std::fs::write(&draft, &resolved).unwrap();
+        assert_eq!(pull()["data"]["conflicts"], json!([]));
+        let reinstalled = f.raw_with_env(
+            &["fork", "undo", "editable"],
+            "unfork",
+            "unfork",
+            &json!({"skill":"editable"}),
+            &env,
         );
+        assert_eq!(reinstalled["status"], "ok", "{reinstalled}");
+        let manifest = std::fs::read_to_string(agents.join("agents.toml")).unwrap();
+        let version = pulled["data"]["to_commit"].as_str().unwrap();
+        assert!(manifest.contains(version), "{manifest}");
         return;
     }
     if flow == "Un-fork" {
