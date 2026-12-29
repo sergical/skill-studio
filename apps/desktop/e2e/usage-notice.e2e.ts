@@ -10,7 +10,7 @@ test("turning telemetry off from the usage counts notice shows it off in Setting
   page,
 }) => {
   await page.goto("/?usage-notice&returning=1");
-  const turnOff = page.getByRole("button", { name: "Turn off", exact: true });
+  const turnOff = page.getByRole("button", { name: "Turn off telemetry" });
   await openSidebarPage(page, "Settings");
   const telemetry = page.getByRole("switch", { name: "Telemetry" });
   await expect(telemetry).toBeChecked();

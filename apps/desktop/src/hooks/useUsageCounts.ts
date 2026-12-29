@@ -31,19 +31,19 @@ export function useUsageCounts() {
         if (!mounted || !due) return;
         addToast({
           type: "info",
-          title: "Telemetry now includes anonymous usage counts",
+          title: "Telemetry now has anonymous usage counts",
           message:
-            "They say which features are used, which agents you have, and whether Skill Studio was used this week. No ID, skill or project names, contents, paths or prompts.",
+            "They say which features you use, which agents you have, and if you used Skill Studio this week. No ID, skill or project names, contents, paths or prompts.",
           duration: Infinity,
           cancel: {
-            label: "Turn off",
+            label: "Turn off telemetry",
             onClick: () =>
               void answer(async () => {
                 await setTelemetryEnabled(false);
                 telemetryChanged();
               }),
           },
-          action: { label: "OK", onClick: () => void answer(saveUsageNoticeShown) },
+          action: { label: "Keep on", onClick: () => void answer(saveUsageNoticeShown) },
         });
       })
       .catch(() => undefined);

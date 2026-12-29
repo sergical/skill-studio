@@ -24,7 +24,7 @@ Messages and descriptions can be up to 4,096 characters. Skill Studio replaces y
 
 ## Turn off desktop telemetry
 
-On the welcome screen, **Send crash reports, performance timings and anonymous usage counts** starts on. Switch it off before you select **Continue**. Later, open **Settings** and turn off the **Telemetry** switch. The switch shows the saved setting. Turn it on again in Settings to resume sending reports. The app also stays off when `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1` or `CI` is set where it starts.
+On the welcome screen, **Send crash reports, timings and anonymous usage counts** starts on. Switch it off before you select **Continue**. Later, open **Settings** and turn off the **Telemetry** switch. The switch shows the saved setting. Turn it on again in Settings to resume sending reports. The app also stays off when `SKILL_STUDIO_TELEMETRY=0`, `DO_NOT_TRACK=1` or `CI` is set where it starts.
 
 With telemetry enabled, the app sends reports to Sentry. Crash and app-interface error reports carry the app release, error type, code location and scrubbed stack frames. Rust crash reports can also include OS, CPU and runtime details. Performance reports carry timestamps and durations for named app operations, commands and views, along with step timings, status and error codes. Background refresh timings are sampled. Reports also say how many agents you have, and about how many skills and projects: 0, 1, 10, 50, 200 or 500 and up.
 
