@@ -205,11 +205,17 @@ function packStep(
   skip: string | null,
   dryRun: boolean,
 ) {
-  const state: PackStep["state"] = skip
-    ? { state: "skipped", reason: skip }
-    : dryRun
-      ? { state: "planned" }
-      : { state: "done", event_id: `evt:v1/mock/${action}/${row.name}` };
+  const held = row.forked && action === "update" && !skip && !dryRun;
+  const state: PackStep["state"] = held
+    ? {
+        state: "skipped",
+        reason: "upstream changed the same lines as your edits, so your copy stays as it was",
+      }
+    : skip
+      ? { state: "skipped", reason: skip }
+      : dryRun
+        ? { state: "planned" }
+        : { state: "done", event_id: `evt:v1/mock/${action}/${row.name}` };
   const method: StepAction = row.forked && action === "update" ? "pull_upstream" : action;
   return {
     source: pack.source,
@@ -217,7 +223,7 @@ function packStep(
     scope: row.scope,
     action: method,
     state,
-    conflicts: row.forked && state.state === "done" && action === "update" ? ["SKILL.md"] : [],
+    conflicts: held ? ["SKILL.md"] : [],
   };
 }
 

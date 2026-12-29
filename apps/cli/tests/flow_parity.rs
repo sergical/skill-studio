@@ -568,30 +568,18 @@ esac
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             let request = json!({"pack":source});
             let changed = f.raw_with_env(&args, "update", "pack_update", &request, &env);
-            let event = match f.surface {
+            match f.surface {
                 Surface::Cli => {
                     let member = &changed["data"]["steps"][0];
                     assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
-                    &member["state"]["event_id"]
+                    assert_eq!(member["state"]["state"], "skipped", "{changed}");
                 }
                 Surface::Mcp => {
                     let warning = changed["warnings"][0].as_str().unwrap();
                     assert!(warning.contains("SKILL.md"), "{changed}");
-                    &changed["undo"]
+                    assert!(changed["undo"].is_null(), "{changed}");
                 }
-            };
-            let event = event.as_str().unwrap();
-            assert!(std::fs::read_to_string(f.path("editable"))
-                .unwrap()
-                .contains(&edits));
-            let undo = f.raw_with_env(
-                &["restore", "--event-id", event],
-                "restore_event",
-                "restore_event",
-                &json!({"event_id":event}),
-                &env,
-            );
-            assert_eq!(undo["status"], "ok", "{undo}");
+            }
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             return;
         }
@@ -604,14 +592,32 @@ esac
                 &env,
             )
         };
-        let pulled = pull();
-        assert_eq!(pulled["data"]["conflicts"], json!(["SKILL.md"]), "{pulled}");
-        let markers = std::fs::read_to_string(f.path("editable")).unwrap();
-        assert!(
-            markers.contains(&edits) && markers.contains(&theirs),
-            "{markers}"
-        );
         let guide = agents.join("skills/editable/guide.md");
+        // Overlapping edits leave the skill alone until the draft is resolved.
+        for _ in 0..2 {
+            let held = pull();
+            assert_eq!(held["data"]["conflicts"], json!(["SKILL.md"]), "{held}");
+            assert!(held["event_id"].is_null(), "{held}");
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+            assert!(!guide.exists());
+            let folder = held["data"]["draft"]["folder"].as_str().unwrap();
+            let draft = std::path::Path::new(folder).join("SKILL.md");
+            let text = std::fs::read_to_string(&draft).unwrap();
+            assert!(text.contains("<<<<<<< mine"), "{text}");
+            std::fs::write(&draft, format!("{text}Half resolved\n")).unwrap();
+        }
+        let draft = pull()["data"]["draft"]["folder"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let resolved = Fixture::md("editable", "My instructions and the new upstream ones");
+        std::fs::write(std::path::Path::new(&draft).join("SKILL.md"), &resolved).unwrap();
+        let pulled = pull();
+        assert_eq!(pulled["data"]["conflicts"], json!([]), "{pulled}");
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            resolved
+        );
         assert_eq!(
             std::fs::read_to_string(&guide).unwrap(),
             "A new upstream guide"
@@ -627,16 +633,6 @@ esac
         assert_eq!(reverted["status"], "ok", "{reverted}");
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
-        let repeated = pull();
-        assert_eq!(
-            repeated["data"]["conflicts"],
-            json!(["SKILL.md"]),
-            "{repeated}"
-        );
-        assert_eq!(
-            std::fs::read_to_string(&guide).unwrap(),
-            "A new upstream guide"
-        );
         return;
     }
     if flow == "Un-fork" {

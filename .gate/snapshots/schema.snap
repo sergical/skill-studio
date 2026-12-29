@@ -2925,7 +2925,7 @@
         "description": "One forked skill's provenance, enough to reinstall it from its origin\n(`unfork_skill`) or to fetch its upstream at a specific commit\n(`pull_fork_upstream`).",
         "properties": {
           "base_commit": {
-            "description": "The commit the local copy was last synced from - the \"base\"\n`pull_fork_upstream` diffs against to tell an edited file from an\nuntouched one, writing conflict markers (never merging) where both\nsides changed.",
+            "description": "The commit the local copy was last synced from - the \"base\"\n`pull_fork_upstream` diffs against to tell an edited file from an\nuntouched one, merging line by line where both sides\nchanged.",
             "type": "string"
           },
           "declared_ref": {
@@ -6935,6 +6935,32 @@
       "EventId": {
         "description": "History event id (ULID string).\n\nInvariant: lexical order equals creation order inside one store.",
         "type": "string"
+      },
+      "PullDraft": {
+        "description": "The three versions to resolve a pull from.",
+        "properties": {
+          "folder": {
+            "description": "The merged skill. Resolve the conflict markers in this folder.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "new_upstream": {
+            "description": "Upstream now.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "old_upstream": {
+            "description": "Upstream as this fork last took it.",
+            "type": "string",
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "folder",
+          "old_upstream",
+          "new_upstream"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6949,12 +6975,23 @@
         "x-untrusted": true
       },
       "conflicts": {
-        "description": "Relative files that need a person's attention.",
+        "description": "Relative files to resolve: in `draft` when it is set, otherwise files\nPull kept as they were because they have no text to merge.",
         "items": {
           "type": "string"
         },
         "type": "array",
         "x-untrusted": true
+      },
+      "draft": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/PullDraft"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Set when edits overlap. The skill is unchanged until the draft is\nresolved and pulled again."
       },
       "event_id": {
         "anyOf": [

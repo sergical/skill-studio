@@ -287,6 +287,8 @@ function outdatedSkillsSh(name: string): InstalledSkill {
 
 function pullResult(conflicts: string[]): PullResult {
   return {
+    draft:
+      conflicts.length > 0 ? { folder: "/d", old_upstream: "/o", new_upstream: "/n" } : undefined,
     from_commit: "a",
     to_commit: "b",
     merged: [],
@@ -344,6 +346,17 @@ describe("runBulkUpdate", () => {
     ]);
     expect(names(result.succeeded)).toEqual(["edited", "plain"]);
     expect(result.conflicted).toBeUndefined();
+  });
+
+  it("a_fork_whose_pull_waits_in_a_draft_is_named_and_not_counted_as_updated", async () => {
+    const result = await runBulkUpdate(
+      [edited, plain],
+      new Set(["edited"]),
+      deps(["SKILL.md"], []),
+      () => {},
+    );
+    expect(names(result.succeeded)).toEqual(["plain"]);
+    expect(result.conflicted).toEqual(["edited"]);
   });
   /** One skills.sh skill with a global copy and a project copy, each its own update owner. */
   function withProjectCopy(name: string): InstalledSkill {

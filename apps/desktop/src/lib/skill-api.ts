@@ -519,7 +519,7 @@ export async function forkSkill(target: LifecycleTarget): Promise<ForkRecord> {
 
 /**
  * Diff a forked skill's snapshot against its current on-disk copy and a
- * freshly fetched upstream copy, writing conflict markers (never merging)
+ * freshly fetched upstream copy, merging line by line; an overlap waits in a draft
  * into any file both sides changed and opening it in the editor, then
  * advance the snapshot to the new upstream commit.
  */

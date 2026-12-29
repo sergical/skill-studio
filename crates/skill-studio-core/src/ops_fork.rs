@@ -15,7 +15,7 @@ use crate::ops::Operation;
 use crate::ports::CancelToken;
 use crate::ports::{
     ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, ProcessSpec,
-    Runtime,
+    Runtime, ScopeFs,
 };
 use crate::{dotagents_ledger, lock_file, ops, ops_install, ops_remove};
 
@@ -68,8 +68,8 @@ pub struct ForkRecord {
     pub declared_ref: Option<String>,
     /// The commit the local copy was last synced from - the "base"
     /// `pull_fork_upstream` diffs against to tell an edited file from an
-    /// untouched one, writing conflict markers (never merging) where both
-    /// sides changed.
+    /// untouched one, merging line by line where both sides
+    /// changed.
     pub base_commit: String,
 }
 
@@ -961,7 +961,8 @@ pub struct PullResult {
     /// Files that received an upstream edit.
     #[schemars(extend("x-untrusted" = true))]
     pub merged: Vec<String>,
-    /// Relative files that need a person's attention.
+    /// Relative files to resolve: in `draft` when it is set, otherwise files
+    /// Pull kept as they were because they have no text to merge.
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,
     /// Files introduced upstream.
@@ -972,8 +973,26 @@ pub struct PullResult {
     pub removed: Vec<String>,
     /// Count of files whose local and upstream contents agree.
     pub unchanged: usize,
+    /// Set when edits overlap. The skill is unchanged until the draft is
+    /// resolved and pulled again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<PullDraft>,
     /// An already-current result or desktop editor error.
     pub message: Option<String>,
+}
+
+/// The three versions to resolve a pull from.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct PullDraft {
+    /// The merged skill. Resolve the conflict markers in this folder.
+    #[schemars(extend("x-untrusted" = true))]
+    pub folder: PathBuf,
+    /// Upstream as this fork last took it.
+    #[schemars(extend("x-untrusted" = true))]
+    pub old_upstream: PathBuf,
+    /// Upstream now.
+    #[schemars(extend("x-untrusted" = true))]
+    pub new_upstream: PathBuf,
 }
 
 impl ops::Outcome for PullResult {
@@ -1108,19 +1127,114 @@ fn replace_fork_record(
     ops_install::write_registry_document(&session.guard, fs, home, document)
 }
 
-fn text_conflict(mine: &[u8], theirs: &[u8]) -> Vec<u8> {
-    let mut merged = b"<<<<<<< mine\n".to_vec();
-    merged.extend_from_slice(mine);
-    if !mine.is_empty() && !mine.ends_with(b"\n") {
-        merged.push(b'\n');
+/// Merges both sides line by line. An overlap keeps mine, the old upstream
+/// text and the new one between conflict markers. The flag says there is one.
+fn merge_text(base: &str, mine: &str, theirs: &str) -> (String, bool) {
+    let mut merge = similar::TextMerge::from_lines(base, mine, theirs);
+    merge.conflict_style(similar::ConflictStyle::Diff3).labels(
+        "upstream before",
+        "mine",
+        "upstream now",
+    );
+    (merge.to_string(), merge.is_conflicted())
+}
+
+/// A pull that waits for someone to resolve it. It sits beside the saved
+/// upstream base, so the skill that agents load stays as it was.
+#[derive(Serialize, Deserialize)]
+struct DraftNote {
+    from_commit: String,
+    to_commit: String,
+    /// The live folder the draft was made from.
+    live: Option<crate::identity::Fingerprint>,
+    /// The merged files as Pull wrote them.
+    written: String,
+    /// Files with overlapping edits.
+    overlaps: Vec<String>,
+    /// Conflicts that have no markers: the draft holds the local file.
+    kept: Vec<String>,
+}
+
+const DRAFT_NOTE: &str = "draft.json";
+const DRAFT_MERGED: &str = "merged";
+const DRAFT_UPSTREAM: &str = "upstream";
+
+fn digest(files: &[StageFile]) -> String {
+    let mut files: Vec<_> = files.iter().collect();
+    files.sort_by(|a, b| a.relative.cmp(&b.relative));
+    let hashes: Vec<_> = files
+        .iter()
+        .map(|f| (&f.relative, crate::identity::sha256_hex(&f.bytes)))
+        .collect();
+    crate::identity::sha256_hex(format!("{hashes:?}").as_bytes())
+}
+
+/// Reads a folder that `recorded_fork` or Pull itself checked for links.
+fn read_files(fs: &dyn ScopeFs, dir: &Path) -> Result<Vec<StageFile>, CoreError> {
+    fn walk(
+        fs: &dyn ScopeFs,
+        root: &Path,
+        dir: &Path,
+        files: &mut Vec<StageFile>,
+    ) -> Result<(), CoreError> {
+        for entry in fs.read_dir(dir).map_err(|e| CoreError::io(dir, e))? {
+            let path = dir.join(&entry.name);
+            match entry.kind {
+                FileKind::Dir => walk(fs, root, &path, files)?,
+                FileKind::File => files.push(StageFile {
+                    relative: path.strip_prefix(root).unwrap_or(&path).to_path_buf(),
+                    bytes: fs
+                        .read_capped(&path, crate::journal::MAX_BACKUP_BYTES)
+                        .map_err(|e| CoreError::io(&path, e))?,
+                    mode: fs
+                        .symlink_metadata(&path)
+                        .map_err(|e| CoreError::io(&path, e))?
+                        .mode
+                        .map(|mode| mode & 0o777),
+                }),
+                FileKind::Symlink | FileKind::Other => {
+                    return Err(unsupported("Pull reads only files and folders").at(path));
+                }
+            }
+        }
+        Ok(())
     }
-    merged.extend_from_slice(b"=======\n");
-    merged.extend_from_slice(theirs);
-    if !theirs.is_empty() && !theirs.ends_with(b"\n") {
-        merged.push(b'\n');
+    let mut files = Vec::new();
+    walk(fs, dir, dir, &mut files)?;
+    Ok(files)
+}
+
+/// The files that still need work before agents can load `merged`: conflict
+/// markers, or a `SKILL.md` header that no longer parses.
+fn unresolved(local: &[StageFile], merged: &[StageFile], overlaps: &[String]) -> Vec<String> {
+    let readable = |files: &[StageFile]| {
+        files
+            .iter()
+            .find(|f| f.relative == Path::new("SKILL.md"))
+            .is_some_and(|f| {
+                matches!(
+                    crate::frontmatter::parse_frontmatter(&String::from_utf8_lossy(&f.bytes)),
+                    crate::frontmatter::FrontmatterParseResult::Valid(_)
+                )
+            })
+    };
+    let marked = |file: &StageFile| {
+        String::from_utf8_lossy(&file.bytes).lines().any(|line| {
+            ["<<<<<<< ", "||||||| ", ">>>>>>> "]
+                .iter()
+                .any(|marker| line.starts_with(marker))
+        })
+    };
+    let mut open: Vec<_> = merged
+        .iter()
+        .filter(|f| marked(f))
+        .map(|f| f.relative.to_string_lossy().into_owned())
+        .filter(|name| overlaps.contains(name))
+        .collect();
+    if readable(local) && !readable(merged) && !open.iter().any(|name| name == "SKILL.md") {
+        open.push("SKILL.md".into());
     }
-    merged.extend_from_slice(b">>>>>>> theirs\n");
-    merged
+    open
 }
 
 fn merge_files(
@@ -1128,7 +1242,7 @@ fn merge_files(
     mine: &[StageFile],
     theirs: &[StageFile],
     result: &mut PullResult,
-) -> Vec<StageFile> {
+) -> (Vec<StageFile>, Vec<String>) {
     use std::collections::BTreeMap;
     let mut paths = BTreeMap::new();
     for (side, files) in [base, mine, theirs].into_iter().enumerate() {
@@ -1137,6 +1251,7 @@ fn merge_files(
         }
     }
     let mut merged = Vec::new();
+    let mut overlaps = Vec::new();
     for (path, [base, mine, theirs]) in paths {
         let name = path.to_string_lossy().into_owned();
         let selected = match (base, mine, theirs) {
@@ -1160,20 +1275,30 @@ fn merge_files(
             (None, Some(local), None) => Some(local),
             (Some(_), None, None) => None,
             (_, Some(local), Some(upstream)) => {
-                result.conflicts.push(name);
-                if local.bytes != upstream.bytes
-                    && ![base, Some(local), Some(upstream)]
-                        .into_iter()
-                        .flatten()
-                        .any(|f| f.bytes.contains(&0))
+                let text = |file: &StageFile| {
+                    std::str::from_utf8(&file.bytes)
+                        .ok()
+                        .filter(|text| !text.contains('\0'))
+                        .map(str::to_owned)
+                };
+                let original = base.map_or_else(|| Some(String::new()), text);
+                if let (Some(original), Some(mine), Some(theirs)) =
+                    (original, text(local), text(upstream))
                 {
+                    let (bytes, overlap) = merge_text(&original, &mine, &theirs);
+                    if overlap {
+                        overlaps.push(name);
+                    } else {
+                        result.merged.push(name);
+                    }
                     merged.push(StageFile {
                         relative: local.relative.clone(),
-                        bytes: text_conflict(&local.bytes, &upstream.bytes),
+                        bytes: bytes.into_bytes(),
                         mode: local.mode,
                     });
                     None
                 } else {
+                    result.conflicts.push(name);
                     Some(local)
                 }
             }
@@ -1186,10 +1311,51 @@ fn merge_files(
             merged.push(file.clone());
         }
     }
-    merged
+    (merged, overlaps)
+}
+
+/// Where a fork's unfinished pull waits.
+fn draft_dir(base: &Path) -> PathBuf {
+    base.with_file_name("draft")
+}
+
+fn read_draft(fs: &dyn ScopeFs, dir: &Path) -> Option<DraftNote> {
+    let note = fs
+        .read_capped(&dir.join(DRAFT_NOTE), ops::SKILL_MD_MAX_BYTES)
+        .ok()?;
+    serde_json::from_slice(&note).ok()
+}
+
+/// Saves the merged skill and the new upstream for someone to resolve.
+fn write_draft(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    dir: &Path,
+    note: &DraftNote,
+    merged: &[StageFile],
+    upstream: &[StageFile],
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    ops_install::confine_planned(rt, fs, dir)?;
+    let mut files = vec![StageFile {
+        relative: DRAFT_NOTE.into(),
+        bytes: serde_json::to_vec_pretty(note)
+            .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?,
+        mode: None,
+    }];
+    for (folder, side) in [(DRAFT_MERGED, merged), (DRAFT_UPSTREAM, upstream)] {
+        files.extend(side.iter().map(|file| StageFile {
+            relative: Path::new(folder).join(&file.relative),
+            ..file.clone()
+        }));
+    }
+    ops::restore_write_dir(rt, guard, dir, &files)
 }
 
 /// Pull the latest version of a fork's upstream and keep both local and upstream changes.
+///
+/// When edits overlap, the skill stays as it is and the merge waits in a
+/// draft folder. A pull after the markers are gone applies the draft.
 pub fn pull_upstream(
     rt: &Runtime,
     ctx: &OpContext,
@@ -1213,64 +1379,128 @@ pub fn pull_upstream(
             .iter()
             .map(|p| crate::events::fingerprint_path(fs, p))
             .collect::<Result<Vec<_>, _>>()?;
-        let remote = rt
-            .fork_remote
-            .as_deref()
-            .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
-        let tree = remote.fetch_dir(
-            &scope_git(&target.record.repo)?,
-            &target.record.path,
-            ForkRevision::Latest {
-                reference: target.record.declared_ref.as_deref(),
-                since: &target.record.base_commit,
-            },
-            ctx.cancel.as_ref(),
-        )?;
-        let mut result = PullResult {
+        let local = read_files(fs, &target.live)?;
+        let base = read_files(fs, &target.base)?;
+        let draft = draft_dir(&target.base);
+        let merged_dir = draft.join(DRAFT_MERGED);
+        let hold = |to_commit: &str, conflicts: Vec<String>| PullResult {
             from_commit: target.record.base_commit.clone(),
-            to_commit: tree.commit.clone(),
+            to_commit: to_commit.into(),
+            conflicts,
+            draft: Some(PullDraft {
+                folder: merged_dir.clone(),
+                old_upstream: target.base.clone(),
+                new_upstream: draft.join(DRAFT_UPSTREAM),
+            }),
             ..PullResult::default()
         };
-        if result.from_commit == result.to_commit {
-            result.message = Some("Already up to date".into());
-            return Ok(result);
-        }
+        let mut result = PullResult {
+            from_commit: target.record.base_commit.clone(),
+            ..PullResult::default()
+        };
+        let saved = read_draft(fs, &draft)
+            .filter(|note| note.from_commit == target.record.base_commit)
+            // A draft someone deleted part of is made again.
+            .and_then(|note| Some((read_files(fs, &merged_dir).ok()?, note)));
+        let untouched = saved
+            .as_ref()
+            .is_some_and(|(files, note)| digest(files) == note.written);
+        let (merged, upstream) = if let Some((files, note)) = saved.filter(|_| !untouched) {
+            if note.live != before[0] {
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "The skill changed after this draft was made. Copy what you need from the draft, delete its folder, then pull again.",
+                )
+                .at(&draft));
+            }
+            let open = unresolved(&local, &files, &note.overlaps);
+            if !open.is_empty() {
+                return Ok(hold(&note.to_commit, open));
+            }
+            let held = |files: &[StageFile], file: &StageFile| {
+                files
+                    .iter()
+                    .find(|f| f.relative == file.relative)
+                    .map(|f| f.bytes == file.bytes)
+            };
+            for file in &files {
+                let name = file.relative.to_string_lossy().into_owned();
+                match held(&local, file) {
+                    Some(true) => result.unchanged += 1,
+                    Some(false) => result.merged.push(name),
+                    None => result.added.push(name),
+                }
+            }
+            result.removed = local
+                .iter()
+                .filter(|file| held(&files, file).is_none())
+                .map(|file| file.relative.to_string_lossy().into_owned())
+                .collect();
+            result.conflicts = note.kept;
+            result.to_commit = note.to_commit;
+            (files, read_files(fs, &draft.join(DRAFT_UPSTREAM))?)
+        } else {
+            let remote = rt
+                .fork_remote
+                .as_deref()
+                .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+            let tree = remote.fetch_dir(
+                &scope_git(&target.record.repo)?,
+                &target.record.path,
+                ForkRevision::Latest {
+                    reference: target.record.declared_ref.as_deref(),
+                    since: &target.record.base_commit,
+                },
+                ctx.cancel.as_ref(),
+            )?;
+            result.to_commit.clone_from(&tree.commit);
+            if result.from_commit == result.to_commit {
+                result.message = Some("Already up to date".into());
+                return Ok(result);
+            }
+            let upstream = tree
+                .files
+                .into_iter()
+                .map(|file| StageFile {
+                    relative: file.relative_path,
+                    bytes: file.contents,
+                    mode: file.mode,
+                })
+                .collect::<Vec<_>>();
+            let (merged, overlaps) = merge_files(&base, &local, &upstream, &mut result);
+            let open = unresolved(&local, &merged, &overlaps);
+            if !open.is_empty() {
+                let note = DraftNote {
+                    from_commit: result.from_commit,
+                    to_commit: tree.commit,
+                    live: before[0].clone(),
+                    written: digest(&merged),
+                    overlaps,
+                    kept: result.conflicts,
+                };
+                if untouched {
+                    ops_remove::remove_tree_best_effort(fs, &draft);
+                }
+                write_draft(rt, &session.guard, &draft, &note, &merged, &upstream)?;
+                return Ok(hold(&note.to_commit, open));
+            }
+            (merged, upstream)
+        };
         let id = rt.ports.ids.next_event_id();
         let manifest = session.store.backup_paths(&session.guard, &id, &paths)?;
-        let backup = |index: usize| {
-            let entry = manifest
-                .entries
-                .iter()
-                .find(|e| {
-                    e.original == paths[index]
-                        && e.fingerprint.is_some()
-                        && e.fingerprint == before[index]
-                })
-                .ok_or_else(|| {
-                    CoreError::new(
-                        ErrorCode::DriftConflict,
-                        "The fork changed while fetching upstream",
-                    )
-                    .at(&paths[index])
-                })?;
-            session
-                .store
-                .read_backup_files(&manifest.backup_dir, &entry.relative)
-        };
-        let local = backup(0)?;
-        let base = backup(1)?;
-        let upstream = tree
-            .files
-            .into_iter()
-            .map(|file| StageFile {
-                relative: file.relative_path,
-                bytes: file.contents,
-                mode: file.mode,
+        if paths.iter().zip(&before).any(|(path, expected)| {
+            !manifest.entries.iter().any(|e| {
+                &e.original == path && e.fingerprint.is_some() && &e.fingerprint == expected
             })
-            .collect::<Vec<_>>();
-        let merged = merge_files(&base, &local, &upstream, &mut result);
+        }) {
+            return Err(CoreError::new(
+                ErrorCode::DriftConflict,
+                "The fork changed while fetching upstream",
+            )
+            .at(&target.live));
+        }
         let mut next = target.original.clone();
-        next["base_commit"] = serde_json::json!(tree.commit);
+        next["base_commit"] = serde_json::json!(result.to_commit);
         let mut inverse =
             crate::events::restore_backup_inverse(&target.live, before[0].as_ref(), None);
         let registry = ops_install::guarded_registry_undo(
@@ -1357,6 +1587,7 @@ pub fn pull_upstream(
         session
             .store
             .finish(&session.guard, &id, EventStatus::Done, primary)?;
+        ops_remove::remove_tree_best_effort(fs, &draft);
         session.finish(rt, ctx);
         result.event_id = Some(id);
         Ok(result)
@@ -1368,7 +1599,7 @@ mod pull_tests {
     use super::*;
 
     #[test]
-    fn pull_preserves_local_changes_and_marks_files_that_need_resolution() {
+    fn pull_keeps_changes_from_both_sides_and_names_files_it_cannot_merge() {
         fn file(bytes: &[u8]) -> StageFile {
             StageFile {
                 relative: PathBuf::from("guide"),
@@ -1388,7 +1619,8 @@ mod pull_tests {
                 &[local],
                 std::slice::from_ref(&upstream),
                 &mut clean
-            ),
+            )
+            .0,
             [upstream]
         );
         assert!(clean.conflicts.is_empty());
@@ -1401,6 +1633,13 @@ mod pull_tests {
             (Some("v1"), None, Some("v2"), Some("v2"), true),
             (Some("v1"), Some("mine"), None, Some("mine"), true),
             (None, Some("mine"), None, Some("mine"), false),
+            (
+                Some("one\ntwo\nthree\nfour\n"),
+                Some("ONE\ntwo\nthree\nfour\n"),
+                Some("one\ntwo\nthree\nFOUR\n"),
+                Some("ONE\ntwo\nthree\nFOUR\n"),
+                false,
+            ),
             (
                 Some("base\0"),
                 Some("mine\0"),
@@ -1417,7 +1656,8 @@ mod pull_tests {
                     .collect::<Vec<_>>()
             };
             let mut report = PullResult::default();
-            let merged = merge_files(&files(base), &files(mine), &files(upstream), &mut report);
+            let (merged, _) =
+                merge_files(&files(base), &files(mine), &files(upstream), &mut report);
             assert_eq!(merged, files(expected), "{base:?}, {mine:?}, {upstream:?}");
             assert_eq!(!report.conflicts.is_empty(), conflict);
         }

@@ -101,7 +101,7 @@ pub fn update(
         ids.extend(event.filter(|id| !ids.contains(*id)).cloned());
         if !step.conflicts.is_empty() {
             answer.warnings.push(format!(
-                "Resolve the conflicts in {} ({place}): {}",
+                "Resolve the conflicts in {} ({place}): {}. `pull_upstream` gives the draft to edit.",
                 step.skill,
                 step.conflicts.join(", ")
             ));
