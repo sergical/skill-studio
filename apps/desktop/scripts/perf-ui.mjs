@@ -48,6 +48,8 @@ const INTERACTIONS = [
   ["skill-page-open", "Click a skill row → its page title"],
   ["packs-open", "Home → Packs list"],
   ["pack-update-plan", "Update on a pack → the plan's count"],
+  ["agent-switch-off", "Confirm Turn off for pi → its switch is off"],
+  ["plugin-switch-off", "Confirm Turn off for a Codex plugin's skill → its switch is off"],
 ];
 
 function parseArgs(argv) {
