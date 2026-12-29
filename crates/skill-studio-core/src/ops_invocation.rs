@@ -394,29 +394,27 @@ pub(crate) fn opencode_manual_only(d: &crate::dto::DeploymentDto) -> bool {
         .map_or(manual, |auto| !auto)
 }
 
+/// How each agent that reads this copy's folder invokes it, also when the
+/// copy is off or parked now ([`InvocationDeployment::off`]).
 pub(crate) fn deployment_invocation<'a>(
     rt: &'a Runtime,
     d: &'a crate::dto::DeploymentDto,
 ) -> impl Iterator<Item = Result<InvocationDeployment, CoreError>> + 'a {
-    let harnesses = d.harness.clone().map_or_else(
-        || {
-            rt.ports
-                .catalog
-                .facts
-                .iter()
-                .filter(|facts| facts.reads_universal_root.is_yes())
-                .map(|h| h.id.clone())
-                .collect()
-        },
-        |h| vec![h],
-    );
-    harnesses
-        .into_iter()
-        .map(move |harness| invocation_for_reader(rt, d, harness))
+    // A parked copy with no agent of its own came from the shared folder.
+    let parked_shared = d.harness.is_none() && d.root.kind == crate::identity::RootKind::Parked;
+    rt.ports
+        .catalog
+        .facts
+        .iter()
+        .filter(move |facts| {
+            crate::harness::deployment_visible_to(d, facts)
+                || parked_shared && facts.reads_universal_root.is_yes()
+        })
+        .map(move |facts| invocation_for_reader(rt, d, facts))
 }
 
-/// Reads each reader's own mode independently, so a bad control file
-/// affects only readers that use it.
+/// [`deployment_invocation`] for the agents that load the copy now, so a
+/// control file nobody uses cannot fail the read.
 pub(crate) fn copy_reader_modes<'a>(
     rt: &'a Runtime,
     d: &'a crate::dto::DeploymentDto,
@@ -426,15 +424,15 @@ pub(crate) fn copy_reader_modes<'a>(
         .facts
         .iter()
         .filter(move |facts| crate::ops_skill_links::agent_loads_copy(d, facts))
-        .map(move |facts| invocation_for_reader(rt, d, facts.id.clone()))
+        .map(move |facts| invocation_for_reader(rt, d, facts))
 }
 
 fn invocation_for_reader(
     rt: &Runtime,
     d: &crate::dto::DeploymentDto,
-    harness: AgentId,
+    facts: &crate::harness::HarnessFacts,
 ) -> Result<InvocationDeployment, CoreError> {
-    let manual = match harness.as_str() {
+    let manual = match facts.id.as_str() {
         id if manual_only_is_a_header_flag(id) => Some(
             d.frontmatter
                 .as_ref()
@@ -453,7 +451,7 @@ fn invocation_for_reader(
         Some(CopyOff::Parked)
     } else if d.symlink_is_broken {
         Some(CopyOff::BrokenLink)
-    } else if d.disabled_by.is_some() || d.disabled_readers.contains(&harness) {
+    } else if crate::ops_skill_links::off_for(d, facts) {
         Some(CopyOff::TurnedOff)
     } else {
         None
@@ -461,7 +459,7 @@ fn invocation_for_reader(
     Ok(InvocationDeployment {
         off,
         deployment_id: d.id.clone(),
-        harness,
+        harness: facts.id.clone(),
         path: d.path.clone(),
         mode,
     })

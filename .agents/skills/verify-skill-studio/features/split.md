@@ -1,6 +1,6 @@
 # Split
 
-Split replaces a skill's shared folder with one real copy per chosen agent. Agents not named lose the skill. Undo puts the shared folder back.
+Split replaces a skill's shared folder with one real copy per chosen agent. Agents not named lose the skill, unless they also read a chosen agent's folder. Undo puts the shared folder back.
 
 ## Sub-features
 

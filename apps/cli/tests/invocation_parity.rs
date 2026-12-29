@@ -15,12 +15,13 @@ fn fixture() -> tempfile::TempDir {
     }
     home
 }
-/// Flow: `invocation` on a skill that one harness reads. Expect no mismatch:
-/// one reader cannot disagree with itself. Failure: a Codex-only copy with
-/// `allow_implicit_invocation: false` and no `disable-model-invocation`
-/// line is reported as a mismatch (20 false positives on a real home).
+/// Flow: `invocation` on a skill only in Codex's folder, which Cursor reads
+/// too, with Codex's own manual switch set. Expect both readers, each with
+/// the mode it uses, and no other agent. Failure: Cursor is left out though
+/// it picks the skill by itself, or an agent that never reads the folder
+/// makes a mismatch.
 #[test]
-fn invocation_single_reader_copies_never_mismatch() {
+fn invocation_lists_every_agent_that_reads_a_copy_and_no_other() {
     let home = tempfile::tempdir().unwrap();
     let codex = home.path().join(".codex/skills/gamma");
     std::fs::create_dir_all(codex.join("agents")).unwrap();
@@ -37,8 +38,8 @@ fn invocation_single_reader_copies_never_mismatch() {
         .iter()
         .map(|d| (d["harness"].as_str().unwrap(), d["mode"].as_str().unwrap()))
         .collect();
-    assert_eq!(modes, [("codex", "manual")], "{result}");
-    assert_eq!(result["data"]["skills"][0]["mismatch"], false, "{result}");
+    assert_eq!(modes, [("codex", "manual"), ("cursor", "auto")], "{result}");
+    assert_eq!(result["data"]["skills"][0]["mismatch"], true, "{result}");
 }
 
 #[test]

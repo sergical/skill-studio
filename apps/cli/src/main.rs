@@ -124,6 +124,19 @@ struct Cli {
     command: Command,
 }
 
+/// The end of `split --help`: who keeps a skill through another folder.
+fn folders_also_read() -> String {
+    let rows = skill_studio_core::harness::BUILTIN_HARNESSES.iter();
+    let lines = rows.filter_map(|row| {
+        let owners = row.reads_folders_of().join(", ");
+        (!owners.is_empty()).then(|| format!("\n  {:<12}{owners}", row.agent.cli_name()))
+    });
+    format!(
+        "Harnesses that also read another one's folder:{}",
+        lines.collect::<String>()
+    )
+}
+
 // `help.rs` sorts the commands into the groups that `--help` prints. The first
 // paragraph of each is its line there; `hide = true` keeps a command out.
 #[derive(Subcommand)]
@@ -690,8 +703,9 @@ enum Command {
         action: TelemetryCommand,
     },
     /// Replace a Universal skill folder with one real copy per chosen
-    /// harness. Harnesses not named lose the skill.
-    #[command(hide = true)]
+    /// harness. Harnesses not named lose the skill, unless they also read a
+    /// named harness's folder.
+    #[command(hide = true, after_help = folders_also_read())]
     Split {
         #[command(flatten)]
         scope: ScopeArgs,

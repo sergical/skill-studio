@@ -139,14 +139,15 @@ test("Codex has one switch for its plugin's skill and one for the Universal fold
   await expect(plugin).toBeChecked();
 });
 
-test("Split from the Universal folder's menu gives each chosen agent its own copy and leaves no shared copy", async ({
+test("Split from the Universal folder's menu gives each chosen agent its own copy and names the agents that still read one", async ({
   page,
 }) => {
   await page.getByRole("button", { name: "More actions for Global" }).click();
   await page.getByRole("menuitem", { name: "Split into agent folders…" }).click();
   const dialog = page.getByRole("dialog", { name: `Split ${SKILL} into agent folders?` });
   const keep = ["Claude Code", "pi"];
-  const drop = ["Grok Build Desktop", "Grok Build Terminal"];
+  // Not chosen, but they read Claude Code's folder too.
+  const readers = ["Grok Build Desktop", "Grok Build Terminal"];
   for (const agent of [
     "Claude Code",
     "Codex",
@@ -159,6 +160,9 @@ test("Split from the Universal folder's menu gives each chosen agent its own cop
       .getByRole("checkbox", { name: agent, exact: true })
       .setChecked(keep.includes(agent));
   }
+  await expect(dialog).toContainText(
+    "Agents you don't pick lose this skill, except Codex, OpenCode, Grok Build Desktop and Grok Build Terminal, which still read it in another folder.",
+  );
   await dialog.getByRole("button", { name: "Split" }).click();
 
   await expect(dialog).toHaveCount(0);
@@ -166,10 +170,10 @@ test("Split from the Universal folder's menu gives each chosen agent its own cop
   for (const agent of keep) {
     await expect(page.getByRole("switch", { name: `Global · ${agent} copy` })).toBeChecked();
   }
-  for (const agent of drop) {
-    await expect(page.getByRole("switch", { name: new RegExp(`^Global · ${agent}`) })).toHaveCount(
-      0,
-    );
+  for (const agent of readers) {
+    await expect(
+      page.getByRole("switch", { name: `Global · ${agent}`, exact: true }),
+    ).toBeChecked();
   }
 });
 
@@ -219,4 +223,25 @@ test("Turn off for a project copy asks first: Claude Code's stays, because other
     .getByRole("listitem")
     .filter({ hasText: /park.*pi copy/i });
   await expect(undone).toContainText("/reload");
+});
+
+test("a skill only in Claude Code's folder goes off and on for Grok Build Terminal, one of its readers", async ({
+  page,
+}) => {
+  await openSkillPage(page, "internal-runbook");
+  const grok = page.getByRole("switch", { name: "Global · Grok Build Terminal" });
+  const claude = page.getByRole("switch", { name: "Global · Claude Code copy" });
+  // Grok Build Desktop reads the folder too, but has no setting for one skill.
+  await expect(page.getByRole("switch", { name: "Global · Grok Build Desktop" })).toBeDisabled();
+
+  await grok.click();
+  const dialog = page.getByRole("dialog", {
+    name: "Turn off internal-runbook for Grok Build Terminal?",
+  });
+  await dialog.getByRole("button", { name: "Turn off for Grok Build Terminal" }).click();
+  await expect(grok).not.toBeChecked();
+  await expect(claude).toBeChecked();
+
+  await grok.click();
+  await expect(grok).toBeChecked();
 });

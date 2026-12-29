@@ -32,7 +32,7 @@ use crate::identity::{
     PARKED_ROOT_RELATIVE,
 };
 use crate::ops::{self, Operation, Outcome, ParkedCopy};
-use crate::ops_agent_switch::{plugin_refusal, Switch};
+use crate::ops_agent_switch::{plugin_refusal, Switch, SwitchPlan};
 use crate::ops_split::{is_whole_folder_link, split_body, split_target_root, AgentOffHook};
 use crate::ports::{MutationSession, OpContext, Runtime};
 
@@ -281,7 +281,8 @@ pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
 
 /// The copies that a skill's name can mean when it is turned `off`, or on,
 /// for `agent`: the ones its ID works for. One setting by name covers every
-/// global copy, so those count as one. Turning on means the copies parked
+/// global copy, and for most agents the project copies too, so those count as
+/// one. Turning on means the copies parked
 /// from the agent's folder and the ones its settings hide, if there are any.
 /// A plugin's skill has a setting of its own, so the name means that one only
 /// when the agent reads no other copy; its ID always works, if only to say
@@ -302,9 +303,19 @@ pub fn copies_to_switch<'a>(
     let is_global =
         |copy: &DeploymentDto| copy.root.scope == RootScope::Global && copy.plugin.is_none();
     if crate::harness_switch::has_setting_for(agent, true, false) {
-        let named = copies.iter().find(|copy| is_global(copy));
-        let named = named.map(|copy| copy.id.clone());
-        copies.retain(|copy| !is_global(copy) || Some(&copy.id) == named.as_ref());
+        let named = copies.iter().copied().find(|copy| is_global(copy));
+        let switch = named.and_then(|copy| Switch::find(rt, skill, copy, agent));
+        if let (Some(named), Some(switch), Some(facts)) =
+            (named, switch, rt.ports.catalog.get(agent))
+        {
+            let mut settings = SwitchPlan::new(off);
+            // A refused setting leaves the plan as it was; the change says why.
+            let _ = settings.add(rt, &switch);
+            copies.retain(|copy| {
+                copy.id == named.id
+                    || !is_global(copy) && settings.hides(rt, skill, copy, facts) != off
+            });
+        }
     }
     if off {
         return copies;

@@ -7,7 +7,7 @@ import type { AgentId, SplitCopy } from "@skill-studio/lib";
 import { perSkillLinkDeployment, universalDeployment } from "../../dev/harness/scanned-deployment";
 import { skill } from "../../dev/harness/skill-fixture";
 import { buildScopeGroups, rowMenu } from "./skill-location-status";
-import { SPLIT_HARNESSES, splitFolderRows, splitReaders } from "./skill-split-model";
+import { SPLIT_HARNESSES, splitFolderRows, splitKeepers, splitReaders } from "./skill-split-model";
 
 const UNIVERSAL = "/home/.agents/skills/find-bugs";
 
@@ -49,6 +49,14 @@ describe("split dialog model", () => {
     const readers = split?.action.kind === "split" ? split.action.readers : [];
     expect(readers).toContain("claude-code");
     expect(readers.every((harness) => SPLIT_HARNESSES.includes(harness))).toBe(true);
+  });
+
+  it("agents_not_picked_that_read_a_folder_with_a_copy_are_named_or_the_dialog_says_they_lose_the_skill", () => {
+    expect(splitKeepers(new Set<AgentId>(["claude-code"]), [])).toEqual(
+      expect.arrayContaining(["opencode", "cursor"]),
+    );
+    expect(splitKeepers(new Set<AgentId>(["pi"]), [])).toEqual([]);
+    expect(splitKeepers(new Set<AgentId>(["pi"]), ["codex"])).toEqual(["codex", "cursor"]);
   });
 
   it("split_is_not_offered_on_a_per_skill_link_row_or_the_user_could_split_from_a_link", () => {

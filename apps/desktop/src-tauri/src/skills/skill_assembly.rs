@@ -133,6 +133,28 @@ fn parked_origin_from_core(origin: &RootRef) -> ParkedOrigin {
     }
 }
 
+fn disabled_by_from_core(by: skill_studio_core::harness::DisabledBy) -> DisabledBy {
+    use skill_studio_core::harness::DisabledBy as Core;
+    match by {
+        Core::StudioMoved => DisabledBy::StudioMoved,
+        Core::CodexConfig => DisabledBy::CodexConfig,
+        Core::OpencodePermission => DisabledBy::OpencodePermission,
+        Core::ClaudeLinkRemoved => DisabledBy::ClaudeLinkRemoved,
+        Core::ClaudeSkillOverrides => DisabledBy::ClaudeSkillOverrides,
+        Core::PiSettings => DisabledBy::PiSettings,
+        Core::GrokConfig => DisabledBy::GrokConfig,
+    }
+}
+
+fn setting_of(agent: &CoreAgentId) -> Option<DisabledBy> {
+    match agent.as_str() {
+        CoreAgentId::CODEX => Some(DisabledBy::CodexConfig),
+        CoreAgentId::OPEN_CODE => Some(DisabledBy::OpencodePermission),
+        CoreAgentId::GROK_BUILD => Some(DisabledBy::GrokConfig),
+        _ => None,
+    }
+}
+
 fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
     let agent = agent_label_from_core(&dto.root, dto.harness.as_ref());
     // Typed frontmatter, not the stringified `frontmatter_fields`: the two
@@ -149,6 +171,17 @@ fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
         .plugin
         .as_ref()
         .is_some_and(|p| p.enabled == Some(false));
+    let disabled_by = dto
+        .disabled_by
+        .map(disabled_by_from_core)
+        .or(claude_plugin_disabled.then_some(DisabledBy::ClaudePluginDisabled))
+        .or_else(|| {
+            // The scan names a plugin copy's own agent as a reader.
+            let owner = dto.harness.as_ref()?;
+            dto.disabled_readers
+                .contains(owner)
+                .then(|| setting_of(owner))?
+        });
     Deployment {
         id: dto.id.as_str().to_string(),
         destination: destination_from_core(dto.destination),
@@ -178,28 +211,20 @@ fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
             .as_ref()
             .map(|p| p.to_string_lossy().to_string()),
         content_hash: dto.content_hash.clone(),
-        // Native disable mechanisms (Codex config, OpenCode permission,
-        // Claude link removed) are overlaid unconditionally after assembly
-        // in `skill_refresh::apply_skill_snapshot_overlays` - not scan
-        // facts. Only the "moved aside by Skill Studio" mechanism and the
-        // Claude Code plugin-enabled state are scan facts: `StudioMoved`
-        // wins when both apply, since it is set first here.
-        disabled: dto.studio_disabled || claude_plugin_disabled,
-        disabled_by: if dto.studio_disabled {
-            Some(DisabledBy::StudioMoved)
-        } else if claude_plugin_disabled {
-            Some(DisabledBy::ClaudePluginDisabled)
-        } else {
-            None
-        },
-        disabled_readers: Vec::new(),
+        disabled: disabled_by.is_some(),
+        disabled_by,
+        disabled_readers: dto
+            .disabled_readers
+            .iter()
+            .filter(|reader| Some(*reader) != dto.harness.as_ref())
+            .map(|reader| reader.as_str().to_string())
+            .collect(),
         disabling_config_files: Vec::new(),
         codex_implicit_invocation: None,
         shared_via_whole_dir_link: dto.shared_via_whole_dir_link,
         spec_violations: dto.spec_violations.clone(),
         invocation: invocation_policy_from(disable_model, user_invocable).0,
         parked_origin: dto.parked_origin.as_ref().map(parked_origin_from_core),
-        header_name: dto.frontmatter.as_ref().and_then(|f| f.name.clone()),
         agent,
     }
 }

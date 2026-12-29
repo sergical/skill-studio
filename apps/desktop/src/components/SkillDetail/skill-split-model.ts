@@ -4,7 +4,7 @@
 // it offers, which start checked, and which folders the split will write.
 // ============================================================================
 
-import { INSTALL_HARNESSES, agentDisplayName } from "@skill-studio/lib";
+import { FOLDERS_ALSO_READ, INSTALL_HARNESSES, agentDisplayName } from "@skill-studio/lib";
 import type { AgentId, SplitCopy } from "@skill-studio/lib";
 import type { ScopeGroup } from "./skill-location-status";
 
@@ -22,6 +22,24 @@ export function splitReaders(group: ScopeGroup): AgentId[] {
     if (row.kind === "reader" || row.kind === "link") reading.add(row.harness);
   }
   return SPLIT_HARNESSES.filter((harness) => reading.has(harness));
+}
+
+/** Agents with a real copy of their own in the scope, which a split leaves in place. */
+export function agentsWithOwnCopy(group: ScopeGroup | undefined): AgentId[] {
+  return (group?.rows ?? []).flatMap((row) => (row.kind === "copy" ? [row.harness] : []));
+}
+
+/** The agents not checked that still have the skill after the split: their own copy stays, or
+ * they also read the folder of an agent that has one. */
+export function splitKeepers(
+  checked: ReadonlySet<AgentId>,
+  withOwnCopy: readonly AgentId[],
+): AgentId[] {
+  const hasCopy = (agent: AgentId) => checked.has(agent) || withOwnCopy.includes(agent);
+  return SPLIT_HARNESSES.filter(
+    (agent) =>
+      !checked.has(agent) && (hasCopy(agent) || (FOLDERS_ALSO_READ.get(agent) ?? []).some(hasCopy)),
+  );
 }
 
 interface SplitFolderRow {

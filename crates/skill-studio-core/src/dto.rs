@@ -208,7 +208,8 @@ pub struct DeploymentDto {
     pub content_fingerprint: Option<Fingerprint>,
     /// Why the deployment is off, when it is.
     pub disabled_by: Option<DisabledBy>,
-    /// Readers of a universal deployment that have it disabled.
+    /// Agents other than the folder's own that read it and have this copy off.
+    /// A plugin copy names its own agent here.
     pub disabled_readers: Vec<AgentId>,
     /// Spec violations, verbatim messages.
     #[schemars(extend("x-untrusted" = true))]
@@ -1100,7 +1101,8 @@ pub struct UnparkOutcome {
 /// Request to split one Universal deployment into per-harness copies.
 ///
 /// Every harness in `harnesses` gets a real folder copy; every other
-/// harness that read the Universal folder loses the skill.
+/// harness that read the Universal folder loses the skill, unless it also
+/// reads a chosen harness's folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SplitRequest {
     /// The Universal deployment to split.

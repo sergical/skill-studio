@@ -1174,20 +1174,18 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .iter()
         .filter(|d| d.root.scope == entry.scope && d.plugin.is_none())
         .collect();
-    let mut agents = BTreeSet::new();
-    for deployment in &deployments {
-        match &deployment.root.kind {
-            RootKind::Harness(agent) | RootKind::Legacy(agent) => {
-                agents.insert(agent.as_str().to_string());
-            }
-            RootKind::Universal => agents.extend(
-                crate::ops_agent_off::readers(rt, skill, deployment)
-                    .iter()
-                    .map(|agent| agent.as_str().to_string()),
-            ),
-            RootKind::Parked | RootKind::PluginCache(_) => {}
-        }
-    }
+    let agents: BTreeSet<_> = rt
+        .ports
+        .catalog
+        .facts
+        .iter()
+        .filter(|facts| {
+            deployments
+                .iter()
+                .any(|copy| crate::ops_skill_links::agent_loads_copy(copy, facts))
+        })
+        .map(|facts| facts.id.to_string())
+        .collect();
     entry.agents = agents.into_iter().collect();
     entry.path = deployments
         .iter()

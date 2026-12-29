@@ -13,6 +13,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { z } from "zod";
 import {
   agentIdFromDeploymentLabel,
+  deploymentMatchesHarness,
   deploymentLabelFromAgentId,
   HARNESS_CATALOG,
   INSTALL_HARNESSES,
@@ -617,11 +618,11 @@ export function installMockTauri(
     });
   }
 
-  /** Whether `copy` is `agent`'s own, or the shared folder it reads. */
+  /** Whether `copy` is in a folder `agent` reads: its own, another agent's, or the shared one. */
   function readsCopy(item: InstalledSkill, copy: Deployment, agent: AgentId): boolean {
-    return (
-      agentIdFromDeploymentLabel(copy.agent) === agent || sharedReaders(item, copy).includes(agent)
-    );
+    return copy.agent === "shared"
+      ? sharedReaders(item, copy).includes(agent)
+      : deploymentMatchesHarness(copy, deploymentLabelFromAgentId(agent));
   }
 
   /** Whether a turn-off parks `copy`: a real copy in `agent`'s own folder, for an agent with no
@@ -766,7 +767,7 @@ export function installMockTauri(
       : undefined;
   }
 
-  /** Sets the agent's switch for the skill on its own folder, or as a reader of the shared one. A
+  /** Sets the agent's switch for the skill on its own folder, and as a reader of the others. A
    * plugin's copy has a switch of its own. */
   async function setAgentSwitch(
     item: InstalledSkill,
@@ -776,15 +777,18 @@ export function installMockTauri(
   ) {
     const found = AGENT_SWITCH_FILES.get(agent);
     if (!found) throw new Error(`harness: ${agent} has no switch`);
-    const own = item.deployments.some(
-      (d) => d.scope === "global" && !d.plugin && agentIdFromDeploymentLabel(d.agent) === agent,
-    );
     const next: InstalledSkill = {
       ...item,
       deployments: item.deployments.map((d) => {
-        if (copy.plugin ? d.id !== copy.id : d.plugin || d.scope !== "global") return d;
-        const config = off ? [{ agent, path: found.file }] : [];
-        if (copy.plugin || (own && agentIdFromDeploymentLabel(d.agent) === agent)) {
+        const covered = copy.plugin
+          ? d.id === copy.id
+          : !d.plugin && d.scope === "global" && readsCopy(item, d, agent);
+        if (!covered) return d;
+        const config = [
+          ...(d.disabling_config_files ?? []).filter((each) => each.agent !== agent),
+          ...(off ? [{ agent, path: found.file }] : []),
+        ];
+        if (agentIdFromDeploymentLabel(d.agent) === agent) {
           return {
             ...d,
             disabled: off,
@@ -792,15 +796,12 @@ export function installMockTauri(
             disabling_config_files: config,
           };
         }
-        if (!own && d.agent === "shared") {
-          const others = (d.disabled_readers ?? []).filter((each) => each !== agent);
-          return {
-            ...d,
-            disabled_readers: off ? [...others, agent] : others,
-            disabling_config_files: config,
-          };
-        }
-        return d;
+        const others = (d.disabled_readers ?? []).filter((each) => each !== agent);
+        return {
+          ...d,
+          disabled_readers: off ? [...others, agent] : others,
+          disabling_config_files: config,
+        };
       }),
     };
     await updateSkill(item.name, () => next);
