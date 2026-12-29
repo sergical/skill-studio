@@ -54,6 +54,9 @@ pub fn extras(rt: &Runtime, ctx: &OpContext, _: &ExtrasRequest) -> Result<Extras
         let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
         let home = &rt.scope.home.lexical;
         let mut entries = Vec::new();
+        // One file holds the home's servers and every project's, and it can be megabytes.
+        let claude_json_path = rt.scope.global_root_path(Path::new(".claude.json"));
+        let claude_json = read_config(&fs, &claude_json_path);
         for project in
             std::iter::once(None).chain(rt.scope.projects.iter().map(|p| Some(p.lexical.as_path())))
         {
@@ -99,15 +102,9 @@ pub fn extras(rt: &Runtime, ctx: &OpContext, _: &ExtrasRequest) -> Result<Extras
                             scan.config(&agent_dir.join("settings.local.json"), "", true);
                         }
                         if project.is_none() {
-                            scan.config(
-                                &rt.scope.global_root_path(Path::new(".claude.json")),
-                                "mcpServers",
-                                false,
-                            );
+                            scan.config_names(&claude_json_path, &claude_json, "mcpServers", false);
                         } else {
-                            scan.claude_project(
-                                &rt.scope.global_root_path(Path::new(".claude.json")),
-                            );
+                            scan.claude_project(&claude_json_path, &claude_json);
                             scan.config(&root.join(".mcp.json"), "mcpServers", false);
                         }
                     }
@@ -175,6 +172,39 @@ pub fn extras(rt: &Runtime, ctx: &OpContext, _: &ExtrasRequest) -> Result<Extras
     })
 }
 
+/// One config file as read from disk.
+enum ConfigFile {
+    Missing,
+    Unreadable,
+    Parsed(Value),
+}
+
+fn read_config(fs: &dyn ScopeFs, path: &Path) -> ConfigFile {
+    match fs.symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return ConfigFile::Missing,
+        _ => {}
+    }
+    let value = fs
+        .read_capped(path, 8 * 1024 * 1024)
+        .ok()
+        .and_then(|bytes| {
+            let text = std::str::from_utf8(&bytes).ok()?;
+            if path.extension().is_some_and(|e| e == "toml") {
+                toml::from_str::<toml::Value>(text)
+                    .ok()
+                    .and_then(|v| serde_json::to_value(v).ok())
+            } else {
+                jsonc_parser::parse_to_serde_value(text, &Default::default())
+                    .ok()
+                    .flatten()
+            }
+        });
+    match value {
+        Some(v) if v.is_object() => ConfigFile::Parsed(v),
+        _ => ConfigFile::Unreadable,
+    }
+}
+
 struct Reader<'a> {
     fs: &'a dyn ScopeFs,
     harness: &'a str,
@@ -201,39 +231,26 @@ impl Reader<'_> {
         });
     }
 
-    fn load(&mut self, path: &Path) -> Option<Value> {
-        match self.fs.symlink_metadata(path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
-            _ => {}
-        }
-        let value = self
-            .fs
-            .read_capped(path, 8 * 1024 * 1024)
-            .ok()
-            .and_then(|bytes| {
-                let text = std::str::from_utf8(&bytes).ok()?;
-                if path.extension().is_some_and(|e| e == "toml") {
-                    toml::from_str::<toml::Value>(text)
-                        .ok()
-                        .and_then(|v| serde_json::to_value(v).ok())
-                } else {
-                    jsonc_parser::parse_to_serde_value(text, &Default::default())
-                        .ok()
-                        .flatten()
-                }
-            });
-        match value {
-            Some(v) if v.is_object() => Some(v),
-            _ => {
+    /// The parsed file. An unreadable one adds an `unreadable` row to this scope.
+    fn parsed<'v>(&mut self, path: &Path, file: &'v ConfigFile) -> Option<&'v Value> {
+        match file {
+            ConfigFile::Missing => None,
+            ConfigFile::Unreadable => {
                 self.push(path, "config", None, 0, "unreadable");
                 None
             }
+            ConfigFile::Parsed(value) => Some(value),
         }
     }
 
     fn config(&mut self, path: &Path, mcp_key: &str, hooks: bool) {
-        if let Some(value) = self.load(path) {
-            self.names(path, &value, mcp_key, hooks);
+        let file = read_config(self.fs, path);
+        self.config_names(path, &file, mcp_key, hooks);
+    }
+
+    fn config_names(&mut self, path: &Path, file: &ConfigFile, mcp_key: &str, hooks: bool) {
+        if let Some(value) = self.parsed(path, file) {
+            self.names(path, value, mcp_key, hooks);
         }
     }
 
@@ -276,8 +293,8 @@ impl Reader<'_> {
         }
     }
 
-    fn claude_project(&mut self, path: &Path) {
-        if let Some(value) = self.load(path) {
+    fn claude_project(&mut self, path: &Path, file: &ConfigFile) {
+        if let Some(value) = self.parsed(path, file) {
             if let Some(config) = self
                 .project
                 .and_then(Path::to_str)

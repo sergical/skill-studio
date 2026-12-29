@@ -1,12 +1,13 @@
 // ============================================================================
 // Skill Studio - useSkillTurnOff
 // IPC side of the "Turn off for <Agent>" dialog: asks the backend whether the
-// turn-off would be refused, and runs it followed by a rescan.
+// turn-off would be refused, and runs it. The backend command publishes the
+// skill's new rows itself.
 // ============================================================================
 
 import { useEffect, useState } from "react";
 import type { AgentId, AgentOffCheck, LifecycleTarget } from "@skill-studio/lib";
-import { requestSkillRescan, turnOffCheck, turnOffForAgent } from "../lib/skill-api";
+import { turnOffCheck, turnOffForAgent } from "../lib/skill-api";
 
 /** `check` is `null` until the backend answers. A failed check reads as a refusal with no way out, so nothing is written blind. */
 export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId) {
@@ -36,7 +37,6 @@ export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId) {
 
   const turnOff = async () => {
     await turnOffForAgent(target, agent);
-    await requestSkillRescan();
   };
 
   return { check, turnOff };
