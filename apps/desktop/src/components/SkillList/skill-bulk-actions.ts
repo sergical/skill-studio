@@ -36,6 +36,7 @@ import {
   uniquePluginTargets,
   updatePluginTargets,
 } from "../../lib/skill-lifecycle-target";
+import { forkConflictHandOver } from "../../lib/fork-conflict-prompt";
 import { updateFailureText } from "../../lib/skill-command-error";
 import type { PluginInstallUpdater } from "../../lib/skill-lifecycle-target";
 import {
@@ -466,9 +467,10 @@ export function bulkActionToast(
       : `${changed} of ${skillCount(total)}`;
   const title = [`${pastTitle(action)} ${subject}`, ...parts].join(" · ");
   const conflictNote = conflictedSkillsNote(result.conflicted ?? []);
+  const handOver = forkConflictHandOver(result.conflicted);
   if (result.failed.length === 0) {
     return conflictNote
-      ? { type: "warning", title, message: conflictNote }
+      ? { type: "warning", title, message: conflictNote, ...handOver }
       : { type: "success", title };
   }
   const failureMessage = result.failed
@@ -478,5 +480,6 @@ export function bulkActionToast(
     type: changed > 0 || showCopies ? "warning" : "error",
     title,
     message: conflictNote ? `${failureMessage}. ${conflictNote}` : failureMessage,
+    ...handOver,
   };
 }

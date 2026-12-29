@@ -148,7 +148,9 @@ function useSkillLifecycleMutations(
           })
         : guard.requestUpdate(installed, {
             scopeTarget: updateAvailability.target,
-            onFinished: ({ success, error, alreadyCurrent }) => {
+            onFinished: ({ success, error, alreadyCurrent, failure }) => {
+              // The pull has its own message, with what to do next.
+              if (failure === "fork-pull") return;
               addToast(
                 success
                   ? {
