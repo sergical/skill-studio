@@ -1153,7 +1153,8 @@ fn pack_update_needs_one_source_or_all() {
 /// Fails if removing a pack starts `npx` once per skill, if a skill the CLI
 /// leaves behind, whole or as one agent's copy, is reported or recorded as
 /// removed or stops the others, or if one Undo does not bring the whole pack
-/// back or rewrites the skill that never changed.
+/// back, rewrites the skill that never changed, or writes the agent copy that
+/// is still whole in its read-only folder.
 #[test]
 fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
     let home = home("pack_remove_real");
@@ -1162,7 +1163,15 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
     }
     installed_from_pack(&home, "edited", EDITED_TREE);
     // The fake CLI leaves agent copies, as the real one does when it cannot delete one.
-    cursor_copy(&home, "c-copy-stays");
+    let cursor = cursor_copy(&home, "c-copy-stays")
+        .parent()
+        .unwrap()
+        .to_owned();
+    let set_mode = |mode| {
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(mode);
+        std::fs::set_permissions(&cursor, mode).unwrap();
+    };
+    set_mode(0o555);
     let cli = FakeSkillsCli::new(&home);
     *cli.keep_on_remove.lock().unwrap() = Some("b-stays");
     let rt = runtime(&home, cli.clone());
@@ -1240,6 +1249,7 @@ fn pack_remove_removes_clean_skills_with_undo_and_keeps_edited_ones() {
         inode_before,
         "Undo rewrote a skill that never changed"
     );
+    set_mode(0o755);
     std::fs::remove_dir_all(&home).ok();
 }
 
