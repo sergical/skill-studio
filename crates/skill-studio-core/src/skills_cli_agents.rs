@@ -135,6 +135,8 @@ const PROJECT_FOLDERS: &[&str] = &[
 /// The folders, relative to the home, of agents that now read the shared folder
 /// (`legacyGlobalSkillsDirs`). A removal or an update deletes `<folder>/<name>` in each only
 /// when it is a link to the shared copy; a real folder or another link stays.
+/// `.config/agents` and `.gemini/config` are here for Amp, Replit and the Antigravity CLI; a
+/// removal also clears them whole, for other agents.
 const GLOBAL_LINK_FOLDERS: &[&str] = &[
     ".augment/skills",
     ".autohand/skills",
@@ -143,6 +145,7 @@ const GLOBAL_LINK_FOLDERS: &[&str] = &[
     ".codestudio/skills",
     ".codex/skills",
     ".commandcode/skills",
+    ".config/agents/skills",
     ".config/crush/skills",
     ".config/devin/skills",
     ".config/goose/skills",
@@ -154,6 +157,7 @@ const GLOBAL_LINK_FOLDERS: &[&str] = &[
     ".factory/skills",
     ".firebender/skills",
     ".forge/skills",
+    ".gemini/config/skills",
     ".gemini/skills",
     ".grok/skills",
     ".jazz/skills",

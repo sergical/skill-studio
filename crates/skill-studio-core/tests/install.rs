@@ -882,6 +882,24 @@ fn skills_sh_project_install_with_one_served_harness_copies_into_its_folder_or_n
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: the user adds `core-*`, which the skills CLI takes for every skill that matches, or a
+/// name the CLI gives another folder. Fails if the CLI runs: it would overwrite folders, such as
+/// an edited `core-review`, that nothing checked or backed up.
+#[test]
+fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
+    let home = unique_temp_dir("install_skills_sh_pattern");
+    std::fs::create_dir_all(&home).unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    for name in ["core-*", "日本語 スキル"] {
+        let err = ops::install(&rt, &ctx(), &cli_request(name, InstallMethod::SkillsSh))
+            .expect_err("must be refused");
+        assert!(err.message.contains(name), "{err}");
+    }
+    assert!(spawner.recorded.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// `skills_sh_project_install_over_a_missing_project_path_names_it_before_spawning_npx_or_names_the_opaque_shell_error`:
 /// a project path that doesn't exist must fail before `npx` ever runs, with
 /// the path named in the error - otherwise the failure only ever surfaces

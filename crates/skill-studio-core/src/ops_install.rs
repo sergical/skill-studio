@@ -644,6 +644,23 @@ struct PreparedInstall {
     lock_undo: Option<LockRowUndo>,
 }
 
+/// Refuses a skill whose folder the skills CLI would name differently, or a pattern such as
+/// `core-*`, which it takes for every skill that matches: it would then write folders that were
+/// not checked for a copy of the user's or backed up. Case alone is no other folder on a Mac.
+fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
+    let folder = crate::ops_remove::cli_sanitize_name(&skill.0);
+    if folder.eq_ignore_ascii_case(&skill.0) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorCode::InvalidRequest,
+        format!(
+            "\"{}\" cannot be a skill's folder name, so nothing was installed. Name one skill by its folder name.",
+            skill.0
+        ),
+    ))
+}
+
 /// Plans `req` under the held lease, refuses an existing copy or a path out
 /// of the scope, and records its journal row - the backup of every path the
 /// plan writes and the inverse - before the first byte moves (F7).
@@ -656,6 +673,9 @@ fn prepare_install(
     checks: &InstallChecks,
     verified_revision: bool,
 ) -> Result<InstallPreparation, CoreError> {
+    if req.method == InstallMethod::SkillsSh {
+        refuse_a_name_the_cli_changes(&req.skill)?;
+    }
     let plan = plan_install_request(rt, fs, root, req)?;
     let mode = plan.mode;
     let (destination, written_paths) = checked_install_paths(rt, fs, &plan)?;

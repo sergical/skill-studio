@@ -142,8 +142,10 @@ impl ProcessSpawner for FakeNpxUpdateSpawner {
                 ),
             )
             .unwrap();
-            // Grok Build reads the shared folder: the real CLI drops its link.
-            std::fs::remove_file(cwd.join(".grok/skills").join(&skill)).ok();
+            // Grok Build and Amp read the shared folder: the real CLI drops their links.
+            for dir in [".grok/skills", ".config/agents/skills"] {
+                std::fs::remove_file(cwd.join(dir).join(&skill)).ok();
+            }
             for dir in &self.links_into {
                 let link = cwd.join(dir).join(&skill);
                 if link.symlink_metadata().is_err() {
@@ -1709,8 +1711,8 @@ fn undoing_a_dotagents_update_refuses_over_an_edited_sibling_and_force_keeps_the
 /// Flow: `alpha` has a shared copy and the user's own, different copy in
 /// Claude Code's folder; `npx skills update` rewrites both. Undo must bring
 /// the user's text back, and the links `npm install` made in the skill.
-/// The CLI also drops Grok Build's link to the shared copy, which must come
-/// back. Fails when only the shared copy was backed up, or when a link inside
+/// The CLI also drops Grok Build's and Amp's links to the shared copy, which
+/// must come back. Fails when only the shared copy was backed up, or when a link inside
 /// a backup stops the undo.
 #[test]
 fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_skill() {
@@ -1722,19 +1724,21 @@ fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_sk
     std::fs::create_dir_all(own.parent().unwrap()).unwrap();
     let mine = "---\nname: alpha\ndescription: mine\n---\nMy own steps.\n";
     std::fs::write(&own, mine).unwrap();
-    let grok = home.join(".grok/skills/alpha");
-    std::fs::create_dir_all(grok.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink("../../.agents/skills/alpha", &grok).unwrap();
+    let links = [".grok/skills/alpha", ".config/agents/skills/alpha"].map(|link| home.join(link));
+    for link in &links {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir_of(&home, "alpha"), link).unwrap();
+    }
     let npx = FakeNpxUpdateSpawner::new(home.clone(), "v2").copying_into(&[".claude/skills"]);
     let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(npx)));
     let outcome = ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap();
     assert_ne!(std::fs::read_to_string(&own).unwrap(), mine);
-    assert!(std::fs::symlink_metadata(&grok).is_err());
+    assert!(links.iter().all(|link| link.symlink_metadata().is_err()));
 
     undo(&rt, outcome.event_id, false).unwrap();
 
     assert_eq!(std::fs::read_to_string(&own).unwrap(), mine);
-    assert!(grok.join("SKILL.md").exists(), "Grok Build's link");
+    assert!(links.iter().all(|link| link.join("SKILL.md").exists()));
     assert_eq!(
         std::fs::read_link(bin.join("tsx")).unwrap(),
         PathBuf::from("../tsx/cli.mjs")

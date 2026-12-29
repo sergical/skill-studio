@@ -309,7 +309,7 @@ fn skills_cli_contract_agent_removal_paths() {
     std::fs::create_dir_all(&eve_home).unwrap();
     std::fs::write(eve_home.join("SKILL.md"), "not the CLI's").unwrap();
     let mut links = cli_unlink_targets(&c.home, &RootScope::Global, "a");
-    links.retain(|path| !legacy.contains(path));
+    links.retain(|path| !legacy.contains(path) && !installed.contains(path));
     for link in &links {
         std::fs::create_dir_all(link.parent().unwrap()).unwrap();
         std::os::unix::fs::symlink(c.home.join(".agents/skills/a"), link).unwrap();

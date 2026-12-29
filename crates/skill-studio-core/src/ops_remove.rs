@@ -286,9 +286,10 @@ pub(crate) fn cli_agent_folder_backups(
         folder_reals.push(real);
         backups.folders.push(path);
     }
-    backups.links.extend(cli_shared_links(
-        normalized, fs, scope, &name, removed, links,
-    )?);
+    let mut known = links.to_vec();
+    known.extend(backups.links.iter().map(|(link, _)| link.clone()));
+    let shared_links = cli_shared_links(normalized, fs, scope, &name, removed, &known)?;
+    backups.links.extend(shared_links);
     Ok(backups)
 }
 
