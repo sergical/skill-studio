@@ -2,7 +2,7 @@
 
 Tidy up your agent skills. `skill-studio` finds your skills across Claude Code, Codex, OpenCode, pi, Cursor, Grok Build and the shared `.agents` folder. It finds broken, duplicate and unused skills. You can undo most changes.
 
-It runs on macOS, on Apple silicon and Intel Macs. It starts on Node.js 18 or later. Adding, updating and removing skills needs Node.js 22.20 or later.
+It runs on macOS, on Apple silicon and Intel Macs. It needs Node.js 18 or later.
 
 ## Run it
 
