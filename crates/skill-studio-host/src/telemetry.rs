@@ -2978,15 +2978,17 @@ mod tests {
                 ));
                 let error = runtime
                     .run(Operation::Listing, &ctx, || {
-                        Err::<(), _>(skill_studio_core::error::CoreError::io(
-                            PRIVATE_PATH,
-                            std::io::Error::other(skill_studio_core::fsops::FsOpsError::Io {
-                                path: PRIVATE_PATH.into(),
-                                source: std::io::Error::from_raw_os_error(
-                                    rustix::io::Errno::MFILE.raw_os_error(),
-                                ),
-                            }),
-                        ))
+                        Err::<Vec<skill_studio_core::dto::EventDto>, _>(
+                            skill_studio_core::error::CoreError::io(
+                                PRIVATE_PATH,
+                                std::io::Error::other(skill_studio_core::fsops::FsOpsError::Io {
+                                    path: PRIVATE_PATH.into(),
+                                    source: std::io::Error::from_raw_os_error(
+                                        rustix::io::Errno::MFILE.raw_os_error(),
+                                    ),
+                                }),
+                            ),
+                        )
                     })
                     .expect_err("listing failed");
                 assert_eq!(error.code, ErrorCode::Io);

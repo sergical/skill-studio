@@ -1535,7 +1535,7 @@ pub struct OpRecord {
     pub correlation_id: CorrelationId,
     /// Whether it succeeded, and the error code if not.
     pub outcome: OpOutcome,
-    /// Whether its result reports a change ([`crate::ops::Outcome::changed`]).
+    /// Whether it changed something ([`crate::ops::Outcome::reports_change`]).
     pub changed: bool,
     /// Elapsed time and step timings, as filed through [`OpContext::record_timing`].
     /// Empty `steps` when the op failed before recording them.
@@ -1954,7 +1954,7 @@ impl Runtime {
                 operation,
                 correlation_id: ctx.correlation_id.clone(),
                 outcome,
-                changed: result.as_ref().is_ok_and(crate::ops::Outcome::changed),
+                changed: T::reports_change(&result),
                 timing: timing.clone(),
                 nested,
                 scanned_skill_counts,

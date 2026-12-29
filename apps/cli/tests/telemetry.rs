@@ -862,6 +862,21 @@ fn a_feature_is_counted_once_without_the_name_of_its_skill() {
     )
     .unwrap();
 
+    // A second skill that cannot be parked: its folder is read-only.
+    let locked = home.join(".codex/skills");
+    std::fs::create_dir_all(locked.join("locked")).unwrap();
+    std::fs::write(
+        locked.join("locked/SKILL.md"),
+        "---\nname: locked\ndescription: d\n---\n",
+    )
+    .unwrap();
+    let set_mode = |mode| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let features = || sink.counts("skill_studio.usage.feature_used", ["feature", "caller"]);
+    let row = |feature: &str| [feature, "claude-code"].map(str::to_owned);
+
     let check = ["turn-off", "private-name", "--agent", "codex", "--check"];
     let untrusted = [
         "add",
@@ -871,14 +886,22 @@ fn a_feature_is_counted_once_without_the_name_of_its_skill() {
         "--name",
         "private-tool",
     ];
-    for args in [
-        &check[..],
-        &untrusted,
-        &["park", "private-name"],
-        &["unpark", "private-name"],
-        &["park", "private-name"],
-    ] {
-        let output = run(home, args, &env);
+    for args in [&check[..], &untrusted] {
+        assert!(run(home, args, &env).status.success(), "{args:?}");
+    }
+    assert!(
+        features().is_empty(),
+        "a check and an install that asks for trust are not use"
+    );
+
+    set_mode(0o555);
+    let partial = run(home, &["park", "private-name", "locked"], &env);
+    set_mode(0o755);
+    assert!(!partial.status.success() && !skill.exists());
+    assert_eq!(features(), [row("park")], "one of the two was parked");
+
+    for args in [["unpark", "private-name"], ["park", "private-name"]] {
+        let output = run(home, &args, &env);
         assert!(
             output.status.success(),
             "{args:?}: {}",
@@ -886,11 +909,10 @@ fn a_feature_is_counted_once_without_the_name_of_its_skill() {
         );
     }
 
-    let row = |feature: &str| [feature, "claude-code"].map(str::to_owned);
     assert_eq!(
-        sink.counts("skill_studio.usage.feature_used", ["feature", "caller"]),
+        features(),
         [row("park"), row("unpark")],
-        "a check and an install that asks for trust are not use, and a second park in the week is not counted"
+        "a second park in the week is not counted"
     );
     let sent = serde_json::to_string(&*sink.metrics.lock().unwrap()).unwrap();
     assert!(!sent.contains("private-name"), "{sent}");

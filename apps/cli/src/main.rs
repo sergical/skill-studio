@@ -3307,7 +3307,11 @@ fn run_outdated(
 /// `.agents/skills` quarantine directory is swept the next time that
 /// project's own `remove` runs.
 fn run_sweep_quarantine(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
-    let rt = match build_runtime_write::<()>(scope, Operation::SweepQuarantine, json) {
+    let rt = match build_runtime_write::<ops::QuarantineSwept>(
+        scope,
+        Operation::SweepQuarantine,
+        json,
+    ) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
