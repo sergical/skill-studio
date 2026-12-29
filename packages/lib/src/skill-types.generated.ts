@@ -3867,19 +3867,30 @@ export interface BulkTargetResult {
   event_id: string | null;
 }
 /**
- * Whether one update target's installed folder differs from what the
- * install recorded, so the UI can warn before Update overwrites the edit.
+ * Whether an update of one target would replace edits, so the UI can ask
+ * first.
  */
 export interface LocalEditsDto {
   /**
-   * True only when the check ran and the folder differs from the lock hash.
+   * True when the update would replace edits, or files that could not be
+   * compared with their source.
    */
   edited: boolean;
   /**
-   * False when the check could not run (no lock hash, project scope, a
-   * dotagents or other owner, an unreadable folder); `edited` is then false.
+   * False when Update does not take this target, so nothing was compared;
+   * `edited` is then false.
    */
   checked: boolean;
+  /**
+   * Everything the update would replace, without a final period. Set when
+   * that is more than edits to the skill itself: a dotagents update
+   * rewrites all its skills.
+   */
+  reason?: string | null;
+  /**
+   * True when no edit was found but some files could not be compared.
+   */
+  unsure?: boolean;
   /**
    * The folders an update of this target replaces, as they are now. Update
    * takes them back as its `approved_folders` and refuses a folder that is

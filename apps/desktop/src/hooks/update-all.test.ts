@@ -513,6 +513,46 @@ describe("updateAllOutdatedSkills with plugin updates", () => {
     expect(tally).toMatchObject({ skillsAttempted: 1, skillsSucceeded: 1, failures: 0 });
   });
 
+  it("update_all_updates_a_forks_outdated_project_copy_and_pulls_the_fork_only_when_it_is_outdated", async () => {
+    const projectOwner = "owner:v1/project/%2Fp/forked";
+    const projectUpdate = { owner_id: projectOwner, latest_commit: "next", latest_commit_at: null };
+    const projectCopy: Deployment = {
+      ...canonicalDeployment,
+      id: "dep:project",
+      owner_kind: "skills-sh",
+      owner_id: projectOwner,
+      scope: "project",
+      project_path: "/p",
+      path: "/p/.agents/skills/forked",
+    };
+    for (const forkOutdated of [false, true]) {
+      let pulls = 0;
+      const updatedOwners: (string | null | undefined)[] = [];
+      const updates = [...(forkOutdated ? forkSkill.update_owners : []), projectUpdate];
+      const tally = await updateAllOutdatedSkills(
+        [
+          {
+            ...forkSkill,
+            deployments: [canonicalDeployment, projectCopy],
+            update_owner_ids: updates.map((update) => update.owner_id),
+            update_owners: updates,
+          },
+        ],
+        async () => {
+          pulls += 1;
+          return pulledResult;
+        },
+        async (targets) => {
+          updatedOwners.push(...targets.map((target) => target.owner_id));
+          return succeedAll(["forked"]);
+        },
+      );
+      expect(updatedOwners).toEqual([projectOwner]);
+      expect(pulls).toBe(forkOutdated ? 1 : 0);
+      expect(tally).toMatchObject({ failures: 0, succeeded: pulls + 1, updated: ["forked"] });
+    }
+  });
+
   it("update_all_still_updates_the_plugin_of_a_fork_whose_pull_failed", async () => {
     const plugins: string[] = [];
     const tally = await updateAllOutdatedSkills(

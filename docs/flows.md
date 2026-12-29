@@ -242,6 +242,9 @@ writes: an agent's own copy that differs from the shared copy, or a dotagents
 skill in the same scope that is known to be edited. dotagents updates every
 skill of a scope at once, so an update by name skips a dotagents skill unless
 all of them are named. An edit saved after the plan stops that skill's update.
+The app asks instead of skipping: its Update buttons make the same comparison
+(`ops::update_losses`) and name every edit the update would replace
+(`apps/desktop/e2e/update-all.e2e.ts`).
 
 `skill-studio update <name>`, `update --all` and `pack update` run the same
 plan. With `--all`, each git source is read first, and a skill whose source has

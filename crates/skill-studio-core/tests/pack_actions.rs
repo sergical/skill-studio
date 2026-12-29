@@ -12,7 +12,9 @@ use skill_studio_core::dto::RestoreRequest;
 use skill_studio_core::dto::{InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest};
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, RootScope, SkillDestination, SkillName};
+use skill_studio_core::identity::{
+    AgentId, CorrelationId, ProjectRef, RootScope, SkillDestination, SkillName,
+};
 use skill_studio_core::install_tools;
 use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
 use skill_studio_core::ops_invocation::{self, InvocationRequest};
@@ -20,10 +22,10 @@ use skill_studio_core::pack::{PackRemote, RemoteError, RemotePack, RemoteSkill};
 use skill_studio_core::pack::{PackShowRequest, RemoteState};
 use skill_studio_core::pack_action::{
     PackActionReport, PackAddRequest, PackRemoveRequest, PackStepState, PackSwitchSourceRequest,
-    PackUpdateRequest,
+    PackUpdateRequest, EDITED,
 };
 use skill_studio_core::ports::{
-    CancelToken, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
+    CancelToken, OpContext, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
 };
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -945,6 +947,212 @@ fn pack_update_keeps_an_edited_dotagents_skill_until_asked_to_overwrite_it() {
         "{asked:?}"
     );
     assert_eq!(cli.calls().len(), 1, "{:?}", cli.calls());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a person clicks Update in the app on dotagents' `foo` and on a
+/// project's `beta` after they edited `beta` and `foo`'s sibling `bar`.
+/// Expectation: the app hears of both edits before anything runs, in the words
+/// a pack update skips a skill with, and of none once the text is as published.
+/// Failure means the app's Update replaces a person's text without a question.
+#[test]
+fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
+    let home = home("update_losses");
+    let project = home.join("proj");
+    let siblings = ["bar", "s1", "s2", "s3", "s4", "s5"];
+    let owned: Vec<_> = std::iter::once("foo").chain(siblings).collect();
+    for skill in &owned {
+        write_skill(&home, skill);
+    }
+    let rows: Vec<_> = owned.iter().map(|skill| (*skill, "other/pack")).collect();
+    dotagents_owns(&home, &rows);
+    write_skill(&project, "beta");
+    let beta = project.join(".agents/skills/beta");
+    std::fs::write(beta.join("SKILL.md"), "---\nname: beta\ndescription: >-\n  A pack\n  skill.\nuser-invocable: true\nmetadata:\n  version: 1.0\n  build: 007\n---\n\nBody.\n").unwrap();
+    let hash = skill_studio_core::pack::skills_cli_folder_hash(&RealFs::new(), &beta).unwrap();
+    let row = serde_json::json!({"source": "owner/pack", "sourceType": "github", "computedHash": hash, "subagents": ["", "Eve Helper"]});
+    let lock = serde_json::json!({"version": 1, "skills": {"beta": row}});
+    // The skills CLI also writes the Eve subagents it recorded, with a header of its own.
+    let eve = project.join("agent/subagents/eve-helper/skills/beta");
+    std::fs::create_dir_all(&eve).unwrap();
+    let as_written =
+        "---\nname: beta\ndescription: A pack skill.\nmetadata:\n  version: 1\n  build: 7\n---\nBody.\n";
+    std::fs::write(eve.join("SKILL.md"), as_written).unwrap();
+    std::fs::write(project.join("skills-lock.json"), lock.to_string()).unwrap();
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let rt = runtime_in(&scope, &home, FakeSkillsCli::new(&home));
+    let request = |skill: &str, method, scope| skill_studio_core::dto::UpdateRequest {
+        skill: SkillName(skill.into()),
+        method,
+        scope,
+        files: Vec::new(),
+        source: None,
+        ref_pin: None,
+        expected_folders: None,
+    };
+    let requests = [
+        request("foo", InstallMethod::Dotagents, RootScope::Global),
+        request("s5", InstallMethod::Dotagents, RootScope::Global),
+        request(
+            "beta",
+            InstallMethod::SkillsSh,
+            RootScope::Project(ProjectRef(project.clone())),
+        ),
+    ];
+    let reasons = |requests: &[_]| {
+        let losses = ops::update_losses(&rt, &ctx(), requests).unwrap();
+        losses
+            .into_iter()
+            .map(|loss| loss.reasons)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(reasons(&requests), [const { Vec::<String>::new() }; 3]);
+    let eve_copy = "the copy in ~/proj/agent/subagents/eve-helper/skills/beta is not the same as the shared one, and this would overwrite it";
+    for (theirs, mine) in [
+        ("Body.", "Mine."),
+        ("A pack", "My"),
+        ("version: 1", "version: 2"),
+        ("build: 7", "build: \"007\""),
+        ("name: beta", "name: beta\nuser-invocable: true"),
+    ] {
+        std::fs::write(eve.join("SKILL.md"), as_written.replace(theirs, mine)).unwrap();
+        assert_eq!(reasons(&requests)[2], [eve_copy], "{mine}");
+    }
+
+    let shared = home.join(".agents/skills");
+    for skill in siblings
+        .map(|name| shared.join(name))
+        .into_iter()
+        .chain([beta])
+    {
+        let file = skill.join("SKILL.md");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, text + "Mine.\n").unwrap();
+    }
+    let [foo, s5, beta] = &reasons(&requests)[..] else {
+        panic!("one answer per request")
+    };
+    assert!(
+        foo.len() == 1 && foo[0].ends_with("the local edits in bar, s1, s2, s3, s4, s5"),
+        "{foo:?}"
+    );
+    assert_eq!(s5, foo, "one install, one reason");
+    assert_eq!(beta, &[EDITED, eve_copy]);
+
+    // A lock file that no update of `foo` touches cannot stop it.
+    std::fs::write(project.join("skills-lock.json"), "{ broken").unwrap();
+    assert_eq!(&reasons(&requests[..1])[0], foo);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a person clicks Update on a global skill that three agents hold as
+/// real copies with other text, one of them Gemini, whose copy the skills CLI
+/// leaves alone; then they also edit the shared copy.
+/// Failure means the question names one copy and the update also replaces
+/// another, or it warns about a copy that stays.
+#[test]
+fn the_app_names_every_agent_copy_an_update_replaces_and_no_other() {
+    let home = home("update_losses_copies");
+    write_skill(&home, "alpha");
+    let shared = home.join(".agents/skills/alpha");
+    let hash = tree_hash_ignoring_junk(&RealFs::new(), &shared).unwrap();
+    installed_from_pack(&home, "alpha", &hash);
+    for agent in [".claude", ".codeium/windsurf", ".gemini"] {
+        let copy = home.join(agent).join("skills/alpha");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("SKILL.md"), format!("Text for {agent}.\n")).unwrap();
+    }
+    let rt = runtime(&home, FakeSkillsCli::new(&home));
+    let request = skill_studio_core::dto::UpdateRequest {
+        skill: SkillName("alpha".into()),
+        method: InstallMethod::SkillsSh,
+        scope: RootScope::Global,
+        files: Vec::new(),
+        source: None,
+        ref_pin: None,
+        expected_folders: None,
+    };
+    let reasons = || {
+        let losses = ops::update_losses(&rt, &ctx(), std::slice::from_ref(&request)).unwrap();
+        losses[0].reasons.clone()
+    };
+    let copies = "the copies in ~/.claude/skills/alpha, ~/.codeium/windsurf/skills/alpha are not the same as the shared one, and this would overwrite them";
+    assert_eq!(reasons(), [copies]);
+
+    std::fs::write(shared.join("SKILL.md"), "Mine.\n").unwrap();
+    assert_eq!(reasons(), [EDITED, copies]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Saves an edit when the check asks for the `after`th time whether to stop.
+struct EditDuringCheck {
+    file: PathBuf,
+    after: usize,
+    asked: std::sync::atomic::AtomicUsize,
+}
+
+impl CancelToken for EditDuringCheck {
+    fn is_cancelled(&self) -> bool {
+        if self.asked.fetch_add(1, Ordering::SeqCst) == self.after {
+            std::fs::write(&self.file, "My own text.\n").unwrap();
+        }
+        false
+    }
+}
+
+/// Flow: a person saves an edit while the app checks what an update would
+/// replace, at any point of the check.
+/// Failure: the check calls the skill clean from the old text and hands back
+/// the new text as approved, so the update replaces it without a question.
+#[test]
+fn an_edit_saved_while_the_app_checks_is_never_approved_unseen() {
+    let home = home("edit_during_check");
+    let project = home.join("proj");
+    write_skill(&project, "beta");
+    write_skill(&home, "alpha");
+    let folder = home.join(".agents/skills/alpha");
+    let hash_now = || tree_hash_ignoring_junk(&RealFs::new(), &folder).unwrap();
+    let installed = hash_now();
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let rt = runtime_in(&scope, &home, FakeSkillsCli::new(&home));
+    let requests = [
+        ("alpha", RootScope::Global),
+        ("beta", RootScope::Project(ProjectRef(project))),
+    ]
+    .map(|(skill, scope)| skill_studio_core::dto::UpdateRequest {
+        skill: SkillName(skill.into()),
+        method: InstallMethod::SkillsSh,
+        scope,
+        files: Vec::new(),
+        source: None,
+        ref_pin: None,
+        expected_folders: None,
+    });
+    for after in 0.. {
+        installed_from_pack(&home, "alpha", &installed);
+        let edit = Arc::new(EditDuringCheck {
+            file: folder.join("SKILL.md"),
+            after,
+            asked: Default::default(),
+        });
+        let ctx = OpContext::with_cancel(CorrelationId("edit".into()), edit.clone());
+        let losses = ops::update_losses(&rt, &ctx, &requests).unwrap();
+        if edit.asked.load(Ordering::SeqCst) <= after {
+            assert!(after > 1, "the check never let the edit in");
+            break;
+        }
+        let approved = &losses[0].folders[0].tree_hash;
+        assert!(
+            !losses[0].reasons.is_empty() || *approved != hash_now(),
+            "an edit at point {after} was approved unseen"
+        );
+    }
     std::fs::remove_dir_all(&home).ok();
 }
 

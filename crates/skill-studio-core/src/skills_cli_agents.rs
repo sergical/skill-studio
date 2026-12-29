@@ -4,6 +4,7 @@
 //! not. `ops::remove` backs up each of these before the CLI runs, so Undo can bring back a
 //! folder or link Skill Studio does not scan.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::identity::RootScope;
@@ -247,4 +248,128 @@ pub fn cli_removal_targets(
         }
     }
     targets
+}
+
+/// Every `<agent skills folder>/<name>` `npx skills update` can write in `scope`. For a global
+/// update that leaves out the folder of an agent that reads the shared one: the CLI writes only
+/// the shared copy for it (`readsCanonicalGlobally` in skills CLI 1.8.1). A project update also
+/// writes the Eve subagents that the skill's `skills-lock.json` row names.
+pub(crate) fn cli_update_targets(
+    fs: &dyn crate::ports::ScopeFs,
+    runtime_scope: &crate::scope::NormalizedScope,
+    scope: &RootScope,
+    name: &str,
+) -> Vec<PathBuf> {
+    let folder = |&(agent, global, project_folder): &(&str, Option<&str>, &str)| match scope {
+        RootScope::Global => {
+            let reads_shared =
+                project_folder == ".agents/skills" && !agent.starts_with("antigravity");
+            let global = global.filter(|_| !reads_shared)?;
+            Some(runtime_scope.global_root_path(Path::new(global)))
+        }
+        RootScope::Project(project) => Some(project.0.join(project_folder)),
+    };
+    let subagents = match scope {
+        RootScope::Global => Vec::new(),
+        RootScope::Project(project) => recorded_eve_subagent_folders(fs, &project.0, name),
+    };
+    let folders = AGENTS.iter().filter_map(folder).chain(subagents);
+    folders.map(|folder| folder.join(name)).collect()
+}
+
+/// The skills folder of each Eve subagent recorded for the skill `name`. The CLI records the
+/// root agent as an empty name; its folder is in [`AGENTS`]. A lock that cannot be read gives
+/// none: the CLI then refuses to update.
+fn recorded_eve_subagent_folders(
+    fs: &dyn crate::ports::ScopeFs,
+    project: &Path,
+    name: &str,
+) -> Vec<PathBuf> {
+    use crate::{lock_file, ops_remove::cli_sanitize_name};
+    let lock = lock_file::project_lock_file_path(project);
+    let rows = lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock);
+    rows.unwrap_or_default()
+        .iter()
+        .filter(|(skill, _)| cli_sanitize_name(skill) == name)
+        .filter_map(|(_, row)| row["subagents"].as_array())
+        .flatten()
+        .filter_map(|subagent| subagent.as_str().filter(|subagent| !subagent.is_empty()))
+        .map(|subagent| {
+            let folder = project.join("agent/subagents");
+            folder.join(cli_sanitize_name(subagent)).join("skills")
+        })
+        .collect()
+}
+
+/// A header value; every number is a float, since the CLI writes `1.0` back as `1`.
+#[derive(PartialEq, serde::Deserialize)]
+#[serde(untagged)]
+enum HeaderValue {
+    Null,
+    Bool(bool),
+    #[serde(deserialize_with = "exact_number")]
+    Number(f64),
+    Text(String),
+    List(Vec<Self>),
+    Map(BTreeMap<String, Self>),
+}
+
+/// Fails for a number so large that two different ones are the same float.
+fn exact_number<'de, D: serde::Deserializer<'de>>(value: D) -> Result<f64, D::Error> {
+    let number = <f64 as serde::Deserialize>::deserialize(value)?;
+    if number.abs() < 9_007_199_254_740_992.0 {
+        Ok(number)
+    } else {
+        Err(serde::de::Error::custom("not an exact number"))
+    }
+}
+
+/// `Some(true)` when `copy` is an Eve folder's copy of `shared` as the CLI wrote it. For Eve it
+/// keeps six header keys of `SKILL.md`, writes them again as YAML, and drops one blank line
+/// before the body (`stripIgnoredEveFrontmatter` in skills CLI 1.8.1).
+pub(crate) fn is_untouched_eve_copy(
+    fs: &dyn crate::ports::ScopeFs,
+    shared: &Path,
+    copy: &Path,
+) -> Option<bool> {
+    let project = shared.ancestors().nth(3)?;
+    let folder = copy.parent()?.strip_prefix(project).ok()?.to_str()?;
+    let folder: Vec<&str> = folder.split('/').collect();
+    if !matches!(
+        folder[..],
+        ["agent", "skills"] | ["agent", "subagents", _, "skills"]
+    ) {
+        return None;
+    }
+    let without_line = |text: &str| {
+        let rest = text.strip_prefix("\r\n").or(text.strip_prefix('\n'));
+        rest.unwrap_or(text).to_string()
+    };
+    let read = |dir: &Path| {
+        let bytes = fs.read_capped(&dir.join("SKILL.md"), crate::ops::SKILL_MD_MAX_BYTES);
+        let text = String::from_utf8(bytes.ok()?).ok()?;
+        let fenced = text.trim_start_matches('\u{feff}').strip_prefix("---");
+        let fenced = fenced.filter(|rest| rest.starts_with('\n') || rest.starts_with("\r\n"));
+        let Some((header, body)) = fenced.and_then(|rest| rest.split_once("\n---")) else {
+            return Some((BTreeMap::new(), text));
+        };
+        let header: Option<BTreeMap<String, HeaderValue>> =
+            crate::yaml::from_str_as_skills_cli(header).ok()?;
+        Some((header.unwrap_or_default(), without_line(body)))
+    };
+    let (mut header, body) = read(shared)?;
+    header.retain(|key, value| match key.as_str() {
+        "name" | "description" | "license" => matches!(value, HeaderValue::Text(_)),
+        "version" => matches!(value, HeaderValue::Text(_) | HeaderValue::Number(_)),
+        "metadata" => matches!(value, HeaderValue::Map(_)),
+        key => key == "compatibility",
+    });
+    // The CLI writes the file anew, so it never runs.
+    let mode = fs.symlink_metadata(&copy.join("SKILL.md")).ok()?.mode;
+    if mode.is_some_and(|mode| mode & 0o111 != 0) {
+        return Some(false);
+    }
+    let no_skill_md = [("SKILL.md".into(), None)].into();
+    let others = |dir| crate::tree_hash::tree_hash_with_stand_ins(fs, dir, &no_skill_md).ok();
+    Some(read(copy)? == (header, without_line(&body)) && others(shared)? == others(copy)?)
 }
