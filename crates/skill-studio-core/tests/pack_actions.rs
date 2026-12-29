@@ -1724,6 +1724,15 @@ fn pack_switch_source_moves_clean_skills_to_the_fork_and_keeps_the_original() {
     assert!(cli.calls().is_empty(), "a dry run ran {:?}", cli.calls());
     assert_eq!(pack_originals(&home), serde_json::Value::Null);
 
+    // The CLI would also install the skill that the address names, over an edited copy.
+    let named = switch("owner/pack", "me/fork#main@edited", false);
+    let report = ops::pack_switch_source(&rt, &ctx(), &named).unwrap();
+    assert_eq!(
+        states(&report),
+        [("alpha".into(), "skipped"), ("edited".into(), "skipped")]
+    );
+    assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
+
     let report =
         ops::pack_switch_source(&rt, &ctx(), &switch("owner/pack", "me/fork", false)).unwrap();
     assert_eq!(

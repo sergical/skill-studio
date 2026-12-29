@@ -664,6 +664,28 @@ fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
     ))
 }
 
+/// A folder beside a planned path whose name the CLI takes for `skill`. It ignores case and reads
+/// `_` as `-`, then writes the folder that the pack's own name gives: `core_test` for `core-test`.
+fn folder_the_cli_takes_for(
+    fs: &dyn ScopeFs,
+    planned: &[PathBuf],
+    skill: &SkillName,
+) -> Option<PathBuf> {
+    let as_the_cli_reads = |name: &str| {
+        let words: Vec<&str> = name.split('_').filter(|word| !word.is_empty()).collect();
+        words.join("-").to_lowercase()
+    };
+    let wanted = as_the_cli_reads(&skill.0);
+    planned
+        .iter()
+        .filter_map(|path| path.parent())
+        .find_map(|dir| {
+            let entries = fs.read_dir(dir).ok()?;
+            let mut names = entries.into_iter().map(|entry| entry.name);
+            Some(dir.join(names.find(|name| as_the_cli_reads(name) == wanted)?))
+        })
+}
+
 fn a_copy_exists(path: &Path) -> CoreError {
     CoreError::new(
         ErrorCode::InvalidRequest,
@@ -675,6 +697,7 @@ fn a_copy_exists(path: &Path) -> CoreError {
 /// The skill that `source` itself names, as in `owner/repo@core-test`, read the way the skills
 /// CLI reads it: the CLI installs it as well as the skills in `--skill`. A version or a commit
 /// after the `@` is a pin, not a skill.
+#[allow(clippy::expect_used)]
 fn skill_in_the_source(source: &str) -> Option<String> {
     static SHORTHAND: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^[^/:]+/[^/@:]+@([^:]+)$").expect("a fixed pattern"));
@@ -698,15 +721,18 @@ fn skill_in_the_source(source: &str) -> Option<String> {
     (!is_pin).then(|| named[1].to_string())
 }
 
-/// Refuses a source that names another skill than `req` does, or a pattern: the CLI would write
-/// folders that were not checked for a copy of the user's or backed up.
+/// The skill or pattern that `source` names when it is not `skill`: the CLI would write folders
+/// that were not checked for a copy of the user's or backed up.
+pub(crate) fn another_skill_in_the_source(source: &str, skill: &str) -> Option<String> {
+    skill_in_the_source(source).filter(|named| !named.eq_ignore_ascii_case(skill))
+}
+
 fn refuse_another_skill_in_the_source(req: &InstallRequest) -> Result<(), CoreError> {
-    let Some(named) = req.source.as_deref().and_then(skill_in_the_source) else {
+    let source = req.source.as_deref();
+    let Some(named) = source.and_then(|source| another_skill_in_the_source(source, &req.skill.0))
+    else {
         return Ok(());
     };
-    if named.eq_ignore_ascii_case(&req.skill.0) {
-        return Ok(());
-    }
     Err(CoreError::new(
         ErrorCode::InvalidRequest,
         format!(
@@ -755,12 +781,7 @@ fn prepare_install(
         return Err(a_copy_exists(existing));
     }
     if req.method == InstallMethod::SkillsSh {
-        // The CLI writes `Review` as `review`, which is another folder on a case-sensitive disk.
-        let folder = crate::ops_remove::cli_sanitize_name(&req.skill.0);
-        let mut cli_paths = written_paths
-            .iter()
-            .map(|path| path.with_file_name(&folder));
-        if let Some(existing) = cli_paths.find(|path| fs.symlink_metadata(path).is_ok()) {
+        if let Some(existing) = folder_the_cli_takes_for(fs, &written_paths, &req.skill) {
             return Err(a_copy_exists(&existing));
         }
     }

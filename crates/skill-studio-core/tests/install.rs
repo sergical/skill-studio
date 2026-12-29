@@ -907,12 +907,13 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
         let err = ops::install(&rt, &ctx(), &req).expect_err(source);
         assert!(err.message.contains("source address"), "{source}: {err}");
     }
-    let mine = home.join(".agents/skills/review/SKILL.md");
-    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
-    std::fs::write(&mine, "my own copy").unwrap();
-    ops::install(&rt, &ctx(), &cli_request("Review", InstallMethod::SkillsSh))
-        .expect_err("the CLI writes `Review` over `review`");
-    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own copy");
+    for (mine, asked) in [("review", "Review"), ("core_test", "core-test")] {
+        let mine = home.join(".agents/skills").join(mine).join("SKILL.md");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "my own copy").unwrap();
+        ops::install(&rt, &ctx(), &cli_request(asked, InstallMethod::SkillsSh)).expect_err(asked);
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own copy");
+    }
     assert!(spawner.recorded.lock().unwrap().is_empty());
     std::fs::remove_dir_all(&home).ok();
 }
