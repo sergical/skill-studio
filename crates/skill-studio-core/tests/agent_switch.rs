@@ -12,7 +12,7 @@ use std::sync::Arc;
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
 use skill_studio_core::dto::{
-    AgentOffRequest, Completeness, DeploymentDto, OpenSessions, RestoreRequest, ScanRequest,
+    AgentOffRequest, Completeness, OpenSessions, RestoreRequest, ScanRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
@@ -131,29 +131,38 @@ fn hidden_from(rt: &Runtime) -> Vec<String> {
 }
 
 fn skill_hidden_from(rt: &Runtime, name: &str) -> Vec<String> {
-    let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
-    let copies: Vec<DeploymentDto> = inventory
-        .skills
-        .into_iter()
-        .filter(|skill| skill.name.0 == name)
-        .flat_map(|skill| skill.deployments)
-        .collect();
-    let mut agents: Vec<String> = copies
-        .iter()
-        .flat_map(|copy| {
-            let own = copy
-                .disabled_by
-                .and(copy.harness.as_ref())
-                .map(ToString::to_string);
-            copy.disabled_readers
-                .iter()
-                .map(ToString::to_string)
-                .chain(own)
-        })
-        .collect();
+    let copies = agents_hidden_per_copy(rt, name).into_iter();
+    let mut agents: Vec<String> = copies.flat_map(|(_, agents)| agents).collect();
     agents.sort();
     agents.dedup();
     agents
+}
+
+/// The path of each copy of the skill `name`, and the agents whose own
+/// settings hide that one.
+fn agents_hidden_per_copy(rt: &Runtime, name: &str) -> Vec<(PathBuf, Vec<String>)> {
+    let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
+    let skills = inventory.skills.into_iter();
+    skills
+        .filter(|skill| skill.name.0 == name)
+        .flat_map(|skill| skill.deployments)
+        .map(|copy| {
+            let own = copy.disabled_by.and(copy.harness);
+            let agents = copy.disabled_readers.iter().chain(&own);
+            (copy.path, agents.map(ToString::to_string).collect())
+        })
+        .collect()
+}
+
+/// The paths among `folders` where a setting of `agent` hides `alpha`.
+fn alpha_hidden_in<'a>(rt: &Runtime, agent: &str, folders: &[&'a Path]) -> Vec<&'a Path> {
+    let copies = agents_hidden_per_copy(rt, "alpha");
+    let is_hidden = |folder: &&&Path| {
+        let path = folder.join("skills/alpha");
+        let mut copies = copies.iter();
+        copies.any(|(at, agents)| *at == path && agents.iter().any(|by| by == agent))
+    };
+    folders.iter().filter(is_hidden).copied().collect()
 }
 
 fn undo_id(answer: &WriteAnswer) -> String {
@@ -410,6 +419,9 @@ fn a_skill_only_in_cursors_folder_goes_off_for_grok_build_but_not_for_cursor_alo
         write_in(&home, &format!("{folder}/SKILL.md"), text);
     }
     agent_writes::turn_off(&rt, &ctx(), &request("grok-build")).unwrap();
+    let both = [home.join(".cursor"), home.join(".agents")];
+    let both = both.each_ref().map(PathBuf::as_path);
+    assert_eq!(alpha_hidden_in(&rt, "grok-build", &both), both);
     assert_eq!(hidden_from(&rt), ["grok-build"]);
     std::fs::remove_dir_all(&home).ok();
 }
@@ -633,6 +645,9 @@ fn a_skill_in_a_project_too_goes_off_for_codex_and_stays_in_the_project_for_pi()
     let off = agent_writes::turn_off(&rt, &ctx(), &request("codex")).unwrap();
     assert!(off.failed.is_none(), "{off:?}");
     assert_eq!(off.warnings, [""; 0]);
+    let all = [&home, &app, &web].map(|folder| folder.join(".agents"));
+    let all = all.each_ref().map(PathBuf::as_path);
+    assert_eq!(alpha_hidden_in(&rt, "codex", &all), all);
     assert_eq!(hidden_from(&rt), ["codex"]);
     let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
     assert!(on.failed.is_none(), "{on:?}");
@@ -953,6 +968,8 @@ fn a_rule_in_another_opencode_file_stops_a_change_only_when_the_change_would_hol
             Err(error) => error.message,
         };
         assert_eq!(said.contains(file), text == OPENCODE_ALLOWS, "{said}");
+        let is_for_home = file.starts_with(".opencode");
+        assert_eq!(said.contains("in your home folder"), is_for_home, "{said}");
         std::fs::remove_dir_all(&home).ok();
         std::fs::remove_dir_all(&elsewhere).ok();
     }
@@ -1251,13 +1268,18 @@ fn the_scan_names_a_settings_file_it_cannot_read() {
             deployment_id: copies.find(|copy| copy.path == own).unwrap().id.clone(),
             agent: AgentId::from(AgentId::CLAUDE_CODE),
         };
-        let off = turn_off_for_agent(&rt, &ctx(), &global).unwrap();
-        let by: Vec<_> = off
-            .exceptions
-            .iter()
+        let check = turn_off_check(&rt, &ctx(), &global).unwrap();
+        let by: Vec<_> = (check.exceptions.iter())
             .map(|by| (by.unread, &by.file))
             .collect();
-        assert_eq!(by, [(true, &Some(file))], "{off:?}");
+        assert_eq!(by, [(true, &Some(file))], "{check:?}");
+        let off = agent_writes::turn_off(&rt, &ctx(), &request("claude-code")).unwrap();
+        assert_eq!(off.warnings.len(), 1, "{off:?}");
+        let said = &off.warnings[0];
+        assert!(
+            said.contains(&name) && said.contains("does not know what Claude Code does"),
+            "{said}"
+        );
         std::fs::remove_dir_all(&home).ok();
     }
 }
