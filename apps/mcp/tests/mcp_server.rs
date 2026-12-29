@@ -2937,7 +2937,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         } else if name == "scan" {
             assert!(
                 description.contains("Raw file-level detail")
-                    && description.contains("Use library for per-skill answers"),
+                    && description.contains("Use skills to list or filter skills"),
                 "{description}"
             );
             assert!(!description.contains("Call this first"));
