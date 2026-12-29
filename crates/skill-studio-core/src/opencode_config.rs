@@ -2,11 +2,9 @@
 //! `permission.skill.<name-or-glob> = "deny"`.
 //!
 //! Ported from the desktop app's `skills/opencode_skill_permission.rs`,
-//! which this module replaces. `OpenCode` also accepts `opencode.jsonc` (with
-//! comments); this module never parses or writes that format, so a config
-//! directory holding only a `.jsonc` file is reported as unreadable
-//! ([`OpencodeConfigKind::Jsonc`]) rather than risking a write that drops
-//! the user's comments.
+//! which this module replaces. `OpenCode` also reads `opencode.jsonc` (with
+//! comments). This module reads it too, and no code writes it, so a change
+//! never drops the user's comments ([`OpencodeConfigKind::Jsonc`]).
 //!
 //! The config directory itself is not resolved here: `~/.config/opencode`
 //! is only `OpenCode`'s *default*, and `XDG_CONFIG_HOME`/`OPENCODE_CONFIG_DIR`
@@ -37,9 +35,9 @@
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 
-use crate::ports::ScopeFs;
+use crate::ports::{FileKind, ScopeFs};
 
 /// The action string `opencode.json` uses for a skill `OpenCode` hides.
 const DENY: &str = "deny";
@@ -49,22 +47,21 @@ pub fn opencode_json_path(config_dir: &Path) -> PathBuf {
     config_dir.join("opencode.json")
 }
 
-/// `<config_dir>/opencode.jsonc` - the sibling this module refuses to parse
-/// or write.
+/// `<config_dir>/opencode.jsonc` - the sibling with comments, which no code
+/// writes.
 pub fn opencode_jsonc_path(config_dir: &Path) -> PathBuf {
     config_dir.join("opencode.jsonc")
 }
 
-/// Which `OpenCode` config format is present, so a caller can tell the user
-/// to hand-edit a `.jsonc` file rather than silently showing no disables.
+/// Which `OpenCode` config format is present.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "kebab-case")]
 pub enum OpencodeConfigKind {
-    /// `opencode.json` exists (parsed and written).
+    /// `opencode.json` exists (read and written).
     Json,
-    /// Only `opencode.jsonc` exists (never parsed or written).
+    /// Only `opencode.jsonc` exists (read, never written).
     Jsonc,
 }
 
@@ -97,150 +94,293 @@ pub struct SkillRule {
     pub effect: String,
 }
 
-/// Every skill-permission rule `opencode.json` holds, split by the config
-/// generation that produced it. `OpenCode` reads both generations on `dev`
-/// (the v1→v2 migration doc says v1 syntax is still accepted), so a config
-/// file can hold either shape, or - in principle - both at once.
-///
-/// Cross-shape precedence (what happens when both `permission.skill` and a
-/// `permissions[]` skill rule name the same skill with different effects) is
-/// not verified against the `OpenCode` source; [`is_denied`] treats the two
-/// lists as independent gates - deny in either one denies the skill - as an
-/// assumption pending that follow-up.
-///
-/// [`is_denied`]: OpencodeSkillRules::is_denied
+/// One of `OpenCode`'s own agents, such as `build`, as one file sets it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnAgent {
+    name: String,
+    /// The file takes the agent out, with every rule about it so far.
+    disabled: bool,
+    rules: Vec<SkillRule>,
+}
+
+/// What one of `OpenCode`'s files says about skills: a config file, or the
+/// Markdown file of one agent. In each list the last rule that matches a
+/// skill decides, also over the files read before (measured with `OpenCode`
+/// 2.6.7).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct OpencodeSkillRules {
-    /// From `permission.skill`: a bare string becomes one rule for `*`;
-    /// an object's entries become one rule per key, in document order.
-    pub v1: Vec<SkillRule>,
-    /// From top-level `permissions[]`, every entry whose `action == "skill"`,
-    /// in document order (`resource` becomes the pattern).
-    pub v2: Vec<SkillRule>,
+pub(crate) struct OpencodeRules {
+    /// For every agent that has no rule of its own about the skill.
+    general: Vec<SkillRule>,
+    agents: Vec<OwnAgent>,
 }
 
-/// Last-match-wins evaluation of `rules` against `name`, defaulting to
-/// `false` (not denied) when nothing matches - `OpenCode`'s own default is
-/// `ask`, and this module only distinguishes "denied" from "not denied".
-fn rules_deny(rules: &[SkillRule], name: &str) -> bool {
-    rules
-        .iter()
-        .rfind(|rule| pattern_matches(&rule.pattern, name))
-        .is_some_and(|rule| rule.effect == DENY)
-}
+/// `tools` and `permission`, the older way to write rules.
+const OLD: bool = false;
+/// The `permissions` list, the newer way.
+const NEW: bool = true;
 
-impl OpencodeSkillRules {
-    /// `name` is denied when either shape's last matching rule is `deny`.
-    pub fn is_denied(&self, name: &str) -> bool {
-        rules_deny(&self.v1, name) || rules_deny(&self.v2, name)
-    }
-}
-
-/// One `permission.skill` value (`ConfigPermissionV1.Rule`: a bare `Action`
-/// string, applying to every skill, or an object mapping a pattern to an
-/// `Action`) turned into ordered [`SkillRule`]s.
-fn v1_skill_rules(skill: &Value) -> Vec<SkillRule> {
-    match skill {
-        Value::String(effect) => vec![SkillRule {
-            pattern: "*".to_string(),
-            effect: effect.clone(),
-        }],
-        Value::Object(map) => map
-            .iter()
-            .filter_map(|(pattern, effect)| {
-                effect.as_str().map(|effect| SkillRule {
-                    pattern: pattern.clone(),
-                    effect: effect.to_string(),
-                })
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-/// Every v2 `permissions[]` entry whose `action == "skill"`, in document
-/// order.
-fn v2_skill_rules(root: &Map<String, Value>) -> Vec<SkillRule> {
-    let Some(Value::Array(entries)) = root.get("permissions") else {
-        return Vec::new();
-    };
-    entries
-        .iter()
-        .filter_map(|entry| {
-            let entry = entry.as_object()?;
-            if entry.get("action").and_then(Value::as_str) != Some("skill") {
-                return None;
+impl OpencodeRules {
+    /// The rules in the config file `bytes`, which may hold comments; `None`
+    /// when it is no JSON object. Empty stands for no file.
+    pub(crate) fn parse(bytes: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let Some(root) = jsonc_parser::parse_to_serde_value(text, &Default::default()).ok()? else {
+            return Some(Self::default());
+        };
+        let root = root.as_object()?;
+        let mut general = skill_rules(root, OLD);
+        general.extend(skill_rules(root, NEW));
+        let mut agents: Vec<OwnAgent> = Vec::new();
+        // An agent under a later one of these keys replaces the same one
+        // under an earlier, wherever they stand.
+        for (key, way) in [("agent", OLD), ("mode", OLD), ("agents", NEW)] {
+            for (name, entry) in root
+                .get(key)
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(entry) = entry.as_object() {
+                    agents.retain(|agent| agent.name != *name);
+                    agents.push(OwnAgent::of(name, entry, way));
+                }
             }
-            let pattern = entry.get("resource").and_then(Value::as_str)?.to_string();
-            let effect = entry.get("effect").and_then(Value::as_str)?.to_string();
-            Some(SkillRule { pattern, effect })
-        })
-        .collect()
-}
-
-/// Reads `<config_dir>/opencode.json`'s `permission.skill` (v1) and
-/// `permissions[]` skill rules (v2), or two empty lists when the file is
-/// missing, isn't JSON, or only a `.jsonc` sibling exists.
-pub fn read_skill_rules(fs: &dyn ScopeFs, config_dir: &Path) -> OpencodeSkillRules {
-    let Ok(bytes) = fs.read_capped(&opencode_json_path(config_dir), OPENCODE_CONFIG_MAX_BYTES)
-    else {
-        return OpencodeSkillRules::default();
-    };
-    parse_skill_rules(&bytes)
-}
-
-/// [`read_skill_rules`] for the file's bytes.
-pub(crate) fn parse_skill_rules(bytes: &[u8]) -> OpencodeSkillRules {
-    let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(bytes) else {
-        return OpencodeSkillRules::default();
-    };
-    let v1 = root
-        .get("permission")
-        .and_then(Value::as_object)
-        .and_then(|p| p.get("skill"))
-        .map(v1_skill_rules)
-        .unwrap_or_default();
-    let v2 = v2_skill_rules(&root);
-    OpencodeSkillRules { v1, v2 }
-}
-
-/// A `permission.skill` pattern matches `name` either exactly, or as a glob
-/// with `*` as the only wildcard (e.g. `internal-*` matches `internal-foo`).
-pub fn pattern_matches(pattern: &str, name: &str) -> bool {
-    if !pattern.contains('*') {
-        return pattern == name;
+        }
+        Some(Self { general, agents })
     }
-    let mut rest = name;
-    let mut parts = pattern.split('*').peekable();
-    let mut first = true;
-    while let Some(part) = parts.next() {
-        if part.is_empty() {
-            first = false;
+
+    /// The rules in the header of an agent's Markdown file `bytes`. `name` is
+    /// what its path calls it. `None` when the header cannot be read.
+    pub(crate) fn parse_agent_file(name: &str, bytes: &[u8]) -> Option<Self> {
+        let text = std::str::from_utf8(bytes).ok()?;
+        let mut lines = text.lines();
+        let mut header = String::new();
+        if lines.next().map(str::trim_end) == Some("---") {
+            for line in lines.take_while(|line| line.trim_end() != "---") {
+                header.push_str(line);
+                header.push('\n');
+            }
+        }
+        let entry = match crate::yaml::from_str(&header).ok()? {
+            Value::Null => serde_json::Map::new(),
+            Value::Object(entry) => entry,
+            _ => return None,
+        };
+        let newer = ["permissions", "request", "system", "disabled"];
+        let way = newer.iter().any(|key| entry.contains_key(*key));
+        let name = entry.get("name").and_then(Value::as_str).unwrap_or(name);
+        Some(Self {
+            general: Vec::new(),
+            agents: vec![OwnAgent::of(name, &entry, way)],
+        })
+    }
+
+    /// Whether the file says nothing that could decide a skill.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.general.is_empty() && self.agents.is_empty()
+    }
+}
+
+impl OwnAgent {
+    fn of(name: &str, entry: &serde_json::Map<String, Value>, way: bool) -> Self {
+        let key = if way == NEW { "disabled" } else { "disable" };
+        Self {
+            name: name.to_owned(),
+            disabled: entry.get(key).and_then(Value::as_bool) == Some(true),
+            rules: skill_rules(entry, way),
+        }
+    }
+}
+
+/// The rules about skills in `entry`, a config file or one agent in it. A
+/// rule for every tool, such as `"permission": "allow"`, is one for skills
+/// too. Of the older two, `tools` comes first wherever it stands.
+fn skill_rules(entry: &serde_json::Map<String, Value>, way: bool) -> Vec<SkillRule> {
+    let mut rules = Vec::new();
+    let mut add = |pattern: &str, effect: &str| {
+        rules.push(SkillRule {
+            pattern: pattern.to_owned(),
+            effect: effect.to_owned(),
+        });
+    };
+    let about_skills = |key: &str| pattern_matches(key, "skill");
+    if way == NEW {
+        let list = entry.get("permissions").and_then(Value::as_array);
+        for rule in list.into_iter().flatten() {
+            let said = |key: &str| rule.get(key).and_then(Value::as_str);
+            if let (Some(action), Some(resource), Some(effect)) =
+                (said("action"), said("resource"), said("effect"))
+            {
+                if about_skills(action) {
+                    add(resource, effect);
+                }
+            }
+        }
+        return rules;
+    }
+    let entries = |key: &str| {
+        let entries = entry.get(key).and_then(Value::as_object);
+        entries.into_iter().flatten()
+    };
+    for (_, on) in entries("tools").filter(|(tool, _)| about_skills(tool)) {
+        if let Some(on) = on.as_bool() {
+            add("*", if on { "allow" } else { DENY });
+        }
+    }
+    if let Some(effect) = entry.get("permission").and_then(Value::as_str) {
+        add("*", effect);
+    }
+    for (_, rule) in entries("permission").filter(|(tool, _)| about_skills(tool)) {
+        if let Some(effect) = rule.as_str() {
+            add("*", effect);
+        }
+        for (pattern, effect) in rule.as_object().into_iter().flatten() {
+            if let Some(effect) = effect.as_str() {
+                add(pattern, effect);
+            }
+        }
+    }
+    rules
+}
+
+/// Each of `OpenCode`'s agents that can load skills, whether it has the skill
+/// `name` off, and the file that decides, by `files` in the order `OpenCode`
+/// reads them. First what the general rules say, if they say anything.
+pub(crate) fn agents_decide<'a>(
+    files: &[(&'a OpencodeRules, &'a Path)],
+    name: &str,
+) -> (Option<Decided<'a>>, Vec<(&'a str, Option<Decided<'a>>)>) {
+    let last = |rules: &[SkillRule], file| {
+        let mut rules = rules.iter();
+        let rule = rules.rfind(|rule| pattern_matches(&rule.pattern, name))?;
+        Some((rule.effect == DENY, file))
+    };
+    let general = files
+        .iter()
+        .rev()
+        .find_map(|(rules, file)| last(&rules.general, *file));
+    // Each agent's own say; `None` once a file takes the agent out.
+    let mut own: Vec<(&str, Option<Option<Decided<'a>>>)> =
+        BUILT_IN.map(|agent| (agent, Some(None))).to_vec();
+    for (agent, file) in files
+        .iter()
+        .flat_map(|(rules, file)| rules.agents.iter().map(move |agent| (agent, *file)))
+        .filter(|(agent, _)| !HIDDEN.contains(&agent.name.as_str()))
+    {
+        let at = own.iter().position(|(name, _)| *name == agent.name);
+        let at = at.unwrap_or_else(|| {
+            own.push((&agent.name, Some(None)));
+            own.len() - 1
+        });
+        let before = own[at].1.flatten();
+        own[at].1 = (!agent.disabled).then(|| last(&agent.rules, file).or(before));
+    }
+    let agents = own
+        .into_iter()
+        .filter_map(|(agent, own)| Some((agent, own?.or(general))))
+        // Explore has no skill at all unless a rule gives it one.
+        .filter(|(agent, by)| *agent != "explore" || by.is_some())
+        .collect();
+    (general, agents)
+}
+
+/// Whether a skill is off, and the file that says so.
+pub(crate) type Decided<'a> = (bool, &'a Path);
+
+/// The agents `OpenCode` comes with.
+const BUILT_IN: [&str; 4] = ["build", "plan", "general", "explore"];
+/// Those it runs by itself, which load no skill.
+const HIDDEN: [&str; 3] = ["compaction", "title", "summary"];
+
+/// The files with rules in one of `OpenCode`'s config folders, in the order
+/// it reads them. An agent's Markdown file comes with the name its path gives
+/// the agent.
+pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<String>)> {
+    let mut files = vec![
+        (opencode_json_path(folder), None),
+        (opencode_jsonc_path(folder), None),
+    ];
+    for (kind, deep) in [
+        ("agent", true),
+        ("agents", true),
+        ("mode", false),
+        ("modes", false),
+    ] {
+        let root = folder.join(kind);
+        if fs.symlink_metadata(&root).is_err() {
             continue;
         }
-        if first {
-            let Some(after) = rest.strip_prefix(part) else {
-                return false;
-            };
-            rest = after;
-        } else if parts.peek().is_none() {
-            // Last segment: must match the end of what's left.
-            return rest.ends_with(part);
-        } else {
-            let Some(idx) = rest.find(part) else {
-                return false;
-            };
-            rest = &rest[idx + part.len()..];
+        let mut found = Vec::new();
+        let mut folders = vec![root.clone()];
+        while let Some(dir) = folders.pop() {
+            for entry in fs.read_dir(&dir).unwrap_or_default() {
+                let path = dir.join(&entry.name);
+                if entry.kind == FileKind::Dir {
+                    folders.extend(deep.then_some(path));
+                } else if path.extension().is_some_and(|end| end == "md") {
+                    found.push(path);
+                }
+            }
         }
-        first = false;
+        found.sort();
+        files.extend(found.into_iter().map(|path| {
+            let name = path.strip_prefix(&root).unwrap_or(&path).with_extension("");
+            let name = name.to_string_lossy().into_owned();
+            (path, Some(name))
+        }));
     }
-    true
+    files
+}
+
+/// Whether a pattern matches `name`, all of it: `*` stands for any text and
+/// `?` for one character. A repo can hold the pattern, so it takes no more
+/// than the product of both lengths.
+pub fn pattern_matches(pattern: &str, name: &str) -> bool {
+    let (pattern, name): (Vec<_>, Vec<_>) = (pattern.chars().collect(), name.chars().collect());
+    let (mut at, mut next) = (0, 0);
+    // The last `*`, and where in `name` the text after it was tried.
+    let mut star = None;
+    while next < name.len() {
+        match pattern.get(at) {
+            Some('*') => {
+                star = Some((at, next));
+                at += 1;
+            }
+            Some(want) if *want == '?' || *want == name[next] => {
+                at += 1;
+                next += 1;
+            }
+            _ => {
+                let Some((from, tried)) = star else {
+                    return false;
+                };
+                star = Some((from, tried + 1));
+                (at, next) = (from + 1, tried + 1);
+            }
+        }
+    }
+    pattern[at..].iter().all(|rest| *rest == '*')
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::FixtureBuilder;
+
+    struct Read(OpencodeRules);
+
+    impl Read {
+        fn is_denied(&self, name: &str) -> bool {
+            let files = [(&self.0, Path::new("opencode.json"))];
+            let (general, _) = agents_decide(&files, name);
+            general.is_some_and(|(off, _)| off)
+        }
+    }
+
+    fn read_skill_rules(fs: &dyn ScopeFs, dir: &Path) -> Read {
+        let text = fs.read_capped(&opencode_json_path(dir), u64::MAX).unwrap();
+        Read(OpencodeRules::parse(&text).unwrap())
+    }
 
     #[test]
     fn pattern_matches_exact_name() {
@@ -254,13 +394,6 @@ mod tests {
         assert!(!pattern_matches("internal-*", "external-foo"));
         assert!(pattern_matches("*-internal", "foo-internal"));
         assert!(pattern_matches("*", "anything"));
-    }
-
-    #[test]
-    fn missing_config_dir_has_no_denied_patterns() {
-        let fs = FixtureBuilder::new().dir("/home").build_fs();
-        let rules = read_skill_rules(&fs, Path::new("/home/.config/opencode"));
-        assert!(!rules.is_denied("anything"));
     }
 
     #[test]
@@ -278,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn jsonc_only_config_reports_as_jsonc_and_no_denied_patterns() {
+    fn jsonc_only_config_reports_as_jsonc() {
         let fs = FixtureBuilder::new()
             .dir("/home/.config/opencode")
             .file("/home/.config/opencode/opencode.jsonc", b"// comment\n{}")
@@ -287,8 +420,6 @@ mod tests {
             detect_config_kind(&fs, Path::new("/home/.config/opencode")),
             Some(OpencodeConfigKind::Jsonc)
         );
-        let rules = read_skill_rules(&fs, Path::new("/home/.config/opencode"));
-        assert!(!rules.is_denied("anything"));
     }
 
     /// Flow: a v2 `permissions[]` deny rule for a skill.

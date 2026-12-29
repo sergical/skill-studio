@@ -4,7 +4,13 @@
 // confirm text, and what the dialog shows once the backend check answers.
 // ============================================================================
 
-import { HARNESS_CATALOG, agentDisplayName, deploymentDisplayName } from "@skill-studio/lib";
+import {
+  HARNESS_CATALOG,
+  agentDisplayName,
+  basename,
+  deploymentDisplayName,
+  homeRelativePath,
+} from "@skill-studio/lib";
 import type {
   AgentOffCheck,
   AgentOffOutcome,
@@ -12,6 +18,7 @@ import type {
   AgentSwitched,
   Deployment,
   OpenSessions,
+  SkillException,
   Toast,
 } from "@skill-studio/lib";
 import { SPLIT_HARNESSES } from "./skill-split-model";
@@ -139,6 +146,30 @@ function openSessionsText(state: OpenSessions, agentLabel: string, now: "Off" | 
   }
 }
 
+/** Where the change does not hold: the projects and the agent's own agents that have the skill
+ * otherwise, and why. */
+export function exceptionsText(
+  agentLabel: string,
+  exceptions: SkillException[] | undefined,
+): string | undefined {
+  if (!exceptions?.length) return undefined;
+  return exceptions
+    .map(({ project, own_agents: own = [], on, file }) => {
+      const names = [own.slice(0, -1).join(", "), own.slice(-1).join("")]
+        .filter(Boolean)
+        .join(" and ");
+      const many = own.length > 1;
+      const who = names ? `${agentLabel}'s ${names} agent${many ? "s" : ""}` : agentLabel;
+      const load = on && !many ? "loads" : "load";
+      const does = on ? `still ${load}` : `${many ? "do" : "does"} not ${load}`;
+      const by = file
+        ? `: ${homeRelativePath(file)} turns it ${on ? "on" : "off"}${project ? " there" : ""}`
+        : "";
+      return `${who} ${does} it${project ? ` in ${basename(project)}` : ""}${by}.`;
+    })
+    .join(" ");
+}
+
 function switchedToast(
   title: string,
   message: string | undefined,
@@ -146,6 +177,16 @@ function switchedToast(
 ): Omit<Toast, "id"> {
   const toDo = state !== null && state.state !== "updated";
   return { type: "success", title, message, ...(toDo && { duration: TO_DO_TOAST_MS }) };
+}
+
+/** The change is saved, and does not hold everywhere. */
+function exceptToast(title: string, message: string): Omit<Toast, "id"> {
+  return {
+    type: "warning",
+    title: `${title}, but not everywhere`,
+    message,
+    duration: TO_DO_TOAST_MS,
+  };
 }
 
 /** The skill, and the plugin when its copy came with one: a copy of your own can have the same name. */
@@ -160,11 +201,13 @@ function switchedSkillName(skillName: string, pluginName: string | null | undefi
 export function turnedOffToast(
   skillName: string,
   { agentLabel, shared }: Pick<TurnOffAction, "agentLabel" | "shared">,
-  { copies, open_sessions, settings_file }: AgentOffOutcome,
+  { copies, open_sessions, settings_file, exceptions }: AgentOffOutcome,
 ): Omit<Toast, "id"> {
   const sessions = openSessionsText(open_sessions, agentLabel, "Off");
   if (settings_file) {
     const title = `${switchedSkillName(skillName, shared.plugin?.name)} is off for ${agentLabel}`;
+    const except = exceptionsText(agentLabel, exceptions);
+    if (except) return exceptToast(title, `${except} ${sessions}`);
     return switchedToast(title, `${sessions} Other agents keep it.`, open_sessions);
   }
   const kept = copies.length > 0 ? "Every other agent keeps its own copy. " : "";
@@ -179,10 +222,12 @@ export function turnedOffToast(
 export function turnedOnToast(
   skillName: string,
   { agentLabel, plugin }: Pick<TurnOnAction, "agentLabel" | "plugin">,
-  { open_sessions }: AgentOnOutcome,
+  { open_sessions, exceptions }: AgentOnOutcome,
 ): Omit<Toast, "id"> {
   const message = open_sessions ? openSessionsText(open_sessions, agentLabel, "On") : undefined;
   const title = `${switchedSkillName(skillName, plugin?.name)} is on for ${agentLabel}`;
+  const except = exceptionsText(agentLabel, exceptions);
+  if (except) return exceptToast(title, [except, message].filter(Boolean).join(" "));
   return switchedToast(title, message, open_sessions);
 }
 
@@ -192,17 +237,21 @@ export function turnedOnToast(
  */
 export function undoneSwitchToast(
   skillName: string,
-  { agent, plugin, on, open_sessions }: AgentSwitched,
+  { agent, plugin, on, open_sessions, exceptions }: AgentSwitched,
   movedCopy: boolean,
 ): Omit<Toast, "id"> {
   const agentLabel = agentDisplayName(agent);
   const message = openSessionsText(open_sessions, agentLabel, on ? "On" : "Off");
-  if (!movedCopy)
-    return switchedToast(
-      `${switchedSkillName(skillName, plugin)} is ${on ? "on" : "off"} for ${agentLabel}`,
-      message,
-      open_sessions,
-    );
+  if (!movedCopy) {
+    // By a rule for everywhere the undo changed nothing for the agent.
+    const isStill = exceptions?.some((by) => !by.project && !by.own_agents?.length);
+    const state = `${isStill ? "still " : ""}${on ? "on" : "off"}`;
+    const title = `${switchedSkillName(skillName, plugin)} is ${state} for ${agentLabel}`;
+    const except = exceptionsText(agentLabel, exceptions);
+    if (isStill) return { type: "warning", title, message: except, duration: TO_DO_TOAST_MS };
+    if (except) return exceptToast(title, `${except} ${message}`);
+    return switchedToast(title, message, open_sessions);
+  }
   const copy = `${agentLabel} copy of ${skillName}`;
   return switchedToast(on ? `The ${copy} is on` : `Parked the ${copy}`, message, open_sessions);
 }

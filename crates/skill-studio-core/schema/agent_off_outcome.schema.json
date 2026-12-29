@@ -53,6 +53,13 @@
     "open_sessions": {
       "description": "What the agent's sessions that are already open do now.",
       "$ref": "#/$defs/OpenSessions"
+    },
+    "exceptions": {
+      "description": "Where the agent's settings have the skill otherwise after this.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SkillException"
+      }
     }
   },
   "required": [
@@ -160,6 +167,48 @@
             "state"
           ]
         }
+      ]
+    },
+    "SkillException": {
+      "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "The agent.",
+          "$ref": "#/$defs/AgentIdentity"
+        },
+        "project": {
+          "description": "The project it is about; none for everywhere.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
+        "own_agents": {
+          "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-untrusted": true
+        },
+        "on": {
+          "description": "Whether it loads the skill there.",
+          "type": "boolean"
+        },
+        "file": {
+          "description": "The settings file that decides; none when no rule does.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "agent",
+        "on"
       ]
     }
   }

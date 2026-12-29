@@ -2688,45 +2688,8 @@ pub(crate) fn apply_skill_snapshot_overlays(
         }
     }
 
-    // The scan says which agents have a copy off; the page also names the
-    // settings file that does it. Claude Code is a disabled reader for want of
-    // a link, not by a setting.
-    use super::skill_dto::DisabledBy;
-    let config_file = |file: &Path| {
-        if let Ok(rest) = file.strip_prefix(".codex") {
-            skill_studio_host::codex_home(home).join(rest)
-        } else if let Ok(rest) = file.strip_prefix(".config/opencode") {
-            opencode_config_root(home).join(rest)
-        } else {
-            skill_studio_host::agent_path(home, &file.to_string_lossy())
-        }
-    };
     for skill in skills.iter_mut() {
         for deployment in &mut skill.deployments {
-            let own = deployment.disabled_by.and_then(|by| match by {
-                DisabledBy::ClaudeSkillOverrides => Some("claude-code"),
-                DisabledBy::CodexConfig => Some("codex"),
-                DisabledBy::OpencodePermission => Some("opencode"),
-                DisabledBy::PiSettings => Some("pi"),
-                DisabledBy::GrokConfig => Some("grok-build"),
-                DisabledBy::ClaudeLinkRemoved
-                | DisabledBy::StudioMoved
-                | DisabledBy::ClaudePluginDisabled => None,
-            });
-            let readers = deployment.disabled_readers.iter().map(String::as_str);
-            deployment.disabling_config_files =
-                skill_studio_core::harness_switch::AGENT_SETTINGS_FILES
-                    .iter()
-                    .filter(|(agent, _)| {
-                        own == Some(*agent)
-                            || *agent != "claude-code"
-                                && readers.clone().any(|reader| reader == *agent)
-                    })
-                    .map(|(agent, file)| super::skill_dto::DisablingConfigFile {
-                        agent: (*agent).to_string(),
-                        path: config_file(Path::new(file)).to_string_lossy().into_owned(),
-                    })
-                    .collect();
             if deployment.agent == "Codex" {
                 deployment.codex_implicit_invocation =
                     read_codex_allow_implicit_invocation(&PathBuf::from(&deployment.path));
@@ -6751,10 +6714,7 @@ resolved_commit = "old"
         };
         assert!(!copy.disabled);
         assert_eq!(copy.disabled_readers, ["grok-build"]);
-        assert_eq!(
-            copy.disabling_config_files[0].path,
-            config.to_string_lossy()
-        );
+        assert_eq!(copy.agent_settings[0].file, config);
     }
 
     /// Flow: a global Universal skill that Claude Code cannot see, because

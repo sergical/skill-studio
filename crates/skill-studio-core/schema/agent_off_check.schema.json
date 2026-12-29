@@ -41,6 +41,13 @@
         "null"
       ],
       "x-untrusted": true
+    },
+    "exceptions": {
+      "description": "Where the agent's settings have the skill otherwise after this.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SkillException"
+      }
     }
   },
   "required": [
@@ -85,6 +92,52 @@
           "const": "park"
         }
       ]
+    },
+    "SkillException": {
+      "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+      "type": "object",
+      "properties": {
+        "agent": {
+          "description": "The agent.",
+          "$ref": "#/$defs/AgentIdentity"
+        },
+        "project": {
+          "description": "The project it is about; none for everywhere.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        },
+        "own_agents": {
+          "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-untrusted": true
+        },
+        "on": {
+          "description": "Whether it loads the skill there.",
+          "type": "boolean"
+        },
+        "file": {
+          "description": "The settings file that decides; none when no rule does.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
+        }
+      },
+      "required": [
+        "agent",
+        "on"
+      ]
+    },
+    "AgentIdentity": {
+      "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+      "type": "string"
     }
   }
 }

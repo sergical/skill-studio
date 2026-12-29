@@ -178,6 +178,7 @@ pub fn turn_off_check(
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req)? {
         return Ok(AgentOffCheck {
+            exceptions: switch.exceptions_when_off(rt),
             refusal: switch_refusal(rt, &switch),
             way: TurnOffWay::Setting,
             settings_file: Some(switch.file(rt)),
@@ -203,6 +204,7 @@ pub fn turn_off_check(
         settings_file: None,
         git_tracked: park.git_tracked,
         project: park.project,
+        exceptions: Vec::new(),
     })
 }
 
@@ -248,6 +250,7 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
                 settings_file: None,
                 restored_path: Some(back.restored_path),
                 open_sessions: back.open_sessions,
+                exceptions: Vec::new(),
             });
         }
         refuse_plugin_copy(rt, &targets.inventory, req, false)?;
@@ -262,6 +265,7 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
         })?;
         let (event_id, open_sessions) = switch.set(rt, ctx, false)?.unzip();
         Ok(AgentOnOutcome {
+            exceptions: switch.exceptions(rt, true),
             open_sessions,
             event_id,
             skill: switch.skill.clone(),
@@ -409,11 +413,8 @@ fn refuse_plugin_copy(
 
 fn already_off(rt: &Runtime, switch: &Switch) -> Option<String> {
     switch.is_off(rt).then(|| {
-        format!(
-            "{} is already off for {}",
-            switch.skill,
-            harness_label(rt, &switch.agent)
-        )
+        let (why, _) = switch.already(rt, false, &harness_label(rt, &switch.agent));
+        format!("{} is {why}", switch.skill)
     })
 }
 
@@ -457,6 +458,7 @@ fn turn_off_for_agent_body(
             event_id,
             deployment_id: req.deployment_id.clone(),
             settings_file: Some(switch.file(rt)),
+            exceptions: switch.exceptions(rt, false),
             open_sessions,
             skill: switch.skill,
             agent: req.agent.clone(),
@@ -489,6 +491,7 @@ fn turn_off_for_agent_body(
             parked_path: Some(parked.parked_path),
             update_note: None,
             open_sessions: after_folder_move(rt, &req.agent),
+            exceptions: Vec::new(),
         });
     }
     // Plan after `MutationSession::begin` reconciles split folders. A plan
@@ -529,6 +532,7 @@ fn turn_off_for_agent_body(
         parked_path: Some(parked_path),
         update_note: Some(split.update_note),
         open_sessions: after_folder_move(rt, &req.agent),
+        exceptions: Vec::new(),
     })
 }
 
@@ -694,7 +698,6 @@ fn cross_readers(
 fn config_off_readers(
     rt: &Runtime,
     deployment: &DeploymentDto,
-    skill: &SkillName,
     agent: &AgentId,
     harnesses: &[AgentId],
 ) -> Vec<AgentId> {
@@ -709,12 +712,16 @@ fn config_off_readers(
                     .contains(&ops::codex_path_form(fs, &skill_md))
             }
             AgentId::OPEN_CODE => {
-                let config_dir = rt
-                    .scope
-                    .opencode_config_root
-                    .clone()
-                    .unwrap_or_else(|| rt.scope.home.lexical.join(".config").join("opencode"));
-                crate::opencode_config::read_skill_rules(fs, &config_dir).is_denied(&skill.0)
+                let copy = crate::harness_switch::SkillCopy {
+                    dir: &deployment.path,
+                    header: None,
+                    project: deployment.root.scope.project(),
+                    one_of_several: false,
+                    plugin: None,
+                };
+                crate::harness_switch::AgentSettings::read(fs, &rt.scope)
+                    .turned_off(fs, harness, &copy)
+                    .is_some()
             }
             _ => false,
         })
@@ -958,7 +965,7 @@ fn plan_from_inventory(
         )));
     }
 
-    let config_off = config_off_readers(rt, deployment, &skill.name, &req.agent, &harnesses);
+    let config_off = config_off_readers(rt, deployment, &req.agent, &harnesses);
     if !config_off.is_empty() {
         let labels: Vec<String> = config_off.iter().map(|id| harness_label(rt, id)).collect();
         return Ok(Err(refusal(

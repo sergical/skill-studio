@@ -3,13 +3,16 @@
 //! switch that writes these settings (`ops_agent_switch`) all read them here,
 //! so they agree on what is off.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::dto::{AgentSetting, SkillException};
 use crate::identity::AgentId;
-use crate::opencode_config::{parse_skill_rules, pattern_matches, OpencodeSkillRules};
+use crate::opencode_config::{self, pattern_matches, Decided, OpencodeRules};
 use crate::ports::ScopeFs;
+use crate::scope::NormalizedScope;
 
 /// Cap on a harness config file this crate reads, matching the order of
 /// magnitude `crate::ops::SKILL_MD_MAX_BYTES` uses for `SKILL.md` - these
@@ -54,8 +57,8 @@ pub struct SkillCopy<'a> {
     pub dir: &'a Path,
     /// `name` in the header of its `SKILL.md`.
     pub header: Option<&'a str>,
-    /// False for a project's copy.
-    pub global: bool,
+    /// The project that holds it; `None` for a global copy.
+    pub project: Option<&'a Path>,
     /// Whether the agent reads other files of this skill beside these.
     pub one_of_several: bool,
     /// The plugin the copy came with.
@@ -110,7 +113,7 @@ pub(crate) enum AgentRules {
     Claude(Vec<String>),
     /// Ordered `[[skills.config]]` name and path rows.
     Codex(toml_edit::DocumentMut),
-    OpenCode(OpencodeSkillRules),
+    OpenCode(OpencodeRules),
     /// The `skills` array.
     Pi(Vec<String>),
     /// `[skills] disabled`.
@@ -140,7 +143,7 @@ impl AgentRules {
                     .collect(),
             ),
             AgentId::CODEX => Self::Codex(toml()?),
-            AgentId::OPEN_CODE => Self::OpenCode(parse_skill_rules(text)),
+            AgentId::OPEN_CODE => Self::OpenCode(OpencodeRules::parse(text)?),
             AgentId::PI => Self::Pi(
                 json()?
                     .get("skills")
@@ -174,8 +177,9 @@ impl AgentRules {
         }
     }
 
-    /// Whether the rules hide `copy`.
-    pub(crate) fn hides(&self, fs: &dyn ScopeFs, copy: &SkillCopy<'_>) -> bool {
+    /// Whether the rules hide `copy`. `OpenCode` needs all its files at once
+    /// ([`AgentSettings::decides`]).
+    fn hides(&self, fs: &dyn ScopeFs, copy: &SkillCopy<'_>) -> bool {
         let names = copy.names_for(self.agent());
         !names.is_empty()
             && names.iter().all(|name| match self {
@@ -183,8 +187,8 @@ impl AgentRules {
                 Self::Codex(doc) => {
                     crate::ops::codex_disables(fs, doc, &copy.dir.join("SKILL.md"), name)
                 }
-                Self::OpenCode(rules) => rules.is_denied(name),
-                Self::Pi(entries) => copy.global && pi_excludes(entries, copy.dir, name),
+                Self::OpenCode(_) => false,
+                Self::Pi(entries) => copy.project.is_none() && pi_excludes(entries, copy.dir, name),
                 Self::Grok(disabled) => disabled.contains(name),
             })
     }
@@ -242,33 +246,262 @@ pub(crate) fn grok_name(name: &str) -> String {
         .join("-")
 }
 
-/// Every agent's rules, read once.
-pub struct AgentSettings(Vec<(&'static str, AgentRules)>);
+/// The settings files of the agents, in the order each agent reads its own.
+pub struct AgentSettings {
+    home: PathBuf,
+    projects: Vec<PathBuf>,
+    files: Vec<SettingsFile>,
+}
+
+struct SettingsFile {
+    agent: &'static str,
+    path: PathBuf,
+    /// The folder it is for, with all below; `None` for everywhere.
+    under: Option<PathBuf>,
+    rules: AgentRules,
+}
+
+impl SettingsFile {
+    fn is_for(&self, place: &Path) -> bool {
+        let under = self.under.as_ref();
+        under.is_none_or(|folder| place.starts_with(folder))
+    }
+}
+
+/// What an agent does with a skill in one place.
+#[derive(Default)]
+struct Decision<'a> {
+    /// By the rules for the whole agent; `None` when they say nothing.
+    general: Option<Decided<'a>>,
+    /// By each of the agent's own agents, such as `build` of `OpenCode`. An
+    /// agent without those is one, with no name.
+    agents: Vec<(&'a str, Option<Decided<'a>>)>,
+}
+
+fn is_off(by: Option<Decided<'_>>) -> bool {
+    by.is_some_and(|(off, _)| off)
+}
 
 impl AgentSettings {
-    /// Reads each file of [`AGENT_SETTINGS_FILES`] at the place `resolve`
-    /// gives it. A missing or unreadable file hides nothing.
-    pub fn read(fs: &dyn ScopeFs, resolve: impl Fn(&Path) -> PathBuf) -> Self {
-        Self(
-            AGENT_SETTINGS_FILES
-                .iter()
-                .filter_map(|(agent, file)| {
-                    let text = fs
-                        .read_capped(
-                            &resolve(Path::new(file)),
-                            crate::opencode_config::OPENCODE_CONFIG_MAX_BYTES,
-                        )
-                        .ok()?;
-                    Some((*agent, AgentRules::parse(agent, &text)?))
-                })
-                .collect(),
-        )
+    /// Reads every settings file of every agent, for the home and each project
+    /// of `scope`. One that is missing or cannot be read says nothing.
+    pub fn read(fs: &dyn ScopeFs, scope: &NormalizedScope) -> Self {
+        let mut all = Self::of(scope, true);
+        for (agent, _) in AGENT_SETTINGS_FILES {
+            all.add(fs, scope, agent, None);
+        }
+        all
     }
 
-    /// Whether the settings of `agent` hide `copy`.
-    pub fn hides(&self, fs: &dyn ScopeFs, agent: &str, copy: &SkillCopy<'_>) -> bool {
-        self.0
+    /// What `agent` alone reads, with `own` in place of what its own file
+    /// holds now: for the home, and `in_projects`.
+    pub(crate) fn with_own(
+        fs: &dyn ScopeFs,
+        scope: &NormalizedScope,
+        agent: &AgentId,
+        own: &[u8],
+        in_projects: bool,
+    ) -> Self {
+        let mut all = Self::of(scope, in_projects);
+        all.add(fs, scope, agent.as_str(), Some(own));
+        all
+    }
+
+    fn of(scope: &NormalizedScope, in_projects: bool) -> Self {
+        let projects = scope.projects.iter().filter(|_| in_projects);
+        Self {
+            home: scope.home.lexical.clone(),
+            projects: projects.map(|project| project.lexical.clone()).collect(),
+            files: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, fs: &dyn ScopeFs, scope: &NormalizedScope, agent: &str, own: Option<&[u8]>) {
+        let Some((agent, file)) = AGENT_SETTINGS_FILES.iter().find(|(id, _)| **id == *agent) else {
+            return;
+        };
+        let own_file = scope.global_root_path(Path::new(file));
+        let files = if *agent == AgentId::OPEN_CODE {
+            self.opencode_files(fs, &own_file)
+        } else {
+            vec![(None, own_file.clone(), None)]
+        };
+        for (under, path, own_agent) in files {
+            let limit = opencode_config::OPENCODE_CONFIG_MAX_BYTES;
+            let text = match own.filter(|_| path == own_file) {
+                Some(own) => own.to_vec(),
+                None => fs.read_capped(&path, limit).unwrap_or_default(),
+            };
+            let rules = match own_agent {
+                _ if text.is_empty() => None,
+                Some(name) => {
+                    OpencodeRules::parse_agent_file(&name, &text).map(AgentRules::OpenCode)
+                }
+                None => AgentRules::parse(agent, &text),
+            };
+            let Some(rules) = rules else { continue };
+            if !matches!(&rules, AgentRules::OpenCode(rules) if rules.is_empty()) {
+                self.files.push(SettingsFile {
+                    agent,
+                    path,
+                    under,
+                    rules,
+                });
+            }
+        }
+    }
+
+    /// Every file `OpenCode` reads for the home or a project, in its order: its
+    /// config folder, which holds `own_file`; then `opencode.json` and
+    /// `.jsonc` in each folder from the root down to where it runs, past the
+    /// top of the git repository; then the `.opencode` folder in each of
+    /// those (measured with 2.6.7). With each the folder it is for, and the
+    /// name of the agent a Markdown file is about.
+    fn opencode_files(
+        &self,
+        fs: &dyn ScopeFs,
+        own_file: &Path,
+    ) -> Vec<(Option<PathBuf>, PathBuf, Option<String>)> {
+        let places = self.projects.iter().chain([&self.home]);
+        // In the order of a sorted path, a folder comes before those in it.
+        let folders: BTreeSet<&Path> = places.flat_map(|place| place.ancestors()).collect();
+        let config = own_file.parent().into_iter();
+        let mut files: Vec<_> = config
+            .flat_map(|config| opencode_config::files_in(fs, config))
+            .map(|(path, agent)| (None, path, agent))
+            .collect();
+        for folder in &folders {
+            for path in [
+                opencode_config::opencode_json_path(folder),
+                opencode_config::opencode_jsonc_path(folder),
+            ] {
+                files.push((Some(folder.to_path_buf()), path, None));
+            }
+        }
+        for folder in folders {
+            let config = folder.join(".opencode");
+            if fs.symlink_metadata(&config).is_ok() {
+                let found = opencode_config::files_in(fs, &config).into_iter();
+                files.extend(found.map(|(path, agent)| (Some(folder.to_path_buf()), path, agent)));
+            }
+        }
+        files
+    }
+
+    /// What `agent` does with `copy` when it runs in `place`.
+    fn decides(
+        &self,
+        fs: &dyn ScopeFs,
+        agent: &str,
+        copy: &SkillCopy<'_>,
+        place: &Path,
+    ) -> Decision<'_> {
+        let mut files = self
+            .files
             .iter()
-            .any(|(id, rules)| *id == agent && rules.hides(fs, copy))
+            .filter(|file| file.agent == agent)
+            .filter(|file| file.is_for(place));
+        if agent != AgentId::OPEN_CODE {
+            let by = files.find(|file| file.rules.hides(fs, copy));
+            let general = by.map(|file| (true, file.path.as_path()));
+            return Decision {
+                general,
+                agents: vec![("", general)],
+            };
+        }
+        let Some(name) = copy.names_for(agent).pop() else {
+            return Decision::default();
+        };
+        let rules: Vec<_> = files
+            .filter_map(|file| match &file.rules {
+                AgentRules::OpenCode(rules) => Some((rules, file.path.as_path())),
+                _ => None,
+            })
+            .collect();
+        let (general, agents) = opencode_config::agents_decide(&rules, &name);
+        Decision { general, agents }
+    }
+
+    /// Whether `agent` has `copy` off by its rules for everywhere, and the
+    /// file that says so; `None` when none does. One of its own agents, or a
+    /// project, can still have it otherwise ([`Self::exceptions`]).
+    pub(crate) fn everywhere(
+        &self,
+        fs: &dyn ScopeFs,
+        agent: &str,
+        copy: &SkillCopy<'_>,
+    ) -> Option<Decided<'_>> {
+        self.decides(fs, agent, copy, &self.home).general
+    }
+
+    /// The setting of `agent` that turns `copy` off where the copy is, for
+    /// every agent of its own.
+    pub fn turned_off(
+        &self,
+        fs: &dyn ScopeFs,
+        agent: &AgentId,
+        copy: &SkillCopy<'_>,
+    ) -> Option<AgentSetting> {
+        let here = self.decides(fs, agent.as_str(), copy, copy.project.unwrap_or(&self.home));
+        let (_, first) = here.agents.first()?;
+        let all = here.agents.iter().all(|(_, by)| is_off(*by));
+        let (_, file) = here.general.filter(|(off, _)| *off).or(*first)?;
+        all.then(|| AgentSetting {
+            agent: agent.clone(),
+            file: file.to_path_buf(),
+        })
+    }
+
+    /// Where `agent` has the global `copy` otherwise than `on`, or off, by its
+    /// settings: some of its own agents everywhere, then in each project
+    /// those that have it otherwise there. This is the one answer to where a
+    /// change does not hold.
+    pub(crate) fn exceptions(
+        &self,
+        fs: &dyn ScopeFs,
+        agent: &AgentId,
+        copy: &SkillCopy<'_>,
+        on: bool,
+    ) -> Vec<SkillException> {
+        let home = self.decides(fs, agent.as_str(), copy, &self.home);
+        let off_in_home = |name: &str| {
+            let own = home.agents.iter().find(|(own, _)| *own == name);
+            is_off(own.map_or(home.general, |(_, by)| *by))
+        };
+        let mut found = Vec::new();
+        let mut add =
+            |project: Option<&PathBuf>, here: &Decision<'_>, was: &dyn Fn(&str) -> bool| {
+                let mut groups: Vec<(Option<Decided<'_>>, Vec<String>)> = Vec::new();
+                for (name, by) in &here.agents {
+                    if is_off(*by) == was(name) {
+                        continue;
+                    }
+                    match groups.iter_mut().find(|(other, _)| other == by) {
+                        Some((_, names)) => names.push((*name).to_owned()),
+                        None => groups.push((*by, vec![(*name).to_owned()])),
+                    }
+                }
+                found.extend(groups.into_iter().map(|(by, names)| SkillException {
+                    agent: agent.clone(),
+                    project: project.cloned(),
+                    on: !is_off(by),
+                    file: by.map(|(_, file)| file.to_path_buf()),
+                    own_agents: if names.len() == here.agents.len() {
+                        Vec::new()
+                    } else {
+                        names
+                    },
+                }));
+            };
+        add(None, &home, &|_| !on);
+        let of_projects = self.projects.iter().filter(|project| {
+            let mut files = self.files.iter();
+            files.any(|file| file.is_for(project) != file.is_for(&self.home))
+        });
+        for project in of_projects {
+            let here = self.decides(fs, agent.as_str(), copy, project);
+            add(Some(project), &here, &off_in_home);
+        }
+        found
     }
 }

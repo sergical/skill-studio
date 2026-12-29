@@ -785,22 +785,22 @@ export function installMockTauri(
           : !d.plugin && d.scope === "global" && readsCopy(item, d, agent);
         if (!covered) return d;
         const config = [
-          ...(d.disabling_config_files ?? []).filter((each) => each.agent !== agent),
-          ...(off ? [{ agent, path: found.file }] : []),
+          ...(d.agent_settings ?? []).filter((each) => each.agent !== agent),
+          ...(off ? [{ agent, file: found.file }] : []),
         ];
         if (agentIdFromDeploymentLabel(d.agent) === agent) {
           return {
             ...d,
             disabled: off,
             disabled_by: off ? found.disabledBy : null,
-            disabling_config_files: config,
+            agent_settings: config,
           };
         }
         const others = (d.disabled_readers ?? []).filter((each) => each !== agent);
         return {
           ...d,
           disabled_readers: off ? [...others, agent] : others,
-          disabling_config_files: config,
+          agent_settings: config,
         };
       }),
     };
