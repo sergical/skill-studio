@@ -16,7 +16,9 @@
 use std::path::Path;
 use std::sync::Mutex;
 
-use skill_studio_host::telemetry::{Consent, TelemetryGuard, WebviewBundle, WebviewTelemetry};
+use skill_studio_host::telemetry::{
+    Consent, TelemetryGuard, TelemetryProcessEnv, WebviewBundle, WebviewTelemetry,
+};
 use tauri::Manager;
 
 /// The Tauri-managed telemetry state: the live consent flag every command
@@ -120,31 +122,23 @@ pub(crate) fn set_telemetry_enabled_at(
     enabled: bool,
     consent: &Consent,
 ) -> Result<(), String> {
-    set_telemetry_enabled_at_with(
-        home,
-        enabled,
-        consent,
-        std::env::var("SKILL_STUDIO_TELEMETRY").ok(),
-    )
+    set_telemetry_enabled_at_with(home, enabled, consent, &TelemetryProcessEnv::from_process())
 }
 
-/// As [`set_telemetry_enabled_at`], but with the env override passed
-/// in rather than read from the process - so a test can prove
-/// `SKILL_STUDIO_TELEMETRY` still wins over the switch just saved, without
-/// mutating process-wide env.
+/// As [`set_telemetry_enabled_at`], but with the environment passed in
+/// rather than read from the process - so a test can prove an off in the
+/// environment still wins over the switch just saved, without mutating
+/// process-wide env.
 fn set_telemetry_enabled_at_with(
     home: &Path,
     enabled: bool,
     consent: &Consent,
-    env_override: Option<String>,
+    env: &TelemetryProcessEnv,
 ) -> Result<(), String> {
     super::skill_fork_registry::update_fork_registry(home, |registry| {
         registry.telemetry_enabled = enabled;
     })?;
-    consent.set(skill_studio_host::telemetry::resolve_consent(
-        env_override,
-        enabled,
-    ));
+    consent.set(skill_studio_host::telemetry::consent_with_env(enabled, env));
     Ok(())
 }
 
@@ -222,7 +216,8 @@ mod tests {
         super::super::skill_fork_registry::write_fork_registry(&home, &mut registry).unwrap();
         let consent = Consent::new(true);
 
-        set_telemetry_enabled_at_with(&home, false, &consent, None).unwrap();
+        set_telemetry_enabled_at_with(&home, false, &consent, &TelemetryProcessEnv::default())
+            .unwrap();
 
         assert!(
             !consent.enabled(),
@@ -235,26 +230,30 @@ mod tests {
         );
     }
 
-    /// `SKILL_STUDIO_TELEMETRY=0` must keep the live `Consent` off even
-    /// though the switch itself is being turned on - the env override, not
-    /// the just-saved switch, decides the live value.
+    /// `DO_NOT_TRACK=1` must keep the live `Consent` off even though the
+    /// switch itself is being turned on - the environment, not the just-saved
+    /// switch, decides the live value.
     #[test]
-    fn an_env_override_of_0_keeps_consent_false_after_enabling_the_switch() {
+    fn do_not_track_keeps_consent_false_after_enabling_the_switch() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path().join("home");
         std::fs::create_dir_all(home.join(".agents")).unwrap();
         let consent = Consent::new(false);
+        let env = TelemetryProcessEnv {
+            do_not_track: Some("1".into()),
+            ..TelemetryProcessEnv::default()
+        };
 
-        set_telemetry_enabled_at_with(&home, true, &consent, Some("0".to_string())).unwrap();
+        set_telemetry_enabled_at_with(&home, true, &consent, &env).unwrap();
 
         assert!(
             !consent.enabled(),
-            "the env override must win over the switch this call just turned on"
+            "DO_NOT_TRACK must win over the switch this call just turned on"
         );
         let after = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
         assert!(
             after.telemetry_enabled,
-            "the registry still records the user's choice, independent of the env override"
+            "the registry still records the user's choice, independent of the environment"
         );
     }
 }
