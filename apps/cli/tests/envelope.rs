@@ -42,7 +42,7 @@ fn a_batch_update_names_each_target_copy_and_its_invalid_manifest() {
     .unwrap();
     let bin = home.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
-    for (name, body) in [("node", "echo v22.0.0"), ("npx", "exit 78")] {
+    for (name, body) in [("node", "echo v22.20.0"), ("npx", "exit 78")] {
         let tool = bin.join(name);
         std::fs::write(&tool, format!("#!/bin/sh\n{body}\n")).unwrap();
         std::fs::set_permissions(tool, std::fs::Permissions::from_mode(0o755)).unwrap();

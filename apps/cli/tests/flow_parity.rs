@@ -783,7 +783,7 @@ mkdir -p .agents/skills/example
 printf '%s\n' '---' 'name: example' 'description: Example' '---' > .agents/skills/example/SKILL.md
 echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":"github","skillPath":"skills/example"}}}' > skills-lock.json
 "#;
-    for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.0.0\n")] {
+    for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
         let path = bin.join(name);
         std::fs::write(&path, body).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1923,7 +1923,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
     // dotagents updates `beside` with `shared`, so the printed command works
     // only when it names both.
     for tool in ["node", "npx"] {
-        std::fs::write(home.join(tool), "#!/bin/sh\necho v22.0.0\n").unwrap();
+        std::fs::write(home.join(tool), "#!/bin/sh\necho v22.20.0\n").unwrap();
         std::fs::set_permissions(home.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let shown = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)

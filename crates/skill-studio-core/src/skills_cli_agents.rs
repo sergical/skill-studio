@@ -19,6 +19,14 @@ pub const SKILLS_CLI_PACKAGE: &str = "skills@1.8.1";
 /// The oldest Node.js (major, minor) [`SKILLS_CLI_PACKAGE`] declares it runs on.
 pub const SKILLS_CLI_MIN_NODE: (u32, u32) = (22, 20);
 
+/// Whether the skills CLI supports this Node.js. `version` is what `node --version` prints, such
+/// as `v22.20.0`; `None` when it is not a version.
+pub fn node_runs_skills_cli(version: &str) -> Option<bool> {
+    let mut parts = version.trim().trim_start_matches('v').split('.');
+    let found = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+    Some(found >= SKILLS_CLI_MIN_NODE)
+}
+
 /// The skills CLI's entry file inside an npm install folder.
 pub const SKILLS_CLI_ENTRY: &str = "node_modules/skills/bin/cli.mjs";
 

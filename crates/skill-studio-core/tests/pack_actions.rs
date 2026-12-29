@@ -57,11 +57,18 @@ struct FakeSkillsCli {
     /// When set, the next call appends a line to this file first, as a person
     /// who saves an edit while the tool runs.
     edit_during_call: Mutex<Option<PathBuf>>,
+    /// What `node --version` prints. It is not in `calls`.
+    node_version: &'static str,
 }
 
 impl FakeSkillsCli {
     fn new(home: &Path) -> Arc<Self> {
+        Self::on_node(home, "v22.20.0")
+    }
+
+    fn on_node(home: &Path, node_version: &'static str) -> Arc<Self> {
         Arc::new(FakeSkillsCli {
+            node_version,
             home: home.to_path_buf(),
             calls: Mutex::new(Vec::new()),
             fail_updates: AtomicBool::new(false),
@@ -86,6 +93,14 @@ impl ProcessSpawner for FakeSkillsCli {
         spec: &ProcessSpec,
         _cancel: &dyn CancelToken,
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        if spec.args == ["--version"] {
+            return Ok(ProcessOutput {
+                status: Some(0),
+                stdout: format!("{}\n", self.node_version),
+                stderr: String::new(),
+                timed_out: false,
+            });
+        }
         self.calls.lock().unwrap().push(spec.args.clone());
         if let Some(file) = self.edit_during_call.lock().unwrap().take() {
             let body = std::fs::read_to_string(&file).unwrap();
@@ -1523,7 +1538,7 @@ fn tools(names: &[&str]) -> FakeToolLookup {
 /// step with "No such file or directory (os error 2)". Fails if pack add
 /// plans, or single install spawns, before it says to install Node.
 #[test]
-fn pack_add_and_single_install_say_install_node_before_the_plan_when_node_is_missing() {
+fn pack_add_and_single_install_check_node_before_the_plan() {
     let home = home("pack_add_no_node");
     let cli = FakeSkillsCli::new(&home);
     for missing in [&[][..], &["node"][..]] {
@@ -1542,30 +1557,45 @@ fn pack_add_and_single_install_say_install_node_before_the_plan_when_node_is_mis
     }
     assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
 
-    let rt = runtime_with_tools(&home, cli.clone(), Some(tools(&["npx"])));
+    // A Node.js that the skills CLI does not start on failed each step with a
+    // syntax error from inside the CLI.
+    let old = FakeSkillsCli::on_node(&home, "v20.20.0");
+    let rt = runtime_with_tools(&home, old.clone(), Some(tools(&["node", "npx"])));
+    let too_old = install_tools::node_too_old("20.20.0");
+    let err = ops::pack_add(&rt, &ctx(), &add(&["alpha"], None, true), None).unwrap_err();
+    assert_eq!(err.text(), too_old);
+    let err = ops::install(&rt, &ctx(), &skills_sh_install("alpha")).unwrap_err();
+    assert_eq!(err.text(), too_old);
+    assert!(old.calls().is_empty(), "ran {:?}", old.calls());
+
+    let rt = runtime_with_tools(&home, cli.clone(), Some(tools(&["node", "npx"])));
     let report = ops::pack_add(&rt, &ctx(), &add(&["alpha"], None, false), None).unwrap();
     assert_eq!(states(&report), [("alpha".into(), "done")]);
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Pack update and remove run `npx` too, so they stop at the same check.
-/// Fails if either plans its steps when Node is missing.
+/// Pack update and remove run the skills CLI too, so they stop at the same
+/// check. Fails if either plans its steps when Node is missing or too old.
 #[test]
-fn pack_update_and_remove_say_install_node_before_the_plan_when_node_is_missing() {
+fn pack_update_and_remove_check_node_before_the_plan() {
     let home = home("pack_update_no_node");
     installed_from_pack(&home, "clean", "deadbeef");
-    let cli = FakeSkillsCli::new(&home);
-    let rt = runtime_with_tools(&home, cli.clone(), Some(tools(&[])));
-
-    let err = ops::pack_update(&rt, &ctx(), &update(true)).unwrap_err();
-    assert_eq!(err.text(), install_tools::NODE_MISSING);
+    let cli = FakeSkillsCli::on_node(&home, "v20.20.0");
     let remove = PackRemoveRequest {
         source: "owner/pack".to_string(),
         dry_run: true,
         ..PackRemoveRequest::default()
     };
-    let err = ops::pack_remove(&rt, &ctx(), &remove).unwrap_err();
-    assert_eq!(err.text(), install_tools::NODE_MISSING);
+    for (found, says) in [
+        (&[][..], install_tools::NODE_MISSING.to_string()),
+        (&["node", "npx"][..], install_tools::node_too_old("20.20.0")),
+    ] {
+        let rt = runtime_with_tools(&home, cli.clone(), Some(tools(found)));
+        let err = ops::pack_update(&rt, &ctx(), &update(true)).unwrap_err();
+        assert_eq!(err.text(), says);
+        let err = ops::pack_remove(&rt, &ctx(), &remove).unwrap_err();
+        assert_eq!(err.text(), says);
+    }
     assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
     std::fs::remove_dir_all(&home).ok();
 }

@@ -450,7 +450,7 @@ fn validate_cli_request(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreErr
             "this host build has no process spawner; dotagents/skills.sh updates are not available",
         ));
     }
-    crate::install_tools::require_node(rt)
+    crate::install_tools::require_installer(rt, req.method)
 }
 
 /// `Dotagents`/`SkillsSh`: runs `req.method`'s argv (see
