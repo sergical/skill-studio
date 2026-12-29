@@ -2791,18 +2791,20 @@ mod tests {
     }
 
     #[test]
-    fn a_headless_doctor_scan_reports_its_count_on_the_doctor_trace() {
+    fn a_headless_doctor_scan_reports_its_rounded_count_on_the_doctor_trace() {
         use sentry::protocol::ItemContainer;
         use skill_studio_core::ports::{OpContext, Runtime};
 
         let home = tempfile::tempdir().expect("fixture home");
-        let skill = home.path().join(".agents/skills/fixture-skill");
-        std::fs::create_dir_all(&skill).expect("create fixture skill folder");
-        std::fs::write(
-            skill.join("SKILL.md"),
-            "---\nname: fixture-skill\ndescription: A fixture skill.\n---\n",
-        )
-        .expect("write fixture skill");
+        for name in ["first-skill", "second-skill"] {
+            let skill = home.path().join(".agents/skills").join(name);
+            std::fs::create_dir_all(&skill).expect("create fixture skill folder");
+            std::fs::write(
+                skill.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: A fixture skill.\n---\n"),
+            )
+            .expect("write fixture skill");
+        }
         let options = client_options(
             "https://examplePublicKey@o0.ingest.sentry.io/0"
                 .parse()
@@ -2847,9 +2849,40 @@ mod tests {
             .filter(|metric| metric.name == "skill_studio.scan.skills")
             .collect();
         assert_eq!(counts.len(), 1);
+        // Two skills, sent as the start of the range 1 to 9.
         assert!((counts[0].value - 1.0).abs() < f64::EPSILON);
         assert_eq!(counts[0].trace_id, trace.trace_id);
         assert_eq!(counts[0].span_id, Some(trace.span_id));
+    }
+
+    #[test]
+    fn desktop_startup_sends_rounded_skill_and_project_counts() {
+        use sentry::protocol::ItemContainer;
+
+        let options = client_options(
+            "https://examplePublicKey@o0.ingest.sentry.io/0"
+                .parse()
+                .expect("fixture DSN"),
+            Surface::Desktop,
+            "9.9.9",
+            Consent::new(true),
+        );
+        let envelopes = sentry::test::with_captured_envelopes_options(
+            || record_desktop_startup(std::time::Duration::from_millis(5), 371, 5, 12),
+            options,
+        );
+        let log = envelopes
+            .iter()
+            .flat_map(Envelope::items)
+            .find_map(|item| match item {
+                EnvelopeItem::ItemContainer(ItemContainer::Logs(logs)) => logs
+                    .iter()
+                    .find(|log| log.body == "Desktop inventory loaded"),
+                _ => None,
+            })
+            .expect("startup log");
+        assert_eq!(log.attributes["skills"], 200_u64.into());
+        assert_eq!(log.attributes["projects"], 10_u64.into());
     }
 
     #[test]
