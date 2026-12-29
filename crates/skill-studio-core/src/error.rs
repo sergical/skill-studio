@@ -240,7 +240,7 @@ impl CoreError {
     }
 
     /// The changes written before this error, oldest first.
-    pub(crate) fn completed_events(&self) -> &[crate::identity::EventId] {
+    pub fn completed_events(&self) -> &[crate::identity::EventId] {
         self.batch
             .as_deref()
             .map_or(&[], |details| &details.completed_event_ids)

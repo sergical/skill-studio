@@ -13,7 +13,7 @@ Remove deletes the shared copy of a skill in `.agents/skills`. A skill installed
 
 - `skill-studio remove <skill>` (or `--id <deployment id>` when the name matches more than one copy).
 - MCP `remove` with `deployment_id`, then `restore_event`.
-- Desktop: the skill page's Remove, then Activity's Restore.
+- Desktop: Remove on the Skills selection bar or the skill page, then Undo on the toast or Restore in Activity.
 
 ## Driving it with control-skill-studio
 
