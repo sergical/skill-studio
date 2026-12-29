@@ -526,8 +526,12 @@ esac
         std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
         if flow == "Pull fork upstream" {
             // Upstream can be a fork too, with a note of its own.
-            let their_note = r#"{"version":1,"repo":"them/theirs"}"#;
-            std::fs::write(package.join(".skill-upstream.json"), their_note).unwrap();
+            let note = ".skill-upstream.json";
+            std::fs::copy(
+                agents.join("skills/editable").join(note),
+                package.join(note),
+            )
+            .unwrap();
         }
         for args in [
             &["add", "."][..],
@@ -754,7 +758,8 @@ esac
         assert!(manifest.contains(version), "{manifest}");
         // The installed folder holds upstream's own note, and is no fork of yours.
         assert!(agents.join("skills/editable/.skill-upstream.json").exists());
-        assert_eq!(pull()["status"], "error");
+        let refused = pull();
+        assert_eq!(refused["status"], "error", "{refused}");
         return;
     }
     if flow == "Un-fork" {
