@@ -501,11 +501,21 @@ pub(crate) fn agent_loads_copy(d: &DeploymentDto, facts: &HarnessFacts) -> bool 
 }
 
 /// Turned off for this agent: by a setting that agent owns, by Skill Studio
-/// moving it aside, or as a disabled reader of a folder it does not own.
+/// moving it aside, as a disabled reader of a folder it does not own, or
+/// with the plugin it came with.
 pub(crate) fn off_for(d: &DeploymentDto, facts: &HarnessFacts) -> bool {
     d.disabled_by
         .is_some_and(|by| disables_reader(by, &facts.id))
         || d.disabled_readers.contains(&facts.id)
+        || plugin_is_off(d, &facts.id)
+}
+
+/// Whether `d` is in the plugin cache of `agent`, which has that plugin off.
+pub(crate) fn plugin_is_off(d: &DeploymentDto, agent: &AgentId) -> bool {
+    matches!(&d.root.kind, RootKind::PluginCache(owner) if owner == agent)
+        && d.plugin
+            .as_ref()
+            .is_some_and(|from| from.enabled == Some(false))
 }
 
 fn same_scope(target: &RootScope, from: &RootScope) -> bool {

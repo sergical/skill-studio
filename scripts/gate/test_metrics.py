@@ -75,7 +75,7 @@ class MetricsTests(GitRepoFixture, unittest.TestCase):
                 return [[]]
             def run(event, path, repo='example/repo'):
                 return {'event': event, 'path': path, 'head_repository': {'full_name': repo}}
-            return [{'workflow_runs': [run('push', 'ci.yml'), run('push', 'gate-update.yml'), run('pull_request', 'ci.yml'), run('push', 'ci.yml', 'fork/repo')]}]
+            return [{'workflow_runs': [run('push', 'ci.yml'), run('push', 'deploy-server.yml'), run('pull_request', 'ci.yml'), run('push', 'ci.yml', 'fork/repo')]}]
         original = metrics.run
         def command(*args):
             if args[:3] == ('gh', 'pr', 'list'):

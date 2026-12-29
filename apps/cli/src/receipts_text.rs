@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
-    OpenSessions, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome,
-    TurnOffWay, UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
+    OpenSessions, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SkillException,
+    SplitOutcome, TurnOffWay, UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::identity::{EventId, RootScope, SkillName};
@@ -411,11 +411,11 @@ pub(super) fn restored(outcome: &RestoreOutcome, also: &[SkillName], view: &View
     if let Some(switch) = &outcome.agent_switch {
         let agent = agent_name(switch.agent.as_str());
         let now = if switch.on { "On" } else { "Off" };
-        let _ = writeln!(
-            text,
-            "{}",
-            open_sessions_text(&switch.open_sessions, agent, now)
-        );
+        text.push_str(&exceptions_text(&switch.exceptions, "it", view));
+        if !switch.exceptions.iter().any(SkillException::is_everywhere) {
+            let state = open_sessions_text(&switch.open_sessions, agent, now);
+            let _ = writeln!(text, "{state}");
+        }
     }
     Receipt {
         redo: true,
@@ -524,13 +524,41 @@ fn beyond_project(copy: &str, in_project: bool) -> &'static str {
     }
 }
 
+/// Ends the headline of a change that other settings overrule somewhere.
+fn except(exceptions: &[SkillException]) -> &'static str {
+    if exceptions.is_empty() {
+        ""
+    } else {
+        ", but not everywhere"
+    }
+}
+
+/// Where the change does not hold, one line each.
+fn exceptions_text(exceptions: &[SkillException], skill: &str, view: &View<'_>) -> String {
+    let mut out = String::new();
+    for by in exceptions {
+        let said = by.sentence(skill, agent_name(by.agent.as_str()));
+        let _ = writeln!(out, "{}", fold_home(&said, view.home));
+    }
+    out
+}
+
 pub(super) fn turned_off(outcome: &AgentOffOutcome, in_project: bool, view: &View<'_>) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
-    let mut text = format!("Turned off {} for {agent}.\n", outcome.skill.0);
+    let mut text = format!(
+        "Turned off {} for {agent}{}.\n",
+        outcome.skill.0,
+        except(&outcome.exceptions)
+    );
     text.push_str(beyond_project(outcome.deployment_id.as_str(), in_project));
     if let Some(file) = &outcome.settings_file {
         let _ = writeln!(text, "  {}", shown(file, view));
     }
+    text.push_str(&exceptions_text(
+        &outcome.exceptions,
+        &outcome.skill.0,
+        view,
+    ));
     if let Some(path) = &outcome.parked_path {
         if !outcome.copies.is_empty() {
             text.push_str("The shared folder is now one copy per agent. ");
@@ -578,8 +606,9 @@ pub(super) fn turn_off_check(
     }
     if let Some(file) = &check.settings_file {
         return format!(
-            "This would turn off {skill} for {agent} in its settings: {}\n{beyond}Do it: {}\n",
+            "This would turn off {skill} for {agent} in its settings: {}\n{beyond}{}Do it: {}\n",
             shown(file, view),
+            exceptions_text(&check.exceptions, skill, view),
             command(run)
         );
     }
@@ -609,13 +638,14 @@ pub(super) fn turned_on(
 ) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let skill = &outcome.skill.0;
+    let except = except(&outcome.exceptions);
     let still_off = outcome.restored_path.is_some() && outcome.open_sessions.is_none();
     let verb = if still_off {
         format!("Put back the {agent} copy of {skill}, but {agent}'s settings still turn the skill off.")
     } else if outcome.event_id.is_some() {
-        format!("Turned on {skill} for {agent}.")
+        format!("Turned on {skill} for {agent}{except}.")
     } else {
-        format!("{skill} is already on for {agent}.")
+        format!("{skill} is already on for {agent}{except}.")
     };
     let place = outcome
         .restored_path
@@ -627,6 +657,7 @@ pub(super) fn turned_on(
     if outcome.event_id.is_some() && outcome.restored_path.is_none() {
         text.push_str(beyond_project(copy, in_project));
     }
+    text.push_str(&exceptions_text(&outcome.exceptions, skill, view));
     if still_off {
         let id = outcome.agent.as_str();
         let again = command(&format!("turn-on {} --agent {id}", shell_word(skill)));

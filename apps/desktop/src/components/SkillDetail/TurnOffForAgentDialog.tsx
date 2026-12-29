@@ -18,7 +18,12 @@ import {
 import { useSkillTurnOff } from "../../hooks/useSkillTurnOff";
 import { useAppStore } from "../../store/appStore";
 import { gitWarningText } from "./skill-location-helpers";
-import { turnedOffToast, turnOffConfirmText, turnOffView } from "./skill-agent-off-model";
+import {
+  exceptionsText,
+  turnedOffToast,
+  turnOffConfirmText,
+  turnOffView,
+} from "./skill-agent-off-model";
 import type { TurnOffAction } from "./skill-agent-off-model";
 
 interface TurnOffForAgentDialogProps {
@@ -62,6 +67,7 @@ export function TurnOffForAgentDialog({
   const view = check ? turnOffView(check) : null;
   const way = check?.way ?? "setting";
   // Git only matters for a project copy: the move shows as deleted files in its repository.
+  const except = exceptionsText(agentLabel, check?.exceptions);
   const gitWarning = check?.project ? gitWarningText(check.git_tracked, "parking") : null;
 
   return (
@@ -78,6 +84,9 @@ export function TurnOffForAgentDialog({
                 ? view.reason
                 : turnOffConfirmText(skillName, request, way)}
           </DialogDescription>
+          {view?.kind === "confirm" && except && (
+            <p className="m-0 text-small text-text-secondary">{except}</p>
+          )}
           {view?.kind === "confirm" && gitWarning && (
             <p className="m-0 text-small text-text-secondary">{gitWarning}</p>
           )}

@@ -139,6 +139,7 @@ fn pi_switched(on: bool) -> AgentSwitched {
         plugin: None,
         on,
         open_sessions,
+        exceptions: Vec::new(),
     }
 }
 

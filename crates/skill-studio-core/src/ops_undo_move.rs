@@ -332,6 +332,7 @@ fn switched_by_move(
         plugin: None,
         on,
         open_sessions: open_sessions?,
+        exceptions: Vec::new(),
     })
 }
 
