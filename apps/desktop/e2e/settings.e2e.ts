@@ -77,17 +77,17 @@ test("send feedback with telemetry off and retry a failed send without losing th
   await expect(write).toBeFocused();
   await write.click();
   await expect(message).toHaveValue(note);
-  await page.evaluate(() => window.__harness?.setLatency(1500));
+  await page.evaluate(() => window.__harness!.holdFeedbackSends());
   await send.click();
   await expect(message).toBeDisabled();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(message).toBeDisabled();
+  await page.evaluate(() => window.__harness!.releaseFeedbackSends());
   await expect(page.getByText("Feedback sent")).toBeVisible();
   await expect(write).toBeFocused();
   await expect(telemetry).not.toBeChecked();
 
-  await page.evaluate(() => window.__harness?.setLatency(0));
   await write.click();
   await expect(message).toHaveValue("");
   const retry = "fail once: scan returned nothing";

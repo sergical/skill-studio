@@ -339,8 +339,8 @@ function hiddenBySetting(
   verb: string,
   deployment: Deployment,
 ): Condition {
-  // The scan sends the path it read, which honours CODEX_HOME and XDG_CONFIG_HOME. The files are global, so a project row opens the global one.
-  const path = deployment.disabling_config_files?.find((file) => file.agent === agent)?.path;
+  // The scan sends the path it read, which honours CODEX_HOME and XDG_CONFIG_HOME.
+  const path = deployment.agent_settings?.find((each) => each.agent === agent)?.file;
   const config = path ? { path, file: path.slice(path.lastIndexOf("/") + 1) } : null;
   return {
     level: "off",

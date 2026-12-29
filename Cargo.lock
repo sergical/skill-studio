@@ -4617,6 +4617,8 @@ dependencies = [
  "httpdate",
  "libc",
  "notify-debouncer-mini",
+ "objc2",
+ "objc2-app-kit",
  "proptest",
  "reqwest",
  "rusqlite",
