@@ -142,11 +142,13 @@ interface HarnessControl {
   feedbackSends(): string[];
   catalogRequests(): number;
   setCatalogOnline(online: boolean): void;
-  /** Keeps each update command running until `releaseUpdateCommands`, so a test can act mid-command. */
+  /** Keeps each update or remove command running until `releaseUpdateCommands`, so a test can act mid-command. */
   holdUpdateCommands(): void;
   releaseUpdateCommands(): void;
   /** Makes a fork's pulls wait in a draft until it is resolved. */
   holdPull(skill: string, held: boolean): void;
+  /** Makes every removal of the skill fail with `reason`, as a folder the CLI cannot delete does. */
+  refuseRemoval(skill: string, reason: string): void;
 }
 
 declare global {
@@ -926,6 +928,43 @@ export function installMockTauri(
       : currentSnapshot.skills.find((each) => each.name === skillNameForTarget(target));
     if (!item) throw new Error(`The scan found no copy with ID ${id ?? target.owner_id}.`);
     return item;
+  }
+
+  const refusedRemovals = new Map<string, string>();
+
+  /** Takes the skill `target` names out of the snapshot in memory; the caller publishes it once. */
+  function removeInMemory(target: z.infer<typeof lifecycleTarget>) {
+    const name = skillNameForTarget(target);
+    const refusal = refusedRemovals.get(name);
+    if (refusal) throw new Error(refusal);
+    const removed = currentSnapshot.skills.find((s) => s.name === name);
+    currentSnapshot = {
+      ...currentSnapshot,
+      skills: currentSnapshot.skills.filter((s) => s.name !== name),
+    };
+    const event = recordEvent("remove", name, true);
+    if (removed) rememberInverse(event.id, removed, null);
+    return { event, name, removed };
+  }
+
+  /** Puts back what `event` took out, in memory; the caller publishes it once. */
+  function restoreInMemory(event: SkillEvent): void {
+    const inverse = inverses.get(event.id);
+    if (inverse) {
+      const isThere = currentSnapshot.skills.some((each) => each.name === event.skill);
+      currentSnapshot = {
+        ...currentSnapshot,
+        skills: isThere
+          ? currentSnapshot.skills.map((each) =>
+              each.name === event.skill ? applyInverse(each, inverse) : each,
+            )
+          : [...currentSnapshot.skills, inverse.skill],
+      };
+    }
+    const restore = recordEvent("restore", event.skill, false);
+    event.restorable = false;
+    event.force_restorable = false;
+    event.reverted_by = restore.id;
   }
 
   /** One target's result in a batch, with the event its move wrote. */
@@ -1893,6 +1932,10 @@ export function installMockTauri(
               moveResult(() => {
                 const event = events.find((each) => each.id === id);
                 if (!event?.restorable) throw new Error(`harness: event ${id} cannot be restored`);
+                if (event.kind === "remove") {
+                  restoreInMemory(event);
+                  return event;
+                }
                 return moveCopiesInMemory(
                   event.skill,
                   event.kind === "unpark",
@@ -1909,23 +1952,22 @@ export function installMockTauri(
           return undefined;
         }
 
+        case "remove_skills": {
+          const targets = z.array(lifecycleTarget).parse(payload.targets);
+          if (commandGate) await commandGate.promise;
+          const results = targets.map((target) => moveResult(() => removeInMemory(target).event));
+          if (results.some((result) => result.error === null)) await publish(currentSnapshot);
+          return results;
+        }
         case "remove_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
-          const name = skillNameForTarget(target);
-          const removed = currentSnapshot.skills.find((s) => s.name === name);
-          const deploymentId =
-            target.deployment_id ?? removed?.deployments[0]?.id ?? `dep:v1/mock/${name}`;
-          await publish({
-            ...currentSnapshot,
-            skills: currentSnapshot.skills.filter((s) => s.name !== name),
-          });
-          const event = recordEvent("remove", name, true);
-          if (removed) rememberInverse(event.id, removed, null);
+          const target = lifecycleTarget.parse(payload.target);
+          if (commandGate) await commandGate.promise;
+          const { event, name, removed } = removeInMemory(target);
+          await publish(currentSnapshot);
           return {
             event_id: event.id,
-            deployment_id: deploymentId,
+            deployment_id:
+              target.deployment_id ?? removed?.deployments[0]?.id ?? `dep:v1/mock/${name}`,
             skill: name,
             tree_hash_before: "mock-tree-hash",
             quarantine_path: null,
@@ -2339,23 +2381,8 @@ export function installMockTauri(
             if (before === undefined) harnessSkillContent.delete(path);
             else harnessSkillContent.set(path, before);
           }
-          if (inverse) {
-            const isThere = currentSnapshot.skills.some((each) => each.name === event.skill);
-            await publish({
-              ...currentSnapshot,
-              skills: isThere
-                ? currentSnapshot.skills.map((each) =>
-                    each.name === event.skill ? applyInverse(each, inverse) : each,
-                  )
-                : [...currentSnapshot.skills, inverse.skill],
-            });
-          } else {
-            await publish(currentSnapshot);
-          }
-          const restore = recordEvent("restore", event.skill, false);
-          event.restorable = false;
-          event.force_restorable = false;
-          event.reverted_by = restore.id;
+          restoreInMemory(event);
+          await publish(currentSnapshot);
           return true;
         }
 
@@ -2445,6 +2472,9 @@ export function installMockTauri(
     holdPull: (skill, held) => {
       if (held) heldPulls.add(skill);
       else heldPulls.delete(skill);
+    },
+    refuseRemoval: (skill, reason) => {
+      refusedRemovals.set(skill, reason);
     },
     publishBackgroundStatus,
     publishActivity,

@@ -13,11 +13,9 @@ import type {
 import { realCopyDeployment, universalDeployment } from "../../dev/harness/scanned-deployment";
 import {
   bulkActionToast,
-  bulkRemovalTargets,
   bulkUpdateTargets,
   bulkUpdateResult,
   planBulkAction,
-  runBulkSequentially,
   runBulkUpdate,
   withoutRunningRows,
 } from "./skill-bulk-actions";
@@ -175,32 +173,6 @@ describe("withoutRunningRows", () => {
   });
 });
 
-describe("runBulkSequentially", () => {
-  it("keeps going after one rejected call and reports it; fails if a rejection stops the rest or is lost", async () => {
-    const skills = [fixtureSkill("a"), fixtureSkill("b"), fixtureSkill("c")];
-    const run = vi.fn(async (skill: InstalledSkill) => {
-      if (skill.name === "b") throw new Error("lease held");
-    });
-    const result = await runBulkSequentially(skills, run);
-    expect(run).toHaveBeenCalledTimes(3);
-    expect(names(result.succeeded)).toEqual(["a", "c"]);
-    expect(result.failed.map((f) => [f.skill.name, f.error])).toEqual([["b", "lease held"]]);
-  });
-
-  it("never overlaps two calls; fails if the runner starts a skill before the previous one settled", async () => {
-    let active = 0;
-    let peak = 0;
-    const run = async () => {
-      active += 1;
-      peak = Math.max(peak, active);
-      await Promise.resolve();
-      active -= 1;
-    };
-    await runBulkSequentially([fixtureSkill("a"), fixtureSkill("b")], run);
-    expect(peak).toBe(1);
-  });
-});
-
 describe("bulkUpdateResult", () => {
   it("marks a skill with an error entry as failed and the rest as updated; fails if batch errors are dropped", () => {
     const a = fixtureSkill("a");
@@ -236,14 +208,6 @@ describe("bulk targets across locations", () => {
         projectFolder(name, "/work/p", { owner_kind: kind }),
       ],
     });
-
-  it("removes a skill installed globally and in a project from both locations; fails if bulk Remove targets only the first location and the row stays", () => {
-    const targets = bulkRemovalTargets(twoLocations("both"));
-    expect(targets.map((target) => target.owner_id)).toEqual([
-      "owner:v1/global/both",
-      "owner:v1/project//work/p/both",
-    ]);
-  });
 
   it("updates every location that reports a newer commit; fails if bulk Update targets only the first location", () => {
     const skill = twoLocations("both", "skills-sh");

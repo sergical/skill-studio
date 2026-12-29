@@ -477,15 +477,21 @@ export function skillRemovalBlockedReason(skill: SkillLifecycleView): string | n
   return null;
 }
 
-/** Whether removing `selection` leaves no deployment behind, so the page has nothing left to show. */
+/** One location a confirmed removal clears, and what it takes there. */
+export type SkillLocationRemoval = Pick<SkillRemovalChoice, "selection" | "preview">;
+
+/** Whether the skill has no copy left once `removals` are done, so its row and its page can go. */
 export function skillRemovalEmptiesSkill(
   skill: SkillLifecycleView,
-  selection: SkillLifecycleScopeSelection,
+  removals: SkillLocationRemoval[],
 ): boolean {
-  return skill.deployments.every(
-    (deployment) =>
-      deployment.scope === selection.scope &&
-      (selection.scope === "global" || deployment.project_path === selection.projectPath),
+  return skill.deployments.every((deployment) =>
+    removals.some(
+      ({ selection, preview }) =>
+        deployment.scope === selection.scope &&
+        (selection.scope === "global" || deployment.project_path === selection.projectPath) &&
+        !preview.staying.includes(deployment),
+    ),
   );
 }
 
@@ -1125,14 +1131,20 @@ export function skillDeploymentRemovalAvailability(
       reason: `Skill Studio can only remove a Universal folder. Use Reveal in Finder and delete ${deployment.path} yourself.`,
     };
   }
+  const linkedDeployments = linksRemovedWith(skill, deployment);
+  const removed = new Set([deployment, ...linkedDeployments]);
   return {
     available: true,
     preview: {
       target: lifecycleTargetForDeployment(deployment),
       managedDeployments: [deployment],
-      linkedDeployments: linksRemovedWith(skill, deployment),
+      linkedDeployments,
       otherLinks: [],
-      staying: [],
+      staying: deploymentsInScope(
+        skill,
+        deployment.scope === "project" ? "project" : "global",
+        deployment.project_path,
+      ).filter((other) => !removed.has(other) && !other.shared_via_whole_dir_link),
     },
   };
 }
@@ -1154,7 +1166,7 @@ export function skillRemovalDescription(preview: SkillRemovalPreview): string {
         : deleted;
     })
     .join(" ");
-  return [removes, otherLinks, stays, "This cannot be undone."].filter(Boolean).join(" ");
+  return [removes, otherLinks, stays, "You can undo this."].filter(Boolean).join(" ");
 }
 
 type ParkView = SkillLifecycleView & Partial<Pick<InstalledSkill, "parked" | "health">>;

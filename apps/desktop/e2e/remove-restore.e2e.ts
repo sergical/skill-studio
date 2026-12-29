@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
   await openApp(page);
 });
 
-test("Remove on the skill page asks first, Cancel keeps the skill, and Remove takes it off the Skills list", async ({
+test("Remove on the skill page asks first, Cancel keeps the skill, and Remove leaves the page before the backend is done", async ({
   page,
 }) => {
   await openSkillPage(page, SKILL);
@@ -30,12 +30,51 @@ test("Remove on the skill page asks first, Cancel keeps the skill, and Remove ta
   await expect.poll(() => askedTitles(page)).toHaveLength(1);
   await expect(skillPageTitle(page, SKILL)).toBeVisible();
 
+  await page.evaluate(() => window.__harness!.holdUpdateCommands());
   await more.click();
   await page.getByRole("menuitem", { name: "Remove" }).click();
 
-  await expect(toasts(page).getByText("Removed")).toBeVisible();
-  await openSkillsPage(page, "Skills", SKILL);
+  await expect(page.getByRole("heading", { name: "Skills", level: 1 })).toBeVisible();
   await expect(skillRow(page, SKILL)).toHaveCount(0);
+  await page.evaluate(() => window.__harness!.releaseUpdateCommands());
+  await expect(toasts(page).getByText("Removed")).toBeVisible();
+  await expect(skillRow(page, SKILL)).toHaveCount(0);
+});
+
+test("Remove on the selection bar takes the rows away while the backend works, brings back the one that failed, and Undo restores the others", async ({
+  page,
+}) => {
+  await openSkillsPage(page);
+  const refused = "changelog-draft";
+  const removed = ["code-review", "commit-message-lint"];
+  const names = [...removed, refused];
+  for (const name of names) {
+    await skillRow(page, name).focus();
+    await page.keyboard.press("x");
+  }
+  await page.evaluate((name) => {
+    window.__harness!.holdUpdateCommands();
+    window.__harness!.refuseRemoval(name, "Permission denied");
+  }, refused);
+
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Remove 3" }).click();
+  for (const name of names) await expect(skillRow(page, name)).toHaveCount(0);
+  await expect(toasts(page).getByText("Removing 3 skills…")).toBeVisible();
+  await expect(toasts(page).getByRole("button", { name: "Undo" })).toHaveCount(0);
+
+  // A refresh that lands now still has the skills; the rows stay away.
+  await page.evaluate(() => window.__harness!.publish(window.__harness!.snapshot()));
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  for (const name of names) await expect(skillRow(page, name)).toHaveCount(0);
+
+  await page.evaluate(() => window.__harness!.releaseUpdateCommands());
+  await expect(toasts(page).getByText(`${refused}: Permission denied`)).toBeVisible();
+  await expect(skillRow(page, refused)).toHaveCount(1);
+  for (const name of removed) await expect(skillRow(page, name)).toHaveCount(0);
+
+  await toasts(page).getByRole("button", { name: "Undo" }).click();
+  for (const name of names) await expect(skillRow(page, name)).toHaveCount(1);
 });
 
 test("a removed skill shows in Activity, and Restore there puts it back on the Skills list", async ({

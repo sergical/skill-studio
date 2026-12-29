@@ -236,7 +236,6 @@ export function SkillListSelectionBar({
         </BarButton>
         <BarButton
           running={running}
-          kind="remove"
           disabledReason={bulkDisabledReason({ kind: "remove" }, removePlan)}
           onClick={() => setConfirmingRemove(true)}
           className="rounded-sm px-2 text-error"
@@ -283,7 +282,7 @@ export function SkillListSelectionBar({
             </AlertDialogTitle>
             <AlertDialogDescription>
               This removes each skill's folders and the links to them. Separate copies elsewhere
-              stay. This cannot be undone.
+              stay. You can undo this.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <ul className="m-0 max-h-48 list-none overflow-y-auto p-0 text-small text-text-primary">

@@ -31,6 +31,7 @@ import { loadStartupTrackedProjects } from "./lib/legacy-project-paths";
 import type { ActiveView } from "./store/appStore";
 import { resolveSkillPageDeployment } from "./components/SkillDetail/skill-page-deployment";
 import { useAppStore } from "./store/appStore";
+import { withoutRemovedSkills } from "./store/row-acts";
 import "./App.css";
 
 /** The `ActiveView` kinds a skill page can be opened from that are worth keeping mounted (but
@@ -69,7 +70,7 @@ function App() {
       .catch(() => setDataFolderStatusState({ kind: "ready", message: null }));
   }, []);
   const {
-    snapshot,
+    snapshot: scannedSnapshot,
     backgroundStatus,
     emittedSnapshotRevision,
     firstScan,
@@ -80,6 +81,11 @@ function App() {
     backgroundStatus?.tasks.some(
       (task) => task.running && (task.worker === "scan" || task.worker === "invocations"),
     ) ?? firstScan.isLoading;
+  const rowActs = useAppStore((state) => state.rowActs);
+  const forgetRemovedSkills = useAppStore((state) => state.forgetRemovedSkills);
+  // Every view reads this one, so a skill leaves all of them when its removal is confirmed, and a
+  // list that lands while the removal runs does not bring it back.
+  const snapshot = withoutRemovedSkills(scannedSnapshot, rowActs);
   const resolvedTheme = useAppStore((state) => state.resolvedTheme);
   const activeView = useAppStore((state) => state.activeView);
   const openSkill = useAppStore((state) => state.openSkill);
@@ -124,6 +130,10 @@ function App() {
     }
     setKnownSkillNames(new Set(snapshot.skills.map((skill) => skill.name)), defaultPaths);
   }, [snapshot, setKnownSkillNames]);
+
+  useEffect(() => {
+    if (scannedSnapshot) forgetRemovedSkills();
+  }, [scannedSnapshot, forgetRemovedSkills]);
 
   // Only failed requests need a toast. The worker can retry every five seconds.
   useEffect(() => {

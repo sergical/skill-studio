@@ -379,6 +379,15 @@ export async function removeSkill(target: LifecycleTarget): Promise<RemoveOutcom
 }
 
 /**
+ * `removeSkill` for many targets in one call, with one `npx skills remove` per scope and one list
+ * refresh. One result per target, in order: `error` is `null` when it was removed, and `event_id`
+ * is the Activity event an Undo reverses.
+ */
+export async function removeSkills(targets: LifecycleTarget[]): Promise<BulkTargetResult[]> {
+  return callCommand("remove_skills", { targets });
+}
+
+/**
  * Update one lifecycle owner. `approvedFolders` are the folders the edit check before this update
  * reported (`recordCheckedFolders`): the backend refuses a folder that is not among them or that
  * changed since. Tauri failures reject; equal tree hashes mean already current.
@@ -962,7 +971,7 @@ export async function restoreSkillEvent(eventId: string, force: boolean): Promis
 }
 
 /**
- * Undoes many park or unpark events in one call, for a toast's Undo. One result
+ * Undoes many park, unpark or remove events in one call, for a toast's Undo. One result
  * per event, in order: `error` is `null` when it was undone.
  */
 export async function restoreSkillEvents(eventIds: string[]): Promise<BulkTargetResult[]> {
