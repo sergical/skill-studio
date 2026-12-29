@@ -726,10 +726,10 @@ fn scan_report_inventory(
     let start = clock.monotonic();
     let _folder_guard = rt.ports.history.guard_read_data_folder()?;
     let mut steps = vec![crate::timing::step(clock, "data_folder_wait", start)];
-    let inventory = scan_inventory(rt, ctx, &ScanRequest::default(), mode, None)?;
+    let inventory = scan_inventory(rt, ctx, &ScanRequest::default(), mode, None);
     steps.extend(ctx.take_steps());
     ctx.record_timing(crate::timing::op_timing(clock, "scan", start, steps));
-    Ok(inventory)
+    inventory
 }
 
 /// Reads listing metadata for the home and only the requested project.
@@ -830,8 +830,16 @@ fn scan_inventory(
     let fs = rt.ports.fs.as_ref();
     let home = &rt.scope.home.lexical;
 
-    let home_lease = mode.read_lease(rt, &rt.scope.home)?;
-    let mut home_lease_wait = clock.monotonic().saturating_sub(start);
+    // A busy lease ends the scan, so the steps up to it are filed first.
+    let file_steps = |steps: Vec<crate::timing::StepTiming>| {
+        ctx.record_timing(crate::timing::op_timing(clock, "scan", start, steps));
+    };
+    let home_lease = mode.read_lease(rt, &rt.scope.home);
+    // A full scan takes one lease before it gets here, not one per root.
+    if mode != ScanMode::Full {
+        op_steps.push(crate::timing::step(clock, "home_lease_wait", start));
+    }
+    let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
     let disable_sources = DisableSources::read(
         fs,
@@ -962,11 +970,16 @@ fn scan_inventory(
         for project in &rt.scope.projects {
             ctx.checkpoint()?;
             let lease_start = clock.monotonic();
-            let _lease = mode.read_lease(rt, project)?;
+            let lease = mode.read_lease(rt, project);
             ScanTimings::add(
                 &timings.project_lease_wait,
                 clock.monotonic().saturating_sub(lease_start),
             );
+            let _lease = lease.inspect_err(|_| {
+                let mut steps = op_steps.clone();
+                steps.extend(timings.roots_walk_steps(clock, step_start, mode));
+                file_steps(steps);
+            })?;
             let scope = RootScope::Project(ProjectRef(project.lexical.clone()));
             let ledger = HashMap::from([(scope.clone(), project_ledger(fs, home, project))]);
             let project_scan = ScanCtx {
@@ -985,57 +998,7 @@ fn scan_inventory(
         }
         scope_ledgers.extend(project_ledgers);
     }
-    op_steps.push(crate::timing::step(clock, "roots_walk", step_start));
-    // These are cumulative sub-times already counted inside
-    // `roots_walk`, not additional wall-clock time - `parent` says so.
-    op_steps.push(crate::timing::StepTiming {
-        name: "dir_walk".to_string(),
-        elapsed_ms: timings.dir_walk.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "skill_md_read".to_string(),
-        elapsed_ms: timings.skill_md_read.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "frontmatter_parse".to_string(),
-        elapsed_ms: timings.frontmatter_parse.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "plugin_cache_walk".to_string(),
-        elapsed_ms: timings.plugin_cache_walk.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "scan_memo_stamp".to_string(),
-        elapsed_ms: timings.memo_stamp.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "folder_facts_walk".to_string(),
-        elapsed_ms: timings.folder_facts_walk.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "folder_content_hash".to_string(),
-        elapsed_ms: timings.folder_content_hash.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    op_steps.push(crate::timing::StepTiming {
-        name: "folder_token_count".to_string(),
-        elapsed_ms: timings.folder_token_count.get().as_millis() as u64,
-        parent: Some("roots_walk".to_string()),
-    });
-    // A full scan takes one lease before it gets here, not one per root.
-    if mode != ScanMode::Full {
-        op_steps.push(crate::timing::StepTiming {
-            name: "project_lease_wait".to_string(),
-            elapsed_ms: timings.project_lease_wait.get().as_millis() as u64,
-            parent: Some("roots_walk".to_string()),
-        });
-    }
+    op_steps.extend(timings.roots_walk_steps(clock, step_start, mode));
 
     let ScanAccum {
         mut skills,
@@ -1065,15 +1028,15 @@ fn scan_inventory(
     // through an explicit `~/.claude/skills/<name>` link, never the shared
     // root directly (`reads_universal_root: Support::No` in `harness.rs`).
     let lease_start = clock.monotonic();
-    let home_lease = mode.read_lease(rt, &rt.scope.home)?;
-    home_lease_wait += clock.monotonic().saturating_sub(lease_start);
+    let home_lease = mode.read_lease(rt, &rt.scope.home);
     if mode != ScanMode::Full {
-        op_steps.push(crate::timing::StepTiming {
-            name: "home_lease_wait".to_string(),
-            elapsed_ms: home_lease_wait.as_millis() as u64,
-            parent: None,
-        });
+        op_steps.push(crate::timing::step(
+            clock,
+            "home_lease_second_wait",
+            lease_start,
+        ));
     }
+    let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
     let opencode = rt.ports.catalog.get(&AgentId::from(AgentId::OPEN_CODE));
@@ -1379,6 +1342,40 @@ struct ScanTimings {
 impl ScanTimings {
     fn add(cell: &Cell<Duration>, elapsed: Duration) {
         cell.set(cell.get() + elapsed);
+    }
+
+    /// The `roots_walk` step and the sub-times already counted inside it,
+    /// which are not additional wall-clock time - `parent` says so.
+    fn roots_walk_steps(
+        &self,
+        clock: &dyn Clock,
+        since: Duration,
+        mode: ScanMode,
+    ) -> Vec<crate::timing::StepTiming> {
+        let mut inside = vec![
+            ("dir_walk", &self.dir_walk),
+            ("skill_md_read", &self.skill_md_read),
+            ("frontmatter_parse", &self.frontmatter_parse),
+            ("plugin_cache_walk", &self.plugin_cache_walk),
+            ("scan_memo_stamp", &self.memo_stamp),
+            ("folder_facts_walk", &self.folder_facts_walk),
+            ("folder_content_hash", &self.folder_content_hash),
+            ("folder_token_count", &self.folder_token_count),
+        ];
+        if mode != ScanMode::Full {
+            inside.push(("project_lease_wait", &self.project_lease_wait));
+        }
+        let mut steps = vec![crate::timing::step(clock, "roots_walk", since)];
+        steps.extend(
+            inside
+                .into_iter()
+                .map(|(name, elapsed)| crate::timing::StepTiming {
+                    name: name.to_string(),
+                    elapsed_ms: elapsed.get().as_millis() as u64,
+                    parent: Some("roots_walk".to_string()),
+                }),
+        );
+        steps
     }
 
     /// The steps [`read_skill_md`] times.

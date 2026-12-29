@@ -342,12 +342,12 @@ impl ListingInputs {
         }
         let mut steps = vec![step(clock, "claude_listing_history", started)];
         let scan_started = clock.monotonic();
-        let inventory = crate::ops::scan_for_listing(rt, ctx, &scan_scopes)?;
+        let inventory = crate::ops::scan_for_listing(rt, ctx, &scan_scopes);
         steps.push(step(clock, "listing_scan", scan_started));
         steps.extend(steps_inside("listing_scan", ctx.take_steps()));
         ctx.record_timing(op_timing(clock, "listing_inputs", started, steps));
         Ok(Self {
-            inventory,
+            inventory: inventory?,
             claude_history,
         })
     }
@@ -379,8 +379,11 @@ pub fn listing(
         let scopes = listing_scopes(rt, req)?;
         let _folder_guard = rt.ports.history.guard_read_data_folder()?;
         let mut steps = vec![step(clock, "listing_data_folder_wait", started)];
-        let inputs = ListingInputs::read(rt, ctx, &scopes, req)?;
+        let inputs = ListingInputs::read(rt, ctx, &scopes, req);
         steps.extend(ctx.take_steps());
+        let inputs = inputs.inspect_err(|_| {
+            ctx.record_timing(op_timing(clock, "listing", started, steps.clone()));
+        })?;
         let rows_started = clock.monotonic();
         let report = listing_rows(rt, ctx, &inputs, &scopes, req)?;
         steps.push(step(clock, "listing_prediction", rows_started));
