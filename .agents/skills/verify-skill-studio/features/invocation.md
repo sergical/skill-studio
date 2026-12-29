@@ -18,10 +18,10 @@ Invocation sets whether agents may load a skill on their own (`auto`) or only wh
 
 Preconditions: pack skills added.
 
-- **Check.** `control-skill-studio cli -- invocation bench-skill-02`: every agent that reads the shared copy is `auto`; Grok Build is `unsupported`.
+- **Check.** `control-skill-studio cli -- invocation bench-skill-02`: every agent that reads the shared copy is `auto`.
 - **Set (CLI).** `control-skill-studio cli -- invocation bench-skill-02 --manual`. Exit 0; `data.event_ids` has one id (one shared copy), and the header gains `disable-model-invocation: true`.
 - **Undo.** `control-skill-studio cli -- restore --event-id <id>`. The line is gone.
-- **Set (MCP).** `control-skill-studio mcp invocation '{"skill":"bench-skill-01","policy":"user-only"}'`. Same header change; a check then shows `manual` and `unsupported` only.
+- **Set (MCP).** `control-skill-studio mcp invocation '{"skill":"bench-skill-01","policy":"user-only"}'`. Same header change; a check then shows `manual` only.
 
 ## Gotchas
 
