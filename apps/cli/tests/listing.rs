@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use headless::test_home;
+use crate::test_home;
 
 use crate::headless;
 

@@ -143,7 +143,7 @@ fn the_undo_command_a_park_prints_reverses_that_park_and_no_other() {
         skill(&home, name);
     }
     let text = |args: &[&str]| {
-        let run = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        let run = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args(args)
             .arg("--home")
             .arg(&home)
@@ -191,7 +191,7 @@ fn a_project_change_is_undone_from_another_folder() {
     let before = "---\nname: alpha\ndescription: Does alpha.\n---\nBody\n";
     std::fs::write(&file, before).unwrap();
     let run = |folder: &std::path::Path, args: &[&str]| {
-        let run = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        let run = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args(args)
             .arg("--home")
             .arg(&home)
@@ -230,7 +230,7 @@ fn an_undo_that_stops_part_way_prints_the_command_that_takes_it_back() {
         skill(&home, name);
     }
     let run = |args: &[&str]| {
-        let run = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        let run = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args(args)
             .arg("--home")
             .arg(&home)

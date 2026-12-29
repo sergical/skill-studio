@@ -5,7 +5,7 @@
 //! that off, so a new file needs a `mod` line below. Run one file with
 //! `cargo test --workspace --all-features <file name>::`.
 
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 // Helpers that several files share.
 #[path = "support/headless.rs"]

@@ -1,7 +1,5 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use headless::test_home;
-
-use crate::headless;
+use crate::test_home;
 
 fn write(home: &std::path::Path, path: &str, text: &str) {
     let path = home.join(path);
