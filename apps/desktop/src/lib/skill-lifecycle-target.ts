@@ -814,6 +814,27 @@ export function besideForkTargets(
   );
 }
 
+/** Whether an update of `skill` pulls the fork it already is: not when only a copy beside it is outdated. */
+export function pullsExistingFork(
+  skill: Pick<InstalledSkill, "deployments" | "source_kind" | "update_owner_ids" | "update_owners">,
+): boolean {
+  return (
+    skill.source_kind === "fork" &&
+    skillUpdateOwnerTargets(skill).length > besideForkTargets(skill).length
+  );
+}
+
+/** Pulls upstream on the fork `skill` is, or forks it first: `updateSkill` refuses a fork. */
+export function pullSkillFork(
+  skill: Pick<InstalledSkill, "name" | "deployments" | "source_kind">,
+  pullFork: (target: LifecycleTarget) => Promise<PullResult>,
+  fork?: (target: LifecycleTarget) => Promise<ForkRecord>,
+): Promise<PullResult> {
+  return fork && skill.source_kind !== "fork"
+    ? forkThenPull(forkTargetForSkill(skill), fork, pullFork)
+    : pullFork(lifecycleTargetForPark(skill));
+}
+
 export function partitionForkableSkills(skills: readonly InstalledSkill[], losses: EditLosses) {
   const forkable: InstalledSkill[] = [];
   const unforkable: InstalledSkill[] = [];
@@ -825,9 +846,7 @@ export function partitionForkableSkills(skills: readonly InstalledSkill[], losse
 }
 
 /** The lifecycle target a fork of `skill` starts from; throws when the skill has no forkable folder. */
-export function forkTargetForSkill(
-  skill: Pick<InstalledSkill, "name" | "deployments">,
-): LifecycleTarget {
+function forkTargetForSkill(skill: Pick<InstalledSkill, "name" | "deployments">): LifecycleTarget {
   const deployment = forkableDeployment(skill);
   if (!deployment) throw new Error(`${skill.name} has no Global Universal folder to fork.`);
   return lifecycleTargetForDeployment(deployment);
@@ -867,7 +886,7 @@ export class ForkPullError extends Error {
  * A failed fork changes nothing and rethrows; a failed pull after a good fork
  * throws `ForkPullError`.
  */
-export async function forkThenPull(
+async function forkThenPull(
   target: LifecycleTarget,
   fork: (target: LifecycleTarget) => Promise<ForkRecord>,
   pullFork: (target: LifecycleTarget) => Promise<PullResult>,

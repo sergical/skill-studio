@@ -1031,6 +1031,45 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: a person clicks Update on a global skill that three agents hold as
+/// real copies with other text, one of them Gemini, whose copy the skills CLI
+/// leaves alone; then they also edit the shared copy.
+/// Failure means the question names one copy and the update also replaces
+/// another, or it warns about a copy that stays.
+#[test]
+fn the_app_names_every_agent_copy_an_update_replaces_and_no_other() {
+    let home = home("update_losses_copies");
+    write_skill(&home, "alpha");
+    let shared = home.join(".agents/skills/alpha");
+    let hash = tree_hash_ignoring_junk(&RealFs::new(), &shared).unwrap();
+    installed_from_pack(&home, "alpha", &hash);
+    for agent in [".claude", ".codeium/windsurf", ".gemini"] {
+        let copy = home.join(agent).join("skills/alpha");
+        std::fs::create_dir_all(&copy).unwrap();
+        std::fs::write(copy.join("SKILL.md"), format!("Text for {agent}.\n")).unwrap();
+    }
+    let rt = runtime(&home, FakeSkillsCli::new(&home));
+    let request = skill_studio_core::dto::UpdateRequest {
+        skill: SkillName("alpha".into()),
+        method: InstallMethod::SkillsSh,
+        scope: RootScope::Global,
+        files: Vec::new(),
+        source: None,
+        ref_pin: None,
+        expected_folders: None,
+    };
+    let reasons = || {
+        let losses = ops::update_losses(&rt, &ctx(), std::slice::from_ref(&request)).unwrap();
+        losses[0].reasons.clone()
+    };
+    let copies = "the copies in ~/.claude/skills/alpha, ~/.codeium/windsurf/skills/alpha are not the same as the shared one, and this would overwrite them";
+    assert_eq!(reasons(), [copies]);
+
+    std::fs::write(shared.join("SKILL.md"), "Mine.\n").unwrap();
+    assert_eq!(reasons(), [EDITED, copies]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Saves an edit when the check asks for the `after`th time whether to stop.
 struct EditDuringCheck {
     file: PathBuf,

@@ -373,6 +373,20 @@ describe("runBulkUpdate", () => {
     expect(names(result.succeeded)).toEqual(["edited"]);
   });
 
+  /** Flow: bulk Update on a fork and its project copy, both outdated.
+   * Expectation: the fork is pulled and only the project copy goes to the update.
+   * Failure: the batch holds the fork, which the backend refuses. */
+  it("pulls_an_existing_fork_and_updates_its_project_copy_or_the_backend_refuses_the_fork", async () => {
+    const calls: string[] = [];
+    const both = withProjectCopy("plain");
+    both.source_kind = "fork";
+    both.deployments[0].owner_kind = "fork";
+    expect(planBulkAction([both], { kind: "update" }).applicable).toEqual([both]);
+    const result = await runBulkUpdate([both], new Set(), deps([], calls), () => {});
+    expect(calls).toEqual([`pull ${both.deployments[0].id}`, "update owner:v1/project/plain"]);
+    expect(names(result.succeeded)).toEqual(["plain"]);
+  });
+
   it("fails_the_skill_when_only_its_project_copy_fails_or_the_toast_reports_a_false_success", async () => {
     const calls: string[] = [];
     const both = withProjectCopy("edited");

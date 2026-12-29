@@ -675,8 +675,8 @@ impl ReplacedFolders {
     }
 
     /// Every reason this update would lose edits: in the skill itself, in the
-    /// skills that the same `dotagents install` rewrites, or in an agent's own
-    /// copy that is not what the shared one is. `name_all` names every skill,
+    /// skills that the same `dotagents install` rewrites, or in the
+    /// agents' own copies that are not what the shared one is. `name_all` names every skill,
     /// also this one, so all skills of one install give the same reason.
     fn loses_edits<'a>(
         &self,
@@ -696,7 +696,6 @@ impl ReplacedFolders {
             }
             None => None,
         };
-        let own_edits = own.is_some();
         let mut found = Vec::new();
         let mut not_checked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let listed = |name: &str| name_all || name != skill;
@@ -740,29 +739,42 @@ impl ReplacedFolders {
         if let Some(own) = own {
             losses.reasons.insert(0, own);
         }
-        if let Some(copy) = self.other_copy(rt).filter(|_| !own_edits) {
+        if let Some(copy) = self.other_copies(rt) {
             losses.reasons.push(copy);
             losses.found = true;
         }
         losses
     }
 
-    /// Says which agent's own copy is not what the shared one is.
-    fn other_copy(&self, rt: &Runtime) -> Option<String> {
+    /// Says which agents' own copies are not what the shared one is.
+    fn other_copies(&self, rt: &Runtime) -> Option<String> {
         let hash = |folder: &Path| {
             let seen = self.seen.iter().find(|seen| seen.path == folder)?;
             Some(&seen.tree_hash)
         };
         let shared = hash(&self.shared)?;
-        let copy = self.copies.iter().find(|copy| hash(copy) != Some(shared))?;
         let home = &rt.scope.home.lexical;
-        let shown = copy.strip_prefix(home).map_or_else(
-            |_| copy.display().to_string(),
-            |under_home| format!("~/{}", under_home.display()),
-        );
-        Some(format!(
-            "the copy in {shown} is not the same as the shared one, and this would overwrite it"
-        ))
+        let differing: Vec<String> = self
+            .copies
+            .iter()
+            .filter(|copy| hash(copy) != Some(shared))
+            .map(|copy| {
+                copy.strip_prefix(home).map_or_else(
+                    |_| copy.display().to_string(),
+                    |under_home| format!("~/{}", under_home.display()),
+                )
+            })
+            .collect();
+        match &differing[..] {
+            [] => None,
+            [copy] => Some(format!(
+                "the copy in {copy} is not the same as the shared one, and this would overwrite it"
+            )),
+            copies => Some(format!(
+                "the copies in {} are not the same as the shared one, and this would overwrite them",
+                copies.join(", ")
+            )),
+        }
     }
 
     /// Why an update by name would change skills that `named` leaves out.

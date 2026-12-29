@@ -248,3 +248,24 @@ pub fn cli_removal_targets(
     }
     targets
 }
+
+/// Every `<agent skills folder>/<name>` `npx skills update` can write in `scope`. For a global
+/// update that leaves out the folder of an agent that reads the shared one: the CLI writes only
+/// the shared copy for it (`readsCanonicalGlobally` in skills CLI 1.8.1).
+pub(crate) fn cli_update_targets(
+    runtime_scope: &crate::scope::NormalizedScope,
+    scope: &RootScope,
+    name: &str,
+) -> Vec<PathBuf> {
+    let folder = |&(agent, global, project_folder): &(&str, Option<&str>, &str)| match scope {
+        RootScope::Global => {
+            let reads_shared =
+                project_folder == ".agents/skills" && !agent.starts_with("antigravity");
+            let global = global.filter(|_| !reads_shared)?;
+            Some(runtime_scope.global_root_path(Path::new(global)))
+        }
+        RootScope::Project(project) => Some(project.0.join(project_folder)),
+    };
+    let folders = AGENTS.iter().filter_map(folder);
+    folders.map(|folder| folder.join(name)).collect()
+}

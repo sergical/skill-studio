@@ -900,7 +900,7 @@ fn update_then_release(
 /// `destination`; for a CLI method, the skill's real folder in an agent's
 /// skills folder of the scope (the CLI rewrites a copy it made there, while
 /// a link there shows `destination`'s own files), in each agent Skill Studio
-/// knows and, for `SkillsSh`, each agent the skills CLI knows; and for
+/// knows or, for `SkillsSh`, each folder the skills CLI writes; and for
 /// `Dotagents`, `siblings`, since one `dotagents install` rewrites every
 /// declared skill of its scope.
 fn replaced_folders(
@@ -912,20 +912,19 @@ fn replaced_folders(
     let mut folders = vec![destination.to_path_buf()];
     if req.method != InstallMethod::Copy {
         let fs = rt.ports.fs.as_ref();
-        let known = crate::ops::harness_own_skill_roots(rt, &req.scope)
-            .into_iter()
-            .map(|dir| dir.join(&req.skill.0));
-        let cli = if req.method == InstallMethod::SkillsSh {
-            crate::skills_cli_agents::cli_removal_targets(
-                &rt.scope.home.lexical,
-                &rt.scope.codex_home,
+        let entries: Vec<PathBuf> = if req.method == InstallMethod::SkillsSh {
+            crate::skills_cli_agents::cli_update_targets(
+                &rt.scope,
                 &req.scope,
                 &crate::ops_remove::cli_sanitize_name(&req.skill.0),
             )
         } else {
-            Vec::new()
+            crate::ops::harness_own_skill_roots(rt, &req.scope)
+                .into_iter()
+                .map(|dir| dir.join(&req.skill.0))
+                .collect()
         };
-        for entry in known.chain(cli) {
+        for entry in entries {
             let is_real_folder = fs
                 .symlink_metadata(&entry)
                 .is_ok_and(|facts| facts.kind != FileKind::Symlink);

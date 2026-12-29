@@ -14,10 +14,9 @@ import {
   besideForkTargets,
   excludeForkedOwner,
   forkableDeployment,
-  forkTargetForSkill,
   ForkPullError,
-  forkThenPull,
-  lifecycleTargetForPark,
+  pullsExistingFork,
+  pullSkillFork,
   pluginTargetKey,
   skillHasManagedUpdate,
   skillPluginUpdateTargets,
@@ -123,7 +122,7 @@ export async function updateAllOutdatedSkills(
   // A fork is pulled only when it is outdated itself, not when only a project copy is.
   const pullsUpstream = (skill: (typeof skills)[number]) =>
     skill.source_kind === "fork"
-      ? skillUpdateOwnerTargets(skill).length > besideForkTargets(skill).length
+      ? pullsExistingFork(skill)
       : skillHasManagedUpdate(skill) && forksEdit(skill);
   const forks = skills.filter(pullsUpstream);
   // A fork, also one made here because the skill was edited, keeps its other owners (project or
@@ -224,11 +223,8 @@ export async function updateAllOutdatedSkills(
     }
     const makesFork = skill.source_kind !== "fork" && forkEdited !== undefined;
     try {
-      const pullOne = makesFork
-        ? () => forkThenPull(forkTargetForSkill(skill), forkEdited.fork, pullFork)
-        : () => pullFork(lifecycleTargetForPark(skill));
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- update-all runs sequentially on purpose; concurrent `npx skills update` calls race on ~/.agents/.skill-lock.json
-      const pull = await pullOne();
+      const pull = await pullSkillFork(skill, pullFork, forkEdited?.fork);
       if (pull.draft) (tally.conflicted ??= []).push(skill.name);
       else tally.succeeded += 1;
     } catch (error) {
