@@ -223,7 +223,7 @@ Sources: [pi's settings](https://github.com/badlogic/pi-mono/blob/main/packages/
 
 What a session that is already open does after a skill changes. Turning a skill
 off or on for one agent, and parking or unparking a copy from one agent's own
-folder, answers with this in `open_sessions`; the facts live
+folder, answers with this in `open_sessions`, and so does Undo of these; the facts live
 beside the other agent facts (`open_sessions` in `harness.rs`).
 
 | Agent              | After the agent's own setting changed       | After a skill folder was moved or added    |

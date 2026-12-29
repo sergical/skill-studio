@@ -1007,6 +1007,7 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
                 {"skill": "manual-only", "from": "parked/claude-code", "to": "global/claude-code", "undid": "park"},
                 {"skill": "gamma", "from": "parked", "to": "global", "undid": "park"},
             ],
+            "open_sessions": {"state": "updated"},
             "undo": "<undo>",
         })
     );
@@ -1045,6 +1046,7 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
                 {"skill": "manual-only", "from": "global/claude-code", "to": "parked/claude-code", "undid": "unpark"},
             ],
             "unchanged": [{"skill": "gamma", "why": "already undone"}],
+            "open_sessions": {"state": "updated"},
             "undo": "<undo>",
         })
     );

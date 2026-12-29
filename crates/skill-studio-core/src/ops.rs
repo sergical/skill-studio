@@ -21,10 +21,10 @@ use sha2::{Digest, Sha256};
 use tiktoken_rs::CoreBPE;
 
 use crate::dto::{
-    CapabilitiesRequest, Completeness, CopyStatus, DeploymentDto, Diagnosis, DriftState, EventDto,
-    FrontmatterRepairPreview, HarnessesRequest, InstalledSkillDto, Inventory, Issue, IssueKind,
-    ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest, ParkOutcome,
-    ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
+    AgentSwitched, CapabilitiesRequest, Completeness, CopyStatus, DeploymentDto, Diagnosis,
+    DriftState, EventDto, FrontmatterRepairPreview, HarnessesRequest, InstalledSkillDto, Inventory,
+    Issue, IssueKind, ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest,
+    ParkOutcome, ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
     RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, Timing,
     UnparkOutcome, UnparkRequest,
 };
@@ -6484,7 +6484,12 @@ fn restore_rows(
         .iter()
         .position(|outcome| !outcome.already_restored)
         .unwrap_or(0);
+    let agent_switch = outcomes
+        .iter()
+        .filter_map(|outcome| outcome.agent_switch.clone())
+        .max_by_key(|switched| switched.open_sessions.clone());
     let mut answer = outcomes.remove(receipt);
+    answer.agent_switch = agent_switch;
     for outcome in outcomes {
         answer.restored_paths.extend(outcome.restored_paths);
         answer.also_reverted.push(outcome.reverted_event_id);
@@ -6777,6 +6782,7 @@ fn completed_restore_receipt(
             .map(str::to_owned),
         restored_paths: Vec::new(),
         also_reverted: Vec::new(),
+        agent_switch: None,
     }))
 }
 
@@ -7976,6 +7982,18 @@ fn restore_event_body(
         op_start,
         vec![begin_step, restore_step],
     ));
+    // Undo of a turn-off that parked the agent's copy, or a redo of it.
+    let turned_off = target.payload["agent_off"].is_object();
+    let agent_switch = target
+        .harness
+        .filter(|_| turned_off)
+        .map(|agent| AgentSwitched {
+            open_sessions: crate::ops_agent_off::after_folder_move(rt, &agent),
+            agent,
+            plugin: None,
+            on: agent_off_parked
+                .is_none_or(|parked| rt.ports.fs.symlink_metadata(&parked).is_err()),
+        });
     Ok(RestoreOutcome {
         already_restored: false,
         restore_event_id: restore_id,
@@ -7991,6 +8009,7 @@ fn restore_event_body(
             )
             .collect(),
         also_reverted: Vec::new(),
+        agent_switch,
     })
 }
 

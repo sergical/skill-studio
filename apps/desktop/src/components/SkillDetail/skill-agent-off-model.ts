@@ -9,6 +9,7 @@ import type {
   AgentOffCheck,
   AgentOffOutcome,
   AgentOnOutcome,
+  AgentSwitched,
   Deployment,
   OpenSessions,
   Toast,
@@ -125,8 +126,8 @@ function switchedToast(
 }
 
 /** The skill, and the plugin when its copy came with one: a copy of your own can have the same name. */
-function switchedSkillName(skillName: string, plugin: Deployment["plugin"]): string {
-  return plugin ? `${skillName} from the ${plugin.name} plugin` : skillName;
+function switchedSkillName(skillName: string, pluginName: string | null | undefined): string {
+  return pluginName ? `${skillName} from the ${pluginName} plugin` : skillName;
 }
 
 /**
@@ -140,7 +141,7 @@ export function turnedOffToast(
 ): Omit<Toast, "id"> {
   const sessions = openSessionsText(open_sessions, agentLabel, "Off");
   if (settings_file) {
-    const title = `${switchedSkillName(skillName, shared.plugin)} is off for ${agentLabel}`;
+    const title = `${switchedSkillName(skillName, shared.plugin?.name)} is off for ${agentLabel}`;
     return switchedToast(title, `${sessions} Other agents keep it.`, open_sessions);
   }
   const kept = copies.length > 0 ? "Every other agent keeps its own copy. " : "";
@@ -158,8 +159,29 @@ export function turnedOnToast(
   { open_sessions }: AgentOnOutcome,
 ): Omit<Toast, "id"> {
   const message = open_sessions ? openSessionsText(open_sessions, agentLabel, "On") : undefined;
-  const title = `${switchedSkillName(skillName, plugin)} is on for ${agentLabel}`;
+  const title = `${switchedSkillName(skillName, plugin?.name)} is on for ${agentLabel}`;
   return switchedToast(title, message, open_sessions);
+}
+
+/**
+ * The toast after an undo turned the skill off or on for one agent. `movedCopy`: the undo parked
+ * or put back the agent's own copy, so the title names that copy.
+ */
+export function undoneSwitchToast(
+  skillName: string,
+  { agent, plugin, on, open_sessions }: AgentSwitched,
+  movedCopy: boolean,
+): Omit<Toast, "id"> {
+  const agentLabel = agentDisplayName(agent);
+  const message = openSessionsText(open_sessions, agentLabel, on ? "On" : "Off");
+  if (!movedCopy)
+    return switchedToast(
+      `${switchedSkillName(skillName, plugin)} is ${on ? "on" : "off"} for ${agentLabel}`,
+      message,
+      open_sessions,
+    );
+  const copy = `${agentLabel} copy of ${skillName}`;
+  return switchedToast(on ? `The ${copy} is on` : `Parked the ${copy}`, message, open_sessions);
 }
 
 /**
