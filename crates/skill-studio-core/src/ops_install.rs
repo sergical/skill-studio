@@ -46,6 +46,9 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::dto::{
     InstallFile, InstallHarnessResult, InstallMethod, InstallOutcome, InstallPreferences,
@@ -661,6 +664,58 @@ fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
     ))
 }
 
+fn a_copy_exists(path: &Path) -> CoreError {
+    CoreError::new(
+        ErrorCode::InvalidRequest,
+        "a different copy already exists at this destination; install does not overwrite one",
+    )
+    .at(path)
+}
+
+/// The skill that `source` itself names, as in `owner/repo@core-test`, read the way the skills
+/// CLI reads it: the CLI installs it as well as the skills in `--skill`. A version or a commit
+/// after the `@` is a pin, not a skill.
+fn skill_in_the_source(source: &str) -> Option<String> {
+    static SHORTHAND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[^/:]+/[^/@:]+@([^:]+)$").expect("a fixed pattern"));
+    static PIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(v?[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?|[0-9a-fA-F]{40})$")
+            .expect("a fixed pattern")
+    });
+    if source.starts_with(['.', '/']) {
+        return None;
+    }
+    let (address, fragment) = source.split_once('#').unwrap_or((source, ""));
+    if let Some((_, skill)) = fragment
+        .split_once('@')
+        .filter(|(_, skill)| !skill.is_empty())
+    {
+        let decoded = percent_encoding::percent_decode_str(skill).decode_utf8();
+        return Some(decoded.map_or_else(|_| skill.to_string(), Into::into));
+    }
+    let named = SHORTHAND.captures(address.trim_start_matches("github:"))?;
+    let is_pin = fragment.is_empty() && PIN.is_match(&named[1]);
+    (!is_pin).then(|| named[1].to_string())
+}
+
+/// Refuses a source that names another skill than `req` does, or a pattern: the CLI would write
+/// folders that were not checked for a copy of the user's or backed up.
+fn refuse_another_skill_in_the_source(req: &InstallRequest) -> Result<(), CoreError> {
+    let Some(named) = req.source.as_deref().and_then(skill_in_the_source) else {
+        return Ok(());
+    };
+    if named.eq_ignore_ascii_case(&req.skill.0) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorCode::InvalidRequest,
+        format!(
+            "The source address names \"{named}\", not \"{}\", so nothing was installed. Remove \"@{named}\" from the address.",
+            req.skill.0
+        ),
+    ))
+}
+
 /// Plans `req` under the held lease, refuses an existing copy or a path out
 /// of the scope, and records its journal row - the backup of every path the
 /// plan writes and the inverse - before the first byte moves (F7).
@@ -675,6 +730,7 @@ fn prepare_install(
 ) -> Result<InstallPreparation, CoreError> {
     if req.method == InstallMethod::SkillsSh {
         refuse_a_name_the_cli_changes(&req.skill)?;
+        refuse_another_skill_in_the_source(req)?;
     }
     let plan = plan_install_request(rt, fs, root, req)?;
     let mode = plan.mode;
@@ -696,11 +752,17 @@ fn prepare_install(
                 return Ok(InstallPreparation::AlreadyInstalled(destination));
             }
         }
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "a different copy already exists at this destination; install does not overwrite one",
-        )
-        .at(existing));
+        return Err(a_copy_exists(existing));
+    }
+    if req.method == InstallMethod::SkillsSh {
+        // The CLI writes `Review` as `review`, which is another folder on a case-sensitive disk.
+        let folder = crate::ops_remove::cli_sanitize_name(&req.skill.0);
+        let mut cli_paths = written_paths
+            .iter()
+            .map(|path| path.with_file_name(&folder));
+        if let Some(existing) = cli_paths.find(|path| fs.symlink_metadata(path).is_ok()) {
+            return Err(a_copy_exists(&existing));
+        }
     }
 
     if req.method != InstallMethod::Copy {

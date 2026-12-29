@@ -896,8 +896,48 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
             .expect_err("must be refused");
         assert!(err.message.contains(name), "{err}");
     }
+    for source in [
+        "acme/pack@core-*",
+        "github:acme/pack@core-review",
+        "acme/pack#main@core-%2A",
+        "https://github.com/acme/pack#@core-review",
+    ] {
+        let mut req = cli_request("core-test", InstallMethod::SkillsSh);
+        req.source = Some(source.to_string());
+        let err = ops::install(&rt, &ctx(), &req).expect_err(source);
+        assert!(err.message.contains("source address"), "{source}: {err}");
+    }
+    let mine = home.join(".agents/skills/review/SKILL.md");
+    std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+    std::fs::write(&mine, "my own copy").unwrap();
+    ops::install(&rt, &ctx(), &cli_request("Review", InstallMethod::SkillsSh))
+        .expect_err("the CLI writes `Review` over `review`");
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own copy");
     assert!(spawner.recorded.lock().unwrap().is_empty());
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// A source that names the same skill, a version or a login is still installed. Fails if the
+/// check for another skill in the source refuses an address that people use.
+#[test]
+fn skills_sh_install_accepts_a_source_that_names_the_same_skill_or_a_version() {
+    for source in [
+        "acme/pack@core-test",
+        "acme/pack@v1.2.0",
+        "acme/pack#main",
+        "git@github.com:acme/pack.git",
+        "https://github.com/acme/pack/tree/main/skills/core-test",
+        "./packs/pack@core-review",
+    ] {
+        let home = unique_temp_dir("install_skills_sh_source");
+        std::fs::create_dir_all(&home).unwrap();
+        let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
+        let mut req = cli_request("core-test", InstallMethod::SkillsSh);
+        req.source = Some(source.to_string());
+        ops::install(&rt, &ctx(), &req).unwrap_or_else(|err| panic!("{source}: {err}"));
+        std::fs::remove_dir_all(&home).ok();
+    }
 }
 
 /// `skills_sh_project_install_over_a_missing_project_path_names_it_before_spawning_npx_or_names_the_opaque_shell_error`:
