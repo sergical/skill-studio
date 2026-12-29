@@ -57,8 +57,10 @@
 //! every other skill folder `agents.toml` declares or `agents.lock` lists
 //! under the Universal root, and records each one's post-write fingerprint
 //! (`secondary_post`) so undo refuses over a later edit. A folder the install
-//! creates is recorded for removal. Plugins and other runtime files that
-//! `install` may rewrite are outside the backup: undo does not restore them.
+//! creates is recorded for removal, unless `agents.lock` does not name it:
+//! then the install only moved it there from an agent's folder. Plugins and
+//! other runtime files that `install` may rewrite are outside the backup:
+//! undo does not restore them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -362,14 +364,17 @@ fn skill_folder_names(fs: &dyn ScopeFs, universal_root: &Path) -> Result<Vec<Str
 /// Patches the update row's inverse with what only the finished install can
 /// say: each secondary path's post-write fingerprint (undo refuses when one
 /// was edited since), and each folder the install created, which undo
-/// removes.
+/// removes. `installed` says whether a skill is new and in `agents.lock` now.
+/// Any other new folder is not the tool's: dotagents moves the skills it
+/// finds in an agent's own folder to the shared one, and undo must never
+/// delete those.
 fn record_dotagents_side_effects(
     session: &mut MutationSession,
     fs: &dyn ScopeFs,
     id: &crate::identity::EventId,
     universal_root: &Path,
     secondary: &[PathBuf],
-    folders_before: &[String],
+    installed: impl Fn(&str) -> bool,
     changed: impl Fn(&PathBuf, &Option<crate::identity::Fingerprint>) -> bool,
 ) -> Result<(), CoreError> {
     let secondary_post = secondary
@@ -379,7 +384,7 @@ fn record_dotagents_side_effects(
     let mut created = Vec::new();
     for name in skill_folder_names(fs, universal_root).unwrap_or_default() {
         let folder = universal_root.join(&name);
-        if folders_before.contains(&name) || secondary.contains(&folder) {
+        if secondary.contains(&folder) || !installed(&name) {
             continue;
         }
         let fingerprint = fingerprint_path(fs, &folder);
@@ -1427,7 +1432,12 @@ fn finish_update(
             serde_json::json!({ "registry_undo": [entry] }),
         );
     }
-    if dotagents.is_some() {
+    if let Some(plan) = &dotagents {
+        let locked: Vec<_> = crate::dotagents_ledger::read_dotagents_ledger(fs, &plan.dir)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|skill| skill.name)
+            .collect();
         // Best-effort like the registry patch above: the install already
         // wrote, so the row must still finish for undo to find it.
         let _ = record_dotagents_side_effects(
@@ -1436,7 +1446,7 @@ fn finish_update(
             &id,
             &universal_root,
             &backup_targets[1..],
-            &folders_before,
+            |name| !folders_before.iter().any(|n| n == name) && locked.iter().any(|n| n == name),
             |folder, after| siblings.contains(folder) && backed_up.get(folder) != Some(after),
         );
     } else if let agent_copies @ [_, ..] = &backup_targets[1..] {

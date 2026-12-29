@@ -110,7 +110,13 @@ impl ProcessSpawner for FakeNpxUpdateSpawner {
             } else {
                 cwd.join(".agents")
             };
-            std::fs::write(lock_dir.join("agents.lock"), "# rewritten by install\n").unwrap();
+            let mut lock = "# rewritten by install\n".to_string();
+            for name in &self.installs_new {
+                lock.push_str("\n[skills.");
+                lock.push_str(name);
+                lock.push_str("]\nsource = \"o/r\"\n");
+            }
+            std::fs::write(lock_dir.join("agents.lock"), lock).unwrap();
             // Only declared entries are refreshed, so a folder `agents.toml`
             // does not name stays as it was.
             let declared = std::fs::read_to_string(lock_dir.join("agents.toml")).unwrap();
@@ -1777,6 +1783,57 @@ fn undoing_a_dotagents_update_removes_a_folder_the_install_created() {
     );
     assert!(skill_body(&home, "beta").contains("Body at v1"));
 
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `dotagents install` for Claude Code: moves the skills in its own folder to
+/// the shared one, and links that folder to it.
+#[cfg(unix)]
+struct MovesClaudeSkills(FakeNpxUpdateSpawner);
+
+#[cfg(unix)]
+impl ProcessSpawner for MovesClaudeSkills {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        let output = self.0.run(spec, cancel)?;
+        let own = self.0.home.join(".claude/skills");
+        for entry in std::fs::read_dir(&own).unwrap().flatten() {
+            let shared = self.0.home.join(UNIVERSAL_ROOT_RELATIVE);
+            std::fs::rename(entry.path(), shared.join(entry.file_name())).unwrap();
+        }
+        std::fs::remove_dir(&own).unwrap();
+        std::os::unix::fs::symlink("../.agents/skills", &own).unwrap();
+        Ok(output)
+    }
+}
+
+/// Flow: Claude Code has a skill that the person wrote, and dotagents is set
+/// to serve Claude Code. An update moves that skill to the shared folder. The
+/// person undoes the update.
+/// Expectation: the updated skill is back at the old version, and the
+/// person's skill is still there for Claude Code.
+/// Failure: undo takes the moved skill for one that the update created, and
+/// deletes what the person wrote.
+#[cfg(unix)]
+#[test]
+fn undoing_a_dotagents_update_keeps_a_skill_that_the_install_moved_to_the_shared_folder() {
+    let home = siblings_home("update_moved_own_skill");
+    let own = home.join(".claude/skills/mine");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), "My own skill.\n").unwrap();
+    let spawner = MovesClaudeSkills(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+    let outcome = pinned_alpha_update(&rt);
+    assert!(home.join(UNIVERSAL_ROOT_RELATIVE).join("mine").is_dir());
+
+    undo(&rt, outcome.event_id, false).unwrap();
+
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    let mine = std::fs::read_to_string(own.join("SKILL.md"));
+    assert_eq!(mine.unwrap(), "My own skill.\n");
     std::fs::remove_dir_all(&home).ok();
 }
 
