@@ -75,7 +75,7 @@ const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
 const USAGE_READER_VERSION: u32 = 10;
 
 // Changes to the database reader need not replay unrelated transcripts.
-const DATABASE_READER_VERSION: u8 = 2;
+const DATABASE_READER_VERSION: u8 = 1;
 
 /// Claude Code keeps one directory per project here, and (for subagent
 /// sessions) one `<session>/subagents/*.jsonl` per parent session inside it.
@@ -278,9 +278,9 @@ struct IndexedDatabase {
     #[serde(default)]
     reader_version: u8,
     stamp: DatabaseStamp,
-    /// Highest rowid seen per table (`"<table>"`) and highest `time_updated`
-    /// among its newest rows (`"<table>.time_updated"`), so a refresh only
-    /// re-queries rows added or changed since the last pass.
+    /// Highest `time_updated` (`"<table>"`) and rowid (`"<table>.rowid"`) seen
+    /// per table, so a refresh only re-queries rows that changed since the
+    /// last pass.
     watermarks: BTreeMap<String, i64>,
     /// Uses per row id (keyed `"<table>:<id>"`), only for rows that gave at
     /// least one use.
@@ -4944,6 +4944,27 @@ mod tests {
             let stats = stats(&index, &known_skills, &sources);
             let names: BTreeSet<&str> = stats.iter().map(|s| s.skill.as_str()).collect();
             assert_eq!(names, BTreeSet::from(["lint"]));
+        }
+
+        #[test]
+        fn forking_a_session_does_not_count_its_earlier_uses_again() {
+            let (tmp, db_path) = temp_opencode_db_home();
+            let conn = Connection::open(&db_path).unwrap();
+            create_message_table(&conn);
+            let (used, later) = (recent_ms(-600_000), recent_ms(0));
+            let skill = r#"{"skill":"deploy"}"#;
+            insert_message(&conn, "m1", "s1", "skill", used, used, skill);
+            insert_message(&conn, "m2", "s1", "user", later, later, "{}");
+            let mut index = SkillInvocationIndex::default();
+            let sources = DiscoverySources::default();
+            index.refresh(tmp.path(), &sources);
+
+            // OpenCode copies the history under new IDs and keeps its times.
+            insert_message(&conn, "fork_1", "s2", "skill", used, used, skill);
+            index.clear_database_stamp(&db_path);
+            index.refresh(tmp.path(), &sources);
+            let stats = stats(&index, &known(&["deploy"]), &sources);
+            assert_eq!(stats[0].last_30_days, 1);
         }
 
         #[test]
