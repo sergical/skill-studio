@@ -89,7 +89,7 @@ impl SwitchCopy {
 
 /// Where `agent` has `copies` otherwise than `on`, or off, once its own file
 /// holds `text`. Off in pi is about global copies only, so it names each project
-/// whose own copy, one of `in_projects`, pi still loads.
+/// with a copy of its own, one of `in_projects`, that no setting turns off.
 fn exceptions_with(
     rt: &Runtime,
     agent: &AgentId,

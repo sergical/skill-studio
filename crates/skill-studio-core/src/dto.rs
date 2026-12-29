@@ -1252,6 +1252,14 @@ impl SkillException {
                 "Skill Studio could not read {file}, so it does not know what {agent} does with {skill} by the rules there."
             );
         }
+        if let (true, None, [], Some(project)) =
+            (self.on, &file, self.own_agents.as_slice(), &self.project)
+        {
+            return format!(
+                "{} has its own copy of {skill}, which this does not turn off for {agent}.",
+                project.display()
+            );
+        }
         let who = match self.own_agents.as_slice() {
             [] => agent.to_owned(),
             [one] => format!("{agent}'s {one} agent"),

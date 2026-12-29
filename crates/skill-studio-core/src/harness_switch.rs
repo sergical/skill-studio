@@ -88,10 +88,10 @@ pub(crate) fn claude_shared_file(fs: &dyn ScopeFs, home: &Path, project: &Path) 
     (main != project && main != home).then(|| main.join(CLAUDE_LOCAL))
 }
 
-/// Those of `folders` where an agent reads a setting about skills that it does
-/// not read in `home`, so the folder matters also when it holds no skill. The
-/// file can be in a folder above. One that cannot be read may hold such a
-/// setting.
+/// Those of `folders` where an agent reads a setting about skills, or about one
+/// of `OpenCode`'s agents, that it does not read in `home`, so the folder matters
+/// also when it holds no skill. The file can be in a folder above. One that
+/// cannot be read may hold such a setting.
 pub fn folders_with_settings(
     fs: &dyn ScopeFs,
     home: &Path,
@@ -108,33 +108,17 @@ pub fn folders_with_settings(
     let places: Vec<&Path> = folders.iter().map(|(_, real)| real.as_path()).collect();
     let mut found = BTreeSet::new();
     for (agent, own_file, _) in AGENT_SETTINGS_FILES {
-        // The home's own files count everywhere, so also beside a folder's.
-        let (of_home, in_folders): (Vec<_>, Vec<_>) =
-            files_read(fs, agent, &home.join(own_file), &home, &places)
-                .into_iter()
-                .partition(|(place, ..)| place.holds(Some(&home)));
-        let read = |path: &Path, own_agent: Option<&str>| {
-            AgentRules::read(fs, &home, agent, path, own_agent)
-        };
-        let of_home: Vec<_> = of_home
-            .iter()
-            .filter(|_| agent == AgentId::OPEN_CODE)
-            .filter_map(
-                |(_, path, own_agent)| match read(path, own_agent.as_deref()) {
-                    Ok(Some(AgentRules::OpenCode(rules))) => Some(rules),
-                    _ => None,
-                },
-            )
-            .collect();
         // Many folders can share one file above them.
         let mut known = HashMap::new();
-        for (place, path, own_agent) in in_folders {
+        for (place, path, own_agent) in files_read(fs, agent, &home.join(own_file), &home, &places)
+        {
+            // The home's own files count everywhere.
+            if place.holds(Some(&home)) {
+                continue;
+            }
             let has_setting = *known.entry(path).or_insert_with_key(|path| {
-                match read(path, own_agent.as_deref()) {
-                    Ok(Some(AgentRules::OpenCode(rules))) => rules.can_decide_beside(&of_home),
-                    Ok(rules) => rules.is_some(),
-                    Err(_) => true,
-                }
+                AgentRules::read(fs, &home, agent, path, own_agent.as_deref())
+                    .map_or(true, |rules| rules.is_some())
             });
             if has_setting {
                 let here = folders.iter().filter(|(_, real)| place.holds(Some(real)));

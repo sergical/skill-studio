@@ -200,7 +200,8 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   The project's file wins over the user's in both directions, so a skill the
   user turned off can be on in one project. In pi each list is about the copies
   beside it: the user's about the global ones, the project's about its own.
-  A turn-off of a global copy names each project whose own copy pi still loads.
+  A turn-off of a global copy names each project that has its own copy, which
+  it does not turn off.
   In pi's patterns `*` stays in one folder and `**/` can be none (`minimatch`;
   Skill Studio uses `glob`, without `{a,b}`).
   Measured with Claude Code 2.1.358, OpenCode 2.6.7, pi 1.12.0, Codex 0.180.0
@@ -215,7 +216,10 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   a turn-off, a turn-on and undo name each project where they do not hold. A
   folder where an agent reads such a setting counts as a project also without a
   skills folder, and also when the file is in a folder above it or in the main
-  checkout (`harness_switch::files_read` is the one list of those files).
+  checkout (`harness_switch::files_read` is the one list of those files). So
+  does any setting about one of OpenCode's agents, even a color: it can turn on
+  again an agent that the user's file disables. A model at the top level does
+  not count.
   The scan does not yet say what a project's settings do to a global copy.
 - **A settings file that cannot be read** makes the scan partial, and the scan
   names it. So does the answer to a change for that agent. Every agent reads

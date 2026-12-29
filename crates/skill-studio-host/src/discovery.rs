@@ -1208,16 +1208,22 @@ mod tests {
         let allow = r#"{"permission":{"skill":{"alpha":"allow"}}}"#;
         let on = r#"{"skillOverrides":{"alpha":"on"}}"#;
         let (open, claude) = ("repo/opencode.json", "repo/.claude/settings.local.json");
-        let new_agent = r#"{"agent":{"mine":{"color":"red"}}}"#;
-        let user = ".config/opencode/opencode.json";
         // The file, its text, and the folders of `repo` and its worktree that
-        // count, beside a user whose own rule is about one agent only.
+        // count.
         let cases: [(&str, &str, &[&str]); 8] = [
             (open, r#"{"model":"x"}"#, &[]),
-            // An agent the user has a rule for, with only a model.
-            (open, r#"{"agent":{"build":{"model":"x"}}}"#, &[]),
-            // A new agent, which has no such rule.
-            (open, new_agent, &["repo", "repo/pkg"]),
+            // It turns on again an agent that the user's own file disables.
+            (
+                open,
+                r#"{"agent":{"build":{"color":"red"}}}"#,
+                &["repo", "repo/pkg"],
+            ),
+            // A new agent, which the user's own rules may not cover.
+            (
+                open,
+                r#"{"agent":{"mine":{"color":"red"}}}"#,
+                &["repo", "repo/pkg"],
+            ),
             ("repo/.opencode/agent/mine.md", "Hi", &["repo", "repo/pkg"]),
             // A person works in `pkg`, and the setting is at the top.
             (open, allow, &["repo", "repo/pkg"]),
@@ -1243,19 +1249,10 @@ mod tests {
             write("worktree/.git", "gitdir: ../repo/.git/worktrees/w");
             let known = folders.map(|folder| format!("[projects.{folder:?}]\ntrusted = true\n"));
             write(".codex/config.toml", &known.concat());
-            write(
-                user,
-                r#"{"agent":{"build":{"permission":{"skill":"deny"}}}}"#,
-            );
             write(file, text);
 
             let expected: Vec<_> = expected.iter().map(|folder| home.join(folder)).collect();
             assert_eq!(discover_skill_projects(home), expected, "{file}: {text}");
-            if text == new_agent {
-                // The user treats every agent alike, so the new one adds nothing.
-                write(user, r#"{"permission":{"skill":"deny"}}"#);
-                assert!(discover_skill_projects(home).is_empty());
-            }
         }
     }
 
