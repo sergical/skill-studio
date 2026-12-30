@@ -1366,7 +1366,7 @@ fn prepare_update(
     let lock_undo = if req.method == InstallMethod::SkillsSh {
         Some(crate::lock_file::LockRowUndo::before_write(
             fs,
-            &rt.scope.home.lexical,
+            &rt.scope,
             &req.scope,
             &req.skill.0,
         )?)
@@ -1845,9 +1845,12 @@ fn update_split_copies_body(
     // same-name copy installed from another repo must never be overwritten.
     let lock_source = match &req.scope {
         RootScope::Global => Some(
-            crate::lock_file::read_lock_file(fs, &crate::lock_file::lock_file_path(home))
-                .ok()
-                .and_then(|lock| lock.skills.get(&req.skill.0).map(|e| e.source.clone())),
+            crate::lock_file::read_lock_file(
+                fs,
+                &crate::lock_file::global_lock_file_path(&rt.scope),
+            )
+            .ok()
+            .and_then(|lock| lock.skills.get(&req.skill.0).map(|e| e.source.clone())),
         ),
         RootScope::Project(_) => None,
     };
@@ -2043,7 +2046,7 @@ fn update_split_copies_body(
     // so a partial update keeps offering Update.
     if result.is_ok() && outcome.refused.is_empty() && !outcome.updated.is_empty() {
         if let (Some(hash), RootScope::Global) = (&req.lock_folder_hash, &req.scope) {
-            let path = crate::lock_file::lock_file_path(home);
+            let path = crate::lock_file::global_lock_file_path(&rt.scope);
             if let Some(previous) =
                 crate::lock_file::read_lock_entry_value(fs, &path, &req.skill.0)?
             {

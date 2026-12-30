@@ -12,7 +12,6 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::agents::AgentId;
-use skill_studio_core::lock_file;
 
 /// The binary every dotagents command in `commands.rs`/`skill_add.rs`
 /// actually shells out to - `npx -y @sentry/dotagents ...`, same as the
@@ -43,7 +42,7 @@ pub struct AddMethodDefaults {
     /// Whether `npx` (what every dotagents command shells out to) resolves
     /// on `PATH` - dotagents can't run at all without it.
     pub dotagents_installed: bool,
-    /// Whether `~/.agents/.skill-lock.json` exists - skills.sh has been used
+    /// Whether the skills.sh global lock file exists - skills.sh has been used
     /// to install at least one skill on this machine before.
     pub has_skill_lock: bool,
     /// Every first-class agent whose own config directory exists on this
@@ -111,7 +110,7 @@ fn resolves_on_path(binary: &str, path_var: &str) -> bool {
 fn add_method_defaults(home: &Path, project: Option<&Path>, path_var: &str) -> AddMethodDefaults {
     AddMethodDefaults {
         dotagents_installed: resolves_on_path(DOTAGENTS_BINARY, path_var),
-        has_skill_lock: lock_file::lock_file_path(home).exists(),
+        has_skill_lock: skill_studio_host::global_lock_file_path(home).exists(),
         installed_harnesses: skill_studio_core::harness::BUILTIN_HARNESSES
             .iter()
             .map(|row| row.agent)

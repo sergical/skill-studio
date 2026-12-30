@@ -1871,7 +1871,7 @@ export interface AddMethodDefaults {
    */
   dotagents_installed: boolean;
   /**
-   * Whether `~/.agents/.skill-lock.json` exists - skills.sh has been used
+   * Whether the skills.sh global lock file exists - skills.sh has been used
    * to install at least one skill on this machine before.
    */
   has_skill_lock: boolean;

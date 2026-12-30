@@ -1327,8 +1327,8 @@ fn reconcile_skill_names_at(
     let lock_only = scan.lock_only;
 
     let lock_fs = skill_studio_host::RealFs::new();
-    let lock =
-        lock_file::read_lock_file(&lock_fs, &lock_file::lock_file_path(home)).map_err(|error| {
+    let lock = lock_file::read_lock_file(&lock_fs, &skill_studio_host::global_lock_file_path(home))
+        .map_err(|error| {
             state.mark_skills_dirty();
             format!("Targeted skill reconciliation could not read lock file: {error}")
         })?;
@@ -2545,6 +2545,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
     let forks = skill_studio_core::fork_note::forks_with_notes(
         &skill_studio_host::RealFs::new(),
         home,
+        &skill_studio_host::global_lock_file_path(home),
         &fork_registry.forks,
     );
     // A forked skill is no longer in any ledger, so `classify_source_kind`
@@ -3190,7 +3191,7 @@ fn build_snapshot_releasing(
     let lock_only = core_result.lock_only;
 
     let lock_fs = skill_studio_host::RealFs::new();
-    let lock = lock_file::read_lock_file(&lock_fs, &lock_file::lock_file_path(home))
+    let lock = lock_file::read_lock_file(&lock_fs, &skill_studio_host::global_lock_file_path(home))
         .map_err(|error| format!("Skill refresh could not read lock file: {error}"))?;
     let fork_registry = super::skill_fork_registry::read_fork_registry(home)
         .map_err(|error| format!("Skill refresh could not read lifecycle registry: {error}"))?;
@@ -3686,6 +3687,14 @@ pub fn desired_watch_paths(home: &Path, projects: &[PathBuf]) -> Vec<WatchPath> 
     }
 
     add(&mut merged, home.join(".agents"), false);
+    // `XDG_STATE_HOME` moves the skills CLI's lock out of `~/.agents`, to a
+    // folder the first install makes, so that folder's parent is watched too.
+    let lock_path = skill_studio_host::global_lock_file_path(home);
+    if !lock_path.starts_with(home.join(".agents")) {
+        for folder in lock_path.ancestors().skip(1).take(2) {
+            add(&mut merged, folder.to_path_buf(), false);
+        }
+    }
     add(&mut merged, home.join(".codex"), false);
     for watch in skill_studio_host::skill_use_watch_paths(home) {
         // A dir that doesn't exist yet at startup is skipped by
@@ -7913,7 +7922,7 @@ resolved_commit = "old"
         assert!(!partial.unread_roots.is_empty());
         let lock = lock_file::read_lock_file(
             &skill_studio_host::RealFs::new(),
-            &lock_file::lock_file_path(&home),
+            &skill_studio_host::global_lock_file_path(&home),
         )
         .unwrap();
         let mut good = fixture_snapshot(&home.join("unused"));
@@ -8004,7 +8013,7 @@ resolved_commit = "old"
         );
         super::super::skill_fork_registry::write_fork_registry(&home, &mut saved).unwrap();
         fs::write(
-            lock_file::lock_file_path(&home),
+            skill_studio_host::global_lock_file_path(&home),
             serde_json::json!({
                 "version": 3,
                 "skills": { "alpha": {
@@ -8039,7 +8048,7 @@ resolved_commit = "old"
         let broken = if registry {
             super::super::skill_fork_registry::fork_registry_path(&home)
         } else {
-            lock_file::lock_file_path(&home)
+            skill_studio_host::global_lock_file_path(&home)
         };
         fs::remove_file(&broken).unwrap();
         fs::create_dir_all(&broken).unwrap();

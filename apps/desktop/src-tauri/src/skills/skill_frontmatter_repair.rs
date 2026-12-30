@@ -369,7 +369,7 @@ fn managed_ledger_still_owns(home: &Path, name: &str) -> Result<bool, String> {
     let fs = skill_studio_host::RealFs::new();
     let skills_sh = skill_studio_core::lock_file::read_lock_file(
         &fs,
-        &skill_studio_core::lock_file::lock_file_path_in(&agents_dir),
+        &skill_studio_host::global_lock_file_path(home),
     )
     .map_err(|e| e.to_string())?
     .skills

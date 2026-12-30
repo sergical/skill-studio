@@ -799,6 +799,7 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
         skill_studio_core::fork_note::forks_with_notes(
             &skill_studio_host::RealFs::new(),
             home,
+            &skill_studio_host::global_lock_file_path(home),
             &fork_registry.forks,
         )
         .into_keys()

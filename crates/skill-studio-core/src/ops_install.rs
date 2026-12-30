@@ -966,7 +966,7 @@ fn prepare_install(
     // them out in `stopped_add_inverse`.
     let mut inverse = crate::events::restore_backup_inverse(&destination, None, None);
     let lock_undo = (req.method == InstallMethod::SkillsSh)
-        .then(|| LockRowUndo::before_write(fs, &rt.scope.home.lexical, &req.scope, &req.skill.0))
+        .then(|| LockRowUndo::before_write(fs, &rt.scope, &req.scope, &req.skill.0))
         .transpose()?;
     let lock_rows = match &lock_undo {
         Some(lock) => checks

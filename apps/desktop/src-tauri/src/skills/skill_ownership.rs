@@ -81,6 +81,7 @@ pub fn load_ownership_ledgers(home: &Path, project_paths: &[PathBuf]) -> Vec<Own
     let mut out = vec![read_ledgers(
         home,
         home.join(".agents"),
+        &skill_studio_host::global_lock_file_path(home),
         InstallScope::Global,
         None,
     )];
@@ -91,9 +92,11 @@ pub fn load_ownership_ledgers(home: &Path, project_paths: &[PathBuf]) -> Vec<Own
             || dotagents_dir.join("agents.lock").exists()
             || lock_file::lock_file_path_in(&agents_dir).exists()
         {
+            let lock_path = lock_file::lock_file_path_in(&agents_dir);
             out.push(read_ledgers(
                 home,
                 agents_dir,
+                &lock_path,
                 InstallScope::Project,
                 Some(project.clone()),
             ));
@@ -107,11 +110,12 @@ pub fn load_ownership_ledgers(home: &Path, project_paths: &[PathBuf]) -> Vec<Own
 fn read_ledgers(
     home: &Path,
     agents_dir: PathBuf,
+    lock_path: &Path,
     scope: InstallScope,
     project_path: Option<PathBuf>,
 ) -> OwnershipLedgers {
     let fs = skill_studio_host::RealFs::new();
-    let lock = lock_file::read_lock_file(&fs, &lock_file::lock_file_path_in(&agents_dir));
+    let lock = lock_file::read_lock_file(&fs, lock_path);
     let (dotagents, ledger_error) = match read_dotagents_skills(home, project_path.as_deref()) {
         Ok(skills) => (skills, None),
         Err(error) => (Vec::new(), Some(error)),

@@ -79,10 +79,12 @@ pub(crate) fn with_note(row: Option<ForkRecord>, note: Option<ForkRecord>) -> Op
 
 /// Every fork as the user has it: this machine's rows, with the notes in the
 /// global skills folder merged in. A skill without a row that an installer
-/// still lists is no fork: its publisher shipped the note.
+/// still lists is no fork: its publisher shipped the note. `global_lock` is
+/// the skills CLI's global lock file, wherever the CLI keeps it.
 pub fn forks_with_notes(
     fs: &dyn ScopeFs,
     home: &Path,
+    global_lock: &Path,
     rows: &BTreeMap<String, ForkRecord>,
 ) -> BTreeMap<String, ForkRecord> {
     let agents = home.join(".agents");
@@ -105,7 +107,7 @@ pub fn forks_with_notes(
         return forks;
     }
     let dotagents = crate::dotagents_ledger::read_dotagents_ledger(fs, &agents);
-    let lock = crate::lock_file::read_lock_file(fs, &crate::lock_file::lock_file_path(home));
+    let lock = crate::lock_file::read_lock_file(fs, global_lock);
     if let (Ok(dotagents), Ok(lock)) = (dotagents, lock) {
         arrived.retain(|name, _| {
             !lock.skills.contains_key(name) && !dotagents.iter().any(|row| &row.name == name)
@@ -138,7 +140,8 @@ mod tests {
                 .file("/home/.agents/skills/foo/.skill-upstream.json", &note.bytes)
                 .file("/home/.agents/.skill-lock.json", lock.as_bytes())
                 .build_fs();
-            forks_with_notes(&fs, Path::new("/home"), &BTreeMap::new()).len()
+            let lock = Path::new("/home/.agents/.skill-lock.json");
+            forks_with_notes(&fs, Path::new("/home"), lock, &BTreeMap::new()).len()
         };
         assert_eq!(notes(r#"{"version":3,"skills":{}}"#), 1);
         let installed = r#"{"version":3,"skills":{"foo":{"source":"me/skills","sourceType":"github",

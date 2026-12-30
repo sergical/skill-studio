@@ -439,11 +439,8 @@ fn lockfile_v3_with_unknown_agents_parses_and_keeps_unknown_fields_or_names_the_
         shapes::LOCK_FILE_V3_UNKNOWN_AGENTS,
     );
     let fs = builder.rooted_at(HOME).dir(HOME).build_fs();
-    let lock = read_lock_file(
-        &fs,
-        &skill_studio_core::lock_file::lock_file_path(Path::new(HOME)),
-    )
-    .expect("a version-3 lock file with unmodelled keys must still parse");
+    let lock = read_lock_file(&fs, &Path::new(HOME).join(shapes::LOCK_FILE_RELATIVE))
+        .expect("a version-3 lock file with unmodelled keys must still parse");
 
     assert_eq!(lock.version, 3);
     let entry: &InstalledSkillEntry = lock

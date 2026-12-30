@@ -24,7 +24,7 @@ use super::skill_install::gather_copy_files;
 /// lock row alone, so it still names where the copies came from.
 fn source_from_lock(home: &Path, name: &str) -> Result<ParsedSkillSource, String> {
     let fs = skill_studio_host::RealFs::new();
-    let lock = lock_file::read_lock_file(&fs, &lock_file::lock_file_path(home))
+    let lock = lock_file::read_lock_file(&fs, &skill_studio_host::global_lock_file_path(home))
         .map_err(|e| e.to_string())?;
     let entry = lock
         .skills

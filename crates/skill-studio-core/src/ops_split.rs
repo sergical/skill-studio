@@ -558,11 +558,12 @@ fn record_split_copies(
     // later update only touches copies of that same source, never a
     // same-name copy installed from somewhere else.
     let split_source = match scope {
-        RootScope::Global => {
-            crate::lock_file::read_lock_file(fs, &crate::lock_file::lock_file_path(home))
-                .ok()
-                .and_then(|lock| lock.skills.get(&skill.0).map(|entry| entry.source.clone()))
-        }
+        RootScope::Global => crate::lock_file::read_lock_file(
+            fs,
+            &crate::lock_file::global_lock_file_path(&rt.scope),
+        )
+        .ok()
+        .and_then(|lock| lock.skills.get(&skill.0).map(|entry| entry.source.clone())),
         RootScope::Project(_) => None,
     };
     for copy in copies {

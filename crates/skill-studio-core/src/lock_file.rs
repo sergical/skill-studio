@@ -1,5 +1,5 @@
 //! `~/.agents/.skill-lock.json` - the shared install ledger written by
-//! `npx skills`.
+//! `npx skills`. `XDG_STATE_HOME` moves it: see [`global_lock_file_path`].
 //!
 //! Ported from the desktop app's `skills/lock_file.rs`. The core never
 //! resolves the home directory itself: callers pass the already-normalized
@@ -76,27 +76,41 @@ fn empty_lock_file() -> SkillLockFile {
 /// isn't duplicated at each call site.
 pub const LOCK_FILE_NAME: &str = ".skill-lock.json";
 
-/// `<home>/.agents/.skill-lock.json` - the path every reader of the shared
-/// lock file, real or fixture home, resolves against.
-pub fn lock_file_path(home: &Path) -> PathBuf {
-    lock_file_path_in(&home.join(".agents"))
+/// `<folder>/.skill-lock.json`, for a caller that holds the folder: a
+/// project's `.agents`, or a test's fixture home. The global lock is
+/// [`global_lock_file_path`]; do not build it from the home.
+pub fn lock_file_path_in(folder: &Path) -> PathBuf {
+    folder.join(LOCK_FILE_NAME)
 }
 
-/// `<agents_dir>/.skill-lock.json` - for callers that already have an
-/// `.agents` directory in hand (a project's, not just the home's).
-pub fn lock_file_path_in(agents_dir: &Path) -> PathBuf {
-    agents_dir.join(LOCK_FILE_NAME)
+/// The skills CLI's global lock file, where the CLI itself keeps it. skills
+/// 1.12.2 (`getSkillLockPath`) uses `$XDG_STATE_HOME/skills/.skill-lock.json`
+/// when that variable is not empty, else `<home>/.agents/.skill-lock.json`.
+/// The host binds the first folder into the scope
+/// ([`crate::pack::SKILLS_CLI_STATE_ROOT`]). Every read and write of the
+/// global lock asks here, and [`skills_cli_state_home`] starts the CLI on the
+/// same file, so Skill Studio and the CLI keep one list.
+pub fn global_lock_file_path(scope: &NormalizedScope) -> PathBuf {
+    lock_file_path_in(
+        &skills_cli_state_root(scope)
+            .map_or_else(|| scope.home.lexical.join(".agents"), Path::to_path_buf),
+    )
 }
 
-/// The skills CLI's global lock, including a state root selected through XDG.
-pub(crate) fn global_lock_file_path(scope: &crate::scope::NormalizedScope) -> PathBuf {
-    scope
+/// The `XDG_STATE_HOME` to start the skills CLI with, so it writes the file
+/// [`global_lock_file_path`] names. Empty reads as unset to the CLI.
+pub(crate) fn skills_cli_state_home(scope: &NormalizedScope) -> String {
+    skills_cli_state_root(scope)
+        .and_then(Path::parent)
+        .map(|folder| folder.display().to_string())
+        .unwrap_or_default()
+}
+
+fn skills_cli_state_root(scope: &NormalizedScope) -> Option<&Path> {
+    let root = scope
         .agent_home_roots
-        .get(crate::pack::SKILLS_CLI_STATE_ROOT)
-        .map_or_else(
-            || lock_file_path(&scope.home.lexical),
-            |root| lock_file_path_in(&root.lexical),
-        )
+        .get(crate::pack::SKILLS_CLI_STATE_ROOT)?;
+    Some(&root.lexical)
 }
 
 /// Reads and parses the lock file at `path` through `fs`.
@@ -207,12 +221,12 @@ impl LockRowUndo {
     /// `skill`'s row as it is before the skills CLI writes it.
     pub fn before_write(
         fs: &dyn ScopeFs,
-        home: &Path,
-        scope: &RootScope,
+        scope: &NormalizedScope,
+        root: &RootScope,
         skill: &str,
     ) -> Result<Self, CoreError> {
-        let (path, version) = match scope {
-            RootScope::Global => (lock_file_path(home), 3),
+        let (path, version) = match root {
+            RootScope::Global => (global_lock_file_path(scope), 3),
             RootScope::Project(project) => (project_lock_file_path(&project.0), 1),
         };
         let path = crate::ports::resolve_config_link(fs, &path)?;
@@ -519,7 +533,7 @@ mod tests {
     #[test]
     fn missing_lock_file_yields_empty_default() {
         let fs = FixtureBuilder::new().dir("/home").build_fs();
-        let lock = read_lock_file(&fs, &lock_file_path(Path::new("/home"))).unwrap();
+        let lock = read_lock_file(&fs, &lock_file_path_in(Path::new("/home/.agents"))).unwrap();
         assert_eq!(lock.version, 3);
         assert!(lock.skills.is_empty());
     }
@@ -543,7 +557,7 @@ mod tests {
             .dir("/home/.agents")
             .file("/home/.agents/.skill-lock.json", json.as_bytes())
             .build_fs();
-        let lock = read_lock_file(&fs, &lock_file_path(Path::new("/home"))).unwrap();
+        let lock = read_lock_file(&fs, &lock_file_path_in(Path::new("/home/.agents"))).unwrap();
         assert_eq!(lock.version, 3);
         assert!(is_skill_installed(&lock, "write-tests"));
         assert!(!is_skill_installed(&lock, "other-skill"));
@@ -555,7 +569,7 @@ mod tests {
             .dir("/home/.agents")
             .file("/home/.agents/.skill-lock.json", b"not json")
             .build_fs();
-        let err = read_lock_file(&fs, &lock_file_path(Path::new("/home"))).unwrap_err();
+        let err = read_lock_file(&fs, &lock_file_path_in(Path::new("/home/.agents"))).unwrap_err();
         assert_eq!(err.code, ErrorCode::Io);
     }
 
