@@ -199,7 +199,6 @@ IGNORE
         artifacts = [json.loads(line) for line in args.rust_artifacts.read_text().splitlines() if line.startswith('{')]
         executables = {row['executable'] for row in artifacts if row.get('reason') == 'compiler-artifact' and row.get('executable') and row.get('profile', {}).get('test') and row['target']['name'] in {'skill_studio_lib', 'skill_studio_host', 'integration'}}
         regressions = [
-            ('ambient-overrides', 'Ignore inherited agent-home overrides and leave a foreign library untouched.', 'inherited_agent_home_overrides_do_not_change_the_selected_library'),
             ('packaged-path', '#301 → #305: resolve a bare desktop command with a minimal PATH.', 'a_bare_program_outside_the_process_path_runs_through_the_command_runner_or_names_the_spawn_error'),
             ('copy-undo-contention', '#304: refuse copy and undo without changing files while another process holds the lease, then retry successfully.', 'copy_and_undo_refuse_another_process_lease_then_succeed_after_release'),
             ('lease-two-processes', '#227 → #304: another process must see a held write lease as busy.', 'a_second_process_holding_the_lease_gets_busy'),

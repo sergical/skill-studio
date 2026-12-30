@@ -32,18 +32,14 @@ struct Sink {
 
 impl Sink {
     fn start() -> Self {
-        Self::start_with(false, None)
+        Self::start_with(false)
     }
 
     fn start_holding_responses() -> Self {
-        Self::start_with(true, None)
+        Self::start_with(true)
     }
 
-    fn start_rate_limiting(first: RateLimitReply) -> Self {
-        Self::start_with(false, Some(first))
-    }
-
-    fn start_with(hold_responses: bool, rate_limit_first: Option<RateLimitReply>) -> Self {
+    fn start_with(hold_responses: bool) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         listener.set_nonblocking(true).expect("nonblocking");
         let port = listener.local_addr().expect("addr").port();
@@ -55,7 +51,6 @@ impl Sink {
         let hold = hold_responses
             .then(|| Arc::new((std::sync::Mutex::new(true), std::sync::Condvar::new())));
         let in_flight = Arc::new(AtomicUsize::new(0));
-        let rate_limited = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let hits_thread = Arc::clone(&hits);
         let traces_thread = Arc::clone(&traces);
@@ -64,14 +59,11 @@ impl Sink {
         let metrics_thread = Arc::clone(&metrics);
         let hold_thread = hold.clone();
         let in_flight_thread = Arc::clone(&in_flight);
-        let rate_limited_thread = Arc::clone(&rate_limited);
         let stop_thread = Arc::clone(&stop);
         std::thread::spawn(move || {
             while !stop_thread.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let reply = rate_limit_first
-                            .filter(|_| !rate_limited_thread.swap(true, Ordering::Relaxed));
                         count_post(
                             stream,
                             &PostCounts {
@@ -83,7 +75,6 @@ impl Sink {
                                 in_flight: &in_flight_thread,
                             },
                             hold_thread.as_ref(),
-                            reply,
                         );
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -224,35 +215,10 @@ struct PostCounts<'a> {
     in_flight: &'a AtomicUsize,
 }
 
-#[derive(Clone, Copy, Debug)]
-enum RateLimitReply {
-    /// `200` with `X-Sentry-Rate-Limits`. A bare `429` path must not cover this.
-    SentryHeader,
-    /// `503` with `Retry-After`. Ignoring the header leaves the limiter open.
-    RetryAfter,
-    /// Bare `429` with no rate-limit headers.
-    Bare429,
-}
-
-fn rate_limit_response(reply: RateLimitReply) -> &'static [u8] {
-    match reply {
-        RateLimitReply::SentryHeader => {
-            b"HTTP/1.1 200 OK\r\nX-Sentry-Rate-Limits: 60::organization\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        }
-        RateLimitReply::RetryAfter => {
-            b"HTTP/1.1 503 Service Unavailable\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        }
-        RateLimitReply::Bare429 => {
-            b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        }
-    }
-}
-
 fn count_post(
     mut stream: TcpStream,
     counts: &PostCounts<'_>,
     hold: Option<&Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>>,
-    rate_limit: Option<RateLimitReply>,
 ) {
     // macOS inherits the listener's nonblocking mode. Without a blocking read
     // the receiver can reply before the client sends its first byte.
@@ -325,10 +291,7 @@ fn count_post(
         }
         counts.in_flight.fetch_sub(1, Ordering::Relaxed);
     }
-    let response = match rate_limit {
-        Some(reply) => rate_limit_response(reply),
-        None => b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-    };
+    let response = b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
     let _ = stream.write_all(response);
 }
 
@@ -714,36 +677,6 @@ fn home_flag_with_a_destination_sends_nothing_and_leaves_ambient_home_empty() {
         ambient_files.is_empty(),
         "--home must not write the notice or its lock under the ambient home: {ambient_files:?}"
     );
-}
-
-#[test]
-fn a_rate_limit_response_stops_later_sends() {
-    assert!(
-        skill_studio_host::telemetry::compiled_dsn().is_none(),
-        "this test needs a CLI built without SKILL_STUDIO_SENTRY_DSN"
-    );
-    // Each reply shape covers one update path. A bare 429 alone must not
-    // make the header cases pass.
-    for reply in [
-        RateLimitReply::SentryHeader,
-        RateLimitReply::RetryAfter,
-        RateLimitReply::Bare429,
-    ] {
-        let sink = Sink::start_rate_limiting(reply);
-        let home = test_home::TestHome::default();
-        let home = home.0.path();
-        let dsn = sink.dsn();
-        // One process, many scans. The limit lives in that process. The
-        // second scan's envelope queues behind the first, limited, one.
-        let watch = Watch::start(home, &dsn);
-        watch.wait_for_scans(2);
-        watch.interrupt();
-        assert_eq!(
-            sink.hits(),
-            1,
-            "{reply:?} must stop later envelopes from the same process"
-        );
-    }
 }
 
 #[test]

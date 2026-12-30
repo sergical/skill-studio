@@ -126,6 +126,8 @@ test("a GitHub add where every skill fails shows the skill's reason", async ({ p
   await sheet.getByRole("textbox", { name: "Source" }).fill("taken-example/skills");
 
   await sheet.getByRole("button", { name: "Add skill", exact: true }).click();
+  // The repository is new to the user, so the add asks for trust before it runs.
+  await sheet.getByRole("button", { name: "Trust repository and retry" }).click();
 
   await expect(sheet.getByRole("alert")).toContainText(`~/.agents/skills/${SKILL}`);
 });
