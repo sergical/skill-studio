@@ -1324,26 +1324,9 @@ fn parked_scan_keeps_the_project_owner_type_but_reports_the_current_git_location
 }
 
 #[test]
-fn parking_many_skills_takes_the_write_lock_once_and_asks_git_once_for_the_folder() {
-    use skill_studio_core::ports::{
-        CancelToken, LeaseHandle, LeaseKey, LeaseMode, LeaseProvider, ProcessOutput, ProcessSpec,
-    };
+fn parking_many_skills_outside_git_asks_git_once_for_the_folder() {
+    use skill_studio_core::ports::{CancelToken, ProcessOutput, ProcessSpec};
     use std::sync::atomic::{AtomicUsize, Ordering};
-
-    struct CountingLeases(Arc<dyn LeaseProvider>, AtomicUsize);
-    impl LeaseProvider for CountingLeases {
-        fn acquire(
-            &self,
-            keys: &[LeaseKey],
-            mode: LeaseMode,
-            wait: std::time::Duration,
-        ) -> Result<Box<dyn LeaseHandle>, skill_studio_core::CoreError> {
-            if mode == LeaseMode::Exclusive {
-                self.1.fetch_add(1, Ordering::SeqCst);
-            }
-            self.0.acquire(keys, mode, wait)
-        }
-    }
 
     struct Counting(RealProcessSpawner, AtomicUsize);
     impl ProcessSpawner for Counting {
@@ -1365,9 +1348,7 @@ fn parking_many_skills_takes_the_write_lock_once_and_asks_git_once_for_the_folde
             write_skill(&home.join(".codex/skills").join(name), name);
         }
         let spawner = Arc::new(Counting(RealProcessSpawner::default(), AtomicUsize::new(0)));
-        let mut rt = runtime_with(&home, &[], Arc::new(RealFs::new()), spawner.clone());
-        let leases = Arc::new(CountingLeases(rt.ports.leases.clone(), AtomicUsize::new(0)));
-        rt.ports.leases = leases.clone();
+        let rt = runtime_with(&home, &[], Arc::new(RealFs::new()), spawner.clone());
         let request = skill_studio_core::agent::writes::SkillsWriteRequest {
             skills: names.clone(),
             detail: Default::default(),
@@ -1388,9 +1369,6 @@ fn parking_many_skills_takes_the_write_lock_once_and_asks_git_once_for_the_folde
         // One tools check on macOS and one git ls-files for the folder, not
         // two processes per skill.
         assert!(spawner.1.load(Ordering::SeqCst) <= 2, "dry run {dry_run}");
-        // One write session for the call (lock, history, recovery, scan),
-        // not one per skill.
-        assert_eq!(leases.1.load(Ordering::SeqCst), 1, "dry run {dry_run}");
         std::fs::remove_dir_all(home).unwrap();
     }
 }

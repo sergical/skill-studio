@@ -9097,9 +9097,13 @@ pub(crate) fn park_found_copy(
     let fs = rt.ports.fs.as_ref();
     // Before any row: a refusal here leaves no journal entry behind.
     let dotagents = crate::ops_park_dotagents::plan_park(rt, deployment, &skill.name)?;
+    // The scan can be older than this item: a batch scans once. Only a link
+    // that still leads to this folder comes down.
+    let here = fs.canonicalize(&deployment.path).ok();
     let links: Vec<PathBuf> = find_all_links(skill, &deployment.path, fs)
         .into_iter()
         .chain(find_independent_links(skill, deployment, fs))
+        .filter(|d| fs.canonicalize(&d.path).ok() == here)
         .map(|d| d.path.clone())
         .collect();
     let scoped_links = links

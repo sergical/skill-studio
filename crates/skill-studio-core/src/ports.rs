@@ -2086,8 +2086,8 @@ pub struct MutationSession {
     pub fresh: Inventory,
     /// Set by a write that changed more than its own skill's folders and
     /// links (it ran an installer, or moved another skill's parked copy), so
-    /// `fresh` may be wrong about other skills. [`BatchSession`] scans again
-    /// before its next item.
+    /// `fresh` may be wrong about other skills. [`BatchSession`] then scans
+    /// before each item that is left.
     pub(crate) changed_other_skills: bool,
     _folder_guard: Box<dyn Send>,
 }
@@ -2103,6 +2103,9 @@ pub(crate) struct BatchSession {
     skills: Vec<crate::identity::SkillName>,
     /// Skills an earlier item changed: `fresh` is out of date for them.
     changed: std::collections::HashSet<crate::identity::SkillName>,
+    /// Set once the one scan may be wrong for the items left. Each of them
+    /// then scans its own skill, as it does outside a batch.
+    scan_each: bool,
     session: Option<MutationSession>,
 }
 
@@ -2114,14 +2117,15 @@ impl BatchSession {
         Self {
             skills: skills.unwrap_or_default(),
             changed: std::collections::HashSet::new(),
+            scan_each: false,
             session: None,
         }
     }
 
-    /// The session for the item that changes `id`, with `fresh` as a scan
-    /// made now would give it for that copy's skill. An item changes its own
-    /// skill only, so the one scan stays true for the others; it is made
-    /// again when an earlier item changed this skill or reported
+    /// The session for the item that changes `id`, with `fresh` true for
+    /// that copy's skill. An item changes its own skill only, so the one
+    /// scan stays true for the others, until an item names a skill an
+    /// earlier one changed or an item reports
     /// [`MutationSession::changed_other_skills`].
     pub(crate) fn for_item(
         &mut self,
@@ -2129,24 +2133,25 @@ impl BatchSession {
         ctx: &OpContext,
         id: &DeploymentId,
     ) -> Result<&mut MutationSession, CoreError> {
-        let changed_before = match id.skill_name() {
-            Some(name) => !self.changed.insert(name),
+        let skill = id.skill_name();
+        let changed_before = match &skill {
+            Some(name) => !self.changed.insert(name.clone()),
             None => true,
         };
         match &mut self.session {
             closed @ None => Ok(closed.insert(MutationSession::begin_for(rt, ctx, &self.skills)?)),
             Some(session) => {
-                if changed_before || session.changed_other_skills {
+                self.scan_each |= changed_before || session.changed_other_skills;
+                if self.scan_each {
                     session.fresh = crate::ops::scan_inner(
                         rt,
                         ctx,
                         &crate::dto::ScanRequest {
-                            skills: self.skills.clone(),
+                            skills: skill.into_iter().collect(),
                             timings: false,
                             ..Default::default()
                         },
                     )?;
-                    session.changed_other_skills = false;
                 }
                 Ok(session)
             }
