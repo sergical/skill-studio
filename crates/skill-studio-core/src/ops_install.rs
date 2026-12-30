@@ -460,10 +460,13 @@ fn install_group(
             Ok(each) => each,
             Err(e) => targets.iter().map(|_| Err(e.for_each_item())).collect(),
         };
+        let asked: Vec<SkillName> = targets.iter().map(|target| target.skill.clone()).collect();
         for ((index, ready), check) in prepared.iter_mut().zip(checks) {
             let req = batch[*index];
+            let one_skill = ready.refuse_more_than_one_skill(fs, req, &asked);
             linked.push(
-                check
+                one_skill
+                    .and(check)
                     .and_then(|()| ready.follow_the_cli(fs, req))
                     .and_then(|()| link_steps(rt, &mut session, fs, req, &ready.plan)),
             );
@@ -659,9 +662,52 @@ struct PreparedInstall {
     lock_undo: Option<LockRowUndo>,
     /// Every row of that lock, as it was before; a batch shares them.
     lock_rows: LockRows,
+    /// The folders the CLI wrote when the name fits more than one skill of the pack.
+    folders_of_more_skills: BTreeSet<String>,
 }
 
 impl PreparedInstall {
+    /// The CLI takes `core-test` for both `core test` and `core_test`, and writes both. The user
+    /// asked for one, so that is an error, and [`finish_install`] removes them. Call it also when
+    /// the CLI failed: it can have written both by then. `batch` holds the skills of the same CLI
+    /// call, whose folders are not extra.
+    fn refuse_more_than_one_skill(
+        &mut self,
+        fs: &dyn ScopeFs,
+        req: &InstallRequest,
+        batch: &[SkillName],
+    ) -> Result<(), CoreError> {
+        if req.method != InstallMethod::SkillsSh {
+            return Ok(());
+        }
+        let others: BTreeSet<String> = batch
+            .iter()
+            .filter(|other| **other != req.skill)
+            .map(|other| crate::ops_remove::cli_sanitize_name(&other.0))
+            .collect();
+        let mut folders = folders_the_cli_takes_for(fs, &self.written_paths, &req.skill)?;
+        folders.retain(|folder| !others.contains(folder));
+        if folders.len() < 2 {
+            return Ok(());
+        }
+        let names: Vec<&str> = folders.iter().map(String::as_str).collect();
+        let error = CoreError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "The pack has more than one skill for the name \"{}\" ({}), so nothing was installed. Use the exact name from the pack.",
+                req.skill.0,
+                names.join(", ")
+            ),
+        );
+        let planned = self.written_paths.clone();
+        for folder in &folders {
+            let more = planned.iter().map(|path| path.with_file_name(folder));
+            self.written_paths.extend(more);
+        }
+        self.folders_of_more_skills = folders;
+        Err(error)
+    }
+
     /// The skills CLI names the folder after the `name` in the pack's `SKILL.md`, which is known
     /// only once it has run: `core_test` for `core-test`, `review` for `Review` where case counts.
     /// This moves the plan to that folder, so the result and Undo are about the files the CLI
@@ -719,26 +765,56 @@ fn is_a_lock_row_of(name: &str, skill: &SkillName) -> bool {
     name_as_the_cli_reads(&folder) == name_as_the_cli_reads(&skill.0)
 }
 
-/// A folder beside a planned path whose name the CLI takes for `skill`: it writes the folder that
-/// the pack's own name gives, `core_test` for `core-test`.
-pub(crate) fn folder_the_cli_takes_for(
+/// The rows of `folders` in the lock file of `lock`, each to go back to its value in `before`.
+fn lock_rows_of(
+    fs: &dyn ScopeFs,
+    lock: &LockRowUndo,
+    folders: &BTreeSet<String>,
+    before: &BTreeMap<String, serde_json::Value>,
+) -> Vec<LockRowUndo> {
+    let rows = crate::lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock.path);
+    let names = rows.unwrap_or_default().into_keys();
+    names
+        .filter(|name| folders.contains(&crate::ops_remove::cli_sanitize_name(name)))
+        .map(|name| LockRowUndo {
+            previous: before.get(&name).cloned(),
+            skill: name,
+            ..lock.clone()
+        })
+        .collect()
+}
+
+/// The folders beside the planned paths whose name the CLI takes for `skill`: it writes the
+/// folder that the pack's own name gives, `core_test` for `core-test`.
+fn folders_the_cli_takes_for(
     fs: &dyn ScopeFs,
     planned: &[PathBuf],
     skill: &SkillName,
-) -> Result<Option<PathBuf>, CoreError> {
+) -> Result<BTreeSet<String>, CoreError> {
     let wanted = name_as_the_cli_reads(&skill.0);
+    let mut found = BTreeSet::new();
     for dir in planned.iter().filter_map(|path| path.parent()) {
         let entries = match fs.read_dir(dir) {
             Ok(entries) => entries,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
             Err(e) => return Err(CoreError::io(dir, e)),
         };
-        let mut names = entries.into_iter().map(|entry| entry.name);
-        if let Some(name) = names.find(|name| name_as_the_cli_reads(name) == wanted) {
-            return Ok(Some(dir.join(name)));
-        }
+        let names = entries.into_iter().map(|entry| entry.name);
+        found.extend(names.filter(|name| name_as_the_cli_reads(name) == wanted));
     }
-    Ok(None)
+    Ok(found)
+}
+
+pub(crate) fn folder_the_cli_takes_for(
+    fs: &dyn ScopeFs,
+    planned: &[PathBuf],
+    skill: &SkillName,
+) -> Result<Option<PathBuf>, CoreError> {
+    let names = folders_the_cli_takes_for(fs, planned, skill)?;
+    let mut paths = names
+        .iter()
+        .flat_map(|name| planned.iter().map(move |path| path.with_file_name(name)));
+    Ok(paths.find(|path| fs.symlink_metadata(path).is_ok()))
 }
 
 /// Inverse field of an add: the lock rows from before it that the CLI can have replaced.
@@ -1030,6 +1106,7 @@ fn prepare_install(
         written_paths,
         lock_undo,
         lock_rows,
+        folders_of_more_skills: BTreeSet::new(),
     })))
 }
 
@@ -1614,11 +1691,17 @@ fn finish_install(
         written_paths,
         lock_undo,
         lock_rows,
+        folders_of_more_skills,
         ..
     } = prepared;
     match linked {
         Err(e) => {
             remove_written(rt, session, fs, &written_paths);
+            if let Some(lock) = &lock_undo {
+                for row in lock_rows_of(fs, lock, &folders_of_more_skills, &lock_rows) {
+                    let _ = row.apply(&session.guard, fs, &rt.scope);
+                }
+            }
             let _ = session
                 .store
                 .finish(&session.guard, &id, EventStatus::Failed, None);
@@ -1878,7 +1961,9 @@ fn install_and_link(
 
     if !native {
         let served = prepared.plan.served_harnesses();
-        install_via_cli(rt, ctx, req, &served, &prepared.destination)?;
+        let ran = install_via_cli(rt, ctx, req, &served, &prepared.destination);
+        let one_skill = prepared.refuse_more_than_one_skill(fs, req, &[]);
+        one_skill.and(ran)?;
         prepared.follow_the_cli(fs, req)?;
     }
     let plan = &prepared.plan;
