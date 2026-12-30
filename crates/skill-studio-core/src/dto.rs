@@ -307,6 +307,16 @@ pub struct InstalledSkillDto {
     pub exceptions: Vec<SkillException>,
 }
 
+impl DeploymentDto {
+    /// Whether `remove` takes this copy: a real folder in a Universal root
+    /// whose owner allows the removal.
+    pub fn removable(&self) -> bool {
+        self.root.kind == crate::identity::RootKind::Universal
+            && self.backing == crate::identity::BackingRelationship::Canonical
+            && self.owner_kind.is_mutable()
+    }
+}
+
 impl InstalledSkillDto {
     /// Live folders eligible for Park. When requested, a name with no live
     /// candidate can resolve to its parked copy so a retry can acknowledge it.
@@ -521,7 +531,11 @@ impl Diagnosis {
             &mut found.broken,
             &mut found.to_look_at,
         ] {
-            group.sort_by_key(|(name, issues)| (std::cmp::Reverse(issues.len()), *name));
+            // A reported source first: only the first rows are shown.
+            group.sort_by_key(|(name, issues)| {
+                let reported = issues.iter().any(|i| i.kind == IssueKind::ReportedSource);
+                (!reported, std::cmp::Reverse(issues.len()), *name)
+            });
         }
         found
     }

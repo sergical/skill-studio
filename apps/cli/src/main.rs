@@ -2894,7 +2894,7 @@ impl TargetKind<'_> {
         rt: &Runtime,
         skill: &'s skill_studio_core::dto::InstalledSkillDto,
     ) -> Vec<&'s skill_studio_core::dto::DeploymentDto> {
-        use skill_studio_core::identity::{BackingRelationship, RootKind};
+        use skill_studio_core::identity::RootKind;
         use skill_studio_core::ops_agent_off::copies_to_switch;
         match self {
             TargetKind::Park => skill.park_candidates(true),
@@ -2903,11 +2903,7 @@ impl TargetKind<'_> {
             TargetKind::Remove => skill
                 .deployments
                 .iter()
-                .filter(|copy| {
-                    copy.root.kind == RootKind::Universal
-                        && copy.backing == BackingRelationship::Canonical
-                        && copy.owner_kind.is_mutable()
-                })
+                .filter(|copy| copy.removable())
                 .collect(),
             TargetKind::Unpark => skill
                 .deployments

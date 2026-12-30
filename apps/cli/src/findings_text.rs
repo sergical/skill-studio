@@ -11,7 +11,7 @@ use skill_studio_core::dto::{
     SkillsByProblem,
 };
 use skill_studio_core::frontmatter_repair::UNQUOTED_COLON_NOTE;
-use skill_studio_core::identity::{RootKind, RootScope, SkillName};
+use skill_studio_core::identity::{RootScope, SkillName};
 use skill_studio_core::ops::{OutdatedReport, UpdatedElsewhere};
 use skill_studio_core::ops_skill_links::{
     LinkState, ResolvedLink, SkillLinksReport, SkillLinksRequest,
@@ -287,19 +287,16 @@ fn next_step(kind: IssueKind, name: &str, copy: Option<&DeploymentDto>) -> Optio
             Some("Choose which copy to keep in the Skill Studio app.".to_owned())
         }
         IssueKind::NoFolder => Some("Install it again to get its folder back.".to_owned()),
-        // By id: the name can match another copy from another source. Only
-        // a Universal folder copy: `remove` takes no other.
+        // By id: the name can match another copy from another source.
         IssueKind::ReportedSource => {
             let advice = "Do not use it until you have checked what it does, or remove it";
-            Some(
-                match copy.filter(|copy| copy.root.kind == RootKind::Universal) {
-                    Some(copy) => format!(
-                        "{advice}: {}",
-                        command(&format!("remove --id {}", shell_word(copy.id.as_str())))
-                    ),
-                    None => format!("{advice}."),
-                },
-            )
+            Some(match copy.filter(|copy| copy.removable()) {
+                Some(copy) => format!(
+                    "{advice}: {}",
+                    command(&format!("remove --id {}", shell_word(copy.id.as_str())))
+                ),
+                None => format!("{advice}."),
+            })
         }
         IssueKind::RootUnreadable
         | IssueKind::LinkedRoot
