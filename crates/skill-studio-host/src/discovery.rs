@@ -19,6 +19,7 @@ use std::time::SystemTime;
 
 use skill_studio_core::discovery_sources::DiscoverySources;
 use skill_studio_core::error::CoreError;
+use skill_studio_core::harness_switch::{folders_with_settings, Look};
 use skill_studio_core::identity::AgentId;
 use skill_studio_core::ports::ProjectDiscovery;
 use skill_studio_core::tracked_projects::SKILL_DIR_MARKERS;
@@ -658,7 +659,13 @@ pub fn discovery_harnesses() -> impl Iterator<Item = &'static str> {
 
 /// [`discover_skill_projects_from`] with the switches saved under `home`.
 pub fn discover_skill_projects(home: &Path) -> Vec<PathBuf> {
-    discover_skill_projects_from(home, &DiscoverySources::read(&RealFs, home))
+    discover_skill_projects_looking(home, &mut |_| {})
+}
+
+/// [`discover_skill_projects`], which tells `look` each path where a setting
+/// makes, or would make, a folder without skills one of them.
+pub fn discover_skill_projects_looking(home: &Path, look: Look<'_>) -> Vec<PathBuf> {
+    discover_skill_projects_from(home, &DiscoverySources::read(&RealFs, home), look)
 }
 
 /// Union of every project directory nominated by an enabled harness's
@@ -667,14 +674,19 @@ pub fn discover_skill_projects(home: &Path) -> Vec<PathBuf> {
 /// filtered to directories that exist and have at least one first-class
 /// agent's skill dir, or a setting about skills that counts there. Sorted and
 /// deduped.
-fn discover_skill_projects_from(home: &Path, sources: &DiscoverySources) -> Vec<PathBuf> {
-    discover_with_roots(home, sources, None)
+fn discover_skill_projects_from(
+    home: &Path,
+    sources: &DiscoverySources,
+    look: Look<'_>,
+) -> Vec<PathBuf> {
+    discover_with_roots(home, sources, None, look)
 }
 
 fn discover_with_roots(
     home: &Path,
     sources: &DiscoverySources,
     roots: Option<&std::collections::BTreeMap<String, PathBuf>>,
+    look: Look<'_>,
 ) -> Vec<PathBuf> {
     let mut paths: BTreeSet<PathBuf> = BTreeSet::new();
     for (harness, read_history) in HISTORY_SOURCES {
@@ -705,9 +717,7 @@ fn discover_with_roots(
                 .iter()
                 .any(|marker| p.join(marker).exists())
         });
-    found.extend(skill_studio_core::harness_switch::folders_with_settings(
-        &RealFs, home, &others,
-    ));
+    found.extend(folders_with_settings(&RealFs, home, &others, look));
     found.sort();
     found
 }
@@ -750,6 +760,7 @@ impl ProjectDiscovery for HostProjectDiscovery {
             home_root,
             &DiscoverySources::read(&RealFs, home_root),
             self.roots.as_ref(),
+            &mut |_| {},
         ))
     }
 }
@@ -1819,7 +1830,7 @@ mod tests {
         }
         let tmp = tempfile::tempdir().unwrap();
         two_harness_home(tmp.path());
-        assert!(discover_skill_projects_from(tmp.path(), &off).is_empty());
+        assert!(discover_skill_projects_from(tmp.path(), &off, &mut |_| {}).is_empty());
     }
 
     #[test]

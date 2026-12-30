@@ -88,6 +88,40 @@ pub(crate) fn claude_shared_file(fs: &dyn ScopeFs, home: &Path, project: &Path) 
     (main != project && main != home).then(|| main.join(CLAUDE_LOCAL))
 }
 
+/// Told of each file and folder with settings before it is read, also of one
+/// that is not there.
+pub type Look<'a> = &'a mut dyn FnMut(&Path);
+
+/// Each path a scan looked at for settings, as it was then; `None` when it was
+/// not there.
+#[derive(Default)]
+pub struct SettingsSeen(BTreeMap<PathBuf, Option<FileFacts>>);
+
+impl SettingsSeen {
+    /// What `path` is now, past any link.
+    fn now(fs: &dyn ScopeFs, path: &Path) -> Option<FileFacts> {
+        let facts = fs.symlink_metadata(path).ok()?;
+        if facts.kind != FileKind::Symlink {
+            return Some(facts);
+        }
+        fs.symlink_metadata(&fs.canonicalize(path).ok()?).ok()
+    }
+
+    /// Remembers `path`, unless it is known.
+    pub fn look(&mut self, fs: &dyn ScopeFs, path: &Path) {
+        if !self.0.contains_key(path) {
+            self.0.insert(path.to_path_buf(), Self::now(fs, path));
+        }
+    }
+
+    /// The first that is not what it was.
+    pub fn changed(&self, fs: &dyn ScopeFs) -> Option<&Path> {
+        let mut seen = self.0.iter();
+        let changed = seen.find(|(path, then)| Self::now(fs, path) != **then);
+        changed.map(|(path, _)| path.as_path())
+    }
+}
+
 /// Those of `folders` where an agent reads a setting about skills, or about one
 /// of `OpenCode`'s agents, that it does not read in `home`, so the folder matters
 /// also when it holds no skill. The file can be in a folder above. One that
@@ -96,6 +130,7 @@ pub fn folders_with_settings(
     fs: &dyn ScopeFs,
     home: &Path,
     folders: &[PathBuf],
+    look: Look<'_>,
 ) -> BTreeSet<PathBuf> {
     let real = |path: &PathBuf| fs.canonicalize(path).ok();
     let folders: Vec<_> = folders
@@ -110,8 +145,8 @@ pub fn folders_with_settings(
     for (agent, own_file, _) in AGENT_SETTINGS_FILES {
         // Many folders can share one file above them.
         let mut known = HashMap::new();
-        for (place, path, own_agent) in files_read(fs, agent, &home.join(own_file), &home, &places)
-        {
+        let own_file = home.join(own_file);
+        for (place, path, own_agent) in files_read(fs, agent, &own_file, &home, &places, look) {
             // The home's own files count everywhere.
             if place.holds(Some(&home)) {
                 continue;
@@ -142,13 +177,14 @@ fn files_read(
     own_file: &Path,
     home: &Path,
     projects: &[&Path],
+    look: Look<'_>,
 ) -> Vec<FileRead> {
     let mut agents = AGENT_SETTINGS_FILES.iter();
     let in_project = agents.find(|(id, ..)| *id == agent);
     let in_project = in_project.map_or(&[][..], |(_, _, files)| *files);
     if agent == AgentId::OPEN_CODE {
         let places = projects.iter().copied().chain([home]);
-        return opencode_files(fs, own_file, in_project, places);
+        return opencode_files(fs, own_file, in_project, places, look);
     }
     let mut files = vec![(Place::Everywhere, own_file.to_path_buf(), None)];
     for project in projects {
@@ -158,6 +194,9 @@ fn files_read(
         }
         let place = Place::Project(project.to_path_buf());
         files.extend(paths.into_iter().map(|path| (place.clone(), path, None)));
+    }
+    for (_, path, _) in &files {
+        look(path);
     }
     files
 }
@@ -450,7 +489,6 @@ pub struct AgentSettings {
     files: Vec<SettingsFile>,
     /// Each file that is there and cannot be read.
     pub(crate) unread: Vec<UnreadFile>,
-    pub(crate) seen: SettingsSeen,
 }
 
 /// A settings file that is there and cannot be read.
@@ -589,6 +627,7 @@ fn opencode_files<'a>(
     own_file: &Path,
     in_folder: &[&str],
     places: impl Iterator<Item = &'a Path>,
+    look: Look<'_>,
 ) -> Vec<FileRead> {
     // In the order of a sorted path, a folder comes before those in it.
     let folders: BTreeSet<&Path> = places.flat_map(Path::ancestors).collect();
@@ -596,7 +635,7 @@ fn opencode_files<'a>(
     let real_config = config.and_then(|config| fs.canonicalize(config).ok());
     let mut files: Vec<_> = config
         .into_iter()
-        .flat_map(|config| opencode_config::files_in(fs, config))
+        .flat_map(|config| opencode_config::files_in(fs, config, look))
         .map(|(path, agent)| (Place::Everywhere, path, agent))
         .collect();
     let settings = files.iter().filter(|(_, _, agent)| agent.is_none());
@@ -606,6 +645,7 @@ fn opencode_files<'a>(
     for folder in &folders {
         for file in in_folder {
             let path = folder.join(file);
+            look(&path);
             let real = fs.canonicalize(&path);
             if real.is_ok_and(|real| !users.contains(&real)) {
                 files.push((Place::Below(folder.to_path_buf()), path, None));
@@ -614,8 +654,10 @@ fn opencode_files<'a>(
     }
     for folder in folders {
         let config = folder.join(".opencode");
-        if fs.symlink_metadata(&config).is_ok() && fs.canonicalize(&config).ok() != real_config {
-            let found = opencode_config::files_in(fs, &config).into_iter();
+        if fs.symlink_metadata(&config).is_err() {
+            look(&config);
+        } else if fs.canonicalize(&config).ok() != real_config {
+            let found = opencode_config::files_in(fs, &config, look).into_iter();
             files.extend(
                 found.map(|(path, agent)| (Place::Below(folder.to_path_buf()), path, agent)),
             );
@@ -624,60 +666,13 @@ fn opencode_files<'a>(
     files
 }
 
-/// Every path where [`opencode_files`] looks for settings, also when nothing is
-/// there: a file that appears counts as much as one that changes.
-fn opencode_places<'a>(
-    own_file: &Path,
-    in_folder: &[&str],
-    places: impl Iterator<Item = &'a Path>,
-) -> Vec<PathBuf> {
-    let config = own_file.parent().into_iter();
-    let mut found: Vec<_> = config.flat_map(opencode_config::places_in).collect();
-    let folders: BTreeSet<&Path> = places.flat_map(Path::ancestors).collect();
-    for folder in folders {
-        found.extend(in_folder.iter().map(|file| folder.join(file)));
-        found.extend(opencode_config::places_in(&folder.join(".opencode")));
-    }
-    found
-}
-
-/// Each settings file and folder of agents that a scan read or looked for, as
-/// it was then; `None` when it was not there.
-#[derive(Default)]
-pub(crate) struct SettingsSeen(BTreeMap<PathBuf, Option<FileFacts>>);
-
-impl SettingsSeen {
-    /// What `path` is now, past any link.
-    fn now(fs: &dyn ScopeFs, path: &Path) -> Option<FileFacts> {
-        let facts = fs.symlink_metadata(path).ok()?;
-        if facts.kind != FileKind::Symlink {
-            return Some(facts);
-        }
-        fs.symlink_metadata(&fs.canonicalize(path).ok()?).ok()
-    }
-
-    fn add(&mut self, fs: &dyn ScopeFs, paths: impl IntoIterator<Item = PathBuf>) {
-        for path in paths {
-            let now = |path: &PathBuf| Self::now(fs, path);
-            self.0.entry(path).or_insert_with_key(now);
-        }
-    }
-
-    /// The first that is not what it was.
-    pub(crate) fn changed(&self, fs: &dyn ScopeFs) -> Option<&Path> {
-        let mut seen = self.0.iter();
-        let changed = seen.find(|(path, then)| Self::now(fs, path) != **then);
-        changed.map(|(path, _)| path.as_path())
-    }
-}
-
 impl AgentSettings {
     /// Reads every settings file of every agent, for the home and each project
     /// of `scope`. One that is missing or cannot be read says nothing.
-    pub fn read(fs: &dyn ScopeFs, scope: &NormalizedScope) -> Self {
+    pub fn read(fs: &dyn ScopeFs, scope: &NormalizedScope, look: Look<'_>) -> Self {
         let mut all = Self::of(scope, true);
         for (agent, ..) in AGENT_SETTINGS_FILES {
-            all.add(fs, scope, agent, None);
+            all.add(fs, scope, agent, None, look);
         }
         all
     }
@@ -692,7 +687,7 @@ impl AgentSettings {
         in_projects: bool,
     ) -> Self {
         let mut all = Self::of(scope, in_projects);
-        all.add(fs, scope, agent.as_str(), Some(own));
+        all.add(fs, scope, agent.as_str(), Some(own), &mut |_| {});
         all
     }
 
@@ -703,31 +698,25 @@ impl AgentSettings {
             projects: projects.cloned().collect(),
             files: Vec::new(),
             unread: Vec::new(),
-            seen: SettingsSeen::default(),
         }
     }
 
-    fn add(&mut self, fs: &dyn ScopeFs, scope: &NormalizedScope, agent: &str, own: Option<&[u8]>) {
+    fn add(
+        &mut self,
+        fs: &dyn ScopeFs,
+        scope: &NormalizedScope,
+        agent: &str,
+        own: Option<&[u8]>,
+        look: Look<'_>,
+    ) {
         let mut agents = AGENT_SETTINGS_FILES.iter();
-        let Some((agent, file, in_project)) = agents.find(|(id, ..)| **id == *agent) else {
+        let Some((agent, file, _)) = agents.find(|(id, ..)| **id == *agent) else {
             return;
         };
         let own_file = scope.global_root_path(Path::new(file));
         let projects = self.projects.iter().map(|root| root.canonical.as_path());
         let projects: Vec<_> = projects.collect();
-        let is_scan = own.is_none();
-        // Each before it is read, so a change after that is never missed.
-        if is_scan && *agent == AgentId::OPEN_CODE {
-            let places = projects.iter().copied().chain([&*self.home.canonical]);
-            let places = opencode_places(&own_file, in_project, places);
-            self.seen.add(fs, places);
-        }
-        let files = files_read(fs, agent, &own_file, &self.home.canonical, &projects);
-        for (_, path, own_agent) in files.iter().filter(|_| is_scan) {
-            let folder = own_agent.as_ref().and(path.parent());
-            let folder = folder.map(Path::to_path_buf);
-            self.seen.add(fs, folder.into_iter().chain([path.clone()]));
-        }
+        let files = files_read(fs, agent, &own_file, &self.home.canonical, &projects, look);
         // A link can lead to the own file by another path.
         let real_own = own.and_then(|_| fs.canonicalize(&own_file).ok());
         let is_own = |path: &Path| {

@@ -15,15 +15,19 @@ use skill_studio_core::dto::{
     AgentOffRequest, Completeness, OpenSessions, RestoreRequest, ScanRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
+use skill_studio_core::harness_switch::SettingsSeen;
 use skill_studio_core::identity::{AgentId, EventId};
-use skill_studio_core::ops;
+use skill_studio_core::ops::{self, WatchedRoots};
 use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent, turn_on_for_agent};
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::skill_health;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
-use skill_studio_host::{discover_skill_projects, FileLease, RealFs, SqliteHistoryOpener};
+use skill_studio_host::{
+    discover_skill_projects, discover_skill_projects_looking, FileLease, RealFs,
+    SqliteHistoryOpener,
+};
 
 const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
 const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
@@ -1560,11 +1564,54 @@ fn the_scan_names_a_settings_file_it_cannot_read() {
     }
 }
 
+/// Flow: a person works in a linked worktree with the app open, and edits a
+/// settings file that no folder the app watches holds, then takes it back.
+/// Expectation: what the last scan looked at tells that something changed, both
+/// times, and before and after them that nothing did.
+/// A failure means the app shows the old state, or scans every two seconds.
+#[test]
+fn a_scan_remembers_each_place_where_an_edit_can_turn_a_skill_off() {
+    let (home, one, rt) = home_with_projects("agent_settings_seen", false);
+    write_in(&home, "work/main/.git/worktrees/one/commondir", "../..");
+    write_in(&one, ".git", "gitdir: ../main/.git/worktrees/one");
+    std::fs::create_dir_all(one.join(".opencode/agent/team")).unwrap();
+    std::fs::create_dir_all(home.join("work/two/.opencode")).unwrap();
+    // A link to a file that a person keeps with their dotfiles.
+    write_in(&home, "dotfiles/opencode.json", "{}");
+    std::os::unix::fs::symlink("dotfiles/opencode.json", home.join("opencode.json")).unwrap();
+    let mut roots = WatchedRoots::default();
+    let mut scan = || {
+        roots.settings = Some(SettingsSeen::default());
+        roots.scan(&rt, &ctx(), None).unwrap();
+        let seen = roots.settings.take().unwrap();
+        assert_eq!(seen.changed(&RealFs), None);
+        seen
+    };
+    for (file, text) in [
+        ("work/main/.claude/settings.local.json", CLAUDE_OFF),
+        ("work/opencode.json", OPENCODE_ALLOWS),
+        ("dotfiles/opencode.json", OPENCODE_ALLOWS),
+        (".opencode/opencode.json", OPENCODE_ALLOWS),
+        ("work/one/.opencode/agent/plan.md", "Plan."),
+        ("work/one/.opencode/agent/team/lead.md", "Lead."),
+        ("work/two/.opencode/agent/plan.md", "Plan."),
+    ] {
+        let seen = scan();
+        write_in(&home, file, text);
+        assert!(seen.changed(&RealFs).is_some(), "{file}: written");
+        let seen = scan();
+        write_in(&home, file, "");
+        assert!(seen.changed(&RealFs).is_some(), "{file}: emptied");
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Flow: a person works in a repository that holds no skill, in a folder of
 /// it and in a worktree, and one settings file is there.
 /// Expectation: each of these places counts as a project when an agent reads
 /// a setting there about skills or about one of `OpenCode`'s agents, also from
-/// a folder above, and not for other settings or for the home's own files.
+/// a folder above, and not for other settings or for the home's own files. What
+/// the search looked at before tells that the file is new.
 /// A failure means a turn-off says "off" for a repository that has it on, or
 /// the list of projects fills up with ones that have nothing to show.
 #[test]
@@ -1606,7 +1653,11 @@ fn a_repo_without_skills_counts_only_for_a_setting_about_them() {
         write_in(&home, "worktree/.git", "gitdir: ../repo/.git/worktrees/w");
         let known = folders.map(|folder| format!("[projects.{folder:?}]\ntrusted = true\n"));
         write_in(&home, ".codex/config.toml", &known.concat());
+        let mut seen = SettingsSeen::default();
+        discover_skill_projects_looking(&home, &mut |path| seen.look(&RealFs, path));
+        assert_eq!(seen.changed(&RealFs), None, "{file}");
         write_in(&home, file, text);
+        assert!(seen.changed(&RealFs).is_some(), "{file}: {text}");
 
         let expected: Vec<_> = expected.iter().map(|folder| home.join(folder)).collect();
         assert_eq!(discover_skill_projects(&home), expected, "{file}: {text}");
