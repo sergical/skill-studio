@@ -7002,6 +7002,9 @@ fn restore_event_body(
         session.finish(rt, ctx);
         return Ok(outcome);
     }
+    let fs = rt.ports.fs.as_ref();
+    // A save that reached the file this change displaced must be moved first.
+    crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let stopped_add =
         ops_install::stopped_add_inverse(rt.ports.fs.as_ref(), session.store.as_ref(), &target)?;
     if let Some(inverse) = stopped_add.as_ref().filter(|_| !req.force) {
@@ -7010,10 +7013,9 @@ fn restore_event_body(
     let mut recovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
-    if target.status == crate::events::EventStatus::Interrupted
-        && (stopped_remove || target.payload["split_copies"] == true)
-    {
-        let fs = rt.ports.fs.as_ref();
+    // A change that was cut off never recorded what it left behind. What still
+    // matches its backup is as it was before, so Undo has no edit to lose there.
+    if target.status == crate::events::EventStatus::Interrupted {
         if let Some(backup) = &target.backup_dir {
             let manifest = session.store.read_manifest(backup)?;
             for entry in &manifest.entries {
@@ -7071,7 +7073,6 @@ fn restore_event_body(
         })?;
     let step_start = clock.monotonic();
 
-    let fs = rt.ports.fs.as_ref();
     if inverse
         .get("restore_paths")
         .and_then(serde_json::Value::as_array)
@@ -7081,8 +7082,6 @@ fn restore_event_body(
             "this interrupted update did not record which copies changed; keep its backups and inspect the copies"));
     }
     crate::ops_update::refuse_undo_over_a_moved_in_skill(fs, inverse)?;
-    // A save that reached the file this change displaced must be moved first.
-    crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let repair_kind = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter);
     let origin = restore_chain_origin(&*session.store, &target)?;
     // Desktop 0.4.2 and older kept the backup of each Undo in a repair's
