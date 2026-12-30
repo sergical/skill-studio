@@ -28,4 +28,4 @@ Preconditions: `pack add` of `bench-skill-00` to `bench-skill-03`, then `control
 
 ## Gotchas
 
-- Remove works only on a shared-folder copy that holds its own files. A copy in one agent's folder is refused on purpose (`apps/cli/tests/target_by_name.rs`).
+- Remove works only on a shared-folder copy that holds its own files. A copy in one agent's folder is refused on purpose.
