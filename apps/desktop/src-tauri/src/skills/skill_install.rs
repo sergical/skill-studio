@@ -567,23 +567,6 @@ fn joined_warnings(warnings: &[String]) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join("; "))
 }
 
-// Review item 11: `add_skill_runs_on_a_blocking_thread_...` only proved
-// where the injected `build_runtime` closure ran, not where `install_one`
-// itself ran - a future edit could move the `install_one` call out of
-// `spawn_blocking` and leave that test green. This thread-local is a
-// same-thread relay: a test sets it from inside its `build_runtime` closure
-// (which already runs on the `spawn_blocking` worker thread), and
-// `install_one`, called synchronously afterward on that same OS thread,
-// reads it back and records the thread it is actually running on. Moving
-// `install_one` to a different thread than `build_runtime` leaves the probe
-// unset, which the test treats as a failure. `#[cfg(test)]` only - zero
-// cost and no surface in production.
-#[cfg(test)]
-thread_local! {
-    static INSTALL_ONE_THREAD_PROBE: std::cell::RefCell<Option<std::sync::Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 /// One skill through [`install_many`]. Shared by `add_skill_with_runtime`
 /// below and `skill_add_operation.rs`'s single worker.
 pub(crate) fn install_one(
@@ -593,15 +576,6 @@ pub(crate) fn install_one(
     lookup: &dyn CommitLookup,
     snapshot: Option<&dyn RepoSnapshot>,
 ) -> Result<InstallAdapterOutcome, CommandError> {
-    #[cfg(test)]
-    INSTALL_ONE_THREAD_PROBE.with(|cell| {
-        if let Some(probe) = cell.borrow().as_ref() {
-            *probe
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(std::thread::current().id());
-        }
-    });
     install_many(rt, std::slice::from_ref(request), fetch, lookup, snapshot)
         .pop()
         .unwrap_or_else(|| Err("install_many returned no result".into()))

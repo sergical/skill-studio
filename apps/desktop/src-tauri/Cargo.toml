@@ -23,8 +23,8 @@ name = "skill_studio_lib"
 crate-type = ["rlib"]
 
 [features]
-# Exposes test_support (pin_opencode_env, OpencodeHomeGuard) to
-# tests/core_scan_parity.rs, an integration test crate that links this
+# Exposes test_support (the legacy event fixtures) to
+# tests/undo_activity_history.rs, an integration test crate that links this
 # package's lib as an ordinary dependency rather than with `cfg(test)`.
 testing = []
 

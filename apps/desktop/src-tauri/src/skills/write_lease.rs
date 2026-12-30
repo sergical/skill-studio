@@ -167,8 +167,6 @@ impl WriteLease {
             .collect();
         keys.sort();
         keys.dedup();
-        #[cfg(test)]
-        scan_wait_probe::notify(&home.canonicalize().unwrap_or_else(|_| home.to_path_buf()));
         let handle = self
             .lease
             .acquire(&keys, LeaseMode::Shared, self.scan_wait)?;
@@ -238,25 +236,6 @@ pub(crate) fn exclusive_lease_is_held(lease_root: &Path, root: &Path) -> bool {
             Duration::ZERO,
         )
         .is_err()
-}
-
-/// Lets a test learn that a rebuild thread has reached the point just before
-/// it waits for the scan lease, which is the moment its lock order shows.
-#[cfg(test)]
-pub(crate) mod scan_wait_probe {
-    use std::path::{Path, PathBuf};
-    use std::sync::mpsc::Sender;
-    use std::sync::Mutex;
-
-    static PROBE: Mutex<Option<(PathBuf, Sender<()>)>> = Mutex::new(None);
-
-    pub(super) fn notify(home: &Path) {
-        if let Some((watched, sender)) = PROBE.lock().unwrap().as_ref() {
-            if watched == home {
-                let _ = sender.send(());
-            }
-        }
-    }
 }
 
 #[cfg(test)]
