@@ -161,8 +161,17 @@ proptest! {
         removed["skills"].as_object_mut().unwrap().shift_remove(&name);
         std::fs::write(&home.lock, cli_bytes(&removed)).unwrap();
 
+        // The file's mode is the user's too: a lock kept private stays private.
+        #[cfg(unix)]
+        std::fs::set_permissions(&home.lock, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+
         restore_lock_entry(&home.guard, &home.fs, &home.scope, &home.lock, &name, &saved).unwrap();
         prop_assert_eq!(std::fs::read(&home.lock).unwrap(), cli_bytes(&original));
+        #[cfg(unix)]
+        prop_assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&home.lock).unwrap().permissions()) & 0o777,
+            0o600
+        );
     }
 }
 

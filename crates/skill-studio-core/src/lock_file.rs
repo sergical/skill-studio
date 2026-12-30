@@ -339,7 +339,7 @@ impl LockRowUndo {
         write_lock_document(fs, scope, &self.path, read.as_deref(), &document).map_err(
             |mut error| {
                 // The rest of this undo is done by now, so the retry needs force.
-                error.force_restorable = error.code == ErrorCode::DriftConflict;
+                error.force_restorable = true;
                 error
             },
         )
