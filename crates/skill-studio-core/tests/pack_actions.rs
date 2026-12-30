@@ -18,7 +18,9 @@ use skill_studio_core::identity::{
 use skill_studio_core::install_tools;
 use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
 use skill_studio_core::ops_invocation::{self, InvocationRequest};
-use skill_studio_core::pack::{PackRemote, RemoteError, RemotePack, RemoteSkill};
+use skill_studio_core::pack::{
+    skills_cli_folder_hash, PackRemote, RemoteError, RemotePack, RemoteSkill,
+};
 use skill_studio_core::pack::{PackShowRequest, RemoteState};
 use skill_studio_core::pack_action::{
     PackActionReport, PackAddRequest, PackRemoveRequest, PackStepState, PackSwitchSourceRequest,
@@ -1377,10 +1379,11 @@ fn pack_update_leaves_a_skill_edited_while_an_earlier_one_updated() {
 
 /// Flow: `skill-studio update --all` when the source has news for one skill,
 /// none for another and no longer lists a third, and `agents.toml` pins three
-/// more: one to the installed commit, one to another commit, and one that now
-/// names another source.
+/// more: one to the installed commit, whose source has nothing newer for it,
+/// one to another commit, and one that now names another source.
 /// Expectation: only the two skills known to be up to date are left alone, and
-/// the answer counts them.
+/// the answer counts them. The two rows a person changed are installed as
+/// written, and their source is not asked what is newest.
 /// Failure means every update reinstalls the whole library, or a skill whose
 /// source gave no answer silently stops getting updates.
 #[test]
@@ -1408,10 +1411,20 @@ fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
     std::fs::write(home.join(".agents/agents.toml"), toml).unwrap();
     std::fs::write(home.join(".agents/agents.lock"), lock).unwrap();
     let mut rt = runtime(&home, FakeSkillsCli::new(&home));
-    rt.pack_remote = Some(Arc::new(ByUrlRemote(vec![(
-        "https://github.com/owner/pack.git",
-        vec![("behind", "newer"), ("current", "installed")],
-    )])));
+    let unchanged = home.join(".agents/skills/pinned");
+    let unchanged: &str = skills_cli_folder_hash(&RealFs::new(), &unchanged)
+        .unwrap()
+        .leak();
+    rt.pack_remote = Some(Arc::new(ByUrlRemote(vec![
+        (
+            "https://github.com/owner/pack.git",
+            vec![("behind", "newer"), ("current", "installed")],
+        ),
+        (
+            "https://gitlab.com/team/kit.git",
+            vec![("pinned", unchanged)],
+        ),
+    ])));
     let plan = PackUpdateRequest {
         all: true,
         dry_run: true,

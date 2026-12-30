@@ -485,8 +485,12 @@ from that file, or from the desktop cache when their version cannot read it.
 The core's `ops::outdated` decides whether an installed skill has an update,
 for the CLI, MCP and the desktop alike. A dotagents skill compares the commit
 pinned in `agents.lock` with the newest commit `gh api` reports for its path:
-on the default branch for a named entry, and on the wildcard's `ref` for a
-skill a `name = "*"` entry installed. `agents.lock` records the repository's
+on the entry's own branch or tag for a named entry that has one, on the
+default branch for a named entry with no `ref` or with the installed commit as
+its `ref`, and on the wildcard's `ref` for a skill a `name = "*"` entry
+installed. A commit never moves, so an update moves such a pin to the newest
+commit instead (`dotagents_ledger::update_moves_pin`, one rule for the app,
+the CLI and MCP). `agents.lock` records the repository's
 HEAD, so when the two differ Skill Studio asks GitHub whether the pinned commit
 already contains the newest one (`compare`, once per pair of commits for all
 skills that share it); when it does, the copy is current. A

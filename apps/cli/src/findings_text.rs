@@ -498,7 +498,6 @@ pub(super) fn outdated_text(report: &OutdatedReport, view: &View<'_>) -> String 
             let _ = writeln!(next, "\nUpdate: {update}");
         }
         let mut plugins: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut pinned = Vec::new();
         let mut skipped: BTreeMap<&str, Vec<String>> = BTreeMap::new();
         for name in elsewhere {
             match &report.updated_elsewhere[name] {
@@ -509,7 +508,6 @@ pub(super) fn outdated_text(report: &OutdatedReport, view: &View<'_>) -> String 
                         .or_default()
                         .push(name.clone());
                 }
-                UpdatedElsewhere::Pinned => pinned.push(name.clone()),
                 UpdatedElsewhere::Skipped(why) => {
                     skipped.entry(why).or_default().push(name.clone());
                 }
@@ -524,13 +522,6 @@ pub(super) fn outdated_text(report: &OutdatedReport, view: &View<'_>) -> String 
         }
         for (why, names) in skipped {
             let _ = writeln!(next, "\nUpdate skips {}: {why}.", joined(&names));
-        }
-        if !pinned.is_empty() {
-            let _ = writeln!(
-                next,
-                "\nPinned in agents.toml: {}. Change ref there to update.",
-                joined(&pinned)
-            );
         }
     }
 
