@@ -918,50 +918,61 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum AfterTheWrite {
+    Finishes,
+    ToolFails,
+    KilledBeforeTheLock,
+    Killed,
+}
+
+/// Writes what the real CLI writes for each `--skill`: the pack's folder, a link, a lock row.
+struct PackNamesSpawner(PathBuf, AfterTheWrite);
+impl ProcessSpawner for PackNamesSpawner {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        _cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        let lock_path = self.0.join(".agents/.skill-lock.json");
+        let mut lock: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+        for flag in spec.args.windows(2).filter(|w| w[0] == "--skill") {
+            let folder = match flag[1].as_str() {
+                "Review" => "review",
+                _ => "core_test",
+            };
+            let shared = self.0.join(UNIVERSAL_ROOT_RELATIVE).join(folder);
+            std::fs::create_dir_all(&shared).unwrap();
+            std::fs::write(
+                shared.join("SKILL.md"),
+                format!("---\nname: {folder}\n---\n"),
+            )
+            .unwrap();
+            let claude = self.0.join(".claude/skills");
+            std::fs::create_dir_all(&claude).unwrap();
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(&shared, claude.join(folder)).unwrap();
+            lock["skills"][folder] = serde_json::json!({ "source": "acme/pack" });
+        }
+        assert!(self.1 != AfterTheWrite::KilledBeforeTheLock, "killed here");
+        std::fs::write(&lock_path, lock.to_string()).unwrap();
+        assert!(self.1 != AfterTheWrite::Killed, "killed here");
+        Ok(ProcessOutput {
+            status: Some(i32::from(self.1 == AfterTheWrite::ToolFails)),
+            stdout: String::new(),
+            stderr: String::new(),
+            timed_out: false,
+        })
+    }
+}
+
 /// Flow: the user adds `core-test` and `Review` from a pack whose own names give the folders
 /// `core_test` and `review`, then undoes each add. Fails if an add that worked is reported as
 /// failed, or if Undo leaves the folder or Claude Code's link, or does not put the lock back:
 /// it can hold rows for both spellings already, from copies of another agent.
 #[test]
 fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
-    /// Writes what the real CLI writes for each `--skill`: the pack's folder, a link, a lock row.
-    struct PackNamesSpawner(PathBuf);
-    impl ProcessSpawner for PackNamesSpawner {
-        fn run(
-            &self,
-            spec: &ProcessSpec,
-            _cancel: &dyn CancelToken,
-        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
-            let lock_path = self.0.join(".agents/.skill-lock.json");
-            let mut lock: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
-            for flag in spec.args.windows(2).filter(|w| w[0] == "--skill") {
-                let folder = match flag[1].as_str() {
-                    "core-test" => "core_test",
-                    _ => "review",
-                };
-                let shared = self.0.join(UNIVERSAL_ROOT_RELATIVE).join(folder);
-                std::fs::create_dir_all(&shared).unwrap();
-                std::fs::write(
-                    shared.join("SKILL.md"),
-                    format!("---\nname: {folder}\n---\n"),
-                )
-                .unwrap();
-                let claude = self.0.join(".claude/skills");
-                std::fs::create_dir_all(&claude).unwrap();
-                #[cfg(unix)]
-                std::os::unix::fs::symlink(&shared, claude.join(folder)).unwrap();
-                lock["skills"][folder] = serde_json::json!({ "source": "acme/pack" });
-            }
-            std::fs::write(&lock_path, lock.to_string()).unwrap();
-            Ok(ProcessOutput {
-                status: Some(0),
-                stdout: String::new(),
-                stderr: String::new(),
-                timed_out: false,
-            })
-        }
-    }
     let requests = ["core-test", "Review"].map(|name| cli_request(name, InstallMethod::SkillsSh));
     let requests = requests.map(|req| InstallRequest {
         source: Some("acme/pack".into()),
@@ -979,7 +990,7 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
             },
         });
         std::fs::write(&lock_path, lock.to_string()).unwrap();
-        let spawner = Arc::new(PackNamesSpawner(home.clone()));
+        let spawner = Arc::new(PackNamesSpawner(home.clone(), AfterTheWrite::Finishes));
         let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
         let left = |folder: &str| {
             [UNIVERSAL_ROOT_RELATIVE, ".claude/skills"]
@@ -1089,6 +1100,72 @@ fn skills_sh_install_from_a_website_keeps_my_folder_that_its_index_names() {
         assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own copy");
         let left = std::fs::read_dir(home.join(".agents/skills")).unwrap();
         assert_eq!(left.count(), 1, "Undo leaves only my own folder");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Undo of an add that stopped after the tool wrote its files asks first, because the user can
+/// have made them, then removes the folder, the agent's link and the lock row. Undo of that Undo
+/// puts them back. Fails if Undo says it worked and leaves one of them.
+#[cfg(unix)]
+#[test]
+fn undo_of_a_stopped_skills_sh_add_asks_then_removes_all_it_wrote_and_can_put_it_back() {
+    for (asked, folder, stop) in [
+        ("core-test", "core_test", AfterTheWrite::ToolFails),
+        ("core-test", "core_test", AfterTheWrite::KilledBeforeTheLock),
+        ("core-test", "core_test", AfterTheWrite::Killed),
+        ("core_test", "core_test", AfterTheWrite::Killed),
+        ("Review", "review", AfterTheWrite::Killed),
+    ] {
+        let home = unique_temp_dir("install_skills_sh_stopped");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let lock_path = home.join(".agents/.skill-lock.json");
+        let read_lock = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap()
+        };
+        let before = serde_json::json!({
+            "version": 3,
+            "skills": {
+                "core_test": { "source": "acme/pack", "ref": "v1" },
+                "Review": { "source": "other/pack" },
+            },
+        });
+        std::fs::write(&lock_path, before.to_string()).unwrap();
+        let spawner = Arc::new(PackNamesSpawner(home.clone(), stop));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
+        let req = InstallRequest {
+            source: Some("acme/pack".into()),
+            ..cli_request(asked, InstallMethod::SkillsSh)
+        };
+        let add = std::panic::AssertUnwindSafe(|| ops::install(&rt, &ctx(), &req).is_ok());
+        assert!(!std::panic::catch_unwind(add).unwrap_or(false));
+
+        let shared = home.join(UNIVERSAL_ROOT_RELATIVE).join(folder);
+        let link = home.join(".claude/skills").join(folder);
+        let left = || [&shared, &link].map(|path| std::fs::symlink_metadata(path).is_ok());
+        let last_event = || {
+            let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+            events[0].id.clone()
+        };
+        let undo = |event_id: &skill_studio_core::identity::EventId, force| {
+            let event_id = event_id.clone();
+            ops::restore_event(&rt, &ctx(), &RestoreRequest { event_id, force })
+        };
+        let after = read_lock();
+        let event = last_event();
+
+        let question = undo(&event, false).unwrap_err();
+        assert!(question.force_restorable, "{question}");
+        assert_eq!(question.path.as_deref(), Some(shared.as_path()));
+        assert!(question.message.contains(link.to_str().unwrap()));
+        assert_eq!((left(), read_lock()), ([true, true], after.clone()));
+
+        undo(&event, true).unwrap();
+        assert_eq!((left(), read_lock()), ([false, false], before));
+
+        undo(&last_event(), false).unwrap();
+        assert_eq!((left(), read_lock()), ([true, true], after));
+        assert!(link.join("SKILL.md").exists(), "the link reaches the skill");
         std::fs::remove_dir_all(&home).ok();
     }
 }

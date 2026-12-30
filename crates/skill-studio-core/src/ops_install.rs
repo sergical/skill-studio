@@ -703,21 +703,30 @@ fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
     ))
 }
 
-/// A folder beside a planned path whose name the CLI takes for `skill`. It ignores case and reads
-/// a run of `_` and `-` as one `-`, then writes the folder that the pack's own name gives: `core_test` for `core-test`.
+/// The skills CLI ignores case and reads a run of `_` and `-` as one `-`.
+fn name_as_the_cli_reads(name: &str) -> String {
+    let words: Vec<&str> = name
+        .split(['_', '-'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join("-").to_lowercase()
+}
+
+/// Whether the CLI can have written the lock row `name` for `skill`: it keys the row by the
+/// pack's own name, and the folder is that name sanitized.
+fn is_a_lock_row_of(name: &str, skill: &SkillName) -> bool {
+    let folder = crate::ops_remove::cli_sanitize_name(name);
+    name_as_the_cli_reads(&folder) == name_as_the_cli_reads(&skill.0)
+}
+
+/// A folder beside a planned path whose name the CLI takes for `skill`: it writes the folder that
+/// the pack's own name gives, `core_test` for `core-test`.
 pub(crate) fn folder_the_cli_takes_for(
     fs: &dyn ScopeFs,
     planned: &[PathBuf],
     skill: &SkillName,
 ) -> Result<Option<PathBuf>, CoreError> {
-    let as_the_cli_reads = |name: &str| {
-        let words: Vec<&str> = name
-            .split(['_', '-'])
-            .filter(|word| !word.is_empty())
-            .collect();
-        words.join("-").to_lowercase()
-    };
-    let wanted = as_the_cli_reads(&skill.0);
+    let wanted = name_as_the_cli_reads(&skill.0);
     for dir in planned.iter().filter_map(|path| path.parent()) {
         let entries = match fs.read_dir(dir) {
             Ok(entries) => entries,
@@ -725,11 +734,103 @@ pub(crate) fn folder_the_cli_takes_for(
             Err(e) => return Err(CoreError::io(dir, e)),
         };
         let mut names = entries.into_iter().map(|entry| entry.name);
-        if let Some(name) = names.find(|name| as_the_cli_reads(name) == wanted) {
+        if let Some(name) = names.find(|name| name_as_the_cli_reads(name) == wanted) {
             return Ok(Some(dir.join(name)));
         }
     }
     Ok(None)
+}
+
+/// Inverse field of an add: the lock rows from before it that the CLI can have replaced.
+const LOCK_ROWS_BEFORE: &str = "lock_rows_before";
+
+/// The inverse of an add that failed or was cut off, for all it can have written. Its row was
+/// recorded before the first write, so its own inverse names only the requested folder: not the
+/// agents' links, nor the folder the CLI named after the pack's spelling. Every path keeps the
+/// "absent" it had before the add, so whatever sits there now is a conflict that Undo asks about:
+/// the add can have made it, or the user since. `None` for any other row.
+pub(crate) fn stopped_add_inverse(
+    fs: &dyn ScopeFs,
+    store: &dyn ports::HistoryStore,
+    event: &EventRecord,
+) -> Result<Option<serde_json::Value>, CoreError> {
+    let stopped = matches!(event.status, EventStatus::Failed | EventStatus::Interrupted);
+    let method = event.payload["method"]
+        .as_str()
+        .and_then(method_from_wire_name);
+    let (Some(inverse), Some(backup), Some(method)) = (&event.inverse, &event.backup_dir, method)
+    else {
+        return Ok(None);
+    };
+    // `finish_install` had already recorded what the add wrote.
+    let recorded = inverse.get("registry_undo").is_some();
+    if event.kind() != Some(EventKind::Install) || !stopped || recorded {
+        return Ok(None);
+    }
+    let mut inverse = inverse.clone();
+    // A lock row that changed since the add names what the CLI wrote, also when its folder is gone.
+    let mut written = None;
+    if let Some(mut lock) = LockRowUndo::from_inverse(&inverse)? {
+        let before: BTreeMap<String, serde_json::Value> =
+            serde_json::from_value(inverse[LOCK_ROWS_BEFORE].clone()).unwrap_or_default();
+        let rows = crate::lock_file::read_project_lock_entries(fs, &lock.path)?;
+        let changed = rows.into_iter().find(|(name, row)| {
+            is_a_lock_row_of(name, &event.skill) && before.get(name) != Some(row)
+        });
+        if let Some((name, _)) = changed {
+            written = Some(crate::ops_remove::cli_sanitize_name(&name));
+            lock.previous = before.get(&name).cloned();
+            lock.expected.clone_from(&lock.previous);
+            lock.skill = name;
+            inverse["lock_row_undo"] = serde_json::json!(lock);
+        }
+    }
+    let mut destination = PathBuf::from(inverse["path"].as_str().unwrap_or_default());
+    let entries = store.read_manifest(backup)?.entries;
+    let mut planned: Vec<PathBuf> = entries.into_iter().map(|entry| entry.original).collect();
+    if written.is_none()
+        && method == InstallMethod::SkillsSh
+        && fs.symlink_metadata(&destination).is_err()
+    {
+        let found = folder_the_cli_takes_for(fs, &planned, &event.skill)?;
+        written = found.and_then(|path| Some(path.file_name()?.to_str()?.to_string()));
+    }
+    if let Some(folder) = written {
+        destination.set_file_name(&folder);
+        for path in &mut planned {
+            path.set_file_name(&folder);
+        }
+    }
+    inverse["path"] = serde_json::json!(destination);
+    let others = planned.iter().filter(|path| **path != destination);
+    inverse["remove_copies"] = others
+        .map(|path| serde_json::json!({ "path": path, "fingerprint": "absent" }))
+        .collect();
+    Ok(Some(inverse))
+}
+
+/// Undo of a stopped add names everything it would remove, because the user can have made it.
+pub(crate) fn refuse_undo_of_a_stopped_add(
+    fs: &dyn ScopeFs,
+    inverse: &serde_json::Value,
+) -> Result<(), CoreError> {
+    let copies = crate::events::parse_restore_remove_copies(inverse);
+    let destination = inverse["path"].as_str().map(PathBuf::from);
+    let mut there = destination
+        .into_iter()
+        .chain(copies.into_iter().map(|(path, _)| path))
+        .filter(|path| fs.symlink_metadata(path).is_ok());
+    let Some(first) = there.next() else {
+        return Ok(());
+    };
+    let rest: Vec<String> = there
+        .map(|path| format!(" and {}", path.display()))
+        .collect();
+    let rest = rest.concat();
+    Err(CoreError::restore_conflict(format!(
+        "this add did not finish, so Skill Studio cannot tell whether the add or you made it; pass force to remove it{rest}"
+    ))
+    .at(&first))
 }
 
 fn a_copy_exists(path: &Path) -> CoreError {
@@ -861,9 +962,9 @@ fn prepare_install(
     // to not exist yet, so `backup_paths` already recorded it as "absent" in
     // the manifest this inverse's `backup_dir` points at. `post` and the
     // other written paths are patched in after the write, when their
-    // fingerprints exist; a crash before that leaves the row `Pending`,
-    // which undo refuses anyway.
-    let inverse = crate::events::restore_backup_inverse(&destination, None, None);
+    // fingerprints exist; Undo of an add that stopped before that works
+    // them out in `stopped_add_inverse`.
+    let mut inverse = crate::events::restore_backup_inverse(&destination, None, None);
     let lock_undo = (req.method == InstallMethod::SkillsSh)
         .then(|| LockRowUndo::before_write(fs, &rt.scope.home.lexical, &req.scope, &req.skill.0))
         .transpose()?;
@@ -878,6 +979,17 @@ fn prepare_install(
             .clone(),
         None => Rc::default(),
     };
+    if let Some(lock) = &lock_undo {
+        inverse["lock_row_undo"] = serde_json::json!(LockRowUndo {
+            expected: lock.previous.clone(),
+            ..lock.clone()
+        });
+        let may_be_replaced: BTreeMap<_, _> = lock_rows
+            .iter()
+            .filter(|(name, _)| is_a_lock_row_of(name, &req.skill))
+            .collect();
+        inverse[LOCK_ROWS_BEFORE] = serde_json::json!(may_be_replaced);
+    }
     let mut payload = serde_json::json!({
         "method": method_wire_name(req.method),
         "destination": destination,

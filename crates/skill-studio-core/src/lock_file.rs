@@ -185,6 +185,11 @@ pub fn restore_lock_entry(
         return Ok(());
     }
     skills.insert(skill_name.to_string(), entry.clone());
+    if let Some(parent) = path.parent() {
+        let scoped_parent = confine(scope, fs, parent)?;
+        fs.create_dir_all(guard, &scoped_parent)
+            .map_err(|e| CoreError::io(parent, e))?;
+    }
     write_lock_document(guard, fs, scope, path, &doc)
 }
 
@@ -356,6 +361,9 @@ pub(crate) fn set_skill_folder_hash_with_undo(
 }
 
 /// Serializes `doc` the way `npx skills` does and writes it atomically.
+/// The lock's folder must exist. A project lock's folder is the project itself,
+/// which [`confine`] refuses for a project outside the home, so this never
+/// confines the folder on its own.
 fn write_lock_document(
     guard: &ExclusiveGuard,
     fs: &dyn ScopeFs,
@@ -372,11 +380,6 @@ fn write_lock_document(
         CoreError::new(ErrorCode::Io, format!("failed to serialize lock file: {e}")).at(path)
     })?;
     bytes.push(b'\n');
-    if let Some(parent) = path.parent() {
-        let scoped_parent = confine(scope, fs, parent)?;
-        fs.create_dir_all(guard, &scoped_parent)
-            .map_err(|e| CoreError::io(parent, e))?;
-    }
     let scoped = confine(scope, fs, path)?;
     fs.write_atomic(guard, &scoped, &bytes)
         .map_err(|e| CoreError::io(path, e))
