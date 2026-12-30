@@ -113,13 +113,11 @@ pub(crate) fn may_be_a_website(source: &str) -> bool {
         return source.contains('.') && !source.starts_with('.') && !source.contains('/');
     };
     let host = address.split(['/', '?', '#']).next().unwrap_or(address);
-    let path = address.split('#').next().unwrap_or(address);
-    let git_page = ["/_git/", "/-/tree/"]
-        .iter()
-        .any(|part| path.contains(part));
-    !matches!(host, "github.com" | "www.github.com" | "gitlab.com")
-        && !git_page
-        && path.strip_suffix(".git").is_none()
+    let host = host.trim_start_matches("www.");
+    let page = address.split('#').next().unwrap_or(address);
+    let path = page.split('?').next().unwrap_or(page);
+    let git_page = path.contains("/_git/") || path.contains("/-/tree/");
+    !matches!(host, "github.com" | "gitlab.com") && !git_page && page.strip_suffix(".git").is_none()
 }
 
 /// A project scope becomes the spawned process's cwd (`cli_args_and_cwd`),
