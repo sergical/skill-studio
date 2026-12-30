@@ -6244,6 +6244,15 @@ fn list_events_body(
             for (copy, expected) in crate::events::parse_restore_remove_copies(inverse) {
                 clean = clean && !split_copy_changed(fs, &copy, &expected)?;
             }
+            // Undo of a cut-off change also refuses over an edit in another path it saved, such
+            // as an agent's own copy.
+            if cut_off.is_some() {
+                for (other, expected) in crate::events::parse_restore_secondary_post(inverse) {
+                    let live = crate::events::fingerprint_path(fs, &other)?;
+                    clean =
+                        clean && live.as_ref().map_or("absent", Fingerprint::bare_hex) == expected;
+                }
+            }
             dto.drift = if clean {
                 DriftState::Clean
             } else {

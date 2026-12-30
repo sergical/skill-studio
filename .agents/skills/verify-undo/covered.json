@@ -37,6 +37,12 @@
       "sha256": "26a152c68a429198fda9e34f34e4f881dd3bcf0e88b0021724947c3dd818142c"
     },
     {
+      "file": "crates/skill-studio-core/src/ops.rs",
+      "function": "inverse_of_a_cut_off_change",
+      "mirrors": ["CoreChecks"],
+      "sha256": "af3aa9a9c615f0792834402f20e3f38e7d331029b2e30b57bdef41f4d84882ac"
+    },
+    {
       "file": "crates/skill-studio-core/src/ops_materialize.rs",
       "function": "undo_link",
       "mirrors": [
