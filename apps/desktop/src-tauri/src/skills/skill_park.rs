@@ -20,7 +20,7 @@ use skill_studio_core::dto::{
 use skill_studio_core::error::ErrorCode;
 use skill_studio_core::identity::{CorrelationId, DeploymentId};
 use skill_studio_core::ops::{self, Operation};
-use skill_studio_core::ports::OpContext;
+use skill_studio_core::ports::{OpContext, Runtime};
 
 use tauri::Manager;
 
@@ -214,10 +214,31 @@ pub async fn unpark_skill(
     .await
 }
 
-/// Parks every target with one runtime and reports each outcome on its own
-/// target, so one refused folder never stops the rest. One targeted snapshot
-/// refresh at the end covers the skills that moved; the watcher's full
-/// rebuild then confirms them.
+/// Parks every target and reports each outcome on its own target, so one
+/// refused folder never stops the rest. `pub` so the timing run of
+/// `examples/perf_snapshot.rs` calls what `park_skills` calls.
+pub fn park_many(rt: &Runtime, targets: &[LifecycleTarget]) -> Vec<BulkTargetResult> {
+    run_batch("Park", rt, targets, |rt, ctx, deployment_id| {
+        let result = ops::park(rt, ctx, &ParkRequest { deployment_id });
+        super::core_runtime::finish_core_command(Operation::Park, rt, ctx, result)
+            .map(|outcome| outcome.event_id.map(|id| id.0))
+            .map_err(String::from)
+    })
+}
+
+/// [`park_many`] for parked copies: turns each target on.
+pub fn unpark_many(rt: &Runtime, targets: &[LifecycleTarget]) -> Vec<BulkTargetResult> {
+    run_batch("Unpark", rt, targets, |rt, ctx, deployment_id| {
+        let result = ops::unpark(rt, ctx, &UnparkRequest { deployment_id });
+        super::core_runtime::finish_core_command(Operation::Unpark, rt, ctx, result)
+            .map(|outcome| Some(outcome.event_id.0))
+            .map_err(String::from)
+    })
+}
+
+/// [`park_many`] with one runtime. One targeted snapshot refresh at the end
+/// covers the skills that moved; the watcher's full rebuild then confirms
+/// them.
 #[tauri::command]
 pub async fn park_skills(
     trace: crate::timing_log::IpcTrace,
@@ -226,12 +247,8 @@ pub async fn park_skills(
 ) -> Result<Vec<BulkTargetResult>, String> {
     let state_app = app.clone();
     crate::timing_log::time_command_blocking(&app, trace, "park_skills", move || {
-        let results = run_batch("Park", &targets, |rt, ctx, deployment_id| {
-            let result = ops::park(rt, ctx, &ParkRequest { deployment_id });
-            super::core_runtime::finish_core_command(Operation::Park, rt, ctx, result)
-                .map(|outcome| outcome.event_id.map(|id| id.0))
-                .map_err(String::from)
-        })?;
+        let rt = super::core_runtime::build_runtime_write()?;
+        let results = park_many(&rt, &targets);
         emit_snapshot_for_names(&state_app, "park_skills", written_names(&targets, &results));
         Ok(results)
     })
@@ -246,12 +263,8 @@ pub async fn unpark_skills(
 ) -> Result<Vec<BulkTargetResult>, String> {
     let state_app = app.clone();
     crate::timing_log::time_command_blocking(&app, trace, "unpark_skills", move || {
-        let results = run_batch("Unpark", &targets, |rt, ctx, deployment_id| {
-            let result = ops::unpark(rt, ctx, &UnparkRequest { deployment_id });
-            super::core_runtime::finish_core_command(Operation::Unpark, rt, ctx, result)
-                .map(|outcome| Some(outcome.event_id.0))
-                .map_err(String::from)
-        })?;
+        let rt = super::core_runtime::build_runtime_write()?;
+        let results = unpark_many(&rt, &targets);
         emit_snapshot_for_names(
             &state_app,
             "unpark_skills",
@@ -276,19 +289,15 @@ fn written_names(targets: &[LifecycleTarget], results: &[BulkTargetResult]) -> V
 
 fn run_batch(
     action: &'static str,
+    rt: &Runtime,
     targets: &[LifecycleTarget],
-    op: impl Fn(
-        &skill_studio_core::ports::Runtime,
-        &OpContext,
-        DeploymentId,
-    ) -> Result<Option<String>, String>,
-) -> Result<Vec<BulkTargetResult>, String> {
+    op: impl Fn(&Runtime, &OpContext, DeploymentId) -> Result<Option<String>, String>,
+) -> Vec<BulkTargetResult> {
     let start = std::time::Instant::now();
-    let rt = super::core_runtime::build_runtime_write()?;
     let results = BulkTargetResult::collect(targets, |target| {
         let deployment_id = deployment_id_from_target(target, action)?;
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-        op(&rt, &ctx, deployment_id)
+        op(rt, &ctx, deployment_id)
     });
     eprintln!(
         "skill refresh: batch {} {} targets in {} ms",
@@ -296,7 +305,7 @@ fn run_batch(
         targets.len(),
         start.elapsed().as_millis()
     );
-    Ok(results)
+    results
 }
 
 #[cfg(test)]
