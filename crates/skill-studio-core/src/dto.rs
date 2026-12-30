@@ -252,8 +252,8 @@ pub struct DeploymentDto {
     /// found, not that the skill is safe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_code: Option<String>,
-    /// True when the source in this copy's lock entry is on the list of
-    /// sources reported for malware.
+    /// True when a lock entry for this skill, in the place this copy is in,
+    /// names a source on the list of sources reported for malware.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reported_source: bool,
     /// True when the skill's directory sits inside a git working tree (a

@@ -305,9 +305,13 @@ export function hiddenCodeScripts(skill: HealthView): { script: string; copy: st
   }));
 }
 
-/** What to say about `skill` when its source is on the list of sources reported for malware. */
-export function reportedSourceWarning(skill: HealthView): string | null {
-  return problemsWith(skill, ["reported_source"])[0]?.message ?? null;
+/** What to say about `skill` when a source of it is on the list of sources reported for malware,
+ * and the copy that came from that source. */
+export function reportedSourceWarning(
+  skill: HealthView,
+): { message: string; copy: Deployment | undefined } | null {
+  const [problem] = problemsWith(skill, ["reported_source"]);
+  return problem ? { message: problem.message, copy: copyById(skill, problem.copy) } : null;
 }
 
 /** The issue rows of one skill, one per kind (one per copy for broken links). */
@@ -334,7 +338,7 @@ function skillIssues(skill: InstalledSkill): HealthIssue[] {
   add(
     "reported-source",
     problemsWith(skill, ["reported_source"]),
-    reportedSourceWarning(skill) ?? "",
+    reportedSourceWarning(skill)?.message ?? "",
   );
 
   const [pair] = leftBehindPairs(skill);

@@ -1516,7 +1516,7 @@
             "description": "Plugin provenance for a plugin-cache deployment."
           },
           "reported_source": {
-            "description": "True when the source in this copy's lock entry is on the list of\nsources reported for malware.",
+            "description": "True when a lock entry for this skill, in the place this copy is in,\nnames a source on the list of sources reported for malware.",
             "type": "boolean"
           },
           "resolved_path": {
@@ -4628,7 +4628,7 @@
             "description": "Plugin provenance for a plugin-cache deployment."
           },
           "reported_source": {
-            "description": "True when the source in this copy's lock entry is on the list of\nsources reported for malware.",
+            "description": "True when a lock entry for this skill, in the place this copy is in,\nnames a source on the list of sources reported for malware.",
             "type": "boolean"
           },
           "resolved_path": {

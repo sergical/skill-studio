@@ -618,6 +618,9 @@ test("a skill from a source reported for malware is named on Home and its page, 
   await expect(home.getByText("Source reported for malware")).toBeVisible();
   await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
   await expect.poll(() => copiedText(page)).toContain(`Do not use ${name}`);
+  const covering = (await copiedText(page)).split("\n").filter((line) => line.includes(name));
+  expect(covering.length).toBeGreaterThan(1);
+  for (const line of covering) expect(line).toContain(`Do not use ${name}`);
   await home.getByRole("button", { name: "Show the prompt" }).click();
   await home
     .getByRole("button", { name: /^Copy only this line as a prompt: Show me what changed/ })

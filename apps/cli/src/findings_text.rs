@@ -11,7 +11,7 @@ use skill_studio_core::dto::{
     SkillsByProblem,
 };
 use skill_studio_core::frontmatter_repair::UNQUOTED_COLON_NOTE;
-use skill_studio_core::identity::{RootScope, SkillName};
+use skill_studio_core::identity::{RootKind, RootScope, SkillName};
 use skill_studio_core::ops::{OutdatedReport, UpdatedElsewhere};
 use skill_studio_core::ops_skill_links::{
     LinkState, ResolvedLink, SkillLinksReport, SkillLinksRequest,
@@ -238,7 +238,7 @@ fn skill_problems(diagnosis: &Diagnosis, name: &str, issues: &[&Issue], view: &V
             }
         }
         out.push_str(&more(view.style, shown, rows.len()));
-        if let Some(next) = next_step(rows[0].kind, name) {
+        if let Some(next) = next_step(rows[0].kind, name, copy_of(diagnosis, rows[0])) {
             let _ = writeln!(out, "    {next}");
         }
     }
@@ -267,7 +267,7 @@ fn copy_of<'a>(diagnosis: &'a Diagnosis, issue: &Issue) -> Option<&'a Deployment
 const HIDDEN_CODE_NEXT: &str =
     "Do not run the script. Check where the skill came from, or remove the skill.";
 
-fn next_step(kind: IssueKind, name: &str) -> Option<String> {
+fn next_step(kind: IssueKind, name: &str, copy: Option<&DeploymentDto>) -> Option<String> {
     let name = shell_word(name);
     match kind {
         IssueKind::HiddenCode => Some(HIDDEN_CODE_NEXT.to_owned()),
@@ -287,10 +287,20 @@ fn next_step(kind: IssueKind, name: &str) -> Option<String> {
             Some("Choose which copy to keep in the Skill Studio app.".to_owned())
         }
         IssueKind::NoFolder => Some("Install it again to get its folder back.".to_owned()),
-        IssueKind::ReportedSource => Some(format!(
-            "Do not use it until you have checked what it does, or remove it: {}",
-            command(&format!("remove {name}"))
-        )),
+        // By id: the name can match another copy from another source. Only
+        // a Universal folder copy: `remove` takes no other.
+        IssueKind::ReportedSource => {
+            let advice = "Do not use it until you have checked what it does, or remove it";
+            Some(
+                match copy.filter(|copy| copy.root.kind == RootKind::Universal) {
+                    Some(copy) => format!(
+                        "{advice}: {}",
+                        command(&format!("remove --id {}", shell_word(copy.id.as_str())))
+                    ),
+                    None => format!("{advice}."),
+                },
+            )
+        }
         IssueKind::RootUnreadable
         | IssueKind::LinkedRoot
         | IssueKind::Duplicate

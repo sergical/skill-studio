@@ -299,7 +299,12 @@ pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> Skil
             });
         }
     }
-    if let Some(copy) = live.iter().find(|copy| copy.reported_source) {
+    // The Universal folder first: it is the copy `remove` takes.
+    if let Some(copy) = live
+        .iter()
+        .filter(|copy| copy.reported_source)
+        .min_by_key(|copy| copy.root.kind != RootKind::Universal)
+    {
         problems.push(HealthProblem {
             level: ProblemLevel::Warning,
             code: ProblemCode::ReportedSource,
