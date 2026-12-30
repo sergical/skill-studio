@@ -193,6 +193,7 @@ fn copy_request(skill: &str) -> InstallRequest {
         source: None,
         trust_identity: None,
         trust_confirmed: false,
+        allow_reported_source: false,
         save_as_preference: true,
         link_mode: InstallLinkMode::Link,
         destination: skill_studio_core::identity::SkillDestination::Universal,
@@ -214,6 +215,7 @@ fn cli_request(skill: &str, method: InstallMethod) -> InstallRequest {
         // the gate for `Dotagents` the way it still does for the other
         // methods.
         trust_confirmed: method == InstallMethod::Dotagents,
+        allow_reported_source: false,
         save_as_preference: true,
         link_mode: InstallLinkMode::Link,
         destination: skill_studio_core::identity::SkillDestination::Universal,

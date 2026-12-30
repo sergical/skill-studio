@@ -298,6 +298,7 @@ fn a_batched_install_saves_the_preference_once_and_the_first_undo_removes_it() {
             source: Some("owner/pack".to_string()),
             trust_identity: None,
             trust_confirmed: false,
+            allow_reported_source: false,
             save_as_preference: true,
         })
         .collect();

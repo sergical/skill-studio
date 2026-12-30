@@ -2703,7 +2703,8 @@ export interface PackStep {
           | "already_reverted"
           | "recovery_pending"
           | "incomplete"
-          | "cancelled";
+          | "cancelled"
+          | "reported_source";
         /**
          * The per-skill op's message, with any child process output.
          */
@@ -3210,7 +3211,8 @@ export interface ErrorEntry {
     | "already_reverted"
     | "recovery_pending"
     | "incomplete"
-    | "cancelled";
+    | "cancelled"
+    | "reported_source";
   /**
    * Human-readable message. It can quote names and paths from disk.
    */
@@ -3743,7 +3745,8 @@ export interface ErrorEntry1 {
     | "already_reverted"
     | "recovery_pending"
     | "incomplete"
-    | "cancelled";
+    | "cancelled"
+    | "reported_source";
   /**
    * Human-readable message. It can quote names and paths from disk.
    */

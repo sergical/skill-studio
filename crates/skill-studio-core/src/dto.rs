@@ -1508,6 +1508,10 @@ pub struct InstallRequest {
     /// [`InstallOutcome::NeedsTrust`] instead of writing.
     #[serde(default)]
     pub trust_confirmed: bool,
+    /// Installs from a source reported for malware. Set only after the
+    /// person saw the `reported_source` error and asked to install anyway.
+    #[serde(default)]
+    pub allow_reported_source: bool,
     /// Saves this call's method and harnesses as the preference
     /// `install_preferences` returns for the next install. Defaults to
     /// `true` so a caller opts out, not in.

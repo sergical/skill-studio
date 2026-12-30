@@ -1763,6 +1763,7 @@ fn skills_sh_install(skill: &str) -> InstallRequest {
         source: Some("owner/pack".to_string()),
         trust_identity: None,
         trust_confirmed: false,
+        allow_reported_source: false,
         save_as_preference: false,
     }
 }

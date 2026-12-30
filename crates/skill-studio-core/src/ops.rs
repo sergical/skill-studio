@@ -11456,6 +11456,7 @@ mod tests {
                 source: Some("owner/repo".into()),
                 trust_identity: None,
                 trust_confirmed: false,
+                allow_reported_source: false,
                 save_as_preference: false,
                 link_mode: crate::dto::InstallLinkMode::Link,
                 destination: crate::identity::SkillDestination::Universal,

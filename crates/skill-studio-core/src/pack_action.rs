@@ -256,6 +256,7 @@ pub fn pack_add(
     remote: Option<&dyn PackRemote>,
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackAdd, ctx, || {
+        crate::reported_sources::refuse_reported(Some(&req.source), false)?;
         let scope = match &req.project_path {
             Some(path) => pack::selected_scopes(rt, Some(path))?.remove(0).0,
             None => RootScope::Global,
@@ -1450,6 +1451,7 @@ fn install_planned(
             source: Some(source.to_string()),
             trust_identity: None,
             trust_confirmed: false,
+            allow_reported_source: false,
             save_as_preference: false,
         })
         .collect();
