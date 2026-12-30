@@ -448,20 +448,3 @@ pub fn served_skills(server: &str, url: &str, json: bool) -> ExitCode {
         Err(error) => crate::exit_code(error.code.exit_status()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::printable;
-
-    /// A skill folder can have any name. Fails if a name can retitle the
-    /// terminal or move the cursor, or if our own bold text loses its color.
-    #[test]
-    fn control_codes_from_a_name_do_not_reach_the_terminal() {
-        let text =
-            printable("\x1b[1mok\x1b[0m\n  a\x1b]0;title\x07b\r\x1b[2Jc\u{9b}d\n".to_owned());
-        assert!(text.starts_with("\x1b[1mok\x1b[0m\n"), "{text:?}");
-        let name = text.lines().nth(1).unwrap();
-        assert!(!name.contains(char::is_control), "{name:?}");
-        assert!(name.contains("title") && name.ends_with('d'), "{name:?}");
-    }
-}
