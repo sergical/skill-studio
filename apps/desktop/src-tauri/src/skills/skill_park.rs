@@ -17,9 +17,9 @@ use skill_studio_core::dto::{
     DiscardOutcome, DiscardRequest, ParkCheck, ParkCheckRequest, ParkOutcome, ParkRequest,
     UnparkOutcome, UnparkRequest,
 };
-use skill_studio_core::error::ErrorCode;
+use skill_studio_core::error::{CoreError, ErrorCode};
 use skill_studio_core::identity::{CorrelationId, DeploymentId};
-use skill_studio_core::ops::{self, Operation};
+use skill_studio_core::ops::{self, Operation, Outcome};
 use skill_studio_core::ports::{OpContext, Runtime};
 
 use tauri::Manager;
@@ -214,26 +214,27 @@ pub async fn unpark_skill(
     .await
 }
 
-/// Parks every target and reports each outcome on its own target, so one
-/// refused folder never stops the rest. `pub` so the timing run of
-/// `examples/perf_snapshot.rs` calls what `park_skills` calls.
+/// Parks every target in one write session and reports each outcome on its
+/// own target, so one refused folder never stops the rest. `pub` so the
+/// timing run of `examples/perf_snapshot.rs` calls what `park_skills` calls.
 pub fn park_many(rt: &Runtime, targets: &[LifecycleTarget]) -> Vec<BulkTargetResult> {
-    run_batch("Park", rt, targets, |rt, ctx, deployment_id| {
-        let result = ops::park(rt, ctx, &ParkRequest { deployment_id });
-        super::core_runtime::finish_core_command(Operation::Park, rt, ctx, result)
-            .map(|outcome| outcome.event_id.map(|id| id.0))
-            .map_err(String::from)
+    let park = |ctx: &OpContext, ids: &[DeploymentId]| ops::park_each(rt, ctx, ids);
+    run_batch("Park", Operation::Park, rt, targets, park, |outcome| {
+        outcome.event_id.map(|id| id.0)
     })
 }
 
 /// [`park_many`] for parked copies: turns each target on.
 pub fn unpark_many(rt: &Runtime, targets: &[LifecycleTarget]) -> Vec<BulkTargetResult> {
-    run_batch("Unpark", rt, targets, |rt, ctx, deployment_id| {
-        let result = ops::unpark(rt, ctx, &UnparkRequest { deployment_id });
-        super::core_runtime::finish_core_command(Operation::Unpark, rt, ctx, result)
-            .map(|outcome| Some(outcome.event_id.0))
-            .map_err(String::from)
-    })
+    let unpark = |ctx: &OpContext, ids: &[DeploymentId]| ops::unpark_each(rt, ctx, ids);
+    run_batch(
+        "Unpark",
+        Operation::Unpark,
+        rt,
+        targets,
+        unpark,
+        |outcome| Some(outcome.event_id.0),
+    )
 }
 
 /// [`park_many`] with one runtime. One targeted snapshot refresh at the end
@@ -287,17 +288,33 @@ fn written_names(targets: &[LifecycleTarget], results: &[BulkTargetResult]) -> V
     skill_names_for_deployments(&ids)
 }
 
-fn run_batch(
+/// Hands the targets that name a copy to `each`, the core's batch, and pairs
+/// its answers with the targets in order. A target without a copy id fails
+/// on its own and is not sent.
+fn run_batch<T: Outcome>(
     action: &'static str,
+    operation: Operation,
     rt: &Runtime,
     targets: &[LifecycleTarget],
-    op: impl Fn(&Runtime, &OpContext, DeploymentId) -> Result<Option<String>, String>,
+    each: impl FnOnce(&OpContext, &[DeploymentId]) -> Vec<Result<T, CoreError>>,
+    event: impl Fn(T) -> Option<String>,
 ) -> Vec<BulkTargetResult> {
     let start = std::time::Instant::now();
-    let results = BulkTargetResult::collect(targets, |target| {
-        let deployment_id = deployment_id_from_target(target, action)?;
-        let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-        op(rt, &ctx, deployment_id)
+    let new_ctx = || OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let ids: Vec<Result<DeploymentId, String>> = targets
+        .iter()
+        .map(|target| deployment_id_from_target(target, action).map_err(String::from))
+        .collect();
+    let copies: Vec<DeploymentId> = ids.iter().filter_map(|id| id.clone().ok()).collect();
+    let mut outcomes = each(&new_ctx(), &copies).into_iter();
+    let results = BulkTargetResult::collect(&ids, |id| {
+        id.clone()?;
+        let result = outcomes
+            .next()
+            .ok_or("the batch gave no answer for this copy")?;
+        super::core_runtime::finish_core_command(operation, rt, &new_ctx(), result)
+            .map(&event)
+            .map_err(String::from)
     });
     eprintln!(
         "skill refresh: batch {} {} targets in {} ms",
