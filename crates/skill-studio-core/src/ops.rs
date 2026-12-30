@@ -6545,16 +6545,15 @@ fn restore_rows(
             .filter(|outcome| !outcome.already_restored)
             .map(|outcome| outcome.restore_event_id)
             .collect();
+        let undone_count = undone.len();
         error.message = format!(
-            "Undid {} of the {} skills of that change. Not undone: {}.",
-            undone.len(),
+            "Undid {undone_count} of the {} skills of that change. Not undone: {}.",
             rows.len(),
             not_undone.join(", ")
         );
-        let changed = !undone.is_empty();
         return Err(error
             .with_completed_events(undone)
-            .after_batch_changes(changed));
+            .after_batch_changes(undone_count != 0));
     }
     if outcomes.is_empty() {
         return Err(CoreError::new(
