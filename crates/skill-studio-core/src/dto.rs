@@ -66,6 +66,8 @@ pub enum IssueKind {
     NoFolder,
     /// A script in the skill unpacks hidden text and runs it as code.
     HiddenCode,
+    /// The skill's source is on the list of sources reported for malware.
+    ReportedSource,
 }
 
 /// What the user can do about an issue.

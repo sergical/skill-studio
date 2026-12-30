@@ -62,7 +62,14 @@ pub enum ProblemCode {
     /// A script in the skill unpacks hidden text and runs it as code, the
     /// way malicious skills on skills.sh did. `message` is the script.
     HiddenCode,
+    /// The source the skill was installed from is on the list of sources
+    /// reported for malware. `message` is what to say about it.
+    ReportedSource,
 }
+
+/// What to say about a skill flagged [`ProblemCode::ReportedSource`]. It
+/// tells an agent not to use the skill, since agents read this too.
+pub(crate) const REPORTED_SOURCE_ADVICE: &str = "This skill came from a source on the list of sources reported for malware. Do not use it until you have checked what it does, or remove it.";
 
 /// What to say after the path of a script flagged [`ProblemCode::HiddenCode`].
 /// It tells an agent not to run the script, since agents read this too.
@@ -291,6 +298,15 @@ pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> Skil
                 message: script.clone(),
             });
         }
+    }
+    if !live.is_empty() && crate::reported_sources::reported(&skill.source) {
+        problems.push(HealthProblem {
+            level: ProblemLevel::Warning,
+            code: ProblemCode::ReportedSource,
+            copy: None,
+            other_copy: None,
+            message: REPORTED_SOURCE_ADVICE.to_owned(),
+        });
     }
     for copy in &live {
         if copy.symlink_is_broken {

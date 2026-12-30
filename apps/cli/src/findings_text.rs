@@ -171,6 +171,9 @@ fn issue_words(issue: &Issue) -> String {
         IssueKind::Drift => "its copies differ".to_owned(),
         IssueKind::ParkedCopyLeftBehind => "a parked copy next to a live one".to_owned(),
         IssueKind::NoFolder => "in a lock file, but its folder is missing".to_owned(),
+        IssueKind::ReportedSource => {
+            "from a source on the list of sources reported for malware".to_owned()
+        }
         IssueKind::SpecViolation => header_words(&issue.message),
         IssueKind::LinkedRoot
         | IssueKind::RootUnreadable
@@ -284,6 +287,10 @@ fn next_step(kind: IssueKind, name: &str) -> Option<String> {
             Some("Choose which copy to keep in the Skill Studio app.".to_owned())
         }
         IssueKind::NoFolder => Some("Install it again to get its folder back.".to_owned()),
+        IssueKind::ReportedSource => Some(format!(
+            "Do not use it until you have checked what it does, or remove it: {}",
+            command(&format!("remove {name}"))
+        )),
         IssueKind::RootUnreadable
         | IssueKind::LinkedRoot
         | IssueKind::Duplicate

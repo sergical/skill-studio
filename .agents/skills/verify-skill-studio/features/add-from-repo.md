@@ -27,7 +27,7 @@ Preconditions: baseline; `url` is the run's `pack-url`.
 
 - **Subagents.** Include `agents/reviewer.md` in the served pack before adding it. A whole-pack add reports one subagent to install separately. Run `track`, then `cli -- pack list --remote` and `mcp pack_list '{"remote":true}'`. Both return `subagents_not_installed: ["reviewer"]`. Check that the install created only the skills.
 
-- **Reported source.** The list holds real account names: never type one. Use `reported-source.example`, which is always listed. Run `control-skill-studio cli -- add reported-source.example --method skills-sh --name demo`. Exit 2, code `reported_source`, 0 `npx` calls, and `state` lists no skill. `pack add reported-source.example --skill demo --dry-run` gives the same error. With `--allow-reported-source` the add reaches `npx` (1 call), which then fails because that address does not exist.
+- **Reported source.** The list holds real account names: never type one. Use `reported-source.example`, which is always listed. Run `control-skill-studio cli -- add reported-source.example --method skills-sh --name demo`. Exit 2, code `reported_source`, 0 `npx` calls, and `state` lists no skill. `pack add reported-source.example --skill demo --dry-run` gives the same error. With `--allow-reported-source` the add reaches `npx` (1 call), which then fails because that address does not exist. For a skill that is already installed: add one from the local pack, set `source` of its entry in `.agents/.skill-lock.json` to `reported-source.example`, and run `cli -- diagnose`. It lists the skill under "To look at" with the kind `reported_source`, and `mcp diagnose '{}'` gives the same issue.
 
 ## Gotchas
 

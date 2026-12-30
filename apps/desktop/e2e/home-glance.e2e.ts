@@ -589,6 +589,39 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
   await expect(page.getByText(`${script} unpacks hidden text`)).toBeVisible();
 });
 
+test("a skill from a source reported for malware is listed under Warnings, warned about on its page, and its row offers no update", async ({
+  page,
+}) => {
+  const home = await openHome(page, "everything-wrong");
+  const message = "Made-up warning about where this skill came from.";
+  const name = await page.evaluate(async (message) => {
+    const harness = window.__harness!;
+    const healthy = harness
+      .snapshot()
+      .skills.find((s) => s.health.problems.length === 0 && s.deployments.some((d) => !d.plugin))!;
+    // It has an update too: the row must warn, not offer the update.
+    await harness.updateSkill(healthy.name, (s) => ({
+      ...s,
+      update_owner_ids: ["test-owner"],
+      health: {
+        ...s.health,
+        problems: [{ level: "warning", code: "reported_source", copy: null, message }],
+      },
+    }));
+    return healthy.name;
+  }, message);
+
+  await home.getByRole("button", { name: /^\d+ updates?$/ }).click();
+  await expect(skillRow(page, name)).toBeVisible();
+  await expect(skillRow(page, name).getByRole("button", { name: "Update" })).toHaveCount(0);
+
+  await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
+  await home.getByRole("button", { name: /^\d+ warnings?$/ }).click();
+  await skillRow(page, name).click();
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await expect(page.getByText(message)).toBeVisible();
+});
+
 test("a large review shows the group total and searches beyond the current page", async ({
   page,
 }) => {

@@ -46,8 +46,11 @@ export function scannedSkillHealth(skill: InstalledSkill): SkillHealth {
   const own = ownDeployments(skill);
   const counted = own.length > 0 ? own : skill.deployments;
   const live = counted.filter((d) => d.scope !== "parked");
-  // Script contents are not in the fixtures, so a fixture states this problem itself.
-  const problems: HealthProblem[] = skill.health.problems.filter((p) => p.code === "hidden_code");
+  // Script contents and the list of reported sources are not in the fixtures, so a fixture
+  // states these two problems itself.
+  const problems: HealthProblem[] = skill.health.problems.filter(
+    (p) => p.code === "hidden_code" || p.code === "reported_source",
+  );
 
   for (const copy of live) {
     if (copy.symlink_is_broken) {

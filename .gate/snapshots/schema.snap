@@ -1873,6 +1873,11 @@
             "const": "hidden_code",
             "description": "A script in the skill unpacks hidden text and runs it as code.",
             "type": "string"
+          },
+          {
+            "const": "reported_source",
+            "description": "The skill's source is on the list of sources reported for malware.",
+            "type": "string"
           }
         ]
       },

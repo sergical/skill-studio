@@ -5180,6 +5180,9 @@ fn health_warning_issues(
                         crate::skill_health::HIDDEN_CODE_ADVICE
                     ),
                 ),
+                ProblemCode::ReportedSource => {
+                    (IssueKind::ReportedSource, problem.message.clone())
+                }
                 _ => return None,
             };
             Some(Issue {

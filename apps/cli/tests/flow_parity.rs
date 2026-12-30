@@ -1137,7 +1137,8 @@ echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":
 
 /// A person or an agent adds a skill from a source on the list of sources
 /// reported for malware. Nothing starts and nothing is written until they
-/// allow it. A source that is not on the list installs as before.
+/// allow it. A source that is not on the list installs as before. A skill
+/// installed from a listed source is warned about afterwards.
 fn add_from_a_reported_source(f: &Fixture) {
     use std::os::unix::fs::PermissionsExt;
     let listed = skill_studio_core::reported_sources::EXAMPLE_REPORTED_SOURCE;
@@ -1148,9 +1149,14 @@ fn add_from_a_reported_source(f: &Fixture) {
     let installer = r#"#!/bin/sh
 set -eu
 echo add >> "$HOME/installer-calls"
-while [ $# -gt 1 ]; do if [ "$1" = --skill ]; then name=$2; fi; shift; done
+while [ $# -gt 1 ]; do
+  if [ "$1" = add ]; then source=$2; fi
+  if [ "$1" = --skill ]; then name=$2; fi
+  shift
+done
 mkdir -p ".agents/skills/$name"
 printf '%s\n' '---' "name: $name" 'description: Example' '---' > ".agents/skills/$name/SKILL.md"
+echo "{\"version\":1,\"skills\":{\"$name\":{\"source\":\"$source\",\"sourceType\":\"github\"}}}" > skills-lock.json
 "#;
     for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
         let path = bin.join(name);
@@ -1181,6 +1187,22 @@ printf '%s\n' '---' "name: $name" 'description: Example' '---' > ".agents/skills
     assert_eq!(allowed["data"]["kind"], "installed", "{allowed}");
     assert!(project.join(".agents/skills/second/SKILL.md").exists());
     assert_eq!(std::fs::read_to_string(calls).unwrap(), "add\nadd\n");
+
+    // The skill that was installed anyway is warned about from then on.
+    let args = ["diagnose", "--project", project.to_str().unwrap()];
+    let mcp_project = ("SKILL_STUDIO_PROJECT".into(), project.display().to_string());
+    let found = f.raw_with_env(&args, "diagnose", "diagnose", &json!({}), &[mcp_project]);
+    let warned: Vec<_> = found["data"]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|issue| (issue["kind"].as_str(), issue["skill"].as_str()))
+        .collect();
+    assert_eq!(
+        warned,
+        [(Some("reported_source"), Some("second"))],
+        "{found}"
+    );
 }
 
 fn share_installed_pack(f: &Fixture) {
