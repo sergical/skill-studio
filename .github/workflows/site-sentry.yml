@@ -1,8 +1,8 @@
 name: Site Sentry read-back
 
 # Cloudflare Workers Builds builds and publishes the marketing site, and that
-# build tells Sentry the release's commits, deploy and code mapping. This job
-# reads them back afterwards and fails when Sentry would show the site's
+# build tells Sentry the release's commits and code mapping. This job reads
+# those two back afterwards and fails when Sentry would show the site's
 # release without its commits or without a link to GitHub. It cannot stop the
 # site from publishing: a failure here is the alert.
 on:

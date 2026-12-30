@@ -184,7 +184,15 @@ adds = '''(?x)
 [[rules]]
 id = "deploy-secrets"
 tier = "stop"
-paths = ["**/.env*", ".env*", "**/deploy-server.yml", "apps/server/scripts/sentry-worker.sh"]
+paths = [
+  "**/.env*",
+  ".env*",
+  "**/deploy-server.yml",
+  "apps/server/scripts/sentry-worker.sh",
+  # These two run with the same Sentry secrets.
+  "scripts/sentry/read-back.sh",
+  "packages/marketing/scripts/sentry-read-back.sh",
+]
 
 [[rules]]
 id = "privacy"
