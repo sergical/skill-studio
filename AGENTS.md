@@ -46,11 +46,6 @@ one through `pnpm run <script>` or `pnpm exec bun`.
 
 Run Rust commands from the workspace root with the pinned toolchain.
 
-A surviving mutant from the `cargo mutants` CI jobs is a question, not a task.
-Default is an exclude in `.cargo/mutants.toml` with the reason. Add a test only
-when the mutant changes what a user sees or what lands on disk. Do not run the
-full set locally; `--file <path>` with `--all-features` checks one module.
-
 ### Worktrees and Disk Use
 
 Parallel worktree builds once filled 156 GB in a night. These rules are firm:
