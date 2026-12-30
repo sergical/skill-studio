@@ -8,6 +8,7 @@ A user installs one or more skills from a git source. Several skills of one sour
 - `add-undo` gives each skill its own install event.
 - `add-skip-installed` skips a skill already installed in the scope (pack add plans it as skipped; the Add Skill sheet shows it as Installed).
 - `add-dry-run` plans and changes nothing.
+- `add-reported-source` installs nothing from a source on the list of sources reported for malware, until the person allows it.
 
 ## How to get to it (user POV)
 
@@ -25,6 +26,8 @@ Preconditions: baseline; `url` is the run's `pack-url`.
 - **Skip installed.** Run `control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-02`. `bench-skill-00` is `skipped` ("already installed here"), `bench-skill-02` is `done`, 1 `npx` call naming only `bench-skill-02`.
 
 - **Subagents.** Include `agents/reviewer.md` in the served pack before adding it. A whole-pack add reports one subagent to install separately. Run `track`, then `cli -- pack list --remote` and `mcp pack_list '{"remote":true}'`. Both return `subagents_not_installed: ["reviewer"]`. Check that the install created only the skills.
+
+- **Reported source.** The list holds real account names: never type one. Use `reported-source.example`, which is always listed. Run `control-skill-studio cli -- add reported-source.example --method skills-sh --name demo`. Exit 2, code `reported_source`, 0 `npx` calls, and `state` lists no skill. `pack add reported-source.example --skill demo --dry-run` gives the same error. With `--allow-reported-source` the add reaches `npx` (1 call), which then fails because that address does not exist.
 
 ## Gotchas
 

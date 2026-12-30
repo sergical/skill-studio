@@ -446,6 +446,7 @@ fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_ski
             source: None,
             trust_identity: None,
             trust_confirmed: false,
+            allow_reported_source: false,
             save_as_preference: false,
             link_mode: skill_studio_core::dto::InstallLinkMode::Link,
             destination: skill_studio_core::identity::SkillDestination::Universal,

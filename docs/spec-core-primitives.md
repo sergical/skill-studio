@@ -348,6 +348,7 @@ plan; the shipped names differ where noted.
 | `recovery_pending`  | An interrupted write is not undone; no new write ran       | 3    |
 | `incomplete`        | A root was not read; result is partial                     | 4    |
 | `cancelled`         | The caller cancelled                                       | 130  |
+| `reported_source`   | The source is on the list of sources reported for malware  | 2    |
 
 Exit 0 is a full result. Exit 1 is a full `diagnose` that found at least
 one warning or error. `Partial` wins over issues. `ResultEnvelope::exit_status`

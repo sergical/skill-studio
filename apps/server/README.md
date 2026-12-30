@@ -66,6 +66,14 @@ the deploy last up to 5 minutes more. An empty list or an entry that is not an
 `owner/repo` or a domain throws when the module loads, so the tests and the
 deploy fail and the last good version keeps running.
 
+The app, the CLI and the MCP server build the same file in
+([`reported_sources.rs`](../../crates/skill-studio-core/src/reported_sources.rs)).
+An install that names a listed source installs nothing and says why, until the
+person allows it (`add --allow-reported-source`, or `allow_reported_source` on
+the MCP `add` tool). That check uses no network, so a new entry reaches them
+with the next release. `reported-source.example` is always listed there: it
+shows the warning without naming a real account.
+
 A skills.sh answer over 8 MiB is a `502` with
 `{ "error": "skills.sh answer is larger than the 8388608-byte limit" }`. The
 proxy stops reading at the limit. The largest detail answer measured on

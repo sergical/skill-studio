@@ -143,7 +143,7 @@ human-readable output prints that ID on stderr. Pass it to
 | ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0    | `status: "ok"` with no findings. A `diagnose` or `doctor` result containing only informational notes (JSON severity `off`) also exits 0.                                            |
 | 1    | `status: "ok"`, with findings. Examples include `diagnose` (warning or higher), `conflicts`, `doctor` (also a missing or outdated tool), and `fix` (unrepaired items or conflicts). |
-| 2    | `status: "error"`, a request- or scope-shaped error (`invalid_request`, `invalid_scope`, `not_found`, `ambiguous_target`, `unsupported`, `backup_expired`).                         |
+| 2    | `status: "error"`, a request- or scope-shaped error (`invalid_request`, `invalid_scope`, `not_found`, `ambiguous_target`, `unsupported`, `backup_expired`, `reported_source`).      |
 | 3    | `status: "error"`, a concurrency conflict (`scope_busy`, `stale_proposal`, `drift_conflict`, `ownership_changed`, `already_reverted`, `recovery_pending`).                          |
 | 4    | `status: "partial"` when only some results are available, or `status: "error"` with code `incomplete` when a partial scan cannot resolve the requested target.                      |
 | 5    | An external tool could not complete the operation (`execution_failed`).                                                                                                             |
