@@ -8489,12 +8489,13 @@ pub(crate) fn resolve_batch_targets(
     let mut errors = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let every = crate::missing_skill::EverySkill::default();
+    let history = BatchHistory::default();
     for target in targets {
         let target = target.trim();
         let resolved = (|| {
             let (skill, id) = match inventory.skills.iter().find(|s| s.name.0 == target) {
                 Some(skill) => {
-                    let id = resolve_scanned_batch_target(rt, skill, action).map_err(|error| {
+                    let id = resolve_scanned_batch_target(rt, &history, skill, action).map_err(|error| {
                         if error.code != ErrorCode::AmbiguousTarget {
                             return error;
                         }
@@ -8514,7 +8515,7 @@ pub(crate) fn resolve_batch_targets(
                 None if is_copy(target) => {
                     match crate::agent::copy_ref::resolve_copy(&inventory, target) {
                         Ok((skill, copy)) => {
-                            check_batch_copy(rt, skill, copy, action)?;
+                            check_batch_copy(rt, &history, skill, copy, action)?;
                             (skill, copy.id.clone())
                         }
                         // A full id the scan no longer finds can name a copy
@@ -8646,6 +8647,7 @@ pub fn resolve_batch_names(
         BatchAction::Park
     };
     let every = crate::missing_skill::EverySkill::default();
+    let history = BatchHistory::default();
     for name in names {
         let resolved = (|| {
             if !seen.insert(name.0.clone()) {
@@ -8659,7 +8661,7 @@ pub fn resolve_batch_names(
                 .iter()
                 .find(|s| s.name == *name)
                 .ok_or_else(|| every.missing(rt, ctx, &name.0))?;
-            resolve_scanned_batch_target(rt, skill, action)
+            resolve_scanned_batch_target(rt, &history, skill, action)
         })();
         match resolved {
             Ok(id) => ids.push(id),
@@ -8683,9 +8685,40 @@ pub(crate) enum BatchAction {
     RecommendPark,
 }
 
+/// The history that the checks before a batch read, opened once for all of
+/// its skills and only when one of them has a parked copy.
+#[derive(Default)]
+pub(crate) struct BatchHistory(std::cell::OnceCell<Option<Box<dyn crate::ports::HistoryStore>>>);
+
+impl BatchHistory {
+    fn park_row(
+        &self,
+        rt: &Runtime,
+        name: &SkillName,
+        parked_dir: &Path,
+    ) -> Result<Option<crate::events::EventRecord>, CoreError> {
+        let store = if let Some(store) = self.0.get() {
+            store
+        } else {
+            let opened = rt
+                .ports
+                .history
+                .open(&rt.scope, HistoryAccess::ReadIfExists)?;
+            self.0.get_or_init(|| opened)
+        };
+        match store {
+            Some(store) => {
+                find_active_park_row(store.as_ref(), name, parked_dir, rt.ports.fs.as_ref())
+            }
+            None => Ok(None),
+        }
+    }
+}
+
 /// Checks a name against the scanned copies and the current destination before any move.
 pub(crate) fn resolve_scanned_batch_target(
     rt: &Runtime,
+    history: &BatchHistory,
     skill: &InstalledSkillDto,
     action: BatchAction,
 ) -> Result<DeploymentId, CoreError> {
@@ -8719,7 +8752,7 @@ pub(crate) fn resolve_scanned_batch_target(
             return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
         }
     };
-    check_batch_copy(rt, skill, deployment, action)?;
+    check_batch_copy(rt, history, skill, deployment, action)?;
     Ok(deployment.id.clone())
 }
 
@@ -8727,6 +8760,7 @@ pub(crate) fn resolve_scanned_batch_target(
 /// batch moves anything.
 fn check_batch_copy(
     rt: &Runtime,
+    history: &BatchHistory,
     skill: &InstalledSkillDto,
     deployment: &DeploymentDto,
     action: BatchAction,
@@ -8747,16 +8781,7 @@ fn check_batch_copy(
         }
     }
     if deployment.root.kind == RootKind::Parked {
-        let store = rt
-            .ports
-            .history
-            .open(&rt.scope, HistoryAccess::ReadIfExists)?;
-        let row = match store {
-            Some(store) => {
-                find_active_park_row(store.as_ref(), name, &deployment.path, rt.ports.fs.as_ref())?
-            }
-            None => None,
-        };
+        let row = history.park_row(rt, name, &deployment.path)?;
         if action == BatchAction::Unpark {
             unpark_destination(rt, deployment, name, row.as_ref())?;
         } else {
