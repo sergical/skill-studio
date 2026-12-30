@@ -18,8 +18,8 @@ use std::path::PathBuf;
 /// point at the wrong tree if this file ever moves.
 /// `cargo test --workspace` builds every member, `apps/cli` included,
 /// before running any test, so the binary exists by the time this runs; a
-/// standalone `cargo test -p skill-studio` needs `cargo build -p
-/// skill-studio-cli` run first.
+/// narrower test run needs `cargo build --workspace --all-features --bins`
+/// first.
 pub fn cli_binary_path() -> PathBuf {
     if let Some(binary) = std::env::var_os("SKILL_STUDIO_TEST_BINARY") {
         return binary.into();
