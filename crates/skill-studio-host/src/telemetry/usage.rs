@@ -1,5 +1,5 @@
-//! Anonymous usage counts: whether Skill Studio was used this week, and which
-//! of its features.
+//! Anonymous usage counts: whether Skill Studio was used this week, which of
+//! its features, and which agents are on the Mac.
 //!
 //! A count never carries an ID. This Mac remembers the week it was first used
 //! and sends only how many weeks ago that was, so counts from two weeks cannot
@@ -15,6 +15,8 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Datelike, Utc};
 use sentry::metrics;
 use serde::{Deserialize, Serialize};
+use skill_studio_core::harness::{builtin_adapters, HarnessAdapter};
+use skill_studio_core::identity::AgentId;
 use skill_studio_core::ops::Operation;
 use skill_studio_core::ports::OpRecord;
 
@@ -94,6 +96,72 @@ pub fn record_active(data_root: &Path, told: impl FnOnce() -> bool) {
             .attribute("internal", count.internal)
             .capture();
     });
+    if count.first_this_week {
+        record_agents(count.internal);
+    }
+}
+
+/// Counts each agent this Mac has, once a week. One count per agent and no
+/// list: they travel in one request, but nothing stored with them joins them.
+fn record_agents(internal: bool) {
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    for agent in agents_in(&home) {
+        in_own_trace(|| {
+            metrics::counter("skill_studio.usage.agent_found", 1)
+                .attribute("agent", agent.as_str().to_owned())
+                .attribute("internal", internal)
+                .capture();
+        });
+    }
+}
+
+/// The agents with settings or sessions in `home`. It runs no program, so it
+/// can miss an agent that was installed and never opened.
+fn agents_in(home: &Path) -> impl Iterator<Item = AgentId> + '_ {
+    builtin_adapters()
+        .filter(|agent| {
+            [agent.config_relative_path(), agent.used_relative_path()]
+                .into_iter()
+                .flatten()
+                .any(|path| agent_folder(home, path).exists())
+                || (agent.id().as_str() == AgentId::CURSOR && has_cursor_cli(home))
+        })
+        .map(HarnessAdapter::id)
+}
+
+/// Cursor's command-line tool, which people also use without the editor. The
+/// catalog lists only files of the editor.
+fn has_cursor_cli(home: &Path) -> bool {
+    let moved = |variable| {
+        let folder = crate::opencode_db::agent_env_var(variable)?;
+        (!folder.is_empty()).then(|| PathBuf::from(folder))
+    };
+    [
+        moved("CURSOR_CONFIG_DIR"),
+        moved("XDG_CONFIG_HOME").map(|folder| folder.join("cursor")),
+        Some(home.join(".cursor")),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|folder| folder.join("cli-config.json").exists())
+}
+
+/// Where a path of an agent is on this Mac. Each agent has an environment
+/// variable that moves its folder, such as `CODEX_HOME`.
+fn agent_folder(home: &Path, relative: &str) -> PathBuf {
+    let path = Path::new(relative);
+    let under = |prefix| path.strip_prefix(prefix).ok();
+    if let Some(rest) = under(".codex") {
+        crate::discovery::codex_home(home).join(rest)
+    } else if let Some(rest) = under(".config/opencode") {
+        crate::discovery::opencode_config_dir(home).join(rest)
+    } else if let Some(rest) = under(".local/share/opencode") {
+        crate::opencode_db::opencode_data_dir(home).join(rest)
+    } else {
+        crate::discovery::agent_path(home, relative)
+    }
 }
 
 /// Counts the feature of a finished operation that changed something. The MCP
