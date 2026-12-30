@@ -748,7 +748,7 @@ fn config_off_readers(
                     one_of_several: false,
                     plugin: None,
                 };
-                crate::harness_switch::AgentSettings::read(fs, &rt.scope)
+                crate::harness_switch::AgentSettings::read(fs, &rt.scope, &mut |_| {})
                     .turned_off(fs, harness, &copy)
                     .is_some()
             }

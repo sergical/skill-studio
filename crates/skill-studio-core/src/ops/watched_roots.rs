@@ -7,6 +7,7 @@ use super::{
     scan_body, CoreError, Inventory, OpContext, Operation, RootKind, RootScope, Runtime, ScanAccum,
     ScanRequest,
 };
+use crate::harness_switch::SettingsSeen;
 use crate::ports::ScopeFs;
 
 type Key = (RootScope, RootKind, PathBuf);
@@ -23,6 +24,8 @@ pub struct WatchedRoots {
     results: HashMap<Key, RootResult>,
     parked: Option<Vec<super::ScanTarget>>,
     refreshed_names: BTreeSet<String>,
+    /// Where the next scan adds each path it looks at for agents' settings.
+    pub settings: Option<SettingsSeen>,
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {

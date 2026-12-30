@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
+use skill_studio_core::harness_switch::{Look, SettingsSeen};
 use skill_studio_core::ops::WatchedRoots;
 use skill_studio_core::yaml;
 use skill_studio_core::{CoreError, ErrorCode};
@@ -58,6 +59,13 @@ const CONTENT_REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 /// (which only sets a flag from another thread) is picked up promptly.
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const FULL_CHECK_INTERVAL: Duration = Duration::from_mins(30);
+
+/// How often the loop looks whether an agent's settings file changed. Many are
+/// in the home or in folders above a repo, which are not watched: macOS reports
+/// everything below a watched folder, and an install of 40,000 files below a
+/// watched home took half a core. A look at 860 files takes 1 to 2 ms (measured
+/// 2026-12-29).
+const SETTINGS_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 /// Minimum spacing between invocations-only rebuilds, so a burst of
 /// transcript writes doesn't reparse and re-emit on every debounce tick.
@@ -160,6 +168,8 @@ pub struct SkillRefreshState {
     /// Serializes skill-folder reads and snapshot publication. Invocation
     /// indexing runs outside this mutex.
     rebuild_lock: Arc<Mutex<WatchedRoots>>,
+    /// The agents' settings that the last full rebuild looked at.
+    settings_seen: Arc<RwLock<Arc<SettingsSeen>>>,
     full_check_requested: Arc<AtomicBool>,
     check_on_focus_after_sleep: Arc<AtomicBool>,
     /// Something that can affect the skills list, project list, or plugin
@@ -232,6 +242,20 @@ impl SkillRefreshState {
         self.skills_dirty.store(true, Ordering::SeqCst);
     }
 
+    /// Queues a full rebuild when a settings file changed since the last one
+    /// read it. A scan that runs now reads them itself.
+    fn check_settings(&self, rebuild: &mut WatchedRebuildGate) {
+        let seen = self.settings_seen.read().map(|seen| seen.clone());
+        let (Ok(seen), true) = (seen, self.rebuild_lock.try_lock().is_ok()) else {
+            return;
+        };
+        if let Some(path) = seen.changed(&skill_studio_host::RealFs::new()) {
+            if rebuild.queue() {
+                eprintln!("skill refresh: full rebuild queued by {}", path.display());
+            }
+        }
+    }
+
     /// Record that a rebuild just completed at `now`, so `is_hour_stale`
     /// doesn't immediately fire again for the same hour.
     fn mark_built_at(&self, now: DateTime<Utc>) {
@@ -260,6 +284,7 @@ impl SkillRefreshState {
         Self {
             snapshot: Arc::new(RwLock::new(Some(snapshot))),
             rebuild_lock: Arc::default(),
+            settings_seen: Arc::default(),
             full_check_requested: Arc::default(),
             check_on_focus_after_sleep: Arc::default(),
             skills_dirty: Arc::new(AtomicBool::new(false)),
@@ -293,6 +318,7 @@ pub fn init(app: &AppHandle, launched: Instant) -> SkillRefreshState {
     let state = SkillRefreshState {
         snapshot: Arc::new(RwLock::new(None)),
         rebuild_lock: Arc::default(),
+        settings_seen: Arc::default(),
         full_check_requested: Arc::default(),
         check_on_focus_after_sleep: Arc::default(),
         skills_dirty: Arc::new(AtomicBool::new(false)),
@@ -905,9 +931,12 @@ fn rebuild_watched_snapshot_at(
     changed: Option<&BTreeSet<PathBuf>>,
     publish: impl FnOnce(&SkillSnapshot) -> Result<(), String>,
 ) -> Result<SkillSnapshot, CommandError> {
-    let resolve_projects = || match changed {
+    let mut seen = SettingsSeen::default();
+    let mut resolve_projects = || match changed {
         Some(_) => state.update_check_projects(home),
-        None => effective_project_paths(home),
+        None => project_paths_looking(home, &mut |path| {
+            seen.look(&skill_studio_host::RealFs::new(), path);
+        }),
     };
     let mut projects = resolve_projects()?;
     reconcile_converted_folders(
@@ -927,6 +956,7 @@ fn rebuild_watched_snapshot_at(
         }
         projects = resolve_projects()?;
     };
+    roots.settings = changed.is_none().then_some(seen);
 
     // Captured once and threaded through stats/heatmap/scanned_at/mark_built_at
     // below, so a rebuild that straddles an hour boundary doesn't record the
@@ -954,6 +984,10 @@ fn rebuild_watched_snapshot_at(
                 }),
                 || {},
             )?;
+            if let (Some(seen), Ok(mut last)) = (roots.settings.take(), state.settings_seen.write())
+            {
+                *last = Arc::new(seen);
+            }
             if previous.is_none() {
                 let sources = activity_sources_or_disabled(home);
                 built.history_status = skill_studio_host::discovery_harnesses()
@@ -1659,6 +1693,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     let mut last_invocations_rebuild = Instant::now();
     let mut retry_not_before: Option<Instant> = None;
     let mut last_full_check = Instant::now();
+    let mut last_settings_check = Instant::now();
     let mut last_tick = (Instant::now(), Utc::now());
     let mut pending_paths = BTreeSet::new();
     let mut next_content_refresh = Instant::now();
@@ -1779,6 +1814,10 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             }
         }
         last_tick = (now, wall);
+        if now.duration_since(last_settings_check) >= SETTINGS_CHECK_INTERVAL {
+            state.check_settings(&mut watched_rebuild);
+            last_settings_check = now;
+        }
         let full_check = state.full_check_requested.load(Ordering::SeqCst)
             || now.duration_since(last_full_check) >= FULL_CHECK_INTERVAL;
         let has_snapshot = state.snapshot.read().is_ok_and(|guard| guard.is_some());
@@ -3044,6 +3083,12 @@ pub(crate) fn resolve_project_paths(
 /// The project set a snapshot is built from: discovered projects, resolved
 /// against the user's saved additions/exclusions.
 pub(crate) fn effective_project_paths(home: &Path) -> Result<Vec<PathBuf>, String> {
+    project_paths_looking(home, &mut |_| {})
+}
+
+/// [`effective_project_paths`], which tells `look` each path it looks at for
+/// agents' settings.
+fn project_paths_looking(home: &Path, look: Look<'_>) -> Result<Vec<PathBuf>, String> {
     let registry = super::skill_fork_registry::read_fork_registry(home)
         .map_err(|error| format!("Could not resolve projects from lifecycle registry: {error}"))?;
     Ok(registry
@@ -3052,7 +3097,7 @@ pub(crate) fn effective_project_paths(home: &Path) -> Result<Vec<PathBuf>, Strin
         .resolve(
             &skill_studio_host::RealFs,
             home,
-            skill_studio_host::discover_skill_projects(home),
+            skill_studio_host::discover_skill_projects_looking(home, look),
         )
         .into_iter()
         .map(|root| root.lexical)
@@ -5484,6 +5529,7 @@ mod tests {
         SkillRefreshState {
             snapshot: Arc::new(RwLock::new(None)),
             rebuild_lock: Arc::default(),
+            settings_seen: Arc::default(),
             full_check_requested: Arc::default(),
             check_on_focus_after_sleep: Arc::default(),
             skills_dirty: Arc::new(AtomicBool::new(false)),
@@ -8170,5 +8216,80 @@ resolved_commit = "old"
             "the split agent link does not point at the new skill: {}",
             target.display()
         );
+    }
+
+    /// Flow: a person has the app open and edits a settings file that is not in
+    /// a folder the app watches: the main checkout's, for the linked worktree
+    /// they work in, or the first one in a repository without skills, which the
+    /// app knows only from an agent. Then they take the edit back, and put it back.
+    /// Expectation: after each edit the loop's next look queues a rebuild, whose
+    /// snapshot names the file and then does not, and a look without an edit
+    /// queues nothing.
+    /// A failure means the skill page shows the old state, or a scan runs every
+    /// two seconds.
+    #[test]
+    fn an_edit_in_a_settings_file_outside_the_watched_folders_shows_after_the_next_look() {
+        let denies = r#"{"permission":{"skill":{"alpha":"deny"}}}"#;
+        let off = r#"{"skillOverrides":{"alpha":"off"}}"#;
+        for (file, text) in [
+            ("work/main/.claude/settings.local.json", off),
+            ("work/plain/opencode.json", denies),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().canonicalize().unwrap();
+            let _env = super::super::test_support::OpencodeHomeGuard::new(&home);
+            let write = |file: &str, text: &str| {
+                let path = home.join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            };
+            write_skill(&home, "alpha");
+            write(
+                ".claude/skills/alpha/SKILL.md",
+                "---\nname: alpha\ndescription: d\n---\n",
+            );
+            let git_dir = home.join("work/main/.git/worktrees/linked");
+            write("work/main/.git/worktrees/linked/commondir", "../..");
+            write(
+                "work/linked/.git",
+                &format!("gitdir: {}", git_dir.display()),
+            );
+            write_tracked_projects(&home, &[home.join("work/linked")], &[]);
+            // Known only from an agent's list of folders it trusts.
+            let plain = home.join("work/plain");
+            fs::create_dir_all(&plain).unwrap();
+            let trusts = format!("[projects.{plain:?}]\ntrusted = true\n");
+            write(".codex/config.toml", &trusts);
+            let mut state = fixture_state();
+            state.update_check_path = home.join("data/update-check.json");
+            let mut gate = WatchedRebuildGate::default();
+            let mut names_it_after_a_look = || {
+                state.check_settings(&mut gate);
+                if state.snapshot.read().unwrap().is_none() || gate.start() {
+                    rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap();
+                }
+                state.check_settings(&mut gate);
+                assert!(
+                    !gate.queued,
+                    "{file}: a look after the rebuild queued one more"
+                );
+                let snapshot = state.snapshot.read().unwrap();
+                let skills = serde_json::to_string(&snapshot.as_ref().unwrap().skills).unwrap();
+                skills.contains(&format!("{}\"", home.join(file).display()))
+            };
+            assert!(!names_it_after_a_look(), "{file}: before the edit");
+
+            write(file, text);
+            assert!(names_it_after_a_look(), "{file}: after the edit");
+
+            fs::remove_file(home.join(file)).unwrap();
+            assert!(
+                !names_it_after_a_look(),
+                "{file}: after the edit is taken back"
+            );
+
+            write(file, text);
+            assert!(names_it_after_a_look(), "{file}: after it is put back");
+        }
     }
 }

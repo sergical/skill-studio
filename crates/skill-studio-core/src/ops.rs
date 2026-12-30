@@ -909,7 +909,12 @@ fn scan_inventory(
     }
     let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
-    let disable_sources = DisableSources::read(rt);
+    let mut seen = cache.as_mut().and_then(|cache| cache.settings.as_mut());
+    let disable_sources = DisableSources::read(rt, &mut |path| {
+        if let Some(seen) = &mut seen {
+            seen.look(fs, path);
+        }
+    });
 
     // Full ownership classification needs the dotagents and skills.sh
     // ledgers for every scope this scan covers (the home's `.agents` plus
@@ -1133,6 +1138,7 @@ fn scan_inventory(
                 copy.root.scope == RootScope::Global
                     && crate::ops_skill_links::readable(copy)
                     && !copy.studio_disabled
+                    && copy.symlink_error.is_none()
                     && crate::harness::root_visible_to(&copy.root.kind, facts)
             });
             if let Some(global) = global {
@@ -3067,10 +3073,10 @@ struct DisableSources {
 }
 
 impl DisableSources {
-    fn read(rt: &Runtime) -> Self {
+    fn read(rt: &Runtime, look: crate::harness_switch::Look<'_>) -> Self {
         let fs = rt.ports.fs.as_ref();
         DisableSources {
-            settings: crate::harness_switch::AgentSettings::read(fs, &rt.scope),
+            settings: crate::harness_switch::AgentSettings::read(fs, &rt.scope, look),
             claude_enabled_plugins: read_claude_enabled_plugins(
                 fs,
                 &rt.scope.global_root_path(Path::new(".claude")),
@@ -9528,7 +9534,7 @@ fn unpark_body(
         crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
             native_disabled_by(
                 fs,
-                &crate::harness_switch::AgentSettings::read(fs, &rt.scope),
+                &crate::harness_switch::AgentSettings::read(fs, &rt.scope, &mut |_| {}),
                 origin_kind,
                 &crate::harness_switch::SkillCopy {
                     dir: &restored_dir,

@@ -84,8 +84,9 @@ pub use data_folder_version::{
     CURRENT_DATA_VERSION,
 };
 pub use discovery::{
-    agent_home, agent_path, codex_home, discover_skill_projects, discovery_harnesses,
-    opencode_config_dir, opencode_config_dir_under, resolve_agent_homes, HostProjectDiscovery,
+    agent_home, agent_path, codex_home, discover_skill_projects, discover_skill_projects_looking,
+    discovery_harnesses, opencode_config_dir, opencode_config_dir_under, resolve_agent_homes,
+    HostProjectDiscovery,
 };
 pub use fork_remote::{fork, with_remotes};
 pub use fs::{

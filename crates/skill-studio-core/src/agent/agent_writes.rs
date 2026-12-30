@@ -761,7 +761,7 @@ fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) 
     }
     let fs = rt.ports.fs.as_ref();
     let dir = place.path.with_file_name(load_name);
-    let settings = crate::harness_switch::AgentSettings::read(fs, &rt.scope);
+    let settings = crate::harness_switch::AgentSettings::read(fs, &rt.scope, &mut |_| {});
     let hidden: Vec<AgentId> = {
         let copy = crate::harness_switch::SkillCopy {
             dir: &dir,

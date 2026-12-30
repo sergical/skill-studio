@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use crate::harness_switch::Look;
 use crate::ports::{FileKind, ScopeFs};
 
 /// The action string `opencode.json` uses for a skill `OpenCode` hides.
@@ -352,11 +353,18 @@ const BUILT_IN: [(&str, Skills); 7] = [
 /// The files with rules in one of `OpenCode`'s config folders, in the order
 /// it reads them. An agent's Markdown file comes with the name its path gives
 /// the agent. It follows links, as `OpenCode` does, into each real folder once.
-pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<String>)> {
+pub(crate) fn files_in(
+    fs: &dyn ScopeFs,
+    folder: &Path,
+    look: Look<'_>,
+) -> Vec<(PathBuf, Option<String>)> {
     let mut files = vec![
         (opencode_json_path(folder), None),
         (opencode_jsonc_path(folder), None),
     ];
+    for (path, _) in &files {
+        look(path);
+    }
     for (kind, deep) in [
         ("agent", true),
         ("agents", true),
@@ -364,6 +372,7 @@ pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<
         ("modes", false),
     ] {
         let root = folder.join(kind);
+        look(&root);
         if fs.symlink_metadata(&root).is_err() {
             continue;
         }
@@ -376,6 +385,7 @@ pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<
                 continue;
             }
             seen.push(real);
+            look(&dir);
             for entry in fs.read_dir(&dir).unwrap_or_default() {
                 let path = dir.join(&entry.name);
                 let links_to_folder = || {
@@ -387,6 +397,7 @@ pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<
                 {
                     folders.extend(deep.then_some(path));
                 } else if path.extension().is_some_and(|end| end == "md") {
+                    look(&path);
                     found.push(path);
                 }
             }
