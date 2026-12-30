@@ -6236,7 +6236,16 @@ fn list_events_body(
         let fs = rt.ports.fs.as_ref();
         let mut review_dates = None;
         for (row, dto) in rows.iter().zip(dtos.iter_mut()) {
-            let Some(inverse) = &row.inverse else {
+            // Undo looks for all a stopped add can have left. A backup it cannot read is unchecked.
+            let stopped_add = if dto.restore == crate::dto::RestoreCapability::Yes {
+                match ops_install::stopped_add_inverse(fs, store.as_ref(), row) {
+                    Ok(found) => found,
+                    Err(_) => continue,
+                }
+            } else {
+                None
+            };
+            let Some(inverse) = stopped_add.as_ref().or(row.inverse.as_ref()) else {
                 continue;
             };
             let Some(obj) = inverse.as_object() else {
@@ -6992,7 +7001,12 @@ fn restore_event_body(
         session.finish(rt, ctx);
         return Ok(outcome);
     }
-    let mut recovered_inverse = inverse.clone();
+    let stopped_add =
+        ops_install::stopped_add_inverse(rt.ports.fs.as_ref(), session.store.as_ref(), &target)?;
+    if let Some(inverse) = stopped_add.as_ref().filter(|_| !req.force) {
+        ops_install::refuse_undo_of_a_stopped_add(rt.ports.fs.as_ref(), inverse)?;
+    }
+    let mut recovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
     if target.status == crate::events::EventStatus::Interrupted
@@ -7140,6 +7154,12 @@ fn restore_event_body(
             .at(copy));
         }
     }
+    // A backup holds files and folders only, so a link comes back from its target text.
+    let (copied_links, remove_copies): (Vec<_>, Vec<_>) =
+        remove_copies.into_iter().partition(|(copy, _)| {
+            fs.symlink_metadata(copy)
+                .is_ok_and(|facts| facts.kind == FileKind::Symlink)
+        });
 
     // Mirrors of an earlier restore's own work (see `with_write_back`): the
     // links it recreated must still be exactly those links, and the places
@@ -7252,7 +7272,9 @@ fn restore_event_body(
     // back: only links that are live links now, and the live target text.
     let links_to_remove: Vec<(PathBuf, PathBuf)> = remove_links
         .iter()
-        .filter_map(|(link, _)| {
+        .map(|(link, _)| link)
+        .chain(copied_links.iter().map(|(link, _)| link))
+        .filter_map(|link| {
             let facts = fs.symlink_metadata(link).ok()?;
             if facts.kind != FileKind::Symlink {
                 return None;
