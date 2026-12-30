@@ -77,23 +77,23 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "changed=$(tools/pr-changes-browser-files.sh)" >> "$GITHUB_OUTPUT"
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         run: pnpm install --frozen-lockfile
       - name: Time the desktop interactions
-        if: steps.browser.outputs.changed == 'true'
+        if: steps.browser.outputs.changed != 'false'
         run: pnpm --filter skill-studio run perf:ui --runs 5 --label "$GITHUB_SHA" --out "$GITHUB_WORKSPACE/cost/ui.json"
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cost-ui
           path: cost/
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         run: cat cost/ui.md >> "$GITHUB_STEP_SUMMARY"
 
   # Timings against main. The per-step comparison with the latest main run is

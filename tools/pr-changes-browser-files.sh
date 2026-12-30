@@ -22,9 +22,9 @@ elif [ "${GITHUB_EVENT_NAME:-}" != "pull_request" ]; then
 else
   # On a pull request CI checks out GitHub's merge commit: its first parent is
   # the base branch, so this is what the pull request adds to it. Needs
-  # `fetch-depth: 2`.
+  # `fetch-depth: 2`. A moved file counts under its old and its new path.
   parents=$(git rev-list --parents -n 1 HEAD 2>/dev/null | wc -w)
-  if [ "$parents" -ne 3 ] || ! files=$(git diff --name-only HEAD^1 HEAD 2>/dev/null); then
+  if [ "$parents" -ne 3 ] || ! files=$(git diff --name-only --no-renames HEAD^1 HEAD 2>/dev/null); then
     echo true
     exit 0
   fi
@@ -34,6 +34,11 @@ fi
 
 while IFS= read -r file; do
   case "$file" in
+    # The limits and baselines that the Cost jobs read.
+    docs/perf/*)
+      echo true
+      exit 0
+      ;;
     crates/* | apps/cli/* | apps/mcp/* | apps/desktop/src-tauri/* | Cargo.toml | Cargo.lock | .cargo/*) ;;
     apps/server/* | packages/marketing/*) ;;
     docs/* | *.md | .agents/* | .gate/* | .githooks/* | scripts/gate/*) ;;

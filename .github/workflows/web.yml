@@ -67,23 +67,24 @@ jobs:
       # Rust backend. A pull request that changes only files the browser cannot
       # load (Rust crates, docs; the script holds the list) skips the steps
       # below and the job passes. The job itself always runs: "Protect main"
-      # requires each of the six by name. Main runs them all.
+      # requires each of the six by name. Main runs them all, and so does
+      # any run where the script printed something other than "false".
       - id: browser
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           echo "changed=$(tools/pr-changes-browser-files.sh)" >> "$GITHUB_OUTPUT"
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         run: pnpm install --frozen-lockfile
-      - if: steps.browser.outputs.changed == 'true' && matrix.project == 'chromium' && matrix.shard == 1
+      - if: steps.browser.outputs.changed != 'false' && matrix.project == 'chromium' && matrix.shard == 1
         run: pnpm --filter skill-studio run test:browser
-      - if: steps.browser.outputs.changed == 'true'
+      - if: steps.browser.outputs.changed != 'false'
         run: pnpm --filter skill-studio exec playwright test --project="$PROJECT" --shard="$SHARD/3"
       # Each failed test leaves its trace here: the page, the calls and the console at every step.
       - if: failure()
