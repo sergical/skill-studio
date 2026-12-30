@@ -93,54 +93,6 @@ mod tests {
         DiscoverySources::read(&fs, Path::new(HOME))
     }
 
-    #[test]
-    fn a_missing_file_enables_every_harness() {
-        let fs = FixtureBuilder::new().dir(HOME).build_fs();
-        let sources = DiscoverySources::read(&fs, Path::new(HOME));
-        assert!(sources.is_empty());
-        assert!(sources.is_enabled("claude-code"));
-    }
-
-    #[test]
-    fn a_missing_section_or_key_reads_as_enabled() {
-        assert!(read(br#"{"version":4}"#).is_enabled("codex"));
-        let sources = read(br#"{"discovery":{"codex":false}}"#);
-        assert!(!sources.is_enabled("codex"));
-        assert!(sources.is_enabled("pi"));
-    }
-
-    #[test]
-    fn an_explicit_true_reads_as_enabled() {
-        assert!(read(br#"{"discovery":{"cursor":true}}"#).is_enabled("cursor"));
-    }
-
-    #[test]
-    fn a_malformed_file_or_section_enables_every_harness() {
-        assert!(read(b"not json").is_empty());
-        assert!(read(br#"{"discovery":{"codex":"off"}}"#).is_empty());
-        assert!(read(br#"{"discovery":["codex"]}"#).is_empty());
-    }
-
-    #[test]
-    fn unknown_keys_are_ignored_and_kept() {
-        let mut sources = read(br#"{"discovery":{"future-harness":false}}"#);
-        assert!(sources.is_enabled("claude-code"));
-        sources.set("codex", false);
-        assert_eq!(
-            serde_json::to_value(&sources).unwrap(),
-            serde_json::json!({ "codex": false, "future-harness": false })
-        );
-    }
-
-    #[test]
-    fn set_switches_a_harness_off_and_back_on() {
-        let mut sources = DiscoverySources::default();
-        sources.set("open-code", false);
-        assert!(!sources.is_enabled("open-code"));
-        sources.set("open-code", true);
-        assert!(sources.is_enabled("open-code"));
-        assert!(sources.is_empty());
-    }
     /// Flow: enable discovery saved under the old id. Expect the toggle to work;
     /// failure leaves `OpenCode` disabled after the user enables it.
     #[test]

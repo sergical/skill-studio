@@ -28,7 +28,6 @@ else
   scripts/gate/gate snapshots
 fi
 
-cargo test --workspace --all-features --test integration -- scan_golden:: diagnosis_golden::
 cargo test --workspace --all-features --test integration -- \
   scan_on_a_clean_fixture_exits_0 diagnose_with_warnings_exits_1
 

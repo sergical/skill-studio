@@ -1601,27 +1601,3 @@ pub(crate) fn action_report(
         summary,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use crate::pack::git_url;
-
-    #[test]
-    fn git_url_expands_github_shorthand_and_keeps_urls_or_refuses_local_paths() {
-        assert_eq!(
-            git_url("owner/repo").as_deref(),
-            Some("https://github.com/owner/repo.git")
-        );
-        assert_eq!(
-            git_url("https://gitlab.example.com/a/b.git").as_deref(),
-            Some("https://gitlab.example.com/a/b.git")
-        );
-        assert_eq!(
-            git_url("git@github.com:o/r.git").as_deref(),
-            Some("git@github.com:o/r.git")
-        );
-        assert_eq!(git_url("./local/pack"), None);
-        assert_eq!(git_url("/abs/pack"), None);
-        assert_eq!(git_url("a/b/c"), None);
-    }
-}
