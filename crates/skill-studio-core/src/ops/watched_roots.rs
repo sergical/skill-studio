@@ -7,6 +7,7 @@ use super::{
     scan_body, CoreError, Inventory, OpContext, Operation, RootKind, RootScope, Runtime, ScanAccum,
     ScanRequest,
 };
+use crate::harness_switch::SettingsSeen;
 use crate::ports::ScopeFs;
 
 type Key = (RootScope, RootKind, PathBuf);
@@ -23,6 +24,8 @@ pub struct WatchedRoots {
     results: HashMap<Key, RootResult>,
     parked: Option<Vec<super::ScanTarget>>,
     refreshed_names: BTreeSet<String>,
+    /// The agents' settings that the last full scan read.
+    pub(super) settings: Option<SettingsSeen>,
 }
 
 fn overlaps(a: &Path, b: &Path) -> bool {
@@ -72,11 +75,13 @@ impl WatchedRoots {
         changes: Option<&BTreeSet<PathBuf>>,
     ) -> Result<Inventory, CoreError> {
         self.refreshed_names.clear();
+        let mut settings = None;
         if let Some(paths) = changes {
             self.invalidate(rt, paths);
         } else {
             self.results.clear();
             self.parked = None;
+            settings = self.settings.take();
         }
         let result = rt.run(Operation::Scan, ctx, || {
             scan_body(rt, ctx, &ScanRequest::default(), Some(self))
@@ -86,7 +91,16 @@ impl WatchedRoots {
             self.results.clear();
             self.parked = None;
         }
+        if result.is_err() {
+            self.settings = settings.or(self.settings.take());
+        }
         result
+    }
+
+    /// The first file or folder with settings of an agent that is not what it
+    /// was when the last full scan read it, or looked for it.
+    pub fn changed_settings(&self, fs: &dyn ScopeFs) -> Option<&Path> {
+        self.settings.as_ref()?.changed(fs)
     }
 
     /// Names whose roots were read again, including names that disappeared.

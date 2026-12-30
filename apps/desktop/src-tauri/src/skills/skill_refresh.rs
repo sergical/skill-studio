@@ -59,6 +59,13 @@ const CONTENT_REFRESH_INTERVAL: Duration = Duration::from_millis(750);
 const POLL_INTERVAL: Duration = Duration::from_millis(200);
 const FULL_CHECK_INTERVAL: Duration = Duration::from_mins(30);
 
+/// How often the loop looks whether an agent's settings file changed. Many are
+/// in the home or in folders above a repo, which are not watched: macOS reports
+/// everything below a watched folder, and an install of 40,000 files below a
+/// watched home took half a core. A look at 860 files takes 1 to 2 ms (measured
+/// 2026-12-29).
+const SETTINGS_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+
 /// Minimum spacing between invocations-only rebuilds, so a burst of
 /// transcript writes doesn't reparse and re-emit on every debounce tick.
 const INVOCATIONS_REBUILD_INTERVAL: Duration = Duration::from_secs(5);
@@ -230,6 +237,19 @@ impl SkillRefreshState {
     /// than through Tauri IPC.
     pub(crate) fn mark_skills_dirty(&self) {
         self.skills_dirty.store(true, Ordering::SeqCst);
+    }
+
+    /// Queues a full rebuild when a settings file changed since the last one
+    /// read it. A scan that runs now reads them itself.
+    fn check_settings(&self, rebuild: &mut WatchedRebuildGate) {
+        let Ok(roots) = self.rebuild_lock.try_lock() else {
+            return;
+        };
+        if let Some(path) = roots.changed_settings(&skill_studio_host::RealFs::new()) {
+            if rebuild.queue() {
+                eprintln!("skill refresh: full rebuild queued by {}", path.display());
+            }
+        }
     }
 
     /// Record that a rebuild just completed at `now`, so `is_hour_stale`
@@ -1659,6 +1679,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
     let mut last_invocations_rebuild = Instant::now();
     let mut retry_not_before: Option<Instant> = None;
     let mut last_full_check = Instant::now();
+    let mut last_settings_check = Instant::now();
     let mut last_tick = (Instant::now(), Utc::now());
     let mut pending_paths = BTreeSet::new();
     let mut next_content_refresh = Instant::now();
@@ -1779,6 +1800,10 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
             }
         }
         last_tick = (now, wall);
+        if now.duration_since(last_settings_check) >= SETTINGS_CHECK_INTERVAL {
+            state.check_settings(&mut watched_rebuild);
+            last_settings_check = now;
+        }
         let full_check = state.full_check_requested.load(Ordering::SeqCst)
             || now.duration_since(last_full_check) >= FULL_CHECK_INTERVAL;
         let has_snapshot = state.snapshot.read().is_ok_and(|guard| guard.is_some());
@@ -8170,5 +8195,76 @@ resolved_commit = "old"
             "the split agent link does not point at the new skill: {}",
             target.display()
         );
+    }
+
+    /// Flow: a person works in a linked worktree while the app is open, and
+    /// edits a settings file that is not in a folder the app watches: the main
+    /// checkout's, one in a folder above the repository, one in the home, or
+    /// one of `OpenCode`'s agents. Then they take the edit back.
+    /// Expectation: after each edit the loop's next look queues a rebuild, whose
+    /// snapshot names the file and then does not, and a look without an edit
+    /// queues nothing.
+    /// A failure means the skill page shows the old state, or a scan runs every
+    /// two seconds.
+    #[test]
+    fn an_edit_in_a_settings_file_outside_the_watched_folders_shows_after_the_next_look() {
+        let denies = r#"{"permission":{"skill":{"alpha":"deny"}}}"#;
+        let off = r#"{"skillOverrides":{"alpha":"off"}}"#;
+        let plan = "---\npermission:\n  skill:\n    alpha: deny\n---\nYou plan.\n";
+        for (file, text) in [
+            ("work/main/.claude/settings.local.json", off),
+            ("work/opencode.json", denies),
+            ("opencode.json", denies),
+            (".opencode/opencode.json", denies),
+            ("work/linked/.opencode/agent/plan.md", plan),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().canonicalize().unwrap();
+            let _env = super::super::test_support::OpencodeHomeGuard::new(&home);
+            let write = |file: &str, text: &str| {
+                let path = home.join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            };
+            write_skill(&home, "alpha");
+            write(
+                ".claude/skills/alpha/SKILL.md",
+                "---\nname: alpha\ndescription: d\n---\n",
+            );
+            let git_dir = home.join("work/main/.git/worktrees/linked");
+            write("work/main/.git/worktrees/linked/commondir", "../..");
+            write(
+                "work/linked/.git",
+                &format!("gitdir: {}", git_dir.display()),
+            );
+            write_tracked_projects(&home, &[home.join("work/linked")], &[]);
+            let mut state = fixture_state();
+            state.update_check_path = home.join("data/update-check.json");
+            let mut gate = WatchedRebuildGate::default();
+            let mut names_it_after_a_look = || {
+                state.check_settings(&mut gate);
+                if state.snapshot.read().unwrap().is_none() || gate.start() {
+                    rebuild_snapshot_at(&home, &state, |_| Ok(())).unwrap();
+                }
+                state.check_settings(&mut gate);
+                assert!(
+                    !gate.queued,
+                    "{file}: a look after the rebuild queued one more"
+                );
+                let snapshot = state.snapshot.read().unwrap();
+                let skills = serde_json::to_string(&snapshot.as_ref().unwrap().skills).unwrap();
+                skills.contains(&format!("{}\"", home.join(file).display()))
+            };
+            assert!(!names_it_after_a_look(), "{file}: before the edit");
+
+            write(file, text);
+            assert!(names_it_after_a_look(), "{file}: after the edit");
+
+            fs::remove_file(home.join(file)).unwrap();
+            assert!(
+                !names_it_after_a_look(),
+                "{file}: after the edit is taken back"
+            );
+        }
     }
 }

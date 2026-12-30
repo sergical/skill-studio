@@ -3,7 +3,7 @@
 //! switch that writes these settings (`ops_agent_switch`) all read them here,
 //! so they agree on what is off.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -12,7 +12,7 @@ use serde_json::Value;
 use crate::dto::{AgentSetting, SkillException};
 use crate::identity::AgentId;
 use crate::opencode_config::{self, pattern_matches, AgentState, Decided, OpencodeRules};
-use crate::ports::ScopeFs;
+use crate::ports::{FileFacts, FileKind, ScopeFs};
 use crate::scope::{NormalizedScope, PhysicalRoot};
 
 /// Cap on a harness config file this crate reads, matching the order of
@@ -450,6 +450,7 @@ pub struct AgentSettings {
     files: Vec<SettingsFile>,
     /// Each file that is there and cannot be read.
     pub(crate) unread: Vec<UnreadFile>,
+    pub(crate) seen: SettingsSeen,
 }
 
 /// A settings file that is there and cannot be read.
@@ -623,6 +624,53 @@ fn opencode_files<'a>(
     files
 }
 
+/// Every path where [`opencode_files`] looks for settings, also when nothing is
+/// there: a file that appears counts as much as one that changes.
+fn opencode_places<'a>(
+    own_file: &Path,
+    in_folder: &[&str],
+    places: impl Iterator<Item = &'a Path>,
+) -> Vec<PathBuf> {
+    let config = own_file.parent().into_iter();
+    let mut found: Vec<_> = config.flat_map(opencode_config::places_in).collect();
+    let folders: BTreeSet<&Path> = places.flat_map(Path::ancestors).collect();
+    for folder in folders {
+        found.extend(in_folder.iter().map(|file| folder.join(file)));
+        found.extend(opencode_config::places_in(&folder.join(".opencode")));
+    }
+    found
+}
+
+/// Each settings file and folder of agents that a scan read or looked for, as
+/// it was then; `None` when it was not there.
+#[derive(Default)]
+pub(crate) struct SettingsSeen(BTreeMap<PathBuf, Option<FileFacts>>);
+
+impl SettingsSeen {
+    /// What `path` is now, past any link.
+    fn now(fs: &dyn ScopeFs, path: &Path) -> Option<FileFacts> {
+        let facts = fs.symlink_metadata(path).ok()?;
+        if facts.kind != FileKind::Symlink {
+            return Some(facts);
+        }
+        fs.symlink_metadata(&fs.canonicalize(path).ok()?).ok()
+    }
+
+    fn add(&mut self, fs: &dyn ScopeFs, paths: impl IntoIterator<Item = PathBuf>) {
+        for path in paths {
+            let now = |path: &PathBuf| Self::now(fs, path);
+            self.0.entry(path).or_insert_with_key(now);
+        }
+    }
+
+    /// The first that is not what it was.
+    pub(crate) fn changed(&self, fs: &dyn ScopeFs) -> Option<&Path> {
+        let mut seen = self.0.iter();
+        let changed = seen.find(|(path, then)| Self::now(fs, path) != **then);
+        changed.map(|(path, _)| path.as_path())
+    }
+}
+
 impl AgentSettings {
     /// Reads every settings file of every agent, for the home and each project
     /// of `scope`. One that is missing or cannot be read says nothing.
@@ -655,18 +703,31 @@ impl AgentSettings {
             projects: projects.cloned().collect(),
             files: Vec::new(),
             unread: Vec::new(),
+            seen: SettingsSeen::default(),
         }
     }
 
     fn add(&mut self, fs: &dyn ScopeFs, scope: &NormalizedScope, agent: &str, own: Option<&[u8]>) {
         let mut agents = AGENT_SETTINGS_FILES.iter();
-        let Some((agent, file, _)) = agents.find(|(id, ..)| **id == *agent) else {
+        let Some((agent, file, in_project)) = agents.find(|(id, ..)| **id == *agent) else {
             return;
         };
         let own_file = scope.global_root_path(Path::new(file));
         let projects = self.projects.iter().map(|root| root.canonical.as_path());
         let projects: Vec<_> = projects.collect();
+        let is_scan = own.is_none();
+        // Each before it is read, so a change after that is never missed.
+        if is_scan && *agent == AgentId::OPEN_CODE {
+            let places = projects.iter().copied().chain([&*self.home.canonical]);
+            let places = opencode_places(&own_file, in_project, places);
+            self.seen.add(fs, places);
+        }
         let files = files_read(fs, agent, &own_file, &self.home.canonical, &projects);
+        for (_, path, own_agent) in files.iter().filter(|_| is_scan) {
+            let folder = own_agent.as_ref().and(path.parent());
+            let folder = folder.map(Path::to_path_buf);
+            self.seen.add(fs, folder.into_iter().chain([path.clone()]));
+        }
         // A link can lead to the own file by another path.
         let real_own = own.and_then(|_| fs.canonicalize(&own_file).ok());
         let is_own = |path: &Path| {

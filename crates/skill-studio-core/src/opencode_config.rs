@@ -349,6 +349,22 @@ const BUILT_IN: [(&str, Skills); 7] = [
     ("summary", Skills::Hidden),
 ];
 
+/// The folders of agents in one of `OpenCode`'s config folders, and whether it
+/// reads the folders in them too.
+const AGENT_FOLDERS: [(&str, bool); 4] = [
+    ("agent", true),
+    ("agents", true),
+    ("mode", false),
+    ("modes", false),
+];
+
+/// Where [`files_in`] looks in `folder`, also when nothing is there.
+pub(crate) fn places_in(folder: &Path) -> Vec<PathBuf> {
+    let mut places = vec![opencode_json_path(folder), opencode_jsonc_path(folder)];
+    places.extend(AGENT_FOLDERS.map(|(kind, _)| folder.join(kind)));
+    places
+}
+
 /// The files with rules in one of `OpenCode`'s config folders, in the order
 /// it reads them. An agent's Markdown file comes with the name its path gives
 /// the agent. It follows links, as `OpenCode` does, into each real folder once.
@@ -357,12 +373,7 @@ pub(crate) fn files_in(fs: &dyn ScopeFs, folder: &Path) -> Vec<(PathBuf, Option<
         (opencode_json_path(folder), None),
         (opencode_jsonc_path(folder), None),
     ];
-    for (kind, deep) in [
-        ("agent", true),
-        ("agents", true),
-        ("mode", false),
-        ("modes", false),
-    ] {
+    for (kind, deep) in AGENT_FOLDERS {
         let root = folder.join(kind);
         if fs.symlink_metadata(&root).is_err() {
             continue;

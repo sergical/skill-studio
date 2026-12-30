@@ -1333,6 +1333,11 @@ fn a_global_skill_that_is_moved_aside_is_on_nowhere() {
     std::fs::create_dir(&disabled).unwrap();
     std::fs::rename(&own, disabled.join("alpha")).unwrap();
     assert_eq!(differences_of(&rt, &home, "alpha"), [] as [&str; 0]);
+
+    // A link that leads to itself.
+    std::os::unix::fs::symlink("alpha", &own).unwrap();
+    std::fs::remove_dir_all(&disabled).unwrap();
+    assert_eq!(differences_of(&rt, &home, "alpha"), [] as [&str; 0]);
     std::fs::remove_dir_all(&home).ok();
 }
 

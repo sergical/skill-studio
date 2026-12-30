@@ -909,7 +909,11 @@ fn scan_inventory(
     }
     let home_lease = home_lease.inspect_err(|_| file_steps(op_steps.clone()))?;
     let step_start = clock.monotonic();
-    let disable_sources = DisableSources::read(rt);
+    let mut disable_sources = DisableSources::read(rt);
+    if let Some(cache) = &mut cache {
+        let seen = std::mem::take(&mut disable_sources.settings.seen);
+        cache.settings.get_or_insert(seen);
+    }
 
     // Full ownership classification needs the dotagents and skills.sh
     // ledgers for every scope this scan covers (the home's `.agents` plus
@@ -1133,6 +1137,7 @@ fn scan_inventory(
                 copy.root.scope == RootScope::Global
                     && crate::ops_skill_links::readable(copy)
                     && !copy.studio_disabled
+                    && copy.symlink_error.is_none()
                     && crate::harness::root_visible_to(&copy.root.kind, facts)
             });
             if let Some(global) = global {
