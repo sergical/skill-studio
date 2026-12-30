@@ -229,8 +229,10 @@ one such chain reached 11,000 lines and was closed.
 
 Two agents once fixed the same three issues, six minutes apart. Before you read
 code for an issue, or start another agent on it, look at the issue for an open
-PR and for a "Taken by" comment of the last day. If you find one, stop and tell
-whoever gave you the task. If not, comment `Taken by <your thread's title>`.
+PR and for a "Taken by" comment of the last day. If you find one that names
+neither your thread nor the thread that started you, stop and tell whoever gave
+you the task. If you find none, comment `Taken by <your thread's title>`; an
+agent you start on the issue works under your comment.
 
 Before you write code for an issue:
 
