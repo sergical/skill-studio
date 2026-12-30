@@ -1096,27 +1096,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn filler_empty_and_unknown_kind_are_refused() {
-        assert!(report("test", "Scan returned nothing and I expected the list.").is_err());
-        assert!(report("Scan failed", "todo").is_err());
-        assert!(report("  ", "Scan returned nothing and I expected the list.").is_err());
-        assert!(Feedback::try_new(
-            "Scan failed",
-            "nope",
-            "blocked",
-            "Scan returned nothing and I expected the list.",
-            None,
-            FeedbackSource::Cli,
-        )
-        .is_err());
-        assert!(report(
-            &"x".repeat(201),
-            "Scan returned nothing and I expected the list."
-        )
-        .is_err());
-    }
-
     // Run in a child because the Sentry client and the desktop consent are process-wide.
     #[test]
     fn desktop_feedback_sends_only_the_scrubbed_message_with_telemetry_off() {

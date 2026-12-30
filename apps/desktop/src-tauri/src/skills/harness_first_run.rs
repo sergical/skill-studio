@@ -275,6 +275,60 @@ fn save_harnesses_choice_at(
 mod tests {
     use super::*;
 
+    #[test]
+    fn first_run_opt_out_keeps_only_explicit_projects_on_the_next_scan() {
+        use super::super::skill_refresh::effective_project_paths;
+        use std::fs;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let _env = super::super::test_support::OpencodeHomeGuard::new(&home);
+        let tracked = home.join("tracked");
+        let recent = home.join("recent");
+        let sessions = home.join(".claude/projects/recent");
+        for dir in [&tracked, &recent] {
+            fs::create_dir_all(dir.join(".claude/skills")).unwrap();
+        }
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join("session.jsonl"),
+            serde_json::json!({"type": "user", "cwd": recent}).to_string(),
+        )
+        .unwrap();
+        fs::create_dir_all(home.join(".agents")).unwrap();
+        fs::write(
+            home.join(".agents/skill-studio.json"),
+            serde_json::json!({"version": 4, "projects": {"added": [tracked]}}).to_string(),
+        )
+        .unwrap();
+        let fresh = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(fresh.harnesses.is_none(), "fresh registry must show Setup");
+        assert!(effective_project_paths(&home).unwrap().contains(&recent));
+
+        save_harnesses_choice_at(
+            &super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases")),
+            &home,
+            HarnessesChoice {
+                kept: vec!["claude-code".to_string()],
+                search_project_folders: false,
+                saved_at: "2026-09-18T00:00:00Z".to_string(),
+            },
+            false,
+            true,
+            &skill_studio_host::telemetry::Consent::new(false),
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
+        )
+        .unwrap();
+        assert_eq!(effective_project_paths(&home).unwrap(), vec![tracked]);
+
+        let reloaded = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert_eq!(
+            reloaded.harnesses.map(|c| c.kept),
+            Some(vec!["claude-code".to_string()]),
+            "a saved choice must round-trip so the next launch skips the screen"
+        );
+    }
+
     /// `a_first_run_save_writes_the_telemetry_choice_or_leaves_the_registrys_default`:
     /// `save_harnesses_choice_at` must write `telemetry_enabled`
     /// alongside `harnesses` in the same locked write, not leave it at

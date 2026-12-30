@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod command_registration_parity;
+mod core_scan_parity;
 mod legacy_event_rows;
 mod restore_parity;
 mod undo_activity_history;
