@@ -148,3 +148,42 @@ fn path_holds_value(value: &Value, steps: &[PathStep<'_>]) -> bool {
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn paths(list: &[&str]) -> Vec<String> {
+        list.iter().map(|p| (*p).to_owned()).collect()
+    }
+
+    #[test]
+    fn only_paths_that_hold_a_value_are_listed() {
+        let schema_paths = paths(&[
+            "skills[].name",
+            "skills[].source",
+            "notes[]",
+            "error.message",
+            "error.fix.args",
+            "by_agent.*.path",
+        ]);
+        let answer = json!({
+            "skills": [{"name": "pdf", "source": null}, {"name": "docx"}],
+            "notes": [],
+            "by_agent": {"codex": {"path": "/x"}, "cursor": {}},
+        });
+        assert_eq!(
+            untrusted_paths_with_values(&answer, &schema_paths),
+            paths(&["skills[].name", "by_agent.*.path"])
+        );
+
+        let error = json!({"error": {"code": "not_found", "message": "The scan found no skill named pdff.",
+            "fix": {"tool": "skills", "args": {"query": "pdff"}}}});
+        assert_eq!(
+            untrusted_paths_with_values(&error, &schema_paths),
+            paths(&["error.message", "error.fix.args"])
+        );
+        assert!(untrusted_paths_with_values(&json!({"skills": []}), &schema_paths).is_empty());
+    }
+}

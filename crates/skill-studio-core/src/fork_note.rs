@@ -116,3 +116,27 @@ pub fn forks_with_notes(
     }
     forks
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(repo: &str) -> ForkRecord {
+        serde_json::from_value(serde_json::json!({
+            "forked_at": "2026-01-01T00:00:00Z", "origin_tool": "skills-sh",
+            "origin_source": repo, "repo": repo, "path": "skills/foo",
+            "declared_ref": null, "base_commit": "a".repeat(40),
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_source_with_a_login_in_its_address_is_not_written_to_the_skill_folder() {
+        let written = |repo: &str| note_file(&record(repo)).unwrap().is_some();
+        assert!(!written("https://me:token@git.example.com/skills.git"));
+        assert!(!written("https://token@github.com/me/skills.git"));
+        assert!(written("ssh://git@github.com/me/skills.git"));
+        assert!(written("git@github.com:me/skills.git"));
+        assert!(written("me/skills"));
+    }
+}

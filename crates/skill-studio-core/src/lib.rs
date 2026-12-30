@@ -140,5 +140,54 @@ pub use ops_update::{SplitCopiesOutcome, SplitCopiesUpdate};
 pub use ports::{OpContext, Ports, Runtime};
 pub use scope::{NormalizedScope, RuntimeScope, ScopeId};
 
+#[cfg(test)]
+mod home_free_tests {
+    //! Guards the crate-wide invariant documented above: nothing under
+    //! `src/` may read `HOME` or call into the `dirs` crate. Every path this
+    //! crate touches must come from an explicit [`scope::RuntimeScope`].
+    use std::fs;
+    use std::path::Path;
+
+    fn walk(dir: &Path, out: &mut Vec<(std::path::PathBuf, String)>) {
+        for entry in fs::read_dir(dir).expect("read_dir") {
+            let entry = entry.expect("dir entry");
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                let content = fs::read_to_string(&path).expect("read source file");
+                out.push((path, content));
+            }
+        }
+    }
+
+    #[test]
+    fn crate_never_touches_home_env_or_dirs_crate() {
+        let src_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&src_dir, &mut files);
+        assert!(
+            !files.is_empty(),
+            "expected to find source files under {src_dir:?}"
+        );
+
+        // Built from fragments so this test's own source doesn't trip the
+        // scan it performs on every other file.
+        let forbidden = [
+            ["dir", "s::"].concat(),
+            ["home", "_dir"].concat(),
+            ["std::env::var(\"", "HOME", "\")"].concat(),
+        ];
+        for (path, content) in &files {
+            for needle in &forbidden {
+                assert!(
+                    !content.contains(needle),
+                    "{path:?} contains forbidden token `{needle}`; the core must never read HOME directly"
+                );
+            }
+        }
+    }
+}
+
 /// Compact shared-library answers.
 pub mod library;

@@ -593,3 +593,67 @@ pub fn desktop_fork_storage_root(home: &Path, shared_data_root: &Path) -> PathBu
     };
     fork_storage_root(&platform_data.join("com.skillstudio.app"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::FixtureBuilder;
+
+    #[test]
+    fn history_override_needs_fixture_mode() {
+        let fs = FixtureBuilder::new().dir("/home/u").build_fs();
+        let mut scope = RuntimeScope::live("/home/u", "/home/u/.local/share/skill-studio");
+        scope.history_binding = HistoryBinding::Override;
+        let err = NormalizedScope::normalize(&scope, &fs).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidScope);
+    }
+
+    /// A configured Codex home or `OpenCode` root that is `/` or relative is
+    /// ignored for the default, so `contains` stays confined and scan and
+    /// install agree on the root.
+    #[test]
+    fn unusable_configured_roots_fall_back_to_the_defaults_or_contains_accepts_every_path() {
+        let fs = FixtureBuilder::new().dir("/home/alice").build_fs();
+        for bad in ["/", "relative/dir"] {
+            let mut raw = RuntimeScope::fixture("/home/alice");
+            raw.codex_home = Some(PathBuf::from(bad));
+            raw.opencode_config_root = Some(PathBuf::from(bad));
+
+            let scope = NormalizedScope::normalize(&raw, &fs).unwrap();
+
+            assert!(
+                !scope.contains(Path::new("/etc/passwd")),
+                "root {bad:?} must not make every path inside the scope"
+            );
+            assert_eq!(
+                scope.global_root_path(Path::new(".codex/skills")),
+                PathBuf::from("/home/alice/.codex/skills"),
+                "codex_home {bad:?} falls back to the default"
+            );
+            assert_eq!(
+                scope.global_root_path(Path::new(".config/opencode/skills")),
+                PathBuf::from("/home/alice/.config/opencode/skills"),
+                "opencode root {bad:?} falls back to the default"
+            );
+        }
+    }
+
+    /// With no usable setting, the default `~/.codex` gets the same width
+    /// check: a `~/.codex` symlink to `/` must not make every path in scope.
+    #[test]
+    fn a_default_codex_home_linked_to_the_filesystem_root_stays_confined_or_contains_accepts_every_path(
+    ) {
+        let fs = FixtureBuilder::new()
+            .dir("/home/alice")
+            .dir("/etc")
+            .alias("/home/alice/.codex", "/")
+            .build_fs();
+        let mut raw = RuntimeScope::fixture("/home/alice");
+        raw.codex_home = Some(PathBuf::from("/"));
+
+        let scope = NormalizedScope::normalize(&raw, &fs).unwrap();
+
+        assert!(!scope.contains(Path::new("/etc/passwd")));
+        assert!(!scope.contains(Path::new("/skills/x")));
+    }
+}
