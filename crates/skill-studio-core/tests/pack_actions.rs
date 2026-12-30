@@ -1394,15 +1394,15 @@ fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
     }
     let [installed, other] = ["a", "b"].map(|digit| digit.repeat(40));
     let (mut toml, mut lock) = (String::new(), String::new());
-    for (name, pin, from) in [
-        ("moved", &installed, "team/old"),
-        ("pinned", &installed, "team/kit"),
-        ("repinned", &other, "team/kit"),
+    for (name, pin, declared, from) in [
+        ("moved", &installed, "team/kit", "team/old"),
+        ("pinned", &installed, "team/pin", "team/pin"),
+        ("repinned", &other, "team/kit", "team/kit"),
     ] {
         write_skill(&home, name);
         writeln!(
             toml,
-            "[[skills]]\nname = \"{name}\"\nsource = \"team/kit\"\nref = \"{pin}\""
+            "[[skills]]\nname = \"{name}\"\nsource = \"{declared}\"\nref = \"{pin}\""
         )
         .unwrap();
         writeln!(lock, "[skills.{name}]\nsource = \"{from}\"\nresolved_url = \"https://gitlab.com/{from}.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{installed}\"")
@@ -1421,7 +1421,7 @@ fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
             vec![("behind", "newer"), ("current", "installed")],
         ),
         (
-            "https://gitlab.com/team/kit.git",
+            "https://gitlab.com/team/pin.git",
             vec![("pinned", unchanged)],
         ),
     ])));

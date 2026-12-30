@@ -353,7 +353,8 @@ fn pack_update_with_limit(
             if only_newer {
                 pack::Sources::Updates(remote)
             } else {
-                pack::Sources::MovedPins(remote)
+                let skills = &req.skills;
+                pack::Sources::MovedPins(remote, pack::Asked { source, skills })
             }
         });
         let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
@@ -653,8 +654,8 @@ impl KnownEdits {
 
 /// The newest commit of `skill`'s source, when an update moves the commit
 /// that `agents.toml` pins it to ([`crate::dotagents_ledger::update_moves_pin`])
-/// and the source has other files for the skill there. `Err` says why the
-/// source could not tell, in the words a skipped step gives.
+/// and the source has moved on. `Err` says why the source could not tell, in
+/// the words a skipped step gives.
 fn moved_pin(pack: &Pack, skill: &PackSkill) -> Result<Option<String>, String> {
     let pin = pack
         .ref_pin
@@ -662,7 +663,9 @@ fn moved_pin(pack: &Pack, skill: &PackSkill) -> Result<Option<String>, String> {
         .filter(|pin| pack.kind == PackKind::Dotagents && crate::ops_fork::is_full_commit(pin));
     // Only a pin that an update moves is compared with its source.
     match (pin, &pack.remote) {
-        (Some(pin), RemoteState::Checked { commit }) if skill.behind == Some(true) => {
+        // With `behind` unknown the source may no longer list the skill, and
+        // the newest commit would have nothing to install.
+        (Some(pin), RemoteState::Checked { commit }) if skill.behind.is_some() => {
             Ok(Some(commit.clone()).filter(|commit| commit != pin))
         }
         (Some(pin), RemoteState::Failed { reason }) => Err(format!(

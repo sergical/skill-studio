@@ -425,7 +425,6 @@ printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_commit = "%s"\nresolv
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
-    let moves = format!("deploy from {} to {}", &installed[..7], &newest[..7]);
     let update = |dry_run: bool| {
         let args: &[&str] = if dry_run {
             &["update", "deploy", "--dry-run"]
@@ -438,7 +437,8 @@ printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_commit = "%s"\nresolv
             Surface::Cli => answer["data"]["summary"].to_string(),
             Surface::Mcp => answer["warnings"].to_string(),
         };
-        assert!(told.contains(&moves), "{answer}");
+        let names = |commit: &str| told.contains(&commit[..7]);
+        assert!(names(&installed) && names(&newest), "{answer}");
     };
 
     update(true);

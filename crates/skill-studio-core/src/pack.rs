@@ -528,9 +528,25 @@ pub(crate) enum Sources<'a> {
     All(&'a dyn PackRemote),
     /// Only the packs that `npx skills` or dotagents can update.
     Updates(&'a dyn PackRemote),
-    /// Only the packs whose commit pin an update moves
+    /// Only the packs whose commit pin an update of `Asked` moves
     /// ([`crate::dotagents_ledger::update_moves_pin`]).
-    MovedPins(&'a dyn PackRemote),
+    MovedPins(&'a dyn PackRemote, Asked<'a>),
+}
+
+/// What an update was asked for: one pack source, skills by name, or, with
+/// neither, everything.
+#[derive(Clone, Copy)]
+pub(crate) struct Asked<'a> {
+    pub source: Option<&'a str>,
+    pub skills: &'a [String],
+}
+
+impl Asked<'_> {
+    fn has(&self, key: &PackKey, entries: &[Entry]) -> bool {
+        self.source.is_none_or(|source| {
+            source_identity(key.kind, source) == source_identity(key.kind, &key.source)
+        }) && (self.skills.is_empty() || entries.iter().any(|e| self.skills.contains(&e.name)))
+    }
 }
 
 /// The packs, from a scan that reads only each `SKILL.md`. For answers that
@@ -1359,8 +1375,10 @@ fn pack(
     let (remote, original_remote) = match sources {
         Some(Sources::All(remote)) => (Some(remote), Some(remote)),
         Some(Sources::Updates(remote)) if updatable => (Some(remote), None),
-        Some(Sources::MovedPins(remote)) if pin_moves => (Some(remote), None),
-        Some(Sources::Updates(_) | Sources::MovedPins(_)) | None => (None, None),
+        Some(Sources::MovedPins(remote, asked)) if pin_moves && asked.has(&key, &entries) => {
+            (Some(remote), None)
+        }
+        Some(Sources::Updates(_) | Sources::MovedPins(..)) | None => (None, None),
     };
     let git_url = entries.iter().find_map(|e| e.git_url.clone());
     let original_source = original_source(records, &entries);
