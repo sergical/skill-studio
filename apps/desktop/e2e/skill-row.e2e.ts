@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { keepEvents, recordEvents } from "./probe";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { deployment, HARNESS_HOME } from "../src/dev/harness/skill-fixture";
 import {
@@ -11,6 +12,9 @@ import {
 
 /** A skill row, not a group header: only skill rows carry `aria-selected`. */
 const SKILL_ROW = '[role="row"][aria-selected]';
+
+test.beforeEach(({ page }) => recordEvents(page));
+test.afterEach(({ page }, testInfo) => keepEvents(page, testInfo));
 
 test.beforeEach(async ({ page }) => {
   await openApp(page);

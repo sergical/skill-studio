@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { keepEvents, recordEvents } from "./probe";
 import { catchClipboard, copiedText, openApp, openSkillPage } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
+
+test.beforeEach(({ page }) => recordEvents(page));
+test.afterEach(({ page }, testInfo) => keepEvents(page, testInfo));
 
 const UPDATES_COUNT = /^\d+ updates?$/;
 /** A skill row, not a group header: only skill rows carry `aria-selected`. */
@@ -448,6 +452,43 @@ test("Update all hands an agent the forks it could not update, and the dotfiles 
     .toEqual([...held].sort());
   await copyPromptFrom(page, "Your dotfiles");
   await expect.poll(() => copiedText(page)).toContain(`skills/${inDotfiles}/SKILL.md`);
+});
+
+test("PROBE the row update as the test did it before #1183: one toast, then Update", async ({
+  page,
+}) => {
+  await catchClipboard(page);
+  await openUpdatesFromHome(page);
+  const { name, edit } = await outdatedSkillsShSkill(page);
+  await edit("an edit on the lines upstream changed");
+  const copyPrompt = page.getByRole("button", { name: "Copy prompt", exact: true });
+  const other = await page.evaluate((fork) => {
+    const harness = window.__harness!;
+    harness.holdPull(fork, true);
+    return harness
+      .snapshot()
+      .skills.find(
+        (item) => item.source_kind === "dotagents" && item.update_owner_ids.length === 1,
+      )!.name;
+  }, name);
+  const row = skillRow(page, name);
+  const update = row.getByRole("button", { name: "Update", exact: true });
+
+  await row.getByRole("checkbox").click();
+  await skillRow(page, other).getByRole("checkbox").click();
+  await page.getByRole("button", { name: "Update 2", exact: true }).click();
+  await page.getByRole("button", { name: "Fork edited and update all" }).click();
+  await expect(skillRow(page, other).getByText("Updated", { exact: true })).toBeVisible();
+  await copyPrompt.click();
+  await expect.poll(() => copiedText(page)).toContain(`fork pull ${name}`);
+  await page.evaluate(() => delete document.documentElement.dataset.copied);
+
+  await page.evaluate(
+    (fork) => window.__harness!.updateSkill(fork, (item) => ({ ...item, source_kind: "fork" })),
+    name,
+  );
+  await update.click();
+  await expect(page.getByText(/choose Pull latest again/)).toBeVisible();
 });
 
 test("a fork whose edits overlap upstream's stays outdated after a bulk and a row update, and updates once resolved", async ({

@@ -8,6 +8,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 import type { Dispatch, SetStateAction } from "react";
 import { useAppStore } from "../../store/appStore";
+import { probe } from "../../lib/probe";
 
 interface UseSkillEscapeGuard {
   pendingDiscard: (() => void) | null;
@@ -48,6 +49,10 @@ export function useSkillEscapeGuard(
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape")
+        probe(
+          `escape guard prevented=${event.defaultPrevented} palette=${useAppStore.getState().commandPaletteOpen}`,
+        );
       if (event.key !== "Escape" || event.defaultPrevented) return;
       // The command palette owns Escape while it's open - it can outlive its own dialog's
       // ownership of `target` briefly (e.g. right after opening, before focus moves into it).
@@ -69,10 +74,15 @@ export function useSkillEscapeGuard(
       ) {
         return;
       }
+      probe("escape guard goes back");
       onEscapeBack();
     }
+    probe("escape guard listens");
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      probe("escape guard stops listening");
+      window.removeEventListener("keydown", onKeyDown);
+    };
   }, []);
 
   return { pendingDiscard, setPendingDiscard };

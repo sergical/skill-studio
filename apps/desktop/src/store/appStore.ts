@@ -31,6 +31,7 @@ import type {
 } from "@skill-studio/lib";
 import { BUSY_MESSAGE, UPDATE_ALL_BUSY_MESSAGE } from "../lib/skill-busy-message";
 import { addToast } from "../lib/toast";
+import { probe } from "../lib/probe";
 import {
   checkPastedSkill,
   checkSkillUpdatesNow,
@@ -574,6 +575,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }));
   },
   closeSkill: () => {
+    probe("closeSkill");
     const current = get().activeView;
     if (current.kind === "skill") {
       set((state) => ({

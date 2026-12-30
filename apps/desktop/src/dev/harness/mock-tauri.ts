@@ -9,6 +9,7 @@
 
 import type { InvokeArgs } from "@tauri-apps/api/core";
 import { emit } from "@tauri-apps/api/event";
+import { probe } from "../../lib/probe";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { z } from "zod";
 import {
@@ -1270,6 +1271,7 @@ export function installMockTauri(
       if (latency > 0 && command !== "cancel_update_all")
         await new Promise((resolve) => setTimeout(resolve, latency));
       const payload = isObjectInvokeArgs(rawPayload) ? rawPayload : {};
+      probe(`invoke ${command}`);
       switch (command) {
         case "check_skill_updates_now":
           currentSnapshot = {

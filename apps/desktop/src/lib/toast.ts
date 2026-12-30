@@ -6,6 +6,7 @@
 
 import { toast } from "sonner";
 import type { Toast } from "@skill-studio/lib";
+import { probe } from "./probe";
 
 /** Long enough to read a message and reach its button. Sonner pauses the time while the pointer
  * is on the toast. */
@@ -36,6 +37,7 @@ export function addProgressToast(title: string): (outcome: Omit<Toast, "id">) =>
 function showToast(id: string, input: Omit<Toast, "id">): string {
   const { type, title, message, action, cancel } = input;
   const duration = input.duration ?? defaultDuration(input);
+  probe(`toast ${type}: ${title}`);
 
   toast[type](title, {
     id,
