@@ -8278,13 +8278,10 @@ pub fn unpark_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
-    let (items, failure, not_tried) = run_batch(
-        rt,
-        ctx,
-        Operation::Unpark,
-        &req.skills,
-        |_, deployment_id| unpark(rt, ctx, &UnparkRequest { deployment_id }),
-    )?;
+    let (items, failure, not_tried) =
+        run_batch(rt, ctx, Operation::Unpark, &req.skills, |batch, id| {
+            unpark_in_batch(rt, ctx, batch, id)
+        })?;
     Ok(crate::dto::BatchUnparkOutcome {
         items,
         failure,
@@ -8407,8 +8404,8 @@ pub(crate) fn unpark_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<TargetBatch<UnparkOutcome>, CoreError> {
-    run_target_batch(rt, ctx, Operation::Unpark, targets, |_, deployment_id| {
-        unpark(rt, ctx, &UnparkRequest { deployment_id })
+    run_target_batch(rt, ctx, Operation::Unpark, targets, |batch, id| {
+        unpark_in_batch(rt, ctx, batch, id)
     })
 }
 
@@ -9300,7 +9297,19 @@ pub fn unpark_with_request<R: std::borrow::Borrow<UnparkRequest>>(
     request: impl FnOnce() -> Result<R, CoreError>,
 ) -> Result<UnparkOutcome, CoreError> {
     rt.run(Operation::Unpark, ctx, || {
-        unpark_body(rt, ctx, request()?.borrow())
+        unpark_body(rt, ctx, request()?.borrow(), None)
+    })
+}
+
+/// One item of an unpark batch: [`unpark`] in the session the batch holds.
+fn unpark_in_batch(
+    rt: &Runtime,
+    ctx: &OpContext,
+    batch: &mut crate::ports::BatchSession,
+    deployment_id: DeploymentId,
+) -> Result<UnparkOutcome, CoreError> {
+    rt.run(Operation::Unpark, ctx, || {
+        unpark_body(rt, ctx, &UnparkRequest { deployment_id }, Some(batch))
     })
 }
 
@@ -9340,14 +9349,16 @@ fn unpark_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &UnparkRequest,
+    batch: Option<&mut crate::ports::BatchSession>,
 ) -> Result<UnparkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = crate::ports::MutationSession::begin_for_deployment(rt, ctx, &req.deployment_id);
+    let session = crate::ports::ItemSession::begin(rt, ctx, &req.deployment_id, batch);
     ctx.take_timing();
-    let mut session = session?;
+    let mut held = session?;
+    let session = &mut *held;
 
     let deployment = session.resolve_exact(&req.deployment_id)?.clone();
     if deployment.root.kind != RootKind::Parked {
@@ -9443,6 +9454,8 @@ fn unpark_body(
         backup_dir,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // Listing a skill again rewrites files that every dotagents skill shares.
+    session.changed_other_skills |= dotagents.is_some();
 
     let parent = restored_dir.parent().unwrap_or(&restored_dir).to_path_buf();
     let scoped_parent = crate::ports::confine(&rt.scope, fs, &parent)?;
@@ -9484,7 +9497,7 @@ fn unpark_body(
         }
         None => Vec::new(),
     };
-    if let Err(e) = crate::park_move::move_dir(rt, &session, &deployment.path, &restored_dir) {
+    if let Err(e) = crate::park_move::move_dir(rt, session, &deployment.path, &restored_dir) {
         let _ = crate::ops_park_dotagents::restore_files(rt, &session.guard, &listed_again);
         let _ = session.store.finish(
             &session.guard,
@@ -9545,7 +9558,7 @@ fn unpark_body(
     session
         .store
         .finish(&session.guard, &id, crate::events::EventStatus::Done, None)?;
-    session.finish(rt, ctx);
+    held.finish(rt, ctx);
     let open_sessions =
         crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
             native_disabled_by(
