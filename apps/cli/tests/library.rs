@@ -5,8 +5,7 @@
     clippy::panic,
     clippy::print_stderr
 )]
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 use serde_json::json;
 
 /// A UTC day `days` before today, as `YYYY-MM-DD`: windows must sit inside

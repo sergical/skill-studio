@@ -246,11 +246,11 @@ pub fn pack_add(
     remote: Option<&dyn PackRemote>,
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackAdd, ctx, || {
-        crate::install_tools::require_node(rt)?;
         let scope = match &req.project_path {
             Some(path) => pack::selected_scopes(rt, Some(path))?.remove(0).0,
             None => RootScope::Global,
         };
+        crate::install_tools::require_skills_cli(rt, crate::install_tools::add_cwd(&scope))?;
         let (names, subagents) = if req.skills.is_empty() {
             upstream_skills(req, remote, ctx)?
         } else {
@@ -458,7 +458,10 @@ fn pack_update_with_limit(
                     + forks.len(),
             )?;
         }
-        require_node_for(rt, &steps)?;
+        require_installers(
+            rt,
+            steps.iter().zip(owners.iter().map(|owner| owner.method)),
+        )?;
         if !req.dry_run {
             update_by_scope(rt, ctx, &mut steps, &owners);
             for step in &mut forks {
@@ -1059,6 +1062,7 @@ pub fn pack_remove(
         }
         let mut steps = Vec::new();
         let mut targets = Vec::new();
+        let mut methods = Vec::new();
         for pack in &report.packs {
             for skill in &pack.skills {
                 let target = removable(&inventory, skill);
@@ -1074,9 +1078,13 @@ pub fn pack_remove(
                 };
                 steps.push(step(pack, skill, PackStepAction::Remove, skip));
                 targets.push(target);
+                methods.push(match pack.kind {
+                    PackKind::Dotagents => InstallMethod::Dotagents,
+                    _ => InstallMethod::SkillsSh,
+                });
             }
         }
-        require_node_for(rt, &steps)?;
+        require_installers(rt, steps.iter().zip(methods))?;
         if !req.dry_run {
             // A planned step always has a target; without one it was skipped.
             let (mut planned, ids): (Vec<&mut PackStep>, Vec<DeploymentId>) = steps
@@ -1191,7 +1199,11 @@ pub fn pack_switch_source(
                     PackKind::SkillsSh if removable(&inventory, skill).is_none() => {
                         Some("no copy in .agents/skills to switch".to_string())
                     }
-                    PackKind::SkillsSh => edited_reason(skill),
+                    PackKind::SkillsSh => edited_reason(skill).or_else(|| {
+                        crate::ops_install::another_skill_in_the_source(&req.to, &skill.name).map(
+                            |named| format!("the new source names \"{named}\"; remove \"@{named}\" from it"),
+                        )
+                    }),
                     PackKind::Dotagents => Some(
                         "installed by dotagents, which keeps the source in agents.toml; change it there"
                             .to_string(),
@@ -1206,7 +1218,7 @@ pub fn pack_switch_source(
                 origins.push(origin.clone());
             }
         }
-        require_node_for(rt, &steps)?;
+        require_installers(rt, steps.iter().map(|step| (step, InstallMethod::SkillsSh)))?;
         let moves: Vec<crate::pack_original::Move<'_>> = steps
             .iter()
             .zip(&origins)
@@ -1265,16 +1277,18 @@ pub fn pack_switch_source(
     })
 }
 
-/// Every planned update or remove step runs `npx`: plugin and npm packs are
-/// already skipped. Fails once, before the plan is shown, when Node is missing.
-fn require_node_for(rt: &Runtime, steps: &[PackStep]) -> Result<(), CoreError> {
-    if steps
-        .iter()
-        .any(|step| step.state == PackStepState::Planned)
-    {
-        crate::install_tools::require_node(rt)?;
-    }
-    Ok(())
+/// Fails once, before the plan is shown, when the installer of a planned step
+/// cannot run. Plugin and npm packs are already skipped.
+fn require_installers<'a>(
+    rt: &Runtime,
+    steps: impl Iterator<Item = (&'a PackStep, InstallMethod)>,
+) -> Result<(), CoreError> {
+    steps
+        .filter(|(step, _)| step.state == PackStepState::Planned)
+        .try_for_each(|(step, method)| {
+            let cwd = crate::install_tools::change_cwd(rt, &step.scope);
+            crate::install_tools::require_installer(rt, method, cwd)
+        })
 }
 
 fn upstream_skills(

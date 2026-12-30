@@ -24,6 +24,29 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+// Flow: someone browses or searches while skills.sh still serves a source known to spread malware.
+// Expectation: its skills are gone from the answer, and a source with a similar name stays.
+// Failure: the malware is offered for install, or an innocent source disappears.
+it.each(["/api/v1/skills?view=hot", "/api/v1/skills/search?q=uv"])(
+  "drops skills from a blocked source and keeps similar names: %s",
+  async (path) => {
+    const data = [
+      "BuruviQis88/agent-skills-kit",
+      "buruviqis88/agent-skills-kit-2",
+      "xburuviqis88/agent-skills-kit",
+      "someone-else/agent-skills-kit",
+    ].map((source) => ({ source, slug: "uv" }));
+    const app = createSkillsProxyApp({
+      apiKey: "sk-test",
+      fetch: vi.fn().mockResolvedValue(Response.json({ data })),
+    });
+
+    const response = await app.request(`http://localhost${path}`);
+
+    expect(await response.json()).toEqual({ data: data.slice(1) });
+  },
+);
+
 describe("proxyGet", () => {
   it("sends the bearer token and relays the upstream's status and body", async () => {
     const fetchMock = vi

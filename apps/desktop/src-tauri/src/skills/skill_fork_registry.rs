@@ -205,6 +205,11 @@ pub struct ForkRegistry {
     /// `telemetry_commands`.
     #[serde(default)]
     pub telemetry_enabled: bool,
+    /// The person has been told that telemetry includes usage counts: on the
+    /// welcome screen, in Settings, or in the notice for people who turned
+    /// telemetry on before counts existed. The app sends no count until then.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub usage_notice_shown: bool,
     /// Skip background app update checks and downloads. Older registries default to checking.
     #[serde(default)]
     pub automatic_app_updates_disabled: bool,
@@ -266,6 +271,7 @@ impl Default for ForkRegistry {
             projects: None,
             discovery: DiscoverySources::default(),
             telemetry_enabled: false,
+            usage_notice_shown: false,
             automatic_app_updates_disabled: false,
             harnesses: None,
             unknown: serde_json::Map::new(),
@@ -621,6 +627,8 @@ mod tests {
                 path: "skills/find-bugs".to_string(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
+                linked: false,
             },
         );
         write_fork_registry(tmp.path(), &mut reg).unwrap();

@@ -19,7 +19,7 @@ Remove deletes the shared copy of a skill in `.agents/skills`. A skill installed
 
 Preconditions: `pack add` of `bench-skill-00` to `bench-skill-03`, then `control-skill-studio track`.
 
-- **Remove (CLI).** Run `control-skill-studio cli -- remove bench-skill-00`. Exit 0, 1 `npx` call: `skills@1.8.1 remove bench-skill-00 --yes --global`. `data.quarantine_path` is null.
+- **Remove (CLI).** Run `control-skill-studio cli -- remove bench-skill-00`. Exit 0, 1 `npx` call: `skills@1.12.2 remove bench-skill-00 --yes --global`. `data.quarantine_path` is null.
 - **Second view.** Run `control-skill-studio state`. The folder and its lock row are gone; the journal's newest row is `remove bench-skill-00`.
 - **Undo.** Run `control-skill-studio cli -- restore --event-id <data.event_id>`. Exit 0, 0 `npx` calls. The folder and the lock row are back.
 - **Remove (MCP).** Run `control-skill-studio mcp remove "{\"deployment_id\":\"$(control-skill-studio dep bench-skill-02)\"}"`, then `control-skill-studio mcp restore_event '{"event_id":"<event_id>"}'`. Same files and `npx` call as the CLI.

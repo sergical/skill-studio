@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSkillPage } from "./app-harness";
+import { catchClipboard, copiedText, openApp, openSkillPage } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
@@ -405,12 +405,59 @@ test("Update all reports each copy and the reason when one of two owners fails",
   await expect(notice).toContainText("missing comma between array elements");
 });
 
+/** Uses the button on the toast that has `text`. Toasts stack until the pointer is on them. */
+async function copyPromptFrom(page: Page, text: string): Promise<void> {
+  const toast = page.getByRole("listitem").filter({ hasText: text });
+  await page.getByText("Your dotfiles").hover();
+  await toast.getByRole("button", { name: "Copy prompt", exact: true }).click();
+}
+
+test("Update all hands an agent the forks it could not update, and the dotfiles of the one it did", async ({
+  page,
+}) => {
+  await catchClipboard(page);
+  const shown = await openUpdatesFromHome(page);
+  const held = await page.evaluate(async () => {
+    const harness = window.__harness!;
+    const names = harness
+      .snapshot()
+      .skills.filter((item) => item.update_owner_ids.some((id) => !id.startsWith("plugin:")))
+      .slice(0, 3)
+      .map((item) => item.name);
+    harness.keepInChezmoi(names[2]!);
+    for (const [index, name] of names.entries()) {
+      harness.holdPull(name, index < 2);
+      await harness.updateSkill(name, (item) => ({
+        ...item,
+        source_kind: "fork",
+        deployments: item.deployments.map((copy) => ({ ...copy, owner_kind: "fork" })),
+      }));
+    }
+    return names;
+  });
+  const inDotfiles = held.pop()!;
+  expect(held).toHaveLength(2);
+
+  await grid(page).getByRole("button", { name: "Update all" }).click();
+  await expect(page.getByText(`Updated ${shown - 2} of ${shown} skills`)).toBeVisible();
+  await copyPromptFrom(page, `Updated ${shown - 2}`);
+  await expect
+    .poll(async () =>
+      [...(await copiedText(page)).matchAll(/fork pull ([\w-]+)/g)].map((m) => m[1]).sort(),
+    )
+    .toEqual([...held].sort());
+  await copyPromptFrom(page, "Your dotfiles");
+  await expect.poll(() => copiedText(page)).toContain(`skills/${inDotfiles}/SKILL.md`);
+});
+
 test("a fork whose edits overlap upstream's stays outdated after a bulk and a row update, and updates once resolved", async ({
   page,
 }) => {
+  await catchClipboard(page);
   const shown = await openUpdatesFromHome(page);
   const { name, edit } = await outdatedSkillsShSkill(page);
   await edit("an edit on the lines upstream changed");
+  const copyPrompt = page.getByRole("button", { name: "Copy prompt", exact: true });
   const other = await page.evaluate((fork) => {
     const harness = window.__harness!;
     harness.holdPull(fork, true);
@@ -420,6 +467,14 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
         (item) => item.source_kind === "dotagents" && item.update_owner_ids.length === 1,
       )!.name;
   }, name);
+  await page.evaluate(async (fork) => {
+    window.__harness!.keepInChezmoi(fork);
+    await window.__harness!.updateSkill(fork, (item) => ({
+      ...item,
+      source_kind: "fork",
+      deployments: item.deployments.map((copy) => ({ ...copy, owner_kind: "fork" })),
+    }));
+  }, other);
   const row = skillRow(page, name);
   const updated = row.getByText("Updated", { exact: true });
   const update = row.getByRole("button", { name: "Update", exact: true });
@@ -430,6 +485,11 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   await page.getByRole("button", { name: "Fork edited and update all" }).click();
   await expect(skillRow(page, other).getByText("Updated", { exact: true })).toBeVisible();
   await expect(updated).toHaveCount(0);
+  await copyPromptFrom(page, "your edits overlap");
+  await expect.poll(() => copiedText(page)).toContain(`fork pull ${name}`);
+  await copyPromptFrom(page, "Your dotfiles");
+  await expect.poll(() => copiedText(page)).toContain(`skills/${other}/SKILL.md`);
+  await page.evaluate(() => delete document.documentElement.dataset.copied);
 
   await page.evaluate(
     (fork) => window.__harness!.updateSkill(fork, (item) => ({ ...item, source_kind: "fork" })),
@@ -437,13 +497,20 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   );
   await update.click();
   await expect(page.getByText(/choose Pull latest again/)).toBeVisible();
+  await copyPrompt.click();
+  await expect.poll(() => copiedText(page)).toContain(`fork pull ${name}`);
   await expect(updated).toHaveCount(0);
 
-  await page.evaluate((fork) => window.__harness!.holdPull(fork, false), name);
+  await page.evaluate((fork) => {
+    window.__harness!.holdPull(fork, false);
+    window.__harness!.keepInChezmoi(fork);
+  }, name);
   await openSkillPage(page, name);
   const pullLatest = page.getByRole("button", { name: "Pull latest", exact: true });
   await pullLatest.click();
   await expect(pullLatest).toHaveCount(0);
+  await copyPrompt.last().click();
+  await expect.poll(() => copiedText(page)).toContain(`chezmoi add`);
   await backHome(page);
   await expect.poll(() => updatesOnHome(page)).toBe(shown - 2);
 });

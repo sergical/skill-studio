@@ -8,7 +8,7 @@ description: Drive Skill Studio the way a user does to prove a change works - th
 Skill Studio changes skills on disk through `npx skills` and dotagents. Unit
 tests use an in-memory file system and fake process spawners, so they cannot
 show that a real `npx skills` call does what the core expects. This skill runs
-the built CLI and the real `npx skills@1.8.1` in a temporary home, against a
+the built CLI and the real `npx skills@1.12.2` in a temporary home, against a
 local pack served over smart HTTP, and keeps the evidence.
 
 Surfaces:

@@ -796,7 +796,13 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
         Default::default()
     });
     let fork_names: std::collections::BTreeSet<String> =
-        fork_registry.forks.keys().cloned().collect();
+        skill_studio_core::fork_note::forks_with_notes(
+            &skill_studio_host::RealFs::new(),
+            home,
+            &fork_registry.forks,
+        )
+        .into_keys()
+        .collect();
     let mut candidates: Vec<ForkCandidate> = Vec::new();
     let mut unverified_ids: std::collections::BTreeSet<String> = Default::default();
     let mut ledger_names: std::collections::BTreeSet<String> = Default::default();
@@ -935,20 +941,21 @@ struct UpdateCheckOutcome {
 /// Saves the core's per-owner results over the saved store. `started` is
 /// the store as the check began: an owner state saved since then, such as
 /// Update's badge clear, is newer than the check's result and stays. Owners
-/// in a root that could not be read keep their saved state.
+/// in a root that could not be read keep their saved state. Each result is
+/// dated `started_at`, so that a fork pulled during the check is newer.
 /// `upstream_ahead` replaces the recorded fork notes when `gh` works;
 /// otherwise the previous notes stay.
 fn run_update_check_impl(
     home: &Path,
     project_paths: &[PathBuf],
     app_data: &Path,
+    started_at: &str,
     started: &UpdateCheckStore,
     checked: OwnerResults,
     upstream_ahead: Option<BTreeMap<String, UpstreamAhead>>,
 ) -> UpdateCheckOutcome {
     let _edit = lock_store_edits();
     let previous = read_update_check_store(app_data);
-    let now = Utc::now().to_rfc3339();
     let sources = build_sources(home, project_paths);
     let mut source_errors = sources.errors.clone();
     let checked = checked.map_err(|error| source_errors.push(error)).ok();
@@ -970,7 +977,9 @@ fn run_update_check_impl(
                         .as_ref()
                         .and_then(|name| previous.legacy_skills.get(name))
                 });
-                if let Some(state) = owner_state(result, previous_state, &now, &mut signed_out) {
+                if let Some(state) =
+                    owner_state(result, previous_state, started_at, &mut signed_out)
+                {
                     if let Some(name) = legacy_name {
                         legacy_skills.remove(&name);
                     }
@@ -1002,7 +1011,7 @@ fn run_update_check_impl(
     };
     let store = UpdateCheckStore {
         version: update_store_version(),
-        checked_at: Some(now),
+        checked_at: Some(Utc::now().to_rfc3339()),
         gh_status,
         owners,
         upstream_ahead,
@@ -1032,6 +1041,7 @@ pub(crate) fn run_update_check(
     commit_lookup: &dyn skill_studio_core::skill_update_check::CommitLookup,
     upstream_ahead: Option<BTreeMap<String, UpstreamAhead>>,
 ) -> UpdateCheckStore {
+    let started_at = Utc::now().to_rfc3339();
     let started = read_update_check_store(app_data);
     let rt = super::core_runtime::build_runtime_for_projects_at(
         home,
@@ -1052,6 +1062,7 @@ pub(crate) fn run_update_check(
         home,
         project_paths,
         app_data,
+        &started_at,
         &started,
         checked,
         upstream_ahead,
@@ -1068,6 +1079,7 @@ fn run_update_check_with_forks(
     check: impl FnOnce() -> OwnerResults,
     fork_lookup: &dyn ForkLookup,
 ) -> UpdateCheckOutcome {
+    let started_at = Utc::now().to_rfc3339();
     let previous = read_update_check_store(app_data);
     // A root with an unreadable lock has incomplete candidates, so its owners
     // keep their previous notes while the other roots are looked up normally.
@@ -1087,6 +1099,7 @@ fn run_update_check_with_forks(
         home,
         project_paths,
         app_data,
+        &started_at,
         &previous,
         check(),
         upstream_ahead,
@@ -1741,6 +1754,7 @@ mod tests {
                     &home,
                     &[],
                     &app_data,
+                    &Utc::now().to_rfc3339(),
                     &UpdateCheckStore::default(),
                     Ok(BTreeMap::new()),
                     None,
@@ -1898,6 +1912,7 @@ mod tests {
                     &home,
                     &[],
                     &app_data,
+                    &Utc::now().to_rfc3339(),
                     &started,
                     checked,
                     None,
@@ -2037,6 +2052,7 @@ mod tests {
                 &home,
                 &[],
                 &app_data,
+                &Utc::now().to_rfc3339(),
                 &started,
                 checked,
                 None,
@@ -3178,12 +3194,14 @@ mod tests {
             inner: FakeForkLookup::new().fork("me/fork", "them/orig", 7),
             checked_at_seen: StdMutex::new(Vec::new()),
         };
+        let pulled_at = std::cell::Cell::new(None);
 
         let outcome = run_update_check_with_forks(
             &home,
             &[],
             &app_data,
             || {
+                pulled_at.set(Some(Utc::now()));
                 core_check(
                     &home,
                     &[],
@@ -3201,6 +3219,10 @@ mod tests {
         let stored = read_update_check_store(&app_data);
         assert_eq!(stored.upstream_ahead["me/fork"].behind_by, 7);
         assert_eq!(stored.upstream_ahead, returned.upstream_ahead);
+        // A pull that finishes during the check is newer than its answer.
+        let state = stored.owners.values().next().unwrap();
+        let checked_at = chrono::DateTime::parse_from_rfc3339(&state.checked_at).unwrap();
+        assert!(checked_at < pulled_at.get().unwrap());
     }
 
     #[test]

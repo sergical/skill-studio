@@ -282,6 +282,7 @@ pub fn run_stdio() -> anyhow::Result<Stopped> {
             result = handler.serve(stdio()) => result?,
             stopped = &mut shutdown => return Ok(stopped),
         };
+        std::thread::spawn(keep_own_skills_cli);
         let stop = service.cancellation_token();
         let waiting = service.waiting();
         tokio::pin!(waiting);
@@ -304,6 +305,21 @@ pub fn run_stdio() -> anyhow::Result<Stopped> {
     // The client may keep stdin open after the transport stops.
     runtime.shutdown_background();
     result
+}
+
+/// Gives later installs, updates and removals a skills CLI that starts without
+/// `npx`. Waits first: a client that only checks its servers stops them within
+/// seconds, and agent start-up needs the machine more.
+fn keep_own_skills_cli() {
+    std::thread::sleep(std::time::Duration::from_secs(10));
+    let (runtime_scope, _) = scope::resolve();
+    if let Some(data_root) = &runtime_scope.data_root {
+        skill_studio_host::keep_own_skills_cli(
+            data_root,
+            &skill_studio_host::PathToolLookup::new(),
+            &scope::process_spawner(&runtime_scope.home_root),
+        );
+    }
 }
 
 /// Builds the `Runtime` with a history version guard before read leases.
@@ -950,7 +966,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Reinstall the fork from its original source and restore its original installer. Returns the Activity event for Undo.",
+        description = "Reinstall the fork from its original source and restore its original installer. A skill forked with `from` keeps its text and only stops following that repo. Returns the Activity event for Undo.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn unfork(
@@ -965,12 +981,12 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Detach a global installed skill from its install tool so local edits survive future installs. Saves the upstream merge base and returns the event_id that restore_event can undo.",
+        description = "Detach a global installed skill from its install tool so local edits survive future installs. For a skill that no installer manages, `from` names the repo to follow; its text stays as it is. Saves the upstream merge base and returns the event_id that restore_event can undo.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn fork(
         &self,
-        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkFromRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         run_op(Operation::Fork, true, &context, |rt, ctx| {
@@ -1642,6 +1658,13 @@ impl ServerHandler for SkillStudioServer {
             context.extensions.insert(cancel);
         }
         let timing = skill_studio_host::telemetry::Invocation::start();
+        if let Some(root) = scope::usage_counts_root() {
+            skill_studio_host::telemetry::record_active(&root, || {
+                dirs::home_dir().is_some_and(|home| {
+                    skill_studio_host::telemetry::told_about_usage_counts(&home)
+                })
+            });
+        }
         // The router owns these names. Unknown caller-supplied names stay private.
         let name = self
             .tool_router

@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
-    OpenSessions, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SplitOutcome,
-    TurnOffWay, UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
+    OpenSessions, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SkillException,
+    SplitOutcome, TurnOffWay, UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::identity::{EventId, RootScope, SkillName};
@@ -411,11 +411,11 @@ pub(super) fn restored(outcome: &RestoreOutcome, also: &[SkillName], view: &View
     if let Some(switch) = &outcome.agent_switch {
         let agent = agent_name(switch.agent.as_str());
         let now = if switch.on { "On" } else { "Off" };
-        let _ = writeln!(
-            text,
-            "{}",
-            open_sessions_text(&switch.open_sessions, agent, now)
-        );
+        text.push_str(&exceptions_text(&switch.exceptions, "it", view));
+        if !switch.exceptions.iter().any(SkillException::is_everywhere) {
+            let state = open_sessions_text(&switch.open_sessions, agent, now);
+            let _ = writeln!(text, "{state}");
+        }
     }
     Receipt {
         redo: true,
@@ -524,13 +524,32 @@ fn beyond_project(copy: &str, in_project: bool) -> &'static str {
     }
 }
 
+/// Where the change does not hold, one line each.
+fn exceptions_text(exceptions: &[SkillException], skill: &str, view: &View<'_>) -> String {
+    let mut out = String::new();
+    for by in exceptions {
+        let said = by.sentence(skill, agent_name(by.agent.as_str()));
+        let _ = writeln!(out, "{}", fold_home(&said, view.home));
+    }
+    out
+}
+
 pub(super) fn turned_off(outcome: &AgentOffOutcome, in_project: bool, view: &View<'_>) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
-    let mut text = format!("Turned off {} for {agent}.\n", outcome.skill.0);
+    let mut text = format!(
+        "Turned off {} for {agent}{}.\n",
+        outcome.skill.0,
+        SkillException::headline(&outcome.exceptions)
+    );
     text.push_str(beyond_project(outcome.deployment_id.as_str(), in_project));
     if let Some(file) = &outcome.settings_file {
         let _ = writeln!(text, "  {}", shown(file, view));
     }
+    text.push_str(&exceptions_text(
+        &outcome.exceptions,
+        &outcome.skill.0,
+        view,
+    ));
     if let Some(path) = &outcome.parked_path {
         if !outcome.copies.is_empty() {
             text.push_str("The shared folder is now one copy per agent. ");
@@ -578,8 +597,9 @@ pub(super) fn turn_off_check(
     }
     if let Some(file) = &check.settings_file {
         return format!(
-            "This would turn off {skill} for {agent} in its settings: {}\n{beyond}Do it: {}\n",
+            "This would turn off {skill} for {agent} in its settings: {}\n{beyond}{}Do it: {}\n",
             shown(file, view),
+            exceptions_text(&check.exceptions, skill, view),
             command(run)
         );
     }
@@ -609,13 +629,14 @@ pub(super) fn turned_on(
 ) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let skill = &outcome.skill.0;
+    let except = SkillException::headline(&outcome.exceptions);
     let still_off = outcome.restored_path.is_some() && outcome.open_sessions.is_none();
     let verb = if still_off {
         format!("Put back the {agent} copy of {skill}, but {agent}'s settings still turn the skill off.")
     } else if outcome.event_id.is_some() {
-        format!("Turned on {skill} for {agent}.")
+        format!("Turned on {skill} for {agent}{except}.")
     } else {
-        format!("{skill} is already on for {agent}.")
+        format!("{skill} is already on for {agent}{except}.")
     };
     let place = outcome
         .restored_path
@@ -627,6 +648,7 @@ pub(super) fn turned_on(
     if outcome.event_id.is_some() && outcome.restored_path.is_none() {
         text.push_str(beyond_project(copy, in_project));
     }
+    text.push_str(&exceptions_text(&outcome.exceptions, skill, view));
     if still_off {
         let id = outcome.agent.as_str();
         let again = command(&format!("turn-on {} --agent {id}", shell_word(skill)));
@@ -639,6 +661,19 @@ pub(super) fn turned_on(
 }
 
 pub(super) fn forked(outcome: &ForkOutcome, view: &View<'_>) -> Receipt {
+    let fork = &outcome.fork;
+    if fork.linked {
+        let name = folder_name(&fork.skill_dir);
+        return Receipt::one(
+            format!(
+                "{name} now follows {} in {}, from {}. Your text is unchanged.\nTo get later changes: skill-studio fork pull {name}\n",
+                if fork.path == "." { "the root folder" } else { &fork.path },
+                fork.repo,
+                short(&fork.base_commit),
+            ),
+            Some(&outcome.event_id),
+        );
+    }
     Receipt::one(
         format!(
             "Forked {} from {}. Edit it here:\n  {}\n",
@@ -706,15 +741,21 @@ pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
     {
         let _ = writeln!(text, "{message}");
     }
+    if let Some(steps) = &outcome.dotfiles_steps {
+        let _ = writeln!(text, "\n{steps}");
+    }
     Receipt::one(text, outcome.event_id.as_ref())
 }
 
 pub(super) fn unforked(outcome: &UnforkOutcome, _view: &View<'_>) -> Receipt {
+    let name = &outcome.skill.0;
     Receipt::one(
-        format!(
-            "Reinstalled {} from its original source. It is no longer a fork.\n",
-            outcome.skill.0
-        ),
+        match outcome.owner {
+            Some(_) => {
+                format!("Reinstalled {name} from its original source. It is no longer a fork.\n")
+            }
+            None => format!("{name} no longer follows a repo. Your text is unchanged.\n"),
+        },
         Some(&outcome.event_id),
     )
 }

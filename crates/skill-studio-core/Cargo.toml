@@ -5,6 +5,7 @@ edition = "2021"
 description = "Adapter-free core for Skill Studio: scope, identity, harness facts, ports, operations, and DTOs"
 license = "MIT"
 publish = false
+autotests = false
 
 [lib]
 name = "skill_studio_core"
@@ -21,6 +22,7 @@ workspace = true
 [dependencies]
 memchr = "2"
 percent-encoding = "2"
+regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 schemars = { version = "1", features = ["chrono04"] }
@@ -32,6 +34,7 @@ serde-saphyr = { version = "2.1.1", default-features = false, features = [
   "serialize",
 ] }
 serde-value = "0.7"
+glob = "0.3.4"
 jsonc-parser = { version = "0.29", features = ["serde"] }
 toml = "1"
 toml_edit = "0.25.19"
@@ -55,3 +58,15 @@ required-features = ["testing"]
 [[example]]
 name = "perf_baseline"
 required-features = ["testing"]
+
+[[test]]
+name = "integration"
+path = "tests/integration.rs"
+
+[[test]]
+name = "codex_adapter"
+path = "tests/codex_adapter.rs"
+
+[[test]]
+name = "dry_run_fs"
+path = "tests/dry_run_fs.rs"

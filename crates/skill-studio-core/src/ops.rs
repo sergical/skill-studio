@@ -26,7 +26,7 @@ use crate::dto::{
     Issue, IssueKind, ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest,
     ParkOutcome, ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
     RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, Timing,
-    UnparkOutcome, UnparkRequest,
+    UnparkOutcome, UnparkRequest, UNREAD_SETTINGS,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::events::{EventFilter, UndoOrigin};
@@ -1011,9 +1011,9 @@ fn scan_inventory(
 
     let ScanAccum {
         mut skills,
-        observations,
-        unread_roots,
-        completeness,
+        mut observations,
+        mut unread_roots,
+        mut completeness,
         resolved_paths,
         content_cache: _,
         watched_links: _,
@@ -1051,6 +1051,7 @@ fn scan_inventory(
     // Claude Code reads the shared folder through its own links, whose
     // copies carry its setting as `disabled_by`.
     let readers: Vec<&HarnessFacts> = [
+        AgentId::CLAUDE_CODE,
         AgentId::OPEN_CODE,
         AgentId::CODEX,
         AgentId::PI,
@@ -1059,6 +1060,14 @@ fn scan_inventory(
     .into_iter()
     .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
     .collect();
+    for (_, file, why) in &disable_sources.settings.unread {
+        completeness = Completeness::Partial;
+        unread_roots.push(file.clone());
+        observations.push(Observation {
+            root: None,
+            message: format!("{UNREAD_SETTINGS}{}: {why}.", file.display()),
+        });
+    }
     for skill in skills.values_mut() {
         // An agent's setting names a skill wherever the agent reads it.
         // Its own folder got `disabled_by`; a folder it also reads, such
@@ -1067,20 +1076,20 @@ fn scan_inventory(
         for facts in &readers {
             for (index, deployment) in skill.deployments.iter().enumerate() {
                 let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
-                if !own
-                    && crate::harness::deployment_visible_to(deployment, facts)
-                    && disable_sources.settings.hides(
-                        fs,
-                        facts.id.as_str(),
-                        &skill_copy(&skill.deployments, deployment, facts),
-                    )
-                {
-                    hidden.push((index, facts.id.clone()));
+                if crate::harness::deployment_visible_to(deployment, facts) {
+                    let copy = skill_copy(&skill.deployments, deployment, facts);
+                    let settings = &disable_sources.settings;
+                    let by = settings.turned_off(fs, &facts.id, &copy);
+                    hidden.extend(by.map(|by| (index, !own, by)));
                 }
             }
         }
-        for (index, reader) in hidden {
-            skill.deployments[index].disabled_readers.push(reader);
+        for (index, is_reader, by) in hidden {
+            let copy = &mut skill.deployments[index];
+            if is_reader {
+                copy.disabled_readers.push(by.agent.clone());
+            }
+            copy.agent_settings.push(by);
         }
         for deployment in &mut skill.deployments {
             let is_global_universal = matches!(deployment.root.kind, RootKind::Universal)
@@ -1710,6 +1719,7 @@ fn scan_one_plugin_target(
                     content_fingerprint,
                     disabled_by: None,
                     disabled_readers: Vec::new(),
+                    agent_settings: Vec::new(),
                     spec_violations: violations,
                     plugin: Some(plugin_source),
                     frontmatter: facts.frontmatter,
@@ -2179,6 +2189,7 @@ fn process_entries(
         let studio_disabled = cx.forced_disabled_by == Some(DisabledBy::StudioMoved);
 
         let (owner_kind, owner_id) = classify_owner(&OwnerClassifyContext {
+            fs: cx.fs,
             home: cx.home,
             kind: &cx.target.kind,
             scope: &cx.target.scope,
@@ -2209,7 +2220,7 @@ fn process_entries(
                 &crate::harness_switch::SkillCopy {
                     dir: &skill_dir,
                     header: facts.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
-                    global: cx.target.scope == RootScope::Global,
+                    project: cx.target.scope.project(),
                     // An agent reads its own folder first.
                     one_of_several: false,
                     plugin: None,
@@ -2248,6 +2259,7 @@ fn process_entries(
             content_fingerprint,
             disabled_by,
             disabled_readers: Vec::new(),
+            agent_settings: Vec::new(),
             spec_violations: violations,
             plugin: None,
             frontmatter: facts.frontmatter,
@@ -2992,9 +3004,7 @@ impl DisableSources {
     fn read(rt: &Runtime) -> Self {
         let fs = rt.ports.fs.as_ref();
         DisableSources {
-            settings: crate::harness_switch::AgentSettings::read(fs, |file| {
-                rt.scope.global_root_path(file)
-            }),
+            settings: crate::harness_switch::AgentSettings::read(fs, &rt.scope),
             claude_enabled_plugins: read_claude_enabled_plugins(
                 fs,
                 &rt.scope.global_root_path(Path::new(".claude")),
@@ -3017,7 +3027,7 @@ pub(crate) fn skill_copy<'a>(
     crate::harness_switch::SkillCopy {
         dir: &copy.path,
         header: copy.frontmatter.as_ref().and_then(|fm| fm.name.as_deref()),
-        global: copy.root.scope == RootScope::Global,
+        project: copy.root.scope.project(),
         one_of_several: deployments.iter().any(|other| {
             other.root.scope == copy.root.scope
                 && other.root.kind != RootKind::Parked
@@ -3208,7 +3218,7 @@ fn native_disabled_by(
         AgentId::GROK_BUILD => DisabledBy::GrokConfig,
         _ => return None,
     };
-    settings.hides(fs, id.as_str(), copy).then_some(by)
+    settings.turned_off(fs, id, copy).map(|_| by)
 }
 
 /// True when `path`'s components contain a contiguous `[".agents",
@@ -3232,6 +3242,7 @@ fn path_is_under_universal_skills(path: &Path) -> bool {
 /// its freshly derived id, and its freshly computed content fingerprint),
 /// not just the root it was found in.
 struct OwnerClassifyContext<'a> {
+    fs: &'a dyn ScopeFs,
     /// Scope home, for the fork registry's default path
     /// (`<home>/.agents/skills/<name>`).
     home: &'a Path,
@@ -3267,8 +3278,8 @@ struct OwnerClassifyContext<'a> {
 /// content-matched deployment the Copy installer recorded) > `Ambiguous`
 /// (both the dotagents ledger and the skills.sh lock file claim the same
 /// name) > `Dotagents` / `WildcardDotagents` (named vs. wildcard
-/// `agents.toml` row) > `SkillsSh` > `InRepo` (a `.git` ancestor) >
-/// `Manual`.
+/// `agents.toml` row) > `SkillsSh` > `Fork` (known only from the note in its
+/// folder) > `InRepo` (a `.git` ancestor) > `Manual`.
 ///
 /// The dotagents and skills.sh ledgers only ever apply to a deployment
 /// rooted directly in the universal or parked root: a per-harness
@@ -3418,6 +3429,18 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
             cx.skill_name,
         );
         return (LifecycleOwnerKind::SkillsSh, Some(owner));
+    }
+
+    // A fork from another machine has no registry row here, only the note in
+    // its folder. It counts after the ledgers: a skill that an installer lists
+    // is no fork, its publisher shipped the note.
+    if matches!(cx.scope, RootScope::Global)
+        && !cx.is_link
+        && cx.skill_dir == cx.home.join(".agents/skills").join(cx.skill_name)
+        && crate::fork_note::read_note(cx.fs, cx.skill_dir).is_some()
+    {
+        let owner = owner_id("global", None, cx.skill_name);
+        return (LifecycleOwnerKind::Fork, Some(owner));
     }
 
     // A universal folder that no ledger names stays `Manual`: dotagents
@@ -6626,7 +6649,7 @@ fn undone_with_batch(
         || (row.kind() == Some(crate::events::EventKind::Remove)
             && row.reverted_by.is_none()
             // The remove itself recorded that nothing changed; a later edit is not its work.
-            && row.payload.get(crate::events::ROLLED_BACK_PAYLOAD_KEY).is_none()
+            && !row.changed_nothing()
             // A row this cannot read is tried, so its error is shown.
             && crate::ops_remove::removal_progress(rt, store, row)
                 .map_or(true, |progress| progress.changed))
@@ -6834,6 +6857,17 @@ fn restore_event_body(
                 format!("Event {} was already undone", target.id.0),
             ))
         }
+        crate::dto::RestoreCapability::NoInverse if target.changed_nothing() => {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "The {} of {} did not go through. {}",
+                    target.kind,
+                    target.skill,
+                    crate::events::CHANGED_NOTHING_REASON
+                ),
+            ))
+        }
         crate::dto::RestoreCapability::NoInverse | crate::dto::RestoreCapability::UnknownKind => {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
@@ -6957,6 +6991,7 @@ fn restore_event_body(
         return Err(CoreError::new(ErrorCode::Unsupported,
             "this interrupted update did not record which copies changed; keep its backups and inspect the copies"));
     }
+    crate::ops_update::refuse_undo_over_a_moved_in_skill(fs, inverse)?;
     // A save that reached the file this change displaced must be moved first.
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let repair_kind = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter);
@@ -8002,6 +8037,7 @@ fn restore_event_body(
             open_sessions: crate::ops_agent_off::after_folder_move(rt, &agent),
             agent,
             plugin: None,
+            exceptions: Vec::new(),
             on: agent_off_parked
                 .is_none_or(|parked| rt.ports.fs.symlink_metadata(&parked).is_err()),
         });
@@ -9405,9 +9441,7 @@ fn unpark_body(
         crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
             native_disabled_by(
                 fs,
-                &crate::harness_switch::AgentSettings::read(fs, |file| {
-                    rt.scope.global_root_path(file)
-                }),
+                &crate::harness_switch::AgentSettings::read(fs, &rt.scope),
                 origin_kind,
                 &crate::harness_switch::SkillCopy {
                     dir: &restored_dir,
@@ -9415,7 +9449,7 @@ fn unpark_body(
                         .frontmatter
                         .as_ref()
                         .and_then(|fm| fm.name.as_deref()),
-                    global: *origin_scope == RootScope::Global,
+                    project: origin_scope.project(),
                     plugin: None,
                     one_of_several: false,
                 },
@@ -10507,6 +10541,7 @@ mod tests {
             content_fingerprint: None,
             disabled_by: None,
             disabled_readers: Vec::new(),
+            agent_settings: Vec::new(),
             spec_violations: Vec::new(),
             plugin,
             frontmatter: None,

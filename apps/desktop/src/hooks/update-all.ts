@@ -25,6 +25,8 @@ import {
   updatePluginTargets,
 } from "../lib/skill-lifecycle-target";
 import { updateFailureText } from "../lib/skill-command-error";
+import { behindDotfiles } from "../lib/pulled-dotfiles";
+import type { BehindDotfiles } from "../lib/pulled-dotfiles";
 import type { PluginInstallUpdater, PluginUpdateTarget } from "../lib/skill-lifecycle-target";
 
 interface UpdateAllTally {
@@ -39,6 +41,8 @@ interface UpdateAllTally {
   errors: string[];
   /** Skills whose pull waits in a draft, so they did not change; set only when there are any. */
   conflicted?: string[];
+  /** Pulled skills that chezmoi still has the old version of; set only when there are any. */
+  dotfiles?: BehindDotfiles[];
   /** The skills every copy of which was updated, so their rows can say so. */
   updated: string[];
 }
@@ -225,6 +229,8 @@ export async function updateAllOutdatedSkills(
     try {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- update-all runs sequentially on purpose; concurrent `npx skills update` calls race on ~/.agents/.skill-lock.json
       const pull = await pullSkillFork(skill, pullFork, forkEdited?.fork);
+      const behind = behindDotfiles(skill.name, pull);
+      if (behind) (tally.dotfiles ??= []).push(behind);
       if (pull.draft) (tally.conflicted ??= []).push(skill.name);
       else tally.succeeded += 1;
     } catch (error) {

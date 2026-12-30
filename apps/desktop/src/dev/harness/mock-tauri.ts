@@ -143,6 +143,9 @@ interface HarnessControl {
   updateCommandsStarted(): number;
   /** Feedback reports Settings submitted, including a delivery that the harness refused. */
   feedbackSends(): string[];
+  /** Keeps each feedback send running until `releaseFeedbackSends`, so a test can act mid-send. */
+  holdFeedbackSends(): void;
+  releaseFeedbackSends(): void;
   catalogRequests(): number;
   setCatalogOnline(online: boolean): void;
   /** Keeps each update or remove command running until `releaseUpdateCommands`, so a test can act mid-command. */
@@ -150,6 +153,8 @@ interface HarnessControl {
   releaseUpdateCommands(): void;
   /** Makes a fork's pulls wait in a draft until it is resolved. */
   holdPull(skill: string, held: boolean): void;
+  /** Makes a fork's pull say that chezmoi still has the old version. */
+  keepInChezmoi(skill: string): void;
   /** Makes every removal of the skill fail with `reason`, as a folder the CLI cannot delete does.
    * With `partly`, the links to the folder are gone by then, and Undo can bring them back. */
   refuseRemoval(skill: string, reason: string, partly?: boolean): void;
@@ -245,6 +250,20 @@ const DISCOVERY_HARNESSES = HARNESS_CATALOG.flatMap((row) =>
   row.projectDiscovery ? [row.id] : [],
 );
 
+interface Gate {
+  promise: Promise<void>;
+  release: () => void;
+}
+
+/** Work that awaits `promise` stays running until the test calls `release`. */
+function closedGate(): Gate {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 /** Installs the mock Tauri IPC layer and returns the control the harness (or the marketing
  * capture page) drives it with. */
 export function installMockTauri(
@@ -320,7 +339,9 @@ export function installMockTauri(
   const parkedFrom = new Map<string, Deployment[]>();
   const askedDialogs: AskedDialog[] = [];
   const askAnswers: boolean[] = [];
-  let telemetryEnabled = false;
+  // `?usage-notice` starts as someone who turned telemetry on before it included usage counts.
+  let usageNoticeDue = new URLSearchParams(location.search).has("usage-notice");
+  let telemetryEnabled = usageNoticeDue;
   let feedbackFailOnceUsed = false;
   const feedbackSends: string[] = [];
   // `null` until the welcome screen or Settings saves a choice. The welcome
@@ -785,22 +806,22 @@ export function installMockTauri(
           : !d.plugin && d.scope === "global" && readsCopy(item, d, agent);
         if (!covered) return d;
         const config = [
-          ...(d.disabling_config_files ?? []).filter((each) => each.agent !== agent),
-          ...(off ? [{ agent, path: found.file }] : []),
+          ...(d.agent_settings ?? []).filter((each) => each.agent !== agent),
+          ...(off ? [{ agent, file: found.file }] : []),
         ];
         if (agentIdFromDeploymentLabel(d.agent) === agent) {
           return {
             ...d,
             disabled: off,
             disabled_by: off ? found.disabledBy : null,
-            disabling_config_files: config,
+            agent_settings: config,
           };
         }
         const others = (d.disabled_readers ?? []).filter((each) => each !== agent);
         return {
           ...d,
           disabled_readers: off ? [...others, agent] : others,
-          disabling_config_files: config,
+          agent_settings: config,
         };
       }),
     };
@@ -883,6 +904,7 @@ export function installMockTauri(
 
   /** Forks whose pull waits in a draft. */
   const heldPulls = new Set<string>();
+  const chezmoiSkills = new Set<string>();
 
   function updateCopy(target: z.infer<typeof lifecycleTarget>, name: string) {
     const copies = currentSnapshot.skills.find((s) => s.name === name)?.deployments ?? [];
@@ -1240,7 +1262,8 @@ export function installMockTauri(
   let updateCommandsStarted = 0;
   let catalogRequests = 0;
   let catalogOnline = true;
-  let commandGate: { promise: Promise<void>; release: () => void } | null = null;
+  let commandGate: Gate | null = null;
+  let feedbackGate: Gate | null = null;
   mockIPC(
     async (command, rawPayload) => {
       // A Stop lands at once, so it takes effect after the step the batch is on.
@@ -1444,12 +1467,21 @@ export function installMockTauri(
         case "set_telemetry_enabled":
           telemetryEnabled = z.boolean().parse(payload.enabled);
           savedTelemetryChoice = telemetryEnabled;
+          usageNoticeDue = false;
           return telemetryEnabled;
+        case "usage_notice_due":
+          return usageNoticeDue;
+        case "save_usage_notice_shown":
+          usageNoticeDue = false;
+          return undefined;
+        case "record_usage_active":
+          return undefined;
         case "feedback_available":
           return true;
         case "send_feedback": {
           const message = z.string().parse(payload.message);
           feedbackSends.push(message);
+          if (feedbackGate) await feedbackGate.promise;
           if (message.startsWith("fail once:") && !feedbackFailOnceUsed) {
             feedbackFailOnceUsed = true;
             throw new Error("Feedback could not be delivered. Try again.");
@@ -2364,7 +2396,10 @@ export function installMockTauri(
               update_commit: null,
               update_commit_at: null,
             }));
-            return { ...pull, ...commits, merged: ["SKILL.md"] };
+            const source = `${HARNESS_HOME}/.local/share/chezmoi/dot_agents/skills/${name}`;
+            const steps = `chezmoi keeps this skill in ${source}. Run:\n  chezmoi add ${HARNESS_HOME}/.agents/skills/${name}/SKILL.md`;
+            const dotfiles_steps = chezmoiSkills.has(name) ? steps : null;
+            return { ...pull, ...commits, merged: ["SKILL.md"], dotfiles_steps };
           }
           return {
             added: [],
@@ -2629,6 +2664,9 @@ export function installMockTauri(
     snapshot: () => currentSnapshot,
     publish,
     updateSkill,
+    keepInChezmoi: (skill) => {
+      chezmoiSkills.add(skill);
+    },
     holdPull: (skill, held) => {
       if (held) heldPulls.add(skill);
       else heldPulls.delete(skill);
@@ -2657,12 +2695,15 @@ export function installMockTauri(
     setCatalogOnline: (online) => {
       catalogOnline = online;
     },
+    holdFeedbackSends: () => {
+      feedbackGate = closedGate();
+    },
+    releaseFeedbackSends: () => {
+      feedbackGate?.release();
+      feedbackGate = null;
+    },
     holdUpdateCommands: () => {
-      let release = () => {};
-      const promise = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      commandGate = { promise, release };
+      commandGate = closedGate();
     },
     releaseUpdateCommands: () => {
       commandGate?.release();

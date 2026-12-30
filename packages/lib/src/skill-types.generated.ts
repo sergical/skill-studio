@@ -84,8 +84,7 @@ export type AgentIdentity = string;
  */
 export type HistoryStatus = "no_files" | "indexing" | "skipped_records" | "unreadable" | "disabled";
 /**
- * Which `OpenCode` config format is present, so a caller can tell the user
- * to hand-edit a `.jsonc` file rather than silently showing no disables.
+ * Which `OpenCode` config format is present.
  */
 export type OpencodeConfigKind = "json" | "jsonc";
 export type BackgroundWorker = "scan" | "invocations" | "update_check";
@@ -1493,13 +1492,10 @@ export interface Deployment {
    */
   disabled_readers?: string[];
   /**
-   * The agent config files that hide this skill, with the path Skill
-   * Studio actually read (honours `CODEX_HOME`, `XDG_CONFIG_HOME`). One
-   * entry per hiding agent: this deployment's own agent, or each reader
-   * listed in `disabled_readers`. The files are global, so a project row
-   * carries the global path. Empty when no setting hides the skill.
+   * As in the core's `DeploymentDto`: the agent settings that turn this
+   * copy off where it is.
    */
-  disabling_config_files?: DisablingConfigFile[];
+  agent_settings?: AgentSetting[];
   /**
    * Codex's own `agents/openai.yaml` `policy.allow_implicit_invocation`
    * value, read straight off disk - note-only, doesn't affect
@@ -1554,15 +1550,21 @@ export interface PluginInfo {
   id: string;
 }
 /**
- * One agent's config file that hides a skill. Skill Studio reads it and
- * never writes it.
+ * One agent's setting that turns a copy off where the copy is.
  */
-export interface DisablingConfigFile {
+export interface AgentSetting {
   /**
-   * Agent id as in `AgentId`, of an agent whose settings can hide a skill.
+   * The agent it is for.
    */
   agent: string;
-  path: string;
+  /**
+   * The settings file that decides.
+   */
+  file: string;
+  /**
+   * The project of the copy, when the file is not for every project.
+   */
+  project?: string | null;
 }
 /**
  * Where a parked copy came from.
@@ -1593,6 +1595,10 @@ export interface ForkInfo {
   repo: string;
   base_commit: string;
   forked_at: string;
+  /**
+   * It follows a repo but no installer put it there, so Un-fork keeps the text.
+   */
+  linked?: boolean;
 }
 /**
  * What is wrong with the skill and which agents load it, by the core
@@ -2073,6 +2079,17 @@ export interface ForkRecord {
    * changed.
    */
   base_commit: string;
+  /**
+   * When Pull last moved `base_commit`. An update check made before then
+   * compared an older version.
+   */
+  pulled_at?: string | null;
+  /**
+   * True for a skill that no installer manages and that follows this repo.
+   * `origin_tool` then only says which kind of pack lists it, and Un-fork
+   * stops following instead of reinstalling.
+   */
+  linked?: boolean;
 }
 /**
  * What changed when the saved fork, local edits and upstream were compared.
@@ -2117,6 +2134,11 @@ export interface PullResult {
    * resolved and pulled again.
    */
   draft?: PullDraft | null;
+  /**
+   * Set when the skill changed and chezmoi keeps it: the commands that bring
+   * the update into its source, and the templates to edit by hand.
+   */
+  dotfiles_steps?: string | null;
   /**
    * An already-current result, what `keep_mine` did, or a desktop editor error.
    */
@@ -3360,6 +3382,52 @@ export interface AgentOffOutcome {
     | {
         state: "restart";
       };
+  /**
+   * Where the agent's settings have the skill otherwise after this.
+   */
+  exceptions?: SkillException[];
+}
+/**
+ * Where an agent's settings have a skill otherwise than a change of it says.
+ */
+export interface SkillException {
+  /**
+   * Kebab-case harness identifier, for example `claude-code` or `opencode`.
+   *
+   * Legacy spellings are normalized at input boundaries.
+   */
+  agent: string;
+  /**
+   * The project it is about; none for everywhere, or for the home.
+   */
+  project?: string | null;
+  /**
+   * Whether it is about the home folder and every project in it.
+   */
+  in_home?: boolean;
+  /**
+   * Which of the agent's own agents it is about, such as `plan` of
+   * `OpenCode`; empty for all of them.
+   */
+  own_agents?: string[];
+  /**
+   * Whether it loads the skill there; with `own_copy`, only that no setting
+   * turns that copy off.
+   */
+  on: boolean;
+  /**
+   * It is about the project's own copy, which a change of the global one
+   * leaves as it is. Whether the agent loads that copy is not known.
+   */
+  own_copy?: boolean;
+  /**
+   * The settings file that decides; none when no rule does.
+   */
+  file?: string | null;
+  /**
+   * The file could not be read, so a rule in it is not counted.
+   */
+  unread?: boolean;
 }
 /**
  * Result of `turn_off_check`: what to show before the user confirms.
@@ -3386,6 +3454,10 @@ export interface AgentOffCheck {
    * The project the copy belongs to, when it is a project copy.
    */
   project: string | null;
+  /**
+   * Where the agent's settings have the skill otherwise after this.
+   */
+  exceptions?: SkillException[];
 }
 /**
  * Why `turn_off_for_agent` would write nothing.
@@ -3437,6 +3509,10 @@ export interface AgentOnOutcome {
    * the skill was already on, or the agent's settings still turn it off.
    */
   open_sessions: OpenSessions | null;
+  /**
+   * Where the agent's settings have the skill otherwise after this.
+   */
+  exceptions?: SkillException[];
 }
 /**
  * Result of `restore_event`.
@@ -3517,6 +3593,10 @@ export interface AgentSwitched {
     | {
         state: "restart";
       };
+  /**
+   * Where the agent's settings have the skill otherwise after this.
+   */
+  exceptions?: SkillException[];
 }
 /**
  * Result of `remove`.

@@ -17,7 +17,7 @@ export function mockRequirements(search: string): RequirementCheck[] {
   );
   const node: RequirementCheck = missing.has("node")
     ? { ...NODE, state: "missing", fix: NODE_MISSING }
-    : { ...NODE, state: "ready", version: "22.11.0" };
+    : { ...NODE, state: "ready", version: "22.20.0" };
   const git: RequirementCheck = missing.has("git")
     ? { ...GIT, state: "missing", fix: GIT_MISSING }
     : { ...GIT, state: "ready", version: "2.47.1" };

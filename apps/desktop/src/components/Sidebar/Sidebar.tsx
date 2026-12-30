@@ -452,7 +452,7 @@ export function Sidebar({
     <nav className="flex w-60 shrink-0 flex-col overflow-hidden">
       {/* The top row lines up with the page header: 9px down (the window's 8px inset plus the
           page panel's 1px border) and 44px tall. The window's traffic lights sit at its left
-          (`trafficLightPosition` in tauri.conf.json), so the title starts after them. Full screen
+          (`window_buttons.rs` centers them on this row), so the title starts after them. Full screen
           hides them, so there the title starts at the nav's left edge. The row's empty space drags
           the window. */}
       <div data-tauri-drag-region className="shrink-0 pt-[9px]">

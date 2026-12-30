@@ -19,6 +19,8 @@
 mod atomic_file;
 pub mod skills;
 pub mod timing_log;
+#[cfg(target_os = "macos")]
+mod window_buttons;
 
 use std::path::Path;
 
@@ -345,6 +347,13 @@ pub fn run() {
                 .windows
                 .first()
                 .ok_or("tauri.conf.json declares no main window")?;
+            // Set in the config, because the builder's own setter reaches only
+            // the web view, and the window loses the position after full screen.
+            #[cfg(target_os = "macos")]
+            let window_config = &tauri::utils::config::WindowConfig {
+                traffic_light_position: window_buttons::position(),
+                ..window_config.clone()
+            };
             tauri::WebviewWindowBuilder::from_config(app.handle(), window_config)?
                 .on_new_window(|url, _features| route_new_window(&url))
                 .build()?;
@@ -481,6 +490,9 @@ pub fn run() {
             skills::telemetry_commands::get_saved_telemetry_choice,
             skills::telemetry_commands::get_telemetry_enabled,
             skills::telemetry_commands::set_telemetry_enabled,
+            skills::telemetry_commands::usage_notice_due,
+            skills::telemetry_commands::save_usage_notice_shown,
+            skills::telemetry_commands::record_usage_active,
             skills::telemetry_commands::feedback_available,
             skills::telemetry_commands::send_feedback,
             skills::telemetry_commands::get_webview_telemetry,

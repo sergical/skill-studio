@@ -46,10 +46,10 @@ fn project_names<'a>(rt: &Runtime, more: impl IntoIterator<Item = &'a Path>) -> 
     ProjectNames::for_paths(&paths)
 }
 
-/// The note a read gives when its scan could not read every skill folder,
-/// so a skill missing from the answer may still be installed.
+/// The note a read gives when its scan could not read everything, so a skill
+/// missing from the answer may still be installed.
 const SKILL_FOLDERS_UNREAD: &str =
-    "Some skill folders could not be read, so skills in them are missing from this answer.";
+    "Some skill folders or settings files could not be read, so this answer may miss skills. A scan names them.";
 
 fn invalid(message: impl Into<String>) -> CoreError {
     CoreError::new(ErrorCode::InvalidRequest, message.into())
@@ -162,9 +162,7 @@ pub fn usage_answer(
         .collect();
     let mut notes = crate::usage_report::history_notes(&report.history_status, &rt.ports.catalog);
     let mut partial = report.partial;
-    if inventory.completeness == skill_studio_core::dto::Completeness::Partial {
-        notes.push(SKILL_FOLDERS_UNREAD.to_owned());
-    }
+    notes.extend(inventory.unread_notes());
     let window_since = filter
         .since
         .unwrap_or_else(|| filter.until.unwrap_or(now) - chrono::Duration::days(days.into()));

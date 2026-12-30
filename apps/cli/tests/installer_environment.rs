@@ -1,7 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 
 use serde_json::json;
 use std::path::{Path, PathBuf};
@@ -240,4 +239,131 @@ fn cli_default_home_preserves_npm_and_git_overrides_or_names_the_lost_config() {
 #[test]
 fn mcp_default_home_preserves_npm_and_git_overrides_or_names_the_lost_config() {
     poisoned_installer("mcp", false);
+}
+
+/// Adds a skill in a home that holds `copies` of the skills CLI (folder names
+/// under the data folder) and says which program installed it.
+fn installed_by(copies: &[&str]) -> String {
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink(executable("node"), bin.join("node")).unwrap();
+    let installer = |name: &str| {
+        format!(
+            r#"import {{ mkdirSync, writeFileSync }} from "node:fs";
+const skill = `${{process.env.HOME}}/.agents/skills/gamma`;
+mkdirSync(skill, {{ recursive: true }});
+writeFileSync(`${{skill}}/SKILL.md`, "---\nname: gamma\ndescription: probe\n---\n");
+writeFileSync(`${{process.env.HOME}}/installed-by`, `{name} ${{process.argv[2]}}`);
+"#
+        )
+    };
+    for copy in copies {
+        let entry = home
+            .path()
+            .join(".skill-studio/skills-cli")
+            .join(copy)
+            .join(skill_studio_core::skills_cli_agents::SKILLS_CLI_ENTRY);
+        let code = entry.parent().unwrap().with_file_name("dist");
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(&code).unwrap();
+        std::fs::write(code.join("cli.mjs"), installer(copy)).unwrap();
+        std::fs::write(entry, "import \"../dist/cli.mjs\";\n").unwrap();
+    }
+    std::fs::write(home.path().join("npx.mjs"), installer("npx")).unwrap();
+    let npx = "#!/bin/sh\nexec node \"$HOME/npx.mjs\" \"$@\"\n";
+    std::fs::write(bin.join("npx"), npx).unwrap();
+    std::fs::set_permissions(
+        bin.join("npx"),
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    let env = [(
+        "PATH".to_string(),
+        format!("{}:/usr/bin:/bin", bin.display()),
+    )];
+    let args = [
+        "add",
+        "owner/repo",
+        "--method",
+        "skills-sh",
+        "--name",
+        "gamma",
+    ];
+    let result = headless::cli_with_env(home.path(), &args, &env);
+    assert_eq!(result["status"], "ok", "{result}");
+    std::fs::read_to_string(home.path().join("installed-by")).unwrap()
+}
+
+#[test]
+fn install_runs_skill_studios_own_skills_cli_or_starts_npx_without_need() {
+    let pinned = skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE;
+    assert_eq!(installed_by(&[pinned]), format!("{pinned} add"));
+}
+
+#[test]
+fn install_uses_npx_without_the_pinned_copy_or_runs_another_version() {
+    let pinned = skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE;
+    assert_eq!(installed_by(&["skills@0.0.1"]), format!("npx {pinned}"));
+}
+
+/// Flow: `COPILOT_HOME` moves Copilot's folder, and it has a skill that the
+/// person wrote. An update runs dotagents, which deletes the shared skill of
+/// that name and moves the skills in Copilot's folder to the shared one. The
+/// person undoes the update. Once with `--home`, and once without.
+/// Expectation: the person's skill is still there with its text. With `--home`
+/// dotagents does not touch a folder outside of it.
+/// Failure: dotagents empties another folder than Skill Studio looked in, so
+/// undo writes the old package over what the person wrote.
+#[cfg(unix)]
+#[test]
+fn undoing_a_dotagents_update_keeps_a_skill_from_the_folder_that_copilot_home_names() {
+    const NPX: &str = r#"#!/bin/sh
+own="${COPILOT_HOME:-$HOME/.copilot}/skills"
+shared="$HOME/.agents/skills"
+/bin/rm -r "$shared/alpha"
+echo > "$HOME/.agents/agents.lock"
+[ -d "$own" ] || exit 0
+/bin/mv "$own"/* "$shared"
+/bin/rmdir "$own"
+/bin/ln -s "$shared" "$own"
+"#;
+    for scoped in [false, true] {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let home = root.join("home");
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let skill = |text: &str| format!("---\nname: alpha\ndescription: Test.\n---\n{text}\n");
+        write("home/.agents/skills/alpha/SKILL.md", &skill("Package."));
+        write("copilot/skills/alpha/SKILL.md", &skill("Mine."));
+        write(
+            "home/.agents/agents.toml",
+            "version = 1\nagents = [\"copilot\"]\n\n[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\n",
+        );
+        write(
+            "home/.agents/agents.lock",
+            "version = 1\n\n[skills.alpha]\nsource = \"o/r\"\n",
+        );
+        write("bin/npx", NPX);
+        let npx = root.join("bin/npx");
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(npx, mode).unwrap();
+        let env = [
+            ("PATH", root.join("bin")),
+            ("COPILOT_HOME", home.join("../copilot")),
+        ]
+        .map(|(name, path)| (name.to_string(), path.display().to_string()));
+        let update = ["update", "--all", "--overwrite-edits"];
+        let updated = headless::cli_request(&home, &update, &env, scoped);
+        let lock = std::fs::read_to_string(home.join(".agents/agents.lock")).unwrap();
+        assert_eq!(lock, "\n", "dotagents did not run: {updated}");
+        headless::cli_request(&home, &["undo"], &env, scoped);
+
+        let mine = std::fs::read_to_string(root.join("copilot/skills/alpha/SKILL.md"));
+        assert_eq!(mine.unwrap(), skill("Mine."), "{scoped}: {updated}");
+    }
 }

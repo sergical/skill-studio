@@ -6,15 +6,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## Unreleased
 
+### Added
+
+- A fork remembers where it came from in its own folder, in a small `.skill-upstream.json` file. Copy the folder to another computer, for example with your dotfiles, and the skill is a fork there too, with its updates.
+- A skill you wrote or copied can take updates from any GitHub repo, also when it has another name there: `skill-studio fork my-review --from owner/repo/skills/code-review`. Your text stays as it is, and later changes there arrive with `fork pull`. Agents do the same with `from` on the `fork` MCP tool.
+- When chezmoi manages a fork, pulling its updates says what to change in your dotfiles, so the next `chezmoi apply` does not put the old text back. The app offers a prompt for your agent; the CLI and MCP print the commands.
+
 ### Changed
 
 - Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.
+- Installing, updating and removing skills.sh skills starts about half a second sooner. The app and the MCP server download the `skills` tool from npm once and run that copy instead of starting `npx` each time. `SKILL_STUDIO_AUTO_UPDATE=0` stops the download; a copy that is already there is still used.
 - In the app, a skill you remove leaves the list as soon as you confirm, and the work goes on behind the page. Removing several skills at once is one step instead of one per skill. A message says when it is done and offers Undo; a skill that could not be removed comes back, with the reason.
+- Skill Studio uses version 1.12.2 of the `skills` tool, up from 1.8.1. It fixes security problems in how downloads are unpacked. The tool refuses to update a skill from a public GitHub repo when skills.sh answers that the skill is a critical security risk; it does not ask when you turned its telemetry off. Adding a skills.sh skill by a pattern such as `core-*` is refused: name each skill. A skills.sh skill for Grok Build now goes in the shared `.agents/skills` folder, which Grok reads. Removing a skill no longer deletes a separate copy in the folder of an agent that reads the shared one, such as Cursor or Grok Build; the copy stays on the skill's page.
 
 ### Fixed
 
 - `skill-studio pack update` and the MCP `update` tool no longer replace an edit you save while they check for edits. They now look for edits after they record the folders, as the app does.
+- Pulling a fork's updates says "Already up to date" when only other skills in its repo changed. Before, it said it had pulled, with 0 changed, and added an entry to Activity.
+- An update that fails and changes nothing, for example with no network, no longer offers Undo. Before, Undo refused and said the file had changed. `skill-studio undo` now takes back the last change before it.
 - The app asks before an update replaces your edits in a dotagents skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
+- Skill Studio reads the settings a repo has for Claude Code, OpenCode and pi. It shows a repo's own copy as off when they turn it off, `show` names the agent and the file, and a turn-off, turn-on or undo names each repo where it does not hold. For Claude Code that includes `.claude/settings.local.json` of the main checkout, also in a folder below it or in a git worktree.
+- Skill Studio reads the patterns in pi's `skills` list as pi does: `*` stays in one folder, and `**/` can stand for none. When you turn off a global copy for pi, the answer names each repo that has its own copy, which this does not turn off.
+- A settings file that Skill Studio cannot read is named, in the scan, in `show` and in the answer to a turn-off or turn-on. A file that starts with a byte-order mark is read. Before, Skill Studio left both out without a word. A repo, or a folder in it that you work in, is listed also when all it has is a setting about skills or about one of OpenCode's agents.
+- Skill Studio reads OpenCode's rules about skills as OpenCode does: rules for one of its agents, such as Build, `opencode.json` files in the folders above a project, both permission formats, `opencode.jsonc`, and `.opencode` folders. When you turn a skill off or on, Skill Studio names each repo and each OpenCode agent where that does not hold, and the file that decides. Before, it could say "Turned off" while OpenCode still loaded the skill.
+- A skill goes off for OpenCode also when your settings are in `opencode.jsonc`: Skill Studio writes an `opencode.json` beside it and leaves your file as it is. It refuses only when rules in other files would win everywhere, and names those files.
+- Undo of a turn-off or turn-on says what the agent does now. Before, it said "Off from the next message" also when a rule you added since kept the skill on.
 - Grok Build counts as reading Cursor's skill folders, `~/.cursor/skills` and a project's `.cursor/skills`, as it does. A global skill that is only there can go off for Grok Build in its own settings. Turning it off for Cursor alone now says that Grok Build reads it too; before, it took the skill from both.
 - An update keeps the manual or automatic setting you chose for a skill. Before, the update skipped the skill as edited, or put the setting back to the author's. A dotagents skill with a changed setting also held back all the others. One undo takes back the update and the setting.
 - Undo of a manual or automatic setting also removes the empty `agents` folder that the setting made. The folder counted as a change to the skill, so Undo of an earlier update refused.
@@ -22,6 +38,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A skill counts as removed only when its folder, agent copies, links and lock row are all gone. Before, a copy that `npx skills` could not delete was missed.
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.
 - Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
+- Undo of a dotagents update keeps the skills that dotagents moved from an agent's own folder to the shared one. Before, Undo deleted them, and only Redo brought them back. When dotagents moved one to the place of an old skill that it deleted, Undo now stops and asks you to move or rename yours first. Before, it wrote the old skill over it.
 
 ## v0.5.6
 

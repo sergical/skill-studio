@@ -4,8 +4,7 @@
 //! Short answers: one call gives an agent the answer, not the raw data to
 //! filter. The CLI and the MCP server must return the same answer.
 
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 use headless::run_printed;
 
 use serde_json::json;
@@ -459,7 +458,7 @@ fn an_unknown_view_field_is_refused_on_the_cli_and_mcp() {
     let home = tempfile::tempdir().unwrap();
     write_skill(&home.path().join(".agents/skills"), "alpha", "Body.");
 
-    let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
+    let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home.path())
         .args(["library", "--fields", "nope", "--json", "--home"])
         .arg(home.path())
         .env("SKILL_STUDIO_TELEMETRY", "0")
@@ -688,7 +687,7 @@ fn doctor_conflicts_and_extras_answers_stay_bounded() {
 
 /// What a person sees: `args` without `--json`, on `home`.
 fn text(home: &Path, args: &[&str]) -> String {
-    let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home)
+    let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home)
         .args(args)
         .args(["--home", home.to_str().unwrap()])
         .env("HOME", home)
@@ -813,6 +812,35 @@ fn skill_studio_alone_counts_like_the_commands_it_points_to() {
     assert!(unread.contains("cut.jsonl"), "{many}\n{unread}");
 }
 
+/// Flow: `show` on a skill that only one repo has, which that repo's own pi
+/// settings turn off.
+/// Expectation: it names pi and the file, as `scan` does, also a file it cannot
+/// read.
+/// Failure means a person reads "off for an agent" and has to search for which
+/// agent and where.
+#[test]
+fn show_names_the_agent_and_the_file_that_turn_a_repos_copy_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let repo = home.join("work");
+    write_skill(&repo.join(".agents/skills"), "helper", "Body.");
+    std::fs::create_dir_all(repo.join(".pi")).unwrap();
+    std::fs::write(repo.join(".pi/settings.json"), r#"{"skills":["!helper"]}"#).unwrap();
+    let said = text(
+        &home,
+        &["show", "helper", "--project", repo.to_str().unwrap()],
+    );
+    let expected = "work/.pi/settings.json turns it off for pi.";
+    assert!(said.contains(expected), "{said}");
+
+    // The file is cut off: `show` names it too.
+    std::fs::write(repo.join(".pi/settings.json"), r#"{"skills":["!hel"#).unwrap();
+    let args = ["show", "helper", "--project", repo.to_str().unwrap()];
+    let answer = headless::cli(&home, &args);
+    let notes = answer["data"]["notes"].to_string();
+    assert!(notes.contains("work/.pi/settings.json"), "{answer}");
+}
+
 /// Flow: `show` on a skill that was used, that another skill names and that
 /// the user parked with a third one, then the undo command it prints, then
 /// `show` again. Then an edit after a change.
@@ -909,7 +937,7 @@ fn a_mistyped_skill_gets_the_right_name_and_never_all_is_well() {
         ),
         (&["outdated", "--skill", "hepler"], false),
     ] {
-        let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args(args)
             .args(["--home", home.to_str().unwrap()])
             .env("SKILL_STUDIO_TELEMETRY", "0")
@@ -1050,7 +1078,7 @@ fn a_partial_scan_is_not_a_clean_answer() {
         "listing",
         "sessions",
     ] {
-        let output = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+        let output = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
             .args([command, "--scan-budget-ms", "0", "--home"])
             .arg(&home)
             .output()

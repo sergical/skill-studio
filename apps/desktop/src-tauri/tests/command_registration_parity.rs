@@ -69,13 +69,18 @@ fn frontend_callers(skill_api_ts: &str) -> BTreeSet<String> {
 }
 
 /// Commands with a real frontend caller that deliberately isn't
-/// `callCommand` in `skill-api.ts`. `get_webview_telemetry` and
-/// `send_webview_envelope` are called from `webview-telemetry.ts` through a
-/// bare `invoke` instead: `callCommand` wraps each call in an `ipc` span, and
-/// a span around the Sentry transport would make each sent envelope start
-/// another one. Keep this list to exactly that kind of documented exception,
+/// `callCommand` in `skill-api.ts`. They are called from
+/// `webview-telemetry.ts` through a bare `invoke` instead, because
+/// `callCommand` wraps each call in an `ipc` span. A span around the Sentry
+/// transport would make each sent envelope start another one, and a span
+/// around `record_usage_active` would report use of the app before the person
+/// answered the usage counts notice. Keep this list to exactly that kind of documented exception,
 /// not a general escape hatch.
-const NON_SKILL_API_CALLERS: &[&str] = &["get_webview_telemetry", "send_webview_envelope"];
+const NON_SKILL_API_CALLERS: &[&str] = &[
+    "get_webview_telemetry",
+    "record_usage_active",
+    "send_webview_envelope",
+];
 
 #[test]
 fn command_registration_matches_frontend_caller_count_or_names_the_orphan() {

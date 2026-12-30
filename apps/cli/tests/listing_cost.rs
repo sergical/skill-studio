@@ -1,9 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
-use headless::test_home;
+use crate::test_home;
 
-#[allow(dead_code)]
-#[path = "support/headless.rs"]
-mod headless;
+use crate::headless;
 
 #[test]
 fn doctor_listing_cost_warns_and_names_top_skills_or_counts_manual_and_parked_skills() {

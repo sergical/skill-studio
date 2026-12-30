@@ -1,6 +1,10 @@
 {
   "crates/skill-studio-core/schema/agent_off_check.schema.json": {
     "$defs": {
+      "AgentIdentity": {
+        "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+        "type": "string"
+      },
       "AgentOffRefusal": {
         "description": "Why `turn_off_for_agent` would write nothing.",
         "properties": {
@@ -17,6 +21,60 @@
         "required": [
           "reason",
           "off_everywhere"
+        ],
+        "type": "object"
+      },
+      "SkillException": {
+        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent."
+          },
+          "file": {
+            "description": "The settings file that decides; none when no rule does.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
+            "type": "boolean"
+          },
+          "own_agents": {
+            "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "The project it is about; none for everywhere, or for the home.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent",
+          "on"
         ],
         "type": "object"
       },
@@ -44,6 +102,13 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Result of `turn_off_check`: what to show before the user confirms.",
     "properties": {
+      "exceptions": {
+        "description": "Where the agent's settings have the skill otherwise after this.",
+        "items": {
+          "$ref": "#/$defs/SkillException"
+        },
+        "type": "array"
+      },
       "git_tracked": {
         "description": "The shared folder's `park_check` answer: git tracks it, so the move\nshows as deleted files. `None` when git could not be asked.",
         "type": [
@@ -165,6 +230,60 @@
           }
         ]
       },
+      "SkillException": {
+        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent."
+          },
+          "file": {
+            "description": "The settings file that decides; none when no rule does.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
+            "type": "boolean"
+          },
+          "own_agents": {
+            "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "The project it is about; none for everywhere, or for the home.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent",
+          "on"
+        ],
+        "type": "object"
+      },
       "SkillName": {
         "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
         "type": "string",
@@ -211,6 +330,13 @@
       "event_id": {
         "$ref": "#/$defs/EventId",
         "description": "The one event Activity can undo. For a split, it puts the shared\nfolder back and removes the per-agent copies and the parked copy."
+      },
+      "exceptions": {
+        "description": "Where the agent's settings have the skill otherwise after this.",
+        "items": {
+          "$ref": "#/$defs/SkillException"
+        },
+        "type": "array"
       },
       "open_sessions": {
         "$ref": "#/$defs/OpenSessions",
@@ -357,6 +483,60 @@
           }
         ]
       },
+      "SkillException": {
+        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent."
+          },
+          "file": {
+            "description": "The settings file that decides; none when no rule does.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
+            "type": "boolean"
+          },
+          "own_agents": {
+            "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "The project it is about; none for everywhere, or for the home.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent",
+          "on"
+        ],
+        "type": "object"
+      },
       "SkillName": {
         "description": "Lexical skill name: the directory name that holds `SKILL.md`.\n\nInvariant: two deployments with the same `SkillName` are the same skill,\neven when their bytes differ. A symlink alias with another name is another\nskill.",
         "type": "string",
@@ -380,6 +560,13 @@
           }
         ],
         "description": "The event Activity can undo. `None` when the skill was already on."
+      },
+      "exceptions": {
+        "description": "Where the agent's settings have the skill otherwise after this.",
+        "items": {
+          "$ref": "#/$defs/SkillException"
+        },
+        "type": "array"
       },
       "open_sessions": {
         "anyOf": [
@@ -1025,6 +1212,33 @@
         "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
         "type": "string"
       },
+      "AgentSetting": {
+        "description": "One agent's setting that turns a copy off where the copy is.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent it is for."
+          },
+          "file": {
+            "description": "The settings file that decides.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "project": {
+            "description": "The project of the copy, when the file is not for every project.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "agent",
+          "file"
+        ],
+        "type": "object"
+      },
       "BackingRelationship": {
         "description": "How a deployment is wired to its bytes.",
         "oneOf": [
@@ -1088,6 +1302,13 @@
       "DeploymentDto": {
         "description": "One installed copy or link of a skill.\n\nInvariant: `harness` is an [`AgentId`] or `None` for the universal and\nparked roots; it is never a display string. `plugin` is `Some` exactly\nwhen `root.kind` is [`crate::identity::RootKind::PluginCache`].",
         "properties": {
+          "agent_settings": {
+            "description": "The agents' settings that turn this copy off where it is.",
+            "items": {
+              "$ref": "#/$defs/AgentSetting"
+            },
+            "type": "array"
+          },
           "backing": {
             "$ref": "#/$defs/BackingRelationship",
             "description": "How the bytes are backed."
@@ -3137,6 +3358,10 @@
             "description": "RFC 3339 creation time.",
             "type": "string"
           },
+          "linked": {
+            "description": "True for a skill that no installer manages and that follows this repo.\n`origin_tool` then only says which kind of pack lists it, and Un-fork\nstops following instead of reinstalling.",
+            "type": "boolean"
+          },
           "origin_source": {
             "description": "The exact source string the owning CLI would reinstall from -\n`agents.lock`'s `source` for dotagents, the lock file's `source` for\nskills.sh.",
             "type": "string",
@@ -3150,6 +3375,13 @@
             "description": "Skill folder relative to the Git repository root.",
             "type": "string",
             "x-untrusted": true
+          },
+          "pulled_at": {
+            "description": "When Pull last moved `base_commit`. An update check made before then\ncompared an older version.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "repo": {
             "description": "Git source, or a GitHub slug for desktop-created records.",
@@ -4015,6 +4247,33 @@
         "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
         "type": "string"
       },
+      "AgentSetting": {
+        "description": "One agent's setting that turns a copy off where the copy is.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent it is for."
+          },
+          "file": {
+            "description": "The settings file that decides.",
+            "type": "string",
+            "x-untrusted": true
+          },
+          "project": {
+            "description": "The project of the copy, when the file is not for every project.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          }
+        },
+        "required": [
+          "agent",
+          "file"
+        ],
+        "type": "object"
+      },
       "BackingRelationship": {
         "description": "How a deployment is wired to its bytes.",
         "oneOf": [
@@ -4078,6 +4337,13 @@
       "DeploymentDto": {
         "description": "One installed copy or link of a skill.\n\nInvariant: `harness` is an [`AgentId`] or `None` for the universal and\nparked roots; it is never a display string. `plugin` is `Some` exactly\nwhen `root.kind` is [`crate::identity::RootKind::PluginCache`].",
         "properties": {
+          "agent_settings": {
+            "description": "The agents' settings that turn this copy off where it is.",
+            "items": {
+              "$ref": "#/$defs/AgentSetting"
+            },
+            "type": "array"
+          },
           "backing": {
             "$ref": "#/$defs/BackingRelationship",
             "description": "How the bytes are backed."
@@ -7257,6 +7523,14 @@
         "type": "array",
         "x-untrusted": true
       },
+      "dotfiles_steps": {
+        "description": "Set when the skill changed and chezmoi keeps it: the commands that bring\nthe update into its source, and the templates to edit by hand.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true
+      },
       "draft": {
         "anyOf": [
           {
@@ -8114,6 +8388,13 @@
             "$ref": "#/$defs/AgentIdentity",
             "description": "The agent."
           },
+          "exceptions": {
+            "description": "Where the agent's settings have the skill otherwise after this.",
+            "items": {
+              "$ref": "#/$defs/SkillException"
+            },
+            "type": "array"
+          },
           "on": {
             "description": "Whether the skill is on for it now.",
             "type": "boolean"
@@ -8203,6 +8484,60 @@
             "type": "object"
           }
         ]
+      },
+      "SkillException": {
+        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent."
+          },
+          "file": {
+            "description": "The settings file that decides; none when no rule does.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
+            "type": "boolean"
+          },
+          "own_agents": {
+            "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "The project it is about; none for everywhere, or for the home.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent",
+          "on"
+        ],
+        "type": "object"
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -9591,15 +9926,22 @@
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "The reinstall that can be undone to recover the user's editable copy.",
+    "description": "The change that can be undone to recover the user's editable copy.",
     "properties": {
       "event_id": {
         "$ref": "#/$defs/EventId",
         "description": "Activity event that can put the fork and local files back."
       },
       "owner": {
-        "$ref": "#/$defs/OriginTool",
-        "description": "The installer that manages the skill again."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OriginTool"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The installer that manages the skill again. Absent for a skill that only\nfollowed a repo: it keeps its text and takes no more updates."
       },
       "skill": {
         "$ref": "#/$defs/SkillName",
@@ -9608,8 +9950,7 @@
     },
     "required": [
       "event_id",
-      "skill",
-      "owner"
+      "skill"
     ],
     "title": "UnforkOutcome",
     "type": "object"

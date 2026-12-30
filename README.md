@@ -38,8 +38,9 @@ core.
 ## Install
 
 Skill Studio needs a Mac (macOS 13 or later for the app), and for most jobs
-Node.js 18 or later, Git, a signed-in GitHub CLI (`gh`), and network access to
-npm and GitHub. The app's welcome screen and `skill-studio doctor` check each
+Node.js 22.20 or later, Git, a signed-in GitHub CLI (`gh`), and network access
+to npm and GitHub. The CLI and MCP server start on Node.js 18 or later, but
+adding, updating and removing skills.sh skills needs 22.20. The app's welcome screen and `skill-studio doctor` check each
 one and say how to fix what is missing. See
 [machine requirements](docs/capabilities.md) for what each feature needs.
 
@@ -50,9 +51,10 @@ Download the DMG for
 or [Intel](https://github.com/sergical/skill-studio/releases/latest/download/Skill-Studio-intel.dmg).
 The app needs macOS 13 or later and updates itself.
 
-Crash reports and performance timings exclude skill names, files and paths.
-With telemetry on, agents can send written feedback through Sentry without a
-separate prompt. Turn both off on the first screen or in **Settings > Telemetry**.
+With telemetry on, Skill Studio sends crash reports, performance timings and
+anonymous usage counts. They have no ID and exclude skill names, contents,
+files, paths, project names and prompts. Agents can also send written feedback
+through Sentry without a separate prompt. Turn both off on the first screen or in **Settings > Telemetry**.
 You can still [send a message from Settings](packages/marketing/src/docs/content/privacy.md#feedback-you-send).
 
 ### CLI
@@ -122,7 +124,7 @@ Cursor, VS Code, Gemini CLI, Claude Desktop and other clients: see the
 
 - [Node.js](https://nodejs.org/) ^22.18 or >=24.11 (the Vite 8 and Babel 8
   toolchain needs this range)
-- [pnpm](https://pnpm.io/) 12.28.0 (pinned in `packageManager` in `package.json`;
+- [pnpm](https://pnpm.io/) 12.30.1 (pinned in `packageManager` in `package.json`;
   enable it with `corepack enable`)
 - [Rust](https://rustup.rs/) 1.95.0
 - [Tauri prerequisites](https://tauri.app/start/prerequisites/)

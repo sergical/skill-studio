@@ -219,7 +219,7 @@ fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
             .filter(|reader| Some(*reader) != dto.harness.as_ref())
             .map(|reader| reader.as_str().to_string())
             .collect(),
-        disabling_config_files: Vec::new(),
+        agent_settings: dto.agent_settings.clone(),
         codex_implicit_invocation: None,
         shared_via_whole_dir_link: dto.shared_via_whole_dir_link,
         spec_violations: dto.spec_violations.clone(),
@@ -572,6 +572,7 @@ mod tests {
             content_fingerprint: None,
             disabled_by: None,
             disabled_readers: Vec::new(),
+            agent_settings: Vec::new(),
             spec_violations: Vec::new(),
             plugin: None,
             frontmatter: None,

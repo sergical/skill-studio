@@ -1,6 +1,6 @@
 # Launch monitoring
 
-[Skill Studio launch dashboard](https://sergtech.sentry.io/dashboards/10949005/) covers the four Skill Studio projects in production. It shows crash-free sessions, errors per minute, p75 and p95 latency for user operations, MCP calls and child processes, npx failure rate, time to usable inventory, and MCP response sizes. Empty widgets need traffic on a version that emits their signal. The [dashboard definition](observability/launch-dashboard.json) can be reapplied with `sentry api /organizations/sergtech/dashboards/10949005/ -X PUT --input docs/observability/launch-dashboard.json`.
+[Skill Studio launch dashboard](https://sergtech.sentry.io/dashboards/10949005/) covers the four Skill Studio projects in production. It shows crash-free sessions, errors per minute, p75 and p95 latency for user operations, MCP calls and child processes, npx and skills CLI failure rate, time to usable inventory, and MCP response sizes. Empty widgets need traffic on a version that emits their signal. The [dashboard definition](observability/launch-dashboard.json) can be reapplied with `sentry api /organizations/sergtech/dashboards/10949005/ -X PUT --input docs/observability/launch-dashboard.json`.
 
 ## Coverage
 
@@ -22,6 +22,16 @@ CLI and MCP telemetry is on when no choice is saved. A saved off, `SKILL_STUDIO_
 The marketing site counts clicks in `skill_studio.site.download` (`chip`: `apple_silicon` or `intel`) and `skill_studio.site.copy_command` (`command`: `trial_prompt`, `cli_demo`, `listing`, `mcp_setup_prompt`, `docs_code` or `docs_prompt`). They count clicks, not finished downloads or people.
 
 Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DSN` from GitHub repository variables. Local builds accept the same variables at runtime. Marketing uses `VITE_SENTRY_DSN` at build time and a matching `SENTRY_DSN` in its tunnel Worker. The API Worker reads its own `SENTRY_DSN` binding. Debug-file uploads use a separate auth token.
+
+### Usage counts
+
+`skill_studio.usage.week_active` counts each surface once per week (Monday, UTC), after a CLI command, an MCP tool call, or a click or key press in the app. Attributes: `surface`, `weeks_since_first_use` (`0`, `1`, `2`, `3`, `4-7`, `8+`), `first_this_week` and `internal`. There is no ID: the Mac keeps its first week in `usage.json` in the data folder and sends only the distance to it. Each count has a trace of its own, so a query cannot join it to the command that caused it. Its time, release and architecture are still visible, as for any metric.
+
+- Active Macs in a week: sum where `first_this_week` is true.
+- Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.
+- Leave out our own Macs: filter `internal` to false. Run `skill-studio telemetry internal` once on each Mac of someone who works on Skill Studio. It is hidden from `--help`.
+- The first week of a Mac that used Skill Studio before counts existed comes from the creation date of its data folder.
+- Homes under the system's temporary folder, CLI runs with `--home` or `--fixture`, and MCP servers with `SKILL_STUDIO_HOME` or `SKILL_STUDIO_FIXTURE` send no counts.
 
 ## Alerts
 
@@ -64,3 +74,7 @@ The CLI also installed a local test skill and tried an offline source. Both call
 ### Production marketing maps
 
 The Vite client build reads `SENTRY_AUTH_TOKEN` from **Workers Builds → skill-studio-site → production build environment**. This is a build secret: an organization token, since declaring the code mapping needs `org:ci`. Without it the production build fails. The [marketing source maps](https://sergtech.sentry.io/settings/projects/skill-studio-marketing/source-maps/) had zero bundles before the browser smoke test and one test bundle afterward. After the next production deploy, run `sentry api /projects/sergtech/skill-studio-marketing/files/artifact-bundles/ | jq length`: look for an increased count and a new bundle matching that deploy's commit or debug IDs.
+
+### Marketing site preview builds
+
+Cloudflare builds a site preview when a push changes `packages/marketing/`, the root `package.json`, `pnpm-lock.yaml` or `pnpm-workspace.yaml`. It also builds one for any push of 20 or more commits, [whatever the paths](https://developers.cloudflare.com/workers/ci-cd/builds/build-watch-paths/). The path setting is in Cloudflare: **skill-studio-site → Settings → Build → Build watch paths**. A push that merges `main` into a branch counts as changing the site if main's new commits did, so a PR that never touched the site can still get a preview comment. [#1161](https://github.com/sergical/skill-studio/pull/1161) removes the job that makes those merges automatically, `gate-update.yml`.

@@ -1,10 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-#[path = "support/headless.rs"]
-mod headless;
-#[allow(dead_code)]
-#[path = "support/undo_fixtures.rs"]
-mod undo_fixtures;
+use crate::headless;
+use crate::undo_fixtures;
 
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -443,7 +440,7 @@ case " $* " in
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp "$HOME/upstream/skills/editable/SKILL.md" skills/editable/SKILL.md ;;
+  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp -R "$HOME/upstream/skills/editable/." skills/editable/ ;;
   *) exit 1 ;;
 esac
 "#;
@@ -527,6 +524,15 @@ esac
             .replace("a parity fixture", "a new upstream description");
         std::fs::write(package.join("SKILL.md"), &theirs).unwrap();
         std::fs::write(package.join("guide.md"), "A new upstream guide").unwrap();
+        if flow == "Pull fork upstream" {
+            // Upstream can be a fork too, with a note of its own.
+            let note = ".skill-upstream.json";
+            std::fs::copy(
+                agents.join("skills/editable").join(note),
+                package.join(note),
+            )
+            .unwrap();
+        }
         for args in [
             &["add", "."][..],
             &[
@@ -546,14 +552,22 @@ esac
                 .unwrap()
                 .success());
         }
-        if flow == "Update a pack with a local fork" {
-            let shown = f.raw_with_env(
-                &["pack", "show", source],
+        let show_pack = || {
+            f.raw_with_env(
+                &["pack", "show", source, "--remote"],
                 "pack_show",
                 "pack_show",
-                &json!({"source":source}),
+                &json!({"source":source,"remote":true}),
                 &env,
-            );
+            )
+        };
+        if flow == "Update a pack with a local fork" {
+            std::fs::write(f.path("editable"), &original).unwrap();
+            let shown = show_pack();
+            let skill = &shown["data"]["packs"][0]["skills"][0];
+            assert_eq!(skill["edited"], false, "{shown}");
+            std::fs::write(f.path("editable"), &edits).unwrap();
+            let shown = show_pack();
             let pack = &shown["data"]["packs"][0];
             assert_eq!(pack["skills"][0]["forked"], true, "{shown}");
             assert!(pack["install_command"].is_null(), "{shown}");
@@ -600,12 +614,25 @@ esac
                 &env,
             )
         };
+        // The app hides an update check that ran before this time.
+        let pulled_at = || {
+            let registry = std::fs::read(agents.join("skill-studio.json")).unwrap();
+            let registry: Value = serde_json::from_slice(&registry).unwrap();
+            registry["forks"]["editable"]["pulled_at"].clone()
+        };
         let guide = agents.join("skills/editable/guide.md");
+        let registry_file = agents.join("skill-studio.json");
+        let base = pull()["data"]["draft"]["old_upstream"].clone();
+        let base = std::path::Path::new(base.as_str().unwrap());
+        // On another Mac only the skill folder arrives, for example with dotfiles.
+        std::fs::remove_file(&registry_file).unwrap();
+        std::fs::remove_dir_all(base.parent().unwrap()).unwrap();
         // Overlapping edits leave the skill alone until the draft is resolved.
         for _ in 0..2 {
             let held = pull();
             assert_eq!(held["data"]["conflicts"], json!(["SKILL.md"]), "{held}");
             assert!(held["event_id"].is_null(), "{held}");
+            assert!(pulled_at().is_null());
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             assert!(!guide.exists());
             let folder = held["data"]["draft"]["folder"].as_str().unwrap();
@@ -633,6 +660,10 @@ esac
         assert_eq!(pull()["status"], "error");
         mode(0o644);
         assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
+        let before_pull = [
+            std::fs::read(&registry_file).unwrap(),
+            std::fs::read(base.join("SKILL.md")).unwrap(),
+        ];
         let pulled = pull();
         assert_eq!(pulled["data"]["conflicts"], json!([]), "{pulled}");
         assert_eq!(
@@ -643,6 +674,29 @@ esac
             std::fs::read_to_string(&guide).unwrap(),
             "A new upstream guide"
         );
+        assert!(pulled_at().is_string());
+        let note = || {
+            let note = std::fs::read(agents.join("skills/editable/.skill-upstream.json")).unwrap();
+            serde_json::from_slice::<Value>(&note).unwrap()
+        };
+        assert_eq!(note()["base_commit"], pulled["data"]["to_commit"]);
+        assert!(!note().to_string().contains(home.to_str().unwrap()));
+        // The pulled folder reaches a Mac whose saved upstream is still the old one.
+        let after_pull = std::fs::read(&registry_file).unwrap();
+        std::fs::write(&registry_file, &before_pull[0]).unwrap();
+        std::fs::write(base.join("SKILL.md"), &before_pull[1]).unwrap();
+        std::fs::remove_file(base.join("guide.md")).unwrap();
+        let shown = show_pack();
+        let skill = &shown["data"]["packs"][0]["skills"][0];
+        assert_eq!(skill["behind"], false, "{shown}");
+        let elsewhere = pull();
+        assert_eq!(
+            elsewhere["data"]["from_commit"],
+            pulled["data"]["to_commit"]
+        );
+        assert!(elsewhere["event_id"].is_null(), "{elsewhere}");
+        assert!(base.join("guide.md").exists());
+        std::fs::write(&registry_file, after_pull).unwrap();
         let undo = pulled["event_id"].as_str().unwrap();
         let reverted = f.raw_with_env(
             &["restore", "--event-id", undo],
@@ -652,6 +706,8 @@ esac
             &env,
         );
         assert_eq!(reverted["status"], "ok", "{reverted}");
+        assert!(pulled_at().is_null());
+        assert_eq!(note()["base_commit"], pulled["data"]["from_commit"]);
         assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         assert!(!guide.exists());
         // Undo also put back the saved upstream, so the same update waits again.
@@ -677,7 +733,10 @@ esac
         assert_eq!(keep_mine()["status"], "error");
         assert_eq!(std::fs::read_to_string(&draft).unwrap(), resolved);
         std::fs::write(&draft, waiting).unwrap();
+        // A fork made before the note existed gets one from its next pull.
+        std::fs::remove_file(agents.join("skills/editable/.skill-upstream.json")).unwrap();
         let kept = keep_mine();
+        assert_eq!(note()["base_commit"], kept["data"]["to_commit"], "{kept}");
         assert!(kept["event_id"].is_string(), "{kept}");
         assert_eq!(kept["data"]["conflicts"], json!(["SKILL.md"]), "{kept}");
         assert_eq!(
@@ -697,6 +756,10 @@ esac
         let manifest = std::fs::read_to_string(agents.join("agents.toml")).unwrap();
         let version = pulled["data"]["to_commit"].as_str().unwrap();
         assert!(manifest.contains(version), "{manifest}");
+        // The installed folder holds upstream's own note, and is no fork of yours.
+        assert!(agents.join("skills/editable/.skill-upstream.json").exists());
+        let refused = pull();
+        assert_eq!(refused["status"], "error", "{refused}");
         return;
     }
     if flow == "Un-fork" {
@@ -756,6 +819,167 @@ esac
         .contains("skills.editable"));
 }
 
+/// A skill the user wrote follows a skill with another name in a Git repo.
+fn follow_a_repo(f: &Fixture) {
+    use std::process::Command;
+    let home = f.home.path();
+    let upstream = home.join("upstream");
+    let git = |args: &[&str]| {
+        let identity = ["-c", "user.name=F", "-c", "user.email=f@example.invalid"];
+        let mut git = Command::new("git");
+        let run = git.current_dir(&upstream).args(identity).args(args);
+        assert!(run.status().unwrap().success());
+    };
+    let theirs = upstream.join("skills/theirs");
+    for name in ["theirs", "other"] {
+        let folder = upstream.join("skills").join(name);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), Fixture::md(name, "Upstream body")).unwrap();
+    }
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "."]);
+    git(&["commit", "-qm", "upstream"]);
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[url \"file://{}\"]\n    insteadOf = https://github.com/fixture/pack.git\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+    let folder = home.join(".agents/skills/mine");
+    let mine = Fixture::md("mine", "I rewrote all of this");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("SKILL.md"), &mine).unwrap();
+    let text = || std::fs::read_to_string(folder.join("SKILL.md")).unwrap();
+    let note = folder.join(".skill-upstream.json");
+    let env = [("PATH".into(), "/usr/bin:/bin".into())];
+    let follow = |from: &str| {
+        let (args, request) = (
+            ["fork", "mine", "--from", from],
+            json!({"skill":"mine","from":from}),
+        );
+        f.raw_with_env(&args, "fork", "fork", &request, &env)
+    };
+    let act = |action: &str, operation: &str| {
+        let request = json!({"skill":"mine"});
+        f.raw_with_env(
+            &["fork", action, "mine"],
+            operation,
+            operation,
+            &request,
+            &env,
+        )
+    };
+    let restore = |change: &Value| {
+        let event = change["event_id"].as_str().unwrap();
+        let args = ["restore", "--event-id", event];
+        let request = json!({"event_id":event});
+        let restored = f.raw_with_env(&args, "restore_event", "restore_event", &request, &env);
+        assert_eq!(restored["status"], "ok", "{restored}");
+    };
+
+    // No skill there has this name, so the answer lists the folders to pick from.
+    let commit = std::fs::read_to_string(upstream.join(".git/refs/heads/main")).unwrap();
+    for from in ["fixture/pack", &format!("fixture/pack#{}", commit.trim())] {
+        let unclear = follow(from);
+        assert_eq!(unclear["errors"][0]["code"], "invalid_request", "{unclear}");
+        assert!(unclear.to_string().contains("skills/theirs"), "{unclear}");
+    }
+    let followed = follow("https://github.com/fixture/pack/tree/HEAD/skills/theirs");
+    assert_eq!(followed["status"], "ok", "{followed}");
+    assert_eq!(text(), mine);
+    assert!(note.exists());
+    restore(&followed);
+    assert_eq!(text(), mine);
+    assert!(!note.exists());
+
+    // Only what upstream changes from now on arrives.
+    git(&["branch", "next"]);
+    assert_eq!(follow("fixture/pack/skills/theirs#next")["status"], "ok");
+    // The repo has a newer commit, but not for this skill.
+    git(&["checkout", "-q", "next"]);
+    std::fs::write(upstream.join("skills/other/guide.md"), "Not for theirs").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Change another skill"]);
+    let followed = std::fs::read_to_string(&note).unwrap();
+    let nothing_new = act("pull", "pull_upstream");
+    assert_eq!(nothing_new["status"], "ok", "{nothing_new}");
+    assert!(nothing_new["event_id"].is_null(), "{nothing_new}");
+    assert!(nothing_new["data"]["draft"].is_null(), "{nothing_new}");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), followed);
+    std::fs::write(theirs.join("guide.md"), "A new guide").unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Add a guide"]);
+    git(&["checkout", "-q", "main"]);
+    // The skill lives in dotfiles, so the answer says what to update there.
+    let dotfiles = home.join(".local/share/chezmoi/dot_agents/skills/mine");
+    std::fs::create_dir_all(&dotfiles).unwrap();
+    // The step for the guide.
+    let guide_step = |pull: &Value| {
+        let steps = pull["data"]["dotfiles_steps"].as_str().unwrap();
+        let step = steps.lines().find(|line| line.contains("guide.md"));
+        step.unwrap().to_owned()
+    };
+    let pulled = act("pull", "pull_upstream");
+    assert_eq!(pulled["data"]["added"], json!(["guide.md"]), "{pulled}");
+    assert!(guide_step(&pulled).contains("chezmoi add"), "{pulled}");
+    assert_eq!(text(), mine);
+
+    // No installer has the skill, so Un-fork only stops following.
+    let stopped = act("undo", "unfork");
+    assert_eq!(stopped["status"], "ok", "{stopped}");
+    assert_eq!(text(), mine);
+    assert!(folder.join("guide.md").exists() && !note.exists());
+    assert_eq!(act("pull", "pull_upstream")["status"], "error");
+    restore(&stopped);
+    assert_eq!(act("pull", "pull_upstream")["status"], "ok");
+
+    // From the version it was copied from, it also gets what changed since then.
+    assert_eq!(act("undo", "unfork")["status"], "ok");
+    std::fs::remove_file(folder.join("guide.md")).unwrap();
+    git(&["merge", "-q", "next"]);
+    let copied = format!("fixture/pack/skills/theirs#{}", commit.trim());
+    assert_eq!(follow(&copied)["status"], "ok");
+    // `chezmoi add` would replace a template with its result, and `chezmoi forget` delete it.
+    std::fs::write(dotfiles.join("guide.md.tmpl"), "{{ .name }}").unwrap();
+    let caught_up = act("pull", "pull_upstream");
+    let edit = guide_step(&caught_up);
+    assert!(edit.contains("guide.md.tmpl"), "{caught_up}");
+    assert!(edit.contains("chezmoi diff"), "{caught_up}");
+    assert_eq!(
+        caught_up["data"]["added"],
+        json!(["guide.md"]),
+        "{caught_up}"
+    );
+
+    git(&["rm", "-q", "skills/theirs/guide.md"]);
+    git(&["commit", "-qm", "Remove the guide"]);
+    let removed = act("pull", "pull_upstream");
+    assert_eq!(removed["data"]["removed"], json!(["guide.md"]), "{removed}");
+    let look = guide_step(&removed);
+    assert!(look.contains("guide.md.tmpl"), "{removed}");
+    assert!(!look.contains("chezmoi forget"), "{removed}");
+
+    // One skill at the repo's root needs no folder, and its pack finds it again.
+    assert_eq!(act("undo", "unfork")["status"], "ok");
+    git(&["rm", "-rq", "skills"]);
+    std::fs::write(upstream.join("SKILL.md"), Fixture::md("theirs", "Root")).unwrap();
+    git(&["add", "."]);
+    git(&["commit", "-qm", "Move the skill to the root"]);
+    assert_eq!(follow("fixture/pack")["status"], "ok");
+    let packs = f.raw_with_env(
+        &["pack", "show", "fixture/pack", "--remote"],
+        "pack_show",
+        "pack_show",
+        &json!({"source":"fixture/pack","remote":true}),
+        &env,
+    );
+    let pack = &packs["data"]["packs"][0];
+    assert_eq!(pack["skills"][0]["behind"], false, "{packs}");
+    assert_eq!(pack["new_upstream"], json!([]), "{packs}");
+}
+
 #[test]
 fn retrying_managed_add_preserves_a_fork_and_recognizes_its_restored_owner() {
     fork_and_restore(&Fixture::new(Surface::Cli), "Repeat Add after Fork");
@@ -777,7 +1001,7 @@ mkdir -p .agents/skills/example
 printf '%s\n' '---' 'name: example' 'description: Example' '---' > .agents/skills/example/SKILL.md
 echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":"github","skillPath":"skills/example"}}}' > skills-lock.json
 "#;
-    for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.0.0\n")] {
+    for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
         let path = bin.join(name);
         std::fs::write(&path, body).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -839,6 +1063,9 @@ fn exercise(flow: &str, surface: Surface) {
             | "Un-fork"
     ) {
         return fork_and_restore(&f, flow);
+    }
+    if flow == "Follow a repo with your own skill" {
+        return follow_a_repo(&f);
     }
     if flow == "Share an installed pack" {
         return share_installed_pack(&f);
@@ -1651,6 +1878,7 @@ executable_coverage! {
     "Pull fork upstream" => (cli_pull_merges_upstream_and_undo_recovers_edits, mcp_pull_merges_upstream_and_undo_recovers_edits),
     "Un-fork" => (cli_unfork_reinstalls_and_undo_recovers_the_fork, mcp_unfork_reinstalls_and_undo_recovers_the_fork),
     "Fork" => (cli_fork_keeps_edits_and_restores_the_owner, mcp_fork_keeps_edits_and_restores_the_owner),
+    "Follow a repo with your own skill" => (cli_your_own_skill_follows_a_repo_and_keeps_its_text, mcp_your_own_skill_follows_a_repo_and_keeps_its_text),
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
     "Restore npm pack skills" => (cli_restores_npm_pack_and_undo_keeps_the_dependency, mcp_restores_npm_pack_and_undo_keeps_the_dependency),
@@ -1917,10 +2145,10 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
     // dotagents updates `beside` with `shared`, so the printed command works
     // only when it names both.
     for tool in ["node", "npx"] {
-        std::fs::write(home.join(tool), "#!/bin/sh\necho v22.0.0\n").unwrap();
+        std::fs::write(home.join(tool), "#!/bin/sh\necho v20.0.0\n").unwrap();
         std::fs::set_permissions(home.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
     }
-    let shown = headless::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
+    let shown = crate::test_home::command(env!("CARGO_BIN_EXE_skill-studio"), &home)
         .args(["outdated", "--project", project.to_str().unwrap()])
         .args(["--home", home.to_str().unwrap()])
         .envs(env.iter().cloned())

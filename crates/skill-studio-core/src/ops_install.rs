@@ -46,6 +46,10 @@
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::dto::{
     InstallFile, InstallHarnessResult, InstallMethod, InstallOutcome, InstallPreferences,
@@ -452,9 +456,12 @@ fn install_group(
             Ok(each) => each,
             Err(e) => targets.iter().map(|_| Err(e.for_each_item())).collect(),
         };
-        for ((index, ready), check) in prepared.iter().zip(checks) {
+        for ((index, ready), check) in prepared.iter_mut().zip(checks) {
+            let req = batch[*index];
             linked.push(
-                check.and_then(|()| link_steps(rt, &mut session, fs, batch[*index], &ready.plan)),
+                check
+                    .and_then(|()| ready.follow_the_cli(fs, req))
+                    .and_then(|()| link_steps(rt, &mut session, fs, req, &ready.plan)),
             );
         }
     }
@@ -580,7 +587,7 @@ fn install_body(
     }
 
     let step_start = clock.monotonic();
-    let prepared = match prepare_install(
+    let mut prepared = match prepare_install(
         rt,
         &mut session,
         fs,
@@ -605,7 +612,7 @@ fn install_body(
         scope: document,
         home: home_document,
     };
-    let linked = install_and_link(rt, ctx, &mut session, fs, req, &prepared, documents);
+    let linked = install_and_link(rt, ctx, &mut session, fs, req, &mut prepared, documents);
     let outcome = finish_install(
         rt,
         &mut session,
@@ -631,10 +638,14 @@ enum InstallPreparation {
     AlreadyInstalled(PathBuf),
 }
 
+type LockRows = Rc<BTreeMap<String, serde_json::Value>>;
+
 /// What [`prepare_install`] decided for one request before its first
 /// write: the plan, every path it writes, and its journal row.
 struct PreparedInstall {
     id: EventId,
+    /// The name of the skill's folder: the requested one until [`Self::follow_the_cli`].
+    skill: SkillName,
     root: PathBuf,
     plan: InstallPlan,
     /// [`InstallPlan::primary_path`].
@@ -642,6 +653,135 @@ struct PreparedInstall {
     written_paths: Vec<PathBuf>,
     /// The lock row the skills CLI writes for this skill, as it was before.
     lock_undo: Option<LockRowUndo>,
+    /// Every row of that lock, as it was before; a batch shares them.
+    lock_rows: LockRows,
+}
+
+impl PreparedInstall {
+    /// The skills CLI names the folder after the `name` in the pack's `SKILL.md`, which is known
+    /// only once it has run: `core_test` for `core-test`, `review` for `Review` where case counts.
+    /// This moves the plan to that folder, so the result and Undo are about the files the CLI
+    /// wrote. Call it only after the CLI succeeded: [`prepare_install`] refused any such folder
+    /// that was there before, so one that is there now is this install's own.
+    fn follow_the_cli(&mut self, fs: &dyn ScopeFs, req: &InstallRequest) -> Result<(), CoreError> {
+        if req.method != InstallMethod::SkillsSh || fs.symlink_metadata(&self.destination).is_ok() {
+            return Ok(());
+        }
+        let found = folder_the_cli_takes_for(fs, &self.written_paths, &req.skill)?;
+        let Some(folder) = found.and_then(|path| Some(path.file_name()?.to_str()?.to_string()))
+        else {
+            return Ok(());
+        };
+        self.plan.rename_folder(&folder);
+        self.destination.set_file_name(&folder);
+        for path in &mut self.written_paths {
+            path.set_file_name(&folder);
+        }
+        self.skill = SkillName(folder);
+        Ok(())
+    }
+}
+
+/// Refuses a skill whose folder the skills CLI would name differently, or a pattern such as
+/// `core-*`, which it takes for every skill that matches: it would then write folders that were
+/// not checked for a copy of the user's or backed up. Case alone is no other folder on a Mac.
+fn refuse_a_name_the_cli_changes(skill: &SkillName) -> Result<(), CoreError> {
+    let folder = crate::ops_remove::cli_sanitize_name(&skill.0);
+    if folder.eq_ignore_ascii_case(&skill.0) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorCode::InvalidRequest,
+        format!(
+            "\"{}\" cannot be a skill's folder name, so nothing was installed. Name one skill by its folder name.",
+            skill.0
+        ),
+    ))
+}
+
+/// A folder beside a planned path whose name the CLI takes for `skill`. It ignores case and reads
+/// a run of `_` and `-` as one `-`, then writes the folder that the pack's own name gives: `core_test` for `core-test`.
+pub(crate) fn folder_the_cli_takes_for(
+    fs: &dyn ScopeFs,
+    planned: &[PathBuf],
+    skill: &SkillName,
+) -> Result<Option<PathBuf>, CoreError> {
+    let as_the_cli_reads = |name: &str| {
+        let words: Vec<&str> = name
+            .split(['_', '-'])
+            .filter(|word| !word.is_empty())
+            .collect();
+        words.join("-").to_lowercase()
+    };
+    let wanted = as_the_cli_reads(&skill.0);
+    for dir in planned.iter().filter_map(|path| path.parent()) {
+        let entries = match fs.read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(CoreError::io(dir, e)),
+        };
+        let mut names = entries.into_iter().map(|entry| entry.name);
+        if let Some(name) = names.find(|name| as_the_cli_reads(name) == wanted) {
+            return Ok(Some(dir.join(name)));
+        }
+    }
+    Ok(None)
+}
+
+fn a_copy_exists(path: &Path) -> CoreError {
+    CoreError::new(
+        ErrorCode::InvalidRequest,
+        "a different copy already exists at this destination; install does not overwrite one",
+    )
+    .at(path)
+}
+
+/// The skill that `source` itself names, as in `owner/repo@core-test`, read the way the skills
+/// CLI reads it: the CLI installs it as well as the skills in `--skill`. A version or a commit
+/// after the `@` is a pin, not a skill.
+#[allow(clippy::expect_used)]
+fn skill_in_the_source(source: &str) -> Option<String> {
+    static SHORTHAND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[^/:]+/[^/@:]+@([^:]+)$").expect("a fixed pattern"));
+    static PIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(v?[0-9]+(\.[0-9]+)+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?|[0-9a-fA-F]{40})$")
+            .expect("a fixed pattern")
+    });
+    if source.starts_with(['.', '/']) {
+        return None;
+    }
+    let (address, fragment) = source.split_once('#').unwrap_or((source, ""));
+    if let Some((_, skill)) = fragment
+        .split_once('@')
+        .filter(|(_, skill)| !skill.is_empty())
+    {
+        let decoded = percent_encoding::percent_decode_str(skill).decode_utf8();
+        return Some(decoded.map_or_else(|_| skill.to_string(), Into::into));
+    }
+    let named = SHORTHAND.captures(address.trim_start_matches("github:"))?;
+    let is_pin = fragment.is_empty() && PIN.is_match(&named[1]);
+    (!is_pin).then(|| named[1].to_string())
+}
+
+/// The skill or pattern that `source` names when it is not `skill`: the CLI would write folders
+/// that were not checked for a copy of the user's or backed up.
+pub(crate) fn another_skill_in_the_source(source: &str, skill: &str) -> Option<String> {
+    skill_in_the_source(source).filter(|named| !named.eq_ignore_ascii_case(skill))
+}
+
+fn refuse_another_skill_in_the_source(req: &InstallRequest) -> Result<(), CoreError> {
+    let source = req.source.as_deref();
+    let Some(named) = source.and_then(|source| another_skill_in_the_source(source, &req.skill.0))
+    else {
+        return Ok(());
+    };
+    Err(CoreError::new(
+        ErrorCode::InvalidRequest,
+        format!(
+            "The source address names \"{named}\", not \"{}\", so nothing was installed. Remove \"@{named}\" from the address.",
+            req.skill.0
+        ),
+    ))
 }
 
 /// Plans `req` under the held lease, refuses an existing copy or a path out
@@ -656,6 +796,10 @@ fn prepare_install(
     checks: &InstallChecks,
     verified_revision: bool,
 ) -> Result<InstallPreparation, CoreError> {
+    if req.method == InstallMethod::SkillsSh {
+        refuse_a_name_the_cli_changes(&req.skill)?;
+        refuse_another_skill_in_the_source(req)?;
+    }
     let plan = plan_install_request(rt, fs, root, req)?;
     let mode = plan.mode;
     let (destination, written_paths) = checked_install_paths(rt, fs, &plan)?;
@@ -676,17 +820,24 @@ fn prepare_install(
                 return Ok(InstallPreparation::AlreadyInstalled(destination));
             }
         }
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "a different copy already exists at this destination; install does not overwrite one",
-        )
-        .at(existing));
+        return Err(a_copy_exists(existing));
+    }
+    if req.method == InstallMethod::SkillsSh {
+        if let Some(existing) = folder_the_cli_takes_for(fs, &written_paths, &req.skill)? {
+            return Err(a_copy_exists(&existing));
+        }
     }
 
     if req.method != InstallMethod::Copy {
         checks
             .node
-            .get_or_init(|| crate::install_tools::require_node(rt))
+            .get_or_init(|| {
+                crate::install_tools::require_installer(
+                    rt,
+                    req.method,
+                    crate::install_tools::add_cwd(&req.scope),
+                )
+            })
             .as_ref()
             .map_err(CoreError::for_each_item)?;
     }
@@ -712,6 +863,17 @@ fn prepare_install(
     let lock_undo = (req.method == InstallMethod::SkillsSh)
         .then(|| LockRowUndo::before_write(fs, &rt.scope.home.lexical, &req.scope, &req.skill.0))
         .transpose()?;
+    let lock_rows = match &lock_undo {
+        Some(lock) => checks
+            .lock_rows
+            .get_or_init(|| {
+                crate::lock_file::read_project_lock_entries(fs, &lock.path).map(Rc::new)
+            })
+            .as_ref()
+            .map_err(CoreError::for_each_item)?
+            .clone(),
+        None => Rc::default(),
+    };
     let mut payload = serde_json::json!({
         "method": method_wire_name(req.method),
         "destination": destination,
@@ -745,11 +907,13 @@ fn prepare_install(
     session.store.record(&session.guard, &id, &draft)?;
     Ok(InstallPreparation::Ready(Box::new(PreparedInstall {
         id,
+        skill: req.skill.clone(),
         root: root.to_path_buf(),
         plan,
         destination,
         written_paths,
         lock_undo,
+        lock_rows,
     })))
 }
 
@@ -936,6 +1100,7 @@ fn receipt_source(fs: &dyn ScopeFs, req: &InstallRequest) -> Option<String> {
 #[derive(Default)]
 struct InstallChecks {
     node: OnceCell<Result<(), CoreError>>,
+    lock_rows: OnceCell<Result<LockRows, CoreError>>,
     origins: InstallerOrigins,
 }
 
@@ -1328,9 +1493,11 @@ fn finish_install(
 ) -> Result<InstallOutcome, CoreError> {
     let PreparedInstall {
         id,
+        skill,
         destination,
         written_paths,
         lock_undo,
+        lock_rows,
         ..
     } = prepared;
     match linked {
@@ -1343,8 +1510,11 @@ fn finish_install(
         }
         Ok((harness_results, registry_undo)) => {
             let mut inverse_patch = written_inverse_patch(fs, &destination, &written_paths);
+            // Not the path of the row's first record when the CLI named the folder itself.
+            inverse_patch["path"] = serde_json::json!(destination);
             inverse_patch["registry_undo"] = registry_undo.to_json();
             if let Some(mut lock) = lock_undo {
+                lock.follow_the_cli(fs, &skill.0, &lock_rows);
                 if let Ok(row) = read_lock_entry_value(fs, &lock.path, &lock.skill) {
                     lock.expected = row;
                     inverse_patch["lock_row_undo"] = serde_json::json!(lock);
@@ -1363,7 +1533,7 @@ fn finish_install(
                 .finish(&session.guard, &id, EventStatus::Done, None)?;
             Ok(InstallOutcome::Installed {
                 event_id: id,
-                skill: req.skill.clone(),
+                skill,
                 deployment_path: destination,
                 linked_harnesses: linked_harnesses(&harness_results, req.method),
                 harness_results,
@@ -1571,7 +1741,7 @@ fn install_and_link(
     session: &mut MutationSession,
     fs: &dyn ScopeFs,
     req: &InstallRequest,
-    prepared: &PreparedInstall,
+    prepared: &mut PreparedInstall,
     documents: RegistryDocuments,
 ) -> Result<(Vec<InstallHarnessResult>, RegistryUndo), CoreError> {
     let RegistryDocuments {
@@ -1585,21 +1755,18 @@ fn install_and_link(
     // `<scope>/.agents/skill-studio.json` holding nothing but a bumped
     // `write_version`.
     let original_document = document.clone();
-    let plan = &prepared.plan;
     let native = req.method == InstallMethod::Copy;
-    if plan.shared.is_some() {
-        crate::ops::ensure_dir_all(rt, session, fs, &plan.universal_root)?;
+    if prepared.plan.shared.is_some() {
+        crate::ops::ensure_dir_all(rt, session, fs, &prepared.plan.universal_root)?;
     }
 
     if !native {
-        install_via_cli(
-            rt,
-            ctx,
-            req,
-            &plan.served_harnesses(),
-            &prepared.destination,
-        )?;
-    } else if plan.shared.is_some() {
+        let served = prepared.plan.served_harnesses();
+        install_via_cli(rt, ctx, req, &served, &prepared.destination)?;
+        prepared.follow_the_cli(fs, req)?;
+    }
+    let plan = &prepared.plan;
+    if native && plan.shared.is_some() {
         install_copy(
             rt,
             &session.guard,

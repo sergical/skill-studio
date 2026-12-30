@@ -7,8 +7,7 @@
 //! user command, keep the dev commands out of sight, and use none of the
 //! words that only make sense inside this codebase.
 
-#[path = "support/test_home.rs"]
-mod test_home;
+use crate::test_home;
 
 const USER_COMMANDS: &[&str] = &[
     "status",

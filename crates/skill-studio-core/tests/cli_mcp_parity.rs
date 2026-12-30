@@ -672,7 +672,7 @@ fn the_app_map_matches_the_code_or_names_the_first_stale_line() {
         };
         panic!(
             "docs/map.md is stale at line {}.{spacing}\n  code says: {want}\n  file says: {have}\n\
-             Run `UPDATE_GOLDENS=1 cargo test --workspace --all-features --test cli_mcp_parity` \
+             Run `UPDATE_GOLDENS=1 cargo test --workspace --all-features cli_mcp_parity::` \
              or `pnpm run regen`.",
             line + 1
         );

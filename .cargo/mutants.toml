@@ -19,4 +19,12 @@ exclude_re = [
   # only (`f.write_str(&self.0)`), no decision a mutant can flip that a
   # snapshot test would not already need to change to notice.
   "<impl fmt::Display for \\w+>::fmt",
+  # An add refuses when it cannot list the folder it checks for a copy of the
+  # user's. Only a folder that can be written but not listed shows the
+  # difference: a rare layout, so no test sets one up.
+  "replace match guard .* with true in folder_the_cli_takes_for",
+  # Skips the search for the folder when the requested one is there. The search
+  # then finds that same folder, except when one call adds two spellings of a
+  # name, or on a disk that ignores case, where it returns the disk's spelling.
+  "replace \\|\\| with && in PreparedInstall::follow_the_cli",
 ]

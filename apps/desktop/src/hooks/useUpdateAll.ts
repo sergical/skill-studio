@@ -8,6 +8,8 @@
 import { useState } from "react";
 import type { EditLosses } from "../lib/skill-lifecycle-target";
 import type { ExpectedFolder, InstalledSkill } from "@skill-studio/lib";
+import { forkConflictHandOver } from "../lib/fork-conflict-prompt";
+import { dotfilesToast } from "../lib/pulled-dotfiles";
 import { skillLocalEdits } from "../lib/skill-api";
 import {
   EditCheckFailed,
@@ -80,7 +82,10 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
         ]
           .filter(Boolean)
           .join(". ") || undefined,
+      ...forkConflictHandOver(tally.conflicted),
     });
+    const dotfiles = dotfilesToast(tally.dotfiles);
+    if (dotfiles) addToast(dotfiles);
   };
 
   const stop = async () => {

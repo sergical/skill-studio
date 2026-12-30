@@ -3,7 +3,7 @@
 # commit and with its own license, into the core crate's test fixtures.
 # The skill links corpus test reads them. To move a pack to a new commit,
 # change its line below, run this script, and rerun
-# `cargo test --workspace --all-features --test skill_links_corpus`.
+# `cargo test --workspace --all-features skill_links_corpus::`.
 set -eu
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)

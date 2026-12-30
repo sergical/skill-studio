@@ -142,6 +142,10 @@ impl ProcessSpawner for FakeNpxUpdateSpawner {
                 ),
             )
             .unwrap();
+            // Grok Build and Amp read the shared folder: the real CLI drops their links.
+            for dir in [".grok/skills", ".config/agents/skills"] {
+                std::fs::remove_file(cwd.join(dir).join(&skill)).ok();
+            }
             for dir in &self.links_into {
                 let link = cwd.join(dir).join(&skill);
                 if link.symlink_metadata().is_err() {
@@ -1707,8 +1711,9 @@ fn undoing_a_dotagents_update_refuses_over_an_edited_sibling_and_force_keeps_the
 /// Flow: `alpha` has a shared copy and the user's own, different copy in
 /// Claude Code's folder; `npx skills update` rewrites both. Undo must bring
 /// the user's text back, and the links `npm install` made in the skill.
-/// Fails when only the shared copy was backed up, or when a link inside a
-/// backup stops the undo.
+/// The CLI also drops Grok Build's and Amp's links to the shared copy, which
+/// must come back. Fails when only the shared copy was backed up, or when a link inside
+/// a backup stops the undo.
 #[test]
 fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_skill() {
     let home = siblings_home("update_agent_copy_undo");
@@ -1719,14 +1724,21 @@ fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_sk
     std::fs::create_dir_all(own.parent().unwrap()).unwrap();
     let mine = "---\nname: alpha\ndescription: mine\n---\nMy own steps.\n";
     std::fs::write(&own, mine).unwrap();
+    let links = [".grok/skills/alpha", ".config/agents/skills/alpha"].map(|link| home.join(link));
+    for link in &links {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir_of(&home, "alpha"), link).unwrap();
+    }
     let npx = FakeNpxUpdateSpawner::new(home.clone(), "v2").copying_into(&[".claude/skills"]);
     let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(npx)));
     let outcome = ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap();
     assert_ne!(std::fs::read_to_string(&own).unwrap(), mine);
+    assert!(links.iter().all(|link| link.symlink_metadata().is_err()));
 
     undo(&rt, outcome.event_id, false).unwrap();
 
     assert_eq!(std::fs::read_to_string(&own).unwrap(), mine);
+    assert!(links.iter().all(|link| link.join("SKILL.md").exists()));
     assert_eq!(
         std::fs::read_link(bin.join("tsx")).unwrap(),
         PathBuf::from("../tsx/cli.mjs")
@@ -1777,6 +1789,116 @@ fn undoing_a_dotagents_update_removes_a_folder_the_install_created() {
     );
     assert!(skill_body(&home, "beta").contains("Body at v1"));
 
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `dotagents install` for the agents with these folders: moves the skills in
+/// each one to the shared folder, and links the agent's folder to it. By then
+/// it has deleted a shared skill of the same name that `agents.toml` no longer
+/// has.
+#[cfg(unix)]
+struct MovesOwnSkills(FakeNpxUpdateSpawner, &'static [&'static str]);
+
+#[cfg(unix)]
+impl ProcessSpawner for MovesOwnSkills {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        let output = self.0.run(spec, cancel)?;
+        let shared = self.0.home.join(UNIVERSAL_ROOT_RELATIVE);
+        for agent in self.1 {
+            let own = self.0.home.join(agent).join("skills");
+            for entry in std::fs::read_dir(&own).unwrap().flatten() {
+                let _ = std::fs::remove_dir_all(shared.join(entry.file_name()));
+                std::fs::rename(entry.path(), shared.join(entry.file_name())).unwrap();
+            }
+            std::fs::remove_dir(&own).unwrap();
+            std::os::unix::fs::symlink(&shared, &own).unwrap();
+        }
+        Ok(output)
+    }
+}
+
+/// Flow: Claude Code's own folder has a skill that the person wrote. Copilot's
+/// has a copy they made of a dotagents skill, to keep it, before they took that
+/// one out of `agents.toml`. An update deletes the shared one and moves both to
+/// the shared folder. The person undoes the update.
+/// Expectation: undo leaves the copy alone and says so. Once they rename it,
+/// undo brings the old version of every skill back and keeps both of theirs.
+/// Failure: undo deletes what the person wrote, or gives the copy back to
+/// dotagents, because the text is the same, and the next install deletes it.
+#[cfg(unix)]
+#[test]
+fn undoing_a_dotagents_update_keeps_the_skills_that_the_install_moved_to_the_shared_folder() {
+    let home = siblings_home("update_moved_own_skills");
+    seed_installed_skill(&home, "retired", "v1");
+    std::fs::write(
+        home.join(".agents/agents.lock"),
+        "[skills.retired]\nsource = \"o/r\"\n",
+    )
+    .unwrap();
+    let copy = skill_body(&home, "retired");
+    for (own, text) in [
+        (".claude/skills/mine", "My own skill.\n"),
+        (".copilot/skills/retired", copy.as_str()),
+    ] {
+        let own = home.join(own);
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("SKILL.md"), text).unwrap();
+    }
+    let spawner = FakeNpxUpdateSpawner::new(home.clone(), "v2");
+    let spawner = MovesOwnSkills(spawner, &[".claude", ".copilot"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+    let outcome = pinned_alpha_update(&rt);
+
+    for force in [false, true] {
+        let refused = undo(&rt, outcome.event_id.clone(), force).unwrap_err();
+        assert!(refused.message.contains("your own skill retired"));
+        assert!(skill_body(&home, "alpha").contains("Body at v2"));
+    }
+
+    let shared = home.join(UNIVERSAL_ROOT_RELATIVE);
+    std::fs::rename(shared.join("retired"), shared.join("kept")).unwrap();
+    undo(&rt, outcome.event_id, false).unwrap();
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    assert_eq!(skill_body(&home, "retired"), copy);
+    assert_eq!(skill_body(&home, "kept"), copy);
+    assert_eq!(skill_body(&home, "mine"), "My own skill.\n");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Claude Code already reads the shared folder. The person adds
+/// Antigravity, which has a skill they wrote with the name of a shared one that
+/// its source drops. They update that skill, and undo.
+/// Expectation: undo says to rename theirs, and after that it works.
+/// Failure: undo takes Claude Code's link to the same folder for a copy that
+/// was edited, and refuses again without force.
+#[cfg(unix)]
+#[test]
+fn undoing_a_dotagents_update_works_after_the_rename_it_asked_for() {
+    let home = siblings_home("update_moved_selected_skill");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let shared = home.join(UNIVERSAL_ROOT_RELATIVE);
+    std::os::unix::fs::symlink(&shared, home.join(".claude/skills")).unwrap();
+    let own = home.join(".gemini/config/skills/alpha");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), "My own skill.\n").unwrap();
+    let spawner = FakeNpxUpdateSpawner::new(home.clone(), "v2");
+    let spawner = MovesOwnSkills(spawner, &[".gemini/config"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+    let req = cli_request("alpha", InstallMethod::Dotagents);
+    let failed = ops::update(&rt, &ctx(), &req).unwrap_err();
+    let event_id = failed.completed_events()[0].clone();
+
+    let refused = undo(&rt, event_id.clone(), false).unwrap_err();
+    assert!(refused.message.contains("your own skill alpha"));
+
+    std::fs::rename(shared.join("alpha"), shared.join("mine")).unwrap();
+    undo(&rt, event_id, false).unwrap();
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    assert_eq!(skill_body(&home, "mine"), "My own skill.\n");
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -3149,7 +3271,7 @@ fn a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrup
     let file = dir_of(&home, "alpha").join("SKILL.md");
     let before = std::fs::read(&file).unwrap();
     let mut holder = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrupts_the_folder", "--nocapture"])
+        .args(["--exact", "update::a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrupts_the_folder", "--nocapture"])
         .env(HOLDER_HOME, &home).env("HOME", &home)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut stdout = std::io::BufReader::new(holder.stdout.take().unwrap());
@@ -3380,7 +3502,7 @@ fn confirmed_request(rt: &Runtime, skill: &str, method: InstallMethod) -> Update
 }
 
 /// Flow: the user confirms an update of a skills.sh skill that also has a
-/// real copy in Claude Code's folder and one in Windsurf's (an agent only
+/// real copy in Claude Code's folder and one in Trae's (an agent only
 /// the skills CLI knows), then something changes before the update runs: an
 /// edit saved to the skill, an edit saved to either agent's copy, or the
 /// skill's folder removed. Expectation: the update is refused
@@ -3400,7 +3522,7 @@ fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unsee
         std::fs::create_dir_all(&home).unwrap();
         seed_installed_skill(&home, "delta", "v1");
         let agent_copy = home.join(".claude/skills/delta");
-        let cli_only_copy = home.join(".codeium/windsurf/skills/delta");
+        let cli_only_copy = home.join(".trae/skills/delta");
         for copy in [&agent_copy, &cli_only_copy] {
             std::fs::create_dir_all(copy).unwrap();
             std::fs::write(copy.join("SKILL.md"), "the agent's copy").unwrap();

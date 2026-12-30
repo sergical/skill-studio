@@ -211,6 +211,9 @@ pub struct DeploymentDto {
     /// Agents other than the folder's own that read it and have this copy off.
     /// A plugin copy names its own agent here.
     pub disabled_readers: Vec<AgentId>,
+    /// The agents' settings that turn this copy off where it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub agent_settings: Vec<AgentSetting>,
     /// Spec violations, verbatim messages.
     #[schemars(extend("x-untrusted" = true))]
     pub spec_violations: Vec<String>,
@@ -342,7 +345,23 @@ pub struct Inventory {
     pub timings: Vec<Timing>,
 }
 
+/// Starts the observation about a settings file that could not be read.
+pub(crate) const UNREAD_SETTINGS: &str = "Could not read the settings in ";
+
 impl Inventory {
+    /// What this scan could not read, for a person: each settings file by its
+    /// name, and one note for the skill folders.
+    pub fn unread_notes(&self) -> Vec<String> {
+        let said = self.observations.iter().map(|each| &each.message);
+        let settings = said.filter(|message| message.starts_with(UNREAD_SETTINGS));
+        let mut notes: Vec<_> = settings.cloned().collect();
+        let has_all_roots = !notes.is_empty() && notes.len() == self.unread_roots.len();
+        if self.completeness == Completeness::Partial && !has_all_roots {
+            notes.push("Some skill folders could not be read.".to_owned());
+        }
+        notes
+    }
+
     /// A missing match is conclusive only when the scan could read every requested root.
     pub fn missing_target(&self, target: impl std::fmt::Display) -> crate::CoreError {
         match self.completeness {
@@ -937,6 +956,9 @@ pub struct AgentSwitched {
     pub on: bool,
     /// What the agent's sessions that are already open do now.
     pub open_sessions: OpenSessions,
+    /// Where the agent's settings have the skill otherwise after this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<SkillException>,
 }
 
 /// One command's health over the rollup window (see [`crate::health::health_rollup`]):
@@ -1165,6 +1187,110 @@ pub struct AgentOffRequest {
     pub agent: AgentId,
 }
 
+/// One agent's setting that turns a copy off where the copy is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AgentSetting {
+    /// The agent it is for.
+    pub agent: AgentId,
+    /// The settings file that decides.
+    #[schemars(extend("x-untrusted" = true))]
+    pub file: PathBuf,
+    /// The project of the copy, when the file is not for every project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub project: Option<PathBuf>,
+}
+
+/// Where an agent's settings have a skill otherwise than a change of it says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SkillException {
+    /// The agent.
+    pub agent: AgentId,
+    /// The project it is about; none for everywhere, or for the home.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub project: Option<PathBuf>,
+    /// Whether it is about the home folder and every project in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_home: bool,
+    /// Which of the agent's own agents it is about, such as `plan` of
+    /// `OpenCode`; empty for all of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub own_agents: Vec<String>,
+    /// Whether it loads the skill there; with `own_copy`, only that no setting
+    /// turns that copy off.
+    pub on: bool,
+    /// It is about the project's own copy, which a change of the global one
+    /// leaves as it is. Whether the agent loads that copy is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_copy: bool,
+    /// The settings file that decides; none when no rule does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub file: Option<PathBuf>,
+    /// The file could not be read, so a rule in it is not counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
+}
+
+impl SkillException {
+    /// Ends the headline of a change with `exceptions`.
+    pub fn headline(exceptions: &[Self]) -> &'static str {
+        if exceptions.iter().all(|by| by.unread) {
+            ""
+        } else {
+            ", but not everywhere"
+        }
+    }
+
+    /// Whether the change holds nowhere, by a rule for everywhere.
+    pub fn is_everywhere(&self) -> bool {
+        self.project.is_none() && !self.in_home && self.own_agents.is_empty() && !self.unread
+    }
+
+    /// The sentence about `skill`. `agent` is the agent's name for people.
+    pub fn sentence(&self, skill: &str, agent: &str) -> String {
+        let file = self.file.as_ref().map(|file| file.display());
+        if let Some(file) = file.as_ref().filter(|_| self.unread) {
+            return format!(
+                "Skill Studio could not read {file}, so it does not know what {agent} does with {skill} by the rules there."
+            );
+        }
+        if let Some(project) = self.project.as_ref().filter(|_| self.own_copy) {
+            return format!(
+                "{} has its own copy of {skill}, which this does not turn off for {agent}.",
+                project.display()
+            );
+        }
+        let who = match self.own_agents.as_slice() {
+            [] => agent.to_owned(),
+            [one] => format!("{agent}'s {one} agent"),
+            [rest @ .., last] => format!("{agent}'s {} and {last} agents", rest.join(", ")),
+        };
+        let does = match (self.on, self.own_agents.len() > 1) {
+            (true, false) => "still loads",
+            (true, true) => "still load",
+            (false, false) => "does not load",
+            (false, true) => "do not load",
+        };
+        let place = self.project.as_ref();
+        let place = place
+            .map(|project| format!(" in {}", project.display()))
+            .or_else(|| {
+                let in_home = " in your home folder and the projects in it";
+                self.in_home.then(|| in_home.to_owned())
+            });
+        let by = file.map(|file| {
+            let to = if self.on { "on" } else { "off" };
+            let there = if place.is_some() { " there" } else { "" };
+            format!(": {file} turns it {to}{there}")
+        });
+        let (place, by) = (place.unwrap_or_default(), by.unwrap_or_default());
+        format!("{who} {does} {skill}{place}{by}.")
+    }
+}
+
 // The variants go from least to most for the person to do, so the greatest of
 // several covers them all.
 /// What a session that is already open does after a skill is turned off or on.
@@ -1213,6 +1339,9 @@ pub struct AgentOffOutcome {
     pub update_note: Option<String>,
     /// What the agent's sessions that are already open do now.
     pub open_sessions: OpenSessions,
+    /// Where the agent's settings have the skill otherwise after this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<SkillException>,
 }
 
 /// Result of `turn_on_for_agent`.
@@ -1235,6 +1364,9 @@ pub struct AgentOnOutcome {
     /// What the agent's sessions that are already open do now. `None` when
     /// the skill was already on, or the agent's settings still turn it off.
     pub open_sessions: Option<OpenSessions>,
+    /// Where the agent's settings have the skill otherwise after this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<SkillException>,
 }
 
 /// Why `turn_off_for_agent` would write nothing.
@@ -1263,6 +1395,9 @@ pub struct AgentOffCheck {
     /// The project the copy belongs to, when it is a project copy.
     #[schemars(extend("x-untrusted" = true))]
     pub project: Option<PathBuf>,
+    /// Where the agent's settings have the skill otherwise after this.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<SkillException>,
 }
 
 /// Which of the three ways `ops::install` can put a skill's bytes on disk.

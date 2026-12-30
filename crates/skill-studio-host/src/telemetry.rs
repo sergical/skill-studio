@@ -23,6 +23,7 @@ mod command_failure;
 mod command_span;
 mod feedback;
 mod structured_logs;
+mod usage;
 mod webview;
 pub use command_failure::CommandFailure;
 pub use command_span::{
@@ -34,6 +35,7 @@ pub use feedback::{
 pub use structured_logs::{
     record_desktop_data_folder, record_desktop_startup, record_desktop_update_check,
 };
+pub use usage::{mark_internal, record_active};
 pub use webview::{WebviewBundle, WebviewItem, WebviewTelemetry, WEBVIEW_ERROR_CAP};
 
 /// Run-time fallback for the compile-time DSN; see [`resolve_dsn`].
@@ -47,6 +49,18 @@ const IN_APP_PREFIX: &str = "skill_studio";
 /// Flush budget for [`shutdown`] - also `ClientOptions::shutdown_timeout`,
 /// so a slow client-side flush attempt and the caller's own patience agree.
 pub const SHUTDOWN_FLUSH: Duration = Duration::from_secs(2);
+
+/// How long one request, and the wait for it at exit or in a crash, may take:
+/// [`SHUTDOWN_FLUSH`]. With `SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS=1` a debug
+/// build waits for the answer instead, so a test does not race a clock.
+fn send_budget() -> Duration {
+    if cfg!(debug_assertions)
+        && std::env::var_os("SKILL_STUDIO_TELEMETRY_WAIT_FOR_SENDS").is_some_and(|v| v == "1")
+    {
+        return Duration::MAX;
+    }
+    SHUTDOWN_FLUSH
+}
 
 /// One tag value per binary - the only thing that tells two otherwise
 /// identical panics apart in Sentry.
@@ -230,7 +244,7 @@ fn client_options(
     options.in_app_include = vec![IN_APP_PREFIX];
     options.auto_session_tracking = surface == Surface::Desktop && consent.enabled();
     options.max_breadcrumbs = 0;
-    options.shutdown_timeout = SHUTDOWN_FLUSH;
+    options.shutdown_timeout = send_budget();
     options.before_send = Some(Arc::new(move |event| Some(redact_event(event, surface))));
     let log_consent = consent.clone();
     options.before_send_log = Some(Arc::new(move |mut log| {
@@ -438,7 +452,7 @@ fn prepare_and_maybe_send(
 }
 
 impl TransportFactory for ConsentTransportFactory {
-    /// Bounds the HTTP client to [`SHUTDOWN_FLUSH`]: `sentry`'s own reqwest
+    /// Bounds the HTTP client to [`send_budget`]: `sentry`'s own reqwest
     /// client has no timeout, and `TransportThread::drop` joins the worker,
     /// which waits for any in-flight request - so an unbounded client could
     /// hang quit on a stalled network. A client that fails to build (a
@@ -458,7 +472,7 @@ impl TransportFactory for ConsentTransportFactory {
             ..
         } = options;
         let client = reqwest::Client::builder()
-            .timeout(SHUTDOWN_FLUSH)
+            .timeout(send_budget())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         let auth = dsn.to_auth(Some(&user_agent)).to_string();
@@ -563,7 +577,7 @@ fn panic_hook(
             sentry::end_session_with_status(sentry::protocol::SessionStatus::Crashed);
         }
         if let Some(client) = sentry::Hub::current().client() {
-            client.flush(Some(SHUTDOWN_FLUSH));
+            client.flush(Some(send_budget()));
         }
         next(info);
     })
@@ -1086,6 +1100,12 @@ struct SkillStudioSettings {
     error_reporting_enabled: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     telemetry_notice_shown: Option<bool>,
+    /// Which [`TELEMETRY_NOTICE`] was printed. Absent for the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    telemetry_notice_version: Option<u32>,
+    /// The app's notice about usage counts was answered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    usage_notice_shown: Option<bool>,
     #[serde(flatten)]
     unknown: serde_json::Map<String, serde_json::Value>,
 }
@@ -1118,12 +1138,18 @@ pub fn consent_from_registry(home: &Path) -> bool {
     saved_telemetry(home).allows()
 }
 
+/// Raise this when [`TELEMETRY_NOTICE`] names something new, so people who saw
+/// the old notice see the new one before the new thing is sent.
+/// 2 added usage counts.
+const TELEMETRY_NOTICE_VERSION: u32 = 2;
+
 /// One line on the first CLI run that sends, and the same facts in the MCP
 /// server instructions. Stdout of the MCP server stays the JSON-RPC stream.
 pub const TELEMETRY_NOTICE: &str = "\
-Skill Studio sends crash reports and anonymized traces. They leave out skill names, paths, arguments, and your name. \
-Agents can also send written feedback about Skill Studio through Sentry without a separate prompt. \
-Turn this off with `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0, or DO_NOT_TRACK=1.";
+Skill Studio sends crash reports, anonymized traces and anonymous usage counts. \
+They omit skill and project names, contents, paths, prompts, arguments and your name. \
+Agents can send feedback through Sentry without asking. \
+Turn it off: `skill-studio telemetry off`, SKILL_STUDIO_TELEMETRY=0 or DO_NOT_TRACK=1.";
 
 /// The process environment that can force telemetry off.
 /// Passed in, not read here, so a test does not depend on the machine's `CI`.
@@ -1196,15 +1222,17 @@ pub fn dsn_available() -> bool {
     resolve_dsn(compiled_dsn(), std::env::var(DSN_ENV_VAR).ok()).is_some()
 }
 
-/// Records the one-time CLI notice when it has not been saved yet.
+/// Records the CLI notice when this version of it has not been saved yet.
 /// [`NoticeRecord::Failed`] means this run must not send: the notice could
 /// not be written, so the user has not been told.
 pub fn record_cli_notice(home: &Path, lease_root: &Path) -> NoticeRecord {
     let recorded = update_settings(home, lease_root, |settings| {
-        if settings.telemetry_notice_shown == Some(true) {
+        if settings.telemetry_notice_version >= Some(TELEMETRY_NOTICE_VERSION) {
             return false;
         }
+        // Builds before version 2 read only this key.
         settings.telemetry_notice_shown = Some(true);
+        settings.telemetry_notice_version = Some(TELEMETRY_NOTICE_VERSION);
         true
     });
     match recorded {
@@ -1212,6 +1240,16 @@ pub fn record_cli_notice(home: &Path, lease_root: &Path) -> NoticeRecord {
         Ok(false) => NoticeRecord::Already,
         Err(_) => NoticeRecord::Failed,
     }
+}
+
+/// Whether this person answered the app's notice about usage counts or saw the
+/// CLI's. The MCP server asks this before it counts: it speaks to an agent, so
+/// its own instructions do not tell the person.
+pub fn told_about_usage_counts(home: &Path) -> bool {
+    read_settings(home).is_ok_and(|settings| {
+        settings.usage_notice_shown == Some(true)
+            || settings.telemetry_notice_version >= Some(TELEMETRY_NOTICE_VERSION)
+    })
 }
 
 /// Result of trying to persist the one-time CLI notice.
@@ -2095,6 +2133,25 @@ mod tests {
                 "resolve_consent({env:?}, {registry}) should be {expected}"
             );
         }
+    }
+
+    #[test]
+    fn usage_counts_wait_until_the_person_was_told() {
+        let leases = tempfile::tempdir().expect("leases");
+        let home = tempfile::tempdir().expect("tempdir");
+        assert!(!told_about_usage_counts(home.path()), "nothing saved");
+        save_telemetry_enabled(home.path(), leases.path(), true).expect("save on");
+        assert!(!told_about_usage_counts(home.path()), "not told yet");
+        record_cli_notice(home.path(), leases.path());
+        assert!(told_about_usage_counts(home.path()), "told by the CLI");
+
+        // The app writes this key itself.
+        std::fs::write(
+            registry_path(home.path()),
+            r#"{"telemetry_enabled":true,"usage_notice_shown":true}"#,
+        )
+        .expect("app settings");
+        assert!(told_about_usage_counts(home.path()), "told by the app");
     }
 
     /// A fresh home sends. A saved off, `DO_NOT_TRACK=1`, `CI`, and

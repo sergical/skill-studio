@@ -18,6 +18,8 @@ import type {
   Toast,
 } from "@skill-studio/lib";
 import type { PluginUpdateResult } from "./skill-api";
+import { forkConflictHandOver } from "./fork-conflict-prompt";
+import { behindDotfiles, dotfilesToast } from "./pulled-dotfiles";
 
 type SkillLifecycleView = Pick<InstalledSkill, "name" | "deployments" | "source_kind">;
 
@@ -205,14 +207,18 @@ export function pluginFailureToast(failure: PluginUpdateFailure): Omit<Toast, "i
  * are separate installs.
  */
 export async function pullForkAndUpdatePlugins(
-  skill: Pick<InstalledSkill, "update_owner_ids" | "update_owners">,
+  skill: Pick<InstalledSkill, "name" | "update_owner_ids" | "update_owners">,
   pull: () => Promise<PullResult>,
   addToast: (toast: Omit<Toast, "id">) => void,
   updatePluginInstall: PluginInstallUpdater,
 ): Promise<void> {
   if (skillHasManagedUpdate(skill)) {
     try {
-      addToast(pullUpstreamToast(await pull()));
+      const pulled = await pull();
+      addToast(pullUpstreamToast(skill.name, pulled));
+      const behind = behindDotfiles(skill.name, pulled);
+      const dotfiles = dotfilesToast(behind && [behind]);
+      if (dotfiles) addToast(dotfiles);
     } catch (error) {
       addToast({
         type: "error",
@@ -958,7 +964,7 @@ export async function forkEditedAndUpdate(
  * skill did not change: its files wait in the editor, and `message` says when
  * the editor could not open. `message` alone is "Already up to date".
  */
-export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
+export function pullUpstreamToast(skillName: string, result: PullResult): Omit<Toast, "id"> {
   const files = result.conflicts.join(", ");
   if (result.draft) {
     return {
@@ -966,10 +972,11 @@ export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
       title: "Not updated: your edits overlap upstream's",
       message: [
         result.message,
-        `Resolve ${files} in ${result.draft.folder}, then choose Pull latest again.`,
+        `Copy a prompt for your agent, or resolve ${files} in ${result.message ? result.draft.folder : "your editor"} and choose Pull latest again.`,
       ]
         .filter(Boolean)
         .join(" "),
+      ...forkConflictHandOver([skillName]),
     };
   }
   if (result.conflicts.length > 0) {
@@ -989,7 +996,7 @@ export function pullUpstreamToast(result: PullResult): Omit<Toast, "id"> {
 /** Short toast line naming the skills whose pull waits in a draft, or `undefined` when none does. */
 export function conflictedSkillsNote(skillNames: string[]): string | undefined {
   if (skillNames.length === 0) return undefined;
-  return `Not updated, because your edits overlap upstream's: ${skillNames.join(", ")}. Resolve the drafts in your editor, then update again`;
+  return `Not updated, because your edits overlap upstream's: ${skillNames.join(", ")}. Copy a prompt for your agent, or resolve the drafts in your editor and update again`;
 }
 
 /**
@@ -1122,23 +1129,17 @@ export function skillUpdateToast(
 }
 
 /**
- * Whether `npx skills remove` deletes whatever sits at this folder's path. Skills CLI 1.7.0
- * (`removeCommand`) runs `rm -rf <skills dir>/<name>` for every agent's skills directory:
- * all six first-class agents' plural `skills` folders in the global scope, and in a project
- * only Claude Code, Grok Build and pi, because Codex, Cursor and OpenCode read the project's
- * `.agents/skills` there. It never touches OpenCode's singular `skill` folder. The folder is
- * judged by agent, scope and its parent folder's name, so a moved config home still matches.
- * The CLI also clears folders of agents that are not first-class: a project's `skills`,
- * `agent/skills` and `data/skills`, Eve's subagent folders, and `~/agent/skills`. The backend
- * refuses a removal that would delete a real folder there (`refuse_unbacked_cli_deletions`).
+ * Whether `npx skills remove` deletes whatever sits at this folder's path. Of the six
+ * first-class agents, skills CLI 1.12.2 clears only Claude Code's `skills` folder: the others
+ * read `.agents/skills`, and in their own folders it deletes only a link to the removed copy.
+ * The folder is judged by agent and its parent folder's name, so a moved config home still
+ * matches. The CLI also clears folders of agents that are not first-class: a project's
+ * `agent/skills` and `data/skills`, and Eve's subagent folders. The backend refuses a removal
+ * that would delete a real folder there (`refuse_unbacked_cli_deletions`).
  */
 function skillsCliRemovesFolderAt(deployment: Deployment): boolean {
   if (deployment.plugin || basename(parentDirectory(deployment.path)) !== "skills") return false;
-  const agent = agentIdFromDeploymentLabel(deployment.agent);
-  if (deployment.scope === "global") {
-    return agent !== null && agent !== "shared";
-  }
-  return agent === "claude-code" || agent === "grok-build" || agent === "pi";
+  return agentIdFromDeploymentLabel(deployment.agent) === "claude-code";
 }
 
 /** Describe the managed deployment group and linked locations removed by one exact target. */

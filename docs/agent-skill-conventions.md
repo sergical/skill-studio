@@ -129,9 +129,9 @@ Choose a scope and a destination separately:
 
 Global Universal deployments go in `~/.agents/skills`. Project Universal deployments
 go in `.agents/skills`. Codex, OpenCode, pi, Cursor, and Grok Build read these paths
-directly. For each selected agent with its own folder (Claude Code and Grok Build,
-and pi for native Copy and dotagents installs), a Universal install also writes into
-that folder, as skills CLI 1.8.1 does: a per-skill link to the shared copy with Link,
+directly. For each selected agent with its own folder (Claude Code, and pi and Grok
+Build for native Copy and dotagents installs), a Universal install also writes into
+that folder, as skills CLI 1.12.2 does: a per-skill link to the shared copy with Link,
 a real folder with Copy. The shared copy in `.agents/skills` is written with Link, or
 with Copy when a selected agent reads that folder (`install_targets.rs`). In Copy mode
 the agents you pick decide which folders get a copy.
@@ -186,6 +186,81 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
 - **Several copies in Grok Build.** Of the copies with one header name, only the
   first that Grok reads goes by it; each other goes by its folder name
   (measured with Grok 1.0.122). Those copies get both entries.
+- **A project's own settings.** Three agents also read a settings file in the
+  project, for that project alone. Skill Studio reads these and does not write
+  them (`harness_switch::AGENT_SETTINGS_FILES`):
+
+  | Agent       | Files in the project, each overrules the ones before it                                                | What they decide there                     |
+  | ----------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+  | Claude Code | `.claude/settings.json`, `.claude/settings.local.json`, then the main checkout's `settings.local.json` | global and project copies, off or on again |
+  | OpenCode    | `opencode.json`, `opencode.jsonc`, then `.opencode/`; see below                                        | global and project copies, off or on again |
+  | pi          | `.pi/settings.json`                                                                                    | the project's own copies only              |
+  | Codex, Grok | none: `.codex/config.toml` and `.grok/config.toml` in a project say nothing about skills, also trusted | nothing                                    |
+
+  The project's file wins over the user's in both directions, so a skill the
+  user turned off can be on in one project. In pi each list is about the copies
+  beside it: the user's about the global ones, the project's about its own.
+  A turn-off of a global copy names each project that has its own copy, which
+  it does not turn off.
+  In pi's patterns `*` stays in one folder and `**/` can be none (`minimatch`;
+  Skill Studio uses `glob`, without `{a,b}`).
+  Measured with Claude Code 2.1.358, OpenCode 2.6.7, pi 1.12.0, Codex 0.180.0
+  and Grok 1.0.122 in throwaway homes.
+
+- **Claude Code's local file.** In a folder below the top of a git repository,
+  and in a git worktree, Claude Code also reads `.claude/settings.local.json`
+  at the top of the main checkout, and that one wins. It does not read
+  `settings.json` there, the local file at the top of the worktree from a folder
+  below it, or the one in the home folder.
+- **Where it shows.** The scan names such a file on the project's own copy, and
+  a turn-off, a turn-on and undo name each project where they do not hold. A
+  folder where an agent reads such a setting counts as a project also without a
+  skills folder, and also when the file is in a folder above it or in the main
+  checkout (`harness_switch::files_read` is the one list of those files). So
+  does any setting about one of OpenCode's agents, even a color: it can turn on
+  again an agent that the user's file disables. A model at the top level does
+  not count.
+  The scan does not yet say what a project's settings do to a global copy.
+- **A settings file that cannot be read** makes the scan partial, and the scan
+  names it. So does the answer to a change for that agent. Every agent reads
+  past a byte-order mark, and so does Skill Studio.
+- **Beside these.** A manual-only `SKILL.md` stays manual whatever Claude Code's
+  `skillOverrides` say. Grok Build's `[skills] ignore = ["<path>"]` in the
+  user's file hides every copy at or under a path, and counts as off too.
+- **OpenCode's files in order.** OpenCode puts the rules of all its files one
+  after another, and the last that matches a skill decides. For a session in one
+  folder, `harness_switch` reads the same files:
+  1. `opencode.json` and `opencode.jsonc` in the user's config folder.
+  2. The same two in each folder from `/` down to that folder. The top of the
+     git repository does not stop it, so a repository's file counts in every
+     folder below, and `~/opencode.json` in every project under the home. One
+     that links to a file under 1 is skipped; a link to any other file counts. For a
+     project opened through a link, OpenCode goes up from the real folder, not
+     from the link.
+  3. `.opencode/opencode.json` and `.jsonc`, in the same folders. An `.opencode`
+     that links to the config folder is skipped: it was read under 1.
+
+  In one file `tools` comes first, then `permission`, then the newer
+  `permissions` list, wherever they stand. So one format can undo the other, and
+  `"permission": "allow"` turns every skill on again.
+
+- **OpenCode's own agents.** A rule for one of OpenCode's agents (`build`,
+  `plan`, `general`, `explore` or one of the user's) beats every rule for all of
+  them, whichever file it is in. It stands under `agent.<name>` or `mode.<name>`
+  (with `permission` and `tools`), under `agents.<name>` (with `permissions`),
+  or in the header of a Markdown file in `agent/`, `agents/`, `mode/` or
+  `modes/` of the config folder or an `.opencode` folder; links to folders
+  count too. In one file `mode`
+  replaces `agent`, and `agents` replaces both. `explore` has a skill only when
+  a rule allows it. A copy counts as off only when none of these agents loads
+  it. Measured with OpenCode 2.6.7 in throwaway homes.
+- **Where a change does not hold.** A turn-off, a turn-on and their undo name
+  each project, and each of OpenCode's agents, that the settings give the
+  opposite, with the file that decides (`AgentSettings::exceptions`). A file in
+  the home, such as `~/.opencode/opencode.json`, does not count for a project
+  outside it, so it is named too. A change is refused only when it would hold
+  nowhere, and the message names each file and agent to edit. They say
+  what the settings do after the change, not what the change meant to do.
 - **Global copies only.** A name also hides a project's skill of the same name
   in Claude Code, Codex, OpenCode and Grok Build. pi's own file leaves project
   copies alone.
@@ -209,9 +284,10 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   in Cursor's own folder can go off for Cursor alone only when no other agent
   still reads it; Grok Build does until its own setting turns the skill off.
 
-Skill Studio does not write a file that chezmoi renders whole, a link, a
-read-only file or `opencode.jsonc`: it names the line to add. A chezmoi
-`modify_` script keeps the agent's edits, so its file is written. History
+Skill Studio does not write a file that chezmoi renders whole, a link or a
+read-only file: it names the line to add. It never writes `opencode.jsonc`; when
+rules there, or in other files read later, would still win everywhere, it names
+those files and changes nothing. A chezmoi `modify_` script keeps the agent's edits, so its file is written. History
 records the entries a change took out and put in, and the file. Agents and
 people write these files too, so Undo puts back only what is still as the switch
 left it:
@@ -431,7 +507,8 @@ user meant to edit. "Fork" in `skill-studio-core::ops_fork` detaches a
 skill from its owner. It saves the installed Git tree and the local edits,
 removes the skill from its ledger (`npx @sentry/dotagents remove` or
 `npx skills remove`), restores the folder if the removal deleted it, and
-records a `ForkRecord` in `~/.agents/skill-studio.json`. For a wildcard row,
+records a `ForkRecord` in `~/.agents/skill-studio.json` and in the skill's own
+folder (see [The note in the skill folder](#the-note-in-the-skill-folder)). For a wildcard row,
 dotagents adds the skill to its exclusions. Fork checks the manifest and lock
 before it reports success. Un-fork adds a named declaration with the saved
 source and pin. Later changes to the wildcard's pin affect its other skills.
@@ -457,7 +534,8 @@ the desktop opens the files in the editor. The next Pull applies the draft once 
 marker is left. A draft nobody edited is made again from the latest upstream.
 
 The waiting result carries `how_to_resolve`, so an agent that did not make the
-edits can finish the merge. Keep mine (`fork pull --keep-mine`, `keep_mine` in MCP)
+edits can finish the merge. The desktop's Copy prompt names the CLI command that
+returns it. Keep mine (`fork pull --keep-mine`, `keep_mine` in MCP)
 skips the draft: overlapping lines, and files Pull cannot merge, stay as they are
 locally, and every other upstream change is taken. An overlapping block can hold
 unedited lines next to the edit, and those stay at their old text too. It refuses when the draft has
@@ -470,6 +548,40 @@ upstream folder and commit. An already-current pull writes no event.
 Un-fork reinstalls the skill through its original installer at its recorded
 source and ref. Activity Undo restores the editable copy, its saved upstream
 folder and the fork record. The CLI and MCP return the event ID.
+
+### Following a repo with your own skill
+
+`fork <skill> --from owner/repo/folder` makes a fork of a skill that no
+installer manages, for example one kept in dotfiles or a rewrite under another
+name. The skill's text stays as it is. The saved base is the upstream text at that
+moment, or at the commit after `#`, so Pull brings only what changes upstream
+after it. The record has `linked: true`. Un-fork then keeps the text and deletes
+the record and the note, because there is no installer to go back to. A
+skill that an installer manages forks without `--from` and follows the source it
+came from.
+
+### The note in the skill folder
+
+Fork and Pull write `.skill-upstream.json` into the skill folder: the fork record
+without this machine's paths and pull time. It travels with the text, for example
+through a dotfiles repo, so another machine knows the skill is a fork.
+
+- The note describes the text beside it. The row in `skill-studio.json` describes
+  the upstream folder this machine saved. When they name different commits, the
+  note is right about the skill, and the next Pull downloads the saved folder again
+  at the note's commit. It does the same when the folder is missing.
+- A note counts as a fork without a row only when neither dotagents nor skills.sh
+  lists the skill. Someone can publish a skill folder that is a fork, note included,
+  and the people who install it did not fork it.
+- Pull never merges the note, and takes none from upstream.
+- No note is written when the source address holds a login, because the folder can
+  end up in a public repo. That fork stays on this machine.
+- A fork made before this note existed gets one at its next pull that changes it.
+- When chezmoi keeps the skill, a pull that changes it also returns
+  `dotfiles_steps`: the `chezmoi` commands that bring the update there. Without them
+  the next `chezmoi apply` puts the old text back while the fork counts as updated.
+  Skill Studio does not run them. It names a templated file to edit by hand, because
+  `chezmoi add` would replace the template with its result.
 
 ## Lifecycle targets and safety
 
@@ -498,7 +610,9 @@ removals run the owning CLI; the only direct edits to its files are listed below
 ### Who writes a tool's files
 
 Skill Studio runs the owning tool (`npx skills`, `npx @sentry/dotagents`) for
-every change that tool has a command for. Where the tool has no command for the
+every change that tool has a command for. It starts the skills CLI from
+[its own copy of the pinned version](capabilities.md#the-skills-cli-without-npx)
+when it has one, with the same arguments as `npx skills`. Where the tool has no command for the
 job, Skill Studio edits that tool's file itself, while it holds its own write
 lock (`ExclusiveGuard`). These are the only such writes:
 
@@ -925,7 +1039,7 @@ On macOS, the desktop app started from Finder does not receive shell environment
 restore at a tag, and npm sync. It uses the offline smart-HTTP git fixture in
 `tests/support/git_pack.rs`. Upstream changes overwrite local edits; unchanged
 skills keep edits, and update does not add new upstream skills. Adding with one
-selected agent defaults to copies in 1.8.1; restore and update can create links.
+selected agent defaults to copies in 1.12.2 and an update keeps them; a restore links.
 The tests set the host-agent identity to Claude so updates target the same agent
 when run from Codex or another agent.
 
@@ -934,5 +1048,13 @@ access. Run `cargo test --workspace --all-features -- --ignored skills_cli_contr
 The non-required `skills-cli-contract` workflow runs on pull requests and weekly.
 It also checks the app's universal/pi flags and verifies that every folder
 created by an all-agent install is covered by the removal backup table.
-skills 1.8.1 places pi, Codex, and fx in the shared folder; legacy per-agent
-folders remain readable by Skill Studio but are not cleared by the CLI.
+skills 1.12.2 places every agent that reads `.agents/skills` there, Codex, pi, Cursor,
+OpenCode and Grok Build among them. In such an agent's own folder it deletes only a link
+to the shared copy, on a removal and on an update. A real folder there stays, so after a
+removal Skill Studio still shows it as a separate copy.
+
+Skill Studio sets `SKILLS_NO_CONFIG=1`, so a `skills.config.yaml` does not change the scope,
+agents or lock file of a run it starts. Turn telemetry off with `DISABLE_TELEMETRY=1`.
+For a skill from a public GitHub repo, the CLI asks skills.sh for security audits before an
+update and refuses when it receives a critical finding. The update goes on when the service
+does not answer, or when `DISABLE_TELEMETRY` or `DO_NOT_TRACK` is set. An install passes `--yes`, which the CLI takes as agreement.

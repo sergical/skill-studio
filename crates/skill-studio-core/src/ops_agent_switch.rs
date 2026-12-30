@@ -19,11 +19,11 @@ use serde_json::Value;
 
 use crate::agent::agent_writes::label;
 use crate::agent_settings_entries::{lines, CodexRow, Edits, Entry, SettingsEntries};
-use crate::dto::{AgentSwitched, DeploymentDto, InstalledSkillDto, OpenSessions};
+use crate::dto::{AgentSwitched, DeploymentDto, InstalledSkillDto, OpenSessions, SkillException};
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventRecord};
 use crate::harness::{deployment_visible_to, root_visible_to, HarnessFacts};
-use crate::harness_switch::{self, AgentRules, SkillCopy};
+use crate::harness_switch::{self, AgentSettings, SkillCopy};
 use crate::identity::{AgentId, EventId, RootKind, RootScope, SkillName};
 use crate::listing_setting_edit as settings;
 use crate::ports::{MutationSession, OpContext, Runtime};
@@ -38,6 +38,8 @@ pub(crate) struct Switch {
     pub(crate) skill: SkillName,
     /// Every global copy the agent reads, or the one project copy.
     copies: Vec<SwitchCopy>,
+    /// The projects' own copies it reads, beside global ones.
+    in_projects: Vec<SwitchCopy>,
     /// The rule names the copy's `SKILL.md`, not the skill: Codex, for a
     /// project copy.
     by_path: bool,
@@ -50,7 +52,7 @@ pub(crate) struct Switch {
 struct SwitchCopy {
     dir: PathBuf,
     header: Option<String>,
-    global: bool,
+    project: Option<PathBuf>,
     one_of_several: bool,
     plugin: Option<String>,
 }
@@ -60,7 +62,7 @@ impl SwitchCopy {
         Self {
             dir: copy.dir.to_path_buf(),
             header: copy.header.map(str::to_owned),
-            global: copy.global,
+            project: copy.project.map(Path::to_path_buf),
             one_of_several: copy.one_of_several,
             plugin: copy.plugin.map(str::to_owned),
         }
@@ -70,7 +72,7 @@ impl SwitchCopy {
         SkillCopy {
             dir: &self.dir,
             header: self.header.as_deref(),
-            global: self.global,
+            project: self.project.as_deref(),
             one_of_several: self.one_of_several,
             plugin: self.plugin.as_deref(),
         }
@@ -78,9 +80,63 @@ impl SwitchCopy {
 
     /// Whether the settings of `agent` in `text` hide it.
     fn hidden_in(&self, rt: &Runtime, agent: &AgentId, text: &[u8]) -> bool {
-        AgentRules::parse(agent.as_str(), text)
-            .is_some_and(|rules| rules.hides(rt.ports.fs.as_ref(), &self.named()))
+        let fs = rt.ports.fs.as_ref();
+        AgentSettings::with_own(fs, &rt.scope, agent, text, false)
+            .everywhere(fs, agent.as_str(), &self.named())
+            .is_some_and(|(off, _)| off)
     }
+}
+
+/// Where `agent` has `copies` otherwise than `on`, or off, once its own file
+/// holds `text`. Off in pi is about global copies only, so it names each project
+/// with a copy of its own, one of `in_projects`, that no setting turns off.
+fn exceptions_with(
+    rt: &Runtime,
+    agent: &AgentId,
+    copies: &[SwitchCopy],
+    in_projects: &[SwitchCopy],
+    text: &[u8],
+    on: bool,
+) -> Vec<SkillException> {
+    let fs = rt.ports.fs.as_ref();
+    let settings = AgentSettings::with_own(fs, &rt.scope, agent, text, true);
+    let mut found = Vec::new();
+    for copy in copies {
+        for by in settings.exceptions(fs, agent, &copy.named(), on) {
+            if !found.contains(&by) {
+                found.push(by);
+            }
+        }
+    }
+    for copy in in_projects {
+        let is_named = found.iter().any(|by| by.project == copy.project);
+        let is_off = || settings.turned_off(fs, agent, &copy.named()).is_some();
+        if !on && agent.as_str() == AgentId::PI && !is_named && !is_off() {
+            found.push(SkillException {
+                agent: agent.clone(),
+                project: copy.project.clone(),
+                in_home: false,
+                own_agents: Vec::new(),
+                on: true,
+                own_copy: true,
+                file: None,
+                unread: false,
+            });
+        }
+    }
+    found
+}
+
+/// One sentence for each of `exceptions` to a change of `skill`.
+pub(crate) fn exception_notes(
+    rt: &Runtime,
+    skill: &SkillName,
+    exceptions: &[SkillException],
+) -> Vec<String> {
+    exceptions
+        .iter()
+        .map(|by| by.sentence(&skill.0, &label(rt, &by.agent)))
+        .collect()
 }
 
 /// Every name `agent` knows `copies` by.
@@ -127,7 +183,7 @@ fn shared_name(
             let copy = SkillCopy {
                 dir: &dir,
                 header: header.as_deref(),
-                global: true,
+                project: None,
                 one_of_several: false,
                 plugin: None,
             };
@@ -209,6 +265,13 @@ impl Switch {
                     ..as_copy(copy)
                 }]
             },
+            in_projects: skill
+                .deployments
+                .iter()
+                .filter(|other| global && plugin.is_none() && reads(other))
+                .filter(|other| other.root.scope != RootScope::Global)
+                .map(as_copy)
+                .collect(),
             by_path: !global,
             project: match &copy.root.scope {
                 RootScope::Global => None,
@@ -255,11 +318,83 @@ impl Switch {
         self.is_set_in(rt, &current_text(rt, &self.file(rt)), true)
     }
 
-    /// Whether the settings in `text` leave the skill `off`, or on.
+    /// Whether the settings in `text` leave the skill `off`, or on. It is off
+    /// too when each of the agent's own agents has it off.
     fn is_set_in(&self, rt: &Runtime, text: &[u8], off: bool) -> bool {
-        self.copies
-            .iter()
-            .all(|copy| copy.hidden_in(rt, &self.agent, text) == off)
+        self.copies.iter().all(|copy| {
+            copy.hidden_in(rt, &self.agent, text) == off
+                && self.rules_for_all(rt, text, copy, !off).is_empty()
+        }) || off
+            && self.copies.iter().all(|copy| {
+                let of_copy = self.rules_for_all(rt, text, copy, true);
+                !of_copy.is_empty()
+            })
+    }
+
+    /// The rules that keep a copy otherwise than `off` once the file this
+    /// switch edits holds `text`, in words: in that file, or in another that
+    /// `agent` reads after it, such as an `opencode.jsonc`. A rule that counts
+    /// in some places only is an exception, not one of these.
+    fn rules_against(&self, rt: &Runtime, text: &[u8], off: bool) -> Option<String> {
+        let fs = rt.ports.fs.as_ref();
+        let settings = AgentSettings::with_own(fs, &rt.scope, &self.agent, text, false);
+        self.copies.iter().find_map(|copy| {
+            let rules = self.rules_for_all(rt, text, copy, !off);
+            let by = settings.everywhere(fs, self.agent.as_str(), &copy.named());
+            if rules.is_empty() && by.is_some_and(|(is_off, _)| is_off) != off {
+                let file = by.map_or_else(|| self.file(rt), |(_, file)| file.to_path_buf());
+                return Some(file.display().to_string());
+            }
+            let said = rules.iter().map(|(file, own)| match own.as_slice() {
+                [] => file.display().to_string(),
+                own => format!("{} for {}", file.display(), own.join(", ")),
+            });
+            let said: Vec<String> = said.collect();
+            (!said.is_empty()).then(|| said.join(" and "))
+        })
+    }
+
+    /// [`AgentSettings::rules_against`] with `text` in the file this switch
+    /// edits. The projects' files are read only when the home's leave no
+    /// agent with the skill as asked.
+    fn rules_for_all(
+        &self,
+        rt: &Runtime,
+        text: &[u8],
+        copy: &SwitchCopy,
+        on: bool,
+    ) -> Vec<(PathBuf, Vec<String>)> {
+        let fs = rt.ports.fs.as_ref();
+        let rules =
+            |in_projects| {
+                AgentSettings::with_own(fs, &rt.scope, &self.agent, text, in_projects)
+                    .rules_against(fs, &self.agent, &copy.named(), on)
+            };
+        let in_home = rules(false);
+        if in_home.is_empty() {
+            return in_home;
+        }
+        rules(true)
+    }
+
+    /// Where the skill is otherwise than `on`, or off, now.
+    pub(crate) fn exceptions(&self, rt: &Runtime, on: bool) -> Vec<SkillException> {
+        let now = current_text(rt, &self.file(rt));
+        exceptions_with(rt, &self.agent, &self.copies, &self.in_projects, &now, on)
+    }
+
+    /// That the skill is `on`, or off, already for `agent`, and where it is
+    /// not. False beside it when there is such a place.
+    pub(crate) fn already(&self, rt: &Runtime, on: bool, agent: &str) -> (String, bool) {
+        let said = format!("already {} for {agent}", if on { "on" } else { "off" });
+        let exceptions = self.exceptions(rt, on);
+        let notes = exception_notes(rt, &self.skill, &exceptions);
+        if notes.is_empty() {
+            return (said, true);
+        }
+        let except = SkillException::headline(&exceptions);
+        let said = format!("{said}{except}. {}", notes.join(" "));
+        (said, false)
     }
 
     /// The bytes to write over `old` so the skill is off, or on again, and the
@@ -304,8 +439,11 @@ impl Switch {
             Ok((entries.into_bytes()?, Edits { removed, added }))
         };
         let (next, edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
-        if !self.is_set_in(rt, &next, off) {
-            return Err(edit_by_hand(&file, "Another rule decides this skill"));
+        if let Some(rules) = self.rules_against(rt, &next, off) {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!("Another rule decides this skill in {rules}. Edit it by hand."),
+            ));
         }
         Ok((next, edits))
     }
@@ -326,16 +464,26 @@ impl Switch {
     fn closed(&self, rt: &Runtime, off: bool) -> Option<CoreError> {
         let verb = if off { "Add" } else { "Remove" };
         let rule = lines(self.agent.as_str(), &self.off_entries());
-        closed_file(rt, &self.agent, &self.file(rt), &format!("{verb} {rule}"))
+        closed_file(rt, &self.file(rt), &format!("{verb} {rule}"))
     }
 
-    /// Why this switch cannot be set from here, if it cannot.
-    pub(crate) fn refusal(&self, rt: &Runtime, off: bool) -> Option<CoreError> {
-        self.closed(rt, off).or_else(|| {
-            self.edit(rt, &current_text(rt, &self.file(rt)), off)
-                .and_then(|(_, edits)| self.refuse_shared_name(rt, &edits))
-                .err()
-        })
+    /// What turning the skill off would do: where it would still be on, or
+    /// why it cannot go off from here.
+    pub(crate) fn check_off(&self, rt: &Runtime) -> Result<Vec<SkillException>, CoreError> {
+        if let Some(closed) = self.closed(rt, true) {
+            return Err(closed);
+        }
+        let now = settings::file_contents(rt, &self.file(rt))?.unwrap_or_default();
+        let (next, edits) = self.edit(rt, &now, true)?;
+        self.refuse_shared_name(rt, &edits)?;
+        Ok(exceptions_with(
+            rt,
+            &self.agent,
+            &self.copies,
+            &self.in_projects,
+            &next,
+            false,
+        ))
     }
 
     /// Turns the skill off or on for the agent, and says what the agent's
@@ -348,8 +496,7 @@ impl Switch {
     ) -> Result<Option<(EventId, OpenSessions)>, CoreError> {
         let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
         let file = self.file(rt);
-        if self.is_set_in(rt, &current_text(rt, &file), off) && !only_jsonc(rt, &self.agent, &file)
-        {
+        if self.is_set_in(rt, &current_text(rt, &file), off) {
             return Ok(None);
         }
         if let Some(closed) = self.closed(rt, off) {
@@ -407,7 +554,7 @@ impl SwitchPlan {
     pub(crate) fn add(&mut self, rt: &Runtime, switch: &Switch) -> Result<bool, CoreError> {
         let file = switch.file(rt);
         let text = self.text.get_or_insert_with(|| current_text(rt, &file));
-        if switch.is_set_in(rt, text, self.off) && !only_jsonc(rt, &switch.agent, &file) {
+        if switch.is_set_in(rt, text, self.off) {
             return Ok(false);
         }
         if let Some(closed) = switch.closed(rt, self.off) {
@@ -426,15 +573,10 @@ impl SwitchPlan {
         copy: &DeploymentDto,
         facts: &HarnessFacts,
     ) -> bool {
-        self.text
-            .as_deref()
-            .and_then(|text| AgentRules::parse(facts.id.as_str(), text))
-            .is_some_and(|rules| {
-                rules.hides(
-                    rt.ports.fs.as_ref(),
-                    &crate::ops::skill_copy(&skill.deployments, copy, facts),
-                )
-            })
+        self.text.as_deref().is_some_and(|text| {
+            SwitchCopy::of(crate::ops::skill_copy(&skill.deployments, copy, facts))
+                .hidden_in(rt, &facts.id, text)
+        })
     }
 }
 
@@ -453,9 +595,9 @@ fn edit_by_hand(file: &Path, why: &str) -> CoreError {
     )
 }
 
-/// Why Skill Studio may not write `file`, the settings of `agent`, if it may
-/// not. `by_hand` is the edit to make there instead.
-fn closed_file(rt: &Runtime, agent: &AgentId, file: &Path, by_hand: &str) -> Option<CoreError> {
+/// Why Skill Studio may not write the settings `file`, if it may not.
+/// `by_hand` is the edit to make there instead.
+fn closed_file(rt: &Runtime, file: &Path, by_hand: &str) -> Option<CoreError> {
     let why = if let Some(source) = chezmoi_whole_file(rt, file) {
         format!(
             "chezmoi manages {}. {by_hand} in {}, then apply it.",
@@ -467,22 +609,10 @@ fn closed_file(rt: &Runtime, agent: &AgentId, file: &Path, by_hand: &str) -> Opt
             "Skill Studio cannot change {}: it is read-only, a link or outside the home folder. {by_hand} there by hand.",
             file.display()
         )
-    } else if only_jsonc(rt, agent, file) {
-        format!("OpenCode's settings are in opencode.jsonc. {by_hand} there by hand.")
     } else {
         return None;
     };
     Some(CoreError::new(ErrorCode::Unsupported, why))
-}
-
-/// Whether the settings of `agent` next to `file` are in a format Skill
-/// Studio does not read.
-fn only_jsonc(rt: &Runtime, agent: &AgentId, file: &Path) -> bool {
-    agent.as_str() == AgentId::OPEN_CODE
-        && file.parent().is_some_and(|dir| {
-            crate::opencode_config::detect_config_kind(rt.ports.fs.as_ref(), dir)
-                == Some(crate::opencode_config::OpencodeConfigKind::Jsonc)
-        })
 }
 
 /// Records `draft`, writes `next` over `file`, which held `old`, and says what
@@ -608,10 +738,10 @@ pub(crate) fn reverse(
             ),
         )
     })?;
-    if undone == Undone::Already && !only_jsonc(rt, agent, &file) {
+    if undone == Undone::Already {
         return Ok(None);
     }
-    if let Some(closed) = closed_file(rt, agent, &file, &by_hand) {
+    if let Some(closed) = closed_file(rt, &file, &by_hand) {
         return Err(closed);
     }
     let Undone::To(next) = undone else {
@@ -636,7 +766,7 @@ pub(crate) fn reverse(
         inverse: None,
         backup_dir: None,
     };
-    let on = draft.kind == EventKind::AgentSwitchOn;
+    let to = draft.kind == EventKind::AgentSwitchOn;
     let (id, open_sessions) = write_change(
         rt,
         ctx,
@@ -646,11 +776,18 @@ pub(crate) fn reverse(
         old.as_deref(),
         next.as_deref(),
     )?;
+    // Another file can have been written since, and decide otherwise.
+    let copies = recorded_copies(rt, row);
+    let exceptions = exceptions_with(rt, agent, &copies, &[], &current_text(rt, &file), to);
     let switched = AgentSwitched {
         agent: agent.clone(),
         plugin: row.payload["plugin"].as_str().map(str::to_owned),
-        on,
+        on: exceptions
+            .iter()
+            .find(|by| by.is_everywhere())
+            .map_or(to, |by| by.on),
         open_sessions,
+        exceptions,
     };
     Ok(Some((id, file, switched)))
 }
@@ -661,6 +798,25 @@ enum Undone {
     Already,
     /// `None` is no file.
     To(Option<Vec<u8>>),
+}
+
+/// The skill of `row`, as its `skill_md` finds it: a project's copy, or the
+/// global one.
+fn recorded_copies(rt: &Runtime, row: &EventRecord) -> Vec<SwitchCopy> {
+    row.payload["skill_md"]
+        .as_str()
+        .and_then(|path| Path::new(path).parent())
+        .and_then(|dir| {
+            Some(SwitchCopy {
+                dir: dir.to_path_buf(),
+                header: header_of(rt, dir).ok()?,
+                project: row.project_path.clone(),
+                one_of_several: false,
+                plugin: row.payload["plugin"].as_str().map(str::to_owned),
+            })
+        })
+        .into_iter()
+        .collect()
 }
 
 /// `old`, the settings of `agent` now, without the switch `row`, which made
@@ -691,21 +847,7 @@ fn undone(
         return Ok(Undone::Already);
     }
     let next = entries.into_bytes()?;
-    // The skill, as `skill_md` found it: a project's copy, or the global one.
-    let copies: Vec<SwitchCopy> = row.payload["skill_md"]
-        .as_str()
-        .and_then(|path| Path::new(path).parent())
-        .and_then(|dir| {
-            Some(SwitchCopy {
-                dir: dir.to_path_buf(),
-                header: header_of(rt, dir).ok()?,
-                global: row.project_path.is_none(),
-                one_of_several: false,
-                plugin: row.payload["plugin"].as_str().map(str::to_owned),
-            })
-        })
-        .into_iter()
-        .collect();
+    let copies = recorded_copies(rt, row);
     let as_before = copies.iter().all(|copy| {
         let was = before
             .as_ref()

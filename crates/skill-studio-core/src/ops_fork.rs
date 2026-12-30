@@ -17,7 +17,8 @@ use crate::ports::{
     ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, ProcessSpec,
     Runtime, ScopeFs,
 };
-use crate::{dotagents_ledger, lock_file, ops, ops_install, ops_remove};
+use crate::pulled_dotfiles::dotfiles_steps;
+use crate::{dotagents_ledger, fork_note, lock_file, ops, ops_install, ops_remove};
 
 fn path_is_empty(path: &Path) -> bool {
     path.as_os_str().is_empty()
@@ -71,6 +72,15 @@ pub struct ForkRecord {
     /// untouched one, merging line by line where both sides
     /// changed.
     pub base_commit: String,
+    /// When Pull last moved `base_commit`. An update check made before then
+    /// compared an older version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulled_at: Option<String>,
+    /// True for a skill that no installer manages and that follows this repo.
+    /// `origin_tool` then only says which kind of pack lists it, and Un-fork
+    /// stops following instead of reinstalling.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub linked: bool,
 }
 
 /// The installed version of a Git folder. Dotagents records the commit directly.
@@ -94,6 +104,9 @@ pub enum ForkRevision<'a> {
         reference: Option<&'a str>,
         /// A current fork needs no file contents.
         since: &'a str,
+        /// The folder's Git tree ID at `since`. The same tree at a newer
+        /// commit needs no file contents either. Empty reads them.
+        since_tree: &'a str,
     },
 }
 
@@ -151,6 +164,20 @@ pub struct ForkRequest {
     pub deployment_id: Option<DeploymentId>,
 }
 
+/// Make one global skill a fork.
+#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
+pub struct ForkFromRequest {
+    /// The skill to fork.
+    #[serde(flatten)]
+    pub fork: ForkRequest,
+    /// Only for a skill that no installer manages: the repo it takes updates
+    /// from, as `owner/repo/folder` or a GitHub folder link. The folder can be
+    /// left out when the skill has the same name there. `#branch` follows that
+    /// branch; `#commit` says which version the skill was copied from.
+    #[serde(default)]
+    pub from: Option<String>,
+}
+
 /// Pull a fork's upstream into the local copy.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct PullUpstreamRequest {
@@ -194,6 +221,117 @@ pub(crate) fn scope_git(source: &str) -> Result<String, CoreError> {
             .unwrap_or(source),
     )
     .ok_or_else(|| unsupported(format!("Could not resolve the Git source {source}")))
+}
+
+/// The repo, folder and ref that `from` names, as in [`ForkFromRequest::from`].
+fn upstream_source(from: &str) -> Option<(String, Option<String>, Option<String>)> {
+    let (source, mut reference) = match from.trim().split_once('#') {
+        Some((source, reference)) => (source, Some(reference.to_owned())),
+        None => (from.trim(), None),
+    };
+    let link = source.strip_prefix("https://github.com/");
+    let source = link.unwrap_or(source).trim_end_matches('/');
+    if source.contains("://") || source.starts_with("git@") {
+        return Some((source.to_owned(), None, reference));
+    }
+    let mut parts = source.splitn(3, '/');
+    let (owner, repo) = (parts.next()?, parts.next()?);
+    let mut folder = parts.next();
+    let page = folder.filter(|_| link.is_some()).and_then(|rest| {
+        let page = rest.strip_prefix("tree/");
+        page.or_else(|| rest.strip_prefix("blob/"))
+    });
+    if let Some(page) = page {
+        let (branch, rest) = page.split_once('/').unwrap_or((page, ""));
+        reference.get_or_insert(branch.to_owned());
+        folder = Some(rest);
+    }
+    let folder = folder
+        .map(|folder| folder.strip_suffix("SKILL.md").unwrap_or(folder))
+        .map(|folder| folder.trim_end_matches('/').to_owned())
+        .filter(|folder| !folder.is_empty());
+    let repo = format!("{owner}/{}", repo.strip_suffix(".git").unwrap_or(repo));
+    Some((repo, folder, reference))
+}
+
+/// Follows a repo that the skill was not installed from. The saved base is that
+/// repo's text, so the next Pull brings only what changes there from now on.
+fn linked_origin_and_tree(
+    rt: &Runtime,
+    ctx: &OpContext,
+    name: &str,
+    deployment: &crate::dto::DeploymentDto,
+    remote: &dyn ForkRemote,
+    from: &str,
+) -> Result<(ForkRecord, ForkTree), CoreError> {
+    let invalid = |message: String| CoreError::new(ErrorCode::InvalidRequest, message);
+    match deployment.owner_kind {
+        LifecycleOwnerKind::Manual | LifecycleOwnerKind::InRepo => {}
+        LifecycleOwnerKind::Fork => {
+            return Err(invalid(format!(
+                "{name} is already a fork. Un-fork it before it can follow another repo"
+            )))
+        }
+        _ => {
+            return Err(invalid(format!(
+                "An installer manages {name}. Fork it without a repo to follow the one it came from"
+            )))
+        }
+    }
+    let (repo, folder, reference) = upstream_source(from)
+        .ok_or_else(|| invalid(format!("Name the repo as owner/repo/folder, not {from}")))?;
+    let url = scope_git(&repo)?;
+    let path = if let Some(folder) = folder {
+        folder
+    } else {
+        let remote = rt
+            .pack_remote
+            .as_deref()
+            .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+        // Packs are listed by branch or tag, so a commit finds its folder by today's list.
+        let branch = reference.as_deref().filter(|r| !is_full_commit(r));
+        let pack = remote
+            .fetch(&url, branch, ctx.cancel.as_ref())
+            .map_err(|e| unsupported(e.text(&repo)))?;
+        let same_name: Vec<_> = pack.skills.iter().filter(|s| s.name == name).collect();
+        match (same_name.as_slice(), pack.skills.as_slice()) {
+            // An empty path reads as "no source recorded"; "." is the repo's root.
+            (&[skill], _) | ([], [skill]) if skill.dir.is_empty() => ".".into(),
+            (&[skill], _) | ([], [skill]) => skill.dir.clone(),
+            _ => {
+                let folders: Vec<_> = pack.skills.iter().map(|s| s.dir.as_str()).collect();
+                return Err(invalid(format!(
+                    "Name the folder to follow, as {repo}/folder. {repo} has these skills: {}",
+                    folders.join(", ")
+                )));
+            }
+        }
+    };
+    let revision = match reference.as_deref() {
+        Some(commit) if is_full_commit(commit) => ForkRevision::Commit(commit),
+        reference => ForkRevision::Latest {
+            reference,
+            since: "",
+            since_tree: "",
+        },
+    };
+    let tree = remote.fetch_dir(&url, &path, revision, ctx.cancel.as_ref())?;
+    Ok((
+        ForkRecord {
+            deployment_id: deployment.id.as_str().into(),
+            skill_dir: deployment.path.clone(),
+            forked_at: rt.ports.clock.now().to_rfc3339(),
+            origin_tool: OriginTool::SkillsSh,
+            origin_source: repo.clone(),
+            repo,
+            path,
+            declared_ref: reference,
+            base_commit: tree.commit.clone(),
+            pulled_at: None,
+            linked: true,
+        },
+        tree,
+    ))
 }
 
 fn origin_and_tree(
@@ -280,7 +418,7 @@ fn origin_and_tree(
         }
         _ => {
             return Err(unsupported(
-                "Only a skill installed through dotagents or skills.sh can be forked",
+                "Only a skill installed through dotagents or skills.sh can be forked. For any other skill, name the repo to follow: `fork <skill> --from owner/repo/folder`",
             ))
         }
     };
@@ -295,6 +433,8 @@ fn origin_and_tree(
             path,
             declared_ref,
             base_commit: tree.commit.clone(),
+            pulled_at: None,
+            linked: false,
         },
         tree,
     ))
@@ -305,11 +445,12 @@ fn origin_and_tree(
 pub fn fork(
     rt: &Runtime,
     ctx: &OpContext,
-    req: &ForkRequest,
+    req: &ForkFromRequest,
     remote: &dyn ForkRemote,
 ) -> Result<ForkOutcome, CoreError> {
     rt.run(Operation::Fork, ctx, || {
-        let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
+        let skill = std::slice::from_ref(&req.fork.skill);
+        let mut session = MutationSession::begin_for(rt, ctx, skill)?;
         let outcome = fork_selected(
             rt,
             ctx,
@@ -357,14 +498,18 @@ pub fn fork_under_lease(
             .history
             .open(&rt.scope, HistoryAccess::ReadWrite)?
             .ok_or_else(|| unsupported("Fork needs a writable Activity history"))?;
-        fork_selected(rt, ctx, req, remote, guard, store.as_mut(), &fresh)
+        let req = ForkFromRequest {
+            fork: req.clone(),
+            from: None,
+        };
+        fork_selected(rt, ctx, &req, remote, guard, store.as_mut(), &fresh)
     })
 }
 
 fn fork_selected(
     rt: &Runtime,
     ctx: &OpContext,
-    req: &ForkRequest,
+    ForkFromRequest { fork: req, from }: &ForkFromRequest,
     remote: &dyn ForkRemote,
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
@@ -405,12 +550,19 @@ fn fork_selected(
     } else {
         deployment.owner_kind
     };
-    let links = fork_links(rt, skill, live, owner)?;
+    // Without an installer, nothing touches the agents' links.
+    let links = match from {
+        Some(_) => Vec::new(),
+        None => fork_links(rt, skill, live, owner)?,
+    };
     if let Some(path) = ops_remove::find_nested_symlink(fs, live) {
         return Err(unsupported("Fork cannot preserve a link inside the skill folder").at(path));
     }
     let pre_fetch = crate::events::fingerprint_path(fs, live)?;
-    let (record, tree) = origin_and_tree(rt, ctx, name, &deployment, remote)?;
+    let (record, tree) = match from {
+        Some(from) => linked_origin_and_tree(rt, ctx, name, &deployment, remote, from)?,
+        None => origin_and_tree(rt, ctx, name, &deployment, remote)?,
+    };
     let base = crate::scope::desktop_fork_storage_root(
         home,
         rt.scope
@@ -458,7 +610,9 @@ fn fork_selected(
         None,
         Some(&value)
     )]);
-    inverse["fork_owner"] = serde_json::json!({"restore_managed":true,"record":record,"links":links,"base_tree":tree.tree_id});
+    if !record.linked {
+        inverse["fork_owner"] = serde_json::json!({"restore_managed":true,"record":record,"links":links,"base_tree":tree.tree_id});
+    }
     store.record(
         guard,
         &id,
@@ -473,15 +627,7 @@ fn fork_selected(
             backup_dir: Some(backups.backup_dir.clone()),
         },
     )?;
-    let files: Vec<_> = tree
-        .files
-        .into_iter()
-        .map(|f| StageFile {
-            relative: f.relative_path,
-            bytes: f.contents,
-            mode: f.mode,
-        })
-        .collect();
+    let files = stage_files(tree.files);
     let result = (|| {
         let parent = base
             .parent()
@@ -521,11 +667,25 @@ fn fork_selected(
             )?;
             return Err(error);
         }
+        if let Some(note) = fork_note::note_file(&record)? {
+            let path = live.join(&note.relative);
+            let scoped = crate::ports::confine(&rt.scope, fs, &path)?;
+            fs.write_atomic(guard, &scoped, &note.bytes)
+                .map_err(|e| CoreError::io(&path, e))?;
+        }
+        let live_post = crate::events::fingerprint_path(fs, live)?;
         let base_post = crate::events::fingerprint_path(fs, &base);
         store.patch_inverse(
             guard,
             &id,
-            crate::events::with_secondary_post(serde_json::json!({}), &[(base.clone(), base_post)]),
+            crate::events::with_secondary_post(
+                crate::events::restore_backup_inverse(
+                    live,
+                    saved.fingerprint.as_ref(),
+                    live_post.as_ref(),
+                ),
+                &[(base.clone(), base_post)],
+            ),
         )?;
         Ok(())
     })();
@@ -553,9 +713,7 @@ fn fork_links(
     owner: LifecycleOwnerKind,
 ) -> Result<Vec<(PathBuf, PathBuf)>, CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let home = &rt.scope.home.lexical;
     let name = &skill.name.0;
-    ops_remove::refuse_unbacked_cli_deletions(fs, home, owner, name, &RootScope::Global, live)?;
     if skill.deployments.iter().any(|d| {
         d.root.scope == RootScope::Global
             && d.path != live
@@ -651,7 +809,6 @@ impl ForkRecord {
                 "Invalid local fork target",
             ));
         }
-        let owner_kind = self.origin_tool.lifecycle_owner();
         let dotagents = dotagents_ledger::read_dotagents_ledger(fs, &home.join(".agents"))?
             .into_iter()
             .find(|e| e.name == name);
@@ -687,47 +844,37 @@ impl ForkRecord {
                 "The skill's install source changed. Check its owner before continuing.",
             ));
         }
-        if !managed {
-            ops_remove::refuse_unbacked_cli_deletions(
+        if !managed && self.origin_tool == OriginTool::SkillsSh {
+            let found = ops_remove::cli_agent_folder_backups(
+                &rt.scope,
                 fs,
-                home,
-                owner_kind,
-                name,
                 &RootScope::Global,
+                name,
                 &expected_path,
+                &[],
             )?;
-            if self.origin_tool == OriginTool::SkillsSh {
-                let found = ops_remove::cli_agent_folder_backups(
-                    &rt.scope,
-                    fs,
-                    &RootScope::Global,
-                    name,
-                    &expected_path,
-                    &[],
-                )?;
-                let live = fs.canonicalize(&expected_path).ok();
-                if let Some(path) = found.folders.first() {
-                    return Err(unsupported(
-                        "Move the independent agent copy before detaching this skill",
-                    )
-                    .at(path));
+            let live = fs.canonicalize(&expected_path).ok();
+            if let Some(path) = found.folders.first() {
+                return Err(unsupported(
+                    "Move the independent agent copy before detaching this skill",
+                )
+                .at(path));
+            }
+            for (path, target) in found.links {
+                if live
+                    .as_ref()
+                    .is_some_and(|root| fs.canonicalize(&path).as_ref().ok() == Some(root))
+                    || links.iter().any(|(saved_path, saved_target)| {
+                        saved_path == &path && saved_target == &target
+                    })
+                {
+                    continue;
                 }
-                for (path, target) in found.links {
-                    if live
-                        .as_ref()
-                        .is_some_and(|root| fs.canonicalize(&path).as_ref().ok() == Some(root))
-                        || links.iter().any(|(saved_path, saved_target)| {
-                            saved_path == &path && saved_target == &target
-                        })
-                    {
-                        continue;
-                    }
-                    return Err(CoreError::new(
-                        ErrorCode::DriftConflict,
-                        "An agent link changed. Move it aside before detaching this skill.",
-                    )
-                    .at(path));
-                }
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "An agent link changed. Move it aside before detaching this skill.",
+                )
+                .at(path));
             }
         }
         Ok(true)
@@ -743,7 +890,7 @@ impl ForkRecord {
     ) -> Result<(), CoreError> {
         let home = &rt.scope.home.lexical;
         let fs = rt.ports.fs.as_ref();
-        if !self.needs_owner_change(rt, name, managed, links)? {
+        if self.linked || !self.needs_owner_change(rt, name, managed, links)? {
             return Ok(());
         }
         let owner_kind = self.origin_tool.lifecycle_owner();
@@ -787,24 +934,21 @@ impl ForkRecord {
         if !managed && self.origin_tool == OriginTool::Dotagents {
             args.push("-y".into());
         }
-        crate::install_tools::require_node(rt)?;
+        match self.origin_tool {
+            OriginTool::SkillsSh => crate::install_tools::require_skills_cli(rt, home)?,
+            OriginTool::Dotagents => crate::install_tools::require_node(rt)?,
+        }
         let spawner = rt
             .ports
             .spawner
             .as_ref()
             .ok_or_else(|| unsupported("Fork needs the install tool on this host"))?;
         let output = spawner.run(
-            &ProcessSpec {
-                program: "npx".into(),
-                args,
-                cwd: Some(home.clone()),
-                env: crate::skills_cli_agents::cli_environment(&rt.scope),
-                timeout_ms: 120_000,
-            },
+            &crate::skills_cli_agents::owner_tool_process(rt, args, Some(home.clone())),
             ctx.cancel.as_ref(),
         )?;
         if output.status != Some(0) || output.timed_out {
-            return Err(crate::ops_update::cli_failure("npx", &output));
+            return Err(crate::ops_update::cli_failure("The install tool", &output));
         }
         match self.origin_tool {
             OriginTool::Dotagents if !managed => dotagents_ledger::verify_detached(
@@ -1000,6 +1144,11 @@ pub struct PullResult {
     /// resolved and pulled again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub draft: Option<PullDraft>,
+    /// Set when the skill changed and chezmoi keeps it: the commands that bring
+    /// the update into its source, and the templates to edit by hand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub dotfiles_steps: Option<String>,
     /// An already-current result, what `keep_mine` did, or a desktop editor error.
     pub message: Option<String>,
 }
@@ -1038,7 +1187,9 @@ impl ops::Outcome for PullResult {
 
 struct RecordedFork {
     record: ForkRecord,
-    original: serde_json::Value,
+    /// This machine's row, which names the upstream version saved in `base`.
+    /// A fork that arrived with its folder has none before its first pull.
+    original: Option<serde_json::Value>,
     live: PathBuf,
     base: PathBuf,
 }
@@ -1071,10 +1222,17 @@ fn recorded_fork(
     let original = document
         .get("forks")
         .and_then(|rows| rows.get(name))
-        .cloned()
-        .ok_or_else(|| unsupported(format!("{name} is not forked")))?;
-    let mut record: ForkRecord = serde_json::from_value(original.clone())
+        .cloned();
+    let row = original
+        .clone()
+        .map(serde_json::from_value::<ForkRecord>)
+        .transpose()
         .map_err(|e| unsupported(format!("Cannot read the fork: {e}")))?;
+    let note = Some(LifecycleOwnerKind::Fork)
+        .filter(|fork| deployment.owner_kind == *fork)
+        .and_then(|_| fork_note::read_note(fs, &live));
+    let mut record = fork_note::with_note(row, note)
+        .ok_or_else(|| unsupported(format!("{name} is not forked")))?;
     if (!record.skill_dir.as_os_str().is_empty() && record.skill_dir != live)
         || (!record.deployment_id.is_empty() && record.deployment_id != deployment.id.as_str())
         || req
@@ -1131,21 +1289,88 @@ fn recorded_fork(
     })
 }
 
+fn stage_files(files: Vec<InstallFile>) -> Vec<StageFile> {
+    files
+        .into_iter()
+        .map(|file| StageFile {
+            relative: file.relative_path,
+            bytes: file.contents,
+            mode: file.mode,
+        })
+        .collect()
+}
+
+/// Makes the saved upstream copy match the version the skill's text was last
+/// synced from, and returns this machine's row for it. Another machine can
+/// have pulled a newer version since, or this one never had a copy.
+fn save_base(
+    rt: &Runtime,
+    ctx: &OpContext,
+    session: &MutationSession,
+    name: &str,
+    target: &mut RecordedFork,
+) -> Result<serde_json::Value, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let saved = target
+        .original
+        .clone()
+        .and_then(|row| serde_json::from_value::<ForkRecord>(row).ok())
+        .map(|row| ForkRecord {
+            skill_dir: target.live.clone(),
+            ..row
+        });
+    let current = saved.as_ref() == Some(&target.record)
+        && fs
+            .symlink_metadata(&target.base)
+            .is_ok_and(|facts| facts.kind == FileKind::Dir);
+    if let (true, Some(row)) = (current, &target.original) {
+        return Ok(row.clone());
+    }
+    let remote = rt
+        .fork_remote
+        .as_deref()
+        .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+    let tree = remote.fetch_dir(
+        &scope_git(&target.record.repo)?,
+        &target.record.path,
+        ForkRevision::Commit(&target.record.base_commit),
+        ctx.cancel.as_ref(),
+    )?;
+    let parent = target
+        .base
+        .parent()
+        .ok_or_else(|| unsupported("Invalid fork snapshot path"))?;
+    ops::ensure_dir_all_locked(rt, &session.guard, fs, parent)?;
+    ops::restore_write_dir(rt, &session.guard, &target.base, &stage_files(tree.files))?;
+    let mut row = target
+        .original
+        .clone()
+        .unwrap_or_else(|| serde_json::json!({}));
+    let record = serde_json::to_value(&target.record).map_err(|e| unsupported(e.to_string()))?;
+    if let (Some(row), serde_json::Value::Object(record)) = (row.as_object_mut(), record) {
+        row.extend(record);
+    }
+    replace_fork_record(rt, session, name, target.original.as_ref(), Some(&row))?;
+    target.original = Some(row.clone());
+    Ok(row)
+}
+
 fn replace_fork_record(
     rt: &Runtime,
     session: &MutationSession,
     name: &str,
-    previous: &serde_json::Value,
+    previous: Option<&serde_json::Value>,
     next: Option<&serde_json::Value>,
 ) -> Result<(), CoreError> {
     let home = &rt.scope.home.lexical;
     let fs = rt.ports.fs.as_ref();
     let mut document = ops_install::read_registry_document(fs, home)?;
     let forks = document
-        .get_mut("forks")
-        .and_then(serde_json::Value::as_object_mut)
-        .ok_or_else(|| unsupported("The fork record is missing"))?;
-    if forks.get(name) != Some(previous) {
+        .entry("forks")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .ok_or_else(|| unsupported("Invalid forks section in skill-studio.json"))?;
+    if forks.get(name) != previous {
         return Err(CoreError::new(
             ErrorCode::DriftConflict,
             "The fork record changed. Check the skill again.",
@@ -1484,24 +1709,23 @@ pub fn pull_upstream(
     } = request;
     rt.run(Operation::PullUpstream, ctx, || {
         let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
-        let target = recorded_fork(rt, ctx, &session, req)?;
+        let mut target = recorded_fork(rt, ctx, &session, req)?;
+        let original = save_base(rt, ctx, &session, &req.skill.0, &mut target)?;
         let fs = rt.ports.fs.as_ref();
-        if !fs
-            .symlink_metadata(&target.base)
-            .is_ok_and(|facts| facts.kind == FileKind::Dir)
-        {
-            return Err(unsupported(
-                "The saved upstream base is missing. Un-fork can reinstall the skill.",
-            )
-            .at(&target.base));
-        }
         let paths = [target.live.clone(), target.base.clone()];
         let before = paths
             .iter()
             .map(|p| crate::events::fingerprint_path(fs, p))
             .collect::<Result<Vec<_>, _>>()?;
-        let local = read_files(fs, &target.live)?;
-        let base = read_files(fs, &target.base)?;
+        let live_files = read_files(fs, &target.live)?;
+        // The note is this machine's to write. Upstream can ship one when it is a fork too.
+        let without_note = |mut files: Vec<StageFile>| {
+            files.retain(|file| file.relative != Path::new(fork_note::FORK_NOTE));
+            files
+        };
+        let local = without_note(live_files.clone());
+        let base_files = read_files(fs, &target.base)?;
+        let base = without_note(base_files.clone());
         let draft = draft_dir(&target.base);
         let merged_dir = draft.join(DRAFT_MERGED);
         let hold = |to_commit: &str, conflicts: Vec<String>| PullResult {
@@ -1537,7 +1761,7 @@ pub fn pull_upstream(
             Some((_, note)) if read.as_ref() == Some(&note.written) => (None, Some(note)),
             saved => (saved, None),
         };
-        let (merged, upstream) = if let Some((files, note)) = edited {
+        let (mut merged, upstream) = if let Some((files, note)) = edited {
             if *keep_mine {
                 return Err(CoreError::new(
                     ErrorCode::DriftConflict,
@@ -1553,7 +1777,7 @@ pub fn pull_upstream(
                 .at(&draft));
             }
             let upstream = read_files(fs, &draft.join(DRAFT_UPSTREAM))?;
-            let open = unresolved(&base, &local, &upstream, &files);
+            let open = unresolved(&base, &local, &without_note(upstream.clone()), &files);
             if !open.is_empty() {
                 return Ok(hold(&note.to_commit, open));
             }
@@ -1584,34 +1808,35 @@ pub fn pull_upstream(
                 .fork_remote
                 .as_deref()
                 .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
+            // The merge below still has to replace a draft from an earlier pull.
+            let base_tree = match untouched {
+                Some(_) => String::new(),
+                None => crate::tree_hash::tree_hash(fs, &target.base)?,
+            };
             let tree = remote.fetch_dir(
                 &scope_git(&target.record.repo)?,
                 &target.record.path,
                 ForkRevision::Latest {
                     reference: followed_ref(target.record.declared_ref.as_deref()),
                     since: &target.record.base_commit,
+                    since_tree: &base_tree,
                 },
                 ctx.cancel.as_ref(),
             )?;
             result.to_commit.clone_from(&tree.commit);
-            if result.from_commit == result.to_commit {
+            // A newer commit can be about another folder in the repo.
+            if result.from_commit == result.to_commit || tree.tree_id == base_tree {
                 result.message = Some("Already up to date".into());
                 return Ok(result);
             }
-            let upstream = tree
-                .files
-                .into_iter()
-                .map(|file| StageFile {
-                    relative: file.relative_path,
-                    bytes: file.contents,
-                    mode: file.mode,
-                })
-                .collect::<Vec<_>>();
-            let merged = merge_files(&base, &local, &upstream, *keep_mine, &mut result);
+            // Packs compare the saved copy with upstream, so it keeps upstream's own note.
+            let upstream = stage_files(tree.files);
+            let theirs = without_note(upstream.clone());
+            let merged = merge_files(&base, &local, &theirs, *keep_mine, &mut result);
             if *keep_mine && !result.conflicts.is_empty() {
                 result.message = Some("Kept the local side where both changed.".into());
             }
-            let open = unresolved(&base, &local, &upstream, &merged);
+            let open = unresolved(&base, &local, &theirs, &merged);
             draft_still_as_read()?;
             if !open.is_empty() {
                 let note = DraftNote {
@@ -1642,8 +1867,9 @@ pub fn pull_upstream(
             )
             .at(&target.live));
         }
-        let mut next = target.original.clone();
+        let mut next = original.clone();
         next["base_commit"] = serde_json::json!(result.to_commit);
+        next["pulled_at"] = serde_json::json!(rt.ports.clock.now().to_rfc3339());
         // Un-fork reinstalls at this pin, so it must not go back to an older version.
         if target
             .record
@@ -1653,13 +1879,16 @@ pub fn pull_upstream(
         {
             next["declared_ref"] = serde_json::json!(result.to_commit);
         }
+        let record: ForkRecord = serde_json::from_value(next.clone())
+            .map_err(|e| unsupported(format!("Cannot save the fork: {e}")))?;
+        merged.extend(fork_note::note_file(&record)?);
         let mut inverse =
             crate::events::restore_backup_inverse(&target.live, before[0].as_ref(), None);
         let registry = ops_install::guarded_registry_undo(
             &rt.scope.home.lexical,
             "forks",
             &req.skill.0,
-            Some(&target.original),
+            Some(&original),
             Some(&next),
         );
         inverse["registry_undo"] = serde_json::json!([registry]);
@@ -1706,13 +1935,13 @@ pub fn pull_upstream(
                 &[(target.base.clone(), Ok(secondary))],
             );
             session.store.patch_inverse(&session.guard, &id, patch)?;
-            replace_fork_record(rt, &session, &req.skill.0, &target.original, Some(&next))?;
+            replace_fork_record(rt, &session, &req.skill.0, Some(&original), Some(&next))?;
             Ok::<_, CoreError>(primary)
         })();
         let primary = match change {
             Ok(hash) => hash,
             Err(error) => {
-                for (path, files) in paths.iter().zip([&local, &base]).take(swapped).rev() {
+                for (path, files) in paths.iter().zip([&live_files, &base_files]).take(swapped).rev() {
                     if let Err(rollback) = ops::restore_write_dir(rt, &session.guard, path, files) {
                         let _ =
                             session
@@ -1747,6 +1976,7 @@ pub fn pull_upstream(
         }
         session.finish(rt, ctx);
         result.event_id = Some(id);
+        result.dotfiles_steps = dotfiles_steps(rt, &target.live, &live_files, &merged);
         Ok(result)
     })
 }
@@ -1870,15 +2100,17 @@ mod pull_tests {
     }
 }
 
-/// The reinstall that can be undone to recover the user's editable copy.
+/// The change that can be undone to recover the user's editable copy.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct UnforkOutcome {
     /// Activity event that can put the fork and local files back.
     pub event_id: EventId,
     /// The installed skill.
     pub skill: SkillName,
-    /// The installer that manages the skill again.
-    pub owner: OriginTool,
+    /// The installer that manages the skill again. Absent for a skill that only
+    /// followed a repo: it keeps its text and takes no more updates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<OriginTool>,
 }
 
 impl ops::Outcome for UnforkOutcome {
@@ -1888,6 +2120,7 @@ impl ops::Outcome for UnforkOutcome {
 }
 
 /// Reinstall a local fork through its original tool, with its saved source and ref.
+/// A skill that no installer manages keeps its text and stops following its repo.
 pub fn unfork(
     rt: &Runtime,
     ctx: &OpContext,
@@ -1925,25 +2158,28 @@ fn reinstall_fork(
         .iter()
         .find(|s| &s.name.0 == name)
         .ok_or_else(|| unsupported("The local fork is no longer installed"))?;
-    let links = fork_links(
-        rt,
-        skill,
-        &target.live,
-        target.record.origin_tool.lifecycle_owner(),
-    )?;
+    let linked = target.record.linked;
+    let owner = target.record.origin_tool.lifecycle_owner();
+    let links = if linked {
+        Vec::new()
+    } else {
+        fork_links(rt, skill, &target.live, owner)?
+    };
     let mut inverse =
         crate::events::restore_backup_inverse(&target.live, saved.fingerprint.as_ref(), None);
     let registry = ops_install::guarded_registry_undo(
         &rt.scope.home.lexical,
         "forks",
         name,
-        Some(&target.original),
+        target.original.as_ref(),
         None,
     );
     inverse["registry_undo"] = serde_json::json!([registry]);
-    inverse["fork_owner"] = serde_json::json!({
-        "restore_managed": false, "record": target.record, "links": links
-    });
+    if !linked {
+        inverse["fork_owner"] = serde_json::json!({
+            "restore_managed": false, "record": target.record, "links": links
+        });
+    }
     let draft = EventDraft {
         kind: EventKind::Install,
         skill: req.skill.clone(),
@@ -1982,6 +2218,11 @@ fn reinstall_fork(
         }
         attempted_owner = true;
         target.record.set_owner(rt, ctx, name, true, &links)?;
+        if linked {
+            let mut kept = live_files.clone();
+            kept.retain(|file| file.relative != Path::new(fork_note::FORK_NOTE));
+            ops::restore_write_dir(rt, &session.guard, &target.live, &kept)?;
+        }
         let post = crate::events::fingerprint_path(fs, &target.live)?
             .ok_or_else(|| unsupported("The installer did not restore the skill folder"))?;
         if !fs
@@ -1998,7 +2239,7 @@ fn reinstall_fork(
         );
         let patch = crate::events::with_secondary_post(primary, &[(target.base.clone(), Ok(None))]);
         session.store.patch_inverse(&session.guard, &id, patch)?;
-        replace_fork_record(rt, &session, name, &target.original, None)?;
+        replace_fork_record(rt, &session, name, target.original.as_ref(), None)?;
         Ok::<_, CoreError>(post)
     })();
     let post = match change {
@@ -2059,6 +2300,6 @@ fn reinstall_fork(
     Ok(UnforkOutcome {
         event_id: id,
         skill: req.skill.clone(),
-        owner: target.record.origin_tool,
+        owner: (!linked).then_some(target.record.origin_tool),
     })
 }

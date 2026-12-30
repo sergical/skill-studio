@@ -12,7 +12,7 @@ use crate::identity::{AgentId, EventId, RootScope, SkillName};
 use crate::install_targets;
 use crate::ops::Operation;
 use crate::pack_action::{PackActionReport, PackStep, PackStepAction, PackStepState};
-use crate::ports::{FileKind, MutationSession, OpContext, ProcessSpec, Runtime};
+use crate::ports::{FileKind, MutationSession, OpContext, Runtime};
 
 /// Restore the project copy of a pack without changing global installations.
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
@@ -281,7 +281,7 @@ fn run_restore(
     session: &mut MutationSession,
     rows: &mut [Restoration],
 ) -> Result<(), CoreError> {
-    crate::install_tools::require_node(rt)?;
+    crate::install_tools::require_skills_cli(rt, &req.project_path)?;
     let mut pending = Vec::new();
     for (index, row) in rows
         .iter()
@@ -430,18 +430,12 @@ fn run_owner(
         ]);
     }
     let output = spawner.run(
-        &ProcessSpec {
-            program: "npx".into(),
-            args,
-            cwd: Some(project.to_owned()),
-            env: crate::skills_cli_agents::cli_environment(&rt.scope),
-            timeout_ms: 120_000,
-        },
+        &crate::skills_cli_agents::owner_tool_process(rt, args, Some(project.to_owned())),
         ctx.cancel.as_ref(),
     )?;
     if output.status != Some(0) || output.timed_out {
         return Err(crate::ops_update::cli_failure(
-            &format!("npx skills {command}"),
+            &format!("skills {command}"),
             &output,
         ));
     }
@@ -454,7 +448,7 @@ pub fn preview_dependency_lock(
     ctx: &OpContext,
     staged: &Path,
 ) -> Result<BTreeMap<String, LockedSkill>, CoreError> {
-    crate::install_tools::require_node(rt)?;
+    crate::install_tools::require_skills_cli(rt, staged)?;
     run_owner(rt, ctx, staged, &[], true, &[])?;
     crate::lock_file::read_project_lock_entries(
         rt.ports.fs.as_ref(),

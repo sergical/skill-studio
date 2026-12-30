@@ -1654,6 +1654,7 @@ fn run_refresh_loop(app: AppHandle, state: SkillRefreshState, launched: Instant)
         )
     });
     run_startup_doctor_pass(&app);
+    std::thread::spawn(super::core_runtime::keep_own_skills_cli);
 
     let mut last_invocations_rebuild = Instant::now();
     let mut retry_not_before: Option<Instant> = None;
@@ -2456,6 +2457,22 @@ pub(crate) fn opencode_config_root(home: &Path) -> PathBuf {
     }
 }
 
+/// Whether a fork took a newer upstream after an update check ran.
+fn pulled_since(
+    fork: &super::skill_fork_registry::ForkRecord,
+    state: &skill_update_check::SkillUpdateState,
+) -> bool {
+    let time = |text: &str| DateTime::parse_from_rfc3339(text).ok();
+    let Some(checked) = time(&state.checked_at) else {
+        return false;
+    };
+    // Before the fork, the check looked at the installer's version, not at `base_commit`.
+    let checked_fork = time(&fork.forked_at).is_some_and(|forked| forked <= checked);
+    let other_version = state.installed_commit.as_deref() != Some(fork.base_commit.as_str());
+    let pulled = fork.pulled_at.as_deref().and_then(time);
+    pulled.is_some_and(|pulled| pulled > checked) || (checked_fork && other_version)
+}
+
 /// Recompute registry, update, settings file, and invocation fields on freshly
 /// assembled skills. Both full and targeted discovery use this same path.
 /// `pub(crate)` (rather than private) so a `commands.rs` test can rebuild
@@ -2485,13 +2502,18 @@ pub(crate) fn apply_skill_snapshot_overlays(
         }
     }
 
+    let forks = skill_studio_core::fork_note::forks_with_notes(
+        &skill_studio_host::RealFs::new(),
+        home,
+        &fork_registry.forks,
+    );
     // A forked skill is no longer in any ledger, so `classify_source_kind`
     // (which only sees on-disk facts) can't tell it apart from a plain
-    // manual directory - the fork registry is the only source of truth for
-    // it. Forking only ever applies to the shared `.agents/skills` root, so
-    // a same-named project-scoped skill is left alone.
+    // manual directory - only the fork registry and the skill's own note say
+    // so. Forking only ever applies to the shared `.agents/skills` root, so a
+    // same-named project-scoped skill is left alone.
     for skill in skills.iter_mut() {
-        let Some(record) = fork_registry.forks.get(&skill.name) else {
+        let Some(record) = forks.get(&skill.name) else {
             continue;
         };
         let expected_path = if record.skill_dir.as_os_str().is_empty() {
@@ -2521,6 +2543,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
             repo: record.repo.clone(),
             base_commit: record.base_commit.clone(),
             forked_at: record.forked_at.clone(),
+            linked: record.linked,
         });
     }
 
@@ -2583,6 +2606,14 @@ pub(crate) fn apply_skill_snapshot_overlays(
             let Some(state) =
                 skill_update_check::state_for_owner(update_store, owner_id, current_owner_ids)
                     .filter(|state| skill_update_check::has_update(state))
+                    // A check says nothing about a fork pulled since, here, by an agent
+                    // or on another computer.
+                    .filter(|state| {
+                        deployment.owner_kind != super::skill_ownership::LifecycleOwnerKind::Fork
+                            || !forks
+                                .get(&skill.name)
+                                .is_some_and(|fork| pulled_since(fork, state))
+                    })
             else {
                 continue;
             };
@@ -2688,45 +2719,8 @@ pub(crate) fn apply_skill_snapshot_overlays(
         }
     }
 
-    // The scan says which agents have a copy off; the page also names the
-    // settings file that does it. Claude Code is a disabled reader for want of
-    // a link, not by a setting.
-    use super::skill_dto::DisabledBy;
-    let config_file = |file: &Path| {
-        if let Ok(rest) = file.strip_prefix(".codex") {
-            skill_studio_host::codex_home(home).join(rest)
-        } else if let Ok(rest) = file.strip_prefix(".config/opencode") {
-            opencode_config_root(home).join(rest)
-        } else {
-            skill_studio_host::agent_path(home, &file.to_string_lossy())
-        }
-    };
     for skill in skills.iter_mut() {
         for deployment in &mut skill.deployments {
-            let own = deployment.disabled_by.and_then(|by| match by {
-                DisabledBy::ClaudeSkillOverrides => Some("claude-code"),
-                DisabledBy::CodexConfig => Some("codex"),
-                DisabledBy::OpencodePermission => Some("opencode"),
-                DisabledBy::PiSettings => Some("pi"),
-                DisabledBy::GrokConfig => Some("grok-build"),
-                DisabledBy::ClaudeLinkRemoved
-                | DisabledBy::StudioMoved
-                | DisabledBy::ClaudePluginDisabled => None,
-            });
-            let readers = deployment.disabled_readers.iter().map(String::as_str);
-            deployment.disabling_config_files =
-                skill_studio_core::harness_switch::AGENT_SETTINGS_FILES
-                    .iter()
-                    .filter(|(agent, _)| {
-                        own == Some(*agent)
-                            || *agent != "claude-code"
-                                && readers.clone().any(|reader| reader == *agent)
-                    })
-                    .map(|(agent, file)| super::skill_dto::DisablingConfigFile {
-                        agent: (*agent).to_string(),
-                        path: config_file(Path::new(file)).to_string_lossy().into_owned(),
-                    })
-                    .collect();
             if deployment.agent == "Codex" {
                 deployment.codex_implicit_invocation =
                     read_codex_allow_implicit_invocation(&PathBuf::from(&deployment.path));
@@ -4708,6 +4702,8 @@ mod tests {
                 path: "skills/find-bugs".to_string(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
+                linked: false,
             },
         );
         registry.projects.get_or_insert_default().added = vec![project.clone()];
@@ -4817,6 +4813,75 @@ mod tests {
         assert_eq!(foo.update_owner_ids, vec![seeded_owner_id]);
         assert_eq!(foo.update_commit.as_deref(), Some("b".repeat(40).as_str()));
         assert_eq!(foo.update_owners.len(), 1);
+    }
+
+    #[test]
+    fn a_fork_shows_its_update_until_it_is_pulled_after_the_check() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let skill = home.join(".agents/skills/foo");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(
+            skill.join("SKILL.md"),
+            "---\nname: foo\ndescription: test\n---\nbody",
+        )
+        .unwrap();
+        let update_check_path = tmp.path().join("update-check.json");
+        let store = serde_json::json!({
+            "version": 3,
+            "checked_at": Utc::now().to_rfc3339(),
+            "gh_status": { "kind": "ok" },
+            "owners": { "owner:v1/global/foo": {
+                "repo": "someorg/foo", "path": "skills/foo",
+                "installed_commit": "a".repeat(40), "latest_commit": "b".repeat(40),
+                "latest_commit_at": Utc::now().to_rfc3339(),
+                "checked_at": Utc::now().to_rfc3339(), "error": null,
+            }}
+        });
+        fs::write(&update_check_path, store.to_string()).unwrap();
+        let now = Utc::now();
+        let has_update = |pulled_at: Option<DateTime<Utc>>| {
+            let fork = serde_json::json!({ "version": 4, "forks": { "foo": {
+                "forked_at": now + chrono::Duration::hours(1), "origin_tool": "dotagents",
+                "origin_source": "someorg/foo", "repo": "someorg/foo", "path": "skills/foo",
+                "declared_ref": null, "base_commit": "c".repeat(40), "pulled_at": pulled_at,
+            }}});
+            fs::write(home.join(".agents/skill-studio.json"), fork.to_string()).unwrap();
+            let paths = BuildPaths {
+                cache_path: &tmp.path().join("cache.json"),
+                update_check_path: &update_check_path,
+            };
+            let mut index = SkillInvocationIndex::default();
+            let (snapshot, _) = build_snapshot(&home, &mut index, paths, Utc::now()).unwrap();
+            snapshot.skills[0].has_update
+        };
+        // A skill checked before it was forked still has its update.
+        assert!(has_update(None));
+        assert!(has_update(Some(now - chrono::Duration::days(1))));
+        assert!(!has_update(Some(now + chrono::Duration::seconds(1))));
+
+        // On another Mac the fork is known only from the note in its folder. One
+        // pulled elsewhere has another version than the check looked at.
+        let mut rows = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        let mut note = serde_json::to_value(rows.forks.remove("foo").unwrap()).unwrap();
+        note["version"] = 1.into();
+        note["forked_at"] = "2026-01-01T00:00:00Z".into();
+        fs::remove_file(home.join(".agents/skill-studio.json")).unwrap();
+        for (version, has_update) in [("a", true), ("c", false)] {
+            note["base_commit"] = version.repeat(40).into();
+            fs::write(skill.join(".skill-upstream.json"), note.to_string()).unwrap();
+            let paths = BuildPaths {
+                cache_path: &tmp.path().join("cache.json"),
+                update_check_path: &update_check_path,
+            };
+            let mut index = SkillInvocationIndex::default();
+            let (snapshot, _) = build_snapshot(&home, &mut index, paths, Utc::now()).unwrap();
+            assert_eq!(
+                snapshot.skills[0].source_kind,
+                super::super::SourceKind::Fork
+            );
+            assert_eq!(snapshot.skills[0].has_update, has_update);
+        }
     }
 
     /// Splits a Universal `foo` (lock source `someorg/foo`) into Claude Code
@@ -6751,10 +6816,7 @@ resolved_commit = "old"
         };
         assert!(!copy.disabled);
         assert_eq!(copy.disabled_readers, ["grok-build"]);
-        assert_eq!(
-            copy.disabling_config_files[0].path,
-            config.to_string_lossy()
-        );
+        assert_eq!(copy.agent_settings[0].file, config);
     }
 
     /// Flow: a global Universal skill that Claude Code cannot see, because
@@ -7880,6 +7942,8 @@ resolved_commit = "old"
                 path: "skills/alpha".into(),
                 declared_ref: None,
                 base_commit: "a".repeat(40),
+                pulled_at: None,
+                linked: false,
             },
         );
         super::super::skill_fork_registry::write_fork_registry(&home, &mut saved).unwrap();

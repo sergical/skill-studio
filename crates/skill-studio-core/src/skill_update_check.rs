@@ -325,7 +325,20 @@ pub(crate) fn currency_per_target(
     }
     // One ledger read per scope, however many dotagents targets share it.
     let mut dotagents_ledgers: HashMap<Option<PathBuf>, Vec<DotagentsSkill>> = HashMap::new();
-    let home_registry = crate::ownership::read_home_registry_result(fs, home);
+    let home_registry =
+        crate::ownership::read_home_registry_result(fs, home).map(|mut registry| {
+            for target in targets.iter().filter(|t| t.source_kind == SourceKind::Fork) {
+                let folder = home.join(".agents/skills").join(&target.name);
+                if let Some(note) = crate::fork_note::read_note(fs, &folder) {
+                    let row = registry.forks.entry(target.name.clone()).or_default();
+                    row.repo = note.repo;
+                    row.path = note.path;
+                    row.declared_ref = note.declared_ref;
+                    row.base_commit = note.base_commit;
+                }
+            }
+            registry
+        });
 
     let repositories = RepositoryCheck::default();
     let plugin_cache = LookupCache::default();

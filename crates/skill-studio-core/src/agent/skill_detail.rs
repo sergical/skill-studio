@@ -18,7 +18,8 @@ use crate::agent::skill_facts::{
 use crate::agent::skills_list::skill_source;
 use crate::agent::where_label::ProjectNames;
 use crate::dto::{
-    CopyStatus, DeploymentDto, DriftState, EventDto, InstalledSkillDto, RestoreCapability,
+    AgentSetting, CopyStatus, DeploymentDto, DriftState, EventDto, InstalledSkillDto,
+    RestoreCapability,
 };
 use crate::error::{CoreError, FixCall};
 use crate::identity::{BackingRelationship, DeploymentId, RootKind};
@@ -161,6 +162,9 @@ pub struct SkillCopy {
     pub agents: BTreeMap<String, Option<InvocationMode>>,
     /// Its states; empty when all is well.
     pub status: Vec<CopyState>,
+    /// The agents' settings that turn it off.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub off_by: Vec<AgentSetting>,
     /// `detail: "full"`: the full id, which every input also accepts.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
@@ -309,6 +313,7 @@ pub fn build_skill_detail(
                 })
                 .collect(),
             status: copy_states(copy, facts.drifting.iter().any(|d| d.id == copy.id)),
+            off_by: copy.agent_settings.clone(),
             id: full.then(|| copy.id.clone()),
             path: full.then(|| copy.path.display().to_string()),
         })

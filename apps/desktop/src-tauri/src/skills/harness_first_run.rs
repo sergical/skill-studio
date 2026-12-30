@@ -160,6 +160,7 @@ pub async fn save_harnesses_choice(
                 &consent,
                 &skill_studio_host::telemetry::TelemetryProcessEnv::from_process(),
             )?;
+            super::telemetry_commands::record_usage_active();
             if discovery_changed {
                 // The startup scan can finish while Setup is open. Publish the
                 // new inventory before Continue reveals it, after releasing the lease.
@@ -264,6 +265,7 @@ fn save_harnesses_choice_at(
         }
     };
     registry.telemetry_enabled = enabled;
+    registry.usage_notice_shown = true;
     super::skill_fork_registry::write_fork_registry_locked(&guard, home, &mut registry)?;
     consent.set(skill_studio_host::telemetry::consent_with_env(enabled, env));
     Ok(discovery_changed)

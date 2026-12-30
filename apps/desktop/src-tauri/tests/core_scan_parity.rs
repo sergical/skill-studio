@@ -607,11 +607,13 @@ fn fork_record_owns_the_fork() {
             skill_dir: forked_skill.clone(),
             forked_at: "2026-01-01T00:00:00Z".to_string(),
             origin_tool: skill_studio_lib::skill_fork_registry::OriginTool::SkillsSh,
+            linked: false,
             origin_source: "owner/forked-skill".to_string(),
             repo: "owner/forked-skill".to_string(),
             path: String::new(),
             declared_ref: None,
             base_commit: "deadbeef".to_string(),
+            pulled_at: None,
         },
     );
     write_fixture_fork_registry(&home, &registry).unwrap();

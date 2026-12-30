@@ -1,6 +1,6 @@
 //! Text for `show`: everything about one skill.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::Path;
 
@@ -108,6 +108,7 @@ fn copies(copies: &[SkillCopy], view: &View<'_>) -> String {
         }];
         state.extend(copy.status.iter().map(|status| match status {
             CopyState::Parked => "parked",
+            // The settings that do it stand below the table.
             CopyState::TurnedOff => "turned off for an agent",
             CopyState::Old => "missed the last update",
             CopyState::Changed => "changed",
@@ -133,7 +134,19 @@ fn copies(copies: &[SkillCopy], view: &View<'_>) -> String {
     if table.is_empty() {
         return table;
     }
-    format!("\n{table}{}", more(view.style, shown, copies.len()))
+    let mut out = format!("\n{table}{}", more(view.style, shown, copies.len()));
+    let mut files = BTreeSet::new();
+    for by in copies.iter().flat_map(|copy| &copy.off_by) {
+        let file = view.home.display_path(&by.file);
+        let line = format!(
+            "{file} turns it off for {}.\n",
+            agent_name(by.agent.as_str())
+        );
+        if files.insert(line.clone()) {
+            out.push_str(&line);
+        }
+    }
+    out
 }
 
 /// Each problem with the folder it is about, so that two copies with the
