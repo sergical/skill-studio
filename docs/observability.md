@@ -27,6 +27,18 @@ Native builds read `SKILL_STUDIO_SENTRY_DSN` and `SKILL_STUDIO_SENTRY_WEBVIEW_DS
 
 `skill_studio.usage.week_active` counts each surface once per week (Monday, UTC), after a CLI command, an MCP tool call, or a click or key press in the app. Attributes: `surface`, `weeks_since_first_use` (`0`, `1`, `2`, `3`, `4-7`, `8+`), `first_this_week` and `internal`. There is no ID: the Mac keeps its first week in `usage.json` in the data folder and sends only the distance to it. Each count has a trace of its own, so a query cannot join it to the command that caused it. Its time, release and architecture are still visible, as for any metric.
 
+`skill_studio.usage.feature_used` says that a feature was used in a week: `install`, `update`, `park`, `unpark`, `turn_off`, `turn_on`, `remove`, `fix`, `undo` or `fork`. Attributes: `feature`, `surface`, `caller`, `first_use` (the feature was never counted on this Mac before), `weeks_since_first_use` and `internal`. It is sent once a week for each feature, surface and caller, so it does not say how often: a batch, a retry or an agent in a loop would count for more than a person. For run counts and failures, read the operation traces.
+
+- `caller` is `person`, `script` or an agent from a fixed list. The CLI reads it from the environment variables agents set, and the MCP server from its client's name; any other name becomes `other-agent`.
+- An operation counts when its result reports a change (`Outcome::reports_change`), and a batch when at least one of its skills changed. A failure of one skill's operation, an install that stops to ask whether to trust its source, a dry run, a check and a read are not use. The MCP server counts a tool call under the tool's name.
+- An update counts when it ran without failing for at least one skill or copy, also when it found nothing newer. One update can rewrite a skill nobody named, or write the files that were already there, so "did the files change" has no reliable answer.
+- A new operation cannot be left out by mistake: it does not compile until `usage::feature` names its feature or lists it as not counted, and `Runtime::run` refuses an operation that answers nothing. A change that skips `Runtime::run` is not counted by itself. The app has a few of these. The repair half of "fork and fix" counts itself with `record_feature_used`. What the app does to a whole Claude Code plugin (turn on, turn off, update, uninstall) is not counted, because `claude plugin` runs it. "Convert to per-skill links" by itself is not one of the features.
+- On a Mac that used Skill Studio before counts existed, `first_use` is true for the first count and not for the first use. To look at new people only, filter `weeks_since_first_use` to `0`.
+
+Counts made at about the same moment travel in one request. Sentry stores each one by itself, with no ID that joins them.
+
+`skill_studio.usage.agent_found` counts each agent with settings or sessions on the Mac, also in a folder moved with a variable such as `CODEX_HOME`, once a week with the first `week_active`. Attributes: `agent` (`claude-code`, `codex`, `opencode`, `pi`, `cursor` or `grok-build`) and `internal`. It is one count for each agent and not a list, so a query cannot see which agents somebody uses together. An agent that was installed and never opened can be missed.
+
 - Active Macs in a week: sum where `first_this_week` is true.
 - Retention: the week's `weeks_since_first_use:1` sum divided by the week before's `weeks_since_first_use:0` sum, both where `first_this_week` is true.
 - Leave out our own Macs: filter `internal` to false. Run `skill-studio telemetry internal` once on each Mac of someone who works on Skill Studio. It is hidden from `--help`.

@@ -1,4 +1,5 @@
-//! Anonymous usage counts: whether Skill Studio was used this week.
+//! Anonymous usage counts: whether Skill Studio was used this week, which of
+//! its features, and which agents are on the Mac.
 //!
 //! A count never carries an ID. This Mac remembers the week it was first used
 //! and sends only how many weeks ago that was, so counts from two weeks cannot
@@ -6,13 +7,18 @@
 //! `~/.agents/skill-studio.json`, which people sync between Macs.
 
 use std::collections::BTreeMap;
-use std::io;
-use std::path::Path;
+use std::io::{self, IsTerminal as _};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::OnceLock;
 
 use chrono::{DateTime, Datelike, Utc};
 use sentry::metrics;
 use serde::{Deserialize, Serialize};
+use skill_studio_core::harness::{builtin_adapters, HarnessAdapter};
+use skill_studio_core::identity::AgentId;
+use skill_studio_core::ops::Operation;
+use skill_studio_core::ports::OpRecord;
 
 use super::{CommandSpan, Hub, Surface, Trigger, PROCESS};
 
@@ -22,6 +28,13 @@ const STATE_FILE: &str = "usage.json";
 /// state file once a week and not on every call.
 static COUNTED_WEEK: AtomicI64 = AtomicI64::new(i64::MIN);
 
+/// Where the state is. Set once the person has been told about usage counts;
+/// until then nothing is counted.
+static DATA_ROOT: OnceLock<PathBuf> = OnceLock::new();
+
+/// The agent this MCP server answers.
+static MCP_AGENT: OnceLock<&'static str> = OnceLock::new();
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct UsageState {
     /// The day this Mac was first used, in days since the year 1.
@@ -30,6 +43,9 @@ struct UsageState {
     /// The last week each surface was counted.
     #[serde(default)]
     active: BTreeMap<String, i64>,
+    /// The last week each feature was counted, by feature, surface and caller.
+    #[serde(default)]
+    features: BTreeMap<String, i64>,
     /// This Mac belongs to someone who works on Skill Studio.
     #[serde(default)]
     internal: bool,
@@ -47,32 +63,32 @@ struct WeekActive {
     internal: bool,
 }
 
-/// Counts this surface as used this week, at most once a week. Call it only
-/// after a person or an agent did something: an app left open, or an MCP
-/// server that an agent started and never called, is not use. `told` says
-/// whether the person was told about these counts; it is asked only while this
-/// week is uncounted, so it may read a file.
+/// Counts this surface as used this week, at most once a week, and lets later
+/// features be counted. Call it only after a person or an agent did something: an
+/// app left open, or an MCP server that an agent started and never called, is
+/// not use. `told` says whether the person was told about these counts. It is
+/// not asked again after a yes, so it may read a file.
 pub fn record_active(data_root: &Path, told: impl FnOnce() -> bool) {
-    let Some((surface, consent)) = PROCESS.get() else {
+    let now = Utc::now();
+    if COUNTED_WEEK.load(Ordering::Relaxed) == week_of(now) {
+        return;
+    }
+    let Some(surface) = sending_surface() else {
         return;
     };
-    let now = Utc::now();
-    if COUNTED_WEEK.load(Ordering::Relaxed) == week_of(now)
-        || Hub::current().client().is_none()
-        || !consent.enabled()
-        || is_temporary(data_root)
-        || !told()
-    {
-        return;
+    if DATA_ROOT.get().is_none() {
+        if is_temporary(data_root) || !told() {
+            return;
+        }
+        let _ = DATA_ROOT.set(data_root.to_owned());
     }
     COUNTED_WEEK.store(week_of(now), Ordering::Relaxed);
     // The week is saved before the count is sent. A count can be lost, but one
     // Mac is never counted twice.
-    let Ok(Some(count)) = mark_active(data_root, *surface, now) else {
+    let Ok(Some(count)) = mark_active(data_root, surface, now) else {
         return;
     };
-    // Its own trace, so no query joins the count to the command that caused it.
-    CommandSpan::start(Trigger::User, None).enter(|| {
+    in_own_trace(|| {
         metrics::counter("skill_studio.usage.week_active", 1)
             .attribute("surface", surface.as_str())
             .attribute("weeks_since_first_use", count.weeks_since_first_use)
@@ -80,6 +96,222 @@ pub fn record_active(data_root: &Path, told: impl FnOnce() -> bool) {
             .attribute("internal", count.internal)
             .capture();
     });
+    if count.first_this_week {
+        record_agents(count.internal);
+    }
+}
+
+/// Counts each agent this Mac has, once a week. One count per agent and no
+/// list: they travel in one request, but nothing stored with them joins them.
+fn record_agents(internal: bool) {
+    let Some(home) = std::env::home_dir() else {
+        return;
+    };
+    for agent in agents_in(&home) {
+        in_own_trace(|| {
+            metrics::counter("skill_studio.usage.agent_found", 1)
+                .attribute("agent", agent.as_str().to_owned())
+                .attribute("internal", internal)
+                .capture();
+        });
+    }
+}
+
+/// The agents with settings or sessions in `home`. It runs no program, so it
+/// can miss an agent that was installed and never opened.
+fn agents_in(home: &Path) -> impl Iterator<Item = AgentId> + '_ {
+    builtin_adapters()
+        .filter(|agent| {
+            [agent.config_relative_path(), agent.used_relative_path()]
+                .into_iter()
+                .flatten()
+                .any(|path| agent_folder(home, path).exists())
+                || (agent.id().as_str() == AgentId::CURSOR && has_cursor_cli(home))
+        })
+        .map(HarnessAdapter::id)
+}
+
+/// Cursor's command-line tool, which people also use without the editor. The
+/// catalog lists only files of the editor.
+fn has_cursor_cli(home: &Path) -> bool {
+    let moved = |variable| {
+        let folder = crate::opencode_db::agent_env_var(variable)?;
+        (!folder.is_empty()).then(|| PathBuf::from(folder))
+    };
+    [
+        moved("CURSOR_CONFIG_DIR"),
+        moved("XDG_CONFIG_HOME").map(|folder| folder.join("cursor")),
+        Some(home.join(".cursor")),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|folder| folder.join("cli-config.json").exists())
+}
+
+/// Where a path of an agent is on this Mac. Each agent has an environment
+/// variable that moves its folder, such as `CODEX_HOME`.
+fn agent_folder(home: &Path, relative: &str) -> PathBuf {
+    let path = Path::new(relative);
+    let under = |prefix| path.strip_prefix(prefix).ok();
+    if let Some(rest) = under(".codex") {
+        crate::discovery::codex_home(home).join(rest)
+    } else if let Some(rest) = under(".config/opencode") {
+        crate::discovery::opencode_config_dir(home).join(rest)
+    } else if let Some(rest) = under(".local/share/opencode") {
+        crate::opencode_db::opencode_data_dir(home).join(rest)
+    } else {
+        crate::discovery::agent_path(home, relative)
+    }
+}
+
+/// Counts the feature of a finished operation that changed something. The MCP
+/// server counts its calls with [`record_feature_used`] instead: one call can
+/// run operations of another name, such as an unpark to undo a park.
+pub(super) fn record_operation(record: &OpRecord) {
+    if record.changed && sending_surface() != Some(Surface::Mcp) {
+        record_feature_used(record.operation);
+    }
+}
+
+/// Counts that the feature of this operation was used, at most once a week for
+/// each surface and caller. How often it was used is not sent: a batch, a retry
+/// or an agent in a loop would count for more than a person.
+pub fn record_feature_used(operation: Operation) {
+    let (Some(feature), Some(data_root), Some(surface)) =
+        (feature(operation), DATA_ROOT.get(), sending_surface())
+    else {
+        return;
+    };
+    let caller = caller(surface);
+    let Ok(Some(count)) = mark_feature(data_root, feature, surface, caller, Utc::now()) else {
+        return;
+    };
+    in_own_trace(|| {
+        metrics::counter("skill_studio.usage.feature_used", 1)
+            .attribute("feature", feature)
+            .attribute("surface", surface.as_str())
+            .attribute("caller", caller)
+            .attribute("first_use", count.first_use)
+            .attribute("weeks_since_first_use", count.weeks_since_first_use)
+            .attribute("internal", count.internal)
+            .capture();
+    });
+}
+
+/// Which surface this process is, when it may send now.
+fn sending_surface() -> Option<Surface> {
+    let (surface, consent) = PROCESS.get()?;
+    (Hub::current().client().is_some() && consent.enabled()).then_some(*surface)
+}
+
+/// Its own trace, so no query joins a count to the command that caused it or
+/// to another count.
+fn in_own_trace(send: impl FnOnce()) {
+    CommandSpan::start(Trigger::User, None).enter(send);
+}
+
+/// The feature a person would name for an operation that changes skills.
+fn feature(operation: Operation) -> Option<&'static str> {
+    match operation {
+        Operation::Install | Operation::PackAdd => Some("install"),
+        Operation::Update
+        | Operation::PullUpstream
+        | Operation::UpdateAll
+        | Operation::PackUpdate => Some("update"),
+        Operation::Park => Some("park"),
+        Operation::Unpark => Some("unpark"),
+        Operation::TurnOffForAgent => Some("turn_off"),
+        Operation::TurnOnForAgent => Some("turn_on"),
+        Operation::Remove | Operation::PackRemove => Some("remove"),
+        Operation::FixSkill | Operation::ApplyFrontmatterRepair => Some("fix"),
+        Operation::RestoreEvent => Some("undo"),
+        Operation::Fork => Some("fork"),
+        // No `_`: a new operation compiles only once it is in one of the lists.
+        Operation::Scan
+        | Operation::Diagnose
+        | Operation::Status
+        | Operation::Show
+        | Operation::Capabilities
+        | Operation::Harnesses
+        | Operation::PreviewFrontmatterRepair
+        | Operation::ListEvents
+        | Operation::DiagnoseConflict
+        | Operation::InstallPreferences
+        | Operation::Doctor
+        | Operation::Outdated
+        | Operation::SweepQuarantine
+        | Operation::Split
+        | Operation::SkillUsage
+        | Operation::Library
+        | Operation::Extras
+        | Operation::SkillLinks
+        | Operation::Listing
+        | Operation::SkillSessions
+        | Operation::Invocation
+        | Operation::ReportProblem
+        | Operation::Review
+        | Operation::ReviewDue
+        | Operation::PackList
+        | Operation::PackShow
+        | Operation::PackRestore
+        | Operation::Unfork
+        | Operation::PackSwitchSource
+        | Operation::PackExport
+        | Operation::RecoveryList
+        | Operation::RecoveryDrop => None,
+    }
+}
+
+/// Who asked: a person, a script, or an agent from a fixed list.
+fn caller(surface: Surface) -> &'static str {
+    match surface {
+        Surface::Desktop => "person",
+        Surface::Mcp => MCP_AGENT.get().copied().unwrap_or("other-agent"),
+        Surface::Cli => cli_caller(
+            |variable| std::env::var_os(variable).is_some(),
+            io::stdin().is_terminal(),
+        ),
+    }
+}
+
+/// `is_set` answers whether an environment variable is set.
+fn cli_caller(is_set: impl Fn(&str) -> bool, at_terminal: bool) -> &'static str {
+    [
+        ("CLAUDECODE", "claude-code"),
+        ("CODEX_THREAD_ID", "codex"),
+        ("CODEX_SANDBOX", "codex"),
+        ("CURSOR_AGENT", "cursor"),
+        ("GEMINI_CLI", "gemini"),
+        ("OPENCODE", "opencode"),
+        ("PI_CODING_AGENT", "pi"),
+        ("AI_AGENT", "other-agent"),
+    ]
+    .into_iter()
+    .find_map(|(variable, agent)| is_set(variable).then_some(agent))
+    .unwrap_or(if at_terminal { "person" } else { "script" })
+}
+
+/// Says which agent this MCP server answers, from the name its client gave.
+/// The name itself is free text and is never sent.
+pub fn set_mcp_client(client_name: &str) {
+    let _ = MCP_AGENT.set(mcp_agent(client_name));
+}
+
+fn mcp_agent(client_name: &str) -> &'static str {
+    let name = client_name.to_ascii_lowercase();
+    [
+        ("claude-code", "claude-code"),
+        ("claude", "claude"),
+        ("codex", "codex"),
+        ("cursor", "cursor"),
+        ("gemini", "gemini"),
+        ("opencode", "opencode"),
+        ("grok", "grok"),
+        ("visual studio code", "vscode"),
+    ]
+    .into_iter()
+    .find_map(|(part, agent)| name.contains(part).then_some(agent))
+    .unwrap_or("other-agent")
 }
 
 /// Marks this Mac's counts as coming from someone who works on Skill Studio.
@@ -104,19 +336,65 @@ fn mark_active(
             return None;
         }
         let first_this_week = !state.active.values().any(|active| *active == week);
-        // People who used Skill Studio before it counted anything started when
-        // the data folder was made, not with the first count.
-        let first_day = *state.first_day.get_or_insert_with(|| {
-            std::fs::metadata(data_root)
-                .and_then(|folder| folder.created())
-                .map_or_else(|_| day_of(now), |created| day_of(created.into()))
-        });
+        let first_day = first_day(state, data_root, now);
         state.active.insert(surface.as_str().to_owned(), week);
         Some(WeekActive {
             weeks_since_first_use: week_range(week - week_of_day(first_day)),
             first_this_week,
             internal: state.internal,
         })
+    })
+}
+
+/// What one `feature_used` count says about this Mac.
+#[derive(Debug, PartialEq, Eq)]
+struct FeatureUsed {
+    /// This feature was never counted on this Mac before.
+    first_use: bool,
+    weeks_since_first_use: &'static str,
+    internal: bool,
+}
+
+/// `None` when this caller's use was already counted this week.
+fn mark_feature(
+    data_root: &Path,
+    feature: &str,
+    surface: Surface,
+    caller: &str,
+    now: DateTime<Utc>,
+) -> io::Result<Option<FeatureUsed>> {
+    let week = week_of(now);
+    let of_feature = format!("{feature}/");
+    let key = format!("{of_feature}{}/{caller}", surface.as_str());
+    let counted = |state: &UsageState| state.features.get(&key) == Some(&week);
+    if counted(&read_state(data_root)?) {
+        return Ok(None);
+    }
+    update_state(data_root, |state| {
+        if counted(state) {
+            return None;
+        }
+        let first_use = !state
+            .features
+            .keys()
+            .any(|key| key.starts_with(&of_feature));
+        let first_day = first_day(state, data_root, now);
+        state.features.insert(key.clone(), week);
+        Some(FeatureUsed {
+            first_use,
+            weeks_since_first_use: week_range(week - week_of_day(first_day)),
+            internal: state.internal,
+        })
+    })
+}
+
+/// People who used Skill Studio before it counted anything started when the
+/// data folder was made, not with the first count.
+fn first_day(state: &mut UsageState, data_root: &Path, now: DateTime<Utc>) -> i64 {
+    *state.first_day.get_or_insert_with(|| {
+        std::fs::metadata(data_root)
+            .and_then(|folder| folder.created())
+            .map_or_else(|_| day_of(now), |created| day_of(created.into()))
     })
 }
 
@@ -218,6 +496,36 @@ mod tests {
                 .weeks_since_first_use,
             "4-7"
         );
+    }
+
+    #[test]
+    fn a_feature_counts_once_a_week_for_each_caller_and_is_first_once() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let count = |caller, date| {
+            mark_feature(root, "turn_off", Surface::Cli, caller, day(date))
+                .unwrap()
+                .map(|count| (count.first_use, count.weeks_since_first_use))
+        };
+        update_state(root, |state| {
+            state.first_day = Some(day_of(day("2027-01-04")));
+        })
+        .unwrap();
+
+        assert_eq!(count("person", "2027-01-05"), Some((true, "0")));
+        assert_eq!(count("person", "2027-01-10"), None, "the same week");
+        assert_eq!(count("codex", "2027-01-10"), Some((false, "0")));
+        assert_eq!(count("person", "2027-01-11"), Some((false, "1")));
+    }
+
+    #[test]
+    fn an_agent_is_told_apart_from_a_person_and_its_own_name_is_never_sent() {
+        let run = |set: &'static str, at_terminal| cli_caller(|name| name == set, at_terminal);
+        assert_eq!(run("CLAUDECODE", true), "claude-code");
+        assert_eq!(run("", true), "person");
+        assert_eq!(run("", false), "script");
+        assert_eq!(mcp_agent("codex-mcp-client"), "codex");
+        assert_eq!(mcp_agent("Acme internal bot"), "other-agent");
     }
 
     #[test]

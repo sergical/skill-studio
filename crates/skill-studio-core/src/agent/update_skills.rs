@@ -12,6 +12,7 @@ use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{Change, Failed, SkippedSkills, WriteAnswer};
 use crate::error::CoreError;
 use crate::identity::RootScope;
+use crate::ops::Outcome;
 use crate::pack_action::{
     pack_update_bounded, PackStep, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE,
     FORK_UP_TO_DATE,
@@ -82,6 +83,7 @@ pub fn update(
     };
     let mut answer = WriteAnswer {
         dry_run: req.dry_run,
+        did_change: report.changed(),
         ..WriteAnswer::default()
     };
     let shown = match req.detail {

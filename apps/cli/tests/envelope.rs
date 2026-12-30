@@ -1055,7 +1055,7 @@ fn schema_regenerates_the_checked_in_snapshot() {
             .unwrap_or_else(|e| panic!("schema regeneration did not write {name:?}: {e}"));
         assert_eq!(
             checked_in_text, regenerated_text,
-            "{name:?} is stale; run `cargo run -p skill-studio-cli -- schema --out crates/skill-studio-core/schema` and check it in"
+            "{name:?} is stale; run `pnpm run regen` and check it in"
         );
     }
 }

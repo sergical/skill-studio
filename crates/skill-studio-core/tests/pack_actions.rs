@@ -846,6 +846,7 @@ fn pack_update_by_name_updates_only_that_skill_and_refuses_one_without_a_source(
     let report = ops::pack_update(&rt, &ctx(), &by_name("foo")).unwrap();
     assert_eq!(states(&report), [("foo".into(), "skipped")]);
     assert!(cli.calls().is_empty(), "{:?}", cli.calls());
+    assert!(!report.changed(), "a skipped skill is not an update");
 
     let body = |name: &str| {
         std::fs::read_to_string(home.join(".agents/skills").join(name).join("SKILL.md")).unwrap()
@@ -864,6 +865,7 @@ fn pack_update_by_name_updates_only_that_skill_and_refuses_one_without_a_source(
     let report = ops::pack_update(&rt, &ctx(), &source).unwrap();
     assert_eq!(states(&report), [("foo".into(), "skipped")]);
     assert!(report.steps[0].unchanged_by.is_some(), "{report:?}");
+    assert!(report.changed(), "an update that ran counts as used");
     assert!(
         report.summary.contains("1 other skill may have changed"),
         "{}",

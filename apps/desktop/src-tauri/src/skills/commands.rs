@@ -1883,7 +1883,7 @@ mod tests {
         std::fs::write(bar.join("SKILL.md"), "---\nname: bar\n---\n").unwrap();
         std::fs::write(
             home.join(".agents/skill-studio.json"),
-            r#"{"forks":{"foo":{"origin_source":"o/r"},"bar":{"origin_source":"o/r"}}}"#,
+            r#"{"forks":{"foo":{"origin_source":"o/r"},"bar":{"origin_source":"o/r"},"baz":{"origin_source":"o/r"}}}"#,
         )
         .unwrap();
         let copy = |name: &str, path: &Path| LifecycleTarget {
@@ -1898,12 +1898,15 @@ mod tests {
             owner_id: None,
         };
         let ghost = home.join(".agents/skills/ghost");
-        let rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
+        let mut rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
             home,
             &home.join("data"),
             super::super::core_runtime::process_path_search_dirs(),
         )
         .unwrap();
+        let telemetry =
+            std::sync::Arc::new(skill_studio_core::testing::RecordingTelemetry::default());
+        rt.ports.telemetry = telemetry.clone();
 
         let (results, removed) = remove_batch_with_runtime(
             &rt,
@@ -1916,6 +1919,20 @@ mod tests {
         assert_eq!(failed, [false, true, false], "{results:?}");
         assert_eq!(removed, ["foo", "bar"]);
         assert!(!foo.exists() && !bar.exists());
+
+        // One skill at a time, as the detail page sends it.
+        let baz = home.join(".agents/skills/baz");
+        std::fs::create_dir_all(&baz).unwrap();
+        std::fs::write(baz.join("SKILL.md"), "---\nname: baz\n---\n").unwrap();
+        for _ in 0..2 {
+            remove_batch_with_runtime(&rt, &[copy("baz", &baz)], || unreachable!()).unwrap();
+        }
+        let changed: Vec<bool> = telemetry.records().iter().map(|r| r.changed).collect();
+        assert_eq!(
+            changed,
+            [true, true, false],
+            "two of three removed, one removed, and one that was already gone"
+        );
     }
 }
 

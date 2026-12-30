@@ -2062,6 +2062,7 @@ fn run_startup_quarantine_sweep(
         &ctx,
         &skill_studio_core::identity::RootScope::Global,
     )
+    .map(|_| ())
     .map_err(|error| error.message)
 }
 
