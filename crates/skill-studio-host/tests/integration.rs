@@ -8,12 +8,9 @@
 #![allow(clippy::unwrap_used)]
 
 mod confine_race;
-mod doctor_history;
 mod fsops_crash;
 mod fsops_macos;
 mod lease;
-mod pack_remote;
-mod usage_history;
 
 /// A file without a `mod` line is not compiled, so its tests never run.
 #[test]

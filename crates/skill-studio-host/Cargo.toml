@@ -108,12 +108,6 @@ libc = { version = "0.2", optional = true }
 proptest = "1"
 skill-studio-core = { path = "../skill-studio-core", features = ["testing"] }
 tempfile = "3"
-sentry = { version = "0.49", default-features = false, features = [
-  "backtrace",
-  "contexts",
-  "transport",
-  "test",
-] }
 
 [[test]]
 name = "integration"

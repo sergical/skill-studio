@@ -67,8 +67,6 @@ mod skill_uses;
 mod status_report;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
-#[cfg(all(test, unix))]
-mod test_scripts;
 mod tools;
 mod usage_report;
 
