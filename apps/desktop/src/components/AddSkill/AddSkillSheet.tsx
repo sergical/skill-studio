@@ -979,7 +979,7 @@ function SubmitFooter({
         </p>
       )}
       {terminalFailure && (
-        <p className="m-0 text-small text-error" role="alert">
+        <p className="m-0 max-h-40 overflow-y-auto break-words text-small text-error" role="alert">
           {addSkillOperationTerminalCopy(operation)}
         </p>
       )}
