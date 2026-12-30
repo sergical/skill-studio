@@ -161,7 +161,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           UI_MEASURED: ${{ needs.ui.outputs.measured }}
+          UI_RESULT: ${{ needs.ui.result }}
         run: |
+          if [ "$UI_RESULT" != success ]; then
+            echo "The ui job did not pass ($UI_RESULT), so its timings are not judged." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
           # A lookup failure is reported, not failed on: the gate judges
           # timings, not GitHub's availability.
           for artifact in cost-flows cost-ui; do
