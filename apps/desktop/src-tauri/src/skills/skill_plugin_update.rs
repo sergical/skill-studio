@@ -659,6 +659,68 @@ mod tests {
         fs::write(dir.join("plugin.json"), body).unwrap();
     }
 
+    const MARKETPLACE: &str = r#"{"plugins":[
+        {"name":"sentry","version":null,"source":{"source":"url","url":"https://github.com/getsentry/sentry-for-claude","sha":"73e53541"}},
+        {"name":"codex","version":"1.0.6","source":"./plugins/codex"},
+        {"name":"plugin-dev","source":"./plugin-dev"}]}"#;
+
+    #[test]
+    fn managed_and_missing_project_installs_are_skipped() {
+        let home = tempfile::tempdir().unwrap();
+        let gone = home.path().join("deleted-project");
+        write_fixture(
+            home.path(),
+            &format!(
+                r#"{{"plugins":{{"codex@claude-plugins-official":[
+                    {{"scope":"managed","version":"1.0.0"}},
+                    {{"scope":"project","version":"1.0.0"}},
+                    {{"scope":"project","projectPath":"{}","version":"1.0.0"}},
+                    {{"scope":"local","projectPath":"{}","version":"1.0.0"}}]}}}}"#,
+                gone.display(),
+                home.path().display()
+            ),
+            Some(MARKETPLACE),
+        );
+        let updates = read_plugin_updates(home.path(), &[], &PluginVersionCache::default());
+        assert_eq!(
+            updates.get("codex@claude-plugins-official"),
+            Some(&vec![PluginInstallUpdate {
+                scope: "local".to_string(),
+                project_path: Some(home.path().display().to_string())
+            }])
+        );
+    }
+
+    #[test]
+    fn update_requires_an_install_that_installed_plugins_lists() {
+        let home = tempfile::tempdir().unwrap();
+        write_fixture(
+            home.path(),
+            r#"{"plugins":{"codex@claude-plugins-official":[
+                {"scope":"user","version":"1.0.0"},
+                {"scope":"project","projectPath":"/p/a","version":"1.0.0"}]}}"#,
+            None,
+        );
+        let id = "codex@claude-plugins-official";
+        assert!(require_plugin_install(home.path(), id, "user", None).is_ok());
+        assert!(require_plugin_install(home.path(), id, "project", Some("/p/a")).is_ok());
+        let refused = "This plugin install was not found.";
+        for (id, scope, path) in [
+            ("other@claude-plugins-official", "user", None),
+            (id, "project", Some("/p/b")),
+            (id, "project", None),
+            (id, "local", Some("/p/a")),
+        ] {
+            assert_eq!(
+                require_plugin_install(home.path(), id, scope, path),
+                Err(refused.to_string()),
+                "{id} {scope} {path:?}"
+            );
+        }
+        let empty = tempfile::tempdir().unwrap();
+        assert!(require_plugin_install(empty.path(), id, "user", None).is_err());
+    }
+
     /// Flow: the marketplace sets `metadata.pluginRoot` and lists a bare name.
     /// Expectation: the manifest is read under the root; an escaping root is
     /// still rejected. A failure means those plugins never report updates.

@@ -100,6 +100,24 @@ fn compare_and_replace_skill_md(
     transaction.replace_text(path, content)
 }
 
+#[cfg(test)]
+pub(crate) fn write_skill_md_compare_and_swap_with(
+    lease: &WriteLeaseGuard,
+    path: &Path,
+    expected_content: &str,
+    content: &str,
+    before_replace: impl FnOnce(),
+) -> Result<(), String> {
+    let transaction = begin_skill_md_write_transaction(lease);
+    compare_and_replace_skill_md(
+        &transaction,
+        path,
+        expected_content,
+        content,
+        before_replace,
+    )
+}
+
 fn atomic_replace_skill_md(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let permissions = fs::metadata(path)
         .map_err(|error| format!("Failed to stat {}: {error}", path.display()))?

@@ -357,6 +357,89 @@ mod tests {
     }
 
     #[test]
+    fn non_claude_code_harness_is_rejected() {
+        assert!(require_claude_code_harness("Claude Code").is_ok());
+        let err = require_claude_code_harness("Codex").unwrap_err();
+        assert!(err.contains("Claude Code"));
+    }
+
+    #[test]
+    fn user_update_runs_claude_plugin_update_in_user_scope_without_yes() {
+        let runner = FakeRunner::default();
+        update_plugin_with(&runner, "sentry@claude-plugins-official", "user", None).unwrap();
+        let calls = runner.calls.lock().unwrap();
+        assert_eq!(calls[1].0, "claude");
+        assert_eq!(
+            calls[1].1,
+            vec![
+                "plugin",
+                "update",
+                "sentry@claude-plugins-official",
+                "-s",
+                "user",
+                "--json"
+            ]
+        );
+        assert!(!calls[1].1.iter().any(|a| a == "-y" || a == "--yes"));
+        assert_eq!(runner.cwds.lock().unwrap()[1], None);
+    }
+
+    #[test]
+    fn project_update_runs_in_the_install_project_folder() {
+        let runner = FakeRunner::default();
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path();
+        update_plugin_with(
+            &runner,
+            "plugin-dev@claude-plugins-official",
+            "project",
+            Some(project),
+        )
+        .unwrap();
+        assert_eq!(
+            runner.calls.lock().unwrap()[1].1,
+            vec![
+                "plugin",
+                "update",
+                "plugin-dev@claude-plugins-official",
+                "-s",
+                "project",
+                "--json"
+            ]
+        );
+        assert_eq!(runner.cwds.lock().unwrap()[1].as_deref(), Some(project));
+    }
+
+    #[test]
+    fn project_update_with_a_missing_folder_names_the_folder_and_runs_nothing() {
+        let runner = FakeRunner::default();
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("deleted");
+        let err =
+            update_plugin_with(&runner, "codex@anthropics", "local", Some(&gone)).unwrap_err();
+        assert_eq!(
+            err,
+            format!("The project folder {} no longer exists.", gone.display())
+        );
+        assert!(runner.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn managed_update_is_refused_without_running_anything() {
+        let runner = FakeRunner::default();
+        let err = update_plugin_with(&runner, "codex@anthropics", "managed", None).unwrap_err();
+        assert_eq!(err, "This plugin is managed by your organization.");
+        assert!(runner.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn project_update_without_a_project_folder_runs_nothing() {
+        let runner = FakeRunner::default();
+        assert!(update_plugin_with(&runner, "codex@anthropics", "project", None).is_err());
+        assert!(runner.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn update_with_an_invalid_plugin_id_runs_nothing() {
         let runner = FakeRunner::default();
         let err = update_plugin_with(&runner, "codex@", "user", None).unwrap_err();
@@ -372,5 +455,52 @@ mod tests {
         let runner = FakeRunner::default();
         assert!(update_plugin_with(&runner, "codex@-h", "user", None).is_err());
         assert!(runner.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn update_that_needs_marketplace_command_confirmation_points_to_the_terminal() {
+        let runner = FakeRunner {
+            fail: Some("This update runs an install command. Pass --yes to accept it.".to_string()),
+            ..Default::default()
+        };
+        let err = update_plugin_with(&runner, "codex@anthropics", "user", None).unwrap_err();
+        assert_eq!(
+            err,
+            "This update runs a command from the plugin's marketplace that needs your OK. Run claude plugin update codex@anthropics -s user in a terminal to review it."
+        );
+    }
+
+    /// Flow: a project install's update needs the marketplace command confirmed.
+    /// Expect: the terminal hint changes into the (shell-quoted) project folder and names the scope.
+    /// Fails if: the hint drops either, so running it updates the user copy instead.
+    #[test]
+    fn a_project_confirmation_hint_keeps_the_scope_and_folder() {
+        let parent = tempfile::tempdir().unwrap();
+        let project = parent.path().join("it's app");
+        std::fs::create_dir(&project).unwrap();
+        let runner = FakeRunner {
+            fail: Some("Pass --yes to accept the install command.".to_string()),
+            ..Default::default()
+        };
+        let err =
+            update_plugin_with(&runner, "codex@anthropics", "project", Some(&project)).unwrap_err();
+        let quoted = format!("'{}/it'\\''s app'", parent.path().display());
+        assert!(
+            err.contains(&format!(
+                "Run cd {quoted} && claude plugin update codex@anthropics -s project"
+            )),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn project_confirmation_hint_keeps_a_backtick_in_the_quoted_path_without_markdown_delimiters() {
+        let message = update_error(
+            "demo@market",
+            "project",
+            Some(Path::new("/project`copy")),
+            "Pass --yes".to_string(),
+        );
+        assert_eq!(message, "This update runs a command from the plugin's marketplace that needs your OK. Run cd '/project`copy' && claude plugin update demo@market -s project in a terminal to review it.");
     }
 }

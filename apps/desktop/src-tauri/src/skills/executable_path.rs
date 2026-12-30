@@ -35,3 +35,39 @@ pub(crate) fn is_executable_file(path: &Path) -> bool {
         fs::metadata(path).is_ok_and(|m| m.is_file())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn always_executable(_: &Path) -> bool {
+        true
+    }
+
+    fn never_executable(_: &Path) -> bool {
+        false
+    }
+
+    #[test]
+    fn pick_executable_line_rejects_an_alias_line() {
+        let stdout = "alias claude=/usr/local/bin/claude-old\n";
+        assert_eq!(pick_executable_line(stdout, always_executable), None);
+    }
+
+    #[test]
+    fn pick_executable_line_rejects_a_shell_function() {
+        let stdout = "claude () {\n  echo hi\n}\n";
+        assert_eq!(pick_executable_line(stdout, always_executable), None);
+    }
+
+    #[test]
+    fn pick_executable_line_rejects_a_relative_name() {
+        let stdout = "claude\n";
+        assert_eq!(pick_executable_line(stdout, always_executable), None);
+    }
+
+    #[test]
+    fn pick_executable_line_rejects_a_non_executable_path() {
+        let stdout = "/usr/local/bin/claude\n";
+        assert_eq!(pick_executable_line(stdout, never_executable), None);
+    }
+}

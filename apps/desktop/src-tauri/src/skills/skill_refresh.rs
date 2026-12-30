@@ -274,6 +274,31 @@ impl SkillRefreshState {
     }
 }
 
+#[cfg(test)]
+impl SkillRefreshState {
+    /// A state seeded with `snapshot` and otherwise-empty fields, for a test
+    /// that drives `patch_snapshot`/`patch_snapshot_and_emit` without a
+    /// running Tauri app - `init` needs a real `AppHandle` to resolve
+    /// `app_data_dir`, which a plain unit test doesn't have.
+    pub(crate) fn fixture(snapshot: SkillSnapshot) -> Self {
+        Self {
+            snapshot: Arc::new(RwLock::new(Some(snapshot))),
+            rebuild_lock: Arc::default(),
+            settings_seen: Arc::default(),
+            full_check_requested: Arc::default(),
+            check_on_focus_after_sleep: Arc::default(),
+            skills_dirty: Arc::new(AtomicBool::new(false)),
+            invocations_dirty: Arc::new(AtomicBool::new(false)),
+            catching_up: Arc::default(),
+            invocation_index: Arc::new(Mutex::new(SkillInvocationIndex::default())),
+            last_built_hour: Arc::new(Mutex::new(None)),
+            last_saved_hour: Arc::default(),
+            cache_path: PathBuf::new(),
+            update_check_path: PathBuf::new(),
+        }
+    }
+}
+
 /// The (UTC date, hour) `now` falls in, used to detect an hour boundary
 /// crossing between refresh-loop ticks.
 fn hour_key(now: DateTime<Utc>) -> (NaiveDate, u32) {
@@ -3699,6 +3724,116 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// Writes `home`'s `skill-studio.json` with the given tracked-project
+    /// lists, for tests that need `build_snapshot`/`effective_project_paths`
+    /// to see an added or excluded folder without going through a Tauri
+    /// command.
+    fn write_tracked_projects(home: &Path, added: &[PathBuf], excluded: &[PathBuf]) {
+        let mut registry = super::super::skill_fork_registry::read_fork_registry(home).unwrap();
+        registry.projects.get_or_insert_default().added = added.to_vec();
+        registry.projects.get_or_insert_default().excluded = excluded.to_vec();
+        super::super::skill_fork_registry::write_fork_registry(home, &mut registry).unwrap();
+    }
+
+    #[test]
+    fn parked_history_read_leaves_absent_folder_missing_or_creates_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("history");
+        assert!(
+            park_event_times(&folder.join("events.sqlite3"), &["parked"])
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!folder.exists());
+    }
+
+    #[test]
+    fn fixture_scan_refuses_newer_history_before_lease_or_creates_cache_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        fs::create_dir_all(home.join(".history")).unwrap();
+        fs::write(home.join(".history/schema_version"), b"2\n").unwrap();
+        let _env = super::super::test_support::OpencodeHomeGuard::new(&home);
+        let leases = dir.path().join("leases");
+        let lease = super::super::write_lease::WriteLease::with_lease_root(leases.clone());
+        assert!(lease.acquire_scan_lease(&home, &[]).is_err());
+        assert!(!leases.exists());
+        let cache = dir.path().join("cache/updates.json");
+        let scan = core_scan_installed_skills(&home, &[], &cache, &[]);
+        assert!(scan.unread_roots.contains(&home));
+        assert!(!cache.parent().unwrap().exists());
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 1);
+        assert_eq!(fs::read_dir(home.join(".history")).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn parked_history_read_refuses_newer_folder_or_opens_an_incompatible_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("schema_version");
+        std::fs::write(&marker, b"2\n").unwrap();
+        let error = park_event_times(&dir.path().join("events.sqlite3"), &["parked"]).unwrap_err();
+        assert_eq!(
+            error,
+            skill_studio_host::newer_data_folder_message(skill_studio_host::NewerDataFolder {
+                folder_version: 2,
+                app_version: skill_studio_host::CURRENT_DATA_VERSION
+            })
+        );
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn build_snapshot_excludes_stopped_tracking_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join("tracked-project");
+        fs::create_dir_all(project.join(".claude/skills/foo")).unwrap();
+        fs::write(
+            project.join(".claude/skills/foo/SKILL.md"),
+            "---\nname: foo\ndescription: test\n---\nbody",
+        )
+        .unwrap();
+        fs::create_dir_all(&home).unwrap();
+        write_tracked_projects(
+            &home,
+            std::slice::from_ref(&project),
+            std::slice::from_ref(&project),
+        );
+
+        let mut invocation_index = SkillInvocationIndex::default();
+        let cache_path = tmp.path().join("cache.json");
+        let (snapshot, _report) = build_snapshot(
+            &home,
+            &mut invocation_index,
+            BuildPaths {
+                cache_path: &cache_path,
+                update_check_path: &tmp.path().join("update-check.json"),
+            },
+            Utc::now(),
+        )
+        .unwrap();
+
+        assert!(!snapshot
+            .projects
+            .contains(&project.to_string_lossy().to_string()));
+    }
+
+    #[test]
+    fn update_tracked_projects_a_malformed_file_is_an_error_and_left_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".agents")).unwrap();
+        let path = home.join(".agents/skill-studio.json");
+        fs::write(&path, b"not json").unwrap();
+        let before = fs::read(&path).unwrap();
+
+        let result =
+            update_tracked_projects(&home, |tracked| tracked.track([PathBuf::from("/tmp/p")]));
+
+        assert!(result.is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
     /// Build a minimal `SkillSnapshot` with one skill deployed at `dep_dir`,
     /// for `snapshot_owns_path` tests.
     fn fixture_snapshot(dep_dir: &Path) -> SkillSnapshot {
@@ -3797,6 +3932,66 @@ mod tests {
         }
     }
 
+    /// #77: a deployment whose `SKILL.md` is a symlink to one shared file,
+    /// with the target both inside the skills tree and outside it. The detail
+    /// page reads the body through `read_installed_skill_md` and saves it
+    /// through `write_installed_skill_md_if_unchanged`; both start with the
+    /// ownership check, then `canonicalize_skill_md`, and the save writes the
+    /// target. Each step must accept the link, and the save must leave the
+    /// link in place.
+    #[test]
+    fn symlinked_skill_md_is_owned_readable_and_writable_through_the_link_or_names_the_refusal() {
+        use super::super::commands::{canonicalize_skill_md, check_skill_md_write_allowed};
+        use super::super::skill_md_write::write_skill_md_compare_and_swap;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let inside_target = tmp.path().join(".agents/skills/foo/SKILL.md");
+        let outside_target = tmp.path().join("repo/src/nest_skill.md");
+        for (label, target) in [("inside", &inside_target), ("outside", &outside_target)] {
+            fs::create_dir_all(target.parent().unwrap()).unwrap();
+            fs::write(target, "---\nname: foo\n---\nold body\n").unwrap();
+            let dep_dir = tmp.path().join(format!("{label}/.claude/skills/foo"));
+            fs::create_dir_all(&dep_dir).unwrap();
+            let link = dep_dir.join("SKILL.md");
+            std::os::unix::fs::symlink(target, &link).unwrap();
+            let snapshot = fixture_snapshot(&dep_dir);
+
+            assert!(
+                snapshot_owns_path(&snapshot, &link),
+                "{label}: a SKILL.md link in a deployment folder was refused as not installed"
+            );
+            let link_str = link.to_string_lossy().to_string();
+            let canonical = canonicalize_skill_md(&link, &link_str)
+                .unwrap_or_else(|e| panic!("{label}: the link did not resolve to a file: {e}"));
+            check_skill_md_write_allowed(Some(&snapshot), &link)
+                .unwrap_or_else(|e| panic!("{label}: the save was refused: {e}"));
+            let lease =
+                super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases"))
+                    .try_acquire(tmp.path())
+                    .unwrap();
+            write_skill_md_compare_and_swap(
+                &lease,
+                &canonical,
+                "---\nname: foo\n---\nold body\n",
+                "---\nname: foo\n---\nnew body\n",
+            )
+            .unwrap_or_else(|e| panic!("{label}: the save failed: {e}"));
+
+            assert_eq!(
+                fs::read_to_string(target).unwrap(),
+                "---\nname: foo\n---\nnew body\n",
+                "{label}: the save did not reach the shared file"
+            );
+            assert!(
+                fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                "{label}: the save replaced the SKILL.md link with a regular file"
+            );
+        }
+    }
+
     /// The #77 fix judges a `SKILL.md` by the folder it lives in; it must not
     /// widen the check to other files. A link named `SKILL.md` in a folder the
     /// snapshot does not know, and a non-`SKILL.md` link inside a deployment
@@ -3888,6 +4083,94 @@ mod tests {
                 "the scan kept its lease while waiting"
             );
         });
+    }
+
+    fn harness_enabled(settings: &[DiscoverySourceSetting], harness: &str) -> bool {
+        settings
+            .iter()
+            .find(|setting| setting.harness == harness)
+            .unwrap()
+            .enabled
+    }
+
+    #[test]
+    fn set_discovery_source_at_switches_a_harness_off_and_is_idempotent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        let path = home.join(".agents/skill-studio.json");
+
+        let (settings, changed) = set_discovery_source_at(&home, "codex", false).unwrap();
+        assert!(changed);
+        assert!(!harness_enabled(&settings, "codex"));
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains(r#""discovery""#));
+        let mtime_after_first = fs::metadata(&path).unwrap().modified().unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        let (settings_again, changed_again) =
+            set_discovery_source_at(&home, "codex", false).unwrap();
+        assert!(!changed_again);
+        assert!(!harness_enabled(&settings_again, "codex"));
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            content,
+            "a repeated identical switch must not rewrite the file"
+        );
+        assert_eq!(
+            fs::metadata(&path).unwrap().modified().unwrap(),
+            mtime_after_first,
+            "a repeated identical switch must not touch the file's mtime"
+        );
+    }
+
+    #[test]
+    fn set_discovery_source_at_switching_back_on_removes_the_discovery_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+        set_discovery_source_at(&home, "codex", false).unwrap();
+
+        let (settings, changed) = set_discovery_source_at(&home, "codex", true).unwrap();
+
+        assert!(changed);
+        assert!(harness_enabled(&settings, "codex"));
+        let content = fs::read_to_string(home.join(".agents/skill-studio.json")).unwrap();
+        assert!(!content.contains("\"discovery\""));
+    }
+
+    #[test]
+    fn set_discovery_source_at_an_unknown_harness_is_an_error_and_creates_no_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(&home).unwrap();
+
+        let err = set_discovery_source_at(&home, "not-a-real-harness", false).unwrap_err();
+
+        assert!(err.contains("not-a-real-harness"));
+        assert!(!home.join(".agents/skill-studio.json").exists());
+    }
+
+    #[test]
+    fn set_discovery_source_at_preserves_unknown_discovery_and_top_level_keys() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        fs::create_dir_all(home.join(".agents")).unwrap();
+        fs::write(
+            home.join(".agents/skill-studio.json"),
+            r#"{"discovery":{"future-harness":false},"from_the_future":42}"#,
+        )
+        .unwrap();
+
+        set_discovery_source_at(&home, "codex", false).unwrap();
+
+        let on_disk = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(!on_disk.discovery.is_enabled("future-harness"));
+        assert!(!on_disk.discovery.is_enabled("codex"));
+        assert_eq!(
+            on_disk.unknown.get("from_the_future"),
+            Some(&serde_json::json!(42))
+        );
     }
 
     #[test]

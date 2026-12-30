@@ -117,4 +117,21 @@ mod tests {
         );
         assert!(!dst.join("link.md").exists());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_refuses_unix_socket() {
+        use std::os::unix::net::UnixListener;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        let socket_path = src.join("special.socket");
+        let _listener = UnixListener::bind(&socket_path).unwrap();
+
+        let error = copy_dir_all(&src, &tmp.path().join("dst")).unwrap_err();
+
+        assert!(error.contains("Refused to copy unsupported special file"));
+        assert!(error.contains("special.socket"));
+    }
 }

@@ -231,3 +231,16 @@ pub async fn set_skills_invocation(
     )
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skill_studio_core::invocation::rewrite_invocation_frontmatter;
+
+    #[test]
+    fn refuses_content_without_frontmatter() {
+        let err = rewrite_invocation_frontmatter("no frontmatter here", InvocationPolicy::Both)
+            .unwrap_err();
+        assert!(err.contains("no frontmatter"));
+    }
+}

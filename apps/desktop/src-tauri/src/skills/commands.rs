@@ -157,7 +157,198 @@ pub async fn get_installed_skills(
 #[cfg(test)]
 mod tests {
 
+    use super::super::write_lease::WriteLease;
     use super::*;
+
+    /// Flow: an "Update all" batch holds one wildcard-dotagents (read-only)
+    /// target and one updatable target. Expectation: the updatable one is
+    /// still run, the read-only one comes back as a failed item carrying the
+    /// refusal message, the call itself returns Ok, and progress counts both.
+    /// A failure means one refused target aborts the batch (the "Updated 0 of
+    /// 80" bug) or hides why it failed.
+    #[test]
+    fn update_all_batch_runs_the_updatable_target_and_reports_the_read_only_one_as_failed() {
+        use skill_studio_core::dto::{
+            InstallMethod, UpdateAllItem, UpdateAllOutcome, UpdateOutcome, UpdateRequest,
+        };
+        use skill_studio_core::identity::{EventId, RootScope, SkillName};
+
+        let target = |owner: &str| LifecycleTarget {
+            deployment_id: None,
+            owner_id: Some(owner.to_string()),
+        };
+        let targets = [
+            target("owner:v1/global/read-only"),
+            target("owner:v1/global/updatable"),
+        ];
+        let resolve = |target: &LifecycleTarget| {
+            let owner_id = target.owner_id.clone().unwrap();
+            let name = owner_id.rsplit('/').next().unwrap().to_string();
+            let kind = if name == "read-only" {
+                super::super::skill_ownership::LifecycleOwnerKind::WildcardDotagents
+            } else {
+                super::super::skill_ownership::LifecycleOwnerKind::SkillsSh
+            };
+            let deployment = super::super::skill_dto::Deployment {
+                path: format!("/home/.agents/skills/{name}"),
+                owner_id: Some(owner_id),
+                owner_kind: kind,
+                mutability: if kind.is_mutable() {
+                    super::super::skill_deployment::DeploymentMutability::Mutable
+                } else {
+                    super::super::skill_deployment::DeploymentMutability::ReadOnly
+                },
+                ..Default::default()
+            };
+            super::super::skill_lifecycle::require_direct_deployment_mutable(&deployment, "Update")
+                .map_err(|message| UnresolvedUpdateTarget {
+                    skill: SkillName(name.clone()),
+                    target_path: Some(deployment.path.clone()),
+                    error: Box::new(skill_studio_core::ErrorEntry::new(
+                        skill_studio_core::ErrorCode::Unsupported,
+                        message,
+                    )),
+                })?;
+            Ok((
+                UpdateRequest {
+                    skill: SkillName(name.clone()),
+                    method: InstallMethod::SkillsSh,
+                    scope: RootScope::Global,
+                    files: Vec::new(),
+                    source: None,
+                    ref_pin: None,
+                    expected_folders: None,
+                },
+                (
+                    name,
+                    deployment.owner_id.clone(),
+                    PathBuf::from(&deployment.path),
+                ),
+            ))
+        };
+        let mut ran = Vec::new();
+        let mut progress = Vec::new();
+
+        let (outcome, owners) = run_update_all_batch(
+            &targets,
+            resolve,
+            |requests, on_finished| {
+                ran = requests.iter().map(|r| r.skill.0.clone()).collect();
+                let mut items = Vec::new();
+                for request in requests {
+                    on_finished(&request.skill.0);
+                    items.push(UpdateAllItem {
+                        target_path: None,
+                        error: None,
+                        skill: request.skill.clone(),
+                        outcome: Some(UpdateOutcome {
+                            event_id: EventId("event".to_string()),
+                            skill: request.skill.clone(),
+                            deployment_path: PathBuf::from("/home/.agents/skills/updatable"),
+                            tree_hash_before: "a".to_string(),
+                            tree_hash_after: "b".to_string(),
+                        }),
+                    });
+                }
+                Ok(UpdateAllOutcome {
+                    items,
+                    errors: Default::default(),
+                    not_run: Vec::new(),
+                })
+            },
+            |event| progress.push((event.done, event.total, event.skill_name)),
+        )
+        .expect("a refused target must not fail the whole batch");
+
+        assert_eq!(ran, vec!["updatable"]);
+        assert_eq!(outcome.items.len(), 2);
+        let failed: Vec<_> = outcome
+            .items
+            .iter()
+            .filter(|item| item.outcome.is_none())
+            .collect();
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0].skill.0, "read-only");
+        assert_eq!(
+            failed[0].target_path.as_deref(),
+            Some("/home/.agents/skills/read-only")
+        );
+        assert_eq!(
+            failed[0].error.as_ref().unwrap().code,
+            skill_studio_core::ErrorCode::Unsupported
+        );
+        assert!(
+            outcome.errors["read-only"].contains("wildcard-dotagents (read-only)"),
+            "{:?}",
+            outcome.errors
+        );
+        assert_eq!(owners.len(), 1);
+        assert_eq!(
+            progress,
+            vec![
+                (1, 2, "read-only".to_string()),
+                (2, 2, "updatable".to_string())
+            ]
+        );
+    }
+
+    /// Flow: Cancel reaches the backend before the batch has started, then a
+    /// second batch starts. Expectation: the first batch still finds its flag
+    /// set, and the second batch's flag is its own. A failure means a late
+    /// start clears an earlier Cancel and the whole batch runs.
+    #[test]
+    fn a_cancel_before_the_batch_starts_stays_set_and_a_second_batch_keeps_its_own_flag_or_runs_everything(
+    ) {
+        use skill_studio_core::ports::CancelToken;
+        let state = UpdateAllCancelState::default();
+
+        state.cancel("first");
+        let first = state.flag("first");
+        let second = state.flag("second");
+
+        assert!(first.is_cancelled());
+        assert!(!second.is_cancelled());
+        state.forget("first");
+        assert!(!state.flag("first").is_cancelled());
+    }
+
+    /// Flow: every target of an "Update all" batch is refused. Expectation:
+    /// Ok with every item failed, and `run` (which builds the runtime and
+    /// takes the write lease) is never called. A failure means an all-refused
+    /// batch errors out or touches the write path for nothing.
+    #[test]
+    fn update_all_batch_where_every_target_is_refused_returns_ok_with_all_items_failed() {
+        let targets = [LifecycleTarget {
+            deployment_id: None,
+            owner_id: Some("owner:v1/global/only".to_string()),
+        }];
+
+        let (outcome, owners) = run_update_all_batch(
+            &targets,
+            |_| {
+                Err(UnresolvedUpdateTarget {
+                    skill: skill_studio_core::identity::SkillName("only".to_string()),
+                    target_path: None,
+                    error: Box::new(skill_studio_core::ErrorEntry::new(
+                        skill_studio_core::ErrorCode::Unsupported,
+                        "Update is not available",
+                    )),
+                })
+            },
+            |_, _| panic!("no request resolved, so nothing should run"),
+            |_| {},
+        )
+        .expect("all-refused batch still returns Ok");
+
+        assert_eq!(outcome.items.len(), 1);
+        assert!(outcome.items[0].outcome.is_none());
+        assert_eq!(outcome.errors["only"], "Update is not available");
+        assert_eq!(
+            outcome.items[0].error.as_ref().unwrap().code,
+            skill_studio_core::ErrorCode::Unsupported
+        );
+        assert!(owners.is_empty());
+    }
 
     /// A minimal `SkillSnapshot` with one skill deployed at `dep_dir`, with
     /// or without a plugin deployment, for `check_skill_md_write_allowed` tests.
@@ -234,6 +425,110 @@ mod tests {
         }
     }
 
+    fn installed_skill_fixture(name: &str) -> super::super::skill_dto::InstalledSkill {
+        use super::super::SourceKind;
+        use chrono::Utc;
+
+        super::super::skill_dto::InstalledSkill {
+            name: name.to_string(),
+            source: "manual".to_string(),
+            source_type: "manual".to_string(),
+            source_url: None,
+            skill_path: None,
+            installed_at: Utc::now().to_rfc3339(),
+            updated_at: None,
+            has_update: true,
+            update_owner_ids: vec![
+                "skills-sh/global".to_string(),
+                "dotagents/global".to_string(),
+            ],
+            update_owners: vec![
+                super::super::skill_dto::OwnerUpdateInfo {
+                    owner_id: "skills-sh/global".to_string(),
+                    latest_commit: Some("aaa1111".to_string()),
+                    latest_commit_at: None,
+                    plugin_scope: None,
+                    plugin_project_path: None,
+                },
+                super::super::skill_dto::OwnerUpdateInfo {
+                    owner_id: "dotagents/global".to_string(),
+                    latest_commit: Some("bbb2222".to_string()),
+                    latest_commit_at: None,
+                    plugin_scope: None,
+                    plugin_project_path: None,
+                },
+            ],
+            update_commit: Some("aaa1111".to_string()),
+            update_commit_at: None,
+            source_kind: SourceKind::Manual,
+            exceptions: Vec::new(),
+            deployments: Vec::new(),
+            has_spec: false,
+            description: None,
+            spec_violations: Vec::new(),
+            skill_md_tokens: 0,
+            description_tokens: 0,
+            folder_bytes: 0,
+            file_count: 0,
+            content_hash: String::new(),
+            content_hashes: Vec::new(),
+            modified_at: None,
+            frontmatter_fields: Default::default(),
+            folder_truncated: false,
+            fork: None,
+            parked: false,
+            parked_at: None,
+            health: Default::default(),
+            invocation: super::super::frontmatter::InvocationPolicy::Both,
+        }
+    }
+
+    fn discovered_dotagents_snapshot(
+        home: &Path,
+        projects: &[PathBuf],
+    ) -> skill_refresh::SkillSnapshot {
+        let update_check_path = home.join("core-data/update-check.json");
+        let core_skills = super::super::skill_refresh::core_scan_installed_skills(
+            home,
+            projects,
+            &update_check_path,
+            &[],
+        );
+        let lock = skill_studio_core::lock_file::SkillLockFile {
+            version: 3,
+            skills: Default::default(),
+        };
+        let skills = super::super::skill_assembly::assemble_installed_skills(
+            &core_skills.skills,
+            &lock,
+            &core_skills.lock_only,
+        );
+        let mut snapshot = fixture_snapshot(home, None);
+        snapshot.skills = skills;
+        snapshot
+    }
+
+    #[test]
+    fn write_refused_for_plugin_deployment() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dep_dir = tmp.path().join("foo");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        let skill_md = dep_dir.join("SKILL.md");
+        std::fs::write(&skill_md, "original").unwrap();
+
+        let plugin = super::super::skill_dto::PluginInfo {
+            name: "openai-templates".to_string(),
+            version: Some("1.0.0".to_string()),
+            harness: "Codex".to_string(),
+            marketplace: "some-marketplace".to_string(),
+            id: "openai-templates@some-marketplace".to_string(),
+        };
+        let snapshot = fixture_snapshot(&dep_dir, Some(plugin));
+
+        let err = check_skill_md_write_allowed(Some(&snapshot), &skill_md).unwrap_err();
+        assert!(err.contains("managed by a plugin"));
+    }
+
     #[test]
     fn write_refused_for_non_owned_path() {
         let tmp = tempfile::tempdir().unwrap();
@@ -274,6 +569,157 @@ mod tests {
         let err =
             read_skill_md_for_snapshot(Some(&snapshot), &outside.to_string_lossy()).unwrap_err();
         assert!(err.contains("Path is not an installed skill"), "{err}");
+    }
+
+    /// Flow: the editor saves SKILL.md with the text it loaded as the baseline.
+    /// Expectation: an unchanged file is replaced; a file someone changed
+    /// after the read is refused and stays byte for byte as that person left it.
+    /// A failure here means a save silently overwrites another edit.
+    #[test]
+    fn write_installed_skill_md_refuses_when_the_file_changed_since_it_was_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dep_dir = tmp.path().join("foo");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        let skill_md = dep_dir.join("SKILL.md");
+        std::fs::write(&skill_md, "loaded").unwrap();
+        let snapshot = fixture_snapshot(&dep_dir, None);
+        let path = skill_md.to_string_lossy().to_string();
+        let write_lease = WriteLease::with_lease_root(tmp.path().join("leases"));
+
+        write_skill_md_if_unchanged_for_snapshot(
+            &write_lease,
+            tmp.path(),
+            Some(&snapshot),
+            &path,
+            "loaded",
+            "edit one",
+        )
+        .unwrap();
+        assert_eq!(std::fs::read_to_string(&skill_md).unwrap(), "edit one");
+
+        std::fs::write(&skill_md, "someone else \u{2603} edited").unwrap();
+        let before = std::fs::read(&skill_md).unwrap();
+        let err = write_skill_md_if_unchanged_for_snapshot(
+            &write_lease,
+            tmp.path(),
+            Some(&snapshot),
+            &path,
+            "edit one",
+            "edit two",
+        )
+        .unwrap_err();
+
+        assert!(err.contains("changed on disk since it was loaded"), "{err}");
+        assert_eq!(std::fs::read(&skill_md).unwrap(), before);
+    }
+
+    /// Flow: two saves of the same SKILL.md start from the same baseline.
+    /// Expectation: the second waits for the first save's lease and then
+    /// refuses, so the first save's text stays on disk.
+    /// A failure here means two saves interleave and one edit is lost.
+    #[test]
+    fn concurrent_compare_and_swap_allows_only_one_matching_write() {
+        use std::sync::{mpsc, Arc};
+
+        let tmp = tempfile::tempdir().unwrap();
+        let home = Arc::new(tmp.path().to_path_buf());
+        let lease_root = tmp.path().join("leases");
+        let skill_md = Arc::new(tmp.path().join("SKILL.md"));
+        std::fs::write(skill_md.as_ref(), "shared baseline").unwrap();
+
+        let first_path = Arc::clone(&skill_md);
+        let first_home = Arc::clone(&home);
+        let first_lease_root = lease_root.clone();
+        let (first_compared_tx, first_compared_rx) = mpsc::channel();
+        let (release_first_tx, release_first_rx) = mpsc::channel();
+        let first = std::thread::spawn(move || {
+            let lease = WriteLease::with_lease_root(first_lease_root)
+                .try_acquire(&first_home)
+                .unwrap();
+            super::super::skill_md_write::write_skill_md_compare_and_swap_with(
+                &lease,
+                &first_path,
+                "shared baseline",
+                "first write",
+                || {
+                    let _ = first_compared_tx.send(());
+                    let _ = release_first_rx.recv();
+                },
+            )
+        });
+
+        first_compared_rx.recv().unwrap();
+        let lease_was_held_across_compare =
+            super::super::write_lease::exclusive_lease_is_held(&lease_root, &home);
+        let second_path = Arc::clone(&skill_md);
+        let second_home = Arc::clone(&home);
+        let second = std::thread::spawn(move || {
+            let lease = WriteLease::with_lease_root_and_wait(
+                lease_root,
+                std::time::Duration::from_secs(10),
+            )
+            .try_acquire(&second_home)?;
+            write_skill_md_compare_and_swap(&lease, &second_path, "shared baseline", "second write")
+        });
+        release_first_tx.send(()).unwrap();
+
+        let results = [first.join().unwrap(), second.join().unwrap()];
+        assert!(lease_was_held_across_compare);
+        assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+        assert_eq!(results.iter().filter(|result| result.is_err()).count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(skill_md.as_ref()).unwrap(),
+            "first write"
+        );
+    }
+
+    /// Flow: the CLI or MCP runs a core write, such as `ops_invocation`,
+    /// over the home while the editor saves a SKILL.md there.
+    /// Expectation: the desktop save waits for the core lease, then refuses
+    /// and leaves the file byte for byte as the core writer left it.
+    /// A failure here means the desktop writes SKILL.md while a core writer
+    /// holds the lease, so the two writes can interleave and one is lost.
+    #[test]
+    fn desktop_skill_md_save_refuses_while_a_core_writer_holds_the_lease() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let data = tmp.path().join("data");
+        let dep_dir = home.join(".claude/skills/foo");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        let skill_md = dep_dir.join("SKILL.md");
+        std::fs::write(&skill_md, "loaded").unwrap();
+        let snapshot = fixture_snapshot(&dep_dir, None);
+        let rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
+            &home,
+            &data,
+            vec![],
+        )
+        .unwrap();
+        let core_writer =
+            skill_studio_core::ports::acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope)
+                .unwrap();
+        std::fs::write(&skill_md, "core write in progress").unwrap();
+
+        let result = write_skill_md_if_unchanged_for_snapshot(
+            &WriteLease::with_lease_root_and_wait(
+                data.join("leases"),
+                std::time::Duration::from_millis(200),
+            ),
+            &home,
+            Some(&snapshot),
+            &skill_md.to_string_lossy(),
+            "core write in progress",
+            "desktop edit",
+        );
+
+        assert_eq!(
+            std::fs::read_to_string(&skill_md).unwrap(),
+            "core write in progress",
+            "the desktop wrote SKILL.md while a core writer held the lease"
+        );
+        let error = result.unwrap_err();
+        assert!(error.contains("Another write is in progress"), "{error}");
+        drop(core_writer);
     }
 
     /// `update_for_a_project_owner_does_not_write_a_global_legacy_record_or_names_the_borrowed_state`
@@ -330,6 +776,148 @@ mod tests {
             "a Project owner must not inherit a Global-scoped legacy record: {:?}",
             store.owners
         );
+    }
+
+    #[test]
+    fn build_update_request_refuses_the_three_desktop_preconditions_or_names_the_accepted_owner() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let app_data = tmp.path().join("app-data");
+        std::fs::create_dir_all(&app_data).unwrap();
+        let _home_guard = super::super::test_support::HomeGuard::new(&home);
+
+        let agents_dir = home.join(".agents");
+        for name in ["declared", "wildcard", "pinned", "adopted"] {
+            std::fs::create_dir_all(agents_dir.join("skills").join(name)).unwrap();
+            std::fs::write(
+                agents_dir.join("skills").join(name).join("SKILL.md"),
+                "body",
+            )
+            .unwrap();
+        }
+        // "wildcard" has an agents.lock row but no `[[skills]]` row selects
+        // it, so `dotagents install` would not update it. "pinned" is declared with a commit
+        // as its `ref` (needs a `latest_commit` from "Check for updates" before it can update).
+        std::fs::write(
+            agents_dir.join("agents.toml"),
+            format!("[[skills]]\nname = \"declared\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"pinned\"\nsource = \"o/r\"\nref = \"{}\"\n\n[[skills]]\nname = \"adopted\"\nsource = \"path:skills/adopted\"\n", "c".repeat(40)),
+        )
+        .unwrap();
+        std::fs::write(
+            agents_dir.join("agents.lock"),
+            "[skills.declared]\nsource = \"o/r\"\nresolved_path = \"skills/declared\"\nresolved_commit = \"aaa\"\n\
+             [skills.wildcard]\nsource = \"o/r\"\nresolved_path = \"skills/wildcard\"\nresolved_commit = \"bbb\"\n\
+             [skills.pinned]\nsource = \"o/r\"\nresolved_path = \"skills/pinned\"\nresolved_commit = \"cccccccccccccccccccccccccccccccccccccccc\"\n\
+             [skills.adopted]\nsource = \"path:skills/adopted\"\nresolved_path = \"skills/adopted\"\n",
+        )
+        .unwrap();
+
+        let snapshot = discovered_dotagents_snapshot(&home, &[]);
+        // `classify_owner` (core) already routes a real wildcard scan to
+        // `WildcardDotagents`, not `Dotagents` - so its `has_manifest_row`
+        // check never fires from a live scan. It is still a real desktop
+        // precondition (defends against a hand-built or stale `Dotagents`
+        // deployment pointing at a wildcard ledger row), so this test
+        // drives it directly with an explicit `owner_kind: Dotagents`
+        // deployment rather than one `discovered_dotagents_snapshot` scanned.
+        let declared_id = snapshot
+            .skills
+            .iter()
+            .find(|s| s.name == "declared")
+            .unwrap()
+            .deployments
+            .iter()
+            .find(|d| d.owner_kind == super::super::skill_ownership::LifecycleOwnerKind::Dotagents)
+            .unwrap()
+            .id
+            .clone();
+        let dotagents_deployment_for = |name: &str| -> super::super::skill_dto::Deployment {
+            super::super::skill_dto::Deployment {
+                id: declared_id.clone(),
+                owner_kind: super::super::skill_ownership::LifecycleOwnerKind::Dotagents,
+                owner_id: Some(format!("owner:v1/global/{name}")),
+                agent: "shared".to_string(),
+                scope: "global".to_string(),
+                path: agents_dir
+                    .join("skills")
+                    .join(name)
+                    .to_string_lossy()
+                    .to_string(),
+                ..Default::default()
+            }
+        };
+
+        // 1. Not in the matching agents.lock: a valid ledger match, but a
+        // skill name the ledger has no entry for.
+        let missing = installed_skill_fixture("missing");
+        let err = build_update_request(
+            &app_data,
+            &snapshot,
+            &missing,
+            &dotagents_deployment_for("missing"),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, skill_studio_core::ErrorCode::NotFound);
+        assert!(
+            err.message.contains("not in the matching agents.lock"),
+            "{err}"
+        );
+
+        // 2. A locked name that no `agents.toml` entry selects.
+        let wildcard = installed_skill_fixture("wildcard");
+        let err = build_update_request(
+            &app_data,
+            &snapshot,
+            &wildcard,
+            &dotagents_deployment_for("wildcard"),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, skill_studio_core::ErrorCode::Unsupported);
+        assert!(
+            err.message.contains("no agents.toml entry selects"),
+            "{err}"
+        );
+
+        // 2b. A `path:` entry `dotagents sync` adopted: the folder is the
+        // only copy, so there is nothing upstream to update from.
+        let adopted = installed_skill_fixture("adopted");
+        let err = build_update_request(
+            &app_data,
+            &snapshot,
+            &adopted,
+            &dotagents_deployment_for("adopted"),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, skill_studio_core::ErrorCode::Unsupported);
+        assert!(err.message.contains("local folder"), "{err}");
+
+        // 3. Pinned entry needs "Check for updates": no update-check store entry
+        // yet, so there is no `latest_commit` to pin the update to.
+        let pinned = installed_skill_fixture("pinned");
+        let err = build_update_request(
+            &app_data,
+            &snapshot,
+            &pinned,
+            &dotagents_deployment_for("pinned"),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, skill_studio_core::ErrorCode::StaleProposal);
+        assert!(err.message.contains("Check for updates"), "{err}");
+
+        // 4. Accepted: a `SkillsSh`-owned deployment never touches the
+        // ledger or the update-check store, so it always builds a request.
+        let accepted_skill = installed_skill_fixture("accepted");
+        let accepted_deployment = super::super::skill_dto::Deployment {
+            owner_kind: super::super::skill_ownership::LifecycleOwnerKind::SkillsSh,
+            owner_id: Some("owner:v1/global/accepted".to_string()),
+            agent: "shared".to_string(),
+            scope: "global".to_string(),
+            path: home.join("accepted").to_string_lossy().to_string(),
+            ..Default::default()
+        };
+        let req = build_update_request(&app_data, &snapshot, &accepted_skill, &accepted_deployment)
+            .unwrap_or_else(|e| panic!("SkillsSh owner must be accepted, got: {e}"));
+        assert_eq!(req.skill.0, "accepted");
     }
 }
 

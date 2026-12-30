@@ -466,6 +466,86 @@ pub fn open_paths_in_editor(home: &Path, paths: &[PathBuf]) -> Result<(), String
 mod tests {
     use super::*;
 
+    /// A lone fake Applications folder, so a test never depends on what is
+    /// actually installed on the machine running it.
+    fn fake_applications(dir: &Path, apps: &[&str]) -> Vec<PathBuf> {
+        for app in apps {
+            std::fs::create_dir_all(dir.join(format!("{app}.app"))).expect("bundle");
+        }
+        vec![dir.to_path_buf()]
+    }
+
+    #[test]
+    fn an_uninstalled_editor_is_refused_rather_than_saved() {
+        let home = tempfile::tempdir().expect("temp home");
+        let dirs = fake_applications(home.path(), &[]);
+        let err = set_preferred_editor_in(home.path(), &dirs, None, Some("Cursor".to_string()))
+            .expect_err("uninstalled editor must be refused");
+        assert!(err.contains("not installed"), "{err}");
+        assert_eq!(preferred_editor(home.path()), None);
+    }
+
+    #[test]
+    fn editor_var_only_asks_the_shell_when_it_is_the_saved_choice() {
+        let installed: Vec<EditorOption> = vec![];
+
+        let mut asked = false;
+        let launch = resolve_editor_launch(Some("$EDITOR"), &installed, || {
+            asked = true;
+            Some("nvim".to_string())
+        });
+        assert!(asked, "must ask the shell for $EDITOR");
+        assert!(matches!(launch, EditorLaunch::Terminal { command } if command == "nvim"));
+
+        let mut asked_again = false;
+        let launch = resolve_editor_launch(Some("Zed"), &installed, || {
+            asked_again = true;
+            None
+        });
+        assert!(
+            !asked_again,
+            "must not ask the shell for a non-$EDITOR choice"
+        );
+        assert!(matches!(launch, EditorLaunch::Open(args) if args.is_empty()));
+    }
+
+    #[test]
+    fn set_preferred_editor_refuses_a_missing_app_path() {
+        let home = tempfile::tempdir().expect("temp home");
+        let dirs = fake_applications(home.path(), &[]);
+        let missing = home.path().join("Nope.app").to_string_lossy().to_string();
+        let err = set_preferred_editor_in(home.path(), &dirs, None, Some(missing)).unwrap_err();
+        assert!(err.contains("No app at"), "{err}");
+    }
+
+    #[test]
+    fn set_preferred_editor_refuses_a_relative_path() {
+        let home = tempfile::tempdir().expect("temp home");
+        let dirs = fake_applications(home.path(), &[]);
+        let err =
+            set_preferred_editor_in(home.path(), &dirs, None, Some("relative/dir".to_string()))
+                .unwrap_err();
+        assert!(err.contains("absolute path"), "{err}");
+    }
+
+    #[test]
+    fn set_preferred_editor_refuses_editor_var_when_unset() {
+        let home = tempfile::tempdir().expect("temp home");
+        let dirs = fake_applications(home.path(), &[]);
+        let err = set_preferred_editor_in(home.path(), &dirs, None, Some("$EDITOR".to_string()))
+            .unwrap_err();
+        assert!(err.contains("$VISUAL or $EDITOR"), "{err}");
+
+        set_preferred_editor_in(
+            home.path(),
+            &dirs,
+            Some("nvim"),
+            Some("$EDITOR".to_string()),
+        )
+        .expect("accepted once a terminal editor is set");
+        assert_eq!(preferred_editor(home.path()), Some("$EDITOR".to_string()));
+    }
+
     #[test]
     fn terminal_launch_script_escapes_the_folder_target_and_command() {
         let folder = Path::new("/Users/me/My Skills/it's mine");

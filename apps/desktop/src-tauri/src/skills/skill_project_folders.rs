@@ -154,3 +154,29 @@ pub async fn list_project_folders(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn home_and_project(name: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let project = tmp.path().join(name);
+        fs::create_dir_all(&home).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        (tmp, home, project)
+    }
+
+    #[test]
+    fn excluded_discovered_folder_is_absent() {
+        let (_tmp, home, project) = home_and_project("proj");
+        let tracked = TrackedProjects {
+            excluded: vec![project.clone()],
+            ..Default::default()
+        };
+        let rows = project_folders(&skill_studio_host::RealFs, &home, vec![project], &tracked);
+        assert!(rows.is_empty());
+    }
+}

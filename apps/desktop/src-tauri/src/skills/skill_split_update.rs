@@ -134,3 +134,198 @@ pub(crate) fn split_update_result(
         ),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skill_studio_core::dto::{ScanRequest, SplitRequest};
+    use skill_studio_core::identity::{AgentId, RootKind};
+
+    const SKILL_V1: &str = "---\nname: gamma\ndescription: split me\n---\nBody at v1.\n";
+
+    /// Writes the new version where the real fetch would, and counts calls.
+    struct FixtureFetch(std::sync::atomic::AtomicUsize);
+    impl UpstreamFetch for FixtureFetch {
+        fn fetch_skill_dir(
+            &self,
+            repo: &str,
+            path: &str,
+            _commit: &str,
+            into: &Path,
+        ) -> Result<(), String> {
+            assert_eq!((repo, path), ("acme/skills", "skills/gamma"));
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::fs::write(
+                into.join("SKILL.md"),
+                SKILL_V1.replace("Body at v1", "Body at v2"),
+            )
+            .map_err(|e| e.to_string())
+        }
+    }
+
+    struct FixtureLookup;
+    impl CommitLookup for FixtureLookup {
+        fn latest_commit(
+            &self,
+            _repo: &str,
+            _path: &str,
+            _until: Option<&str>,
+        ) -> Result<Option<(String, String)>, String> {
+            Ok(Some(("c0ffee".into(), "2026-01-01T00:00:00Z".into())))
+        }
+    }
+
+    struct FixtureTree;
+    impl TreeLookup for FixtureTree {
+        fn tree_shas_at_head_uncached(
+            &self,
+            repo: &str,
+        ) -> Result<std::collections::HashMap<String, String>, String> {
+            assert_eq!(repo, "acme/skills");
+            Ok([("skills/gamma".to_string(), "tree-v2".to_string())].into())
+        }
+    }
+
+    /// A temp home whose `gamma` skill (lock row: github `acme/skills`) was
+    /// split into Claude Code, Codex and pi copies.
+    fn split_home() -> (tempfile::TempDir, Runtime) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let dir = home.join(".agents/skills/gamma");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("SKILL.md"), SKILL_V1).unwrap();
+        std::fs::write(
+            home.join(".agents/.skill-lock.json"),
+            serde_json::json!({
+                "version": 3,
+                "skills": {"gamma": {
+                    "source": "acme/skills",
+                    "sourceType": "github",
+                    "sourceUrl": "https://github.com/acme/skills",
+                    "skillPath": "skills/gamma/SKILL.md",
+                    "skillFolderHash": "abc",
+                    "installedAt": "2026-01-01T00:00:00Z",
+                    "updatedAt": "2026-01-01T00:00:00Z",
+                }}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let rt = super::super::test_support::fixture_runtime(home);
+        let id = ops::scan(&rt, &ctx(), &ScanRequest::default())
+            .unwrap()
+            .skills
+            .iter()
+            .find(|s| s.name.0 == "gamma")
+            .unwrap()
+            .deployments
+            .iter()
+            .find(|d| d.root.kind == RootKind::Universal)
+            .unwrap()
+            .id
+            .clone();
+        ops::split(
+            &rt,
+            &ctx(),
+            &SplitRequest {
+                deployment_id: id,
+                harnesses: ["claude-code", "codex", "pi"]
+                    .iter()
+                    .map(|h| AgentId::parse(h).unwrap())
+                    .collect(),
+            },
+        )
+        .unwrap();
+        (tmp, rt)
+    }
+
+    fn body(path: &Path) -> String {
+        std::fs::read_to_string(path.join("SKILL.md")).unwrap()
+    }
+
+    fn ctx() -> OpContext {
+        OpContext::uncancellable(skill_studio_core::identity::CorrelationId("t".to_string()))
+    }
+
+    /// Flow: Update a split skill with one live copy parked. Expect one
+    /// fetch, the two live copies at v2, the parked copy still v1, and no
+    /// shared folder. Catches an Update that fetches per copy, writes into
+    /// a parked copy's old place, or recreates `~/.agents/skills/gamma`.
+    #[test]
+    fn update_fetches_once_and_writes_live_copies_but_not_the_parked_one() {
+        let (tmp, rt) = split_home();
+        let home = tmp.path();
+        let parked = home.join(".agents/skills-parked/universal/gamma");
+        std::fs::create_dir_all(parked.parent().unwrap()).unwrap();
+        std::fs::rename(home.join(".codex/skills/gamma"), &parked).unwrap();
+        let fetch = FixtureFetch(Default::default());
+
+        let outcome = update_split_skill(
+            &rt,
+            &ctx(),
+            home,
+            "gamma",
+            &fetch,
+            &FixtureLookup,
+            &FixtureTree,
+        )
+        .unwrap();
+
+        assert_eq!(fetch.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(outcome.updated.len(), 2, "{outcome:?}");
+        assert!(body(&home.join(".claude/skills/gamma")).contains("Body at v2"));
+        assert!(body(&home.join(".pi/agent/skills/gamma")).contains("Body at v2"));
+        assert!(body(&parked).contains("Body at v1"));
+        assert!(!home.join(".codex/skills/gamma").exists());
+        assert!(!home.join(".agents/skills/gamma").exists());
+        assert!(split_update_result("gamma", &outcome).is_ok());
+    }
+
+    /// Flow: a copy was edited after the split, then Update runs. Expect the
+    /// edited copy kept, the rest at v2, and a message that names the copy
+    /// and says why. Catches an Update that overwrites local edits or hides
+    /// the refusal from the user.
+    #[test]
+    fn update_reports_an_edited_copy_in_the_message_and_updates_the_rest() {
+        let (tmp, rt) = split_home();
+        let home = tmp.path();
+        let edited = home.join(".pi/agent/skills/gamma");
+        std::fs::write(
+            edited.join("SKILL.md"),
+            "---\nname: gamma\ndescription: mine\n---\nEdit.\n",
+        )
+        .unwrap();
+
+        let outcome = update_split_skill(
+            &rt,
+            &ctx(),
+            home,
+            "gamma",
+            &FixtureFetch(Default::default()),
+            &FixtureLookup,
+            &FixtureTree,
+        )
+        .unwrap();
+
+        assert!(body(&edited).contains("Edit."));
+        assert!(body(&home.join(".claude/skills/gamma")).contains("Body at v2"));
+        let result = split_update_result("gamma", &outcome);
+        let envelopes = sentry::test::with_captured_envelopes(|| {
+            use crate::timing_log::CommandOutcome;
+            use skill_studio_host::telemetry::{record_command, CommandSpan, Surface, Trigger};
+
+            record_command(
+                Surface::Desktop,
+                "update_skill",
+                CommandSpan::start(Trigger::User, None),
+                10,
+                result.failure(),
+            );
+        });
+        assert!(envelopes.iter().all(|envelope| envelope.event().is_none()));
+        let message = result.unwrap_err().message;
+        assert!(message.contains("Updated 2 of 3"), "{message}");
+        assert!(message.contains(".pi/agent/skills/gamma"), "{message}");
+        assert!(message.contains("changes of its own"), "{message}");
+    }
+}

@@ -361,3 +361,305 @@ pub fn ledger_matching_deployment<'a>(
         _ => false,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skills::frontmatter::InvocationPolicy;
+    use crate::skills::skill_deployment::{
+        deployment_id, BackingRelationship, DeploymentMutability,
+    };
+    use crate::skills::SourceKind;
+    use chrono::Utc;
+    use skill_studio_core::skill_uses::InvocationHeatmap;
+    use std::collections::BTreeMap;
+
+    fn dep(id: &str, name: &str, path: &str, scope: &str, dest: SkillDestination) -> Deployment {
+        Deployment {
+            id: id.to_string(),
+            destination: dest,
+            owner_kind: LifecycleOwnerKind::SkillsSh,
+            owner_id: Some(format!("owner:v1/{scope}/{name}")),
+            mutability: DeploymentMutability::Mutable,
+            backing: if dest == SkillDestination::Universal {
+                BackingRelationship::Canonical
+            } else {
+                BackingRelationship::Independent
+            },
+            agent: if dest == SkillDestination::Universal {
+                "shared".to_string()
+            } else {
+                "Codex".to_string()
+            },
+            scope: scope.to_string(),
+            path: path.to_string(),
+            is_symlink: false,
+            plugin: None,
+            symlink_target: None,
+            resolved_path: None,
+            symlink_is_broken: false,
+            symlink_error: None,
+            project_path: None,
+            content_hash: String::new(),
+            disabled: false,
+            disabled_by: None,
+            disabled_readers: Vec::new(),
+            agent_settings: Vec::new(),
+            codex_implicit_invocation: None,
+            shared_via_whole_dir_link: false,
+            spec_violations: Vec::new(),
+            invocation: InvocationPolicy::Both,
+            parked_origin: None,
+        }
+    }
+
+    fn snapshot(deployments: Vec<Deployment>) -> SkillSnapshot {
+        SkillSnapshot {
+            revision: 0,
+            skills_revision: 0,
+            skills: vec![InstalledSkill {
+                name: "find-bugs".to_string(),
+                source: "o/r".to_string(),
+                source_type: "github".to_string(),
+                source_url: None,
+                skill_path: None,
+                installed_at: Utc::now().to_rfc3339(),
+                updated_at: None,
+                has_update: false,
+                update_owner_ids: Vec::new(),
+                update_owners: Vec::new(),
+                update_commit: None,
+                update_commit_at: None,
+                source_kind: SourceKind::SkillsSh,
+                deployments,
+                exceptions: Vec::new(),
+                has_spec: false,
+                description: None,
+                spec_violations: Vec::new(),
+                skill_md_tokens: 0,
+                description_tokens: 0,
+                folder_bytes: 0,
+                file_count: 0,
+                content_hash: String::new(),
+                content_hashes: Vec::new(),
+                modified_at: None,
+                frontmatter_fields: BTreeMap::new(),
+                folder_truncated: false,
+                fork: None,
+                parked: false,
+                parked_at: None,
+                invocation: InvocationPolicy::Both,
+                health: Default::default(),
+            }],
+            projects: Vec::new(),
+            invocations: Vec::new(),
+            agents_with_history: None,
+            history_status: Default::default(),
+            heatmap: InvocationHeatmap::default(),
+            scanned_at: Utc::now().to_rfc3339(),
+            update_check: Default::default(),
+            opencode_config_kind: None,
+            scan_partial: false,
+            scan_observations: Vec::new(),
+            unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn find_deployment_requires_current_id() {
+        let id = deployment_id(
+            "find-bugs",
+            "global",
+            SkillDestination::Universal,
+            "universal",
+            None,
+            Path::new("/h/.agents/skills/find-bugs"),
+        );
+        let snap = snapshot(vec![dep(
+            &id,
+            "find-bugs",
+            "/h/.agents/skills/find-bugs",
+            "global",
+            SkillDestination::Universal,
+        )]);
+        assert!(find_deployment(&snap, &id).is_ok());
+        assert!(find_deployment(&snap, "dep:v1/project/universal/universal/find-bugs/-").is_err());
+    }
+
+    #[test]
+    fn owner_preview_does_not_include_other_scope() {
+        let global_id = deployment_id(
+            "find-bugs",
+            "global",
+            SkillDestination::Universal,
+            "universal",
+            None,
+            Path::new("/h/.agents/skills/find-bugs"),
+        );
+        let project_id = deployment_id(
+            "find-bugs",
+            "project",
+            SkillDestination::Universal,
+            "universal",
+            Some("/work/app"),
+            Path::new("/work/app/.agents/skills/find-bugs"),
+        );
+        let mut g = dep(
+            &global_id,
+            "find-bugs",
+            "/h/.agents/skills/find-bugs",
+            "global",
+            SkillDestination::Universal,
+        );
+        g.owner_id = Some("owner:v1/global/find-bugs".to_string());
+        let mut p = dep(
+            &project_id,
+            "find-bugs",
+            "/work/app/.agents/skills/find-bugs",
+            "project",
+            SkillDestination::Universal,
+        );
+        p.owner_id = Some("owner:v1/project/%2Fwork%2Fapp/find-bugs".to_string());
+        p.project_path = Some("/work/app".to_string());
+        let snap = snapshot(vec![g, p]);
+        let preview = preview_owner_deployments(&snap, "owner:v1/global/find-bugs").unwrap();
+        assert_eq!(preview.len(), 1);
+        assert_eq!(preview[0].id, global_id);
+    }
+
+    #[test]
+    fn direct_deployment_requires_mutable_owner_kind_and_mutability() {
+        let mut d = dep(
+            "dep:v1/global/codex/per-harness/find-bugs/-",
+            "find-bugs",
+            "/h/.codex/skills/find-bugs",
+            "global",
+            SkillDestination::PerHarness,
+        );
+        d.owner_kind = LifecycleOwnerKind::Manual;
+        d.mutability = DeploymentMutability::ReadOnly;
+        let err = require_direct_deployment_mutable(&d, "Update").unwrap_err();
+        assert!(err.contains("read-only"));
+
+        d.owner_kind = LifecycleOwnerKind::SkillsSh;
+        let err = require_direct_deployment_mutable(&d, "Update").unwrap_err();
+        assert!(err.contains("read-only"));
+    }
+
+    #[test]
+    fn lifecycle_resolution_refuses_owner_changed_after_cached_snapshot() {
+        let id = deployment_id(
+            "find-bugs",
+            "global",
+            SkillDestination::Universal,
+            "universal",
+            None,
+            Path::new("/h/.agents/skills/find-bugs"),
+        );
+        let mut cached_deployment = dep(
+            &id,
+            "find-bugs",
+            "/h/.agents/skills/find-bugs",
+            "global",
+            SkillDestination::Universal,
+        );
+        cached_deployment.owner_id = Some("owner:v1/global/find-bugs".to_string());
+        let cached = snapshot(vec![cached_deployment.clone()]);
+        assert!(preview_owner_deployments(&cached, "owner:v1/global/find-bugs").is_ok());
+
+        cached_deployment.owner_kind = LifecycleOwnerKind::Ambiguous;
+        cached_deployment.owner_id = None;
+        cached_deployment.mutability = DeploymentMutability::ReadOnly;
+        let fresh = snapshot(vec![cached_deployment]);
+        let error = resolve_lifecycle_target(
+            &fresh,
+            &LifecycleTarget {
+                deployment_id: None,
+                owner_id: Some("owner:v1/global/find-bugs".to_string()),
+            },
+            "Remove",
+        )
+        .unwrap_err();
+
+        assert!(error.contains("no matching copies"));
+    }
+
+    #[test]
+    fn lifecycle_resolution_refuses_selected_deployment_changed_to_ambiguous_owner() {
+        let id = deployment_id(
+            "find-bugs",
+            "project",
+            SkillDestination::Universal,
+            "universal",
+            Some("/work/app"),
+            Path::new("/work/app/.agents/skills/find-bugs"),
+        );
+        let mut fresh_deployment = dep(
+            &id,
+            "find-bugs",
+            "/work/app/.agents/skills/find-bugs",
+            "project",
+            SkillDestination::Universal,
+        );
+        fresh_deployment.owner_kind = LifecycleOwnerKind::Ambiguous;
+        fresh_deployment.owner_id = None;
+        fresh_deployment.mutability = DeploymentMutability::ReadOnly;
+        let fresh = snapshot(vec![fresh_deployment]);
+
+        let error = resolve_lifecycle_target(
+            &fresh,
+            &LifecycleTarget {
+                deployment_id: Some(id),
+                owner_id: None,
+            },
+            "Update",
+        )
+        .unwrap_err();
+
+        assert!(error.contains("read-only"));
+    }
+
+    #[test]
+    fn owner_resolution_requires_mutable_canonical_deployment() {
+        let tmp = tempfile::tempdir().unwrap();
+        let canonical_path = tmp.path().join(".agents/skills/find-bugs");
+        std::fs::create_dir_all(&canonical_path).unwrap();
+        std::fs::write(
+            canonical_path.join("SKILL.md"),
+            "---\nname: find-bugs\n---\n",
+        )
+        .unwrap();
+        let canonical_id = deployment_id(
+            "find-bugs",
+            "global",
+            SkillDestination::Universal,
+            "universal",
+            None,
+            &canonical_path,
+        );
+        let mut canonical = dep(
+            &canonical_id,
+            "find-bugs",
+            canonical_path.to_str().unwrap(),
+            "global",
+            SkillDestination::Universal,
+        );
+        canonical.content_hash =
+            crate::skills::core_content_hash::live_skill_content_hash(&canonical_path).unwrap();
+        canonical.mutability = DeploymentMutability::ReadOnly;
+        let snap = snapshot(vec![canonical]);
+
+        let error = resolve_lifecycle_target(
+            &snap,
+            &LifecycleTarget {
+                deployment_id: None,
+                owner_id: Some("owner:v1/global/find-bugs".to_string()),
+            },
+            "Update",
+        )
+        .unwrap_err();
+
+        assert!(error.contains("read-only"));
+    }
+}

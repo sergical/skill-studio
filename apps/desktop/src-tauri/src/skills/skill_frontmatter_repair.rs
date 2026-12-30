@@ -725,6 +725,157 @@ mod tests {
         }
     }
 
+    fn snapshot_with(deployment: Deployment) -> skill_refresh::SkillSnapshot {
+        use super::super::frontmatter::InvocationPolicy;
+        use super::super::skill_dto::InstalledSkill;
+        use super::super::SourceKind;
+        skill_refresh::SkillSnapshot {
+            revision: 1,
+            skills_revision: 1,
+            skills: vec![InstalledSkill {
+                name: "sample".to_string(),
+                source: "manual".to_string(),
+                source_type: "manual".to_string(),
+                source_url: None,
+                skill_path: None,
+                installed_at: "2024-01-01T00:00:00Z".to_string(),
+                updated_at: None,
+                has_update: false,
+                update_owner_ids: Vec::new(),
+                update_owners: Vec::new(),
+                update_commit: None,
+                update_commit_at: None,
+                source_kind: SourceKind::Manual,
+                exceptions: Vec::new(),
+                deployments: vec![deployment],
+                has_spec: false,
+                description: None,
+                spec_violations: Vec::new(),
+                skill_md_tokens: 0,
+                description_tokens: 0,
+                folder_bytes: 0,
+                file_count: 0,
+                content_hash: String::new(),
+                content_hashes: Vec::new(),
+                modified_at: None,
+                frontmatter_fields: Default::default(),
+                folder_truncated: false,
+                fork: None,
+                parked: false,
+                parked_at: None,
+                invocation: InvocationPolicy::Both,
+                health: Default::default(),
+            }],
+            projects: Vec::new(),
+            invocations: Vec::new(),
+            agents_with_history: None,
+            history_status: Default::default(),
+            heatmap: skill_studio_core::skill_uses::InvocationHeatmap::default(),
+            scanned_at: "2024-01-01T00:00:00Z".to_string(),
+            update_check: Default::default(),
+            opencode_config_kind: None,
+            scan_partial: false,
+            scan_observations: Vec::new(),
+            unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
+        }
+    }
+
+    fn target_for(deployment: &Deployment) -> LifecycleTarget {
+        LifecycleTarget {
+            deployment_id: Some(deployment.id.clone()),
+            owner_id: None,
+        }
+    }
+
+    fn real_folder_with_link(link_name: &str) -> (tempfile::TempDir, Deployment, Deployment) {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("foo");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(
+            real.join("SKILL.md"),
+            "---\nname: bar\ndescription: d\n---\n",
+        )
+        .unwrap();
+        let links = temp.path().join("links");
+        fs::create_dir_all(&links).unwrap();
+        let link = links.join(link_name);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let real_dep = deployment(&real, LifecycleOwnerKind::Manual);
+        let link_dep = deployment(&link, LifecycleOwnerKind::Manual);
+        (temp, real_dep, link_dep)
+    }
+
+    /// Flow: real folder `foo` is also linked as `bar`, and the user fixes the
+    /// name on `foo`. Expect: refused, naming the `bar` link. Failure: `foo`
+    /// is written and the mismatch moves to the `bar` link.
+    #[cfg(unix)]
+    #[test]
+    fn name_fix_is_refused_when_another_deployment_links_the_folder_under_a_different_name() {
+        let (_temp, real_dep, link_dep) = real_folder_with_link("bar");
+        let mut snapshot = snapshot_with(real_dep.clone());
+        snapshot.skills[0].deployments.push(link_dep.clone());
+
+        let error = refuse_name_fix_with_differently_named_peer(
+            &name_fix_peer_paths(&snapshot, &real_dep),
+            &real_dep,
+            FrontmatterRepairKind::NameMismatch,
+        )
+        .unwrap_err();
+
+        assert!(error.contains(&link_dep.path), "{error}");
+    }
+
+    /// Flow: a link whose basename differs from its real folder gets a name
+    /// fix. Expect: refused with a message about the linked folder name.
+    /// Failure: the alias name is written into the shared SKILL.md.
+    #[cfg(unix)]
+    #[test]
+    fn name_fix_through_a_differently_named_symlink_is_refused() {
+        let temp = tempfile::tempdir().unwrap();
+        let real = temp.path().join("real/sample");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(
+            real.join("SKILL.md"),
+            "---\nname: Other Name\ndescription: d\n---\n",
+        )
+        .unwrap();
+        let link = temp.path().join("alias");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let dep = deployment(&link, LifecycleOwnerKind::Manual);
+
+        for kind in [
+            FrontmatterRepairKind::NameMismatch,
+            FrontmatterRepairKind::NameFormat,
+        ] {
+            let error = preview_from_deployment(&dep, kind, None).unwrap_err();
+            assert!(
+                error.contains("linked under a different folder name"),
+                "{error}"
+            );
+        }
+    }
+
+    /// Flow: the target id is not in the cached snapshot. Expect: an error, not
+    /// a fallback rescan. Failure: an unknown deployment triggers a rebuild.
+    #[test]
+    fn preview_errors_for_a_deployment_missing_from_the_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let dep = deployment(temp.path(), LifecycleOwnerKind::Manual);
+        let other = deployment(&temp.path().join("other"), LifecycleOwnerKind::Manual);
+        let state = SkillRefreshState::fixture(snapshot_with(dep));
+
+        let error = preview_from_cached_snapshot(
+            &state,
+            &target_for(&other),
+            FrontmatterRepairKind::ColonScalar,
+            None,
+        )
+        .unwrap_err();
+
+        assert!(error.contains("not in the current snapshot"), "{error}");
+    }
+
     fn record_repair_intent(
         store: &EventStore,
         event_id: &str,
@@ -831,6 +982,59 @@ mod tests {
         ]
     }
 
+    /// Flow: the user previews one side of the conflict, then applies with the
+    /// other. Expect: refused. Failure: the apply writes content the user never
+    /// previewed.
+    #[test]
+    fn apply_refuses_a_proposal_bound_to_a_different_choice() {
+        let temp = tempfile::tempdir().unwrap();
+        let skill = temp.path().join("sample");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), CONFLICT).unwrap();
+        let deployment = deployment(&skill, LifecycleOwnerKind::Manual);
+        let kind = FrontmatterRepairKind::InvocationConflict;
+        let preview =
+            preview_from_deployment(&deployment, kind, Some(InvocationConflictChoice::UserOnly))
+                .unwrap();
+
+        let error = validate_bound_preview(
+            &deployment,
+            &preview.expected_content_fingerprint,
+            &preview.proposal_id,
+            kind,
+            Some(InvocationConflictChoice::ModelOnly),
+        )
+        .unwrap_err();
+
+        assert!(error.contains("refused"), "{error}");
+    }
+
+    /// Flow: apply is requested for a conflict before the user picked a side.
+    /// Expect: refused. Failure: the unchanged file is written and a "fixed"
+    /// event is journaled.
+    #[test]
+    fn apply_refuses_a_conflict_with_no_choice() {
+        let temp = tempfile::tempdir().unwrap();
+        let skill = temp.path().join("sample");
+        fs::create_dir_all(&skill).unwrap();
+        fs::write(skill.join("SKILL.md"), CONFLICT).unwrap();
+        let deployment = deployment(&skill, LifecycleOwnerKind::Manual);
+        let kind = FrontmatterRepairKind::InvocationConflict;
+        let preview = preview_from_deployment(&deployment, kind, None).unwrap();
+        assert_eq!(preview.proposed_content, CONFLICT);
+
+        let error = validate_bound_preview(
+            &deployment,
+            &preview.expected_content_fingerprint,
+            &preview.proposal_id,
+            kind,
+            None,
+        )
+        .unwrap_err();
+
+        assert!(error.contains("Choose an option"), "{error}");
+    }
+
     /// Flow: each new repair is applied and journaled, then undone. Expect: the
     /// inverse restores the original bytes exactly (including CRLF). Failure:
     /// Activity undo leaves the repaired file or normalises line endings.
@@ -872,6 +1076,110 @@ mod tests {
                 "{kind:?} {choice:?}"
             );
         }
+    }
+
+    #[test]
+    fn refuses_ambiguous_and_other_yaml_failures() {
+        for input in [
+            "---\nname: one: two\ndescription: three: four\n---\n",
+            "---\nname: [broken\ndescription: ok\n---\n",
+            "---\nname: 'broken\ndescription: ok: here\n---\n",
+            "---\nname: ok\ndescription: nested:\n  child: value\n---\n",
+        ] {
+            assert!(propose_colon_scalar_repair(input).is_err(), "{input}");
+        }
+    }
+
+    #[test]
+    fn action_policy_is_exact_for_each_owner_class() {
+        let managed = Deployment {
+            owner_kind: LifecycleOwnerKind::SkillsSh,
+            mutability: DeploymentMutability::Mutable,
+            destination: SkillDestination::Universal,
+            backing: BackingRelationship::Canonical,
+            scope: "global".to_string(),
+            ..Deployment::default()
+        };
+        assert_eq!(
+            apply_modes(&managed),
+            vec![
+                FrontmatterRepairApplyMode::ForkAndFix,
+                FrontmatterRepairApplyMode::FixInstalledCopy
+            ]
+        );
+        for owner_kind in [
+            LifecycleOwnerKind::Copy,
+            LifecycleOwnerKind::Fork,
+            LifecycleOwnerKind::Manual,
+        ] {
+            assert_eq!(
+                apply_modes(&Deployment {
+                    owner_kind,
+                    mutability: DeploymentMutability::Mutable,
+                    ..Deployment::default()
+                }),
+                vec![FrontmatterRepairApplyMode::ApplyFix]
+            );
+        }
+        for owner_kind in [
+            LifecycleOwnerKind::Plugin,
+            LifecycleOwnerKind::WildcardDotagents,
+            LifecycleOwnerKind::Ambiguous,
+        ] {
+            assert!(apply_modes(&Deployment {
+                owner_kind,
+                ..Deployment::default()
+            })
+            .is_empty());
+        }
+    }
+
+    #[test]
+    fn bound_preview_refuses_stale_bytes_repoint_and_owner_change() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("sample");
+        fs::create_dir_all(&first).unwrap();
+        fs::write(first.join("SKILL.md"), malformed()).unwrap();
+        let deployment = deployment(&first, LifecycleOwnerKind::SkillsSh);
+        let preview =
+            preview_from_deployment(&deployment, FrontmatterRepairKind::ColonScalar, None).unwrap();
+
+        fs::write(first.join("SKILL.md"), format!("{}drift", malformed())).unwrap();
+        assert!(validate_bound_preview(
+            &deployment,
+            &preview.expected_content_fingerprint,
+            &preview.proposal_id,
+            FrontmatterRepairKind::ColonScalar,
+            None
+        )
+        .is_err());
+        fs::write(first.join("SKILL.md"), malformed()).unwrap();
+
+        let second = temp.path().join("other-scope/sample");
+        fs::create_dir_all(&second).unwrap();
+        fs::write(second.join("SKILL.md"), malformed()).unwrap();
+        let mut repointed = deployment.clone();
+        repointed.path = second.to_string_lossy().into_owned();
+        assert!(validate_bound_preview(
+            &repointed,
+            &preview.expected_content_fingerprint,
+            &preview.proposal_id,
+            FrontmatterRepairKind::ColonScalar,
+            None
+        )
+        .is_err());
+
+        let mut changed_owner = deployment.clone();
+        changed_owner.owner_id = Some("owner:v1/global/universal/dotagents/sample/-".to_string());
+        changed_owner.owner_kind = LifecycleOwnerKind::Dotagents;
+        assert!(validate_bound_preview(
+            &changed_owner,
+            &preview.expected_content_fingerprint,
+            &preview.proposal_id,
+            FrontmatterRepairKind::ColonScalar,
+            None
+        )
+        .is_err());
     }
 
     #[test]
@@ -1014,5 +1322,95 @@ mod tests {
             malformed()
         );
         assert_eq!(store.get("crashed").unwrap().unwrap().status, "failed");
+    }
+
+    #[test]
+    fn cached_name_preview_allows_an_already_mismatched_peer_but_refuses_to_break_a_valid_peer() {
+        let (_temp, mut real, link) = real_folder_with_link("baz");
+        real.id = super::super::skill_deployment::deployment_id(
+            "foo",
+            "global",
+            SkillDestination::Universal,
+            "universal",
+            None,
+            Path::new(&real.path),
+        );
+        let mut snapshot = snapshot_with(real.clone());
+        snapshot.skills[0].deployments.push(link.clone());
+        let state = SkillRefreshState::fixture(snapshot.clone());
+        let preview = preview_from_cached_snapshot(
+            &state,
+            &target_for(&real),
+            FrontmatterRepairKind::NameMismatch,
+            None,
+        )
+        .unwrap();
+        assert!(preview.proposed_content.contains("name: foo"));
+        let lease = home_guard(Path::new(&real.path));
+        let (transaction, preview) = begin_bound_frontmatter_repair_transaction(
+            &lease,
+            &real,
+            &[PathBuf::from(&link.path)],
+            &preview.expected_content_fingerprint,
+            &preview.proposal_id,
+            FrontmatterRepairKind::NameMismatch,
+            None,
+        )
+        .unwrap();
+        transaction
+            .replace_text(
+                &Path::new(&real.path).join("SKILL.md"),
+                &preview.proposed_content,
+            )
+            .unwrap();
+        assert!(fs::read_to_string(Path::new(&real.path).join("SKILL.md"))
+            .unwrap()
+            .contains("name: foo"));
+        fs::write(
+            Path::new(&real.path).join("SKILL.md"),
+            "---\nname: bar\ndescription: d\n---\n",
+        )
+        .unwrap();
+        let protected = Path::new(&link.path).with_file_name("bar");
+        fs::rename(&link.path, &protected).unwrap();
+        snapshot.skills[0].deployments[1].path = protected.to_string_lossy().into_owned();
+        *state.snapshot.write().unwrap() = Some(snapshot);
+        let error = preview_from_cached_snapshot(
+            &state,
+            &target_for(&real),
+            FrontmatterRepairKind::NameMismatch,
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains(&protected.to_string_lossy().to_string()),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_peer_matching_the_current_name_appearing_before_apply_is_refused_or_the_fix_breaks_it() {
+        let (_temp, real, link) = real_folder_with_link("bar");
+        fs::remove_file(&link.path).unwrap();
+        let preview =
+            preview_from_deployment(&real, FrontmatterRepairKind::NameMismatch, None).unwrap();
+        std::os::unix::fs::symlink(&real.path, &link.path).unwrap();
+        let lease = home_guard(Path::new(&real.path));
+        let result = begin_bound_frontmatter_repair_transaction(
+            &lease,
+            &real,
+            &[PathBuf::from(&link.path)],
+            &preview.expected_content_fingerprint,
+            &preview.proposal_id,
+            FrontmatterRepairKind::NameMismatch,
+            None,
+        );
+        let Err(error) = result else {
+            panic!("apply did not protect the newly added peer");
+        };
+        assert!(error.contains(&link.path), "{error}");
+        assert!(fs::read_to_string(Path::new(&real.path).join("SKILL.md"))
+            .unwrap()
+            .contains("name: bar"));
     }
 }

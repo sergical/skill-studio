@@ -530,6 +530,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stale_desktop_registry_update_retries_once_and_keeps_both_changes_or_overwrites_the_other_writer(
+    ) {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("leases");
+        std::fs::create_dir_all(temp.path().join(".agents")).unwrap();
+        let mut attempts = 0;
+        update_fork_registry_with_lease_root(temp.path(), &root, |registry| {
+            attempts += 1;
+            if attempts == 1 {
+                let mut newer = read_fork_registry(temp.path()).unwrap();
+                newer
+                    .unknown
+                    .insert("other_writer".into(), serde_json::json!(true));
+                write_fork_registry_with_lease_root(temp.path(), &mut newer, &root).unwrap();
+            }
+            registry
+                .unknown
+                .insert("intended_change".into(), serde_json::json!(true));
+        })
+        .expect("the intended change must retry from the newer registry");
+        let committed = read_fork_registry(temp.path()).unwrap();
+        assert_eq!(attempts, 2);
+        for name in ["other_writer", "intended_change"] {
+            assert_eq!(committed.unknown.get(name), Some(&serde_json::json!(true)));
+        }
+        assert_eq!(committed.write_version, attempts);
+    }
+
+    #[test]
+    fn a_registry_update_stale_twice_refuses_after_one_retry_or_overwrites_a_concurrent_writer() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("leases");
+        std::fs::create_dir_all(temp.path().join(".agents")).unwrap();
+        let mut attempts = 0;
+        let result = update_fork_registry_with_lease_root(temp.path(), &root, |registry| {
+            attempts += 1;
+            let mut newer = read_fork_registry(temp.path()).unwrap();
+            newer
+                .unknown
+                .insert("other_writer".into(), serde_json::json!(attempts));
+            write_fork_registry_with_lease_root(temp.path(), &mut newer, &root).unwrap();
+            registry
+                .unknown
+                .insert("intended_change".into(), serde_json::json!(true));
+        });
+        assert!(
+            result.is_err(),
+            "a second stale version must refuse the write"
+        );
+        assert_eq!(attempts, 2, "only one fresh-read retry is allowed");
+        let committed = read_fork_registry(temp.path()).unwrap();
+        assert!(!committed.unknown.contains_key("intended_change"));
+        assert_eq!(committed.write_version, attempts);
+    }
+
+    #[test]
+    fn corrupt_file_is_an_error_for_the_mutation_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".agents")).unwrap();
+        std::fs::write(tmp.path().join(".agents/skill-studio.json"), "not json").unwrap();
+        let err = read_fork_registry(tmp.path()).unwrap_err();
+        assert!(err.contains("malformed"));
+    }
+
+    #[test]
     fn a_registry_with_a_saved_first_run_and_no_telemetry_key_reads_as_off_or_opts_the_user_in() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join(".agents")).unwrap();

@@ -851,4 +851,20 @@ mod tests {
         assert_eq!(api.calls.load(Ordering::SeqCst), 3);
         assert_eq!(api.visibility_calls.load(Ordering::SeqCst), 3);
     }
+
+    /// Flow: a repo that is not public is looked up again within the hour.
+    /// Expectation: GitHub is not asked again.
+    #[tokio::test(start_paused = true)]
+    async fn a_not_public_verdict_is_remembered_for_the_hour() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        let api = FakeApi::with_visibility(Some(5), Ok(Visibility::NotPublic));
+        let shared = scheduler();
+
+        lookup_with(&api, &shared, &path, "one", 1_000).await;
+        lookup_with(&api, &shared, &path, "two", 1_000).await;
+
+        assert_eq!(api.visibility_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(api.calls.load(Ordering::SeqCst), 0);
+    }
 }

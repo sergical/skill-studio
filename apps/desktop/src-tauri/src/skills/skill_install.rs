@@ -831,6 +831,18 @@ mod tests {
         }
     }
 
+    fn copy_request(source_dir: &Path, name: &str) -> AddSkillRequest {
+        AddSkillRequest {
+            source: local_source(source_dir, name),
+            method: AddMethod::Copy,
+            destination: SkillDestination::Universal,
+            agents: vec![],
+            link_mode: skill_studio_core::dto::InstallLinkMode::Link,
+            scope: InstallScope::Global,
+            project_path: None,
+        }
+    }
+
     fn github_source(repo: &str, name: &str) -> ParsedSkillSource {
         ParsedSkillSource {
             kind: ParsedSkillSourceKind::Github,
@@ -1054,6 +1066,48 @@ mod tests {
         assert_eq!(
             std::fs::read_dir(source.parent().unwrap()).unwrap().count(),
             1
+        );
+    }
+
+    /// `per_harness_request_names_only_the_ticked_harnesses_and_no_shared_folder_or_writes_a_copy_the_user_left_out`:
+    /// a per-harness request for Codex must reach the core as `PerHarness`
+    /// with Codex alone; the `universal` id a Universal request always adds
+    /// would write the shared folder. Fails when the shared id stays in, or
+    /// the destination is lost on the way to the core.
+    #[test]
+    fn per_harness_request_names_only_the_ticked_harnesses_and_no_shared_folder_or_writes_a_copy_the_user_left_out(
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut per_harness = copy_request(tmp.path(), "find-bugs");
+        per_harness.destination = SkillDestination::PerHarness;
+        per_harness.agents = vec![AgentId::Codex];
+        let universal = AddSkillRequest {
+            destination: SkillDestination::Universal,
+            ..copy_request(tmp.path(), "find-bugs")
+        };
+
+        let per_harness_req = build_install_request(&per_harness, Vec::new()).unwrap();
+        let universal_req = build_install_request(&universal, Vec::new()).unwrap();
+
+        assert_eq!(
+            per_harness_req.destination,
+            skill_studio_core::identity::SkillDestination::PerHarness
+        );
+        assert_eq!(
+            per_harness_req
+                .harnesses
+                .iter()
+                .map(skill_studio_core::identity::AgentId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["codex"]
+        );
+        assert_eq!(
+            universal_req
+                .harnesses
+                .iter()
+                .map(skill_studio_core::identity::AgentId::as_str)
+                .collect::<Vec<_>>(),
+            vec!["universal"]
         );
     }
 }

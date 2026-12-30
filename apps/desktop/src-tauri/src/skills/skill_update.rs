@@ -627,3 +627,320 @@ pub async fn install_update(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    struct FakeReadyUpdate {
+        version: String,
+        install_calls: Arc<AtomicU32>,
+        install_fails: bool,
+    }
+
+    impl ReadyUpdate for FakeReadyUpdate {
+        fn version(&self) -> String {
+            self.version.clone()
+        }
+
+        fn install(self: Box<Self>) -> Result<(), String> {
+            self.install_calls.fetch_add(1, Ordering::SeqCst);
+            if self.install_fails {
+                Err("disk full".to_string())
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    struct FakePendingUpdate {
+        version: String,
+        install_calls: Arc<AtomicU32>,
+        download_called: Arc<AtomicBool>,
+        download_fails: bool,
+        install_fails: bool,
+    }
+
+    impl PendingUpdate for FakePendingUpdate {
+        fn version(&self) -> String {
+            self.version.clone()
+        }
+
+        fn download(self: Box<Self>) -> BoxFuture<'static, Result<Box<dyn ReadyUpdate>, String>> {
+            self.download_called.store(true, Ordering::SeqCst);
+            let fails = self.download_fails;
+            Box::pin(async move {
+                if fails {
+                    return Err("signature mismatch".to_string());
+                }
+                Ok(Box::new(FakeReadyUpdate {
+                    version: self.version,
+                    install_calls: self.install_calls,
+                    install_fails: self.install_fails,
+                }) as Box<dyn ReadyUpdate>)
+            })
+        }
+    }
+
+    /// `None` when no update is queued, `Some` (built from the other
+    /// fields) once, so a test can hand `run_check` exactly one pending
+    /// update and then observe `check` is not called a second time by
+    /// anything in this module. `check_fails` is the port's own `Err` mode
+    /// (round B item 3) - offline, or a `check()` that never finds an
+    /// update because it fails outright, independent of `download_fails`
+    /// (a download/signature failure after a real update was found).
+    struct FakeUpdaterPort {
+        version: String,
+        has_update: bool,
+        check_fails: bool,
+        download_fails: bool,
+        install_fails: bool,
+        install_calls: Arc<AtomicU32>,
+        download_called: Arc<AtomicBool>,
+    }
+
+    impl UpdaterPort for FakeUpdaterPort {
+        fn check(&self) -> BoxFuture<'_, Result<Option<Box<dyn PendingUpdate>>, String>> {
+            if self.check_fails {
+                return Box::pin(async { Err("offline".to_string()) });
+            }
+            let pending = self.has_update.then(|| {
+                Box::new(FakePendingUpdate {
+                    version: self.version.clone(),
+                    install_calls: self.install_calls.clone(),
+                    download_called: self.download_called.clone(),
+                    download_fails: self.download_fails,
+                    install_fails: self.install_fails,
+                }) as Box<dyn PendingUpdate>
+            });
+            Box::pin(async move { Ok(pending) })
+        }
+    }
+
+    /// Flow: `run_check` against a port with an update, download succeeds.
+    /// Expectation: ends at `ReadyToInstall`, download ran, but
+    /// `install_calls` is still zero - `run_check` downloads, it never
+    /// installs.
+    /// A failure here (a non-zero `install_calls`) means an update could
+    /// install itself the moment it finishes downloading, without the user
+    /// ever pressing "Restart to update".
+    #[tokio::test]
+    async fn run_check_downloads_an_available_update_without_installing_it() {
+        let install_calls = Arc::new(AtomicU32::new(0));
+        let download_called = Arc::new(AtomicBool::new(false));
+        let port = FakeUpdaterPort {
+            version: "2.0.0".to_string(),
+            has_update: true,
+            check_fails: false,
+            download_fails: false,
+            install_fails: false,
+            install_calls: install_calls.clone(),
+            download_called: download_called.clone(),
+        };
+        let engine = UpdateEngine::new(port);
+        engine.run_check(CheckTrigger::Manual, |_| {}).await;
+        assert_eq!(
+            engine.status(),
+            UpdateStatus::ReadyToInstall {
+                version: "2.0.0".to_string()
+            }
+        );
+        assert!(download_called.load(Ordering::SeqCst));
+        assert_eq!(install_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Flow: `confirm_install` called after `run_check` reached
+    /// `ReadyToInstall`.
+    /// Expectation: `install` runs exactly once, and a second
+    /// `confirm_install` call is refused rather than installing again -
+    /// `ready` is taken, not just read.
+    /// A failure here means clicking "Restart to update" twice (a
+    /// double-click, a retried IPC call) would install the same update
+    /// twice.
+    #[tokio::test]
+    async fn confirm_install_runs_the_downloaded_update_exactly_once() {
+        let install_calls = Arc::new(AtomicU32::new(0));
+        let port = FakeUpdaterPort {
+            version: "2.0.0".to_string(),
+            has_update: true,
+            check_fails: false,
+            download_fails: false,
+            install_fails: false,
+            install_calls: install_calls.clone(),
+            download_called: Arc::new(AtomicBool::new(false)),
+        };
+        let engine = UpdateEngine::new(port);
+        engine.run_check(CheckTrigger::Manual, |_| {}).await;
+
+        engine
+            .confirm_install()
+            .expect("first confirm should install");
+        assert_eq!(install_calls.load(Ordering::SeqCst), 1);
+
+        let second = engine.confirm_install();
+        assert!(second.is_err(), "a second confirm must not re-install");
+        assert_eq!(install_calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// Flow: `confirm_install` called before any check has ever run.
+    /// Expectation: refused, naming that nothing is ready - never a panic
+    /// or a silent no-op that would look like a successful install to the
+    /// caller.
+    /// A failure here means the "Restart to update" button, if ever enabled
+    /// too early, could report success while installing nothing.
+    #[tokio::test]
+    async fn confirm_install_without_a_completed_download_is_refused() {
+        let port = FakeUpdaterPort {
+            version: "2.0.0".to_string(),
+            has_update: false,
+            check_fails: false,
+            download_fails: false,
+            install_fails: false,
+            install_calls: Arc::new(AtomicU32::new(0)),
+            download_called: Arc::new(AtomicBool::new(false)),
+        };
+        let engine = UpdateEngine::new(port);
+        let error = engine
+            .confirm_install()
+            .expect_err("nothing downloaded yet");
+        assert!(error.contains("No update"));
+    }
+
+    /// Flow: `run_check` against a port whose download fails (e.g. a
+    /// signature mismatch).
+    /// Expectation: ends at `Error` naming the failure, and
+    /// `confirm_install` afterward is still refused - a failed download
+    /// never leaves a stale `ready` update behind.
+    /// A failure here means a corrupted or tampered download could still
+    /// be installed after being reported as failed.
+    #[tokio::test]
+    async fn run_check_reports_a_failed_download_as_an_error_and_leaves_nothing_ready() {
+        let port = FakeUpdaterPort {
+            version: "2.0.0".to_string(),
+            has_update: true,
+            check_fails: false,
+            download_fails: true,
+            install_fails: false,
+            install_calls: Arc::new(AtomicU32::new(0)),
+            download_called: Arc::new(AtomicBool::new(false)),
+        };
+        let engine = UpdateEngine::new(port);
+        engine.run_check(CheckTrigger::Manual, |_| {}).await;
+        match engine.status() {
+            UpdateStatus::Error { message } => assert!(message.contains("signature")),
+            other => panic!("expected Error status, got {other:?}"),
+        }
+        assert!(engine.confirm_install().is_err());
+    }
+
+    #[tokio::test]
+    async fn paused_automatic_updates_leave_manual_downloads_available() {
+        use super::super::skill_fork_registry::update_fork_registry_with_lease_root;
+        let temp = tempfile::tempdir().unwrap();
+        let home = temp.path().canonicalize().unwrap();
+        let lease = home.join("leases");
+        let download_called = Arc::new(AtomicBool::new(false));
+        struct PauseDuringCheck {
+            port: FakeUpdaterPort,
+            enabled: Arc<AtomicBool>,
+        }
+        impl UpdaterPort for PauseDuringCheck {
+            fn check(&self) -> BoxFuture<'_, Result<Option<Box<dyn PendingUpdate>>, String>> {
+                self.enabled.store(false, Ordering::SeqCst);
+                self.port.check()
+            }
+        }
+        let enabled = Arc::new(AtomicBool::new(true));
+        let port = FakeUpdaterPort {
+            version: "5.0.0".into(),
+            has_update: true,
+            check_fails: false,
+            download_fails: false,
+            install_fails: false,
+            install_calls: Arc::new(AtomicU32::new(0)),
+            download_called: download_called.clone(),
+        };
+        let engine = UpdateEngine::new(PauseDuringCheck {
+            port,
+            enabled: enabled.clone(),
+        });
+        assert!(automatic_updates_at(&home, None).unwrap().enabled);
+        let by_environment = automatic_updates_at(&home, Some("0")).unwrap();
+        assert!(by_environment.environment_disabled);
+        assert!(
+            !engine
+                .run_enabled_check(
+                    CheckTrigger::Background,
+                    || std::future::ready(Ok(by_environment.enabled)),
+                    |_| panic!("started an update")
+                )
+                .await
+        );
+        update_fork_registry_with_lease_root(&home, &lease, |registry| {
+            registry.automatic_app_updates_disabled = true;
+        })
+        .unwrap();
+        let saved = automatic_updates_at(&home, None).unwrap();
+        assert!(!saved.environment_disabled);
+        assert!(
+            !engine
+                .run_enabled_check(
+                    CheckTrigger::Background,
+                    || std::future::ready(Ok(saved.enabled)),
+                    |_| panic!("started an update")
+                )
+                .await
+        );
+        assert!(!download_called.load(Ordering::SeqCst));
+        assert_eq!(engine.status(), UpdateStatus::NotChecked);
+        engine
+            .run_enabled_check(
+                CheckTrigger::Background,
+                || std::future::ready(Ok(enabled.load(Ordering::SeqCst))),
+                |_| {},
+            )
+            .await;
+        assert_eq!(
+            engine.status(),
+            UpdateStatus::Available {
+                version: "5.0.0".into()
+            }
+        );
+        assert!(!download_called.load(Ordering::SeqCst));
+        engine.run_check(CheckTrigger::Manual, |_| {}).await;
+        assert!(download_called.load(Ordering::SeqCst));
+    }
+
+    /// Flow: `confirm_install` runs `install()` and it fails (e.g. disk
+    /// full).
+    /// Expectation: the status becomes `Error` naming the failure, not left
+    /// on `ReadyToInstall` - `ready` has already been taken, so staying on
+    /// `ReadyToInstall` would leave the button enabled with nothing left to
+    /// install.
+    /// A failure here means the Settings "Restart to update" button could
+    /// stay enabled forever after a failed install, with every further
+    /// click refused for the same reason `confirm_install_without_a_completed_download_is_refused`
+    /// covers.
+    #[tokio::test]
+    async fn confirm_install_failure_reports_error_instead_of_staying_ready() {
+        let port = FakeUpdaterPort {
+            version: "6.0.0".to_string(),
+            has_update: true,
+            check_fails: false,
+            download_fails: false,
+            install_fails: true,
+            install_calls: Arc::new(AtomicU32::new(0)),
+            download_called: Arc::new(AtomicBool::new(false)),
+        };
+        let engine = UpdateEngine::new(port);
+        engine.run_check(CheckTrigger::Manual, |_| {}).await;
+
+        let error = engine.confirm_install().expect_err("install fails");
+        assert!(error.contains("disk full"));
+        match engine.status() {
+            UpdateStatus::Error { message } => assert!(message.contains("disk full")),
+            other => panic!("expected Error status, got {other:?}"),
+        }
+    }
+}

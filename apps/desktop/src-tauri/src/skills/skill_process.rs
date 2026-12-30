@@ -605,3 +605,45 @@ impl CommandRunner for RealCommandRunner {
         self.control.clone()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn cancelled_before_spawn_does_not_start_a_child() {
+        let cancel = AtomicBool::new(true);
+        let error = run_controlled_command(
+            "sleep",
+            &["30".to_string()],
+            None,
+            &cancel,
+            Duration::from_secs(5),
+            MAX_PROCESS_OUTPUT_BYTES,
+        )
+        .unwrap_err();
+        assert_eq!(error, ControlledProcessError::Cancelled);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancel_kills_and_reaps_a_sleeping_child() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_flag = Arc::clone(&cancel);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(40));
+            cancel_flag.store(true, Ordering::SeqCst);
+        });
+        let error = run_controlled_command(
+            "sleep",
+            &["30".to_string()],
+            None,
+            &cancel,
+            Duration::from_secs(10),
+            MAX_PROCESS_OUTPUT_BYTES,
+        )
+        .unwrap_err();
+        assert_eq!(error, ControlledProcessError::Cancelled);
+    }
+}

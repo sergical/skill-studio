@@ -249,3 +249,68 @@ pub async fn create_pasted_skill(
         .await
         .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skill_studio_core::harness::HarnessCatalog;
+    use skill_studio_core::ports::Ports;
+    use skill_studio_core::RuntimeScope;
+    use std::path::Path;
+    use std::sync::Arc;
+
+    fn test_runtime(home: &Path) -> Runtime {
+        let catalog = Arc::new(HarnessCatalog::builtin());
+        let scope = RuntimeScope::fixture(home.to_path_buf());
+        let db_path = scope.history_root.join("events.sqlite3");
+        let ports: Ports =
+            skill_studio_host::default_ports_with_history(home.join("leases"), catalog, db_path);
+        Runtime::new(&scope, ports).unwrap()
+    }
+
+    fn request(text: &str, name: &str, description: &str) -> CreatePastedSkillRequest {
+        CreatePastedSkillRequest {
+            draft: PastedSkillDraft {
+                text: text.to_string(),
+                name: name.to_string(),
+                description: description.to_string(),
+            },
+            agents: vec![],
+            link_mode: InstallLinkMode::Link,
+        }
+    }
+
+    const PASTED: &str =
+        "\n---\nname: write-tests\ndescription: Writes tests for the change.\n---\n\nRun the tests.\n";
+
+    #[test]
+    fn a_pasted_skill_md_becomes_a_new_global_copy_and_a_second_paste_of_that_name_is_refused() {
+        let home = tempfile::tempdir().unwrap();
+        let rt = test_runtime(home.path());
+
+        let result = create_pasted_skill_with(&rt, &request(PASTED, "", "")).unwrap();
+
+        assert_eq!(result.name, "write-tests");
+        let folder = home.path().join(".agents/skills/write-tests");
+        assert_eq!(
+            std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+            PASTED.trim_start(),
+        );
+        // Skill Studio owns it: the copies registry names the folder.
+        let registry =
+            std::fs::read_to_string(home.path().join(".agents/skill-studio.json")).unwrap();
+        assert!(registry.contains("\"copies\""), "{registry}");
+        assert!(registry.contains("write-tests"), "{registry}");
+
+        let edited = PASTED.replace("Run the tests.", "Something else.");
+        let refused = create_pasted_skill_with(&rt, &request(&edited, "", "")).unwrap_err();
+        assert!(
+            String::from(refused).contains("already exists"),
+            "a second paste must not overwrite the first"
+        );
+        assert_eq!(
+            std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
+            PASTED.trim_start(),
+        );
+    }
+}

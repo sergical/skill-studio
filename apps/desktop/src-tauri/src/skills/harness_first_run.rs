@@ -469,6 +469,26 @@ mod tests {
             "the registry must still record the user's saved choice, only Consent is overridden"
         );
     }
+
+    #[test]
+    fn enabling_a_new_agent_changes_only_the_saved_choice_or_creates_agent_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        std::fs::write(home.join(".agents/skill-studio.json"), r#"{"version":4,"telemetry_enabled":false,"future":{"keep":true},"harnesses":{"kept":["claude-code"],"search_project_folders":true,"saved_at":"2026-01-01T00:00:00Z"}}"#).unwrap();
+        let lease =
+            super::super::write_lease::WriteLease::with_lease_root(dir.path().join("leases"));
+        let enabled = set_harness_enabled_at(&lease, &home, "codex", true).unwrap();
+        assert!(enabled.kept.iter().any(|id| id == "codex"));
+        let disabled = set_harness_enabled_at(&lease, &home, "codex", false).unwrap();
+        assert_eq!(disabled.kept, vec!["claude-code"]);
+        let registry = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(!registry.telemetry_enabled);
+        assert_eq!(registry.unknown["future"]["keep"], true);
+        assert!(!home.join(".codex").exists());
+        assert!(!home.join(".claude").exists());
+        assert!(set_harness_enabled_at(&lease, &home, "unknown", true).is_err());
+    }
 }
 
 #[cfg(test)]

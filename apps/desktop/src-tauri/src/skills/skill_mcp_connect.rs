@@ -191,3 +191,85 @@ pub async fn connect_mcp(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skill_studio_core::ports::{CancelToken, ProcessOutput, ProcessSpawner};
+    use skill_studio_core::CoreError;
+    use std::sync::{Arc, Mutex};
+
+    struct RecordingSpawner {
+        calls: Mutex<Vec<ProcessSpec>>,
+        failing: Option<(&'static str, &'static str)>,
+    }
+
+    impl ProcessSpawner for RecordingSpawner {
+        fn run(&self, spec: &ProcessSpec, _: &dyn CancelToken) -> Result<ProcessOutput, CoreError> {
+            self.calls.lock().unwrap().push(spec.clone());
+            let command = format!("{} {}", spec.program, spec.args.join(" "));
+            let failure = self
+                .failing
+                .filter(|(prefix, _)| command.starts_with(prefix))
+                .map(|(_, stderr)| stderr);
+            Ok(ProcessOutput {
+                status: Some(i32::from(failure.is_some())),
+                stdout: String::new(),
+                stderr: failure.unwrap_or_default().to_string(),
+                timed_out: false,
+            })
+        }
+    }
+
+    impl RecordingSpawner {
+        fn commands(&self) -> Vec<String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|call| format!("{} {}", call.program, call.args.join(" ")))
+                .collect()
+        }
+    }
+
+    fn runtime(home: &std::path::Path, spawner: Arc<RecordingSpawner>) -> Runtime {
+        let mut rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
+            home,
+            &home.join(".data"),
+            Vec::new(),
+        )
+        .unwrap();
+        rt.ports.spawner = Some(spawner);
+        rt
+    }
+
+    fn spawner(failing: Option<(&'static str, &'static str)>) -> Arc<RecordingSpawner> {
+        Arc::new(RecordingSpawner {
+            calls: Mutex::new(Vec::new()),
+            failing,
+        })
+    }
+
+    #[test]
+    fn a_failed_server_download_stops_before_the_agent_config_changes() {
+        let home = tempfile::tempdir().unwrap();
+        let recorder = spawner(Some(("npx", "network unreachable")));
+
+        let err = connect_agent(&runtime(home.path(), recorder.clone()), "codex").unwrap_err();
+
+        assert!(err.contains("network unreachable"), "{err}");
+        assert_eq!(
+            recorder.commands(),
+            vec!["npx -y skill-studio@latest --version"]
+        );
+    }
+
+    #[test]
+    fn an_agent_without_an_mcp_add_command_is_refused_before_anything_runs() {
+        let home = tempfile::tempdir().unwrap();
+        let recorder = spawner(None);
+
+        assert!(connect_agent(&runtime(home.path(), recorder.clone()), "vscode").is_err());
+        assert!(recorder.commands().is_empty());
+    }
+}

@@ -1002,7 +1002,7 @@ mod tests {
     use skill_studio_core::harness::HarnessCatalog;
     use skill_studio_core::ports::Ports;
     use skill_studio_core::RuntimeScope;
-
+    use std::fs;
     use std::sync::Barrier;
     use std::thread;
 
@@ -1077,6 +1077,20 @@ mod tests {
             link_mode: skill_studio_core::dto::InstallLinkMode::Link,
             scope: InstallScope::Global,
             project_path: None,
+        }
+    }
+
+    /// Walks a queued record along the worker's own path, so a test can then
+    /// make the last move it is about.
+    fn walk_to_reconciling(state: &AddSkillOperationState, operation_id: &str) {
+        for phase in [
+            AddSkillOperationPhase::Validating,
+            AddSkillOperationPhase::Installing,
+            AddSkillOperationPhase::Reconciling,
+        ] {
+            state
+                .advance(operation_id, phase, "test step", |_| {})
+                .unwrap();
         }
     }
 
@@ -1270,5 +1284,166 @@ mod tests {
         assert!(registry
             .trusted_dotagents_sources
             .contains("kentcdodds/kcd-skills"));
+    }
+
+    /// `cancel_that_succeeds_before_validating_never_installs_or_names_the_installed_skill`
+    /// (review B2): `request_cancel` and `run_operation_body`'s own
+    /// cancel-check now share one record lock (`start_or_cancelled`), so
+    /// whichever call wins the race to it is authoritative - a
+    /// `request_cancel` that returns `Ok` can never be followed by a
+    /// completed install, and a worker that already claimed `Validating`
+    /// makes `request_cancel` refuse instead of silently losing the write.
+    /// Runs the two calls from real threads released together by a
+    /// `Barrier` (no sleeps), across many iterations so the two orders both
+    /// get a chance to land, and checks the one invariant that must hold no
+    /// matter which side wins: a successful cancel is never followed by the
+    /// skill actually landing on disk.
+    #[test]
+    fn cancel_that_succeeds_before_validating_never_installs_or_names_the_installed_skill() {
+        for iteration in 0..50 {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            let source_dir = tmp.path().join("source");
+            fs::create_dir_all(&home).unwrap();
+            crate::skills::test_support::write_skill(&source_dir, "race-skill");
+
+            let state = AddSkillOperationState::default();
+            let operation_id = format!("op-race-{iteration}");
+            let request = AddSkillRequest {
+                source: ParsedSkillSource {
+                    kind: ParsedSkillSourceKind::Local,
+                    repo: None,
+                    path: None,
+                    git_ref: None,
+                    skill_name: Some("race-skill".to_string()),
+                    url: None,
+                    local_path: Some(source_dir.to_string_lossy().into_owned()),
+                },
+                method: AddMethod::Copy,
+                destination: SkillDestination::Universal,
+                agents: vec![],
+                link_mode: skill_studio_core::dto::InstallLinkMode::Link,
+                scope: InstallScope::Global,
+                project_path: None,
+            };
+            state
+                .begin(
+                    operation_id.clone(),
+                    AddSkillOperationKind::Single(request),
+                    None,
+                )
+                .unwrap();
+
+            let rt = test_runtime(&home);
+            let barrier = Arc::new(Barrier::new(2));
+
+            let canceller = {
+                let state = state.clone();
+                let operation_id = operation_id.clone();
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    state.request_cancel(&operation_id)
+                })
+            };
+            let worker = {
+                let state = state.clone();
+                let operation_id = operation_id.clone();
+                let barrier = Arc::clone(&barrier);
+                thread::spawn(move || {
+                    barrier.wait();
+                    run_operation_body(
+                        None,
+                        &state,
+                        &operation_id,
+                        || Ok(rt),
+                        &NeverFetch,
+                        &NeverLookup,
+                    );
+                })
+            };
+
+            let cancel_result = canceller.join().unwrap();
+            worker.join().unwrap();
+
+            let installed = home.join(".agents/skills/race-skill").exists();
+            assert!(
+                !(cancel_result.is_ok() && installed),
+                "iteration {iteration}: request_cancel returned Ok but the skill was still \
+                 installed"
+            );
+        }
+    }
+
+    #[test]
+    fn abandoned_needs_trust_record_expires() {
+        let state = AddSkillOperationState::default();
+        state
+            .begin(
+                "op-expired-trust".to_string(),
+                AddSkillOperationKind::Single(single_request(
+                    "owner/repo",
+                    "skill",
+                    AddMethod::Dotagents,
+                )),
+                None,
+            )
+            .unwrap();
+        walk_to_reconciling(&state, "op-expired-trust");
+        state
+            .advance(
+                "op-expired-trust",
+                AddSkillOperationPhase::NeedsTrust,
+                "Needs trust",
+                |_| {},
+            )
+            .unwrap();
+        state
+            .lock()
+            .unwrap()
+            .records
+            .get_mut("op-expired-trust")
+            .unwrap()
+            .updated_at = Instant::now()
+            .checked_sub(OPERATION_TTL)
+            .unwrap()
+            .checked_sub(Duration::from_secs(1))
+            .unwrap();
+
+        assert!(state
+            .snapshot("op-expired-trust")
+            .unwrap_err()
+            .contains("not found"));
+    }
+
+    #[test]
+    fn cancelled_needs_trust_record_becomes_terminal_and_evictable() {
+        let state = AddSkillOperationState::default();
+        state
+            .begin(
+                "cancel-trust".to_string(),
+                AddSkillOperationKind::Single(single_request(
+                    "owner/repo",
+                    "skill",
+                    AddMethod::Dotagents,
+                )),
+                None,
+            )
+            .unwrap();
+        walk_to_reconciling(&state, "cancel-trust");
+        state
+            .advance(
+                "cancel-trust",
+                AddSkillOperationPhase::NeedsTrust,
+                "Needs trust",
+                |_| {},
+            )
+            .unwrap();
+        let cancelled = state.request_cancel("cancel-trust").unwrap();
+        assert_eq!(cancelled.phase, AddSkillOperationPhase::Cancelled);
+
+        let mut inner = state.lock().unwrap();
+        assert!(remove_oldest_terminal(&mut inner));
+        assert!(!inner.records.contains_key("cancel-trust"));
     }
 }
