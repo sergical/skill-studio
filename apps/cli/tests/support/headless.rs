@@ -48,16 +48,7 @@ pub fn cli_request(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let mut child = skill_studio_host::spawn_retrying_busy(&mut command).unwrap();
-    if args.first() == Some(&"watch") {
-        let mut line = String::new();
-        BufReader::new(child.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        child.kill().unwrap();
-        child.wait().unwrap();
-        return serde_json::from_str(&line).unwrap();
-    }
+    let child = skill_studio_host::spawn_retrying_busy(&mut command).unwrap();
     let output = child.wait_with_output().unwrap();
     serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&output.stderr)))
@@ -73,22 +64,10 @@ pub fn mcp_with_env(
     arguments: &Value,
     env: &[(String, String)],
 ) -> Value {
-    mcp_request(home, tool, arguments, env, true)
-}
-
-pub fn mcp_request(
-    home: &std::path::Path,
-    tool: &str,
-    arguments: &Value,
-    env: &[(String, String)],
-    scoped: bool,
-) -> Value {
     let mut command = command(home);
-    if scoped {
-        command.env("SKILL_STUDIO_HOME", home);
-    }
     command
         .arg("mcp")
+        .env("SKILL_STUDIO_HOME", home)
         .env("HOME", home)
         .env("SKILL_STUDIO_TELEMETRY", "0")
         // Exercise the default server unless the scenario explicitly calls

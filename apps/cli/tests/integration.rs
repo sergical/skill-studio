@@ -16,7 +16,9 @@ mod test_home;
 mod undo_fixtures;
 
 mod envelope;
+mod extras;
 mod flow_parity;
+mod invocation_parity;
 mod telemetry;
 mod undo_fidelity;
 mod write_contention;
