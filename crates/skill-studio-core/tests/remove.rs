@@ -668,12 +668,13 @@ fn undo_after_remove_restores_the_links_and_the_provenance_state_or_names_the_mi
 
 /// One skill is installed globally and in a project. The user removes one of
 /// them, then runs undo, redo and undo.
+/// The project is outside the home folder, as on another disk.
 /// Fails if a step leaves that copy's own lock row wrong (unknown fields
 /// included), touches the other scope's lock file, or reorders other rows.
 #[test]
 fn remove_undo_redo_undo_moves_the_lock_row_of_its_own_scope_only() {
     let fixture = project_install("remove_lock_row_cycle");
-    let home = fixture.project.parent().unwrap();
+    let home = &fixture.home;
     write_skill_md(&home.join(UNIVERSAL_ROOT_RELATIVE).join("x"));
     let row = |source: &str| {
         serde_json::json!({
@@ -1455,9 +1456,10 @@ fn undo_of_a_copy_remove_keeps_registry_rows_added_after_it_or_names_the_erased_
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// A project at `<home>/proj` with a skills.sh install of `x` in `.agents/skills`, and a runtime
+/// A project outside `home` with a skills.sh install of `x` in `.agents/skills`, and a runtime
 /// that scans it.
 struct ProjectInstall {
+    home: PathBuf,
     project: PathBuf,
     spawner: Arc<FakeNpxSpawner>,
     rt: Runtime,
@@ -1474,7 +1476,8 @@ fn write_skill_md(dir: &std::path::Path) {
 
 fn project_install(label: &str) -> ProjectInstall {
     let home = unique_temp_dir(label);
-    let project = home.join("proj");
+    let project = unique_temp_dir(&format!("{label}_project"));
+    std::fs::create_dir_all(&home).unwrap();
     write_skill_md(&project.join(UNIVERSAL_ROOT_RELATIVE).join("x"));
     std::fs::write(
         project.join("skills-lock.json"),
@@ -1505,6 +1508,7 @@ fn project_install(label: &str) -> ProjectInstall {
     };
     let rt = Runtime::new(&scope, ports).unwrap();
     ProjectInstall {
+        home,
         project,
         spawner,
         rt,
