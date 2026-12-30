@@ -27,7 +27,7 @@ pnpm run check:fast
 cargo test --workspace --all-features <test name>
 ```
 
-`pnpm install` turns on two git hooks. `.githooks/pre-commit` checks the format and
+`pnpm install` turns on two git hooks for the clone and all its worktrees. `.githooks/pre-commit` checks the format and
 lint of what the commit will contain (`bun fmt --check --staged`, `bun lint
 --staged`, rustfmt on each staged Rust file) and changes nothing. `.githooks/pre-push` runs
 `pnpm run check:fast`, which is every check except the Rust tests and the
