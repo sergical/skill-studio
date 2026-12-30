@@ -7985,10 +7985,7 @@ fn restore_event_body(
     }
     let mut metadata_error = None;
     if let Some(lock) = crate::lock_file::LockRowUndo::from_inverse(&attempt_inverse)? {
-        if let Err(error) = lock
-            .check(fs, &rt.scope, false)
-            .and_then(|_| lock.apply(&session.guard, fs, &rt.scope))
-        {
+        if let Err(error) = lock.apply(&session.guard, fs, &rt.scope) {
             unrestored.push(lock.path.clone());
             copy_errors.push(error.to_string());
             if error.code == ErrorCode::DriftConflict {

@@ -773,11 +773,11 @@ fn lock_rows_of(
     before: &BTreeMap<String, serde_json::Value>,
 ) -> Vec<LockRowUndo> {
     let rows = crate::lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock.path);
-    let names = rows.unwrap_or_default().into_keys();
-    names
-        .filter(|name| folders.contains(&crate::ops_remove::cli_sanitize_name(name)))
-        .map(|name| LockRowUndo {
+    let rows = rows.unwrap_or_default().into_iter();
+    rows.filter(|(name, _)| folders.contains(&crate::ops_remove::cli_sanitize_name(name)))
+        .map(|(name, row)| LockRowUndo {
             previous: before.get(&name).cloned(),
+            expected: Some(row),
             skill: name,
             ..lock.clone()
         })

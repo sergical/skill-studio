@@ -10,6 +10,7 @@
 //! Real temp folders, because the in-memory `FixtureFs` cannot write.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use proptest::prelude::*;
@@ -18,7 +19,7 @@ use serde_json::{Map, Value};
 use skill_studio_core::lock_file::{read_lock_entry_value, restore_lock_entry};
 use skill_studio_core::ports::{ExclusiveGuard, LeaseMode, LeaseProvider};
 use skill_studio_core::scope::{NormalizedScope, RuntimeScope};
-use skill_studio_core::testing::FakeLease;
+use skill_studio_core::testing::{FailingFs, FakeLease};
 use skill_studio_host::RealFs;
 
 fn leaf() -> impl Strategy<Value = Value> {
@@ -160,7 +161,42 @@ proptest! {
         removed["skills"].as_object_mut().unwrap().shift_remove(&name);
         std::fs::write(&home.lock, cli_bytes(&removed)).unwrap();
 
+        // The file's mode is the user's too: a lock kept private stays private.
+        #[cfg(unix)]
+        std::fs::set_permissions(&home.lock, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+
         restore_lock_entry(&home.guard, &home.fs, &home.scope, &home.lock, &name, &saved).unwrap();
         prop_assert_eq!(std::fs::read(&home.lock).unwrap(), cli_bytes(&original));
+        #[cfg(unix)]
+        prop_assert_eq!(
+            std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&home.lock).unwrap().permissions()) & 0o777,
+            0o600
+        );
+    }
+
+    /// `npx skills` takes no lock of ours, so it can write the lock file right
+    /// after an undo read it. Whatever the two wrote, its change is still
+    /// there afterwards, and the undo leaves no file of its own beside the lock.
+    #[test]
+    fn a_lock_file_that_another_tool_changed_after_the_read_is_not_written_over(
+        doc in document(),
+        theirs in document(),
+        name in "[a-d]{1,2}",
+        entry in row(),
+    ) {
+        let theirs = cli_bytes(&theirs);
+        prop_assume!(theirs != cli_bytes(&doc));
+        let home = setup(&doc);
+        let fs = FailingFs::wrap(Arc::new(RealFs::new()));
+        fs.change_after_read(home.lock.clone(), theirs.clone());
+
+        let result = restore_lock_entry(&home.guard, &fs, &home.scope, &home.lock, &name, &entry);
+
+        // A row that was already there needs no write, so nothing is refused.
+        let writes = doc["skills"].get(&name).is_none();
+        prop_assert_eq!(result.is_err(), writes, "the write was not refused");
+        prop_assert_eq!(std::fs::read(&home.lock).unwrap(), theirs);
+        let beside = std::fs::read_dir(home.lock.parent().unwrap()).unwrap();
+        prop_assert_eq!(beside.count(), 1, "a file was left beside the lock");
     }
 }
