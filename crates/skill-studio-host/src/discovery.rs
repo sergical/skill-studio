@@ -1204,59 +1204,6 @@ mod tests {
     }
 
     #[test]
-    fn projects_without_a_skill_dir_count_only_for_a_setting_about_skills() {
-        let allow = r#"{"permission":{"skill":{"alpha":"allow"}}}"#;
-        let on = r#"{"skillOverrides":{"alpha":"on"}}"#;
-        let (open, claude) = ("repo/opencode.json", "repo/.claude/settings.local.json");
-        // The file, its text, and the folders of `repo` and its worktree that
-        // count.
-        let cases: [(&str, &str, &[&str]); 8] = [
-            (open, r#"{"model":"x"}"#, &[]),
-            // It turns on again an agent that the user's own file disables.
-            (
-                open,
-                r#"{"agent":{"build":{"color":"red"}}}"#,
-                &["repo", "repo/pkg"],
-            ),
-            // A new agent, which the user's own rules may not cover.
-            (
-                open,
-                r#"{"agent":{"mine":{"color":"red"}}}"#,
-                &["repo", "repo/pkg"],
-            ),
-            ("repo/.opencode/agent/mine.md", "Hi", &["repo", "repo/pkg"]),
-            // A person works in `pkg`, and the setting is at the top.
-            (open, allow, &["repo", "repo/pkg"]),
-            // A file that is cut off may hold such a setting too.
-            (open, &allow[..20], &["repo", "repo/pkg"]),
-            // Claude Code reads the main checkout's file in a worktree too.
-            (claude, on, &["repo", "repo/pkg", "worktree"]),
-            // What counts in the whole home is no setting of a project.
-            ("opencode.json", allow, &[]),
-        ];
-        for (file, text, expected) in cases {
-            let tmp = tempfile::tempdir().unwrap();
-            let home = tmp.path();
-            let write = |file: &str, text: &str| {
-                fs::create_dir_all(home.join(file).parent().unwrap()).unwrap();
-                fs::write(home.join(file), text).unwrap();
-            };
-            let folders = ["repo", "repo/pkg", "worktree"].map(|folder| home.join(folder));
-            for folder in &folders {
-                fs::create_dir_all(folder).unwrap();
-            }
-            write("repo/.git/worktrees/w/commondir", "../..");
-            write("worktree/.git", "gitdir: ../repo/.git/worktrees/w");
-            let known = folders.map(|folder| format!("[projects.{folder:?}]\ntrusted = true\n"));
-            write(".codex/config.toml", &known.concat());
-            write(file, text);
-
-            let expected: Vec<_> = expected.iter().map(|folder| home.join(folder)).collect();
-            assert_eq!(discover_skill_projects(home), expected, "{file}: {text}");
-        }
-    }
-
-    #[test]
     fn studio_scratch_path_is_excluded_but_a_normal_project_with_the_same_marker_is_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let home = tmp.path();

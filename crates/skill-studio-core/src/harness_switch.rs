@@ -309,9 +309,9 @@ impl AgentRules {
                     .flatten()
                     .filter_map(|entry| {
                         let entry = entry.as_str()?;
-                        let sign = entry.len() - entry.trim_start_matches(['!', '+', '-']).len();
-                        let path = from_home(home, &entry[sign..]);
-                        Some(format!("{}{}", &entry[..sign], path.display()))
+                        let path = entry.trim_start_matches(['!', '+', '-']);
+                        let sign = entry.strip_suffix(path)?;
+                        Some(format!("{sign}{}", from_home(home, path).display()))
                     })
                     .collect(),
             ),

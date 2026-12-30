@@ -692,6 +692,7 @@ mod tests {
         let rt = runtime(&home);
         let answer = overview_with_age(&rt, &ctx(), None, &|_| Some(45)).unwrap();
 
+        assert!(!answer.partial, "{answer:?}");
         let counts = &answer.counts;
         assert_eq!(
             (counts.skills, counts.used, counts.parked),
