@@ -9,11 +9,14 @@ use skill_studio_host::SkillInvocationIndex;
 use skill_studio_lib::skill_dto::{BulkTargetResult, LifecycleTarget};
 use skill_studio_lib::skill_refresh::{build_snapshot, BuildPaths};
 
-/// `perf_snapshot bulk-park <data folder>`, for `tools/perf-park.py`: times
-/// what the app's bulk Park and bulk Turn on run for the skills named on
-/// stdin (one per line), in the home `HOME` points at. The time excludes
-/// the scan that looks up each copy's id, which the app already holds.
-fn bulk_park(data_root: &std::path::Path) {
+/// `perf_snapshot bulk-park <data folder> [park|unpark]`, for
+/// `tools/perf-park.py`: times what the app's bulk Park and bulk Turn on run
+/// for the skills named on stdin (one per line), in the home `HOME` points
+/// at, and prints each target's result. A line that starts with `dep:` is
+/// sent as that copy id. The third argument runs one of the two steps. The
+/// time excludes the scan that looks up each copy's id, which the app
+/// already holds.
+fn bulk_park(data_root: &std::path::Path, only: Option<&str>) {
     let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME"));
     let names: Vec<String> = std::io::stdin()
         .lock()
@@ -42,10 +45,11 @@ fn bulk_park(data_root: &std::path::Path) {
             "events": results.iter().filter(|r| r.event_id.is_some()).count(),
             "errors": errors.iter().filter_map(|r| r.error.clone()).take(3).collect::<Vec<_>>(),
             "answer_bytes": serde_json::to_vec(&results).expect("IPC JSON").len(),
+            "results": results,
         })
     };
-    let park = timed(false);
-    let unpark = timed(true);
+    let park = (only != Some("unpark")).then(|| timed(false));
+    let unpark = (only != Some("park")).then(|| timed(true));
     println!("{}", serde_json::json!({"park": park, "unpark": unpark}));
 }
 
@@ -53,8 +57,14 @@ fn bulk_park(data_root: &std::path::Path) {
 /// shared global folder, or its parked copy.
 fn copies(rt: &Runtime, names: &[String], parked: bool) -> Vec<LifecycleTarget> {
     let ctx = OpContext::uncancellable(CorrelationId("perf".to_owned()));
+    let is_id = |name: &&String| name.starts_with("dep:");
     let request = ScanRequest {
-        skills: names.iter().cloned().map(SkillName).collect(),
+        skills: names
+            .iter()
+            .filter(|name| !is_id(name))
+            .cloned()
+            .map(SkillName)
+            .collect(),
         timings: false,
         ..Default::default()
     };
@@ -62,6 +72,12 @@ fn copies(rt: &Runtime, names: &[String], parked: bool) -> Vec<LifecycleTarget> 
     names
         .iter()
         .map(|name| {
+            if is_id(&name) {
+                return LifecycleTarget {
+                    deployment_id: Some(name.clone()),
+                    owner_id: None,
+                };
+            }
             let copy = inventory
                 .skills
                 .iter()
@@ -84,7 +100,8 @@ fn copies(rt: &Runtime, names: &[String], parked: bool) -> Vec<LifecycleTarget> 
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("bulk-park") {
         let data_root = std::env::args().nth(2).expect("data folder");
-        bulk_park(std::path::Path::new(&data_root));
+        let only = std::env::args().nth(3);
+        bulk_park(std::path::Path::new(&data_root), only.as_deref());
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("--perf-build-id") {
