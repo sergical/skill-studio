@@ -136,8 +136,8 @@ python3 tools/perf-park.py --cli base=/path/to/main/skill-studio \
 
 Measured on 2026-12-30 on a 16-core Linux server, debug builds, 5 runs,
 medians, 90 projects, before and after one write session per call (#1006):
-the preview 13.0 s and 0.5 s, MCP `park` 2.8 s and 0.9 s. Release builds:
-4.7 s and 0.2 s, 2.5 s and 0.8 s.
+the preview 13.0 s and 0.5 s, MCP `park` 2.8 s and 0.9 s, MCP `unpark` 3.3 s
+and 1.2 s. Release builds: 4.7 s and 0.2 s, 2.5 s and 0.8 s, 2.5 s and 1.1 s.
 
 ## Cleanup flows
 
