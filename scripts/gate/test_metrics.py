@@ -16,7 +16,7 @@ class MetricsTests(GitRepoFixture, unittest.TestCase):
         self.git('branch', '-M', 'trunk')
         self.git('fetch', '-q', 'origin', 'trunk')
         cfg = dict(self.cfg, repository='example/repo', base='origin/other')
-        pr = {'number': 1, 'title': 'Add API', 'body': '', 'mergedAt': '2026-08-02T12:00:00Z', 'mergeCommit': {'oid': sha}, 'headRefOid': sha, 'author': {'login': 'author'}}
+        pr = {'number': 1, 'title': 'Add API', 'body': '', 'mergedAt': '2026-08-02T12:00:00Z', 'mergeCommit': {'oid': sha}, 'headRefOid': sha}
         def api(endpoint):
             if endpoint == 'repos/example/repo':
                 return {'default_branch': 'trunk'}
@@ -60,7 +60,7 @@ class MetricsTests(GitRepoFixture, unittest.TestCase):
         self.git('branch', '-M', 'main')
         self.git('remote', 'add', 'origin', '.')
         self.git('fetch', '-q', 'origin', 'main')
-        prs = [{'number': n, 'title': title, 'body': '', 'mergedAt': date, 'mergeCommit': {'oid': sha}, 'headRefOid': sha, 'author': {'login': 'app/dependabot'}} for n, title, date, sha in [(1, 'Add API', '2026-08-02T12:00:00Z', original_sha), (2, 'fix: API', '2026-08-03T12:00:00Z', fix_sha), (3, 'fix: too late', '2026-08-17T12:00:00Z', late_sha)]]
+        prs = [{'number': n, 'title': title, 'body': '', 'mergedAt': date, 'mergeCommit': {'oid': sha}, 'headRefOid': sha} for n, title, date, sha in [(1, 'Add API', '2026-08-02T12:00:00Z', original_sha), (2, 'fix: API', '2026-08-03T12:00:00Z', fix_sha), (3, 'fix: too late', '2026-08-17T12:00:00Z', late_sha)]]
         def api(endpoint):
             if endpoint == 'repos/example/repo':
                 return {'default_branch': 'main'}
