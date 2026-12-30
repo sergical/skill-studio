@@ -111,7 +111,8 @@ def desktop_sample(binary, home, env, log, names):
     """The app's bulk Park, then bulk Turn on, of `names` in one process."""
     log.write_text("")
     done = subprocess.run([str(binary), "bulk-park", str(home / ".skill-studio")], input="\n".join(names),
-                          capture_output=True, text=True, env=env, check=False)
+                          capture_output=True, text=True, env={**env, "SKILL_STUDIO_FIXTURE": str(home)},
+                          check=False)
     if done.returncode:
         sys.exit(f"desktop bulk park failed: {done.stderr[-1200:]}")
     answer = json.loads(done.stdout.splitlines()[-1])

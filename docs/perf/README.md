@@ -144,7 +144,9 @@ and 1.2 s. Release builds: 4.7 s and 0.2 s, 2.5 s and 0.8 s, 2.5 s and 1.1 s.
 `--desktop` in place of `--cli` times the app's bulk Park and bulk Turn on:
 what the `park_skills` and `unpark_skills` commands run for those skills,
 called by the desktop crate's `perf_snapshot` example in a process of its
-own. The time leaves out the list refresh that follows in the app.
+own. The time includes the runtime each command builds and leaves out the
+list refresh that follows in the app. The example writes only to the home
+that both `HOME` and `SKILL_STUDIO_FIXTURE` name; the runner sets them.
 
 ```bash
 cargo build --workspace --all-features --example perf_snapshot

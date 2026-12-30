@@ -11,28 +11,30 @@ use skill_studio_lib::skill_refresh::{build_snapshot, BuildPaths};
 
 /// `perf_snapshot bulk-park <data folder> [park|unpark]`, for
 /// `tools/perf-park.py`: times what the app's bulk Park and bulk Turn on run
-/// for the skills named on stdin (one per line), in the home `HOME` points
-/// at, and prints each target's result. A line that starts with `dep:` is
-/// sent as that copy id. The third argument runs one of the two steps. The
-/// time excludes the scan that looks up each copy's id, which the app
-/// already holds.
-fn bulk_park(data_root: &std::path::Path, only: Option<&str>) {
-    let home = std::path::PathBuf::from(std::env::var_os("HOME").expect("HOME"));
+/// for the skills named on stdin (one per line), in the fixture home, and
+/// prints each target's result. A line that starts with `dep:` is sent as
+/// that copy id. The third argument runs one of the two steps. The time
+/// includes the runtime each command builds and excludes the scan that looks
+/// up each copy's id, which the app already holds.
+fn bulk_park(home: &std::path::Path, data_root: &std::path::Path, only: Option<&str>) {
     let names: Vec<String> = std::io::stdin()
         .lock()
         .lines()
         .map(|line| line.expect("a skill name"))
         .filter(|line| !line.is_empty())
         .collect();
-    let rt = skill_studio_lib::core_runtime::build_runtime_write_at_with_search_dirs(
-        &home,
-        data_root,
-        skill_studio_lib::core_runtime::process_path_search_dirs(),
-    )
-    .expect("runtime");
+    let runtime = || {
+        skill_studio_lib::core_runtime::build_runtime_write_at_with_search_dirs(
+            home,
+            data_root,
+            skill_studio_lib::core_runtime::process_path_search_dirs(),
+        )
+        .expect("runtime")
+    };
     let timed = |parked: bool| {
-        let targets = copies(&rt, &names, parked);
+        let targets = copies(&runtime(), &names, parked);
         let start = std::time::Instant::now();
+        let rt = runtime();
         let results = if parked {
             skill_studio_lib::skill_park::unpark_many(&rt, &targets)
         } else {
@@ -98,12 +100,6 @@ fn copies(rt: &Runtime, names: &[String], parked: bool) -> Vec<LifecycleTarget> 
 }
 
 fn main() {
-    if std::env::args().nth(1).as_deref() == Some("bulk-park") {
-        let data_root = std::env::args().nth(2).expect("data folder");
-        let only = std::env::args().nth(3);
-        bulk_park(std::path::Path::new(&data_root), only.as_deref());
-        return;
-    }
     if std::env::args().nth(1).as_deref() == Some("--perf-build-id") {
         println!(
             "{}",
@@ -118,6 +114,12 @@ fn main() {
         std::env::var_os("HOME"),
         Some(home.clone().into_os_string())
     );
+    if std::env::args().nth(1).as_deref() == Some("bulk-park") {
+        let data_root = std::env::args().nth(2).expect("data folder");
+        let only = std::env::args().nth(3);
+        bulk_park(&home, std::path::Path::new(&data_root), only.as_deref());
+        return;
+    }
     let cache = home.join(".cache/perf-invocations.json");
     let updates = home.join(".data/updates.json");
     let mut samples = Vec::new();
