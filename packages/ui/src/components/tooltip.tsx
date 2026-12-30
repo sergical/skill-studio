@@ -75,7 +75,8 @@ function Tooltip<Payload = unknown>({
           return;
         }
         onOpenChange?.(open, details);
-        watchTrigger(open && !details.isCanceled ? details.trigger : undefined);
+        // A cancelled change leaves the tooltip as it was, on the trigger it had.
+        if (!details.isCanceled) watchTrigger(open ? details.trigger : undefined);
       }}
       {...props}
     />

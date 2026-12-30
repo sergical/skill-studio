@@ -252,6 +252,25 @@ test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab o
   await expect(skillPageTitle(page, name)).toBeVisible();
 });
 
+// A row's notes share one tooltip. Moving on to a note that has nothing more to show left the first
+// note's tooltip open; it stayed over the skill page that the click opened, and took the Escape.
+test("a tooltip left open on a Skills row closes when the row's skill opens, so Escape goes back to Skills", async ({
+  page,
+}) => {
+  await openSkillsPage(page);
+  const row = skillRow(page, "release-notes");
+  await page.clock.install();
+  await row.getByText(/\d+ uses/).hover();
+  await page.clock.fastForward(500);
+  const note = row.getByText(/broken link ·/);
+  await note.hover();
+  await note.click();
+  await expect(skillPageTitle(page, "release-notes")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("grid", { name: "Skills" })).toBeVisible();
+});
+
 // Code review round 6: the Claude Code filter listed the row, but opening it showed the editable
 // Codex copy, because the copy was picked from the list's skill, which has no plugin copies.
 test("opening a skill from Skills filtered to Claude Code shows the plugin copy Claude Code reads, not the personal Codex copy", async ({
