@@ -30,8 +30,23 @@ function TooltipProvider({
   );
 }
 
-function Tooltip<Payload = unknown>({ ...props }: TooltipPrimitive.Root.Props<Payload>) {
-  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />;
+function Tooltip<Payload = unknown>({
+  onOpenChange,
+  ...props
+}: TooltipPrimitive.Root.Props<Payload>) {
+  return (
+    <TooltipPrimitive.Root
+      data-slot="tooltip"
+      onOpenChange={(open, details) => {
+        // The wait before a tooltip opens can outlast its trigger: a page that covers the trigger
+        // (`inert`) sends it no pointer event to end the wait. The tooltip then opened over that
+        // page and took the next Escape.
+        if (open && details.trigger?.closest("[inert]")) details.cancel();
+        else onOpenChange?.(open, details);
+      }}
+      {...props}
+    />
+  );
 }
 
 function TooltipTrigger<Payload = unknown>({ ...props }: TooltipPrimitive.Trigger.Props<Payload>) {

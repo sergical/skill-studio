@@ -223,8 +223,13 @@ test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab o
   await last.focus();
   // WebKit scrolls to the focused row a frame later, and not at all once the page covers the list.
   await expect(last).toBeInViewport();
+  // The pointer comes to rest on a cell, whose tooltip is due half a second later. The skill page
+  // covers the grid first; a tooltip that opened anyway would take the Escape.
+  await page.clock.install();
+  await grid.getByRole("row").last().getByRole("img").first().hover();
   await page.keyboard.press("Enter");
   await expect(skillPageTitle(page, name)).toBeVisible();
+  await page.clock.fastForward(500);
 
   await page.keyboard.press("Escape");
   await expect(last).toBeInViewport();
