@@ -3,20 +3,72 @@
 // the same allow needs to be declared here too.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Runs the built `skill-studio` binary with `--home --json` and checks
-//! that nothing lands outside the given home.
+//! Runs the built `skill-studio` binary with `--json` and checks that
+//! nothing lands outside the given home and that a fixture is never written.
 
 use std::path::{Path, PathBuf};
 
+use skill_studio_core::testing::fixtures;
+
 use crate::test_home;
+
+fn complete_folder_tree(root: &Path) -> Vec<(PathBuf, u64, Vec<u8>)> {
+    fn walk(root: &Path, path: &Path, entries: &mut Vec<(PathBuf, u64, Vec<u8>)>) {
+        let metadata = std::fs::symlink_metadata(path).unwrap();
+        let bytes = if metadata.is_symlink() {
+            std::fs::read_link(path)
+                .unwrap()
+                .as_os_str()
+                .as_encoded_bytes()
+                .to_vec()
+        } else if metadata.is_file() {
+            std::fs::read(path).unwrap()
+        } else {
+            Vec::new()
+        };
+        entries.push((
+            path.strip_prefix(root).unwrap().to_path_buf(),
+            metadata.len(),
+            bytes,
+        ));
+        if metadata.is_dir() {
+            for entry in std::fs::read_dir(path).unwrap() {
+                walk(root, &entry.unwrap().path(), entries);
+            }
+        }
+    }
+    let mut entries = Vec::new();
+    walk(root, root, &mut entries);
+    entries.sort();
+    entries
+}
 
 fn bin() -> PathBuf {
     std::env::var_os("SKILL_STUDIO_TEST_BINARY")
         .map_or_else(|| env!("CARGO_BIN_EXE_skill-studio").into(), PathBuf::from)
 }
 
+/// Materializes the named fixture to a fresh temp directory and returns its
+/// canonical path.
+fn materialized_fixture(name: &str) -> PathBuf {
+    let dir = tempfile::tempdir().unwrap().keep();
+    let (_, builder) = fixtures::all()
+        .into_iter()
+        .find(|(n, _)| *n == name)
+        .unwrap();
+    builder
+        .materialize(&dir)
+        .unwrap_or_else(|e| panic!("materialize {name}: {e}"));
+    dir.canonicalize().unwrap()
+}
+
 struct Run {
+    status: i32,
     json: serde_json::Value,
+}
+
+fn run(args: &[&str]) -> Run {
+    run_with_env(args, &[])
 }
 
 fn run_with_env(args: &[&str], env: &[(&str, &str)]) -> Run {
@@ -41,10 +93,11 @@ fn run_with_env(args: &[&str], env: &[(&str, &str)]) -> Run {
         .envs(env.iter().copied())
         .output()
         .expect("run skill-studio");
+    let status = output.status.code().expect("no signal");
     let stdout = String::from_utf8(output.stdout).expect("utf8 stdout");
     let json: serde_json::Value = serde_json::from_str(stdout.trim())
         .unwrap_or_else(|e| panic!("stdout is not one JSON document: {e}\n{stdout}"));
-    Run { json }
+    Run { status, json }
 }
 
 /// Lists every file under `dir`, relative to it, sorted - `None` when `dir`
@@ -72,7 +125,7 @@ fn snapshot_tree(dir: &Path) -> Option<Vec<PathBuf>> {
 
 /// A universal, skills.sh-owned skill with the unquoted `description: a: b`
 /// shape `preview-repair`/`apply-repair` know how to fix - built directly
-/// (not through `--fixture`) because this test needs
+/// (not through `materialized_fixture`/`--fixture`) because this test needs
 /// a `--home` live scope, and a live scope's mutability rule only makes a
 /// universal, lock-file-owned skill writable.
 fn repairable_live_home() -> PathBuf {
@@ -172,4 +225,25 @@ fn home_flag_writes_nothing_outside_the_given_directory() {
     );
 
     std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn fixture_scope_refuses_write_without_tree_changes() {
+    let home = materialized_fixture("basic");
+    let before = complete_folder_tree(&home);
+    let result = run(&[
+        "park",
+        "gamma",
+        "--fixture",
+        home.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(result.status, 2);
+    assert_eq!(result.json["errors"][0]["code"], "invalid_scope");
+    assert!(result.json["errors"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("read-only"));
+    assert_eq!(complete_folder_tree(&home), before);
+    std::fs::remove_dir_all(home).unwrap();
 }
