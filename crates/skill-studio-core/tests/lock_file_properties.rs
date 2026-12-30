@@ -10,6 +10,7 @@
 //! Real temp folders, because the in-memory `FixtureFs` cannot write.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use proptest::prelude::*;
@@ -18,7 +19,7 @@ use serde_json::{Map, Value};
 use skill_studio_core::lock_file::{read_lock_entry_value, restore_lock_entry};
 use skill_studio_core::ports::{ExclusiveGuard, LeaseMode, LeaseProvider};
 use skill_studio_core::scope::{NormalizedScope, RuntimeScope};
-use skill_studio_core::testing::FakeLease;
+use skill_studio_core::testing::{FailingFs, FakeLease};
 use skill_studio_host::RealFs;
 
 fn leaf() -> impl Strategy<Value = Value> {
@@ -163,4 +164,26 @@ proptest! {
         restore_lock_entry(&home.guard, &home.fs, &home.scope, &home.lock, &name, &saved).unwrap();
         prop_assert_eq!(std::fs::read(&home.lock).unwrap(), cli_bytes(&original));
     }
+}
+
+/// `npx skills` takes no lock of ours, so it can write the lock file right
+/// after an undo read it. Fails if the undo then writes its older copy over
+/// that change, or leaves a file of its own beside the lock.
+#[test]
+fn a_lock_file_that_another_tool_changed_after_the_read_is_not_written_over() {
+    let home = setup(&serde_json::json!({ "version": 3, "skills": {} }));
+    let theirs = cli_bytes(&serde_json::json!({
+        "version": 3,
+        "skills": { "theirs": { "source": "a/b" } },
+    }));
+    let fs = FailingFs::wrap(Arc::new(RealFs::new()));
+    fs.change_after_read(home.lock.clone(), theirs.clone());
+
+    let entry = serde_json::json!({ "source": "c/d" });
+    let result = restore_lock_entry(&home.guard, &fs, &home.scope, &home.lock, "ours", &entry);
+
+    assert!(result.is_err(), "the write was not refused");
+    assert_eq!(std::fs::read(&home.lock).unwrap(), theirs);
+    let beside = std::fs::read_dir(home.lock.parent().unwrap()).unwrap();
+    assert_eq!(beside.count(), 1, "a file was left beside the lock");
 }
