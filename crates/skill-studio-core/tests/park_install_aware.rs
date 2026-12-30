@@ -19,12 +19,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use skill_studio_core::dto::{DeploymentDto, ListEventsRequest, ParkRequest, ScanRequest};
+use skill_studio_core::dto::{
+    DeploymentDto, InstallMethod, ListEventsRequest, ParkRequest, ScanRequest, UnparkRequest,
+    UpdateRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{RootKind, RootScope};
+use skill_studio_core::identity::{RootKind, RootScope, SkillName};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{
-    CancelToken, NeverCancel, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
+    CancelToken, DirEntryFacts, ExclusiveGuard, FileFacts, NeverCancel, Ports, ProcessOutput,
+    ProcessSpawner, ProcessSpec, Runtime, ScopeFs, ScopedPath,
 };
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -40,6 +44,8 @@ const NPX: &str = "/fake/bin/npx";
 #[derive(Clone)]
 struct Call {
     args: Vec<String>,
+    cwd: Option<PathBuf>,
+    env: Vec<(String, String)>,
 }
 
 /// A fake `dotagents` over the temp home. `wildcard_pool` is what a
@@ -97,6 +103,17 @@ impl FakeDotagents {
             .iter()
             .map(|call| call.args.clone())
             .collect()
+    }
+
+    fn removes(&self) -> usize {
+        self.calls()
+            .iter()
+            .filter(|args| args.iter().any(|arg| arg == "remove"))
+            .count()
+    }
+
+    fn last_call(&self) -> Call {
+        self.calls.lock().unwrap().last().unwrap().clone()
     }
 
     fn toml_path(&self) -> PathBuf {
@@ -260,6 +277,8 @@ impl ProcessSpawner for FakeDotagents {
         let spec = &spec;
         self.calls.lock().unwrap().push(Call {
             args: spec.args.clone(),
+            cwd: spec.cwd.clone(),
+            env: spec.env.clone(),
         });
         let mut status = 0;
         match spec.args.iter().position(|arg| arg == "remove") {
@@ -428,6 +447,15 @@ fn live_project_copy(rt: &Runtime, name: &str) -> DeploymentDto {
         .unwrap_or_else(|| panic!("no live project copy of {name}"))
 }
 
+fn parked_copy(rt: &Runtime, name: &str) -> DeploymentDto {
+    copies(rt, name)
+        .into_iter()
+        .find(|d| d.root.kind == RootKind::Parked)
+        .unwrap_or_else(|| panic!("no parked copy of {name}"))
+}
+
+const WILDCARD_TOML: &str =
+    "# my dotagents setup\nversion = 1\n\n[[skills]]\nname = \"*\"\nsource = \"owner/pack\"\n";
 const EXPLICIT_TOML: &str = "# my dotagents setup\nversion = 1\n\n[[skills]]\nname = \"foo\"\nsource = \"owner/foo\"\n\n[[skills]]\nname = \"bar\"\nsource = \"owner/bar\"\n";
 const FOO_LOCK: &str = "[skills.foo]\nsource = \"owner/foo\"\n";
 
@@ -458,6 +486,28 @@ fn project_with_foo(project: &Path) {
     write_skill(&project.join(".agents/skills/foo"), "foo");
 }
 
+fn park_foo(rt: &Runtime) -> skill_studio_core::dto::ParkOutcome {
+    ops::park(
+        rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(rt, "foo").id,
+        },
+    )
+    .unwrap()
+}
+
+fn unpark_foo(rt: &Runtime) {
+    ops::unpark(
+        rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked_copy(rt, "foo").id,
+        },
+    )
+    .unwrap();
+}
+
 fn read(path: &Path) -> String {
     std::fs::read_to_string(path).unwrap()
 }
@@ -468,6 +518,260 @@ fn statuses(rt: &Runtime) -> Vec<String> {
         .into_iter()
         .map(|event| event.status)
         .collect()
+}
+
+/// Flow: park a skill a `name = "*"` entry supplies, run `dotagents install`,
+/// then turn the skill on and run it again. Expectation: park runs
+/// `remove foo -y` with `DOTAGENTS_HOME` set, install leaves the parked skill
+/// parked, turn-on takes it out of `exclude` and puts its lock row back, and
+/// the next install keeps it. Failure: dotagents brings a parked skill back,
+/// or turn-on leaves the skill excluded for good.
+#[test]
+fn wildcard_skill_stays_parked_through_dotagents_install_and_returns_on_turn_on() {
+    let (home, stub) = dotagents_home("park_dotagents_wildcard", WILDCARD_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    let live = home.join(".agents/skills/foo");
+
+    park_foo(&rt);
+    assert_eq!(stub.calls().last().unwrap(), &["remove", "foo", "-y"]);
+    let call = stub.last_call();
+    assert_eq!(call.cwd.as_deref(), Some(home.as_path()));
+    assert!(call.env.contains(&(
+        "DOTAGENTS_HOME".to_string(),
+        home.join(".agents").display().to_string()
+    )));
+    assert!(read(&stub.toml_path()).contains("exclude"));
+    dotagents_install(&stub);
+    assert!(
+        !live.exists(),
+        "dotagents install brought the parked skill back"
+    );
+    assert!(home.join(".agents/skills/bar").exists());
+    assert!(home
+        .join(".agents/skills-parked/universal/foo/SKILL.md")
+        .exists());
+
+    unpark_foo(&rt);
+    assert_eq!(
+        read(&stub.toml_path()),
+        WILDCARD_TOML,
+        "turn-on must restore agents.toml as it was"
+    );
+    assert!(read(&stub.lock_path()).contains("[skills.foo]"));
+    std::fs::remove_dir_all(&live).unwrap();
+    dotagents_install(&stub);
+    assert!(
+        live.join("SKILL.md").exists(),
+        "after turn-on dotagents install must manage the skill again"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: same as the wildcard test, for a skill `agents.toml` lists by name.
+/// Expectation: park drops the entry and keeps the rest of the file (comment
+/// and the `bar` entry); turn-on lists `foo` again. Failure: install revives
+/// the skill, a neighbouring entry or comment is lost, or the entry does not
+/// come back.
+#[test]
+fn explicit_skill_stays_parked_through_dotagents_install_and_returns_on_turn_on() {
+    let (home, stub) = dotagents_home("park_dotagents_explicit", EXPLICIT_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    let live = home.join(".agents/skills/foo");
+
+    park_foo(&rt);
+    let toml = read(&stub.toml_path());
+    assert!(!toml.contains("name = \"foo\""));
+    assert!(toml.contains("# my dotagents setup") && toml.contains("name = \"bar\""));
+    dotagents_install(&stub);
+    assert!(
+        !live.exists(),
+        "dotagents install brought the parked skill back"
+    );
+
+    unpark_foo(&rt);
+    let toml = read(&stub.toml_path());
+    assert!(toml.contains("name = \"foo\"") && toml.contains("source = \"owner/foo\""));
+    assert!(toml.contains("# my dotagents setup") && toml.contains("name = \"bar\""));
+    std::fs::remove_dir_all(&live).unwrap();
+    dotagents_install(&stub);
+    assert!(
+        live.join("SKILL.md").exists(),
+        "after turn-on dotagents install must manage the skill again"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park a project skill dotagents manages. Expectation: the call is
+/// `--project remove foo -y` in the project folder with no `DOTAGENTS_HOME`,
+/// the project's `agents.toml` changes, and the global one does not. Failure:
+/// the remove edits the global config, or runs outside the project.
+#[test]
+fn project_park_runs_in_the_project_and_leaves_the_global_config_alone() {
+    let home = unique_temp_dir("park_dotagents_project");
+    let project = home.join("proj");
+    std::fs::create_dir_all(project.join(".git")).unwrap();
+    project_with_foo(&project);
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    std::fs::write(home.join(".agents/agents.toml"), WILDCARD_TOML).unwrap();
+    let stub = FakeDotagents::new(&home, &[]);
+    let rt = runtime_with_projects(&home, stub.clone(), true, vec![project.clone()]);
+    let live = live_project_copy(&rt, "foo");
+
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live.id,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        stub.calls().last().unwrap(),
+        &["--project", "remove", "foo", "-y"]
+    );
+    let call = stub.last_call();
+    assert_eq!(call.cwd.as_deref(), Some(project.as_path()));
+    assert!(call
+        .env
+        .contains(&("DOTAGENTS_HOME".to_string(), String::new())));
+    assert!(!read(&project.join("agents.toml")).contains("name = \"foo\""));
+    assert!(!read(&project.join("agents.lock")).contains("[skills.foo]"));
+    assert_eq!(read(&home.join(".agents/agents.toml")), WILDCARD_TOML);
+    assert!(!project.join(".agents/skills/foo").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park a skill from a project folder that sits inside a bigger git
+/// repository. Expectation: park is refused with a reason that names the git
+/// root, and nothing runs. Failure: dotagents edits the repository's
+/// `agents.toml` while the app thinks it changed the project's.
+#[test]
+fn project_park_inside_a_larger_repository_is_refused() {
+    let home = unique_temp_dir("park_dotagents_nested");
+    let repo = home.join("repo");
+    let project = repo.join("packages/app");
+    std::fs::create_dir_all(repo.join(".git")).unwrap();
+    project_with_foo(&project);
+    let stub = FakeDotagents::new(&home, &[]);
+    let rt = runtime_with_projects(&home, stub.clone(), true, vec![project.clone()]);
+    let live = live_project_copy(&rt, "foo");
+
+    let err = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live.id,
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.message.contains("git root"), "{}", err.message);
+    assert!(err.message.contains(&repo.display().to_string()));
+    assert!(stub.calls().is_empty());
+    assert!(project.join(".agents/skills/foo/SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park a dotagents skill on a machine with no `dotagents` on `PATH`.
+/// Expectation: park is refused with a reason that names dotagents, the copy
+/// stays where it is, `agents.toml` is untouched, and nothing ran. Failure:
+/// the copy is parked anyway and the next `dotagents install` brings it back.
+#[test]
+fn park_of_a_dotagents_skill_is_refused_with_a_plain_reason_when_dotagents_is_missing() {
+    let (home, stub) = dotagents_home("park_dotagents_missing", WILDCARD_TOML);
+    let rt = runtime(&home, stub.clone(), false);
+    let calls_before = stub.calls().len();
+
+    let err = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(&rt, "foo").id,
+        },
+    )
+    .unwrap_err();
+
+    assert!(
+        err.message.contains("but is not installed here"),
+        "{}",
+        err.message
+    );
+    assert!(home.join(".agents/skills/foo/SKILL.md").exists());
+    assert_eq!(read(&stub.toml_path()), WILDCARD_TOML);
+    assert_eq!(stub.calls().len(), calls_before);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park a skill the skills CLI installed, then ask the app to update
+/// it. Expectation: the update is refused with a plain reason, the CLI never
+/// runs, the folder is not recreated, and the parked copy and
+/// `.skill-lock.json` stay as they were. Failure: Update re-fetches a parked
+/// skill and undoes the park.
+#[test]
+fn app_update_skips_a_parked_skills_cli_skill() {
+    let home = unique_temp_dir("park_skills_cli_update");
+    let live = home.join(".agents/skills/foo");
+    write_skill(&live, "foo");
+    let lock = "{\"version\":3,\"skills\":{\"foo\":{\"source\":\"owner/foo\",\"sourceType\":\"github\",\"skillFolderHash\":\"abc\"}}}";
+    std::fs::write(home.join(".agents/.skill-lock.json"), lock).unwrap();
+    let stub = FakeDotagents::new(&home, &[]);
+    let rt = runtime(&home, stub.clone(), true);
+
+    park_foo(&rt);
+    let err = ops::update(
+        &rt,
+        &ctx(),
+        &UpdateRequest {
+            skill: SkillName("foo".to_string()),
+            method: InstallMethod::SkillsSh,
+            scope: RootScope::Global,
+            files: Vec::new(),
+            source: None,
+            ref_pin: None,
+            expected_folders: None,
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.message.contains("is parked"), "{}", err.message);
+    assert!(stub.calls().is_empty(), "the CLI ran for a parked skill");
+    assert!(!live.exists());
+    assert!(home
+        .join(".agents/skills-parked/universal/foo/SKILL.md")
+        .exists());
+    assert_eq!(read(&home.join(".agents/.skill-lock.json")), lock);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: turn on a parked dotagents skill when `agents.lock` is gone, and
+/// when it exists with a `version` line. Expectation: a missing lock stays
+/// missing, an existing one keeps `version = 1` first. Failure: turn-on
+/// creates a lock without a version, which breaks every dotagents command.
+#[test]
+fn turn_on_never_creates_agents_lock_and_keeps_its_version_line() {
+    let (home, stub) = dotagents_home("park_dotagents_lock_missing", WILDCARD_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    park_foo(&rt);
+    std::fs::remove_file(stub.lock_path()).unwrap();
+    unpark_foo(&rt);
+    assert!(!stub.lock_path().exists(), "turn-on created agents.lock");
+    assert!(home.join(".agents/skills/foo/SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+
+    let home = unique_temp_dir("park_dotagents_lock_version");
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    std::fs::write(home.join(".agents/agents.toml"), WILDCARD_TOML).unwrap();
+    std::fs::write(home.join(".agents/agents.lock"), "version = 1\n").unwrap();
+    let stub = FakeDotagents::new(&home, &["foo", "bar"]);
+    dotagents_install(&stub);
+    let rt = runtime(&home, stub.clone(), true);
+    park_foo(&rt);
+    unpark_foo(&rt);
+    let lock = read(&stub.lock_path());
+    assert!(lock.starts_with("version = 1\n"), "{lock}");
+    assert!(lock.contains("[skills.foo]"));
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: park a project skill when the project folder is a link into a
@@ -499,6 +803,252 @@ fn project_park_through_a_link_into_a_larger_repository_is_refused() {
 
     assert!(err.message.contains("git root"), "{}", err.message);
     assert!(stub.calls().is_empty());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park a copy placed by hand. Expectation: no installer is called.
+/// Failure: park shells out for a skill no installer manages.
+#[test]
+fn park_of_a_hand_placed_skill_runs_no_installer() {
+    let home = unique_temp_dir("park_by_hand");
+    write_skill(&home.join(".agents/skills/foo"), "foo");
+    let stub = FakeDotagents::new(&home, &[]);
+    let rt = runtime(&home, stub.clone(), true);
+
+    park_foo(&rt);
+
+    assert!(stub.calls().is_empty());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// An own entry for `foo` and a `name = "*"` entry of the same source.
+const OWN_AND_WILDCARD_TOML: &str = "version = 1\n\n[[skills]]\nname = \"foo\"\nsource = \"owner/pack\"\n\n[[skills]]\nname = \"*\"\nsource = \"owner/pack\"\n";
+/// A comment above the last `exclude` item and one after it.
+const COMMENTED_EXCLUDE_TOML: &str = "version = 1\n\n[[skills]]\nname = \"*\"\nsource = \"owner/pack\"\nexclude = [\n  \"a\",\n  # note\n  \"baz\", # tail\n]\n";
+/// Two `name = "*"` entries of one source with different `path`s.
+const TWO_PATHS_TOML: &str = "version = 1\n\n[[skills]]\nname = \"*\"\nsource = \"owner/pack\"\npath = \"a\"\n\n[[skills]]\nname = \"*\"\nsource = \"owner/pack\"\npath = \"b\"\n";
+
+/// Flow: `foo` has its own entry and the `*` entry of the same source also
+/// supplies it. Park, run `dotagents install`, turn on. Expectation: park
+/// removes the own entry and excludes `foo` in the `*` entry, install leaves
+/// the skill parked, turn-on brings back the entry and lifts the exclude.
+/// Failure: install revives the skill through the `*` entry.
+#[test]
+fn a_skill_with_an_own_entry_and_a_wildcard_entry_stays_parked() {
+    let (home, stub) = dotagents_home_with_pool(
+        "park_dotagents_own_and_wildcard",
+        OWN_AND_WILDCARD_TOML,
+        &["foo", "bar"],
+    );
+    let rt = runtime(&home, stub.clone(), true);
+    let live = home.join(".agents/skills/foo");
+
+    park_foo(&rt);
+    let toml = read(&stub.toml_path());
+    assert!(
+        !toml.contains("name = \"foo\"") && toml.contains("exclude = [\"foo\"]"),
+        "{toml}"
+    );
+    dotagents_install(&stub);
+    assert!(!live.exists(), "install revived the parked skill");
+
+    unpark_foo(&rt);
+    let toml = read(&stub.toml_path());
+    assert!(
+        toml.contains("name = \"foo\"") && !toml.contains("exclude"),
+        "{toml}"
+    );
+    std::fs::remove_dir_all(&live).unwrap();
+    dotagents_install(&stub);
+    assert!(live.join("SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park, then the person puts more items on the line after `foo`,
+/// then turn on. Expectation: `foo` leaves the list, the other items stay
+/// excluded, and the file still parses. Failure: the tail comment swallows
+/// the next item or the closing bracket.
+#[test]
+fn turn_on_keeps_items_the_person_added_after_the_parked_name() {
+    let (home, stub) = dotagents_home("park_dotagents_edited_list", COMMENTED_EXCLUDE_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    stub.keep_lock_row.store(true, Ordering::SeqCst);
+    park_foo(&rt);
+    let edited = read(&stub.toml_path()).replace("  \"foo\",\n]", "  \"foo\", \"new\",\n]");
+    assert!(edited.contains("\"new\""));
+    std::fs::write(stub.toml_path(), edited).unwrap();
+
+    unpark_foo(&rt);
+
+    let doc = read(&stub.toml_path())
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let list: Vec<&str> = doc["skills"][0]["exclude"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item.as_str())
+        .collect();
+    assert_eq!(list, ["a", "baz", "new"]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: two `*` entries share a source, dotagents excludes the first, and
+/// the person deletes the `path = "b"` entry that supplies `foo` while it is
+/// parked. Expectation: turn-on refuses and the copy stays parked. Failure:
+/// turn-on counts the first entry, which never supplied `foo`, and reports
+/// success for a skill dotagents will not install.
+#[test]
+fn turn_on_refuses_when_only_the_entry_dotagents_excluded_is_left() {
+    let (home, stub) =
+        dotagents_home_with_pool("park_dotagents_target_only", TWO_PATHS_TOML, &["foo"]);
+    let lock = read(&stub.lock_path()).replace(
+        "[skills.foo]\nsource = \"owner/pack\"\n",
+        "[skills.foo]\nsource = \"owner/pack\"\nresolved_path = \"b\"\n",
+    );
+    std::fs::write(stub.lock_path(), lock).unwrap();
+    let rt = runtime(&home, stub.clone(), true);
+    park_foo(&rt);
+    let mut doc = read(&stub.toml_path())
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    doc["skills"].as_array_of_tables_mut().unwrap().remove(1);
+    std::fs::write(stub.toml_path(), doc.to_string()).unwrap();
+    let toml_parked = read(&stub.toml_path());
+
+    let result = ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked_copy(&rt, "foo").id,
+        },
+    );
+
+    assert!(result.is_err());
+    assert_eq!(read(&stub.toml_path()), toml_parked);
+    assert!(home
+        .join(".agents/skills-parked/universal/foo/SKILL.md")
+        .exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+const ROW_IN_THE_MIDDLE_TOML: &str = "# my dotagents setup\nversion = 1\n\n# first\n[[skills]]\nname = \"bar\"\nsource = \"owner/bar\"\n\n# the one to park\n[[skills]]\nname = \"foo\"\nsource = \"owner/foo\"   # pinned\n\n# last\n[[skills]]\nname = \"baz\"\nsource = \"owner/baz\"\n";
+
+/// The `.gitignore` dotagents keeps beside `agents.toml`: it lists the
+/// installed skills, and `remove` deletes the skill's line.
+fn write_gitignore(home: &Path) -> String {
+    let text = "# dotagents\n/skills/bar\n/skills/foo\n/skills/baz\n".to_string();
+    std::fs::write(home.join(".agents/.gitignore"), &text).unwrap();
+    text
+}
+
+fn lock_with_rows(names: &[&str]) -> String {
+    names
+        .iter()
+        .fold("version = 1\n".to_string(), |text, name| {
+            text + "\n[skills." + name + "]\nsource = \"owner/" + name + "\"\n"
+        })
+}
+
+/// Flow: the repair for a parked skill still in `agents.toml` runs after
+/// `dotagents install` put a live copy back at the skill's own path.
+/// Expectation: the repair refuses, `dotagents remove` never runs, and the
+/// live folder is byte-for-byte as it was. Failure: `dotagents remove`
+/// deletes the live folder with no backup.
+#[test]
+fn unlisting_a_parked_skill_refuses_when_dotagents_installed_a_live_copy_again() {
+    let (home, stub) = dotagents_home("park_dotagents_unlist_live", EXPLICIT_TOML);
+    let toml = read(&stub.toml_path());
+    let lock = read(&stub.lock_path());
+    let rt = runtime(&home, stub.clone(), true);
+    park_foo(&rt);
+    std::fs::write(stub.toml_path(), &toml).unwrap();
+    std::fs::write(stub.lock_path(), &lock).unwrap();
+    let parked = parked_copy(&rt, "foo");
+    write_skill(&stub.skill_dir("foo"), "foo");
+    std::fs::write(stub.skill_dir("foo").join("notes.txt"), "live edits").unwrap();
+    let live_skill = read(&stub.skill_dir("foo").join("SKILL.md"));
+    let removes_before = stub.removes();
+
+    let err = ops::unlist_parked_dotagents(&rt, &ctx(), &parked.id).unwrap_err();
+
+    assert!(err.message.contains("installed"), "{}", err.message);
+    assert_eq!(stub.removes(), removes_before, "remove ran");
+    assert_eq!(read(&stub.skill_dir("foo").join("SKILL.md")), live_skill);
+    assert_eq!(read(&stub.skill_dir("foo").join("notes.txt")), "live edits");
+    assert!(parked.path.join("SKILL.md").exists(), "parked copy lost");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `.agents/.gitignore` is a link into another folder, and
+/// `dotagents install` put a live copy with a local edit back before the
+/// repair runs. Expectation: the repair refuses, `dotagents remove` never
+/// runs, and the edited file is still there. Failure: the guard looks next
+/// to the linked file, misses the live copy, and `remove` deletes it.
+#[cfg(unix)]
+#[test]
+fn unlisting_refuses_over_a_live_copy_when_the_ignore_file_is_a_link() {
+    let (home, stub) = dotagents_home("park_dotagents_unlist_live_link", EXPLICIT_TOML);
+    write_gitignore(&home);
+    let store = home.join("dotfiles");
+    std::fs::create_dir_all(&store).unwrap();
+    let link = home.join(".agents/.gitignore");
+    std::fs::rename(&link, store.join("agents-ignore")).unwrap();
+    std::os::unix::fs::symlink(store.join("agents-ignore"), &link).unwrap();
+    let toml = read(&stub.toml_path());
+    let lock = read(&stub.lock_path());
+    let rt = runtime(&home, stub.clone(), true);
+    park_foo(&rt);
+    std::fs::write(stub.toml_path(), &toml).unwrap();
+    std::fs::write(stub.lock_path(), &lock).unwrap();
+    let parked = parked_copy(&rt, "foo");
+    write_skill(&stub.skill_dir("foo"), "foo");
+    std::fs::write(stub.skill_dir("foo").join("notes.txt"), "local edit").unwrap();
+    let removes_before = stub.removes();
+
+    let err = ops::unlist_parked_dotagents(&rt, &ctx(), &parked.id).unwrap_err();
+
+    assert!(err.message.contains("installed"), "{}", err.message);
+    assert_eq!(stub.removes(), removes_before, "remove ran");
+    assert_eq!(read(&stub.skill_dir("foo").join("notes.txt")), "local edit");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park an explicit skill, then add another row to `agents.toml`
+/// and delete the skill's `.gitignore` line again, then turn it on.
+/// Expectation: the new row stays, the skill row is listed again, and the
+/// `.gitignore` line is back. The untouched `agents.lock` still returns
+/// byte for byte. Failure: the new row is overwritten by the backup, or the
+/// skill stays out of `agents.toml`.
+#[test]
+fn turn_on_after_agents_toml_was_edited_keeps_the_new_row_and_lists_the_skill_again() {
+    let (home, stub) = dotagents_home("park_dotagents_edit_explicit", ROW_IN_THE_MIDDLE_TOML);
+    std::fs::write(stub.lock_path(), lock_with_rows(&["bar", "foo", "baz"])).unwrap();
+    let gitignore = write_gitignore(&home);
+    let lock = read(&stub.lock_path());
+    let rt = runtime(&home, stub.clone(), true);
+
+    park_foo(&rt);
+    let mut toml = read(&stub.toml_path());
+    toml.push_str("\n[[skills]]\nname = \"extra\"\nsource = \"owner/extra\"\n");
+    std::fs::write(stub.toml_path(), toml).unwrap();
+    std::fs::write(
+        home.join(".agents/.gitignore"),
+        "# dotagents\n/skills/bar\n",
+    )
+    .unwrap();
+
+    unpark_foo(&rt);
+    let toml = read(&stub.toml_path());
+    assert!(toml.contains("name = \"extra\""), "{toml}");
+    assert!(
+        toml.contains("name = \"foo\"") && toml.contains("source = \"owner/foo\""),
+        "{toml}"
+    );
+    assert_eq!(read(&stub.lock_path()), lock, "agents.lock");
+    let restored = read(&home.join(".agents/.gitignore"));
+    assert!(restored.contains("/skills/foo"), "{restored}");
+    assert!(gitignore.contains("/skills/foo"));
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -535,4 +1085,266 @@ fn an_ignore_file_link_leaving_the_scope_makes_park_refuse_and_nothing_moves() {
     assert!(statuses(&rt).is_empty());
     std::fs::remove_dir_all(&home).ok();
     std::fs::remove_dir_all(&outside).ok();
+}
+
+/// Flow: a 50k-line ignore file is rewritten almost entirely after the park,
+/// then turn on. Expectation: turn-on refuses with a clear error and nothing
+/// changes: the skill stays parked and `agents.toml` and `agents.lock` are as
+/// the park left them. Failure: the alignment runs out of memory after the
+/// config files were already written.
+#[test]
+fn turn_on_refuses_an_ignore_file_too_changed_to_merge_and_changes_nothing() {
+    let (home, stub) = dotagents_home("park_dotagents_ignore_huge", EXPLICIT_TOML);
+    let ignore = home.join(".agents/.gitignore");
+    let others: Vec<String> = (0..50_000).map(|i| format!("/skills/other-{i}")).collect();
+    std::fs::write(&ignore, format!("/skills/foo\n{}\n", others.join("\n"))).unwrap();
+    let rt = runtime(&home, stub.clone(), true);
+
+    park_foo(&rt);
+    let changed: Vec<String> = (0..50_000).map(|i| format!("# changed {i}")).collect();
+    let rewritten = changed.join("\n") + "\n";
+    std::fs::write(&ignore, &rewritten).unwrap();
+    let (toml, lock) = (read(&stub.toml_path()), read(&stub.lock_path()));
+    let err = ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked_copy(&rt, "foo").id,
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.message.contains("too much to merge"), "{}", err.message);
+    assert_eq!(read(&stub.toml_path()), toml);
+    assert_eq!(read(&stub.lock_path()), lock);
+    assert_eq!(read(&ignore), rewritten);
+    assert!(home
+        .join(".agents/skills-parked/universal/foo/SKILL.md")
+        .exists());
+    assert!(!home.join(".agents/skills/foo").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: while `dotagents remove` runs, another tool adds an unrelated skill
+/// to `agents.toml`; then the skill is turned on. Expectation: the unrelated
+/// entry is still listed and so is the parked skill. Failure: Turn on
+/// restores the backup it took before the park and drops the other tool's
+/// entry.
+#[test]
+fn turn_on_keeps_an_entry_another_tool_added_while_dotagents_ran() {
+    let (home, stub) = dotagents_home("park_dotagents_concurrent_edit", EXPLICIT_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    stub.add_unrelated_entry.store(true, Ordering::SeqCst);
+
+    park_foo(&rt);
+    unpark_foo(&rt);
+
+    let toml = read(&stub.toml_path());
+    assert!(toml.contains("name = \"extra\""), "{toml}");
+    assert!(toml.contains("name = \"foo\""), "{toml}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn turn_on_keeps_unrelated_exclusion_added_during_remove_or_erases_user_edit() {
+    let manifest = format!(
+        "{EXPLICIT_TOML}\n[[skills]]\nname = \"*\"\nsource = \"other/repo\"\nexclude = []\n"
+    );
+    let (home, stub) = dotagents_home("park_unrelated_exclude", &manifest);
+    let rt = runtime(&home, stub.clone(), true);
+    stub.exclude_unrelated.store(true, Ordering::SeqCst);
+    park_foo(&rt);
+    unpark_foo(&rt);
+    let doc = read(&stub.toml_path())
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let row = doc["skills"]
+        .as_array_of_tables()
+        .unwrap()
+        .iter()
+        .find(|row| row["source"].as_str() == Some("other/repo"))
+        .unwrap();
+    assert!(row["exclude"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|v| v.as_str() == Some("foo")));
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn turn_on_refuses_changed_rule_anchors_or_overrides_external_negation() {
+    for prefix in ["", "unrelated\n# header\n"] {
+        let (home, stub) = dotagents_home("park_ignore_anchor", EXPLICIT_TOML);
+        let ignore = home.join(".agents/.gitignore");
+        std::fs::write(&ignore, format!("{prefix}/skills/foo\n!/skills/foo/\n")).unwrap();
+        let rt = runtime(&home, stub.clone(), true);
+        park_foo(&rt);
+        std::fs::write(
+            &ignore,
+            if prefix.is_empty() {
+                "!/skills/*/\n"
+            } else {
+                "unrelated\n!/skills/*/\n# header\n"
+            },
+        )
+        .unwrap();
+        let before = (
+            read(&stub.toml_path()),
+            read(&stub.lock_path()),
+            read(&ignore),
+        );
+        let err = ops::unpark(
+            &rt,
+            &ctx(),
+            &UnparkRequest {
+                deployment_id: parked_copy(&rt, "foo").id,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, skill_studio_core::ErrorCode::DriftConflict);
+        assert!(err.message.contains("/skills/foo"));
+        assert_eq!(
+            (
+                read(&stub.toml_path()),
+                read(&stub.lock_path()),
+                read(&ignore)
+            ),
+            before
+        );
+        assert!(home
+            .join(".agents/skills-parked/universal/foo/SKILL.md")
+            .exists());
+        assert!(!home.join(".agents/skills/foo").exists());
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+struct EditIgnoreOnConfigWrite {
+    inner: Arc<dyn ScopeFs>,
+    ignore: PathBuf,
+    armed: AtomicBool,
+}
+
+impl ScopeFs for EditIgnoreOnConfigWrite {
+    fn canonicalize(&self, path: &Path) -> std::io::Result<PathBuf> {
+        self.inner.canonicalize(path)
+    }
+    fn symlink_metadata(&self, path: &Path) -> std::io::Result<FileFacts> {
+        self.inner.symlink_metadata(path)
+    }
+    fn read_link(&self, path: &Path) -> std::io::Result<PathBuf> {
+        self.inner.read_link(path)
+    }
+    fn read_dir(&self, path: &Path) -> std::io::Result<Vec<DirEntryFacts>> {
+        self.inner.read_dir(path)
+    }
+    fn ancestor_holds(&self, start: &Path, name: &str) -> std::io::Result<bool> {
+        self.inner.ancestor_holds(start, name)
+    }
+    fn read_capped(&self, path: &Path, max_bytes: u64) -> std::io::Result<Vec<u8>> {
+        self.inner.read_capped(path, max_bytes)
+    }
+    fn read_prefix(&self, path: &Path, limit: u64) -> std::io::Result<(Vec<u8>, bool)> {
+        self.inner.read_prefix(path, limit)
+    }
+    fn write_atomic(
+        &self,
+        guard: &ExclusiveGuard,
+        path: &ScopedPath,
+        bytes: &[u8],
+    ) -> std::io::Result<()> {
+        self.inner.write_atomic(guard, path, bytes)?;
+        if path.as_path().ends_with("agents.toml") && self.armed.swap(false, Ordering::SeqCst) {
+            let current = std::fs::read_to_string(&self.ignore)?;
+            std::fs::write(&self.ignore, current + "/editor-rule\n")?;
+        }
+        Ok(())
+    }
+    fn rename(
+        &self,
+        guard: &ExclusiveGuard,
+        from: &ScopedPath,
+        to: &ScopedPath,
+    ) -> std::io::Result<()> {
+        self.inner.rename(guard, from, to)
+    }
+    fn remove_file(&self, guard: &ExclusiveGuard, path: &ScopedPath) -> std::io::Result<()> {
+        self.inner.remove_file(guard, path)
+    }
+    fn create_dir_all(&self, guard: &ExclusiveGuard, path: &ScopedPath) -> std::io::Result<()> {
+        self.inner.create_dir_all(guard, path)
+    }
+    fn symlink(
+        &self,
+        guard: &ExclusiveGuard,
+        target: &ScopedPath,
+        link: &ScopedPath,
+    ) -> std::io::Result<()> {
+        self.inner.symlink(guard, target, link)
+    }
+    fn fsops_device_inode(&self, path: &Path) -> std::io::Result<(u64, u64)> {
+        self.inner.fsops_device_inode(path)
+    }
+    fn fsops_fsync_file(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.fsops_fsync_file(path)
+    }
+    fn fsops_fsync_dir(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.fsops_fsync_dir(path)
+    }
+    fn fsops_create_dir(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.fsops_create_dir(path)
+    }
+    fn fsops_write_new_file(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        self.inner.fsops_write_new_file(path, bytes)
+    }
+    fn fsops_write_new_file_with_mode(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        mode: u32,
+    ) -> std::io::Result<()> {
+        self.inner.fsops_write_new_file_with_mode(path, bytes, mode)
+    }
+    fn fsops_rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
+        self.inner.fsops_rename(from, to)
+    }
+    fn fsops_symlink(&self, target: &Path, link: &Path) -> std::io::Result<()> {
+        self.inner.fsops_symlink(target, link)
+    }
+    fn fsops_remove_dir(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.fsops_remove_dir(path)
+    }
+    fn fsops_remove_file(&self, path: &Path) -> std::io::Result<()> {
+        self.inner.fsops_remove_file(path)
+    }
+    fn fsops_exchange(&self, a: &Path, b: &Path) -> std::io::Result<()> {
+        self.inner.fsops_exchange(a, b)
+    }
+    fn fsops_bind_root(&self, _root: &Path) -> std::io::Result<Option<Box<dyn ScopeFs + '_>>> {
+        Ok(None)
+    }
+}
+
+#[test]
+fn turn_on_keeps_rule_added_between_reads_or_discards_editor_change() {
+    let (home, stub) = dotagents_home("park_ignore_reread", EXPLICIT_TOML);
+    let ignore = home.join(".agents/.gitignore");
+    std::fs::write(&ignore, "/skills/foo\n!/skills/foo/\n").unwrap();
+    let mut rt = runtime(&home, stub, true);
+    park_foo(&rt);
+    std::fs::write(&ignore, "!/skills/foo/\n# edited\n").unwrap();
+    let hook = Arc::new(EditIgnoreOnConfigWrite {
+        inner: rt.ports.fs.clone(),
+        ignore: ignore.clone(),
+        armed: AtomicBool::new(true),
+    });
+    rt.ports.fs = hook.clone();
+    unpark_foo(&rt);
+    assert!(!hook.armed.load(Ordering::SeqCst));
+    assert_eq!(
+        read(&ignore),
+        "/skills/foo\n!/skills/foo/\n# edited\n/editor-rule\n"
+    );
+    std::fs::remove_dir_all(home).unwrap();
 }

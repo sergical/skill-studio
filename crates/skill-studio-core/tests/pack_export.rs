@@ -80,6 +80,25 @@ fn export(dir: &Path, skills: &[&str], dry_run: bool) -> PackExportRequest {
 }
 
 #[test]
+fn pack_export_refuses_a_folder_with_files_and_leaves_them_as_they_were() {
+    let home = home("pack_export_not_empty");
+    let rt = runtime(&home);
+    let out = home.join("busy");
+    write(&out.join("README.md"), "mine\n");
+
+    let err = ops::pack_export(&rt, &ctx(), &export(&out, &["alpha"], false)).unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::InvalidRequest);
+    assert!(err.message.contains("not empty"), "{err:?}");
+    assert_eq!(
+        std::fs::read_to_string(out.join("README.md")).unwrap(),
+        "mine\n"
+    );
+    assert!(!out.join("skills").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn pack_export_refuses_bad_requests_before_it_writes_anything() {
     let home = home("pack_export_refusals");
     write(
@@ -132,6 +151,24 @@ fn pack_export_refuses_bad_requests_before_it_writes_anything() {
         assert!(err.message.contains(expected), "{expected}: {err:?}");
         assert!(!out.exists(), "{expected}: refused after writing");
     }
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A link inside a skill back into its own folder would make the walk run
+/// forever. Fails when the export follows it instead of refusing.
+#[test]
+fn pack_export_refuses_a_link_that_loops_back_into_the_skill() {
+    let home = home("pack_export_loop");
+    let skill = home.join(".agents/skills/epsilon");
+    write(&skill.join("SKILL.md"), &skill_md("epsilon"));
+    std::os::unix::fs::symlink(".", skill.join("loop")).unwrap();
+    let rt = runtime(&home);
+
+    let err =
+        ops::pack_export(&rt, &ctx(), &export(&home.join("pack"), &["epsilon"], true)).unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::InvalidRequest);
+    assert!(err.message.contains("loops back"), "{err:?}");
     std::fs::remove_dir_all(&home).ok();
 }
 

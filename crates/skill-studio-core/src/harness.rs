@@ -1570,3 +1570,36 @@ fn cross_root_owner(relative_path: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `codex_skills_root_is_never_offered_as_a_default_install_target_or_names_the_offered_path`:
+    /// `.codex/skills` is still a discovery root (Codex reads skills
+    /// installed there), but the catalog only has it from a GitHub issue
+    /// thread, not from `OpenAI`'s own docs - an install picker offering it as
+    /// a destination would be guessing where Codex actually looks.
+    #[test]
+    fn codex_skills_root_is_never_offered_as_a_default_install_target_or_names_the_offered_path() {
+        let catalog = HarnessCatalog::builtin();
+        let codex = catalog.get(&AgentId::from(AgentId::CODEX)).unwrap();
+        let report = CapabilityReport::from_facts(codex, None);
+
+        let offered_own_codex_path = report
+            .default_install_destinations
+            .iter()
+            .find(|root| root.role == RootRole::Own && root.relative_path.contains(".codex"));
+        assert!(
+            offered_own_codex_path.is_none(),
+            "codex's own unverified root was offered as a default install target: {offered_own_codex_path:?}"
+        );
+        assert!(
+            report
+                .default_install_destinations
+                .iter()
+                .any(|root| root.role == RootRole::Universal),
+            "the universal root should still be offered"
+        );
+    }
+}

@@ -13,17 +13,20 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::{
-    InstallFile, InstallMethod, RestoreRequest, UpdateOutcome, UpdateRequest,
+    InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest, RestoreRequest,
+    UpdateOutcome, UpdateRequest,
 };
+use skill_studio_core::error::ErrorCode;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{RootScope, SkillName};
+use skill_studio_core::identity::{AgentId, RootScope, SkillName};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{
-    CancelToken, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
+    CancelToken, LeaseKey, LeaseMode, LeaseProvider, Ports, ProcessOutput, ProcessSpawner,
+    ProcessSpec, Runtime,
 };
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
-use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
+use skill_studio_core::testing::{FailingFs, FakeClock, FakeIds, RecordingSink};
 
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
@@ -70,6 +73,16 @@ impl FakeNpxUpdateSpawner {
 
     fn installing_new(mut self, skills: &[&'static str]) -> Self {
         self.installs_new = skills.to_vec();
+        self
+    }
+
+    fn linking_into(mut self, dirs: &[&'static str]) -> Self {
+        self.links_into = dirs.to_vec();
+        self
+    }
+
+    fn copying_into(mut self, dirs: &[&'static str]) -> Self {
+        self.copies_into = dirs.to_vec();
         self
     }
 }
@@ -263,6 +276,9 @@ fn copy_request(skill: &str, revision: &str) -> UpdateRequest {
     }
 }
 
+/// An `agents.toml` with comments the update must not lose, declaring
+/// `delta` (pinned) and `other`.
+const DECLARED_TOML: &str = "# skills I declared by hand\nversion = 1\n\n[[skills]]\nname = \"delta\" # pinned on purpose\nsource = \"o/r\"\nref = \"aaa\"\n\n[[skills]]\nname = \"other\"\nsource = \"o/r\"\n";
 const LOCK_BEFORE: &str = "# lock before the update\n";
 
 /// Writes `<home>/.agents/agents.toml` and its `agents.lock` beside it.
@@ -271,6 +287,223 @@ fn seed_dotagents_files(home: &std::path::Path, toml: &str) {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("agents.toml"), toml).unwrap();
     std::fs::write(dir.join("agents.lock"), LOCK_BEFORE).unwrap();
+}
+
+/// `undo_after_an_update_refuses_when_the_tree_changed_since_or_names_the_drift`:
+/// a caller that edits a file after `update` lands, then tries an
+/// unforced restore, must get `DriftConflict` naming the path - `update`'s
+/// row records the post-write fingerprint, so `restore_event`'s live-vs-
+/// recorded comparison has something real to catch the edit against.
+#[test]
+fn undo_after_an_update_refuses_when_the_tree_changed_since_or_names_the_drift() {
+    let home = unique_temp_dir("update_undo_refuses_on_drift");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "zeta", "v1");
+    let rt = runtime_for(&home, "v2");
+    let destination = home.join(UNIVERSAL_ROOT_RELATIVE).join("zeta");
+
+    let outcome = ops::update(&rt, &ctx(), &copy_request("zeta", "v2")).unwrap();
+
+    std::fs::write(destination.join("SKILL.md"), "drifted after the update\n").unwrap();
+
+    let err = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert_eq!(err.path.as_deref(), Some(destination.as_path()));
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `update_over_a_missing_deployment_fails_before_any_write_or_names_the_created_folder`:
+/// `update` refuses when nothing is installed at the destination yet,
+/// writing no journal row and creating nothing - `install`, not `update`, is
+/// the path that puts a first deployment on disk.
+#[test]
+fn update_over_a_missing_deployment_fails_before_any_write_or_names_the_created_folder() {
+    let home = unique_temp_dir("update_missing_deployment");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home, "v2");
+
+    let err = ops::update(&rt, &ctx(), &copy_request("epsilon", "v2")).unwrap_err();
+    assert_eq!(err.code, skill_studio_core::ErrorCode::InvalidRequest);
+    assert!(!home.join(UNIVERSAL_ROOT_RELATIVE).join("epsilon").exists());
+    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    assert!(events.is_empty());
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `update_with_an_unreadable_registry_fails_before_the_first_write_or_names_the_stray_tree`
+/// (round 1, U4): a `Copy` update over a corrupt `.agents/skill-studio.json`
+/// (not a JSON object, so `read_registry_document` refuses it) must fail
+/// before `update_copy`'s swap ever runs - the old tree still on disk, no
+/// journal row - not after the swap has already landed the new tree with a
+/// stray, unrecorded copy in the registry.
+#[test]
+fn update_with_an_unreadable_registry_fails_before_the_first_write_or_names_the_stray_tree() {
+    let home = unique_temp_dir("update_unreadable_registry");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "theta", "v1");
+    let registry_dir = home.join(".agents");
+    std::fs::create_dir_all(&registry_dir).unwrap();
+    std::fs::write(registry_dir.join("skill-studio.json"), b"[]").unwrap();
+    let rt = runtime_for(&home, "v2");
+
+    let err = ops::update(&rt, &ctx(), &copy_request("theta", "v2")).unwrap_err();
+    assert_eq!(err.code, skill_studio_core::ErrorCode::Io);
+
+    let destination = home.join(UNIVERSAL_ROOT_RELATIVE).join("theta");
+    let bytes = std::fs::read_to_string(destination.join("SKILL.md")).unwrap();
+    assert!(
+        bytes.contains("Body at v1"),
+        "an unreadable registry must fail before update_copy's swap lands the new tree: {bytes}"
+    );
+
+    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    assert!(
+        events.is_empty(),
+        "no journal row when the registry read fails before backup_paths"
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `dotagents_update_of_a_name_missing_from_agents_toml_is_refused_before_any_journal_row_or_process`:
+/// `dotagents install` only refreshes declared entries, so an update for a
+/// name with no `[[skills]]` row would run and change nothing. It must fail
+/// with `InvalidRequest` before `backup_paths`, leave no journal row, spawn
+/// nothing and leave `agents.toml` byte-for-byte alone.
+#[test]
+fn dotagents_update_of_a_name_missing_from_agents_toml_is_refused_before_any_journal_row_or_process(
+) {
+    let home = unique_temp_dir("update_dotagents_undeclared");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "stranger", "v1");
+    seed_dotagents_files(&home, DECLARED_TOML);
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+
+    let mut req = cli_request("stranger", InstallMethod::Dotagents);
+    req.ref_pin = Some("bbb".to_string());
+    let err = ops::update(&rt, &ctx(), &req).unwrap_err();
+    assert_eq!(err.code, skill_studio_core::ErrorCode::InvalidRequest);
+
+    assert!(spawner.recorded.lock().unwrap().is_empty());
+    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    assert!(events.is_empty(), "no journal row expected: {events:?}");
+    assert_eq!(
+        std::fs::read_to_string(home.join(".agents/agents.toml")).unwrap(),
+        DECLARED_TOML
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Fails every call the way a real `npx` does: npm chatter, then the
+/// tool's own error line, exit status 1.
+struct FailingNpxSpawner;
+
+impl ProcessSpawner for FailingNpxSpawner {
+    fn run(
+        &self,
+        _spec: &ProcessSpec,
+        _cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        Ok(ProcessOutput {
+            status: Some(1),
+            stdout: String::new(),
+            stderr:
+                "npm notice New version available\nerror: could not fetch o/r\nnpm notice done\n"
+                    .to_string(),
+            timed_out: false,
+        })
+    }
+}
+
+/// Flow: a dotagents update pins `delta` to a new ref, and `dotagents
+/// install` fails. Expectation: `agents.toml` holds its original bytes,
+/// including the old `ref`. Failure here means a failed update leaves the
+/// declaration pinned to a ref that never installed, so the next
+/// `dotagents install` fetches it.
+#[test]
+fn a_failed_dotagents_update_leaves_agents_toml_on_its_old_ref_or_names_the_pin_left_behind() {
+    let home = unique_temp_dir("update_dotagents_failed_pin");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "delta", "v1");
+    seed_dotagents_files(&home, DECLARED_TOML);
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(FailingNpxSpawner)),
+    );
+    let mut req = cli_request("delta", InstallMethod::Dotagents);
+    req.ref_pin = Some("bbb".to_string());
+
+    ops::update(&rt, &ctx(), &req).unwrap_err();
+
+    assert_eq!(
+        std::fs::read_to_string(home.join(".agents/agents.toml")).unwrap(),
+        DECLARED_TOML,
+        "the failed install left agents.toml pinned to the new ref"
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the same update where the pi folder already had a link to the skill
+/// before the update, and the CLI also adds a Codex link.
+/// Expectation: the pi link survives; only the new Codex link goes.
+/// A failure here means the update switched off a harness the user had on.
+#[test]
+fn update_keeps_a_harness_link_that_existed_before_or_names_the_removed_link() {
+    let home = unique_temp_dir("update_keeps_existing_link");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "eta", "v1");
+    let pi_link = home.join(".pi/agent/skills/eta");
+    std::fs::create_dir_all(pi_link.parent().unwrap()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(dir_of(&home, "eta"), &pi_link).unwrap();
+    let spawner = FakeNpxUpdateSpawner::new(home.clone(), "v2")
+        .linking_into(&[".pi/agent/skills", ".codex/skills"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+
+    ops::update(&rt, &ctx(), &cli_request("eta", InstallMethod::SkillsSh)).unwrap();
+
+    assert!(
+        pi_link.symlink_metadata().unwrap().file_type().is_symlink(),
+        "the pi link that existed before the update must stay"
+    );
+    assert!(home.join(".codex/skills/eta").symlink_metadata().is_err());
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the CLI writes a real folder (not a link) into a harness folder
+/// that did not hold the skill.
+/// Expectation: the update still succeeds and the folder stays, since it is
+/// not a link Skill Studio may delete.
+/// A failure here means the update deleted a folder it did not create as a
+/// link, or failed the whole update over it.
+#[test]
+fn update_leaves_a_real_folder_the_cli_wrote_in_place_or_names_the_deleted_folder() {
+    let home = unique_temp_dir("update_keeps_real_folder");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "theta", "v1");
+    let spawner = FakeNpxUpdateSpawner::new(home.clone(), "v2").copying_into(&[".codex/skills"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+
+    ops::update(&rt, &ctx(), &cli_request("theta", InstallMethod::SkillsSh)).unwrap();
+
+    assert!(home.join(".codex/skills/theta/SKILL.md").is_file());
+
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// `copy_update_keeps_each_source_files_mode_or_names_the_file_that_lost_its_bits`:
@@ -311,6 +544,144 @@ fn copy_update_keeps_each_source_files_mode_or_names_the_file_that_lost_its_bits
     std::fs::remove_dir_all(&home).ok();
 }
 
+fn install_copy(rt: &Runtime, skill: &str) {
+    ops::install(
+        rt,
+        &ctx(),
+        &InstallRequest {
+            skill: SkillName(skill.to_string()),
+            method: InstallMethod::Copy,
+            scope: RootScope::Global,
+            harnesses: vec![AgentId::from("universal")],
+            destination: skill_studio_core::identity::SkillDestination::Universal,
+            files: copy_request(skill, "v1").files,
+            source: None,
+            trust_identity: None,
+            trust_confirmed: false,
+            allow_reported_source: false,
+            save_as_preference: false,
+            link_mode: InstallLinkMode::Link,
+        },
+    )
+    .unwrap();
+}
+
+fn read_registry(home: &std::path::Path) -> serde_json::Value {
+    let bytes = std::fs::read(home.join(".agents").join("skill-studio.json")).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+fn write_registry(home: &std::path::Path, doc: &serde_json::Value) {
+    std::fs::write(
+        home.join(".agents").join("skill-studio.json"),
+        serde_json::to_vec(doc).unwrap(),
+    )
+    .unwrap();
+}
+
+fn copy_row_key(registry: &serde_json::Value, skill: &str) -> String {
+    registry["copies"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .find(|(_, row)| row["name"] == skill)
+        .unwrap_or_else(|| panic!("no copies row for {skill}: {registry}"))
+        .0
+        .clone()
+}
+
+/// Flow: Copy-update skill `theta`, then Copy-install skill `iota` and save
+/// a preference, then undo the update of `theta`. Expectation: `theta`'s
+/// `copies` row has its old `content_hash` back, and `iota`'s row and the
+/// preference stay. Failure here means undo restored the whole registry
+/// file from the update's backup and erased every later registry change.
+#[test]
+fn undo_of_a_copy_update_keeps_registry_rows_added_after_it_or_names_the_erased_key() {
+    let home = unique_temp_dir("update_undo_keeps_later_registry_rows");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home, "v2");
+    install_copy(&rt, "theta");
+    let theta_key = copy_row_key(&read_registry(&home), "theta");
+    let hash_before = read_registry(&home)["copies"][&theta_key]["content_hash"].clone();
+
+    let outcome = ops::update(&rt, &ctx(), &copy_request("theta", "v2")).unwrap();
+    assert_ne!(
+        read_registry(&home)["copies"][&theta_key]["content_hash"],
+        hash_before,
+        "setup: the update must change the row's hash"
+    );
+    install_copy(&rt, "iota");
+    let mut doc = read_registry(&home);
+    doc["preferred_method"] = serde_json::json!("copy");
+    write_registry(&home, &doc);
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    let after = read_registry(&home);
+    assert_eq!(after["copies"][&theta_key]["content_hash"], hash_before);
+    copy_row_key(&after, "iota");
+    assert_eq!(after["preferred_method"], "copy");
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Copy-update `kappa`, then something else rewrites `kappa`'s
+/// `copies` row, then undo the update. Expectation: undo refuses with
+/// `DriftConflict` and leaves the row as it is; with `force` it restores the
+/// old row. Failure here means undo overwrote a row it did not write.
+#[test]
+fn undo_of_a_copy_update_refuses_when_its_registry_row_changed_since_or_names_the_clobbered_row() {
+    let home = unique_temp_dir("update_undo_registry_drift");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home, "v2");
+    install_copy(&rt, "kappa");
+    let key = copy_row_key(&read_registry(&home), "kappa");
+    let hash_before = read_registry(&home)["copies"][&key]["content_hash"].clone();
+    let outcome = ops::update(&rt, &ctx(), &copy_request("kappa", "v2")).unwrap();
+    let mut doc = read_registry(&home);
+    doc["copies"][&key]["content_hash"] = serde_json::json!("changed-by-someone-else");
+    write_registry(&home, &doc);
+
+    let err = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id.clone(),
+            force: false,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(err.code, skill_studio_core::ErrorCode::DriftConflict);
+    assert_eq!(
+        read_registry(&home)["copies"][&key]["content_hash"],
+        "changed-by-someone-else"
+    );
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: true,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        read_registry(&home)["copies"][&key]["content_hash"],
+        hash_before
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
 const SIBLINGS_TOML: &str = "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\nref = \"aaa\"\n\n[[skills]]\nname = \"beta\"\nsource = \"o/r\"\n";
 
 /// Two declared skills, `alpha` pinned and `beta` not, both at v1 with the
@@ -330,12 +701,144 @@ fn pinned_alpha_update(rt: &Runtime) -> UpdateOutcome {
     ops::update(rt, &ctx(), &req).unwrap()
 }
 
+fn skill_body(home: &std::path::Path, skill: &str) -> String {
+    std::fs::read_to_string(
+        home.join(UNIVERSAL_ROOT_RELATIVE)
+            .join(skill)
+            .join("SKILL.md"),
+    )
+    .unwrap()
+}
+
 fn undo(
     rt: &Runtime,
     event_id: skill_studio_core::identity::EventId,
     force: bool,
 ) -> Result<skill_studio_core::dto::RestoreOutcome, skill_studio_core::CoreError> {
     ops::restore_event(rt, &ctx(), &RestoreRequest { event_id, force })
+}
+
+/// Flow: after the update, the user edits `beta`. Undo must refuse and name
+/// `beta`, leaving everything as it is. With force it restores v1 and keeps
+/// the edit in the restore's own backup. Fails when undo overwrites the edit
+/// without force, or when force leaves no copy of the edit.
+#[test]
+fn undoing_a_dotagents_update_refuses_over_an_edited_sibling_and_force_keeps_the_edit() {
+    let home = siblings_home("update_siblings_edit");
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"))),
+    );
+    let outcome = pinned_alpha_update(&rt);
+    let beta_md = home.join(UNIVERSAL_ROOT_RELATIVE).join("beta/SKILL.md");
+    std::fs::write(&beta_md, "my edit to beta\n").unwrap();
+
+    let err = undo(&rt, outcome.event_id.clone(), false).unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::DriftConflict);
+    assert!(
+        err.path.as_deref().is_some_and(|p| p.ends_with("beta")),
+        "the refusal must name beta, got {:?}",
+        err.path
+    );
+    assert_eq!(
+        std::fs::read_to_string(&beta_md).unwrap(),
+        "my edit to beta\n"
+    );
+    assert!(skill_body(&home, "alpha").contains("Body at v2"));
+
+    let restored = undo(&rt, outcome.event_id, true).unwrap();
+
+    assert!(skill_body(&home, "beta").contains("Body at v1"));
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    let restore_backup_has_edit = std::fs::read_dir(home.join(".history"))
+        .unwrap()
+        .flatten()
+        .any(|entry| {
+            walk_files(&entry.path())
+                .iter()
+                .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t == "my edit to beta\n"))
+        });
+    assert!(
+        restore_backup_has_edit,
+        "force must back up the edit under restore {:?}",
+        restored.restore_event_id
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+fn walk_files(dir: &std::path::Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return found;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(walk_files(&path));
+        } else {
+            found.push(path);
+        }
+    }
+    found
+}
+
+fn history_holds_text(home: &std::path::Path, text: &str) -> bool {
+    std::fs::read_dir(home.join(".history"))
+        .unwrap()
+        .flatten()
+        .any(|entry| {
+            walk_files(&entry.path())
+                .iter()
+                .any(|f| std::fs::read_to_string(f).is_ok_and(|t| t == text))
+        })
+}
+
+fn siblings_runtime(name: &str) -> (PathBuf, Runtime) {
+    let home = siblings_home(name);
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"))),
+    );
+    (home, rt)
+}
+
+/// Flow: update, undo it, then edit `beta` and add a row to `agents.toml`
+/// before undoing the undo. Without force the second undo must refuse for
+/// drift and leave both edits; with force it proceeds, backs both edits up,
+/// and puts the update's v2 state back. Fails when the undo's own inverse
+/// does not vouch for the extra paths, so the second undo overwrites the
+/// edits silently.
+#[test]
+fn undoing_an_update_undo_refuses_over_edits_made_since_and_force_backs_them_up() {
+    let (home, rt) = siblings_runtime("update_undo_undo_drift");
+    let outcome = pinned_alpha_update(&rt);
+    let first_undo = undo(&rt, outcome.event_id, false).unwrap();
+    let beta_md = home.join(UNIVERSAL_ROOT_RELATIVE).join("beta/SKILL.md");
+    let toml = home.join(".agents/agents.toml");
+    std::fs::write(&beta_md, "my edit to beta\n").unwrap();
+    let edited_toml = format!("{SIBLINGS_TOML}\n[[skills]]\nname = \"mine\"\nsource = \"o/r\"\n");
+    std::fs::write(&toml, &edited_toml).unwrap();
+
+    let err = undo(&rt, first_undo.restore_event_id.clone(), false).unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::DriftConflict);
+    assert_eq!(
+        std::fs::read_to_string(&beta_md).unwrap(),
+        "my edit to beta\n"
+    );
+    assert_eq!(std::fs::read_to_string(&toml).unwrap(), edited_toml);
+
+    undo(&rt, first_undo.restore_event_id, true).unwrap();
+
+    assert!(skill_body(&home, "beta").contains("Body at v2"));
+    assert!(history_holds_text(&home, "my edit to beta\n"));
+    assert!(history_holds_text(&home, &edited_toml));
+
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: the first dotagents update creates `agents.lock`. Undo must remove
@@ -378,6 +881,198 @@ fn undoing_a_first_time_lock_removes_it_and_a_replacing_symlink_never_loses_its_
 
         std::fs::remove_dir_all(&home).ok();
     }
+}
+
+/// Flow: the install creates `gamma`; undo removes it; a real folder with a
+/// user file now sits at `gamma`; a forced undo of that undo writes `gamma`
+/// back. The user's file must stay recoverable from the restore's backup,
+/// and a plain undo of that restore must put the folder back. Fails when the
+/// forced write quarantines the folder with no backup, or when the second
+/// undo writes the folder back and then deletes it as a copy to remove.
+#[test]
+fn forced_undo_over_a_real_folder_where_a_copy_goes_back_keeps_that_folder_in_the_backup() {
+    let home = siblings_home("update_write_back_backup");
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(
+            FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["gamma"]),
+        )),
+    );
+    let outcome = pinned_alpha_update(&rt);
+    let first_undo = undo(&rt, outcome.event_id, false).unwrap();
+    let gamma = home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma");
+    std::fs::create_dir_all(&gamma).unwrap();
+    std::fs::write(gamma.join("notes.txt"), "mine\n").unwrap();
+
+    let forced = undo(&rt, first_undo.restore_event_id, true).unwrap();
+
+    assert!(skill_body(&home, "gamma").contains("Body at v2"));
+    assert!(history_holds_text(&home, "mine\n"));
+
+    undo(&rt, forced.restore_event_id, false).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(gamma.join("notes.txt")).unwrap(),
+        "mine\n"
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Runs the fake CLI, then makes `unreadable` unreadable, so the row's
+/// side-effect patch cannot fingerprint it.
+#[cfg(unix)]
+struct UnreadableAfterInstall {
+    inner: FakeNpxUpdateSpawner,
+    unreadable: PathBuf,
+}
+
+#[cfg(unix)]
+impl ProcessSpawner for UnreadableAfterInstall {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        use std::os::unix::fs::PermissionsExt;
+        let output = self.inner.run(spec, cancel)?;
+        std::fs::set_permissions(&self.unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+        Ok(output)
+    }
+}
+
+#[cfg(unix)]
+fn make_readable(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+/// Flow: `beta` cannot be read when the update records its fingerprint, so
+/// the row has no real post-state for it. After it is readable again, undo
+/// must still refuse without force and name `beta`. Fails when the unreadable
+/// path is dropped from the row, so undo overwrites `beta` unchecked.
+#[cfg(unix)]
+#[test]
+fn undoing_an_update_that_could_not_read_a_sibling_refuses_without_force() {
+    let home = siblings_home("update_unreadable_sibling");
+    let beta_md = home.join(UNIVERSAL_ROOT_RELATIVE).join("beta/SKILL.md");
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(UnreadableAfterInstall {
+            inner: FakeNpxUpdateSpawner::new(home.clone(), "v2"),
+            unreadable: beta_md.clone(),
+        })),
+    );
+    let outcome = pinned_alpha_update(&rt);
+    make_readable(&beta_md);
+
+    let err = undo(&rt, outcome.event_id.clone(), false).unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::DriftConflict);
+    assert!(
+        err.path.as_deref().is_some_and(|p| p.ends_with("beta")),
+        "the refusal must name beta, got {:?}",
+        err.path
+    );
+
+    undo(&rt, outcome.event_id, true).unwrap();
+    assert!(skill_body(&home, "beta").contains("Body at v1"));
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a folder the install created cannot be read, so the row's whole
+/// side-effect patch fails. The user then edits `beta`, and a forced undo
+/// must still keep that edit in the restore's backup. Fails when the restore
+/// backs up only the paths a successful patch listed.
+#[cfg(unix)]
+#[test]
+fn undoing_an_update_whose_side_effect_patch_failed_still_backs_up_the_sibling_it_overwrites() {
+    let home = siblings_home("update_failed_patch_backup");
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(UnreadableAfterInstall {
+            inner: FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["gamma"]),
+            unreadable: home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma/SKILL.md"),
+        })),
+    );
+    let outcome = pinned_alpha_update(&rt);
+    let beta_md = home.join(UNIVERSAL_ROOT_RELATIVE).join("beta/SKILL.md");
+    std::fs::write(&beta_md, "my edit to beta\n").unwrap();
+
+    make_readable(&home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma/SKILL.md"));
+    undo(&rt, outcome.event_id, true).unwrap();
+
+    assert!(skill_body(&home, "beta").contains("Body at v1"));
+    assert!(history_holds_text(&home, "my edit to beta\n"));
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the skills root cannot be listed, so the update cannot record which
+/// folders exist before it. It must fail before any backup, leaving `alpha`
+/// at v1. Fails when the update goes on and backs up or rewrites anything.
+#[cfg(unix)]
+#[test]
+fn update_that_cannot_list_the_skills_root_fails_before_any_backup() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, rt) = siblings_runtime("update_unlistable_root");
+    let root = home.join(UNIVERSAL_ROOT_RELATIVE);
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o300)).unwrap();
+    let mut req = cli_request("alpha", InstallMethod::Dotagents);
+    req.ref_pin = Some("bbb".to_string());
+
+    let result = ops::update(&rt, &ctx(), &req);
+
+    std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(result.is_err());
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    assert!(
+        walk_files(&home.join(".history"))
+            .iter()
+            .all(|f| f.file_name().is_some_and(
+                |n| n == "schema_version" || n.to_string_lossy().starts_with("events.sqlite3")
+            )),
+        "no backup may exist before the listing succeeds"
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the install creates `gamma`, which cannot be read when the row's
+/// side-effect patch runs. The user then edits `beta`. A plain undo must
+/// refuse and leave the edit. Fails when the unreadable folder drops the
+/// whole patch, so the row has no vouched post-state for `beta` and undo
+/// overwrites the edit without `force`.
+#[cfg(unix)]
+#[test]
+fn plain_undo_refuses_over_an_edited_sibling_when_a_created_folder_was_unreadable() {
+    let home = siblings_home("update_unreadable_created");
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(UnreadableAfterInstall {
+            inner: FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["gamma"]),
+            unreadable: home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma/SKILL.md"),
+        })),
+    );
+    let outcome = pinned_alpha_update(&rt);
+    let beta_md = home.join(UNIVERSAL_ROOT_RELATIVE).join("beta/SKILL.md");
+    std::fs::write(&beta_md, "my edit to beta\n").unwrap();
+
+    make_readable(&home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma/SKILL.md"));
+    let err = undo(&rt, outcome.event_id, false).unwrap_err();
+
+    assert_eq!(err.code, ErrorCode::DriftConflict);
+    assert_eq!(
+        std::fs::read_to_string(&beta_md).unwrap(),
+        "my edit to beta\n"
+    );
+
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: the install creates the declared `beta`; the user then replaces it
@@ -454,5 +1149,602 @@ fn forced_undo_replaces_a_linked_extra_file_with_a_plain_file_or_writes_into_the
     assert_eq!(std::fs::read_to_string(&toml).unwrap(), SIBLINGS_TOML);
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "user bytes\n");
 
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `update_all_refuses_a_parked_dotagents_skill_after_an_install_or_runs_the_cli_for_it`:
+/// a parked skill that the earlier install would cover is still an error
+/// item, as it is for a single update. Its live folder must stay absent.
+#[test]
+fn update_all_refuses_a_parked_dotagents_skill_after_an_install_or_runs_the_cli_for_it() {
+    let home = unique_temp_dir("update_all_dotagents_parked");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "delta", "v1");
+    seed_dotagents_files(&home, DECLARED_TOML);
+    let parked = home.join(".agents/skills-parked/other");
+    std::fs::create_dir_all(&parked).unwrap();
+    std::fs::write(parked.join("SKILL.md"), "parked").unwrap();
+    // A scope-wide install recreates declared skills even when their live folders are absent.
+    let spawner =
+        Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["other"]));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+
+    let requests = vec![
+        cli_request("delta", InstallMethod::Dotagents),
+        cli_request("other", InstallMethod::Dotagents),
+    ];
+    let result = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+    assert!(result.items[0].outcome.is_some());
+    assert!(result.items[1].outcome.is_none());
+    assert!(result.errors["other"].contains("is parked"));
+    assert_eq!(spawner.recorded.lock().unwrap().len(), 1);
+
+    let live = dir_of(&home, "other");
+    let was_recreated = live.symlink_metadata().is_ok();
+    let parked_contents = std::fs::read_to_string(parked.join("SKILL.md")).unwrap();
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(
+        !was_recreated,
+        "dotagents recreated the parked skill at {}",
+        live.display()
+    );
+    assert_eq!(parked_contents, "parked");
+}
+
+#[cfg(unix)]
+#[test]
+fn undo_removes_a_created_folder_after_it_becomes_readable_or_silently_leaves_an_unowned_skill() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = siblings_home("update_created_read_failure");
+    let gamma = home.join(UNIVERSAL_ROOT_RELATIVE).join("gamma");
+    let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+    failing.fail_read_dir_for(gamma.clone());
+    let rt = runtime_with(
+        &home,
+        failing.clone(),
+        Some(Arc::new(
+            FakeNpxUpdateSpawner::new(home.clone(), "v2").installing_new(&["gamma"]),
+        )),
+    );
+    let outcome = pinned_alpha_update(&rt);
+    assert!(gamma.join("SKILL.md").is_file());
+    let gamma_md = gamma.join("SKILL.md");
+    std::fs::set_permissions(&gamma_md, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = undo(&rt, outcome.event_id.clone(), false);
+    make_readable(&gamma_md);
+    assert!(
+        refused.is_err(),
+        "Undo must refuse while the created folder cannot be read"
+    );
+    assert!(gamma.join("SKILL.md").is_file());
+    undo(&rt, outcome.event_id, false).unwrap();
+    assert!(
+        !gamma.exists(),
+        "Undo reported success but left the folder it created"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Updates the files, and then the update fails.
+struct LateFailureSpawner {
+    delegate: FakeNpxUpdateSpawner,
+    fs: Arc<FailingFs>,
+    /// `npx` itself fails, or the read that checks its work.
+    npx_fails: bool,
+}
+
+impl ProcessSpawner for LateFailureSpawner {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        let mut output = self.delegate.run(spec, cancel)?;
+        if self.npx_fails {
+            output.status = Some(1);
+            return Ok(output);
+        }
+        // The first two reads note for the rest of the batch what the tool
+        // wrote: the lock row, then the folder. The third checks this update.
+        self.fs.fail_nth_read_capped(3);
+        Ok(output)
+    }
+}
+
+#[test]
+fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strands_the_new_files() {
+    for (npx_fails, code) in [
+        (false, ErrorCode::Incomplete),
+        (true, ErrorCode::ExecutionFailed),
+    ] {
+        let home = unique_temp_dir("update_final_read_failure");
+        seed_installed_skill(&home, "alpha", "v1");
+        let before = std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap();
+        let fs = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+        let rt = runtime_with(
+            &home,
+            fs.clone(),
+            Some(Arc::new(LateFailureSpawner {
+                npx_fails,
+                delegate: FakeNpxUpdateSpawner::new(home.clone(), "v2")
+                    .linking_into(&[".claude/skills"]),
+                fs,
+            })),
+        );
+        std::fs::write(
+        home.join(".agents/.skill-lock.json"),
+        r#"{"version":3,"skills":{"alpha":{"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"fixture","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#,
+    )
+    .unwrap();
+        let request = serde_json::from_value(serde_json::json!({"skills": ["alpha"]})).unwrap();
+        let answer =
+            skill_studio_core::agent::update_skills::update(&rt, &ctx(), &request).unwrap();
+        let failed = answer
+            .failed
+            .clone()
+            .unwrap_or_else(|| panic!("no failure: {answer:?}"));
+        assert_eq!(failed.code, code, "{failed:?}");
+        assert!(answer.warnings.iter().any(|text| text.contains("alpha")));
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].status, "failed");
+        let handle = answer.undo.expect("an undo handle for the files it wrote");
+        let undo = serde_json::from_value(serde_json::json!({"handle": handle})).unwrap();
+        skill_studio_core::agent::writes::undo(&rt, &ctx(), &undo).unwrap();
+        assert_eq!(
+            std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap(),
+            before
+        );
+        let link = home.join(".claude/skills/alpha");
+        assert!(link.symlink_metadata().is_err(), "left on for Claude Code");
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrupts_the_folder() {
+    use std::io::{BufRead, Read, Write};
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    const HOLDER_HOME: &str = "SKILL_STUDIO_UPDATE_LEASE_HOLDER_HOME";
+    if let Some(home) = std::env::var_os(HOLDER_HOME) {
+        let home = PathBuf::from(home);
+        let lease = FileLease::new(home.join(".leases"));
+        let _guard = lease
+            .acquire(
+                &[LeaseKey {
+                    canonical_root: home,
+                }],
+                LeaseMode::Exclusive,
+                Duration::ZERO,
+            )
+            .unwrap();
+        writeln!(std::io::stdout(), "ready").unwrap();
+        std::io::stdout().flush().unwrap();
+        let mut release = [0];
+        std::io::stdin().read_exact(&mut release).unwrap();
+        return;
+    }
+    let home = unique_temp_dir("update_two_processes");
+    seed_installed_skill(&home, "alpha", "v1");
+    let home = home.canonicalize().unwrap();
+    let file = dir_of(&home, "alpha").join("SKILL.md");
+    let before = std::fs::read(&file).unwrap();
+    let mut holder = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "update::a_second_process_updating_the_same_skill_gets_busy_with_pid_and_age_or_corrupts_the_folder", "--nocapture"])
+        .env(HOLDER_HOME, &home).env("HOME", &home)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut stdout = std::io::BufReader::new(holder.stdout.take().unwrap());
+    loop {
+        let mut line = String::new();
+        assert_ne!(
+            stdout.read_line(&mut line).unwrap(),
+            0,
+            "holder exited before readiness"
+        );
+        if line.trim() == "ready" {
+            break;
+        }
+    }
+    let mut rt = runtime_for(&home, "v2");
+    rt.scope.raw.write_timeout_ms = 0;
+    let error =
+        ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap_err();
+    holder.stdin.take().unwrap().write_all(b"x").unwrap();
+    assert!(holder.wait().unwrap().success());
+    assert_eq!(error.code, ErrorCode::ScopeBusy);
+    let busy = error.busy.expect("ScopeBusy names its holder and age");
+    assert_eq!(busy.pid, holder.id());
+
+    assert_eq!(std::fs::read(file).unwrap(), before);
+    assert!(!home.join(".history/events.sqlite3").exists());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// The request the desktop sends after its edit check: every folder the
+/// update replaces, as it is when the user confirms.
+fn confirmed_request(rt: &Runtime, skill: &str, method: InstallMethod) -> UpdateRequest {
+    let request = cli_request(skill, method);
+    let seen = ops::update_replaced_folders(rt, &request)
+        .into_iter()
+        .filter_map(|path| {
+            let tree_hash =
+                skill_studio_core::tree_hash::tree_hash_ignoring_junk(&RealFs::new(), &path)
+                    .ok()?;
+            Some(skill_studio_core::dto::ExpectedFolder { path, tree_hash })
+        })
+        .collect();
+    UpdateRequest {
+        expected_folders: Some(seen),
+        ..request
+    }
+}
+
+/// Flow: the user confirms an update of a skills.sh skill that also has a
+/// real copy in Claude Code's folder and one in Trae's (an agent only
+/// the skills CLI knows), then something changes before the update runs: an
+/// edit saved to the skill, an edit saved to either agent's copy, or the
+/// skill's folder removed. Expectation: the update is refused
+/// with `stale_proposal`, the CLI never runs, no journal row is written and
+/// the edit is still on disk; the same request with nothing changed updates.
+/// Failure: the update replaces content the user never saw.
+#[test]
+fn update_refuses_a_folder_that_changed_after_it_was_confirmed_or_replaces_unseen_content() {
+    for change in [
+        "skill edited",
+        "agent copy edited",
+        "cli-only agent copy edited",
+        "skill removed",
+        "nothing",
+    ] {
+        let home = unique_temp_dir(&format!("update_confirmed_{}", change.replace(' ', "_")));
+        std::fs::create_dir_all(&home).unwrap();
+        seed_installed_skill(&home, "delta", "v1");
+        let agent_copy = home.join(".claude/skills/delta");
+        let cli_only_copy = home.join(".trae/skills/delta");
+        for copy in [&agent_copy, &cli_only_copy] {
+            std::fs::create_dir_all(copy).unwrap();
+            std::fs::write(copy.join("SKILL.md"), "the agent's copy").unwrap();
+        }
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let req = confirmed_request(&rt, "delta", InstallMethod::SkillsSh);
+        let skill_md = dir_of(&home, "delta").join("SKILL.md");
+        let edited = match change {
+            "skill edited" => Some(skill_md.clone()),
+            "agent copy edited" => Some(agent_copy.join("SKILL.md")),
+            "cli-only agent copy edited" => Some(cli_only_copy.join("SKILL.md")),
+            _ => None,
+        };
+        if let Some(file) = &edited {
+            std::fs::write(file, "my edit").unwrap();
+        }
+        if change == "skill removed" {
+            std::fs::remove_dir_all(dir_of(&home, "delta")).unwrap();
+        }
+
+        let result = ops::update(&rt, &ctx(), &req);
+
+        if change == "nothing" {
+            result.unwrap();
+            let on_disk = std::fs::read_to_string(&skill_md).unwrap();
+            assert!(on_disk.contains("Body at v2"), "{on_disk}");
+        } else {
+            assert_eq!(
+                result.unwrap_err().code,
+                ErrorCode::StaleProposal,
+                "{change}"
+            );
+            assert_eq!(spawner.recorded.lock().unwrap().len(), 0, "{change}");
+            let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+            assert!(events.is_empty(), "{change}: no journal row");
+            if let Some(file) = &edited {
+                assert_eq!(
+                    std::fs::read_to_string(file).unwrap(),
+                    "my edit",
+                    "{change}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: two dotagents skills in one scope; `other` is edited after the user
+/// confirmed. One `dotagents install` rewrites both folders, whichever skill
+/// was asked for. Expectation: no install runs and the edit stays, for an
+/// update of `delta` alone, for Update all in either order, and when the
+/// caller never listed `other` at all. Failure: updating one skill replaces
+/// an edit in another.
+#[test]
+fn a_dotagents_install_does_not_run_over_another_declared_skill_that_changed_after_it_was_confirmed(
+) {
+    for asked in [
+        vec!["delta"],
+        vec!["delta", "other"],
+        vec!["other", "delta"],
+        vec!["delta, other never listed"],
+    ] {
+        let home = unique_temp_dir(&format!("update_dotagents_confirmed_{}", asked.len()));
+        std::fs::create_dir_all(&home).unwrap();
+        seed_installed_skill(&home, "delta", "v1");
+        seed_installed_skill(&home, "other", "v1");
+        seed_dotagents_files(&home, DECLARED_TOML);
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let never_listed = asked[0].contains("never listed");
+        let requests: Vec<UpdateRequest> = if never_listed {
+            let mut only_itself = confirmed_request(&rt, "delta", InstallMethod::Dotagents);
+            only_itself
+                .expected_folders
+                .as_mut()
+                .unwrap()
+                .retain(|seen| seen.path == dir_of(&home, "delta"));
+            vec![only_itself]
+        } else {
+            asked
+                .iter()
+                .map(|skill| confirmed_request(&rt, skill, InstallMethod::Dotagents))
+                .collect()
+        };
+        let edited = dir_of(&home, "other").join("SKILL.md");
+        if !never_listed {
+            std::fs::write(&edited, "my edit").unwrap();
+        }
+        let before = std::fs::read_to_string(&edited).unwrap();
+
+        let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+        let envelope = skill_studio_core::ops::ResultEnvelope::from_result(
+            ops::Operation::UpdateAll,
+            &rt.scope,
+            &ctx(),
+            Ok(outcome.clone()),
+        );
+        assert_eq!(
+            envelope.exit_status(),
+            ErrorCode::StaleProposal.exit_status()
+        );
+        assert!(envelope
+            .errors
+            .iter()
+            .all(|entry| entry.code == ErrorCode::StaleProposal));
+        assert_eq!(envelope.errors.len(), requests.len());
+        for item in &outcome.items {
+            let target = rt.scope.display_path(&dir_of(&home, &item.skill.0));
+            assert_eq!(item.target_path.as_deref(), Some(target.as_str()));
+        }
+        assert_eq!(
+            outcome.errors.len(),
+            requests.len(),
+            "{asked:?}: {:?}",
+            outcome.errors
+        );
+        assert_eq!(spawner.recorded.lock().unwrap().len(), 0, "{asked:?}");
+        assert_eq!(
+            std::fs::read_to_string(&edited).unwrap(),
+            before,
+            "{asked:?}"
+        );
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: Update all on three dotagents skills of one scope. The first
+/// install rewrites all three, the second skill reuses it, and the third is
+/// pinned so it runs its own install. The user edits the first skill right
+/// after its install. Expectation: the third install does not run, and the
+/// edit stays. Failure: the second skill, which wrote nothing, records the
+/// edit as the batch's own write, and the third install replaces it.
+#[test]
+fn update_all_does_not_take_an_edit_made_during_the_batch_for_its_own_write() {
+    let home = unique_temp_dir("update_all_confirmed_edit_between_installs");
+    std::fs::create_dir_all(&home).unwrap();
+    for skill in ["first", "second", "third"] {
+        seed_installed_skill(&home, skill, "v1");
+    }
+    seed_dotagents_files(
+        &home,
+        "version = 1\n\n[[skills]]\nname = \"first\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"second\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"third\"\nsource = \"o/r\"\nref = \"aaa\"\n",
+    );
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    let pinned = UpdateRequest {
+        ref_pin: Some("bbb".to_string()),
+        ..confirmed_request(&rt, "third", InstallMethod::Dotagents)
+    };
+    let requests = [
+        confirmed_request(&rt, "first", InstallMethod::Dotagents),
+        confirmed_request(&rt, "second", InstallMethod::Dotagents),
+        pinned,
+    ];
+    let edited = dir_of(&home, "first").join("SKILL.md");
+
+    let outcome = ops::update_all(&rt, &ctx(), &requests, |skill, _| {
+        if skill.0 == "first" {
+            std::fs::write(&edited, "my edit").unwrap();
+        }
+    })
+    .unwrap();
+
+    assert_eq!(
+        outcome.errors.keys().collect::<Vec<_>>(),
+        ["third"],
+        "{:?}",
+        outcome.errors
+    );
+    assert_eq!(
+        spawner.recorded.lock().unwrap().len(),
+        1,
+        "only the first install ran"
+    );
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my edit");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Hands out ids like `FakeIds`, and writes `text` to `file` when id number
+/// `on` (from 0) is asked for: a save that lands while an update is under way.
+struct WriteOnAnId {
+    ids: FakeIds,
+    asked: std::sync::atomic::AtomicUsize,
+    on: usize,
+    file: PathBuf,
+    text: String,
+}
+
+impl WriteOnAnId {
+    fn port(on: usize, file: &std::path::Path, text: &str) -> Arc<Self> {
+        Arc::new(WriteOnAnId {
+            ids: FakeIds::default(),
+            asked: std::sync::atomic::AtomicUsize::new(0),
+            on,
+            file: file.to_path_buf(),
+            text: text.to_string(),
+        })
+    }
+}
+
+impl skill_studio_core::ports::IdSource for WriteOnAnId {
+    fn next_event_id(&self) -> skill_studio_core::identity::EventId {
+        if self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == self.on {
+            std::fs::create_dir_all(self.file.parent().unwrap()).unwrap();
+            std::fs::write(&self.file, &self.text).unwrap();
+        }
+        self.ids.next_event_id()
+    }
+}
+
+/// Flow: a confirmed dotagents update in a project. Between listing the
+/// folders the install rewrites and starting it, `agents.toml` gains another
+/// skill, as a branch switch does. Expectation: no install; the newly
+/// declared skill's folder is untouched. Failure: the install reads the new
+/// file and rewrites a folder that was neither compared nor backed up.
+#[test]
+fn a_dotagents_install_does_not_run_when_agents_toml_changed_after_its_folders_were_listed() {
+    let home = unique_temp_dir("update_dotagents_confirmed_manifest_changed");
+    std::fs::create_dir_all(&home).unwrap();
+    for skill in ["delta", "other", "extra"] {
+        seed_installed_skill(&home, skill, "v1");
+    }
+    seed_dotagents_files(&home, DECLARED_TOML);
+    let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+    let mut rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    let request = confirmed_request(&rt, "other", InstallMethod::Dotagents);
+    // The update's own id is asked for right after `agents.toml` is read.
+    rt.ports.ids = WriteOnAnId::port(
+        0,
+        &home.join(".agents/agents.toml"),
+        &format!("{DECLARED_TOML}\n[[skills]]\nname = \"extra\"\nsource = \"o/r\"\n"),
+    );
+
+    let error = ops::update(&rt, &ctx(), &request).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::StaleProposal);
+    assert_eq!(spawner.recorded.lock().unwrap().len(), 0);
+    let extra = std::fs::read_to_string(dir_of(&home, "extra").join("SKILL.md")).unwrap();
+    assert!(extra.contains("Body at v1"), "{extra}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Update all on two skills.sh skills, which share one `npx skills
+/// update`. While the second is still being backed up, the user saves an
+/// edit to the first, or makes a copy of it in Claude Code's folder.
+/// Expectation: the first is left out of the command and what the user
+/// wrote stays; the second updates. Failure: the first was checked too
+/// early, or against an old list of folders, so the command replaces
+/// something its backup does not hold.
+#[test]
+fn update_all_leaves_out_a_skill_changed_while_the_rest_of_the_batch_was_prepared() {
+    for written in [".agents/skills/one/SKILL.md", ".claude/skills/one/SKILL.md"] {
+        let home = unique_temp_dir("update_all_confirmed_late_change");
+        std::fs::create_dir_all(&home).unwrap();
+        seed_installed_skill(&home, "one", "v1");
+        seed_installed_skill(&home, "two", "v1");
+        let spawner = Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"));
+        let mut rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+        let requests =
+            ["one", "two"].map(|skill| confirmed_request(&rt, skill, InstallMethod::SkillsSh));
+        let file = home.join(written);
+        rt.ports.ids = WriteOnAnId::port(1, &file, "my edit");
+
+        let outcome = ops::update_all(&rt, &ctx(), &requests, |_, _| {}).unwrap();
+
+        assert_eq!(
+            outcome.errors.keys().collect::<Vec<_>>(),
+            ["one"],
+            "{written}: {:?}",
+            outcome.errors
+        );
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "my edit",
+            "{written}"
+        );
+        let two = std::fs::read_to_string(dir_of(&home, "two").join("SKILL.md")).unwrap();
+        assert!(two.contains("Body at v2"), "{written}: {two}");
+        let commands = spawner.recorded.lock().unwrap();
+        assert_eq!(commands.len(), 1, "{written}");
+        assert!(
+            !commands[0].0.contains(&"one".to_string()),
+            "{written}: {:?}",
+            commands[0].0
+        );
+        drop(commands);
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Saves an edit to `edited` once the update's new files are staged beside
+/// the skill, and never cancels.
+struct SaveWhenTheNewFilesAreStaged {
+    skills_root: PathBuf,
+    edited: PathBuf,
+    saved: std::sync::atomic::AtomicBool,
+}
+
+impl CancelToken for SaveWhenTheNewFilesAreStaged {
+    fn is_cancelled(&self) -> bool {
+        let staged = std::fs::read_dir(&self.skills_root)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                std::fs::read_to_string(entry.path().join("SKILL.md"))
+                    .is_ok_and(|text| text.contains("Body at v2"))
+            });
+        if staged && !self.saved.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            std::fs::write(&self.edited, "my edit").unwrap();
+        }
+        false
+    }
+}
+
+/// Flow: a confirmed update that Skill Studio writes itself (`Copy`): the
+/// new files are staged, then swapped in. The user saves an edit once they
+/// are staged. Expectation: no swap; the edit stays. Failure: the folder
+/// was last checked before staging, so the swap replaces the edit.
+#[test]
+fn a_copy_update_does_not_swap_over_an_edit_saved_while_its_files_were_staged() {
+    let home = unique_temp_dir("update_copy_confirmed_late_edit");
+    std::fs::create_dir_all(&home).unwrap();
+    seed_installed_skill(&home, "delta", "v1");
+    let rt = runtime_for(&home, "v2");
+    let request = UpdateRequest {
+        expected_folders: confirmed_request(&rt, "delta", InstallMethod::Copy).expected_folders,
+        ..copy_request("delta", "v2")
+    };
+    let edited = dir_of(&home, "delta").join("SKILL.md");
+    let mut context = ctx();
+    context.cancel = Arc::new(SaveWhenTheNewFilesAreStaged {
+        skills_root: home.join(UNIVERSAL_ROOT_RELATIVE),
+        edited: edited.clone(),
+        saved: std::sync::atomic::AtomicBool::new(false),
+    });
+
+    let error = ops::update(&rt, &context, &request).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::StaleProposal);
+    assert_eq!(std::fs::read_to_string(&edited).unwrap(), "my edit");
     std::fs::remove_dir_all(&home).ok();
 }

@@ -10,10 +10,15 @@ use std::sync::Arc;
 
 use proptest::prelude::*;
 
-use skill_studio_core::dto::{EventDto, ListEventsRequest, RestoreCapability, RestoreRequest};
+use skill_studio_core::dto::{
+    EventDto, InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest,
+    ParkRequest, RestoreCapability, RestoreRequest, ScanRequest, UnparkRequest,
+};
 use skill_studio_core::events::{EventDraft, EventKind};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{AgentId, EventId, SkillName};
+use skill_studio_core::identity::{
+    AgentId, EventId, RootKind, RootScope, SkillDestination, SkillName,
+};
 use skill_studio_core::ops;
 use skill_studio_core::ops_materialize::{
     self as ops_materialize, convert_root_then_turn_off, ConvertThenTurnOffRequest,
@@ -23,7 +28,7 @@ use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 use skill_studio_core::{CoreError, ErrorCode};
-use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
+use skill_studio_host::{fail_next_converted_skill_off, FileLease, RealFs, SqliteHistoryOpener};
 
 fn runtime(home: &Path) -> Runtime {
     runtime_with_projects(home, &[])
@@ -121,6 +126,13 @@ fn events(rt: &Runtime) -> Vec<EventDto> {
         },
     )
     .unwrap()
+}
+
+fn event_of(rt: &Runtime, kind: &str) -> EventDto {
+    events(rt)
+        .into_iter()
+        .find(|event| event.kind == kind)
+        .unwrap_or_else(|| panic!("no {kind} row"))
 }
 
 fn undo(rt: &Runtime, id: &EventId) -> Result<EventId, CoreError> {
@@ -251,6 +263,422 @@ fn record_removed_link(rt: &Runtime, id: &str, link: &Path, parent: Option<&Path
             None,
         )
         .unwrap();
+}
+
+/// If clearing the off mark fails inside the Undo finish commit, the restore
+/// row must stay unfinished. A store that finishes first and clears the mark
+/// afterward would leave Activity done while the skill stayed off.
+#[test]
+fn a_failed_off_mark_clear_leaves_the_undo_unfinished() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let turn_off = event_of(&rt, "unlink_harness").id;
+
+    let failed = {
+        let _fail = fail_next_converted_skill_off();
+        undo(&rt, &turn_off)
+    };
+    assert!(
+        failed
+            .unwrap_err()
+            .message
+            .contains("injected converted-skill off-mark failure"),
+        "expected the injected off-mark failure"
+    );
+    assert_eq!(
+        event_of(&rt, "restore").status,
+        "pending",
+        "the restore row finished even though clearing the off mark failed"
+    );
+    let off = skills_off(&rt, &root);
+    assert!(
+        off.iter().any(|name| name == "alpha"),
+        "the off mark was cleared even though the write failed: {off:?}"
+    );
+}
+
+fn skills_off(rt: &Runtime, root: &Path) -> Vec<String> {
+    let store = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadIfExists)
+        .unwrap()
+        .unwrap();
+    skill_studio_core::ports::HistoryStore::converted_skills_off(store.as_ref(), root).unwrap()
+}
+
+/// A link added to the converted folder that the shared folder lacks would
+/// be lost by going back to the whole-folder link, so Undo refuses, even
+/// with force, and names it.
+#[test]
+fn undoing_a_conversion_keeps_a_link_added_since() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    ops_materialize::convert_root(
+        &rt,
+        &ctx(),
+        &ops_materialize::ConvertRootRequest {
+            root: root.clone(),
+            harness: AgentId::parse("claude-code").unwrap(),
+        },
+    )
+    .unwrap();
+    let own = home.join("code/own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::os::unix::fs::symlink(&own, root.join("own")).unwrap();
+
+    let refused = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: event_of(&rt, "explode_shared_dir").id,
+            force: true,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, ErrorCode::Unsupported);
+    assert!(refused.message.contains("own"), "{}", refused.message);
+    assert_eq!(link_text(&root.join("own")), Some(own));
+}
+
+fn install_universal_copy(rt: &Runtime, skill: &str) {
+    ops::install(
+        rt,
+        &ctx(),
+        &InstallRequest {
+            skill: SkillName(skill.into()),
+            method: InstallMethod::Copy,
+            scope: RootScope::Global,
+            harnesses: vec![AgentId::from("universal")],
+            files: vec![InstallFile {
+                relative_path: PathBuf::from("SKILL.md"),
+                contents: format!("---\nname: {skill}\ndescription: d\n---\n").into_bytes(),
+                mode: None,
+            }],
+            source: None,
+            trust_identity: None,
+            trust_confirmed: false,
+            allow_reported_source: false,
+            save_as_preference: false,
+            link_mode: InstallLinkMode::Link,
+            destination: SkillDestination::Universal,
+        },
+    )
+    .unwrap();
+}
+
+/// A skill installed into the shared folder after Claude Code's folder was
+/// split into one link per skill reaches Claude Code when that install
+/// finishes, and the skill turned off for Claude Code stays off. A real
+/// folder the user keeps in the split folder stays as it is, and a link an
+/// outside `npx skills update` puts back for the turned-off skill is taken
+/// out again. Once that folder is gone and the skill is back on, the split
+/// still undoes to the one whole-folder link without force, but not while
+/// the user's own link to a missing checkout is in it.
+#[test]
+fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_stays_off() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let own = root.join("own");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), "mine").unwrap();
+
+    install_universal_copy(&rt, "delta");
+
+    assert_eq!(
+        link_text(&root.join("delta")),
+        Some(PathBuf::from("../../.agents/skills/delta"))
+    );
+    assert_eq!(link_text(&root.join("alpha")), None);
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+    assert_eq!(
+        std::fs::read_to_string(own.join("SKILL.md")).unwrap(),
+        "mine"
+    );
+    let row = event_of(&rt, "reconcile_add_link");
+    assert_eq!(row.skill.0, "delta");
+    assert_eq!(row.restore, RestoreCapability::NoInverse);
+
+    std::os::unix::fs::symlink("../../.agents/skills/alpha", root.join("alpha")).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
+
+    std::fs::remove_dir_all(&own).unwrap();
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    let mine = root.join("mine");
+    std::os::unix::fs::symlink("../../code/missing", &mine).unwrap();
+    let conversion = event_of(&rt, "explode_shared_dir").id;
+    assert!(undo(&rt, &conversion).is_err());
+    assert_eq!(link_text(&mine), Some(PathBuf::from("../../code/missing")));
+    std::fs::remove_file(&mine).unwrap();
+    undo(&rt, &conversion).unwrap();
+    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
+    assert!(root.join("delta/SKILL.md").is_file());
+}
+
+/// Parking an agent's own copy in a split folder must leave that name empty
+/// through reconcile, so Unpark can put the copy back. Without the park
+/// reservation, reconcile would fill the vacated path with a link to the
+/// shared skill and Unpark would refuse.
+#[test]
+fn parking_an_agent_copy_keeps_the_split_slot_empty_through_reconcile() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+        })
+        .expect("agent own copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "reconcile must leave the parked agent slot empty"
+    );
+    assert!(
+        events(&rt)
+            .iter()
+            .all(|row| row.kind != "reconcile_add_link" || row.skill.0 != "beta"),
+        "reconcile must not add a shared link over a parked agent copy"
+    );
+
+    // An outside update that recreates the shared link must be cleared too.
+    std::os::unix::fs::symlink("../../.agents/skills/beta", &agent_beta).unwrap();
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "reconcile must remove a shared link that fills a parked slot"
+    );
+
+    // Turn alpha back on so the park is the only reason undo of the split
+    // must refuse.
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    let conversion = event_of(&rt, "explode_shared_dir").id;
+    let refuse = undo(&rt, &conversion).unwrap_err();
+    assert_eq!(refuse.code, ErrorCode::Unsupported);
+    assert!(
+        refuse.message.contains("parked"),
+        "undo of the split must refuse while a copy is parked: {}",
+        refuse.message
+    );
+
+    let parked = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Parked)
+        })
+        .expect("parked beta");
+    ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked.id,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(agent_beta.join("SKILL.md")).unwrap(),
+        "---\nname: beta\ndescription: agent own\n---\nown\n"
+    );
+}
+
+/// When Claude's config lives outside `~/.claude` (`CLAUDE_CONFIG_DIR`), park
+/// still writes the catalog spelling `.claude/skills` into the origin
+/// marker. Reconcile must resolve that through the custom agent home so it
+/// keeps the parked slot empty instead of linking the shared skill back.
+#[test]
+fn parking_keeps_a_custom_claude_home_slot_empty_through_reconcile() {
+    let home = unique_temp_dir("materialize-custom-claude");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let claude_home = home.join("custom-claude");
+    for name in ["alpha", "beta"] {
+        let dir = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(&claude_home).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", claude_home.join("skills")).unwrap();
+    let rt = runtime_with_projects_and_agent_homes(&home, &[], &[(".claude", claude_home.clone())]);
+    let root = claude_home.join("skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: root.join("alpha"),
+            root: root.clone(),
+            shared_root: home.join(".agents/skills"),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "global".into(),
+            project_path: None,
+        },
+    )
+    .unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found
+                .deployments
+                .into_iter()
+                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+        })
+        .expect("agent own copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "custom Claude home park must stay empty through reconcile"
+    );
+}
+
+/// A park from a project under the home must stay reserved when a later
+/// write selects a different project: reconcile still visits the converted
+/// folder (it sits under home) and must match the park origin marker, not
+/// only the currently selected projects.
+#[test]
+fn a_project_park_stays_empty_when_another_project_is_selected() {
+    let home = unique_temp_dir("materialize-project-park");
+    std::fs::create_dir_all(&home).unwrap();
+    let home = std::fs::canonicalize(home).unwrap();
+    let project_a = home.join("code/a");
+    let project_b = home.join("code/b");
+    for project in [&project_a, &project_b] {
+        std::fs::create_dir_all(project.join(".git")).unwrap();
+    }
+    for name in ["alpha", "beta"] {
+        let dir = project_a.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(project_a.join(".claude")).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", project_a.join(".claude/skills")).unwrap();
+
+    let rt = runtime_with_projects(&home, std::slice::from_ref(&project_a));
+    let root = project_a.join(".claude/skills");
+    convert_root_then_turn_off(
+        &rt,
+        &ctx(),
+        &ConvertThenTurnOffRequest {
+            deployment_path: root.join("alpha"),
+            root: root.clone(),
+            shared_root: project_a.join(".agents/skills"),
+            skill: SkillName("alpha".into()),
+            harness: AgentId::parse("claude-code").unwrap(),
+            deployment_id: "test:alpha".into(),
+            scope: "project".into(),
+            project_path: Some(project_a.clone()),
+        },
+    )
+    .unwrap();
+
+    let agent_beta = root.join("beta");
+    std::fs::remove_file(&agent_beta).unwrap();
+    std::fs::create_dir_all(&agent_beta).unwrap();
+    std::fs::write(
+        agent_beta.join("SKILL.md"),
+        "---\nname: beta\ndescription: agent own\n---\nown\n",
+    )
+    .unwrap();
+    let agent_copy = ops::scan(&rt, &ctx(), &ScanRequest::default())
+        .unwrap()
+        .skills
+        .into_iter()
+        .find(|found| found.name.0 == "beta")
+        .and_then(|found| {
+            found.deployments.into_iter().find(|d| {
+                d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap())
+                    && d.path.starts_with(&project_a)
+            })
+        })
+        .expect("project agent copy of beta");
+    ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: agent_copy.id,
+        },
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&agent_beta).is_err());
+
+    // A write that only selects project B still reconciles project A's
+    // converted folder (it lives under home) and must not refill the park.
+    let other = runtime_with_projects(&home, std::slice::from_ref(&project_b));
+    ops_materialize::reconcile(&other, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(&agent_beta).is_err(),
+        "another project's write must not link over a parked project copy"
+    );
 }
 
 /// What stands at one name in the split folder before the pass.

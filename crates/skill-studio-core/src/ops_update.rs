@@ -2619,3 +2619,75 @@ fn update_all_body(
         not_run,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::ProjectRef;
+
+    /// `update_cli_args_and_cwd_builds_skills_update_or_dotagents_install_and_never_dotagents_add`:
+    /// table test over {global, project} x {`SkillsSh`, `Dotagents`}. Fails
+    /// if dotagents ever goes back to `add`, which breaks on repos whose
+    /// marketplace lists `"source": "./"`, or if the project scope loses its
+    /// `--project` flag or its cwd.
+    #[test]
+    fn update_cli_args_and_cwd_builds_skills_update_or_dotagents_install_and_never_dotagents_add() {
+        let skill = SkillName("alpha".to_string());
+        let project = RootScope::Project(ProjectRef(PathBuf::from("/proj")));
+
+        type Case<'a> = (
+            &'a str,
+            InstallMethod,
+            &'a RootScope,
+            Vec<&'a str>,
+            Option<PathBuf>,
+        );
+        let cases: Vec<Case> = vec![
+            (
+                "skills.sh global",
+                InstallMethod::SkillsSh,
+                &RootScope::Global,
+                vec![
+                    crate::skills_cli_agents::SKILLS_CLI_PACKAGE,
+                    "update",
+                    "alpha",
+                    "--global",
+                ],
+                None,
+            ),
+            (
+                "skills.sh project",
+                InstallMethod::SkillsSh,
+                &project,
+                vec![
+                    crate::skills_cli_agents::SKILLS_CLI_PACKAGE,
+                    "update",
+                    "alpha",
+                    "--project",
+                ],
+                Some(PathBuf::from("/proj")),
+            ),
+            (
+                "dotagents global",
+                InstallMethod::Dotagents,
+                &RootScope::Global,
+                vec!["-y", "@sentry/dotagents", "install"],
+                None,
+            ),
+            (
+                "dotagents project",
+                InstallMethod::Dotagents,
+                &project,
+                vec!["-y", "@sentry/dotagents", "--project", "install"],
+                Some(PathBuf::from("/proj")),
+            ),
+        ];
+
+        for (label, method, scope, expected_args, expected_cwd) in cases {
+            let (args, cwd) = update_cli_args_and_cwd(method, std::slice::from_ref(&skill), scope);
+            let expected_args: Vec<String> = expected_args.into_iter().map(String::from).collect();
+            assert_eq!(args, expected_args, "{label}: argv");
+            assert_eq!(cwd, expected_cwd, "{label}: cwd");
+        }
+    }
+}

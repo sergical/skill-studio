@@ -2076,10 +2076,44 @@ pub(crate) fn backed_up_files(
 mod tests {
     use super::*;
 
+    #[test]
+    fn turn_on_refuses_comment_only_anchor_or_overrides_external_negation() {
+        assert!(with_lines_restored(
+            "unrelated\n# header\n/skills/foo\n!/skills/foo/\n",
+            "unrelated\n!/skills/*/\n# header\n",
+            &["/skills/foo".to_string()],
+        )
+        .is_err());
+        assert!(with_lines_restored(
+            "# header\n/skills/foo\n!/skills/foo/\n",
+            "!/skills/*/\n# header\n",
+            &["/skills/foo".to_string()],
+        )
+        .is_err());
+    }
+
     fn restore_line(original: &str, current: &str, line: &str) -> String {
         with_lines_restored(original, current, &[line.to_string()])
             .unwrap()
             .unwrap_or_else(|| current.to_string())
+    }
+
+    fn big_ignore_file(lines: usize) -> String {
+        let others: Vec<String> = (0..lines).map(|i| format!("/skills/other-{i}")).collect();
+        format!("/skills/foo\n{}\n", others.join("\n"))
+    }
+
+    /// Flow: a 50k-line ignore file where most lines differ from the backup.
+    /// Expectation: the merge is refused and names the missing line. Failure:
+    /// a table of billions of cells is allocated.
+    #[test]
+    fn a_large_ignore_file_changed_too_much_is_refused() {
+        let original = big_ignore_file(50_000);
+        let changed: Vec<String> = (0..50_000).map(|i| format!("# changed {i}")).collect();
+        let current = changed.join("\n") + "\n";
+        let err =
+            with_lines_restored(&original, &current, &["/skills/foo".to_string()]).unwrap_err();
+        assert_eq!(err, ["/skills/foo"]);
     }
 
     /// Flow: the backup has `/skills/foo` then `!/skills/foo/`, and the file

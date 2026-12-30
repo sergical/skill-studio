@@ -5,40 +5,52 @@
 //! that off, so a new file needs a `mod` line below. Run one file with
 //! `cargo test --workspace --all-features <file name>::`.
 //!
-//! `dry_run_fs` sets the file permission mask, so it stays a program of its own.
+//! `codex_adapter` sets a process-wide environment variable and `dry_run_fs` the
+//! file permission mask, so each stays a program of its own.
 
 #![allow(clippy::unwrap_used)]
 
+mod agent_off;
 mod agent_switch;
 mod ancestor_holds_scope;
 mod architecture;
 mod cli_mcp_parity;
 mod confine_properties;
+mod diagnosis_golden;
 mod discard_copy;
 mod doctor;
+mod doctor_readonly;
+mod frontmatter_compatibility;
 mod frontmatter_repair_properties;
 mod fsops;
+mod independent_copy;
 mod install;
 mod invocation_edit_properties;
 mod journal;
 mod legacy_registry_spelling;
+mod local_edits_mtime;
 mod lock_file_properties;
 mod materialize;
 mod name_and_source_properties;
+mod native_switches;
 mod pack_actions;
 mod pack_export;
 mod pack_list;
+mod park_and_unpark;
 mod park_any_copy;
 mod park_install_aware;
 mod real_home_shapes;
+mod registry_write;
 mod remove;
 mod repair_and_restore;
+mod scan_golden;
 mod scan_work_count;
 mod scope_configured_roots;
 mod sha256_properties;
 mod skill_links_corpus;
 mod skill_links_properties;
 mod skills_cli_contract;
+mod split;
 mod split_copy_update;
 mod tree_hash_git_parity;
 mod update;
@@ -55,7 +67,7 @@ fn every_test_file_is_listed() {
         .filter_map(|entry| {
             let name = entry.unwrap().file_name().into_string().unwrap();
             let name = name.strip_suffix(".rs")?.to_owned();
-            let elsewhere: &[&str] = &["dry_run_fs", "integration"];
+            let elsewhere: &[&str] = &["codex_adapter", "dry_run_fs", "integration"];
             (!elsewhere.contains(&name.as_str()) && !listed.contains(&format!("mod {name};")))
                 .then_some(name)
         })

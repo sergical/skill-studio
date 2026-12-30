@@ -558,3 +558,77 @@ fn newest_modified(fs: &dyn ScopeFs, dir: &Path) -> Option<chrono::DateTime<chro
     }
     newest
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::FixtureBuilder;
+
+    const INSTALLED_AT: &str = "2026-01-01T00:00:00.000Z";
+    const SKILL_MD: &[u8] = b"---\nname: write-tests\n---\nBody\n";
+
+    /// A lock file recording `hash` for `write-tests`.
+    fn lock_with_hash(hash: &str) -> SkillLockFile {
+        let mut skills = HashMap::new();
+        skills.insert(
+            "write-tests".to_string(),
+            InstalledSkillEntry {
+                source: "owner/repo".into(),
+                source_type: "github".into(),
+                source_url: "https://github.com/owner/repo".into(),
+                skill_path: None,
+                skill_folder_hash: hash.into(),
+                installed_at: INSTALLED_AT.into(),
+                updated_at: INSTALLED_AT.into(),
+                extra: serde_json::Map::new(),
+            },
+        );
+        SkillLockFile { version: 3, skills }
+    }
+
+    /// The hash `npx skills` would have recorded for an untouched install.
+    fn installed_hash() -> String {
+        let fs = FixtureBuilder::new()
+            .file("/skill/SKILL.md", SKILL_MD)
+            .build_fs();
+        crate::tree_hash::tree_hash(&fs, Path::new("/skill")).unwrap()
+    }
+
+    #[test]
+    fn one_changed_byte_reads_as_edited_or_update_overwrites_silently() {
+        let fs = FixtureBuilder::new()
+            .file("/skill/SKILL.md", b"---\nname: write-tests\n---\nBody!\n")
+            .build_fs();
+        let lock = lock_with_hash(&installed_hash());
+        assert_eq!(
+            local_edits(&fs, &lock, "write-tests", Path::new("/skill")),
+            LocalEdits::Edited
+        );
+    }
+
+    #[test]
+    fn an_added_file_reads_as_edited_or_update_deletes_it_silently() {
+        let fs = FixtureBuilder::new()
+            .file("/skill/SKILL.md", SKILL_MD)
+            .file("/skill/notes.md", b"mine\n")
+            .build_fs();
+        let lock = lock_with_hash(&installed_hash());
+        assert_eq!(
+            local_edits(&fs, &lock, "write-tests", Path::new("/skill")),
+            LocalEdits::Edited
+        );
+    }
+
+    #[test]
+    fn an_edit_beside_litter_still_reads_as_edited_or_the_ignore_hides_real_edits() {
+        let fs = FixtureBuilder::new()
+            .file("/skill/SKILL.md", b"changed\n")
+            .file("/skill/.DS_Store", b"\0\0")
+            .build_fs();
+        let lock = lock_with_hash(&installed_hash());
+        assert_eq!(
+            local_edits(&fs, &lock, "write-tests", Path::new("/skill")),
+            LocalEdits::Edited
+        );
+    }
+}

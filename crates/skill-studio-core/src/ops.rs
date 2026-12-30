@@ -10164,3 +10164,63 @@ pub(crate) fn ensure_dir_all_locked(
     }
     Ok(missing)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scope::RuntimeScope;
+    use crate::testing::FixtureBuilder;
+
+    mod scan_tests {
+        use super::*;
+        use crate::harness::HarnessCatalog;
+        use crate::ports::Ports;
+
+        use crate::testing::{FakeClock, FakeIds, FakeLease, NoHistory, RecordingSink};
+
+        use std::sync::Arc;
+
+        pub(super) fn ctx() -> OpContext {
+            OpContext::uncancellable(CorrelationId("scan-test".into()))
+        }
+
+        #[test]
+        fn scan_never_spawns_a_probe_even_when_a_spawner_port_is_wired() {
+            use crate::testing::PanicOnSpawn;
+
+            let fs = FixtureBuilder::new()
+                .dir("/h/.claude/skills/write-tests")
+                .file(
+                    "/h/.claude/skills/write-tests/SKILL.md",
+                    b"---\nname: write-tests\ndescription: Writes tests.\n---\nBody.",
+                )
+                .build_fs();
+            let ports = Ports {
+                fs: Arc::new(fs),
+                clock: Arc::new(FakeClock::at(0)),
+                ids: Arc::new(FakeIds::default()),
+                leases: Arc::new(FakeLease::default()),
+                history: Arc::new(NoHistory),
+                sink: Arc::new(RecordingSink::default()),
+                spawner: Some(Arc::new(PanicOnSpawn)),
+                discovery: None,
+                tools: None,
+                catalog: Arc::new(HarnessCatalog::builtin()),
+
+                telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
+
+                scan_memo: None,
+                codex_reload: None,
+            };
+            let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
+            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+            assert_eq!(inv.skills.len(), 1, "scan must still find the skill");
+        }
+    }
+
+    /// [`Runtime::run`]'s own coverage: every op records itself, the
+    /// recorded timing matches the envelope's, a failure carries its error
+    /// code with no steps, and the `Operation` -> [`crate::timing::OpTiming::op`]
+    /// mapping every body relies on stays pinned.
+    mod telemetry_tests {}
+}

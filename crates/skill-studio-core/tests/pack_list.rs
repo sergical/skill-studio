@@ -5,8 +5,11 @@ use std::sync::Arc;
 
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::ops;
-use skill_studio_core::pack::{skills_cli_folder_hash, PackShowRequest, SKILLS_CLI_STATE_ROOT};
-use skill_studio_core::ports::{Ports, Runtime};
+use skill_studio_core::pack::{
+    skills_cli_folder_hash, PackListRequest, PackRemote, PackReport, PackShowRequest, RemoteError,
+    RemotePack, RemoteState, SKILLS_CLI_STATE_ROOT,
+};
+use skill_studio_core::ports::{CancelToken, Ports, Runtime};
 use skill_studio_core::scope::ProjectSelection;
 use skill_studio_core::testing::golden::{ctx, scope_for};
 use skill_studio_core::testing::{
@@ -15,6 +18,19 @@ use skill_studio_core::testing::{
 
 const SKILL: &[u8] = b"---\nname: s\ndescription: A test skill.\n---\nBody.\n";
 const WRONG_TREE: &str = "0000000000000000000000000000000000000000";
+
+struct PanicRemote;
+
+impl PackRemote for PanicRemote {
+    fn fetch(
+        &self,
+        _: &str,
+        _: Option<&str>,
+        _: &dyn CancelToken,
+    ) -> Result<RemotePack, RemoteError> {
+        panic!("pack_list without remote must not reach the network");
+    }
+}
 
 fn skill(fixture: FixtureBuilder, folder: &str) -> FixtureBuilder {
     fixture
@@ -99,6 +115,33 @@ fn runtime() -> Runtime {
         PathBuf::from("/home/.local/state/skills"),
     );
     Runtime::new(&scope, ports).unwrap()
+}
+
+fn list(project_path: Option<&str>) -> PackReport {
+    ops::pack_list(
+        &runtime(),
+        &ctx(),
+        &PackListRequest {
+            project_path: project_path.map(PathBuf::from),
+            remote: false,
+        },
+        Some(&PanicRemote),
+    )
+    .unwrap()
+}
+
+#[test]
+fn pack_list_without_remote_runs_no_process_and_no_network_or_panics() {
+    let report = list(None);
+    assert!(report
+        .packs
+        .iter()
+        .all(|p| p.remote == RemoteState::NotChecked && p.new_upstream.is_empty()));
+    assert!(
+        report.summary.contains("upstream not checked"),
+        "{}",
+        report.summary
+    );
 }
 
 #[test]

@@ -446,3 +446,169 @@ pub fn propose_repair(
     }
     Ok((proposed, reason))
 }
+
+#[cfg(test)]
+mod tests {
+
+    use super::*;
+    #[test]
+    fn refuses_content_that_already_parses() {
+        let content = "---\nname: ok\ndescription: fine\n---\nBody.\n";
+        assert!(propose_colon_scalar_repair(content).is_err());
+    }
+
+    #[test]
+    fn refuses_content_with_no_fence() {
+        assert!(propose_colon_scalar_repair("no frontmatter here").is_err());
+    }
+
+    const CONFLICT: &str = "---\nname: sample\ndescription: d\n# keep me\ndisable-model-invocation: true\nuser-invocable: false\nlicense: MIT\n---\nBody.\n";
+
+    /// Flow: the folder name itself breaks the naming rule. Expect: no
+    /// proposal. Failure: the fix writes an invalid name or renames a folder.
+    #[test]
+    fn name_repair_is_refused_when_the_folder_name_is_invalid() {
+        let content = "---\nname: sample\ndescription: d\n---\n";
+        for kind in [
+            FrontmatterRepairKind::NameMismatch,
+            FrontmatterRepairKind::NameFormat,
+        ] {
+            assert!(propose_repair(kind, content, "Bad_Folder", None).is_err());
+        }
+    }
+
+    /// Flow: the name already matches. Expect: no proposal. Failure: a no-op
+    /// rewrite is offered as a fix.
+    #[test]
+    fn name_repair_is_refused_when_the_violation_is_absent() {
+        let content = "---\nname: sample\ndescription: d\n---\n";
+        assert!(
+            propose_repair(FrontmatterRepairKind::NameMismatch, content, "sample", None).is_err()
+        );
+    }
+
+    /// Flow: the conflict key has no inline value and an indented `true`
+    /// below it. Expect: refused. Failure: the orphaned `  true` folds into
+    /// `description` and the repair is offered.
+    #[test]
+    fn conflict_repair_is_refused_when_the_key_value_continues_on_an_indented_line() {
+        let content = "---\nname: sample\ndescription: d\ndisable-model-invocation:\n  true\nuser-invocable: false\n---\nBody.\n";
+        let error = propose_repair(
+            FrontmatterRepairKind::InvocationConflict,
+            content,
+            "sample",
+            Some(InvocationConflictChoice::ModelOnly),
+        )
+        .unwrap_err();
+        assert!(error.contains("disable-model-invocation"), "{error}");
+    }
+
+    /// Flow: a block `description: |` sits above the removed key. Expect: its
+    /// parsed value is unchanged after the fix. Failure: the rewrite alters
+    /// another key.
+    #[test]
+    fn conflict_repair_keeps_a_block_description_value_exactly() {
+        let content = "---\nname: sample\ndescription: |\n  line one\n  line two\ndisable-model-invocation: true\nuser-invocable: false\n---\nBody.\n";
+        let (proposed, _) = propose_repair(
+            FrontmatterRepairKind::InvocationConflict,
+            content,
+            "sample",
+            Some(InvocationConflictChoice::ModelOnly),
+        )
+        .unwrap();
+        let FrontmatterParseResult::Valid(parsed) = parse_frontmatter(&proposed) else {
+            panic!("proposal must parse");
+        };
+        assert_eq!(parsed.description.as_deref(), Some("line one\nline two\n"));
+    }
+
+    /// Flow: CRLF file with the conflict. Expect: remaining lines keep CRLF.
+    /// Failure: line endings change.
+    #[test]
+    fn conflict_repair_preserves_crlf_endings() {
+        let content = CONFLICT.replace('\n', "\r\n");
+        let (proposed, _) = propose_repair(
+            FrontmatterRepairKind::InvocationConflict,
+            &content,
+            "sample",
+            Some(InvocationConflictChoice::UserOnly),
+        )
+        .unwrap();
+        assert_eq!(proposed, content.replace("user-invocable: false\r\n", ""));
+    }
+
+    /// Flow: only one invocation key is set. Expect: no conflict proposal.
+    /// Failure: a fix is offered for a skill with nothing to fix.
+    #[test]
+    fn conflict_repair_is_refused_without_a_conflict() {
+        let content = "---\nname: sample\ndescription: d\nuser-invocable: false\n---\n";
+        assert!(propose_repair(
+            FrontmatterRepairKind::InvocationConflict,
+            content,
+            "sample",
+            Some(InvocationConflictChoice::UserOnly)
+        )
+        .is_err());
+    }
+
+    /// Flow: an escaped quote inside the name makes the line rewrite produce
+    /// broken YAML. Expect: no proposal. Failure: a fix that adds a YAML error
+    /// is offered.
+    #[test]
+    fn proposal_is_refused_when_the_result_would_still_violate() {
+        let content = "---\nname: \"a\\\"b\"\ndescription: d\n---\n";
+        assert!(
+            propose_repair(FrontmatterRepairKind::NameFormat, content, "sample", None).is_err()
+        );
+    }
+
+    /// Flow: the name value is followed by a tab and a comment. Expect: the
+    /// tab and comment survive the rewrite. Failure: the comment is lost or
+    /// glued to the name.
+    #[test]
+    fn name_repair_keeps_a_trailing_comment_after_a_tab() {
+        let content = "---\nname: Foo\t# keep\ndescription: d\n---\n";
+        let (proposed, _) =
+            propose_repair(FrontmatterRepairKind::NameFormat, content, "sample", None).unwrap();
+        assert_eq!(proposed, "---\nname: sample\t# keep\ndescription: d\n---\n");
+    }
+
+    #[test]
+    fn choosing_model_only_allows_the_other_multiline_key_or_refuses_a_safe_fix() {
+        let content = "---\nname: sample\ndescription: d\ndisable-model-invocation: true\nuser-invocable:\n  false\n---\nBody.\n";
+        let (proposed, _) = propose_repair(
+            FrontmatterRepairKind::InvocationConflict,
+            content,
+            "sample",
+            Some(InvocationConflictChoice::ModelOnly),
+        )
+        .unwrap();
+        assert!(!proposed.contains("disable-model-invocation"));
+        assert!(proposed.contains("user-invocable:\n  false"));
+        assert!(propose_repair(
+            FrontmatterRepairKind::InvocationConflict,
+            content,
+            "sample",
+            None
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn repair_preserves_extension_values_or_the_post_check_misses_an_anchor_change() {
+        let content = "---\nname: sample\ndescription: d\nx-default: &mode true\ndisable-model-invocation: true\nuser-invocable: &mode false\nx-agent: *mode\n---\nBody.\n";
+        let proposed =
+            propose_conflict_repair(content, "sample", InvocationConflictChoice::UserOnly).unwrap();
+        assert!(!violations_of("sample", &proposed)
+            .iter()
+            .any(|v| violation_is_invocation_conflict(v)));
+        let error = propose_repair(
+            FrontmatterRepairKind::InvocationConflict,
+            content,
+            "sample",
+            Some(InvocationConflictChoice::UserOnly),
+        )
+        .unwrap_err();
+        assert!(error.contains("another key"), "{error}");
+    }
+}

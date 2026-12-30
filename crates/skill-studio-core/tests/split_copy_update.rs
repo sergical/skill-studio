@@ -110,6 +110,53 @@ fn revision_of(path: &Path) -> Option<&'static str> {
     }
 }
 
+/// Flow: park the Codex copy (its folder moves away), then update. Expect
+/// the parked folder unchanged and nothing recreated at the Codex place,
+/// the other two at v2. Catches an update that writes into a parked copy's
+/// old place and turns the agent back on.
+#[test]
+fn update_leaves_a_parked_split_copy_untouched() {
+    let home = split_home("split_update_parked");
+    let parked = home.join(".agents/skills-parked/universal/gamma");
+    std::fs::create_dir_all(parked.parent().unwrap()).unwrap();
+    std::fs::rename(copy_of(&home, ".codex/skills"), &parked).unwrap();
+    let rt = runtime_with(&home, Arc::new(RealFs::new()));
+
+    let outcome = ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+
+    assert_eq!(outcome.updated.len(), 2, "{outcome:?}");
+    assert_eq!(revision_of(&parked), Some("v1"));
+    assert!(!copy_of(&home, ".codex/skills").exists());
+    assert_eq!(revision_of(&copy_of(&home, ".claude/skills")), Some("v2"));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: edit the pi copy after the split, then update. Expect the pi copy
+/// refused with a reason and keeping its edit, the other two at v2. Catches
+/// an update that overwrites a user's local edits.
+#[test]
+fn update_refuses_a_split_copy_with_local_edits_and_updates_the_rest() {
+    let home = split_home("split_update_edited");
+    let pi = copy_of(&home, ".pi/agent/skills");
+    std::fs::write(
+        pi.join("SKILL.md"),
+        b"---\nname: gamma\ndescription: mine\n---\nEdited.\n",
+    )
+    .unwrap();
+    let rt = runtime_with(&home, Arc::new(RealFs::new()));
+
+    let outcome = ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+
+    assert_eq!(outcome.updated.len(), 2, "{outcome:?}");
+    assert_eq!(outcome.refused.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.refused[0].0, pi);
+    assert!(std::fs::read_to_string(pi.join("SKILL.md"))
+        .unwrap()
+        .contains("Edited."));
+    assert_eq!(revision_of(&copy_of(&home, ".claude/skills")), Some("v2"));
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// The lock file `npx skills` left, with fields the update must not touch.
 fn lock_doc() -> serde_json::Value {
     serde_json::json!({
@@ -131,6 +178,11 @@ fn write_lock(home: &Path) {
         lock_doc().to_string(),
     )
     .unwrap();
+}
+
+fn read_lock(home: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(home.join(".agents/.skill-lock.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
 }
 
 /// Rewrites every `copies` row of the home registry through `edit`.
@@ -168,4 +220,415 @@ fn a_row_outside_the_agents_own_skill_folder_is_refused_and_not_written() {
     assert!(outcome.refused[0].1.contains("own skill folders"));
     assert_eq!(revision_of(&stray), Some("v1"));
     std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a same-name copy was installed from another repo (its row names a
+/// different source, or none) and its bytes still match its recorded hash.
+/// Expect it refused with a reason and untouched, the split copies updated,
+/// and the lock row left as is. Catches an Update that overwrites a copy of
+/// a different skill that only shares the name.
+#[test]
+fn a_same_name_copy_from_another_source_is_refused_and_not_overwritten() {
+    let home = split_home("split_update_other_source");
+    edit_rows(&home, |slot, row| match slot {
+        "pi" => row["split_source"] = serde_json::json!("other/repo"),
+        "codex" => {
+            row.as_object_mut().unwrap().remove("split_source");
+        }
+        _ => {}
+    });
+    let rt = runtime_with(&home, Arc::new(RealFs::new()));
+
+    let outcome = ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+
+    assert_eq!(outcome.updated.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.refused.len(), 2, "{outcome:?}");
+    assert_eq!(revision_of(&copy_of(&home, ".pi/agent/skills")), Some("v1"));
+    assert_eq!(revision_of(&copy_of(&home, ".codex/skills")), Some("v1"));
+    assert_eq!(revision_of(&copy_of(&home, ".claude/skills")), Some("v2"));
+    assert_eq!(read_lock(&home), lock_doc());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[path = "support/edit_on_read.rs"]
+mod edit_on_read;
+
+fn latest_update(rt: &Runtime) -> skill_studio_core::identity::EventId {
+    ops::list_events(
+        rt,
+        &ctx(),
+        &skill_studio_core::dto::ListEventsRequest::default(),
+    )
+    .unwrap()
+    .into_iter()
+    .find(|e| e.kind == "update")
+    .unwrap()
+    .id
+}
+
+#[test]
+fn split_update_then_undo_keeps_a_copy_edited_after_backup_or_overwrites_the_refused_edit() {
+    let home = split_home("split_refused_undo");
+    let path = copy_of(&home, ".claude/skills").join("SKILL.md");
+    let edited = skill_md("editor");
+    let fs = edit_on_read::EditOnRead {
+        path: path.clone(),
+        backups: home.join(".history/backups"),
+        bytes: edited.clone(),
+        reads: Default::default(),
+        crash_after: None,
+        after_v2: None,
+    };
+    let rt = runtime_with(&home, Arc::new(fs));
+    let outcome = ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+    assert_eq!(outcome.refused.len(), 1, "{outcome:?}");
+    assert_eq!(outcome.updated.len(), 2, "{outcome:?}");
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id: latest_update(&rt),
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        edited,
+        "Undo overwrote the refused edit"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn split_update_undo_refuses_an_edit_while_other_copies_finish_or_overwrites_user_bytes() {
+    let home = split_home("split_late_edit");
+    let path = copy_of(&home, ".claude/skills").join("SKILL.md");
+    let edited = skill_md("editor");
+    let fs = edit_on_read::EditOnRead {
+        path: path.clone(),
+        backups: home.join(".history/backups"),
+        bytes: edited.clone(),
+        reads: Default::default(),
+        crash_after: None,
+        after_v2: Some(path.clone()),
+    };
+    let rt = runtime_with(&home, Arc::new(fs));
+    assert_eq!(
+        ops::update_split_copies(&rt, &ctx(), &v2())
+            .unwrap()
+            .updated
+            .len(),
+        3
+    );
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        edited,
+        "late edit was not injected"
+    );
+    let error = ops::restore_event(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id: latest_update(&rt),
+            force: false,
+        },
+    )
+    .expect_err("Undo overwrote a late user edit");
+    assert_eq!(
+        error.code,
+        skill_studio_core::error::ErrorCode::DriftConflict
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), edited);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn split_update_undo_preserves_an_install_added_during_update_or_deletes_its_lock_row() {
+    let home = split_home("split_concurrent_install");
+    let mut installed = lock_doc();
+    installed["skills"]["other"] =
+        serde_json::json!({"source": "other/repo", "skillFolderHash": "other-hash"});
+    let fs = edit_on_read::EditOnRead {
+        path: home.join(".agents/.skill-lock.json"),
+        backups: home.join(".history/backups"),
+        bytes: serde_json::to_vec(&installed).unwrap(),
+        reads: Default::default(),
+        crash_after: None,
+        after_v2: Some(copy_of(&home, ".claude/skills").join("SKILL.md")),
+    };
+    let rt = runtime_with(&home, Arc::new(fs));
+    ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+    assert_eq!(
+        read_lock(&home)["skills"]["other"],
+        installed["skills"]["other"]
+    );
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id: latest_update(&rt),
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        read_lock(&home),
+        installed,
+        "Undo deleted another install's lock row"
+    );
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+fn history_row(
+    rt: &Runtime,
+    id: &skill_studio_core::identity::EventId,
+) -> skill_studio_core::events::EventRecord {
+    rt.ports
+        .history
+        .open(
+            &rt.scope,
+            skill_studio_core::ports::HistoryAccess::ReadIfExists,
+        )
+        .unwrap()
+        .unwrap()
+        .get(id)
+        .unwrap()
+        .unwrap()
+}
+
+#[test]
+fn split_update_failed_undo_force_preserves_intervening_files_and_metadata_or_discards_edits() {
+    let home = split_home("undo_displaced_retry");
+    let rt = runtime_with(&home, Arc::new(RealFs::new()));
+    ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+    let event_id = latest_update(&rt);
+    let failed_rt = runtime_with(
+        &home,
+        Arc::new(edit_on_read::EditOnRead {
+            path: home.join("unused"),
+            backups: home.join(".history/backups"),
+            bytes: vec![],
+            reads: Default::default(),
+            after_v2: None,
+            crash_after: Some("fail-undo-registry"),
+        }),
+    );
+    ops::restore_event(
+        &failed_rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id: event_id.clone(),
+            force: false,
+        },
+    )
+    .unwrap_err();
+    let mut edited_lock = read_lock(&home);
+    edited_lock["skills"]["gamma"]["source"] = serde_json::json!("edited/source");
+    std::fs::write(
+        home.join(".agents/.skill-lock.json"),
+        edited_lock.to_string(),
+    )
+    .unwrap();
+    let edited_path = copy_of(&home, ".claude/skills").join("SKILL.md");
+    std::fs::write(&edited_path, skill_md("editor")).unwrap();
+    let undo = ops::restore_event(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id: event_id.clone(),
+            force: true,
+        },
+    )
+    .unwrap();
+    let row = history_row(&rt, &undo.restore_event_id);
+    let displaced = &row.payload["displaced_data"];
+    assert_eq!(
+        displaced["inverse"]["lock_row_undo"]["previous"], edited_lock["skills"]["gamma"],
+        "Force discarded intervening lock edit"
+    );
+    let store = rt
+        .ports
+        .history
+        .open(
+            &rt.scope,
+            skill_studio_core::ports::HistoryAccess::ReadIfExists,
+        )
+        .unwrap()
+        .unwrap();
+    let backup = displaced["backup_dir"]
+        .as_str()
+        .expect("Force did not save displaced files");
+    let manifest = store.read_manifest(backup).unwrap();
+    let entry = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.original == edited_path.parent().unwrap())
+        .unwrap();
+    let files = store.read_backup_files(backup, &entry.relative).unwrap();
+    assert!(
+        files.iter().any(|file| file.bytes == skill_md("editor")),
+        "Force discarded intervening file edit"
+    );
+    assert_ne!(
+        row.backup_dir.as_deref(),
+        Some(backup),
+        "Redo and displaced data share an inconsistent snapshot"
+    );
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id: undo.restore_event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert!(ops::update_split_copies(&rt, &ctx(), &v2())
+        .unwrap()
+        .refused
+        .is_empty());
+    drop(store);
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+fn split_update_force_detects_metadata_edits_during_restore_or_loses_the_new_row(registry: bool) {
+    let home = split_home("force_metadata_race");
+    let rt = runtime_with(&home, Arc::new(RealFs::new()));
+    ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+    let event_id = latest_update(&rt);
+    let path = home.join(if registry {
+        ".agents/skill-studio.json"
+    } else {
+        ".agents/.skill-lock.json"
+    });
+    let mut edited: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    if registry {
+        for row in edited["copies"].as_object_mut().unwrap().values_mut() {
+            row["concurrent_edit"] = serde_json::json!(true);
+        }
+    } else {
+        edited["skills"]["gamma"]["concurrent_edit"] = serde_json::json!(true);
+    }
+    let race_rt = runtime_with(
+        &home,
+        Arc::new(edit_on_read::EditOnRead {
+            path: path.clone(),
+            backups: home.join(".history/backups"),
+            bytes: serde_json::to_vec(&edited).unwrap(),
+            reads: Default::default(),
+            after_v2: None,
+            crash_after: Some("edit-during-restore"),
+        }),
+    );
+    let error = ops::restore_event(
+        &race_rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id: event_id.clone(),
+            force: true,
+        },
+    )
+    .expect_err("Force overwrote metadata edited during folder restoration");
+    assert_eq!(
+        error.code,
+        skill_studio_core::error::ErrorCode::DriftConflict
+    );
+    let live: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(live, edited);
+    let undo = ops::restore_event(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::RestoreRequest {
+            event_id,
+            force: true,
+        },
+    )
+    .unwrap();
+    let row = history_row(&rt, &undo.restore_event_id);
+    let displaced = &row.payload["displaced_data"]["inverse"];
+    if registry {
+        assert!(displaced["registry_undo"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|edit| edit["previous"]["concurrent_edit"] == true));
+    } else {
+        assert_eq!(
+            displaced["lock_row_undo"]["previous"],
+            edited["skills"]["gamma"]
+        );
+    }
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn split_update_force_detects_lock_edits_during_restore_or_loses_the_new_row() {
+    split_update_force_detects_metadata_edits_during_restore_or_loses_the_new_row(false);
+}
+
+#[test]
+fn split_update_force_detects_registry_edits_during_restore_or_loses_the_new_row() {
+    split_update_force_detects_metadata_edits_during_restore_or_loses_the_new_row(true);
+}
+
+fn force_restore_rejects_non_object_copies(redo: bool) {
+    for invalid in [
+        serde_json::json!(null),
+        serde_json::json!([]),
+        serde_json::json!("invalid"),
+        serde_json::json!(1),
+        serde_json::json!(false),
+    ] {
+        let home = split_home("invalid_registry_copies");
+        let rt = runtime_with(&home, Arc::new(RealFs::new()));
+        ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
+        let event_id = if redo {
+            ops::restore_event(
+                &rt,
+                &ctx(),
+                &skill_studio_core::dto::RestoreRequest {
+                    event_id: latest_update(&rt),
+                    force: false,
+                },
+            )
+            .unwrap()
+            .restore_event_id
+        } else {
+            latest_update(&rt)
+        };
+        let registry = home.join(".agents/skill-studio.json");
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&registry).unwrap()).unwrap();
+        doc["copies"] = invalid;
+        std::fs::write(&registry, doc.to_string()).unwrap();
+        let error = ops::restore_event(
+            &rt,
+            &ctx(),
+            &skill_studio_core::dto::RestoreRequest {
+                event_id,
+                force: true,
+            },
+        )
+        .expect_err("Force silently skipped saved copy rows");
+        assert!(
+            error.message.contains("copies") && error.message.contains("object"),
+            "{error:?}"
+        );
+        let unchanged: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&registry).unwrap()).unwrap();
+        assert_eq!(unchanged["copies"], doc["copies"]);
+        std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+#[test]
+fn split_update_force_undo_rejects_non_object_copies_or_reports_success_without_rows() {
+    force_restore_rejects_non_object_copies(false);
+}
+
+#[test]
+fn split_update_undo_force_redo_rejects_non_object_copies_or_reports_success_without_rows() {
+    force_restore_rejects_non_object_copies(true);
 }

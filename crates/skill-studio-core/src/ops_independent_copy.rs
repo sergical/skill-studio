@@ -93,6 +93,32 @@ pub fn make_independent_copy_with_phases(
     Ok(id)
 }
 
+/// Undo of copy row `event` that calls `phase` between its steps, for crash
+/// tests. Normal Undo goes through `ops::restore_event`.
+#[doc(hidden)]
+pub fn undo_independent_copy_with_phases(
+    rt: &Runtime,
+    ctx: &OpContext,
+    event: &EventId,
+    phase: Phase<'_>,
+) -> Result<RestoreOutcome, CoreError> {
+    let mut session = MutationSession::begin_without_scan(rt, ctx)?;
+    let target = session
+        .store
+        .get(event)?
+        .ok_or_else(|| CoreError::missing_event(&event.0))?;
+    let outcome = undo(
+        rt,
+        &session.guard,
+        session.store.as_mut(),
+        &target,
+        false,
+        phase,
+    )?;
+    session.finish(rt, ctx);
+    Ok(outcome)
+}
+
 /// Undoes copy row `target` for `restore_event`.
 pub(crate) fn restore_copy_event(
     rt: &Runtime,

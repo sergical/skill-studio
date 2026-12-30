@@ -606,3 +606,44 @@ fn push_shell_reads<S: AsRef<str>>(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+
+    use super::*;
+
+    fn known(skills: &[&str]) -> BTreeSet<String> {
+        skills
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect()
+    }
+
+    fn filter<'a>(
+        known_skills: &'a BTreeSet<String>,
+        sources: &'a DiscoverySources,
+    ) -> SkillUseFilter<'a> {
+        SkillUseFilter {
+            known_skills,
+            sources,
+        }
+    }
+
+    #[test]
+    fn a_switched_off_harness_is_dropped() {
+        let known_skills = known(&["deploy"]);
+        let mut sources = DiscoverySources::default();
+        sources.set("claude-code", false);
+        let use_ = SkillInvocation {
+            skill: "deploy".to_string(),
+            harness: crate::identity::AgentId::CLAUDE_CODE.to_string(),
+            trigger: SkillTrigger::User,
+            at: Utc::now(),
+            project_path: None,
+            session: None,
+            use_session: None,
+        };
+        let stats = skill_stats(&[use_], &filter(&known_skills, &sources), Utc::now());
+        assert!(stats.is_empty());
+    }
+}

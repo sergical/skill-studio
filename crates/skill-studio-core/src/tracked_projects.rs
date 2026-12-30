@@ -290,3 +290,93 @@ impl TrackedProjects {
             .collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::FixtureBuilder;
+
+    #[test]
+    fn track_has_no_duplicates_and_unexcludes() {
+        let mut projects = TrackedProjects {
+            excluded: vec![PathBuf::from("/home/u/a")],
+            ..Default::default()
+        };
+        projects.track([PathBuf::from("/home/u/a"), PathBuf::from("/home/u/a")]);
+        assert_eq!(projects.added, [PathBuf::from("/home/u/a")]);
+        assert!(projects.excluded.is_empty());
+    }
+
+    #[test]
+    fn untrack_excludes_once() {
+        let mut projects = TrackedProjects {
+            added: vec![PathBuf::from("/home/u/a")],
+            ..Default::default()
+        };
+        projects.untrack(Path::new("/home/u/a"));
+        projects.untrack(Path::new("/home/u/a"));
+        assert!(projects.added.is_empty());
+        assert_eq!(projects.excluded, [PathBuf::from("/home/u/a")]);
+    }
+
+    #[test]
+    fn resolve_unions_candidates_and_added_dropping_excluded_and_missing() {
+        let fs = FixtureBuilder::new()
+            .dir("/home/u")
+            .dir("/home/u/kept")
+            .dir("/home/u/also-kept")
+            .dir("/home/u/dropped")
+            .build_fs();
+        let projects = TrackedProjects {
+            added: vec![PathBuf::from("/home/u/also-kept")],
+            excluded: vec![PathBuf::from("/home/u/dropped")],
+        };
+        let found = projects.resolve(
+            &fs,
+            Path::new("/home/u"),
+            [
+                PathBuf::from("/home/u/kept"),
+                PathBuf::from("/home/u/dropped"),
+                PathBuf::from("/home/u/missing"),
+            ],
+        );
+        let lexical: Vec<_> = found.iter().map(|p| p.lexical.as_path()).collect();
+        assert_eq!(
+            lexical,
+            [Path::new("/home/u/also-kept"), Path::new("/home/u/kept"),]
+        );
+    }
+
+    #[test]
+    fn resolve_excludes_by_canonical_path_through_an_alias() {
+        let fs = FixtureBuilder::new()
+            .dir("/vol/real")
+            .dir("/vol/real/proj")
+            .alias("/home/u", "/vol/real")
+            .build_fs();
+        let projects = TrackedProjects {
+            excluded: vec![PathBuf::from("/home/u/proj")],
+            ..Default::default()
+        };
+        let found = projects.resolve(&fs, Path::new("/home/u"), [PathBuf::from("/vol/real/proj")]);
+        assert!(found.is_empty());
+    }
+
+    #[test]
+    fn resolve_drops_an_excluded_pattern_match_and_dedupes_a_discovered_one() {
+        let fs = FixtureBuilder::new()
+            .dir("/home/u")
+            .dir("/home/u/src/a/.claude/skills/x")
+            .file("/home/u/src/a/.claude/skills/x/SKILL.md", b"")
+            .dir("/home/u/src/b/.claude/skills/x")
+            .file("/home/u/src/b/.claude/skills/x/SKILL.md", b"")
+            .build_fs();
+        let projects = TrackedProjects {
+            added: vec![PathBuf::from("~/src/*")],
+            excluded: vec![PathBuf::from("/home/u/src/a")],
+        };
+        let found = projects.resolve(&fs, Path::new("/home/u"), [PathBuf::from("/home/u/src/b")]);
+        let lexical: Vec<_> = found.iter().map(|p| p.lexical.as_path()).collect();
+        assert_eq!(lexical, [Path::new("/home/u/src/b")]);
+    }
+}

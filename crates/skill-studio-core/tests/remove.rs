@@ -18,11 +18,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::{
-    InstallFile, InstallMethod, InstallOutcome, InstallRequest, RemoveRequest, RestoreRequest,
+    InstallFile, InstallMethod, InstallOutcome, InstallRequest, ListEventsRequest, RemoveRequest,
+    RestoreRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{
-    DeploymentId, LifecycleOwnerKind, RootKind, RootScope, SkillName,
+    DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillName,
 };
 use skill_studio_core::ops;
 use skill_studio_core::ports::{
@@ -30,12 +31,19 @@ use skill_studio_core::ports::{
 };
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
-use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
+use skill_studio_core::testing::{FailingFs, FakeClock, FakeIds, RecordingSink};
 
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 const UNIVERSAL_ROOT_RELATIVE: &str = ".agents/skills";
+const QUARANTINE_DIR_NAME: &str = ".skill-studio-quarantine";
 const CLAUDE_ROOT_RELATIVE: &str = ".claude/skills";
+/// A second, non-Claude harness root - round 3, N4: the real
+/// `npx skills remove`/`npx -y @sentry/dotagents remove` only ever detects
+/// and deletes the harnesses it knows about, so a link under a root it does
+/// not touch is exactly the "harness the CLI does not detect" case
+/// `remove_and_link`'s own link loop must still reach and remove.
+const CODEX_ROOT_RELATIVE: &str = ".codex/skills";
 
 /// Stands in for `npx skills add|remove <name> ...` / `npx -y
 /// @sentry/dotagents add|remove <name> ...`: `add` writes a minimal
@@ -76,6 +84,10 @@ impl FakeNpxSpawner {
             inherited_env: Mutex::new(Vec::new()),
             fail_after_clearing: AtomicBool::new(false),
         }
+    }
+
+    fn fail_next_call_after_deleting(&self) {
+        self.fail_after_clearing.store(true, Ordering::SeqCst);
     }
 
     fn inherit_env(&self, key: &str, value: &Path) {
@@ -270,6 +282,14 @@ fn runtime_with_scope(
     Runtime::new(scope, ports).unwrap()
 }
 
+fn runtime_for(home: &std::path::Path) -> Runtime {
+    runtime_with(
+        home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(FakeNpxSpawner::new(home.to_path_buf()))),
+    )
+}
+
 fn copy_request(skill: &str) -> InstallRequest {
     InstallRequest {
         skill: SkillName(skill.to_string()),
@@ -429,6 +449,230 @@ fn setup_owner_kind(
     }
 }
 
+/// `undo_after_skills_sh_remove_keeps_a_lock_entry_recreated_before_the_undo_or_names_the_clobbered_row`
+/// (item 10's race guard): the skill is reinstalled - a new lock row lands
+/// under the same key - after `remove` but before the undo runs. Undo must
+/// refuse and keep that new row exactly as it is, not overwrite it with the
+/// one it saved: doing so would silently discard whatever the reinstall just
+/// recorded (a new source, a new hash) in favor of stale data.
+#[test]
+fn undo_after_skills_sh_remove_keeps_a_lock_entry_recreated_before_the_undo_or_names_the_clobbered_row(
+) {
+    let home = unique_temp_dir("remove_undo_lock_entry_recreated");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home);
+    let skill = "lock-undo-recreated";
+    write_manual_universal_skill(&home, skill);
+    mark_skills_sh(&home, skill);
+    let lock_path = home.join(".agents").join(".skill-lock.json");
+    let deployment_id = resolve_deployment_id(&rt, skill);
+
+    let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+
+    // The user reinstalled the skill (through the real CLI, not this op)
+    // before undoing the remove - a fresh row under the same key.
+    let reinstalled_entry = serde_json::json!({
+        "source": format!("owner/{skill}"),
+        "sourceType": "github",
+        "sourceUrl": format!("https://github.com/owner/{skill}"),
+        "skillFolderHash": "reinstalled-hash",
+        "installedAt": "2024-06-01T00:00:00Z",
+        "updatedAt": "2024-06-01T00:00:00Z",
+    });
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+    doc["skills"][skill] = reinstalled_entry.clone();
+    std::fs::write(&lock_path, serde_json::to_vec(&doc).unwrap()).unwrap();
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap_err();
+
+    let lock_after_undo: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+    let entry_after_undo = lock_after_undo.get("skills").and_then(|s| s.get(skill));
+    assert_eq!(
+        entry_after_undo,
+        Some(&reinstalled_entry),
+        "the row recreated before the undo must survive it untouched"
+    );
+}
+
+/// `skills_sh_remove_fails_when_a_link_parent_is_unreadable_or_names_the_row_marked_done`
+/// (round 3, B2): a `symlink_metadata` error that is not `NotFound` - here a
+/// `PermissionDenied` on a link whose parent the fake CLI never touches -
+/// must fail the row, not be swallowed the same way a genuinely absent link
+/// is. Before B2, `remove_and_link`'s link loop skipped the link on *any*
+/// `symlink_metadata` error, so this case reported `Done` with the link
+/// still on disk.
+#[test]
+fn skills_sh_remove_fails_when_a_link_parent_is_unreadable_or_names_the_row_marked_done() {
+    for kind in [LifecycleOwnerKind::SkillsSh, LifecycleOwnerKind::Dotagents] {
+        let home = unique_temp_dir(&format!("remove_link_parent_unreadable_{kind:?}"));
+        std::fs::create_dir_all(&home).unwrap();
+        let failing_fs = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+        let rt = runtime_with(
+            &home,
+            failing_fs.clone(),
+            Some(Arc::new(FakeNpxSpawner::new(home.clone()))),
+        );
+        let skill = format!("unreadable-link-{kind:?}").to_lowercase();
+        let deployment_id = setup_owner_kind(&rt, &home, kind, &skill);
+        // A non-Claude harness root, so `FakeNpxSpawner`'s own `remove`
+        // branch (which only ever touches `CLAUDE_ROOT_RELATIVE`) never
+        // deletes this link itself - `remove_and_link`'s own loop must be
+        // the one to reach it.
+        let codex_dir = home.join(CODEX_ROOT_RELATIVE);
+        std::fs::create_dir_all(&codex_dir).unwrap();
+        let target = home.join(UNIVERSAL_ROOT_RELATIVE).join(&skill);
+        let codex_link = codex_dir.join(&skill);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, &codex_link).unwrap();
+
+        failing_fs.fail_symlink_metadata_for(codex_link.clone());
+        let err = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
+        assert_eq!(
+            err.code,
+            skill_studio_core::ErrorCode::Io,
+            "{kind:?}: a PermissionDenied on the link check must surface as Io"
+        );
+        assert_eq!(
+            err.path.as_deref(),
+            Some(codex_link.as_path()),
+            "{kind:?}: the error must name the unreadable link"
+        );
+
+        assert!(
+            std::fs::symlink_metadata(&codex_link).is_ok(),
+            "{kind:?}: the link this could not even check must be left in place, not reported removed"
+        );
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+        let remove_row = events
+            .iter()
+            .find(|e| e.kind == "remove")
+            .expect("the remove row must exist");
+        assert_eq!(
+            remove_row.status, "failed",
+            "{kind:?}: an unreadable link must mark the row failed, not done"
+        );
+    }
+}
+
+/// `quarantine_prune_keeps_the_entry_of_a_failed_remove_or_names_the_lost_entry`
+/// (round 1, Q2): a `remove` whose tree already landed in quarantine but
+/// whose own row finishes `Failed` (registry write-back fails after the
+/// rename succeeds) must not have its own quarantine entry pruned by a
+/// later removal that pushes the directory over the cap - without Q2's
+/// skip-if-referenced-by-an-open-remove check, `prune_quarantine` sorted
+/// every entry purely by age and could delete the very backup a retry or an
+/// undo of the failed row still needs.
+#[test]
+fn quarantine_prune_keeps_the_entry_of_a_failed_remove_or_names_the_lost_entry() {
+    let home = unique_temp_dir("remove_quarantine_keeps_failed");
+    std::fs::create_dir_all(&home).unwrap();
+    let failing_fs = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+    let rt = runtime_with(
+        &home,
+        failing_fs.clone(),
+        Some(Arc::new(FakeNpxSpawner::new(home.clone()))),
+    );
+    let deployment_id = install_and_resolve(&rt, "zeta");
+
+    // The rename into quarantine succeeds; the registry write-back right
+    // after it does not, so the row finishes `Failed` with its tree already
+    // quarantined.
+    failing_fs.fail_next_write_atomic();
+    let err = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
+    assert_eq!(err.code, skill_studio_core::ErrorCode::Io);
+
+    let quarantine_dir = home.join(UNIVERSAL_ROOT_RELATIVE).join(QUARANTINE_DIR_NAME);
+    let failed_entry = std::fs::read_dir(&quarantine_dir)
+        .unwrap()
+        .next()
+        .expect("the failed remove's tree must have landed in quarantine")
+        .unwrap()
+        .file_name()
+        .to_string_lossy()
+        .into_owned();
+
+    // Push the directory over the cap with fresh, uncontested removals -
+    // enough that a naive oldest-first prune would reach the failed entry.
+    let cap = skill_studio_core::doctor::QUARANTINE_RETENTION_CAP;
+    for i in 0..=cap {
+        let deployment_id = install_and_resolve(&rt, &format!("filler-{i}"));
+        ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    }
+
+    let remaining: Vec<String> = std::fs::read_dir(&quarantine_dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        remaining.contains(&failed_entry),
+        "the failed remove's own quarantine entry must survive later prunes: {remaining:?}"
+    );
+}
+
+/// Flow: Copy-install `lambda`, remove it, Copy-install `mu` and save a
+/// preference, then undo the removal of `lambda`. Expectation: `lambda`'s
+/// `copies` row is back and `mu`'s row and the preference stay. Failure here
+/// means undo restored the whole registry file from the remove's backup and
+/// erased every later registry change.
+#[test]
+fn undo_of_a_copy_remove_keeps_registry_rows_added_after_it_or_names_the_erased_key() {
+    let home = unique_temp_dir("remove_undo_keeps_later_registry_rows");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home);
+    let deployment_id = install_and_resolve(&rt, "lambda");
+    let registry_file = home.join(".agents").join("skill-studio.json");
+    let read = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&registry_file).unwrap()).unwrap()
+    };
+    let has_row = |doc: &serde_json::Value, skill: &str| {
+        doc["copies"]
+            .as_object()
+            .is_some_and(|m| m.values().any(|row| row["name"] == skill))
+    };
+
+    let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    assert!(!has_row(&read(), "lambda"), "setup: remove drops the row");
+    install_and_resolve(&rt, "mu");
+    let mut doc = read();
+    doc["preferred_method"] = serde_json::json!("copy");
+    std::fs::write(&registry_file, serde_json::to_vec(&doc).unwrap()).unwrap();
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    let after = read();
+    assert!(has_row(&after, "lambda"), "lambda's row must be back");
+    assert!(has_row(&after, "mu"), "mu's row must stay: {after}");
+    assert_eq!(after["preferred_method"], "copy");
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A project with a skills.sh install of `x` in `.agents/skills`, and a runtime
+/// that scans it.
+struct ProjectInstall {
+    project: PathBuf,
+    spawner: Arc<FakeNpxSpawner>,
+    rt: Runtime,
+}
+
 fn write_skill_md(dir: &std::path::Path) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(
@@ -436,6 +680,138 @@ fn write_skill_md(dir: &std::path::Path) {
         "---\nname: x\ndescription: a project skill\n---\nBody.\n",
     )
     .unwrap();
+}
+
+fn project_install(label: &str) -> ProjectInstall {
+    let home = unique_temp_dir(label);
+    project_install_at(&home, &home.join("proj"))
+}
+
+fn project_install_at(home: &std::path::Path, project: &std::path::Path) -> ProjectInstall {
+    std::fs::create_dir_all(home).unwrap();
+    write_skill_md(&project.join(UNIVERSAL_ROOT_RELATIVE).join("x"));
+    std::fs::write(
+        project.join("skills-lock.json"),
+        r#"{"version":1,"skills":{"x":{"source":"owner/x","sourceType":"github","computedHash":"deadbeef"}}}"#,
+    )
+    .unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.to_path_buf()));
+    let mut scope = RuntimeScope::fixture(home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.to_path_buf()],
+    };
+    let ports = Ports {
+        fs: Arc::new(RealFs::new()),
+        clock: Arc::new(FakeClock::at(0)),
+        ids: Arc::new(FakeIds::default()),
+        leases: Arc::new(FileLease::new(home.join(".leases"))),
+        history: Arc::new(SqliteHistoryOpener::new(
+            home.join(".history").join("events.sqlite3"),
+        )),
+        sink: Arc::new(RecordingSink::default()),
+        spawner: Some(spawner.clone()),
+        discovery: None,
+        tools: None,
+        catalog: Arc::new(HarnessCatalog::builtin()),
+        telemetry: std::sync::Arc::new(skill_studio_core::ports::NoopTelemetry),
+        scan_memo: None,
+        codex_reload: None,
+    };
+    let rt = Runtime::new(&scope, ports).unwrap();
+    ProjectInstall {
+        project: project.to_path_buf(),
+        spawner,
+        rt,
+    }
+}
+
+impl ProjectInstall {
+    fn remove_install(
+        &self,
+    ) -> Result<skill_studio_core::dto::RemoveOutcome, skill_studio_core::CoreError> {
+        self.remove_where(|scope| matches!(scope, RootScope::Project(_)))
+    }
+
+    fn remove_where(
+        &self,
+        in_scope: impl Fn(&RootScope) -> bool,
+    ) -> Result<skill_studio_core::dto::RemoveOutcome, skill_studio_core::CoreError> {
+        let inventory = ops::scan(
+            &self.rt,
+            &ctx(),
+            &skill_studio_core::dto::ScanRequest::default(),
+        )
+        .unwrap();
+        let deployment = inventory
+            .skills
+            .iter()
+            .find(|s| s.name.0 == "x")
+            .and_then(|s| {
+                s.deployments
+                    .iter()
+                    .find(|d| d.root.kind == RootKind::Universal && in_scope(&d.root.scope))
+            })
+            .expect("the scan lists the install of x");
+        assert_eq!(deployment.owner_kind, LifecycleOwnerKind::SkillsSh);
+        ops::remove(
+            &self.rt,
+            &ctx(),
+            &RemoveRequest {
+                deployment_id: deployment.id.clone(),
+            },
+        )
+    }
+
+    fn assert_refused_naming(&self, folder: &std::path::Path) {
+        let error = self
+            .remove_install()
+            .expect_err("the remove must be refused");
+        assert!(
+            error.to_string().contains(&folder.display().to_string()),
+            "the refusal names {}, got: {error}",
+            folder.display()
+        );
+        assert!(folder.join("SKILL.md").exists(), "the folder survives");
+        assert!(
+            self.project
+                .join(UNIVERSAL_ROOT_RELATIVE)
+                .join("x")
+                .exists(),
+            "the install survives a refused remove"
+        );
+        assert!(
+            self.spawner.recorded.lock().unwrap().is_empty(),
+            "the CLI must not run"
+        );
+    }
+}
+
+/// Flow: a project keeps its source in `data/skills/x`, and also has a skills.sh install of `x`
+/// under `.agents/skills`; the user removes the install.
+/// Expectation: the remove is refused with the folder named, the CLI never runs, and
+/// `data/skills/x` is still there.
+/// A failure here means the CLI can delete the author's source, which it takes for an `AstrBot`
+/// copy, with no backup for Undo to restore.
+#[test]
+fn project_skills_sh_remove_is_refused_when_the_cli_would_delete_a_real_skills_folder_or_names_the_lost_folder(
+) {
+    let fixture = project_install("remove_project_source_folder");
+    let source = fixture.project.join("data/skills/x");
+    write_skill_md(&source);
+    fixture.assert_refused_naming(&source);
+}
+
+/// Flow: an Eve project has a subagent `helper-bot` whose `skills/x` folder is real.
+/// Expectation: the remove is refused naming that folder, because the CLI deletes
+/// `agent/subagents/<sanitizeName(subagent)>/skills/x` for every subagent folder.
+/// A failure here means a subagent's own skill is deleted with no backup.
+#[test]
+fn project_skills_sh_remove_is_refused_when_an_eve_subagent_has_a_real_skill_folder_or_names_the_lost_folder(
+) {
+    let fixture = project_install("remove_project_eve_subagent");
+    let subagent_skill = fixture.project.join("agent/subagents/helper-bot/skills/x");
+    write_skill_md(&subagent_skill);
+    fixture.assert_refused_naming(&subagent_skill);
 }
 
 /// Every file under `dir` as (relative path, bytes), sorted, so two folders compare byte for byte.
@@ -455,6 +831,51 @@ fn folder_bytes(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
     walk(dir, dir, &mut out);
     out.sort();
     out
+}
+
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills`. The user
+/// removes the install, then puts a new folder `x` in `~/.continue/skills`, then undoes the remove.
+/// Expectation: Undo refuses without force and leaves the new folder as it is.
+/// A failure here means Undo overwrites work the user did after the remove.
+#[test]
+fn undo_after_skills_sh_remove_refuses_to_overwrite_a_folder_added_since_unless_forced() {
+    let home = unique_temp_dir("remove_undo_cli_folder_drift");
+    std::fs::create_dir_all(&home).unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    spawner.clear_cli_agent_folders();
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(spawner.clone() as Arc<dyn ProcessSpawner>),
+    );
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
+
+    let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    std::fs::create_dir_all(&continue_copy).unwrap();
+    std::fs::write(
+        continue_copy.join("replacement.txt"),
+        "written after the remove\n",
+    )
+    .unwrap();
+    let replacement_before = folder_bytes(&continue_copy);
+
+    let result = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    );
+
+    assert!(result.is_err(), "Undo must refuse over a replacement");
+    assert_eq!(
+        folder_bytes(&continue_copy),
+        replacement_before,
+        "the replacement folder"
+    );
 }
 
 /// Flow: the host process has `HERMES_HOME` set to a folder of its own, which holds a folder `x`,
@@ -504,6 +925,106 @@ fn skills_sh_remove_pins_the_cli_env_so_a_custom_agent_home_is_not_cleared() {
     assert_eq!(folder_bytes(&default), default_before, "~/.hermes/skills/x");
 }
 
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills` that holds
+/// a symlink. The user removes the install.
+/// Expectation: the remove is refused before the CLI runs, naming the link, and nothing is
+/// deleted.
+/// A failure here means the CLI deletes a folder Undo cannot restore.
+#[test]
+fn skills_sh_remove_is_refused_when_an_agent_folder_holds_a_nested_symlink() {
+    let home = unique_temp_dir("remove_nested_symlink");
+    std::fs::create_dir_all(&home).unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    spawner.clear_cli_agent_folders();
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(spawner.clone() as Arc<dyn ProcessSpawner>),
+    );
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
+    let link = continue_copy.join("shared");
+    std::os::unix::fs::symlink(home.join("elsewhere"), &link).unwrap();
+
+    let err = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
+
+    assert!(
+        err.to_string().contains("shared"),
+        "the error names the link: {err}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&link).is_ok(),
+        "the folder is untouched"
+    );
+    assert!(
+        home.join(".agents/skills/x").exists(),
+        "the install is untouched"
+    );
+}
+
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills`. The user
+/// removes the install, `~/.continue/skills` then becomes read-only, and the user undoes the remove.
+/// Expectation: Undo fails naming the folder it could not put back, and does not count as done:
+/// once the cause is fixed, a forced Undo restores the folder.
+/// A failure here means Undo reports success while a folder the CLI deleted stays lost.
+#[test]
+fn undo_after_skills_sh_remove_fails_naming_the_folder_it_could_not_put_back_and_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let home = unique_temp_dir("remove_undo_secondary_write_fails");
+    std::fs::create_dir_all(&home).unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    spawner.clear_cli_agent_folders();
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(spawner.clone() as Arc<dyn ProcessSpawner>),
+    );
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
+    let continue_copy_before = folder_bytes(&continue_copy);
+    let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    let continue_copy_skills = home.join(".continue/skills");
+    std::fs::set_permissions(
+        &continue_copy_skills,
+        std::fs::Permissions::from_mode(0o555),
+    )
+    .unwrap();
+    let request = RestoreRequest {
+        event_id: outcome.event_id,
+        force: false,
+    };
+
+    let err = ops::restore_event(&rt, &ctx(), &request).unwrap_err();
+    std::fs::set_permissions(
+        &continue_copy_skills,
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+
+    assert!(
+        err.to_string()
+            .contains(&continue_copy.display().to_string()),
+        "the error names the folder: {err}"
+    );
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            force: true,
+            ..request
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        folder_bytes(&continue_copy),
+        continue_copy_before,
+        "continue_copy folder"
+    );
+}
+
 /// Flow: `~/.continue/skills` is a link to a folder outside the home, which holds a folder `x`.
 /// The user removes a global skills.sh install of `x`.
 /// Expectation: the remove is refused before the CLI runs, naming the folder, and nothing is
@@ -538,6 +1059,62 @@ fn skills_sh_remove_is_refused_when_an_agent_folder_is_reached_through_a_link_ou
         "the install is untouched"
     );
     std::fs::remove_dir_all(&outside).ok();
+}
+
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills`. The CLI
+/// deletes the folders, then exits nonzero. The user puts a new folder `x` in `~/.continue/skills`
+/// and undoes the remove.
+/// Expectation: the remove counts as done, since the skill is gone. Undo refuses without force
+/// and leaves the new folder as it is.
+/// A failure here means a removed skill is reported as still there, or Undo overwrites later work.
+#[test]
+fn skills_sh_remove_is_done_when_the_cli_fails_after_deleting_and_undo_keeps_a_recreated_folder() {
+    let home = unique_temp_dir("remove_failed_then_recreated");
+    std::fs::create_dir_all(&home).unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    spawner.clear_cli_agent_folders();
+    spawner.fail_next_call_after_deleting();
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(spawner.clone() as Arc<dyn ProcessSpawner>),
+    );
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
+
+    ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    assert!(!continue_copy.exists(), "the fake CLI deleted the folder");
+    std::fs::create_dir_all(&continue_copy).unwrap();
+    std::fs::write(
+        continue_copy.join("replacement.txt"),
+        "written after the remove\n",
+    )
+    .unwrap();
+    let replacement_before = folder_bytes(&continue_copy);
+    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    let event_id = events
+        .iter()
+        .find(|e| e.kind == "remove")
+        .unwrap()
+        .id
+        .clone();
+
+    let result = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: false,
+        },
+    );
+
+    assert!(result.is_err(), "Undo must refuse over a recreated folder");
+    assert_eq!(
+        folder_bytes(&continue_copy),
+        replacement_before,
+        "the recreated folder"
+    );
 }
 
 /// Flow: a global skills.sh install of `x` and a link `~/.trae/skills/x` to a folder outside the
@@ -577,4 +1154,288 @@ fn skills_sh_remove_is_refused_when_an_agent_link_points_out_of_the_scope() {
         "the install is untouched"
     );
     std::fs::remove_dir_all(&outside).ok();
+}
+
+#[cfg(unix)]
+fn assert_unreadable_cli_backup_refuses_before_spawn(link_error: bool) {
+    let home = unique_temp_dir("remove_unreadable_cli_backup");
+    std::fs::create_dir_all(&home).unwrap();
+    let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    let rt = runtime_with(&home, failing.clone(), Some(spawner.clone()));
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
+    let secondary = home.join(".adal/skills/x");
+    std::fs::create_dir_all(secondary.parent().unwrap()).unwrap();
+    if link_error {
+        std::os::unix::fs::symlink("../../.agents/skills/x", &secondary).unwrap();
+        failing.fail_read_link_for(secondary.clone());
+    } else {
+        write_skill_md(&secondary);
+        failing.fail_symlink_metadata_for(secondary.clone());
+    }
+    let result = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id });
+    assert!(
+        spawner.recorded.lock().unwrap().is_empty(),
+        "the CLI ran despite unreadable backup input: {result:?}"
+    );
+    let error = result.expect_err("unreadable backup input must refuse Remove");
+    assert_eq!(
+        error.path.as_ref(),
+        Some(&secondary),
+        "the refusal must identify the unreadable path: {error:?}"
+    );
+    assert!(
+        std::fs::symlink_metadata(&secondary).is_ok(),
+        "the secondary copy was deleted"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_with_unreadable_cli_backup_metadata_refuses_before_spawn_or_loses_the_secondary_copy() {
+    assert_unreadable_cli_backup_refuses_before_spawn(false);
+}
+
+#[cfg(unix)]
+#[test]
+fn remove_with_unreadable_cli_backup_link_target_refuses_before_spawn_or_loses_the_secondary_link()
+{
+    assert_unreadable_cli_backup_refuses_before_spawn(true);
+}
+
+#[test]
+fn dotagents_remove_undo_preserves_edited_neighbors_or_reformats_other_saved_entries() {
+    let home = unique_temp_dir("dotagents_saved_neighbor_bytes");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home);
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::Dotagents, "alpha");
+    let config = home.join(".agents/agents.toml");
+    let lock = home.join(".agents/agents.lock");
+    let beta = "# beta comment\n[[skills]]\nname = 'beta'\nsource = 'owner/beta'\n\n";
+    let alpha = "# alpha exact\n[[skills]]\nname = 'alpha' # saved\nsource = 'owner/alpha'\n\n";
+    let gamma = "# gamma comment\n[[skills]]\nname = 'gamma'\nsource = 'owner/gamma'\n";
+    let lock_alpha =
+        "# alpha lock exact\n[skills.alpha]\nsource = 'owner/alpha'\nresolved_commit = 'old'\n\n";
+    std::fs::write(&config, format!("{beta}{alpha}{gamma}")).unwrap();
+    std::fs::write(&lock, lock_alpha).unwrap();
+    let removed = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    let edited_beta = beta.replace("owner/beta", "owner/beta-edited");
+    let edited_gamma = gamma.replace("owner/gamma", "owner/gamma-edited");
+    std::fs::write(&config, format!("{edited_beta}{edited_gamma}")).unwrap();
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: removed.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(config).unwrap(),
+        format!("{edited_beta}{alpha}{edited_gamma}")
+    );
+    assert_eq!(std::fs::read_to_string(lock).unwrap(), lock_alpha);
+}
+
+#[test]
+fn dotagents_remove_undo_refuses_a_changed_entry_even_when_forced_or_clobbers_its_new_place() {
+    for (lock_conflict, link, original_link) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, true, true),
+        (true, true, true),
+    ] {
+        for force in [false, true] {
+            let home = unique_temp_dir("dotagents_saved_slot_conflict");
+            std::fs::create_dir_all(&home).unwrap();
+            let rt = runtime_for(&home);
+            let deployment_id =
+                setup_owner_kind(&rt, &home, LifecycleOwnerKind::Dotagents, "alpha");
+            if original_link {
+                let source = home.join(".agents").join(if lock_conflict {
+                    "agents.lock"
+                } else {
+                    "agents.toml"
+                });
+                let saved = source.with_extension("saved");
+                std::fs::rename(&source, &saved).unwrap();
+                std::os::unix::fs::symlink(saved.file_name().unwrap(), &source).unwrap();
+            }
+            let removed = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+            let config = home.join(".agents/agents.toml");
+            let lock = home.join(".agents/agents.lock");
+            let (changed, untouched) = if lock_conflict {
+                (&lock, &config)
+            } else {
+                (&config, &lock)
+            };
+            let name = if link { "beta" } else { "alpha" };
+            let newer = if lock_conflict {
+                format!("[skills.{name}]\nsource = 'somebody/new'\n")
+            } else {
+                format!("[[skills]]\nname = '{name}'\nsource = 'somebody/new'\n")
+            };
+            if link {
+                let other = changed.with_extension("later");
+                std::fs::write(&other, &newer).unwrap();
+                std::os::unix::fs::symlink(&other, changed).unwrap();
+            } else {
+                std::fs::write(changed, &newer).unwrap();
+            }
+            let before = ops::list_events(
+                &rt,
+                &ctx(),
+                &ListEventsRequest {
+                    limit: 100,
+                    ..ListEventsRequest::default()
+                },
+            )
+            .unwrap();
+            let error = ops::restore_event(
+                &rt,
+                &ctx(),
+                &RestoreRequest {
+                    event_id: removed.event_id.clone(),
+                    force,
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.code, skill_studio_core::ErrorCode::DriftConflict);
+            assert!(!error.force_restorable);
+            assert!(error.message.contains("Dotagents"), "{error}");
+            assert_eq!(std::fs::read_to_string(changed).unwrap(), newer);
+            assert_eq!(
+                std::fs::symlink_metadata(changed)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink(),
+                link
+            );
+            assert!(!untouched.exists());
+            assert!(!home.join(".agents/skills/alpha").exists());
+            let after = ops::list_events(
+                &rt,
+                &ctx(),
+                &ListEventsRequest {
+                    limit: 100,
+                    ..ListEventsRequest::default()
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                before.len(),
+                after.len(),
+                "preflight must not create a Restore event"
+            );
+            assert_eq!(
+                after
+                    .iter()
+                    .find(|row| row.id == removed.event_id)
+                    .unwrap()
+                    .restore,
+                skill_studio_core::dto::RestoreCapability::Yes
+            );
+        }
+    }
+}
+
+fn removed_then_restored_alpha_beside_a_later_beta(
+    label: &str,
+) -> (Runtime, std::path::PathBuf, std::path::PathBuf, EventId) {
+    let home = unique_temp_dir(label);
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home);
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::Dotagents, "alpha");
+    let config = home.join(".agents/agents.toml");
+    let lock = home.join(".agents/agents.lock");
+    std::fs::write(
+        &config,
+        "[[skills]]\nname = 'alpha'\nsource = 'owner/alpha'\n\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &lock,
+        "[skills.alpha]\nsource = 'owner/alpha'\nresolved_commit = 'old-revision'\n\n",
+    )
+    .unwrap();
+    let removed = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    std::fs::write(
+        &config,
+        "[[skills]]\nname = 'beta'\nsource = 'owner/beta'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &lock,
+        "[skills.beta]\nsource = 'owner/beta'\nresolved_commit = 'newer-beta'\n",
+    )
+    .unwrap();
+    let restored = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: removed.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    (rt, config, lock, restored.restore_event_id)
+}
+
+#[test]
+fn dotagents_undo_of_restore_refuses_a_declaration_the_user_extended_instead_of_moving_the_new_field_to_the_root(
+) {
+    let (rt, config, _lock, restore_event_id) =
+        removed_then_restored_alpha_beside_a_later_beta("dotagents_restore_undo_manifest_field");
+    let restored = std::fs::read_to_string(&config).unwrap();
+    let edited = restored.replacen(
+        "[[skills]]\nname = 'beta'",
+        "ref = 'new-revision'\n[[skills]]\nname = 'beta'",
+        1,
+    );
+    assert_ne!(edited, restored);
+    std::fs::write(&config, &edited).unwrap();
+    let outcome = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: restore_event_id,
+            force: false,
+        },
+    );
+    assert!(
+        outcome.is_err(),
+        "Undo of Restore removed an extended declaration: {outcome:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), edited);
+}
+
+#[test]
+fn dotagents_undo_of_restore_refuses_a_lock_entry_the_user_extended_instead_of_moving_the_new_field_to_the_root(
+) {
+    let (rt, _config, lock, restore_event_id) =
+        removed_then_restored_alpha_beside_a_later_beta("dotagents_restore_undo_lock_field");
+    let restored = std::fs::read_to_string(&lock).unwrap();
+    let edited = restored.replacen(
+        "[skills.beta]",
+        "integrity = 'sha256-new'\n[skills.beta]",
+        1,
+    );
+    assert_ne!(edited, restored);
+    std::fs::write(&lock, &edited).unwrap();
+    let outcome = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: restore_event_id,
+            force: false,
+        },
+    );
+    assert!(
+        outcome.is_err(),
+        "Undo of Restore removed an extended lock entry: {outcome:?}"
+    );
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), edited);
 }

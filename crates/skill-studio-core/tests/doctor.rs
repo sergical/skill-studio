@@ -14,6 +14,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use skill_studio_core::doctor::DoctorInvariant;
 use skill_studio_core::dto::DoctorRequest;
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::ops;
@@ -22,6 +23,11 @@ use skill_studio_core::testing::golden::{ctx, scope_for};
 use skill_studio_core::testing::{FakeClock, FakeIds, FakeLease, FixtureBuilder, NoHistory};
 
 const HOME: &str = "/home";
+
+fn skill_md(name: &str) -> Vec<u8> {
+    format!("---\nname: {name}\ndescription: fixture skill for the doctor pass.\n---\nBody.\n")
+        .into_bytes()
+}
 
 fn runtime(fs: Arc<dyn ScopeFs>) -> Runtime {
     runtime_with_projects(fs, Vec::new())
@@ -48,6 +54,77 @@ fn runtime_with_projects(fs: Arc<dyn ScopeFs>, projects: Vec<std::path::PathBuf>
     let mut scope = scope_for("doctor", Path::new(HOME));
     scope.projects = skill_studio_core::scope::ProjectSelection::Explicit { paths: projects };
     Runtime::new(&scope, ports).expect("runtime")
+}
+
+#[test]
+fn doctor_warns_for_old_unreferenced_entries_and_preserves_active_parked_and_fork_bases_or_deletes_data(
+) {
+    use skill_studio_core::ports::Clock;
+    let clock = Arc::new(FakeClock::at(90 * 24 * 60 * 60 * 1000));
+    let now = clock.now();
+    let old =
+        now - chrono::Duration::days(skill_studio_core::doctor::RETAINED_ENTRY_MAX_AGE_DAYS + 1);
+    let young = now - chrono::Duration::days(1);
+    let trash = "/home/.agents/skills-trash/old";
+    let fresh = "/home/.agents/skills-trash/fresh";
+    let quarantine = "/home/.agents/skills/.skill-studio-quarantine/old";
+    let parked = "/home/.agents/skills-parked/held";
+    let fork = "/home/.history/data/skill-studio/forks/forked/base";
+    let orphan = "/home/.history/data/skill-studio/forks/orphan/base";
+    let registry = serde_json::json!({
+        "parked": {"held":{"skill_dir":parked,"parked_at":old}},
+        "forks": {"forked":{"skill_dir":"/home/.agents/skills/forked","repo":"o/r","path":"skill","base_commit":"commit"}},
+        "trials": {
+            "old":{"backup_path":trash,"created_at":old},
+            "fresh":{"backup_path":fresh,"created_at":young},
+            "quarantine":{"backup_path":quarantine,"created_at":old},
+            "parked":{"backup_path":parked,"created_at":old},
+            "fork":{"backup_path":fork,"created_at":old},
+            "orphan":{"backup_path":orphan,"created_at":old}
+        }
+    });
+    let mut builder = FixtureBuilder::new()
+        .file(
+            "/home/.agents/skill-studio.json",
+            &serde_json::to_vec(&registry).unwrap(),
+        )
+        .file("/home/.agents/skills/forked/SKILL.md", &skill_md("forked"));
+    for (path, name) in [
+        (trash, "old"),
+        (fresh, "fresh"),
+        (quarantine, "quarantined"),
+        (parked, "held"),
+        (fork, "forked"),
+        (orphan, "orphan"),
+    ] {
+        builder = builder.file(&format!("{path}/SKILL.md"), &skill_md(name));
+    }
+    let fs: Arc<dyn ScopeFs> = Arc::new(builder.build_fs());
+    let mut rt = runtime(fs.clone());
+    rt.ports.clock = clock;
+    let report = ops::doctor(&rt, &ctx(), &DoctorRequest::default()).unwrap();
+    let old_paths: std::collections::BTreeSet<_> = report
+        .violations
+        .iter()
+        .filter(|v| v.invariant == DoctorInvariant::QuarantineWithinCap)
+        .map(|v| v.path.to_string_lossy().into_owned())
+        .collect();
+    let expected: std::collections::BTreeSet<_> = [trash, quarantine, orphan]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(old_paths, expected, "{report:?}");
+    assert!(report
+        .violations
+        .iter()
+        .filter(|v| v.invariant == DoctorInvariant::QuarantineWithinCap)
+        .all(|v| v.severity == skill_studio_core::dto::Severity::Warning));
+    for path in [trash, fresh, quarantine, parked, fork, orphan] {
+        assert!(
+            fs.symlink_metadata(Path::new(path)).is_ok(),
+            "doctor deleted {path}"
+        );
+    }
 }
 
 #[test]

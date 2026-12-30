@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::{
-    InstallFile, InstallLinkMode, InstallMethod, InstallOutcome, InstallRequest, ListEventsRequest,
-    RestoreRequest,
+    InstallFile, InstallHarnessResult, InstallLinkMode, InstallMethod, InstallOutcome,
+    InstallRequest, ListEventsRequest, RestoreRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, RootScope, SkillName};
@@ -531,6 +531,97 @@ fn skills_sh_install_of_a_name_that_fits_two_skills_of_the_pack_leaves_nothing_b
     }
 }
 
+/// `install_over_a_non_object_registry_document_fails_before_any_write_or_names_the_wiped_registry`
+/// (R7): `<home>/.agents/skill-studio.json` holding `[]` (valid JSON, but
+/// not an object) or `{` (not JSON) must fail `read_registry_document`
+/// instead of silently downgrading to an empty document, which would wipe
+/// `added_folders`, `forks`, and the trust list on the write-back. The read
+/// happens before `session.store.record`, so nothing this install would
+/// otherwise do - the destination folder, the journal row - must exist
+/// afterward either.
+#[test]
+fn install_over_a_non_object_registry_document_fails_before_any_write_or_names_the_wiped_registry()
+{
+    for damaged in ["[]", "{"] {
+        let home = unique_temp_dir("install_non_object_registry");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let registry_path = home.join(".agents").join("skill-studio.json");
+        std::fs::write(&registry_path, damaged).unwrap();
+        let rt = runtime_for(&home);
+        let req = copy_request("kappa");
+
+        let err = ops::install(&rt, &ctx(), &req).unwrap_err();
+        assert_eq!(err.code, skill_studio_core::ErrorCode::Io, "{damaged}");
+
+        assert_eq!(
+            std::fs::read_to_string(&registry_path).unwrap(),
+            damaged,
+            "a registry document that fails to read must not be rewritten"
+        );
+        assert!(
+            !home.join(UNIVERSAL_ROOT_RELATIVE).join("kappa").exists(),
+            "no destination folder may exist when the registry read fails before the first write"
+        );
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+        assert!(
+            events.is_empty(),
+            "the registry read happens before session.store.record, so no journal row exists either"
+        );
+
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// `install_with_claude_code_under_a_whole_folder_link_to_another_folder_refuses_before_any_write_or_names_the_false_link`:
+/// `~/.claude/skills` is a whole-folder link to a folder that is not
+/// `~/.agents/skills`. Claude Code reads only that other folder, so an
+/// install into the universal root cannot reach it. The install must refuse
+/// with a message that names the link, and write nothing - not report
+/// Claude Code as linked.
+#[test]
+fn install_with_claude_code_under_a_whole_folder_link_to_another_folder_refuses_before_any_write_or_names_the_false_link(
+) {
+    let home = unique_temp_dir("install_claude_whole_folder_link_elsewhere");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::create_dir_all(home.join("dotfiles").join("claude-skills")).unwrap();
+    std::os::unix::fs::symlink(
+        "../dotfiles/claude-skills",
+        home.join(".claude").join("skills"),
+    )
+    .unwrap();
+    let rt = runtime_for(&home);
+
+    let result = ops::install(&rt, &ctx(), &copy_request("iota"));
+
+    let err = match result {
+        Err(err) => err,
+        Ok(outcome) => panic!(
+            "install reported {outcome:?} although Claude Code reads another folder through \
+             ~/.claude/skills and cannot see ~/.agents/skills/iota"
+        ),
+    };
+    assert_eq!(err.code, skill_studio_core::ErrorCode::InvalidRequest);
+    assert!(
+        err.message.contains("link to another folder"),
+        "the refusal must say the whole-folder link points elsewhere, got: {}",
+        err.message
+    );
+    assert!(
+        !home.join(UNIVERSAL_ROOT_RELATIVE).join("iota").exists(),
+        "a refused install must not leave the skill folder behind"
+    );
+    assert!(
+        !home
+            .join("dotfiles")
+            .join("claude-skills")
+            .join("iota")
+            .exists(),
+        "a refused install must not write into the folder the link points at"
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
 // ---------------------------------------------------------------------------
 // Install for a harness set (`skills` CLI 1.7.0 rules).
 // ---------------------------------------------------------------------------
@@ -545,6 +636,108 @@ fn harness_set_request(
     req.link_mode = mode;
     req.save_as_preference = false;
     req
+}
+
+fn harness_results(outcome: InstallOutcome) -> (PathBuf, Vec<InstallHarnessResult>) {
+    match outcome {
+        InstallOutcome::Installed {
+            deployment_path,
+            harness_results,
+            ..
+        } => (deployment_path, harness_results),
+        other => panic!("expected Installed, got {other:?}"),
+    }
+}
+
+/// `install_for_pi_at_project_scope_without_a_pi_folder_skips_pi_and_says_why_or_names_the_folder_it_made`:
+/// in a project with no `.pi` folder, a Link install for Claude Code and pi
+/// links Claude Code (always made) and skips pi with a plain reason. Fails
+/// when `.pi` is created or the skip is not reported.
+#[test]
+fn install_for_pi_at_project_scope_without_a_pi_folder_skips_pi_and_says_why_or_names_the_folder_it_made(
+) {
+    let home = unique_temp_dir("install_pi_project_skip");
+    let project = home.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let rt = runtime_in(&scope, &home, Arc::new(RealFs::new()), None);
+    let mut req = harness_set_request(
+        "mu",
+        &[AgentId::CLAUDE_CODE, AgentId::PI],
+        InstallLinkMode::Link,
+    );
+    req.scope = RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()));
+
+    let (_, results) = harness_results(ops::install(&rt, &ctx(), &req).unwrap());
+
+    assert!(
+        !project.join(".pi").exists(),
+        "no .pi folder may be created"
+    );
+    assert_eq!(
+        results,
+        vec![
+            InstallHarnessResult::Linked {
+                harness: AgentId::from(AgentId::CLAUDE_CODE),
+                path: project.join(".claude/skills/mu"),
+            },
+            InstallHarnessResult::Skipped {
+                harness: AgentId::from(AgentId::PI),
+                reason: "pi has no .pi folder in this project".to_string(),
+            },
+        ]
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// `copy_mode_install_for_pi_at_project_scope_without_a_pi_folder_skips_pi_or_names_the_folder_it_made`:
+/// the missing-folder skip does not depend on the mode. A Copy install for
+/// Claude Code and pi in a project with no `.pi` folder copies for Claude
+/// Code and skips pi. Fails when Copy mode creates `.pi/skills`.
+#[test]
+fn copy_mode_install_for_pi_at_project_scope_without_a_pi_folder_skips_pi_or_names_the_folder_it_made(
+) {
+    let home = unique_temp_dir("install_pi_project_copy_skip");
+    let project = home.join("proj");
+    std::fs::create_dir_all(&project).unwrap();
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let rt = runtime_in(&scope, &home, Arc::new(RealFs::new()), None);
+    let mut req = harness_set_request(
+        "mu",
+        &[AgentId::CLAUDE_CODE, AgentId::PI],
+        InstallLinkMode::Copy,
+    );
+    req.scope = RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()));
+
+    let (_, results) = harness_results(ops::install(&rt, &ctx(), &req).unwrap());
+
+    assert!(
+        !project.join(".pi").exists(),
+        "Copy mode may not create a .pi folder either"
+    );
+    assert_eq!(
+        results,
+        vec![
+            InstallHarnessResult::Copied {
+                harness: AgentId::from(AgentId::CLAUDE_CODE),
+                path: project.join(".claude/skills/mu"),
+                link_failed: false,
+            },
+            InstallHarnessResult::Skipped {
+                harness: AgentId::from(AgentId::PI),
+                reason: "pi has no .pi folder in this project".to_string(),
+            },
+        ]
+    );
+
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// `copy_install_keeps_each_source_files_mode_or_names_the_file_that_lost_its_bits`:
@@ -588,3 +781,33 @@ fn copy_install_keeps_each_source_files_mode_or_names_the_file_that_lost_its_bit
 // `destination: PerHarness`: a real folder in each chosen harness's own
 // skills folder, and nothing in the shared folder.
 // ---------------------------------------------------------------------------
+
+fn per_harness_request(skill: &str, harnesses: &[&'static str]) -> InstallRequest {
+    let mut req = harness_set_request(skill, harnesses, InstallLinkMode::Copy);
+    req.destination = skill_studio_core::identity::SkillDestination::PerHarness;
+    req
+}
+
+/// `per_harness_install_with_a_cli_method_is_refused_or_writes_the_shared_folder_anyway`:
+/// skills.sh and dotagents always write `.agents/skills`, so a per-harness
+/// request for either is an invalid request and writes nothing. Fails when it
+/// installs, since the user asked for no shared copy.
+#[test]
+fn per_harness_install_with_a_cli_method_is_refused_or_writes_the_shared_folder_anyway() {
+    let home = unique_temp_dir("install_per_harness_cli_method");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home);
+    let mut req = per_harness_request("tau", &[AgentId::CODEX]);
+    req.method = InstallMethod::SkillsSh;
+    req.source = Some("owner/repo".to_string());
+
+    let err = ops::install(&rt, &ctx(), &req).unwrap_err();
+
+    assert_eq!(
+        err.code,
+        skill_studio_core::error::ErrorCode::InvalidRequest
+    );
+    assert!(std::fs::read_dir(home.join(UNIVERSAL_ROOT_RELATIVE)).is_err());
+
+    std::fs::remove_dir_all(&home).ok();
+}

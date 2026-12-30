@@ -15,13 +15,16 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::dto::{DeploymentDto, DiscardRequest, ScanRequest};
+use skill_studio_core::dto::{
+    DeploymentDto, DiscardRequest, ListEventsRequest, ParkRequest, ScanRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
+use skill_studio_core::identity::{LifecycleOwnerKind, RootKind};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{Ports, ProcessSpawner, Runtime, ScopeFs};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
-use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
+use skill_studio_core::testing::{FailingFs, FakeClock, FakeIds, RecordingSink};
 
 use skill_studio_host::{FileLease, RealFs, RealProcessSpawner, SqliteHistoryOpener};
 
@@ -83,6 +86,80 @@ fn deployments(rt: &Runtime, name: &str) -> Vec<DeploymentDto> {
         .collect()
 }
 
+fn copy_with(rt: &Runtime, name: &str, parked: bool) -> DeploymentDto {
+    deployments(rt, name)
+        .into_iter()
+        .find(|d| (d.root.kind == RootKind::Parked) == parked)
+        .unwrap_or_else(|| panic!("no copy of {name} with parked = {parked}"))
+}
+
+/// Discards the parked copy (`doomed_parked`) or the live one, keeping the other.
+fn discard_request(rt: &Runtime, name: &str, doomed_parked: bool) -> DiscardRequest {
+    DiscardRequest {
+        deployment_id: copy_with(rt, name, doomed_parked).id,
+        keep_deployment_id: copy_with(rt, name, !doomed_parked).id,
+    }
+}
+
+fn failing_runtime(home: &Path) -> (Runtime, Arc<FailingFs>) {
+    let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+    let rt = runtime_with(
+        home,
+        &[],
+        failing.clone(),
+        Arc::new(RealProcessSpawner::new()),
+    );
+    (rt, failing)
+}
+
+/// Parks the copy at `live`, then puts a fresh one back: the state a hand
+/// `mv` or an install leaves. Returns the parked folder.
+fn leave_a_parked_copy_behind(rt: &Runtime, name: &str, live: &Path) -> PathBuf {
+    let parked = ops::park(
+        rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: copy_with(rt, name, false).id,
+        },
+    )
+    .unwrap()
+    .parked_path;
+    write_skill(live, name);
+    parked
+}
+
+/// Flow: discard a copy a Claude Code plugin ships. Expectation: refused with
+/// the `/plugin` hint and the files stay. Failure: files leave the plugin cache.
+#[test]
+fn discard_refuses_a_plugin_copy_and_points_at_the_plugin_command() {
+    let home = unique_temp_dir("discard_plugin");
+    let root = home.join(".claude/plugins/cache/vendor-1/plugin-1/1.0.0");
+    std::fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        root.join(".claude-plugin/plugin.json"),
+        br#"{"name":"plugin-1","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let shipped = root.join("skills/shipped");
+    write_skill(&shipped, "shipped");
+    let rt = runtime(&home, &[]);
+    let copy = deployments(&rt, "shipped").into_iter().next().unwrap();
+
+    let err = ops::discard(
+        &rt,
+        &ctx(),
+        &DiscardRequest {
+            deployment_id: copy.id.clone(),
+            keep_deployment_id: copy.id,
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.message.contains("/plugin"), "{}", err.message);
+    assert!(shipped.join("SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Flow: a Universal entry that is a link to a folder elsewhere; discard it.
 /// Expectation: refused, and the link target is untouched. Failure: the delete
 /// follows the link and removes the real folder.
@@ -116,5 +193,185 @@ fn discard_refuses_a_universal_entry_that_is_a_link() {
         "the link target must stay"
     );
     assert!(entry.is_symlink());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: an agent folder entry that is a link to the Universal copy; discard
+/// it. Expectation: refused, the Universal folder is untouched.
+#[test]
+fn discard_refuses_an_agent_folder_link() {
+    let home = unique_temp_dir("discard_agent_link");
+    let real = home.join(".agents/skills/foo");
+    write_skill(&real, "foo");
+    let entry = home.join(".codex/skills/foo");
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&real, &entry).unwrap();
+    let rt = runtime(&home, &[]);
+    let copy = deployments(&rt, "foo")
+        .into_iter()
+        .find(|d| d.path == entry)
+        .unwrap();
+
+    let err = ops::discard(
+        &rt,
+        &ctx(),
+        &DiscardRequest {
+            deployment_id: copy.id.clone(),
+            keep_deployment_id: copy.id,
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.message.contains("link"), "{}", err.message);
+    assert!(real.join("SKILL.md").exists());
+    assert!(entry.is_symlink());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the copy to keep is deleted after the snapshot; discard the other.
+/// Expectation: refused, the other copy is still there. Failure: both copies
+/// are gone.
+#[test]
+fn discard_refuses_when_the_kept_copy_is_gone() {
+    let home = unique_temp_dir("discard_kept_gone");
+    let live = home.join(".agents/skills/foo");
+    write_skill(&live, "foo");
+    let rt = runtime(&home, &[]);
+    let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
+    let req = discard_request(&rt, "foo", false);
+    std::fs::remove_dir_all(&parked).unwrap();
+
+    let err = ops::discard(&rt, &ctx(), &req).unwrap_err();
+
+    assert!(!err.message.is_empty());
+    assert!(live.join("SKILL.md").exists(), "the live copy must stay");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: discard a live copy a skills.sh or dotagents ledger owns.
+/// Expectation: refused with the installer hint, files stay. Failure: the
+/// ledger keeps a row for a folder that is gone.
+#[test]
+fn discard_refuses_a_live_copy_an_installer_owns() {
+    for owner in ["skills.sh", "dotagents", "wildcard", "ambiguous"] {
+        let home = unique_temp_dir("discard_managed");
+        let live = home.join(".agents/skills/foo");
+        write_skill(&live, "foo");
+        let rt = runtime(&home, &[]);
+        let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
+        let agents = home.join(".agents");
+        if owner == "wildcard" {
+            std::fs::write(
+                agents.join("agents.lock"),
+                "[skills.foo]\nsource = \"owner/foo\"\n",
+            )
+            .unwrap();
+        } else if owner == "skills.sh" || owner == "ambiguous" {
+            std::fs::write(
+                agents.join(".skill-lock.json"),
+                serde_json::json!({"version": 3, "skills": {"foo": {
+                    "source": "owner/foo", "sourceType": "github",
+                    "sourceUrl": "https://github.com/owner/foo",
+                    "skillFolderHash": "deadbeef",
+                    "installedAt": "2024-01-01T00:00:00Z",
+                    "updatedAt": "2024-01-01T00:00:00Z",
+                }}})
+                .to_string(),
+            )
+            .unwrap();
+        }
+        if owner == "dotagents" || owner == "ambiguous" {
+            std::fs::write(
+                agents.join("agents.lock"),
+                "[skills.foo]\nsource = \"owner/foo\"\n",
+            )
+            .unwrap();
+            std::fs::write(agents.join("agents.toml"), "[[skills]]\nname = \"foo\"\n").unwrap();
+        }
+        let expected_kind = match owner {
+            "skills.sh" => LifecycleOwnerKind::SkillsSh,
+            "dotagents" => LifecycleOwnerKind::Dotagents,
+            "wildcard" => LifecycleOwnerKind::WildcardDotagents,
+            _ => LifecycleOwnerKind::Ambiguous,
+        };
+        assert_eq!(
+            copy_with(&rt, "foo", false).owner_kind,
+            expected_kind,
+            "{owner}: the fixture must classify as the kind under test"
+        );
+
+        let err = ops::discard(&rt, &ctx(), &discard_request(&rt, "foo", false)).unwrap_err();
+
+        assert!(
+            err.message.contains("installer"),
+            "{owner}: {}",
+            err.message
+        );
+        assert!(live.join("SKILL.md").exists());
+        assert!(parked.join("SKILL.md").exists());
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: Keep parked where the copy to keep is a different skill. Expectation:
+/// refused, nothing deleted. Failure: the live copy goes and the kept folder
+/// is not its backup.
+#[test]
+fn discard_refuses_when_the_kept_copy_is_a_different_skill() {
+    let home = unique_temp_dir("discard_other_skill");
+    let live = home.join(".agents/skills/foo");
+    write_skill(&live, "foo");
+    write_skill(&home.join(".agents/skills/bar"), "bar");
+    let rt = runtime(&home, &[]);
+    let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
+    let req = DiscardRequest {
+        deployment_id: copy_with(&rt, "foo", false).id,
+        keep_deployment_id: copy_with(&rt, "bar", false).id,
+    };
+
+    let err = ops::discard(&rt, &ctx(), &req).unwrap_err();
+
+    assert!(!err.message.is_empty());
+    assert!(live.join("SKILL.md").exists());
+    assert!(parked.join("SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the folder rename fails before any link is touched. Expectation: the links stay,
+/// the row is Failed, the folder is intact. Failure: a half delete is
+/// reported Done.
+#[test]
+fn a_failed_delete_leaves_a_failed_row_and_the_folder() {
+    let home = unique_temp_dir("discard_failed");
+    let live = home.join(".agents/skills/foo");
+    write_skill(&live, "foo");
+    let (rt, failing) = failing_runtime(&home);
+    leave_a_parked_copy_behind(&rt, "foo", &live);
+    let link = home.join(".claude/skills/foo");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&live, &link).unwrap();
+    let req = DiscardRequest {
+        deployment_id: deployments(&rt, "foo")
+            .into_iter()
+            .find(|d| d.path == live)
+            .unwrap()
+            .id,
+        keep_deployment_id: copy_with(&rt, "foo", true).id,
+    };
+    failing.fail_next_rename();
+
+    assert!(ops::discard(&rt, &ctx(), &req).is_err());
+
+    assert!(live.join("SKILL.md").exists());
+    assert!(link.is_symlink(), "a failed rename must leave the links");
+    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+    let rows: Vec<(String, String)> = events
+        .iter()
+        .map(|e| (e.kind.clone(), e.status.clone()))
+        .collect();
+    assert!(
+        rows.iter().any(|(k, s)| k == "remove" && s == "failed"),
+        "{rows:?}"
+    );
     std::fs::remove_dir_all(&home).ok();
 }

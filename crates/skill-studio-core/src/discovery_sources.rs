@@ -93,6 +93,15 @@ mod tests {
         DiscoverySources::read(&fs, Path::new(HOME))
     }
 
+    #[test]
+    fn set_switches_a_harness_off_and_back_on() {
+        let mut sources = DiscoverySources::default();
+        sources.set("open-code", false);
+        assert!(!sources.is_enabled("open-code"));
+        sources.set("open-code", true);
+        assert!(sources.is_enabled("open-code"));
+        assert!(sources.is_empty());
+    }
     /// Flow: enable discovery saved under the old id. Expect the toggle to work;
     /// failure leaves `OpenCode` disabled after the user enables it.
     #[test]

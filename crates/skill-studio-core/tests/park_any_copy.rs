@@ -158,6 +158,79 @@ fn unpark_refuses_when_a_live_copy_already_sits_at_the_origin() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: park a Universal copy, put a new one back, and park that too.
+/// Expectation: the second park refuses because a parked copy already exists
+/// for that origin. Failure: the first parked copy is overwritten.
+#[test]
+fn park_refuses_when_a_parked_copy_already_exists_for_the_same_origin() {
+    let home = unique_temp_dir("park_any_park_blocked");
+    let live = home.join(".agents/skills/foo");
+    write_skill(&live, "foo");
+    let rt = runtime(&home, &[]);
+    let first = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(&rt, "foo", &live).id,
+        },
+    )
+    .unwrap();
+    write_skill(&live, "foo");
+
+    let err = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(&rt, "foo", &live).id,
+        },
+    )
+    .unwrap_err();
+
+    assert!(
+        err.message
+            .contains("parked copy from this folder already exists"),
+        "{}",
+        err.message
+    );
+    assert!(live.join("SKILL.md").exists());
+    assert!(first.parked_path.join("SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park a skill that a Claude Code plugin ships. Expectation: refused
+/// with the `/plugin` hint. Failure: park moves files out of the plugin cache.
+#[test]
+fn park_refuses_a_plugin_copy_and_points_at_the_plugin_command() {
+    let home = unique_temp_dir("park_any_plugin");
+    let root = home.join(".claude/plugins/cache/vendor-1/plugin-1/1.0.0");
+    std::fs::create_dir_all(root.join(".claude-plugin")).unwrap();
+    std::fs::write(
+        root.join(".claude-plugin/plugin.json"),
+        br#"{"name":"plugin-1","version":"1.0.0"}"#,
+    )
+    .unwrap();
+    let shipped = root.join("skills/shipped");
+    write_skill(&shipped, "shipped");
+    let rt = runtime(&home, &[]);
+    let copy = deployments(&rt, "shipped")
+        .into_iter()
+        .next()
+        .expect("the plugin skill is scanned");
+
+    let err = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: copy.id,
+        },
+    )
+    .unwrap_err();
+
+    assert!(err.message.contains("/plugin"), "{}", err.message);
+    assert!(shipped.join("SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Forgets every journal row, so an unpark has only the parked folder and
 /// its markers to go on.
 fn forget_history(home: &Path) {
@@ -181,6 +254,51 @@ fn only_parked_copy(rt: &Runtime, name: &str) -> DeploymentDto {
         .into_iter()
         .find(|d| d.root.kind == RootKind::Parked)
         .unwrap_or_else(|| panic!("no parked copy of {name}"))
+}
+
+/// Flow: park a project copy across volumes, with one file that cannot be
+/// read halfway through the copy. Expectation: park fails, the source is
+/// untouched, and no parked folder (not even the empty project key folder)
+/// is left. Failure: a partial copy or an empty key folder stays behind, or
+/// the source loses files.
+#[test]
+fn failed_cross_volume_park_leaves_the_source_whole_and_no_parked_folders() {
+    use std::os::unix::fs::PermissionsExt;
+    let home = unique_temp_dir("park_any_exdev_fail");
+    let project = home.join("work/app");
+    let live = project.join(".claude/skills/foo");
+    write_skill(&live, "foo");
+    std::fs::write(live.join("z-unreadable.md"), "secret").unwrap();
+    std::fs::set_permissions(
+        live.join("z-unreadable.md"),
+        std::fs::Permissions::from_mode(0o000),
+    )
+    .unwrap();
+    let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
+    let rt = runtime_with(
+        &home,
+        std::slice::from_ref(&project),
+        failing.clone(),
+        Arc::new(RealProcessSpawner::new()),
+    );
+    let deployment_id = live_copy(&rt, "foo", &live).id;
+    failing.fail_next_rename_cross_device();
+
+    let result = ops::park(&rt, &ctx(), &ParkRequest { deployment_id });
+
+    std::fs::set_permissions(
+        live.join("z-unreadable.md"),
+        std::fs::Permissions::from_mode(0o644),
+    )
+    .unwrap();
+    assert!(result.is_err(), "an unreadable file must fail the park");
+    assert!(live.join("SKILL.md").exists());
+    assert!(live.join("z-unreadable.md").exists());
+    assert!(
+        !home.join(PARKED_ROOT_RELATIVE).exists(),
+        "no partial copy or key folder may remain"
+    );
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: park a project copy, forget the journal, then unpark with a scope
@@ -311,6 +429,50 @@ fn cross_volume_park_refuses_a_skill_that_is_a_link() {
         .file_type()
         .is_symlink());
     assert!(!home.join(PARKED_ROOT_RELATIVE).exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a cross-volume park where one copied file comes out wrong.
+/// Expectation: park fails, the source is whole, no parked folder is left.
+/// Failure: the bad copy is trusted and the good source is deleted.
+#[test]
+fn cross_volume_park_rejects_a_copy_whose_content_differs() {
+    let home = unique_temp_dir("park_any_exdev_hash");
+    let live = home.join(".codex/skills/foo");
+    write_skill(&live, "foo");
+    let (rt, failing) = failing_runtime(&home, &[]);
+    let deployment_id = live_copy(&rt, "foo", &live).id;
+    failing.fail_next_rename_cross_device();
+    failing.corrupt_next_new_file_with_mode();
+
+    let result = ops::park(&rt, &ctx(), &ParkRequest { deployment_id });
+
+    assert!(result.is_err());
+    assert!(std::fs::read_to_string(live.join("SKILL.md"))
+        .unwrap()
+        .contains("Body."));
+    assert!(!home.join(PARKED_ROOT_RELATIVE).exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a user folder named `.park-trash-notes` sits in a root; a skill in
+/// that root is parked. Expectation: the folder and its file survive, because
+/// the sweep only takes the exact `.park-trash-<digits>-<digits>` names.
+/// Failure: the loose prefix match deletes a user's own folder.
+#[test]
+fn park_sweep_leaves_a_user_folder_with_a_similar_name() {
+    let home = unique_temp_dir("park_any_sweep_user_folder");
+    let root = home.join(".codex/skills");
+    let live = root.join("foo");
+    write_skill(&live, "foo");
+    let user = root.join(".park-trash-notes");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(user.join("todo.txt"), "mine").unwrap();
+    let rt = runtime(&home, &[]);
+
+    park_copy_at(&rt, "foo", &live);
+
+    assert!(user.join("todo.txt").exists());
     std::fs::remove_dir_all(&home).ok();
 }
 
