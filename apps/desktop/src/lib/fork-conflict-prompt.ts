@@ -6,7 +6,7 @@
 
 import { CLI_COMMAND_PREFIX } from "@skill-studio/lib";
 import type { Toast } from "@skill-studio/lib";
-import { addToast } from "./toast";
+import { copyPromptAction } from "./copy-prompt-action";
 
 /** A folder name is not always one plain shell word. */
 const shellWord = (name: string) =>
@@ -31,15 +31,5 @@ export function forkConflictHandOver(
   skillNames: string[] = [],
 ): Pick<Toast, "action" | "duration"> | undefined {
   if (skillNames.length === 0) return undefined;
-  return {
-    duration: 20_000,
-    action: {
-      label: "Copy prompt",
-      onClick: () =>
-        void navigator.clipboard.writeText(forkConflictPrompt(skillNames)).then(
-          () => addToast({ type: "success", title: "Prompt copied. Paste it into your agent" }),
-          () => addToast({ type: "error", title: "Couldn't copy to the clipboard" }),
-        ),
-    },
-  };
+  return copyPromptAction(forkConflictPrompt(skillNames));
 }

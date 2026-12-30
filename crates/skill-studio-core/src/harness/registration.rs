@@ -185,7 +185,7 @@ register_agents! {
         verified("2026.11.13", "Native skill picker and description-based model routing", None,
             ["https://cursor.com/docs/skills"]);
         GrokBuild, GROK_BUILD, "grok-build", "Grok Build", ".grok/skills", ".grok/skills" =>
-            (grok_build, GrokBuildAdapter, Discovery, UsesOnly, install(Own, Some(".grok")))
+            (grok_build, GrokBuildAdapter, Discovery, UsesOnly, install(OwnExceptSkillsCli, Some(".grok")))
         verified("2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8", "Template-specific skill listing and inspect output", Some("chat_history.jsonl can contain the listing"),
             ["https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md",
              "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md"]);

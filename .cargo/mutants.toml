@@ -19,4 +19,27 @@ exclude_re = [
   # only (`f.write_str(&self.0)`), no decision a mutant can flip that a
   # snapshot test would not already need to change to notice.
   "<impl fmt::Display for \\w+>::fmt",
+  # An add refuses when it cannot list the folder it checks for a copy of the
+  # user's. Only a folder that can be written but not listed shows the
+  # difference: a rare layout, so no test sets one up.
+  "replace match guard .* with true in folder_the_cli_takes_for",
+  # Skips the search for the folder when the requested one is there. The search
+  # then finds that same folder, except when one call adds two spellings of a
+  # name, or on a disk that ignores case, where it returns the disk's spelling.
+  "replace \\|\\| with && in PreparedInstall::follow_the_cli",
+  # Whether a finished call counts as use of a feature, and sending that count.
+  # Nobody sees it and nothing lands on disk but the note of what was counted.
+  # The CLI, MCP and desktop tests check it. This check does not run them: it
+  # tests only the core and host crates.
+  "\\bOutcome( for .+>)?::(changed|reports_change)\\b",
+  "<impl .*Outcome for (EventId|MovedBack)>::event_id",
+  "CoreError::some_items_changed",
+  "replace != with == in restore_rows",
+  "telemetry/usage\\.rs:.*\\b(record_active|record_operation|record_feature_used|sending_surface|in_own_trace|feature|caller|set_mcp_client)\\b( ->| with|$)",
+  # Tells Sentry about a call that was refused before the core ran. The person
+  # or agent gets the same answer without it.
+  "replace record_early_refusal with",
+  # Its tests are in the desktop crate, on real folders
+  # (`skill_harness_disable.rs`), which this check does not run.
+  "replace restore_moved_deployment ->",
 ]

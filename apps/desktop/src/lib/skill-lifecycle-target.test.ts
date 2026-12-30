@@ -833,14 +833,20 @@ describe("removing a skills.sh skill that has other real folders", () => {
   const projectFolder = (agent: string, path: string): Deployment =>
     realFolder(agent, path, { scope: "project", project_path: "/home/u/repo" });
 
-  it("refuses Remove and names the folder with a home-relative path when a separate real folder sits at another agent, or Undo cannot restore it", () => {
+  it("allows Remove and keeps a separate real folder at an agent that reads the Universal folder, or the dialog refuses for nothing or hides the copy that stays", () => {
+    const copy = realFolder("Cursor", "/home/u/.cursor/skills/x");
+    const availability = skillRemovalAvailability(skillOf([universal, copy]), scope);
+    expect(availability).toMatchObject({ available: true, preview: { staying: [copy] } });
+  });
+
+  it("refuses Remove and names the folder with a home-relative path when a separate real folder sits at Claude Code, or Undo cannot restore it", () => {
     const availability = skillRemovalAvailability(
-      skillOf([universal, realFolder("Cursor", "/home/u/.cursor/skills/x")]),
+      skillOf([universal, realFolder("Claude Code", "/home/u/.claude/skills/x")]),
       scope,
     );
     expect(availability).toEqual({
       available: false,
-      reason: expect.stringContaining("~/.cursor/skills/x"),
+      reason: expect.stringContaining("~/.claude/skills/x"),
     });
   });
 
@@ -901,13 +907,13 @@ describe("removing a skills.sh skill that has other real folders", () => {
   });
 
   it("lists a link that points outside the Universal folder as its own removed link with the kept target named, or the dialog promises it survives or counts it as a link to the folder", () => {
-    const stray = link("Cursor", "/home/u/.cursor/skills/x", "/home/u/dotfiles/x");
+    const stray = link("Claude Code", "/home/u/.claude/skills/x", "/home/u/dotfiles/x");
     const preview = skillRemovalPreview(skillOf([universal, stray]), scope);
-    expect(preview.otherLinks.map(({ id }) => id)).toEqual(["Cursor-link"]);
+    expect(preview.otherLinks.map(({ id }) => id)).toEqual(["Claude Code-link"]);
     expect(preview.linkedDeployments).toEqual([]);
     expect(preview.staying).toEqual([]);
     expect(skillRemovalDescription(preview)).toBe(
-      "This removes 1 folder and 0 links to it. It also deletes the link at ~/.cursor/skills/x. The folder it points to, ~/dotfiles/x, stays. Separate copies elsewhere stay. You can undo this.",
+      "This removes 1 folder and 0 links to it. It also deletes the link at ~/.claude/skills/x. The folder it points to, ~/dotfiles/x, stays. Separate copies elsewhere stay. You can undo this.",
     );
   });
 

@@ -129,9 +129,9 @@ Choose a scope and a destination separately:
 
 Global Universal deployments go in `~/.agents/skills`. Project Universal deployments
 go in `.agents/skills`. Codex, OpenCode, pi, Cursor, and Grok Build read these paths
-directly. For each selected agent with its own folder (Claude Code and Grok Build,
-and pi for native Copy and dotagents installs), a Universal install also writes into
-that folder, as skills CLI 1.8.1 does: a per-skill link to the shared copy with Link,
+directly. For each selected agent with its own folder (Claude Code, and pi and Grok
+Build for native Copy and dotagents installs), a Universal install also writes into
+that folder, as skills CLI 1.12.2 does: a per-skill link to the shared copy with Link,
 a real folder with Copy. The shared copy in `.agents/skills` is written with Link, or
 with Copy when a selected agent reads that folder (`install_targets.rs`). In Copy mode
 the agents you pick decide which folders get a copy.
@@ -508,6 +508,17 @@ Un-fork reinstalls the skill through its original installer at its recorded
 source and ref. Activity Undo restores the editable copy, its saved upstream
 folder and the fork record. The CLI and MCP return the event ID.
 
+### Following a repo with your own skill
+
+`fork <skill> --from owner/repo/folder` makes a fork of a skill that no
+installer manages, for example one kept in dotfiles or a rewrite under another
+name. The skill's text stays as it is. The saved base is the upstream text at that
+moment, or at the commit after `#`, so Pull brings only what changes upstream
+after it. The record has `linked: true`. Un-fork then keeps the text and deletes
+the record and the note, because there is no installer to go back to. A
+skill that an installer manages forks without `--from` and follows the source it
+came from.
+
 ### The note in the skill folder
 
 Fork and Pull write `.skill-upstream.json` into the skill folder: the fork record
@@ -525,6 +536,11 @@ through a dotfiles repo, so another machine knows the skill is a fork.
 - No note is written when the source address holds a login, because the folder can
   end up in a public repo. That fork stays on this machine.
 - A fork made before this note existed gets one at its next pull that changes it.
+- When chezmoi keeps the skill, a pull that changes it also returns
+  `dotfiles_steps`: the `chezmoi` commands that bring the update there. Without them
+  the next `chezmoi apply` puts the old text back while the fork counts as updated.
+  Skill Studio does not run them. It names a templated file to edit by hand, because
+  `chezmoi add` would replace the template with its result.
 
 ## Lifecycle targets and safety
 
@@ -982,7 +998,7 @@ On macOS, the desktop app started from Finder does not receive shell environment
 restore at a tag, and npm sync. It uses the offline smart-HTTP git fixture in
 `tests/support/git_pack.rs`. Upstream changes overwrite local edits; unchanged
 skills keep edits, and update does not add new upstream skills. Adding with one
-selected agent defaults to copies in 1.8.1; restore and update can create links.
+selected agent defaults to copies in 1.12.2 and an update keeps them; a restore links.
 The tests set the host-agent identity to Claude so updates target the same agent
 when run from Codex or another agent.
 
@@ -991,5 +1007,13 @@ access. Run `cargo test --workspace --all-features -- --ignored skills_cli_contr
 The non-required `skills-cli-contract` workflow runs on pull requests and weekly.
 It also checks the app's universal/pi flags and verifies that every folder
 created by an all-agent install is covered by the removal backup table.
-skills 1.8.1 places pi, Codex, and fx in the shared folder; legacy per-agent
-folders remain readable by Skill Studio but are not cleared by the CLI.
+skills 1.12.2 places every agent that reads `.agents/skills` there, Codex, pi, Cursor,
+OpenCode and Grok Build among them. In such an agent's own folder it deletes only a link
+to the shared copy, on a removal and on an update. A real folder there stays, so after a
+removal Skill Studio still shows it as a separate copy.
+
+Skill Studio sets `SKILLS_NO_CONFIG=1`, so a `skills.config.yaml` does not change the scope,
+agents or lock file of a run it starts. Turn telemetry off with `DISABLE_TELEMETRY=1`.
+For a skill from a public GitHub repo, the CLI asks skills.sh for security audits before an
+update and refuses when it receives a critical finding. The update goes on when the service
+does not answer, or when `DISABLE_TELEMETRY` or `DO_NOT_TRACK` is set. An install passes `--yes`, which the CLI takes as agreement.
