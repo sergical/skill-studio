@@ -1302,12 +1302,13 @@ fn a_global_skill_names_each_repo_that_has_it_otherwise() {
 }
 
 /// Flow: a person has `alpha` off for Claude Code and on in one repository.
-/// Then the shared copy is moved aside, and Claude Code's link to it leads
-/// nowhere.
+/// Then the only copy is moved to a folder where Skill Studio keeps what it
+/// takes away: the shared one, so that Claude Code's link leads nowhere, or
+/// the one in Claude Code's own folder.
 /// Expectation: the scan names the repository, and after the move does not.
 /// A failure means the app says that Claude Code loads a skill it cannot find.
 #[test]
-fn a_global_skill_whose_link_is_broken_is_on_nowhere() {
+fn a_global_skill_that_is_moved_aside_is_on_nowhere() {
     let (home, one, rt) = home_with_projects("agent_settings_broken", false);
     write_in(&home, ".claude/settings.json", CLAUDE_OFF);
     write_in(&one, ".claude/settings.json", CLAUDE_ON);
@@ -1318,9 +1319,19 @@ fn a_global_skill_whose_link_is_broken_is_on_nowhere() {
     let on = ["one: on by work/one/.claude/settings.json"];
     assert_eq!(differences_of(&rt, &home, "alpha"), on);
 
-    let aside = home.join(".agents/skills-parked");
-    std::fs::create_dir(&aside).unwrap();
-    std::fs::rename(home.join(".agents/skills/alpha"), aside.join("alpha")).unwrap();
+    let shared = home.join(".agents/skills/alpha");
+    let parked = home.join(".agents/skills-parked");
+    std::fs::create_dir(&parked).unwrap();
+    std::fs::rename(&shared, parked.join("alpha")).unwrap();
+    assert_eq!(differences_of(&rt, &home, "alpha"), [] as [&str; 0]);
+
+    let own = home.join(".claude/skills/alpha");
+    std::fs::remove_file(&own).unwrap();
+    std::fs::rename(parked.join("alpha"), &own).unwrap();
+    assert_eq!(differences_of(&rt, &home, "alpha"), on);
+    let disabled = home.join(".claude/skills/.skill-studio-disabled");
+    std::fs::create_dir(&disabled).unwrap();
+    std::fs::rename(&own, disabled.join("alpha")).unwrap();
     assert_eq!(differences_of(&rt, &home, "alpha"), [] as [&str; 0]);
     std::fs::remove_dir_all(&home).ok();
 }
