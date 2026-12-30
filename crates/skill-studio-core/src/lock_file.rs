@@ -285,14 +285,21 @@ impl LockRowUndo {
         crate::ports::confine_write_through(scope, fs, &self.path)?;
         let current = read_lock_entry_value(fs, &self.path, &self.skill)?;
         if !force && current != self.expected {
-            return Err(CoreError::restore_conflict(
-                "the skill's lock row changed since this event; pass force to restore anyway",
-            )
-            .at(&self.path));
+            return Err(self.row_changed());
         }
         Ok(current)
     }
 
+    fn row_changed(&self) -> CoreError {
+        CoreError::restore_conflict(
+            "the skill's lock row changed since this event; pass force to restore anyway",
+        )
+        .at(&self.path)
+    }
+
+    /// Puts the row back when it is still the `expected` one. The row is
+    /// compared on the same bytes that guard the write, so `npx skills`
+    /// cannot change it between the comparison and the write.
     pub fn apply(
         &self,
         _guard: &ExclusiveGuard,
@@ -303,7 +310,6 @@ impl LockRowUndo {
         let mut document: serde_json::Value = match &read {
             Some(bytes) => serde_json::from_slice(bytes)
                 .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(&self.path))?,
-            None if self.previous.is_none() => return Ok(()),
             None => serde_json::json!({"version":self.version,"skills":{}}),
         };
         let skills = document
@@ -317,6 +323,9 @@ impl LockRowUndo {
             .ok_or_else(|| {
                 CoreError::new(ErrorCode::Io, "lock skills is not a JSON object").at(&self.path)
             })?;
+        if skills.get(&self.skill) != self.expected.as_ref() {
+            return Err(self.row_changed());
+        }
         if skills.get(&self.skill) == self.previous.as_ref() {
             return Ok(());
         }

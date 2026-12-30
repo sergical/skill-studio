@@ -148,8 +148,12 @@ impl ScopeFs for EditOnRead {
         RealFs::new().fsops_write_new_file_with_mode(path, bytes, mode)
     }
     fn fsops_rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let to_lock = to.ends_with(".agents/.skill-lock.json");
+        if self.crash_after == Some("fail-undo-lock") && to_lock {
+            return Err(io::Error::other("injected lock write failure"));
+        }
         RealFs::new().fsops_rename(from, to)?;
-        if self.crash_after == Some("lock") && to.ends_with(".agents/.skill-lock.json") {
+        if self.crash_after == Some("lock") && to_lock {
             std::process::exit(86);
         }
         Ok(())
