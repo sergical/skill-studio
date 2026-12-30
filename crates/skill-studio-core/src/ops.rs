@@ -6107,7 +6107,8 @@ fn write_frontmatter_repair(
 /// creates one. `req.after` pages backwards through the log. With
 /// `req.check_drift` each restorable row compares live fingerprints with
 /// the recorded ones and reports [`crate::dto::DriftState`]; otherwise
-/// `drift` is `Unchecked`.
+/// `drift` is `Unchecked`. A change that was cut off recorded none, so its
+/// row compares with what Undo expects (`inverse_of_a_cut_off_change`).
 pub fn list_events(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6197,9 +6198,14 @@ fn list_events_body(
             } else {
                 None
             };
-            let Some(inverse) = stopped_add.as_ref().or(row.inverse.as_ref()) else {
+            let Some(recorded) = stopped_add.as_ref().or(row.inverse.as_ref()) else {
                 continue;
             };
+            // The step Undo takes, so that both give one answer. Unchecked when it cannot be read.
+            let Ok(cut_off) = inverse_of_a_cut_off_change(fs, store.as_ref(), row, recorded) else {
+                continue;
+            };
+            let inverse = cut_off.as_ref().unwrap_or(recorded);
             let Some(obj) = inverse.as_object() else {
                 continue;
             };
@@ -6855,6 +6861,83 @@ fn completed_restore_receipt(
     }))
 }
 
+/// The inverse of a change that was cut off, with what its paths are expected to hold now, for
+/// Undo and for the history list. Such a change never recorded what it left behind. What still
+/// matches its backup is as it was before, so there is no edit for Undo to lose or for the list
+/// to report. `None` when `inverse` stands as recorded: the change was not cut off, or what it
+/// saved has changed since.
+fn inverse_of_a_cut_off_change(
+    fs: &dyn ScopeFs,
+    store: &dyn crate::ports::HistoryStore,
+    target: &crate::events::EventRecord,
+    inverse: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, CoreError> {
+    // The next write marks the row as interrupted. Until then the list reads it as pending.
+    if !matches!(
+        target.status,
+        crate::events::EventStatus::Interrupted | crate::events::EventStatus::Pending
+    ) {
+        return Ok(None);
+    }
+    let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove);
+    // A remove only deletes, and an update of split copies lists the copies it replaces, so
+    // each path is judged alone. Undo of any other change rewrites all that it saved, so
+    // all of it must be as it was.
+    let judged_by_path = stopped_remove || target.payload["split_copies"] == true;
+    let mut recovered = inverse.clone();
+    let mut untouched = true;
+    if let Some(backup) = &target.backup_dir {
+        let manifest = store.read_manifest(backup)?;
+        for entry in &manifest.entries {
+            let live = crate::events::fingerprint_path(fs, &entry.original)?;
+            untouched &= live == entry.fingerprint;
+            // A remove that was cut off had only deleted, so a missing path is its work.
+            if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
+                continue;
+            }
+            let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
+            if recovered["path"] == serde_json::json!(entry.original) {
+                recovered["post_fingerprint"] = serde_json::json!(fingerprint);
+            }
+            if let Some(rows) = recovered["secondary_post"].as_array_mut() {
+                for row in rows {
+                    if row["path"] == serde_json::json!(entry.original) {
+                        row["fingerprint"] = serde_json::json!(fingerprint);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(edits) = recovered["registry_undo"].as_array_mut() {
+        for edit in edits {
+            let document = ops_install::read_registry_document(
+                fs,
+                Path::new(edit["root"].as_str().unwrap_or_default()),
+            )?;
+            let live = &document[edit["key"].as_str().unwrap_or_default()]
+                [edit["id"].as_str().unwrap_or_default()];
+            if live == &edit["previous"] {
+                edit["expected"] = live.clone();
+            } else {
+                untouched = false;
+            }
+        }
+    }
+    let edit = &mut recovered["lock_row_undo"];
+    if !edit.is_null() {
+        let live = crate::lock_file::read_lock_entry_value(
+            fs,
+            Path::new(edit["path"].as_str().unwrap_or_default()),
+            edit["skill"].as_str().unwrap_or_default(),
+        )?;
+        if live.as_ref() == Some(&edit["previous"]) {
+            edit["expected"] = edit["previous"].clone();
+        }
+        untouched &= live.unwrap_or_default() == edit["previous"];
+    }
+    Ok((judged_by_path || untouched).then_some(recovered))
+}
+
 fn restore_event_body(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6962,70 +7045,11 @@ fn restore_event_body(
         ops_install::refuse_undo_of_a_stopped_add(rt.ports.fs.as_ref(), inverse)?;
     }
     let unrecovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
-    let mut recovered_inverse = unrecovered_inverse.clone();
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
-    // A change that was cut off never recorded what it left behind. What still
-    // matches its backup is as it was before, so Undo has no edit to lose there.
-    if target.status == crate::events::EventStatus::Interrupted {
-        // A remove only deletes, and an update of split copies lists the copies it replaces, so
-        // each path is judged alone. Undo of any other change rewrites all that it saved, so
-        // all of it must be as it was.
-        let judged_by_path = stopped_remove || target.payload["split_copies"] == true;
-        let mut untouched = true;
-        if let Some(backup) = &target.backup_dir {
-            let manifest = session.store.read_manifest(backup)?;
-            for entry in &manifest.entries {
-                let live = crate::events::fingerprint_path(fs, &entry.original)?;
-                untouched &= live == entry.fingerprint;
-                // A remove that was cut off had only deleted, so a missing path is its work.
-                if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
-                    continue;
-                }
-                let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
-                if recovered_inverse["path"] == serde_json::json!(entry.original) {
-                    recovered_inverse["post_fingerprint"] = serde_json::json!(fingerprint);
-                }
-                if let Some(rows) = recovered_inverse["secondary_post"].as_array_mut() {
-                    for row in rows {
-                        if row["path"] == serde_json::json!(entry.original) {
-                            row["fingerprint"] = serde_json::json!(fingerprint);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(edits) = recovered_inverse["registry_undo"].as_array_mut() {
-            for edit in edits {
-                let document = ops_install::read_registry_document(
-                    fs,
-                    Path::new(edit["root"].as_str().unwrap_or_default()),
-                )?;
-                let live = &document[edit["key"].as_str().unwrap_or_default()]
-                    [edit["id"].as_str().unwrap_or_default()];
-                if live == &edit["previous"] {
-                    edit["expected"] = live.clone();
-                } else {
-                    untouched = false;
-                }
-            }
-        }
-        let edit = &mut recovered_inverse["lock_row_undo"];
-        if !edit.is_null() {
-            let live = crate::lock_file::read_lock_entry_value(
-                fs,
-                Path::new(edit["path"].as_str().unwrap_or_default()),
-                edit["skill"].as_str().unwrap_or_default(),
-            )?;
-            if live.as_ref() == Some(&edit["previous"]) {
-                edit["expected"] = edit["previous"].clone();
-            }
-            untouched &= live.unwrap_or_default() == edit["previous"];
-        }
-        if !judged_by_path && !untouched {
-            recovered_inverse = unrecovered_inverse;
-        }
-    }
+    let recovered_inverse =
+        inverse_of_a_cut_off_change(fs, session.store.as_ref(), &target, &unrecovered_inverse)?
+            .unwrap_or(unrecovered_inverse);
     let inverse = &recovered_inverse;
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
     let (path, pre, post) =
