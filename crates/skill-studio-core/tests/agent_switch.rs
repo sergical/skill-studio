@@ -1242,7 +1242,7 @@ fn a_global_skill_names_each_repo_that_has_it_otherwise() {
     // The settings, what the scan says.
     type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
     #[rustfmt::skip]
-    let cases: [Case<'_>; 15] = [
+    let cases: [Case<'_>; 20] = [
         (&[(one, CLAUDE_OFF), (two, CLAUDE_ON)], &["one: off by work/one/.claude/settings.json"]),
         (&[(user, CLAUDE_OFF), (one_local, CLAUDE_ON), (two, CLAUDE_OFF)], &["one: on by work/one/.claude/settings.local.json"]),
         // Another file of the repository says off.
@@ -1265,6 +1265,21 @@ fn a_global_skill_names_each_repo_that_has_it_otherwise() {
         // One that comes back has every skill, also Explore.
         (&[(&open, out), ("work/one/opencode.json", back)], &["one: on for build for explore by work/one/opencode.json"]),
         (&[(&open, "{}"), ("work/one/opencode.json", out)], &["one: off for build by work/one/opencode.json"]),
+        // The file that lets the agent load it, not the one that brings the agent back.
+        (&[(&open, r#"{"agent":{"plan":{"disable":true}}}"#), ("work/one/opencode.json", r#"{"agent":{"plan":{"disable":false}}}"#),
+              ("work/one/.opencode/agent/plan.md", "---\npermission:\n  skill: allow\n---\nYou plan.\n")],
+            &["one: on for plan by work/one/.opencode/agent/plan.md"]),
+        // The one that brings the agent back, or takes it out, where the rule is not what is new.
+        (&[(&open, r#"{"permission":{"skill":"allow"},"agent":{"plan":{"disable":true}}}"#),
+              ("work/one/opencode.json", r#"{"agent":{"plan":{"disable":false}}}"#)],
+            &["one: on for plan by work/one/opencode.json"]),
+        (&[("work/one/opencode.json", OPENCODE_ALLOWS), ("work/one/.opencode/agent/plan.md", "---\ndisable: true\n---\n")],
+            &["one: off for plan by work/one/.opencode/agent/plan.md"]),
+        // All agents that are there.
+        (&[(&open, r#"{"permission":{"skill":"deny"},"agent":{"plan":{"disable":true}}}"#), ("work/one/opencode.json", OPENCODE_ALLOWS)],
+            &["one: on by work/one/opencode.json"]),
+        // An agent that is in neither place.
+        (&[("work/one/opencode.json", mine), ("work/one/.opencode/agent/mine.md", "---\ndisable: true\n---\n")], &[]),
         // The repository's own agent does what the others do.
         (&[("work/one/opencode.json", mine)], &[]),
         // A repository's list in pi is about its own copies.
@@ -1319,22 +1334,40 @@ fn a_file_for_the_home_that_cannot_be_read_counts_for_each_repo_in_the_home() {
     std::fs::remove_dir_all(&outside).ok();
 }
 
-/// Flow: a repository denies `alpha` for `OpenCode`'s Explore agent, which has
-/// no skill anyway. The person turns `alpha` on for `OpenCode`.
-/// Expectation: the answer names no place where it stays off.
-/// A failure means a warning about a repository where nothing is different.
+/// Flow: the person's own settings take `OpenCode`'s Build agent out, or
+/// Explore. A repository brings it back and denies it `alpha`. The person turns
+/// `alpha` on for `OpenCode`, then off, then takes that back.
+/// Expectation: the turn-on and the undo name the agent, the repository and its
+/// file.
+/// A failure means "on" for an agent that does not load the skill there.
 #[test]
-fn a_turn_on_does_not_name_an_agent_that_never_has_the_skill() {
-    let (home, one, rt) = home_with_projects("agent_settings_explore", false);
-    let text = r#"{"agent":{"explore":{"permission":{"skill":"deny"}}}}"#;
-    write_in(&home, &format!("{OPENCODE_DIR}/opencode.json"), "{}");
-    write_in(&one, "opencode.json", text);
+fn a_turn_on_and_an_undo_name_an_agent_that_a_repo_brings_back_without_the_skill() {
+    for agent in ["build", "explore"] {
+        let (home, one, rt) = home_with_projects("agent_settings_back", false);
+        let user = format!(r#"{{"agent":{{"{agent}":{{"disable":true}}}}}}"#);
+        write_in(&home, &format!("{OPENCODE_DIR}/opencode.json"), &user);
+        let back = r#"{"disable":false,"permission":{"skill":"deny"}}"#;
+        let text = format!(r#"{{"agent":{{"{agent}":{back}}}}}"#);
+        write_in(&one, "opencode.json", &text);
+        let names_it = |said: &str| {
+            let file = one.join("opencode.json").display().to_string();
+            let who = format!("OpenCode's {agent} agent does not load alpha in");
+            assert!(said.contains(&who) && said.contains(&file), "{said}");
+        };
 
-    let answer = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
-
-    let why = &answer.unchanged[0].why;
-    assert!(!why.contains("explore"), "{why}");
-    std::fs::remove_dir_all(&home).ok();
+        let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
+        names_it(&on.unchanged[0].why);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+        let undo = UndoRequest {
+            handle: undo_id(&off),
+            force: false,
+            detail: Default::default(),
+            dry_run: false,
+        };
+        let undone = writes::undo(&rt, &ctx(), &undo).unwrap();
+        names_it(&undone.warnings.join(" "));
+        std::fs::remove_dir_all(&home).ok();
+    }
 }
 
 /// Flow: a person turns `alpha` off and on everywhere, while one

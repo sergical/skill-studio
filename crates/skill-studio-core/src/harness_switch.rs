@@ -515,55 +515,57 @@ struct Decision<'a> {
     /// By each of the agent's own agents, such as `build` of `OpenCode`. An
     /// agent without those is one, with no name.
     agents: Vec<(&'a str, Option<Decided<'a>>)>,
-    /// The same agents, and those that have no skill by themselves or that a
-    /// file takes out.
+    /// All of them, also those that are not there.
     states: Vec<AgentState<'a>>,
 }
 
 impl Decision<'_> {
     /// Where the agents have the skill otherwise than in `outer`: one for each
-    /// file that says so. An agent that `outer` does not know has it there as
-    /// the general rules say.
+    /// file that says so.
     fn differences(&self, outer: &Self, base: &SkillException) -> Vec<SkillException> {
-        let there = |name| {
-            let known = outer.states.iter().find(|own| own.name == name);
-            known.copied().unwrap_or(AgentState {
-                name,
-                by: outer.general,
-                is_off: is_off(outer.general),
-                moved: None,
-            })
+        let has = |own: &AgentState<'_>| own.is_there && own.may_load;
+        // One that `outer` does not know would do there as the general rules
+        // say.
+        let there = |here: &AgentState<'_>| {
+            let mut states = outer.states.iter();
+            let known = states.find(|own| own.name == here.name);
+            known.map_or(
+                (here.is_there && !is_off(outer.general), outer.general),
+                |own| (has(own), own.by),
+            )
         };
         let mut groups: Vec<(bool, Option<&Path>, Vec<&str>)> = Vec::new();
         for here in &self.states {
-            let there = there(here.name);
-            if here.is_off == there.is_off {
+            if has(here) == there(here).0 {
                 continue;
             }
-            let file = match here.moved.filter(|_| here.moved != there.moved) {
-                None => here.by.map(|(_, file)| file),
-                moved => moved,
-            };
+            // The rule that decides. Where that is the one for everywhere, or
+            // the agent is not there, its coming or going does.
+            let rule = here
+                .by
+                .filter(|_| here.is_there && here.by != outer.general);
+            let file = rule.map(|(_, file)| file).or(here.moved);
             let mut known = groups.iter_mut();
-            match known.find(|(off, by, _)| (*off, *by) == (here.is_off, file)) {
+            match known.find(|(on, by, _)| (*on, *by) == (has(here), file)) {
                 Some((.., names)) => names.push(here.name),
-                None => groups.push((here.is_off, file, vec![here.name])),
+                None => groups.push((has(here), file, vec![here.name])),
             }
         }
-        let is_for_all = |names: &[&str]| {
-            // One that never has the skill does not make it "some of them".
-            let mut others = self.states.iter().filter(|own| !names.contains(&own.name));
-            others.all(|own| own.is_off && there(own.name).is_off && there(own.name).by.is_none())
+        // Explore, or one that is not there, does not make it "some of them".
+        let never = |own: &AgentState<'_>| {
+            let (had, by) = there(own);
+            !has(own) && !had && (!own.is_there || by.is_none())
         };
-        let groups = groups.into_iter().map(|(off, file, names)| SkillException {
-            on: Some(!off),
-            file: file.map(Path::to_path_buf),
-            own_agents: if is_for_all(&names) {
-                Vec::new()
-            } else {
-                names.into_iter().map(str::to_owned).collect()
-            },
-            ..base.clone()
+        let groups = groups.into_iter().map(|(on, file, names)| {
+            let mut others = self.states.iter().filter(|own| !names.contains(&own.name));
+            let is_for_all = others.all(never);
+            let names = names.iter().filter(|_| !is_for_all);
+            SkillException {
+                on: Some(on),
+                file: file.map(Path::to_path_buf),
+                own_agents: names.map(|name| (*name).to_owned()).collect(),
+                ..base.clone()
+            }
         });
         groups.collect()
     }
@@ -764,8 +766,9 @@ impl AgentSettings {
                 agents: vec![("", general)],
                 states: vec![AgentState {
                     name: "",
+                    is_there: true,
+                    may_load: !is_off(general),
                     by: general,
-                    is_off: is_off(general),
                     moved: None,
                 }],
             };
@@ -780,9 +783,8 @@ impl AgentSettings {
             })
             .collect();
         let (general, states) = opencode_config::agents_decide(&rules, &name);
-        // One that has no skill by itself, or that is not there, counts for
-        // no change.
-        let counts = states.iter().filter(|own| own.by.is_some() || !own.is_off);
+        let counts = states.iter().filter(|own| own.is_there);
+        let counts = counts.filter(|own| own.by.is_some() || own.name != opencode_config::EXPLORE);
         Decision {
             general,
             agents: counts.map(|own| (own.name, own.by)).collect(),
@@ -899,10 +901,7 @@ impl AgentSettings {
                 let is_known = said.map_or(off != on, |said| {
                     is_off(said) == off && (said == *by || off != on)
                 });
-                // Such as Explore, which has no skill where no rule gives it.
-                let never =
-                    |own: &AgentState<'_>| own.name == *name && own.is_off && own.by.is_none();
-                if is_known || off && outer.is_some_and(|outer| outer.states.iter().any(never)) {
+                if is_known {
                     continue;
                 }
                 match groups.iter_mut().find(|(other, _)| other == by) {
