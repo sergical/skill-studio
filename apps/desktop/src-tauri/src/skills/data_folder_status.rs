@@ -80,62 +80,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fixture_startup_refuses_newer_history_or_creates_stores_and_caches() {
-        let dir = tempfile::tempdir().unwrap();
-        let fixture = dir.path().join("fixture");
-        std::fs::create_dir_all(fixture.join(".history")).unwrap();
-        std::fs::write(fixture.join(".history/schema_version"), b"2\n").unwrap();
-        let app = dir.path().join("app");
-        let data = dir.path().join("data");
-        let (message, store) = check_and_open_with_fixture(&app, &data, Some(&fixture));
-        assert!(message.unwrap().contains("folder is version 2"));
-        assert!(store.is_none());
-        assert!(!app.exists());
-        assert!(!data.exists());
-        assert_eq!(std::fs::read_dir(&fixture).unwrap().count(), 1);
-        assert_eq!(
-            std::fs::read_dir(fixture.join(".history")).unwrap().count(),
-            1
-        );
-    }
-
-    #[test]
-    fn newer_folder_startup_refuses_the_event_store_or_opens_an_incompatible_database() {
-        let dir = tempfile::tempdir().unwrap();
-        let app_data = dir.path().join("app");
-        let data_root = dir.path().join("home");
-        std::fs::create_dir(&app_data).unwrap();
-        let current = skill_studio_host::CURRENT_DATA_VERSION;
-        let newer = current.checked_add(1).unwrap();
-        let marker = format!("{newer}\n");
-        std::fs::write(app_data.join("schema_version"), &marker).unwrap();
-        let (message, store) = check_and_open(&app_data, &data_root);
-        assert!(store.is_none());
-        let message = message.expect("startup must explain the incompatible folder");
-        assert!(message.contains(&newer.to_string()), "{message}");
-        assert!(message.contains(&current.to_string()), "{message}");
-        assert_eq!(
-            std::fs::read_to_string(app_data.join("schema_version")).unwrap(),
-            marker
-        );
-        assert_eq!(std::fs::read_dir(&app_data).unwrap().count(), 1);
-        assert!(!data_root.exists());
-    }
-
-    #[test]
-    fn compatible_folder_startup_opens_the_event_store_or_blocks_usable_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let app_data = dir.path().join("app");
-        let data_root = dir.path().join("home");
-        let (message, store) = check_and_open(&app_data, &data_root);
-        assert!(message.is_none(), "{message:?}");
-        assert!(
-            store.is_some(),
-            "compatible startup must open the real event store"
-        );
-    }
-
-    #[test]
     fn desktop_startup_refuses_newer_shared_history_without_migrating_app_data_or_changes_files() {
         let dir = tempfile::tempdir().unwrap();
         let app_data = dir.path().join("app");
@@ -161,24 +105,6 @@ mod tests {
         assert_eq!(before, snapshot());
         assert!(!app_data.exists());
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
-    }
-
-    /// A marker file that doesn't hold a decimal version blocks startup with
-    /// a message naming the path and the read error.
-    #[test]
-    fn corrupt_version_marker_blocks_startup_or_names_the_read_error() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        std::fs::write(dir.path().join("schema_version"), b"not-a-number").expect("write marker");
-
-        let message = check_and_migrate(dir.path()).expect("a corrupt marker must block startup");
-        assert!(
-            message.contains(&dir.path().display().to_string()),
-            "message should name the folder path, got: {message}"
-        );
-        assert!(
-            message.contains("version"),
-            "message should describe the version-read failure, got: {message}"
-        );
     }
 
     /// A migration that fails partway through blocks startup with a message

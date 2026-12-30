@@ -65,14 +65,7 @@ pub(crate) fn begin_skill_md_write_transaction(
     SkillMdWriteTransaction { _lease: lease }
 }
 
-/// Atomically replaces SKILL.md with no lease, for tests of the replace
-/// primitive itself and for fixtures that stand in for an external editor.
-#[cfg(test)]
-pub(crate) fn write_skill_md(path: &Path, content: &str) -> Result<(), String> {
-    write_skill_md_bytes(path, content.as_bytes())
-}
-
-/// Byte form of [`write_skill_md`].
+/// Replaces `SKILL.md` at `path` with `bytes`, for tests.
 #[cfg(test)]
 pub(crate) fn write_skill_md_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     atomic_replace_skill_md(path, bytes)
@@ -105,24 +98,6 @@ fn compare_and_replace_skill_md(
     }
     before_replace();
     transaction.replace_text(path, content)
-}
-
-#[cfg(test)]
-pub(crate) fn write_skill_md_compare_and_swap_with(
-    lease: &WriteLeaseGuard,
-    path: &Path,
-    expected_content: &str,
-    content: &str,
-    before_replace: impl FnOnce(),
-) -> Result<(), String> {
-    let transaction = begin_skill_md_write_transaction(lease);
-    compare_and_replace_skill_md(
-        &transaction,
-        path,
-        expected_content,
-        content,
-        before_replace,
-    )
 }
 
 fn atomic_replace_skill_md(path: &Path, bytes: &[u8]) -> Result<(), String> {

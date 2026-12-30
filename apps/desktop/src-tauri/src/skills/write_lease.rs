@@ -250,12 +250,6 @@ pub(crate) mod scan_wait_probe {
 
     static PROBE: Mutex<Option<(PathBuf, Sender<()>)>> = Mutex::new(None);
 
-    /// Sends one message when a rebuild over `home` is about to wait for its
-    /// lease. Rebuilds over other homes, in parallel tests, are ignored.
-    pub(crate) fn watch(home: PathBuf, sender: Sender<()>) {
-        *PROBE.lock().unwrap() = Some((home, sender));
-    }
-
     pub(super) fn notify(home: &Path) {
         if let Some((watched, sender)) = PROBE.lock().unwrap().as_ref() {
             if watched == home {

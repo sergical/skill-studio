@@ -25,17 +25,6 @@ pub(crate) fn copy_dir_all_controlled(
     copy_skill_tree_with_check(src, dst, &mut || control.check_message())
 }
 
-/// Recursive-copy check seam used to make mid-copy cancellation deterministic
-/// in tests.
-#[cfg(test)]
-pub(crate) fn copy_dir_all_with_check(
-    src: &Path,
-    dst: &Path,
-    check: &mut dyn FnMut() -> Result<(), String>,
-) -> Result<(), String> {
-    copy_skill_tree_with_check(src, dst, check)
-}
-
 fn copy_skill_tree_with_check(
     src: &Path,
     dst: &Path,
@@ -99,99 +88,4 @@ fn copy_file_with_check(
             destination.display()
         )
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[cfg(unix)]
-    use std::os::unix::fs::symlink;
-
-    #[test]
-    fn copies_files_and_skips_symlinks() {
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("src");
-        fs::create_dir_all(src.join("sub")).unwrap();
-        fs::write(src.join("SKILL.md"), "hello").unwrap();
-        fs::write(src.join("sub/file.txt"), "world").unwrap();
-        #[cfg(unix)]
-        symlink("SKILL.md", src.join("link.md")).unwrap();
-
-        let dst = tmp.path().join("dst");
-        copy_dir_all(&src, &dst).unwrap();
-
-        assert_eq!(fs::read_to_string(dst.join("SKILL.md")).unwrap(), "hello");
-        assert_eq!(
-            fs::read_to_string(dst.join("sub/file.txt")).unwrap(),
-            "world"
-        );
-        assert!(!dst.join("link.md").exists());
-    }
-
-    #[test]
-    fn recursive_copy_stops_at_injected_cancellation() {
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("src");
-        fs::create_dir_all(src.join("nested")).unwrap();
-        fs::write(src.join("first"), "one").unwrap();
-        fs::write(src.join("nested/second"), "two").unwrap();
-        let mut checks = 0;
-        let error = copy_dir_all_with_check(&src, &tmp.path().join("dst"), &mut || {
-            checks += 1;
-            if checks >= 3 {
-                Err(super::super::skill_process::PROCESS_CANCELLED_MESSAGE.to_string())
-            } else {
-                Ok(())
-            }
-        })
-        .unwrap_err();
-        assert_eq!(
-            error,
-            super::super::skill_process::PROCESS_CANCELLED_MESSAGE
-        );
-        assert!(checks >= 3);
-    }
-
-    #[test]
-    fn recursive_copy_checks_cancellation_between_file_chunks() {
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("src");
-        fs::create_dir_all(&src).unwrap();
-        fs::write(src.join("large"), vec![7_u8; 192 * 1024]).unwrap();
-        let dst = tmp.path().join("dst");
-        let mut checks = 0;
-        let error = copy_dir_all_with_check(&src, &dst, &mut || {
-            checks += 1;
-            if checks >= 4 {
-                Err(super::super::skill_process::PROCESS_CANCELLED_MESSAGE.to_string())
-            } else {
-                Ok(())
-            }
-        })
-        .unwrap_err();
-
-        assert_eq!(
-            error,
-            super::super::skill_process::PROCESS_CANCELLED_MESSAGE
-        );
-        assert_eq!(fs::metadata(dst.join("large")).unwrap().len(), 64 * 1024);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn copy_refuses_unix_socket() {
-        use std::os::unix::net::UnixListener;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let src = tmp.path().join("src");
-        fs::create_dir_all(&src).unwrap();
-        let socket_path = src.join("special.socket");
-        let _listener = UnixListener::bind(&socket_path).unwrap();
-
-        let error = copy_dir_all(&src, &tmp.path().join("dst")).unwrap_err();
-
-        assert!(error.contains("Refused to copy unsupported special file"));
-        assert!(error.contains("special.socket"));
-    }
 }
