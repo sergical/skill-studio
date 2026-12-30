@@ -225,8 +225,14 @@ Do not add these tests:
 
 Review findings and follow-up issues often ask for a guarantee in one rare
 case. If you implement each case as written, you get fixes on top of fixes;
-one such chain reached 11,000 lines and was closed. Before you write code for
-an issue:
+one such chain reached 11,000 lines and was closed.
+
+Two agents once fixed the same three issues, six minutes apart. Before you read
+code for an issue, or start another agent on it, look at the issue for an open
+PR and for a "Taken by" comment of the last day. If you find one, stop and tell
+whoever gave you the task. If not, comment `Taken by <your thread's title>`.
+
+Before you write code for an issue:
 
 1. Write the user need in one sentence. Find the cause of the problem and fix
    it there. The test: will the next feature need another exception for the
