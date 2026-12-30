@@ -211,10 +211,14 @@ impl PackStep {
 }
 
 impl Outcome for PackActionReport {
+    /// A skill whose source has nothing newer counts as updated.
     fn changed(&self) -> bool {
-        self.steps
-            .iter()
-            .any(|step| matches!(step.state, PackStepState::Done { .. }))
+        let pulled = |step: &PackStep| {
+            matches!(&step.state, PackStepState::Skipped { reason }
+                if [FORK_UP_TO_DATE, FORK_NEEDS_RESOLVING].contains(&reason.as_str()))
+        };
+        !self.dry_run
+            && (self.up_to_date > 0 || self.steps.iter().any(|step| step.worked() || pulled(step)))
     }
 
     fn status(&self) -> OpStatus {

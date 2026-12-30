@@ -1039,6 +1039,11 @@ If the edit and upstream contradict each other, ask the user. \
 To keep each mine block whole, old upstream text included, leave the draft alone and pull with keep_mine (--keep-mine in the CLI).";
 
 impl ops::Outcome for PullResult {
+    /// A pull that finds nothing newer writes no event, and it is an update.
+    fn changed(&self) -> bool {
+        true
+    }
+
     fn event_id(&self) -> Option<EventId> {
         self.event_id.clone()
     }

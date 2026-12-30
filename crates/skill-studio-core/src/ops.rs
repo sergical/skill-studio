@@ -240,7 +240,8 @@ pub trait Outcome {
 
     /// True when this call changed something. Every change writes an Activity
     /// event, so a result that names one did. A result that holds several
-    /// calls answers for them.
+    /// calls answers for them. An update answers true once it ran, also when
+    /// it found nothing newer: only the tool that ran it knows what it wrote.
     fn changed(&self) -> bool {
         self.event_id().is_some() || !self.event_ids().is_empty()
     }
@@ -491,21 +492,13 @@ impl Outcome for crate::dto::RemoveOutcome {
     }
 }
 impl Outcome for crate::dto::UpdateOutcome {
-    /// An update that found nothing newer still records its event.
-    fn changed(&self) -> bool {
-        self.tree_hash_before != self.tree_hash_after
-    }
-
     fn event_id(&self) -> Option<EventId> {
         Some(self.event_id.clone())
     }
 }
 impl Outcome for crate::dto::UpdateAllOutcome {
     fn changed(&self) -> bool {
-        self.items
-            .iter()
-            .filter_map(|item| item.outcome.as_ref())
-            .any(Outcome::changed)
+        self.items.iter().any(|item| item.outcome.is_some())
     }
 
     fn status(&self) -> OpStatus {
