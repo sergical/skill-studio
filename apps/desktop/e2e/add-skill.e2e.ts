@@ -118,3 +118,14 @@ test("Add skill on a Grok Build-only machine offers Grok Build and never Claude 
   ).toBeVisible();
   await expect(sheet.getByRole("checkbox", { name: "Install for Claude Code" })).toHaveCount(0);
 });
+
+test("a GitHub add where every skill fails shows the skill's reason", async ({ page }) => {
+  await page.getByRole("navigation").getByRole("button", { name: "Add skill" }).click();
+  const sheet = page.getByRole("dialog", { name: "Add skill" });
+  // The harness fails every skill of this repository: the folder already holds a copy.
+  await sheet.getByRole("textbox", { name: "Source" }).fill("taken-example/skills");
+
+  await sheet.getByRole("button", { name: "Add skill", exact: true }).click();
+
+  await expect(sheet.getByRole("alert")).toContainText(`~/.agents/skills/${SKILL}`);
+});
