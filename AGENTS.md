@@ -144,24 +144,32 @@ removed; do not list individual source files here.
 
 ### Testing
 
-Fewer, truer tests. A test earns its place only if it would catch a realistic
-break in what a user sees, does, or pays for. There is no coverage target and
-no retry setting. Fix a flaky test by injecting time or state; do not repeat
-it until it passes.
+Tests exist for two promises: Skill Studio never loses a user's files, and Undo
+really undoes. Beyond that they keep the main flows working. Nothing else is
+tested ([why](https://github.com/sergical/skill-studio/issues/1222)).
 
-Do not add these tests:
+**A PR adds a test only if it is one of these five kinds, and says which in its
+description. Deleting a test of any other kind does not weaken a check.**
 
-- A second test of a behavior that a test at another level already proves.
-  Extend the existing test instead.
-- A test that checks what it just set up, or that a mock returns what the
-  test told it to return.
-- A test of exact copy, CSS classes, or DOM nesting. Find controls by role and
-  accessible name, and check the outcome.
-- A test of React, Zustand, serde, clap, or another library.
-- A test of code that has no production caller. Delete the code.
-- A table of hand-picked examples for a function with an invariant (round
-  trip, idempotency, confinement). Write a property test (`proptest`,
-  `fast-check`).
+1. A main flow, end to end, once: a row in `apps/cli/tests/flow_parity.rs`
+   (it runs through the CLI and MCP), or a spec in `apps/desktop/e2e`.
+2. The real `skills` tool: `tools/random-ops.py` (random add, update, park,
+   remove and undo in a throwaway home; extend it when a flow gains a write)
+   and `skills_cli_contract`.
+3. A property test of a rule that must always hold (`proptest`, `fast-check`):
+   a round trip, a second run that changes nothing, a write that stays inside
+   its folder, a crash at every step.
+4. Old saved data read by new code.
+5. A bug a user hit, or one a real run showed: one test at the level they saw
+   it, that fails without the fix.
+
+Everything else gets no test: a fix found in review, a rare case, a second
+entry point, wording, the shape of an answer, a helper function, a mock.
+Prove such a change by running it (`tools/random-ops.py`, the
+`verify-skill-studio` skill, the dev harness) and put the output in the PR.
+When a review asks for a test outside the five kinds, answer "not one of the
+five kinds" and add none. There is no coverage target and no retry setting.
+Fix a flaky test by injecting time or state, or delete it.
 
 - Rust: tests live in colocated `#[cfg(test)]` modules and crate-level `tests/` directories.
 - Frontend: `pnpm run test`. The desktop app and `packages/lib` run on
@@ -349,15 +357,14 @@ reason in the PR description; `docs/` holds what applies across the system.
   Skill Studio runs skills.sh and dotagents for their managed installs and
   moves removed Skill Studio copies and forks into quarantine.
 - [Flow map](docs/flows.md) links each user flow to its entry points and tests.
-  Add one lowest-seam test that proves a new flow's file effects, plus one
-  `executable_coverage` row in `flow_parity.rs` (two generated surface tests
-  from one scenario). Do not add a new CLI or MCP test file for the same flow.
+  A new flow adds one `executable_coverage` row in `flow_parity.rs` (two
+  generated surface tests from one scenario) and no other test.
 - [App map](docs/map.md) is generated from the code: each operation and the
   files that call it, the CLI commands, MCP tools and desktop commands, the
   history tables, the event kinds and the status diagrams. Run `pnpm run regen` after
   a change it lists; CI fails when it is stale.
 - [State machines](docs/state-machines.md) lists the states and legal moves.
-  Add one row and one table test for a new transition rule.
+  A new transition rule adds one row; the machine's one table test walks it.
 - [Core contracts](docs/spec-core-primitives.md), [event store](docs/spec-event-store.md)
   and [headless performance](docs/spec-headless-performance-observability.md)
   describe shared behavior.
