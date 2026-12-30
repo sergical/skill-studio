@@ -812,6 +812,35 @@ fn skill_studio_alone_counts_like_the_commands_it_points_to() {
     assert!(unread.contains("cut.jsonl"), "{many}\n{unread}");
 }
 
+/// Flow: `show` on a skill that only one repo has, which that repo's own pi
+/// settings turn off.
+/// Expectation: it names pi and the file, as `scan` does, also a file it cannot
+/// read.
+/// Failure means a person reads "off for an agent" and has to search for which
+/// agent and where.
+#[test]
+fn show_names_the_agent_and_the_file_that_turn_a_repos_copy_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let repo = home.join("work");
+    write_skill(&repo.join(".agents/skills"), "helper", "Body.");
+    std::fs::create_dir_all(repo.join(".pi")).unwrap();
+    std::fs::write(repo.join(".pi/settings.json"), r#"{"skills":["!helper"]}"#).unwrap();
+    let said = text(
+        &home,
+        &["show", "helper", "--project", repo.to_str().unwrap()],
+    );
+    let expected = "work/.pi/settings.json turns it off for pi.";
+    assert!(said.contains(expected), "{said}");
+
+    // The file is cut off: `show` names it too.
+    std::fs::write(repo.join(".pi/settings.json"), r#"{"skills":["!hel"#).unwrap();
+    let args = ["show", "helper", "--project", repo.to_str().unwrap()];
+    let answer = headless::cli(&home, &args);
+    let notes = answer["data"]["notes"].to_string();
+    assert!(notes.contains("work/.pi/settings.json"), "{answer}");
+}
+
 /// Flow: `show` on a skill that was used, that another skill names and that
 /// the user parked with a third one, then the undo command it prints, then
 /// `show` again. Then an edit after a change.

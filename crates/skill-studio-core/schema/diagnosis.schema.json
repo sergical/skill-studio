@@ -744,6 +744,14 @@
           "description": "The settings file that decides.",
           "type": "string",
           "x-untrusted": true
+        },
+        "project": {
+          "description": "The project of the copy, when the file is not for every project.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-untrusted": true
         }
       },
       "required": [

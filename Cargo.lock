@@ -4670,6 +4670,7 @@ dependencies = [
  "chrono",
  "criterion",
  "filetime",
+ "glob",
  "jsonc-parser",
  "memchr",
  "percent-encoding",

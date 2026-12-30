@@ -224,6 +224,7 @@ pub(crate) struct SettingsEntries<'a> {
 impl<'a> SettingsEntries<'a> {
     /// Opens `text`, where empty stands for a file that is not there.
     pub(crate) fn parse(agent: &'a str, text: &[u8]) -> Result<Self, String> {
+        let text = crate::harness_switch::without_mark(text);
         let settings = if matches!(agent, AgentId::CODEX | AgentId::GROK_BUILD) {
             let text = std::str::from_utf8(text).map_err(|_| NOT_TOML)?;
             Settings::Toml(text.parse::<DocumentMut>().map_err(|_| NOT_TOML)?)
