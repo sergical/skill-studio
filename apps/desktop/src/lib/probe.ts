@@ -1,10 +1,8 @@
 // TEMPORARY PROBE for issues #1176 and #1155. Never merge.
 declare global {
-  interface Window {
-    __probe?: string[];
-  }
+  var __probe: string[] | undefined;
 }
 
 export function probe(message: string): void {
-  window.__probe?.push(`${Math.round(performance.now())} app ${message}`);
+  globalThis.__probe?.push(`${Math.round(performance.now())} app ${message}`);
 }
