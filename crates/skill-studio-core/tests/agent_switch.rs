@@ -418,7 +418,14 @@ fn a_skill_only_in_cursors_folder_goes_off_for_grok_build_but_not_for_cursor_alo
     for folder in [".cursor/skills/alpha", ".agents/skills/alpha"] {
         write_in(&home, &format!("{folder}/SKILL.md"), text);
     }
+    // The row from before would hide the copy known by its folder.
+    write_in(&home, ".grok/config.toml", GROK);
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
     agent_writes::turn_off(&rt, &ctx(), &request("grok-build")).unwrap();
+    let config = std::fs::read_to_string(home.join(".grok/config.toml")).unwrap();
+    for known_as in ["\"alpha\"", "\"alpha-helper\""] {
+        assert!(config.contains(known_as), "{config}");
+    }
     let both = [home.join(".cursor"), home.join(".agents")];
     let both = both.each_ref().map(PathBuf::as_path);
     assert_eq!(alpha_hidden_in(&rt, "grok-build", &both), both);

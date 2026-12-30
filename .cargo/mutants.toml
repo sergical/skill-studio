@@ -27,4 +27,7 @@ exclude_re = [
   # then finds that same folder, except when one call adds two spellings of a
   # name, or on a disk that ignores case, where it returns the disk's spelling.
   "replace \\|\\| with && in PreparedInstall::follow_the_cli",
+  # Skips a project whose files are the home's too. Its answer would be the
+  # home's, which is left out anyway, so only the time shows the difference.
+  "replace != with == in AgentSettings::exceptions",
 ]

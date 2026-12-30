@@ -819,13 +819,19 @@ impl AgentSettings {
         add(&home, Some(&everywhere), in_home);
         for project in &self.projects {
             let place = project.canonical.as_path();
-            let is_in_home = place.starts_with(real_home);
-            let outer = if is_in_home { &home } else { &everywhere };
-            let in_project = SkillException {
-                project: Some(project.lexical.clone()),
-                ..base.clone()
+            let (outer, outer_place) = if place.starts_with(real_home) {
+                (&home, Some(real_home))
+            } else {
+                (&everywhere, None)
             };
-            add(&decides(Some(place)), Some(outer), in_project);
+            let mut files = self.files.iter();
+            if files.any(|file| file.place.holds(Some(place)) != file.place.holds(outer_place)) {
+                let in_project = SkillException {
+                    project: Some(project.lexical.clone()),
+                    ..base.clone()
+                };
+                add(&decides(Some(place)), Some(outer), in_project);
+            }
         }
         let unread = self.unread.iter();
         let unread = unread.filter(|(id, ..)| *id == agent.as_str());
