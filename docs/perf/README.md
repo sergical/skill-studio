@@ -156,7 +156,7 @@ python3 tools/perf-park.py --desktop change=target/debug/examples/perf_snapshot 
 
 Same server and date, release builds, before and after the app shares that
 session: bulk Park of 100 skills 3.3 s and 0.7 s, bulk Turn on 3.7 s and
-1.0 s; of 10 skills 0.28 s and 0.13 s, 0.26 s and 0.11 s.
+1.0 s; of 10 skills 0.28 s and 0.13 s, 0.29 s and 0.11 s.
 
 ## Cleanup flows
 
