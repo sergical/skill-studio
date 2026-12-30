@@ -77,6 +77,7 @@ pub(crate) fn fixture_snapshot_owning(dep_dir: &Path) -> SkillSnapshot {
             update_commit: None,
             update_commit_at: None,
             source_kind: SourceKind::Manual,
+            exceptions: Vec::new(),
             deployments: vec![Deployment {
                 agent: "Claude Code".to_string(),
                 scope: "project".to_string(),

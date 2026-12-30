@@ -19,7 +19,7 @@ use crate::agent::skills_list::skill_source;
 use crate::agent::where_label::ProjectNames;
 use crate::dto::{
     AgentSetting, CopyStatus, DeploymentDto, DriftState, EventDto, InstalledSkillDto,
-    RestoreCapability,
+    RestoreCapability, SkillException,
 };
 use crate::error::{CoreError, FixCall};
 use crate::identity::{BackingRelationship, DeploymentId, RootKind};
@@ -82,6 +82,10 @@ pub struct SkillAnswer {
     pub usage: UsageState,
     /// Every copy, parked and plugin copies included.
     pub copies: Vec<SkillCopy>,
+    /// Where an agent has the global copy otherwise than everywhere else, or
+    /// where that is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<SkillException>,
     /// What is wrong, broken first.
     pub problems: Vec<SkillProblem>,
     /// Skills it links to.
@@ -107,6 +111,7 @@ pub struct SkillAnswer {
 impl AnswerPayload for SkillAnswer {
     const LISTS: &'static [ViewList<'static>] = &[
         ViewList::new("/copies", &["/ref"]),
+        ViewList::new("/exceptions", &["/agent", "/project"]),
         ViewList::new("/problems", &["/code", "/copy", "/message"]),
         ViewList::new("/mentions", &[]),
         ViewList::new("/mentioned_by", &[]),
@@ -275,6 +280,7 @@ pub fn build_skill_detail(
                 UsageState::NoHistory
             },
             copies: Vec::new(),
+            exceptions: Vec::new(),
             problems: Vec::new(),
             mentions: Vec::new(),
             mentioned_by: Vec::new(),
@@ -328,6 +334,7 @@ pub fn build_skill_detail(
         uses_by_agent: facts.row.map(|row| row.agents.clone()).unwrap_or_default(),
         usage: facts.usage,
         copies,
+        exceptions: skill.exceptions.clone(),
         problems: facts.problems.clone(),
         mentions: mentions.into_iter().map(str::to_owned).collect(),
         mentioned_by: mentioned_by.into_iter().map(str::to_owned).collect(),

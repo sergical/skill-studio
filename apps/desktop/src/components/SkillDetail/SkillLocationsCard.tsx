@@ -18,6 +18,7 @@ import { ParkCopyDialog } from "./ParkCopyDialog";
 import { TooltipControl } from "../ui/TooltipControl";
 import { RemoveDeploymentsDialog } from "./RemoveDeploymentsDialog";
 import type { RemovalPage } from "../SkillList/skill-removal";
+import { SkillLocationExceptions } from "./SkillLocationExceptions";
 import { SkillInvocationFooter } from "./SkillInvocationFooter";
 import { SkillLocationScope } from "./SkillLocationScope";
 import { SplitSkillDialog } from "./SplitSkillDialog";
@@ -156,6 +157,9 @@ export function SkillLocationsCard({ skill, onCompareCopies, page }: SkillLocati
                     showEyebrow={showEyebrows}
                     onAction={actions.run}
                   />
+                  {group.isGlobal && (
+                    <SkillLocationExceptions exceptions={skill.exceptions ?? []} />
+                  )}
                 </div>
               );
             })}

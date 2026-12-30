@@ -243,13 +243,27 @@ fn skill_rules(entry: &serde_json::Map<String, Value>, way: bool) -> Vec<SkillRu
     rules
 }
 
-/// Each of `OpenCode`'s agents that can load skills, whether it has the skill
-/// `name` off, and the file that decides, by `files` in the order `OpenCode`
-/// reads them. First what the general rules say, if they say anything.
+/// One of `OpenCode`'s agents, and a skill.
+#[derive(Clone, Copy)]
+pub(crate) struct AgentState<'a> {
+    pub(crate) name: &'a str,
+    /// Whether the agent is there: a file can take it out.
+    pub(crate) is_there: bool,
+    /// Whether it may load the skill, by a rule or by itself.
+    pub(crate) may_load: bool,
+    /// The rule for that, its own or a general one.
+    pub(crate) by: Option<Decided<'a>>,
+    /// The file that took the agent out last, or brought it back.
+    pub(crate) moved: Option<&'a Path>,
+}
+
+/// Each of `OpenCode`'s agents that people see, by `files` in the order
+/// `OpenCode` reads them. First what the general rules say about the skill
+/// `name`, if they say anything.
 pub(crate) fn agents_decide<'a>(
     files: &[(&'a OpencodeRules, &'a Path)],
     name: &str,
-) -> (Option<Decided<'a>>, Vec<(&'a str, Option<Decided<'a>>)>) {
+) -> (Option<Decided<'a>>, Vec<AgentState<'a>>) {
     let last = |rules: &[SkillRule], file| {
         let mut rules = rules.iter();
         let rule = rules.rfind(|rule| pattern_matches(&rule.pattern, name))?;
@@ -259,38 +273,81 @@ pub(crate) fn agents_decide<'a>(
         .iter()
         .rev()
         .find_map(|(rules, file)| last(&rules.general, *file));
-    // Each agent's own say; `None` once a file takes the agent out.
-    let mut own: Vec<(&str, Option<Option<Decided<'a>>>)> =
-        BUILT_IN.map(|agent| (agent, Some(None))).to_vec();
+    let state = |name, may_load| AgentState {
+        name,
+        is_there: true,
+        may_load,
+        by: None,
+        moved: None,
+    };
+    let built_in = BUILT_IN.iter().filter_map(|(name, has)| match has {
+        Skills::All => Some(state(name, true)),
+        Skills::None => Some(state(name, false)),
+        Skills::Hidden => None,
+    });
+    let mut own: Vec<_> = built_in.collect();
+    let is_hidden = |name| BUILT_IN.contains(&(name, Skills::Hidden));
     for (agent, file) in files
         .iter()
         .flat_map(|(rules, file)| rules.agents.iter().map(move |agent| (agent, *file)))
-        .filter(|(agent, _)| !HIDDEN.contains(&agent.name.as_str()))
+        .filter(|(agent, _)| !is_hidden(agent.name.as_str()))
     {
-        let at = own.iter().position(|(name, _)| *name == agent.name);
+        let at = own.iter().position(|own| own.name == agent.name);
         let at = at.unwrap_or_else(|| {
-            own.push((&agent.name, Some(None)));
+            own.push(state(&agent.name, true));
             own.len() - 1
         });
-        let before = own[at].1.flatten();
-        own[at].1 = (!agent.disabled).then(|| last(&agent.rules, file).or(before));
+        let own = &mut own[at];
+        // One that comes back may load every skill, also Explore.
+        if agent.disabled || !own.is_there {
+            *own = AgentState {
+                is_there: !agent.disabled,
+                moved: Some(file),
+                ..state(own.name, true)
+            };
+        }
+        if own.is_there {
+            own.by = last(&agent.rules, file).or(own.by);
+        }
     }
-    let agents = own
-        .into_iter()
-        .filter_map(|(agent, own)| Some((agent, own?.or(general))))
-        // Explore has no skill at all unless a rule gives it one.
-        .filter(|(agent, by)| *agent != "explore" || by.is_some())
-        .collect();
-    (general, agents)
+    let agents = own.into_iter().map(|own| {
+        let by = own.by.or(general);
+        let may_load = by.map_or(own.may_load, |(off, _)| !off);
+        AgentState {
+            may_load,
+            by,
+            ..own
+        }
+    });
+    (general, agents.collect())
 }
 
 /// Whether a skill is off, and the file that says so.
 pub(crate) type Decided<'a> = (bool, &'a Path);
 
-/// The agents `OpenCode` comes with.
-const BUILT_IN: [&str; 4] = ["build", "plan", "general", "explore"];
-/// Those it runs by itself, which load no skill.
-const HIDDEN: [&str; 3] = ["compaction", "title", "summary"];
+/// Which skills an agent has without a rule.
+#[derive(PartialEq)]
+enum Skills {
+    All,
+    None,
+    /// `OpenCode` runs it by itself, and it loads no skill.
+    Hidden,
+}
+
+/// The agent that has no skill unless a rule gives it one.
+pub(crate) const EXPLORE: &str = "explore";
+
+/// The agents `OpenCode` comes with (measured with 2.6.7, by `opencode debug
+/// agents` in an empty home).
+const BUILT_IN: [(&str, Skills); 7] = [
+    ("build", Skills::All),
+    ("plan", Skills::All),
+    ("general", Skills::All),
+    (EXPLORE, Skills::None),
+    ("compaction", Skills::Hidden),
+    ("title", Skills::Hidden),
+    ("summary", Skills::Hidden),
+];
 
 /// The files with rules in one of `OpenCode`'s config folders, in the order
 /// it reads them. An agent's Markdown file comes with the name its path gives

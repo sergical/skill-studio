@@ -747,6 +747,7 @@ mod tests {
                 update_commit: None,
                 update_commit_at: None,
                 source_kind: SourceKind::Manual,
+                exceptions: Vec::new(),
                 deployments: vec![deployment],
                 has_spec: false,
                 description: None,

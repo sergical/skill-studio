@@ -5,7 +5,7 @@
 //! on the other side.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
@@ -295,6 +295,10 @@ pub struct InstalledSkillDto {
     pub description: Option<String>,
     /// Deployments in scan order.
     pub deployments: Vec<DeploymentDto>,
+    /// Where an agent has the global copy otherwise than everywhere else, or
+    /// where that is not known.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<SkillException>,
 }
 
 impl InstalledSkillDto {
@@ -1201,7 +1205,8 @@ pub struct AgentSetting {
     pub project: Option<PathBuf>,
 }
 
-/// Where an agent's settings have a skill otherwise than a change of it says.
+/// Where an agent's settings have a skill otherwise than a change of it says,
+/// or, in a scan, otherwise than everywhere else.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SkillException {
     /// The agent.
@@ -1219,8 +1224,9 @@ pub struct SkillException {
     #[schemars(extend("x-untrusted" = true))]
     pub own_agents: Vec<String>,
     /// Whether it loads the skill there; with `own_copy`, only that no setting
-    /// turns that copy off.
-    pub on: bool,
+    /// turns that copy off. None with `unread`: it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on: Option<bool>,
     /// It is about the project's own copy, which a change of the global one
     /// leaves as it is. Whether the agent loads that copy is not known.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1235,6 +1241,31 @@ pub struct SkillException {
 }
 
 impl SkillException {
+    /// About `agent` and no place yet.
+    pub(crate) fn of(agent: &AgentId) -> Self {
+        Self {
+            agent: agent.clone(),
+            project: None,
+            in_home: false,
+            own_agents: Vec::new(),
+            on: None,
+            own_copy: false,
+            file: None,
+            unread: false,
+        }
+    }
+
+    /// The settings `file` of `agent` could not be read, which counts in
+    /// `project` when one is given.
+    pub(crate) fn unread(agent: &AgentId, project: Option<&Path>, file: &Path) -> Self {
+        Self {
+            project: project.map(Path::to_path_buf),
+            file: Some(file.to_path_buf()),
+            unread: true,
+            ..Self::of(agent)
+        }
+    }
+
     /// Ends the headline of a change with `exceptions`.
     pub fn headline(exceptions: &[Self]) -> &'static str {
         if exceptions.iter().all(|by| by.unread) {
@@ -1251,11 +1282,20 @@ impl SkillException {
 
     /// The sentence about `skill`. `agent` is the agent's name for people.
     pub fn sentence(&self, skill: &str, agent: &str) -> String {
+        let place = self.project.as_ref();
+        let place = place
+            .map(|project| format!(" in {}", project.display()))
+            .or_else(|| {
+                let in_home = " in your home folder and the projects in it";
+                self.in_home.then(|| in_home.to_owned())
+            });
         let file = self.file.as_ref().map(|file| file.display());
         if let Some(file) = file.as_ref().filter(|_| self.unread) {
-            return format!(
-                "Skill Studio could not read {file}, so it does not know what {agent} does with {skill} by the rules there."
-            );
+            let unknown = match place {
+                Some(place) => format!("whether {agent} loads {skill}{place}"),
+                None => format!("what {agent} does with {skill} by the rules there"),
+            };
+            return format!("Skill Studio could not read {file}, so it does not know {unknown}.");
         }
         if let Some(project) = self.project.as_ref().filter(|_| self.own_copy) {
             return format!(
@@ -1268,21 +1308,15 @@ impl SkillException {
             [one] => format!("{agent}'s {one} agent"),
             [rest @ .., last] => format!("{agent}'s {} and {last} agents", rest.join(", ")),
         };
-        let does = match (self.on, self.own_agents.len() > 1) {
+        let on = self.on == Some(true);
+        let does = match (on, self.own_agents.len() > 1) {
             (true, false) => "still loads",
             (true, true) => "still load",
             (false, false) => "does not load",
             (false, true) => "do not load",
         };
-        let place = self.project.as_ref();
-        let place = place
-            .map(|project| format!(" in {}", project.display()))
-            .or_else(|| {
-                let in_home = " in your home folder and the projects in it";
-                self.in_home.then(|| in_home.to_owned())
-            });
         let by = file.map(|file| {
-            let to = if self.on { "on" } else { "off" };
+            let to = if on { "on" } else { "off" };
             let there = if place.is_some() { " there" } else { "" };
             format!(": {file} turns it {to}{there}")
         });

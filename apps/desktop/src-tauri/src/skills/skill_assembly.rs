@@ -272,6 +272,7 @@ fn new_installed_skill(
         update_commit_at: None,
         source_kind,
         deployments: Vec::new(),
+        exceptions: Vec::new(),
         has_spec: false,
         description: None,
         spec_violations: Vec::new(),
@@ -369,6 +370,9 @@ pub fn assemble_installed_skills(
             record
                 .deployments
                 .push(deployment_from_core(deployment_dto));
+        }
+        if let Some(record) = by_name.get_mut(name) {
+            record.exceptions.clone_from(&core_skill.exceptions);
         }
     }
 
@@ -624,6 +628,7 @@ mod tests {
             .map(|name| InstalledSkillDto {
                 source: "manual".into(),
                 deployments: by_name.remove(&name).unwrap(),
+                exceptions: Vec::new(),
                 description: None,
                 name: SkillName(name),
             })

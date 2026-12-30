@@ -153,30 +153,36 @@ export function exceptionsText(
   exceptions: SkillException[] | undefined,
 ): string | undefined {
   if (!exceptions?.length) return undefined;
-  return exceptions
-    .map(({ project, in_home, own_agents: own = [], on, own_copy, file, unread }) => {
-      if (file && unread)
-        return `Skill Studio could not read ${homeRelativePath(file)}, so it does not know what ${agentLabel} does by the rules there.`;
-      if (own_copy && project)
-        return `${basename(project)} has its own copy, which this does not turn off for ${agentLabel}.`;
-      const names = [own.slice(0, -1).join(", "), own.slice(-1).join("")]
-        .filter(Boolean)
-        .join(" and ");
-      const many = own.length > 1;
-      const who = names ? `${agentLabel}'s ${names} agent${many ? "s" : ""}` : agentLabel;
-      const load = on && !many ? "loads" : "load";
-      const does = on ? `still ${load}` : `${many ? "do" : "does"} not ${load}`;
-      const place = in_home
-        ? " in your home folder and the projects in it"
-        : project
-          ? ` in ${basename(project)}`
-          : "";
-      const by = file
-        ? `: ${homeRelativePath(file)} turns it ${on ? "on" : "off"}${place ? " there" : ""}`
-        : "";
-      return `${who} ${does} it${place}${by}.`;
-    })
-    .join(" ");
+  return exceptions.map((by) => exceptionText(agentLabel, by)).join(" ");
+}
+
+/** One place where an agent has the skill otherwise, and the settings file that says so. */
+export function exceptionText(
+  agentLabel: string,
+  { project, in_home, own_agents: own = [], on, own_copy, file, unread }: SkillException,
+): string {
+  const place = in_home
+    ? " in your home folder and the projects in it"
+    : project
+      ? ` in ${basename(project)}`
+      : "";
+  if (file && unread) {
+    const unknown = place
+      ? `whether ${agentLabel} loads it${place}`
+      : `what ${agentLabel} does by the rules there`;
+    return `Skill Studio could not read ${homeRelativePath(file)}, so it does not know ${unknown}.`;
+  }
+  if (own_copy && project)
+    return `${basename(project)} has its own copy, which this does not turn off for ${agentLabel}.`;
+  const names = [own.slice(0, -1).join(", "), own.slice(-1).join("")].filter(Boolean).join(" and ");
+  const many = own.length > 1;
+  const who = names ? `${agentLabel}'s ${names} agent${many ? "s" : ""}` : agentLabel;
+  const load = on && !many ? "loads" : "load";
+  const does = on ? `still ${load}` : `${many ? "do" : "does"} not ${load}`;
+  const by = file
+    ? `: ${homeRelativePath(file)} turns it ${on ? "on" : "off"}${place ? " there" : ""}`
+    : "";
+  return `${who} ${does} it${place}${by}.`;
 }
 
 function switchedToast(

@@ -383,6 +383,7 @@ mod tests {
                 } else {
                     SourceKind::Manual
                 },
+                exceptions: Vec::new(),
                 deployments: vec![Deployment {
                     agent: "Claude Code".to_string(),
                     scope: "project".to_string(),
@@ -460,6 +461,7 @@ mod tests {
             update_commit: Some("aaa1111".to_string()),
             update_commit_at: None,
             source_kind: SourceKind::Manual,
+            exceptions: Vec::new(),
             deployments: Vec::new(),
             has_spec: false,
             description: None,

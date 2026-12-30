@@ -841,6 +841,47 @@ fn show_names_the_agent_and_the_file_that_turn_a_repos_copy_off() {
     assert!(notes.contains("work/.pi/settings.json"), "{answer}");
 }
 
+/// Flow: `show` on a skill for every project. One repo has a copy of its own
+/// and turns the skill off for Claude Code, and the settings of another repo
+/// are cut off.
+/// Expectation: it names the first repo and its file once, and says of the
+/// second that it does not know.
+/// Failure means a person looks for a skill in a repo where the agent does
+/// not load it, and `show` does not say why.
+#[test]
+fn show_names_each_repo_where_a_skill_for_every_project_is_off_or_not_known() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    let off = r#"{"skillOverrides":{"helper":"off"}}"#;
+    write_skill(&home.join(".claude/skills"), "helper", "Body.");
+    write_skill(&home.join("off/.claude/skills"), "helper", "Body.");
+    for (repo, settings) in [("off", off), ("cut", &off[..20])] {
+        std::fs::create_dir_all(home.join(repo).join(".claude")).unwrap();
+        std::fs::write(home.join(repo).join(".claude/settings.json"), settings).unwrap();
+    }
+    let repos = ["off", "cut"].map(|repo| home.join(repo).display().to_string());
+    let [off, cut] = &repos;
+    let said = text(
+        &home,
+        &["show", "helper", "--project", off, "--project", cut],
+    );
+
+    let file = "/off/.claude/settings.json";
+    let mut lines = said.lines().filter(|line| line.contains(file));
+    let line = lines.next().unwrap_or_default();
+    assert!(
+        line.contains("Claude Code does not load helper in"),
+        "{said}"
+    );
+    assert_eq!(lines.next(), None, "{said}");
+    let mut lines = said.lines().filter(|line| line.contains("/cut/"));
+    let line = lines.next().unwrap_or_default();
+    assert!(
+        line.contains("does not know whether Claude Code loads helper"),
+        "{said}"
+    );
+}
+
 /// Flow: `show` on a skill that was used, that another skill names and that
 /// the user parked with a third one, then the undo command it prints, then
 /// `show` again. Then an edit after a change.

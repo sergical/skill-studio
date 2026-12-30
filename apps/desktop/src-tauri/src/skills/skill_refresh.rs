@@ -3303,6 +3303,7 @@ fn is_config_file_name(name: &std::ffi::OsStr, home: &Path) -> bool {
         || name == "opencode.jsonc"
         || name == "skill-studio.json"
         || name == "settings.json"
+        || name == "settings.local.json"
         || name == "agents.toml"
         || name == "agents.lock"
         || fork_registry_name.is_some_and(|fork_name| name == fork_name)
@@ -3874,11 +3875,18 @@ mod tests {
         let home = PathBuf::from("/home/tester");
         let claude_projects = home.join(".claude/projects");
         let opencode_databases = skill_studio_host::opencode_databases(&home);
-        let path = home.join(".claude/settings.json");
-        assert_eq!(
-            classify_watch_event(&path, &home, &claude_projects, &opencode_databases),
-            WatchEventKind::Skills
-        );
+        for file in [".claude/settings.json", "work/.claude/settings.local.json"] {
+            assert_eq!(
+                classify_watch_event(
+                    &home.join(file),
+                    &home,
+                    &claude_projects,
+                    &opencode_databases
+                ),
+                WatchEventKind::Skills,
+                "{file}"
+            );
+        }
     }
 
     #[test]
@@ -5415,6 +5423,7 @@ mod tests {
                 update_commit: None,
                 update_commit_at: None,
                 source_kind: SourceKind::Manual,
+                exceptions: Vec::new(),
                 deployments: vec![Deployment {
                     agent: "Claude Code".to_string(),
                     scope: "project".to_string(),

@@ -113,14 +113,10 @@ fn exceptions_with(
         let is_off = || settings.turned_off(fs, agent, &copy.named()).is_some();
         if !on && agent.as_str() == AgentId::PI && !is_named && !is_off() {
             found.push(SkillException {
-                agent: agent.clone(),
                 project: copy.project.clone(),
-                in_home: false,
-                own_agents: Vec::new(),
-                on: true,
+                on: Some(true),
                 own_copy: true,
-                file: None,
-                unread: false,
+                ..SkillException::of(agent)
             });
         }
     }
@@ -785,7 +781,7 @@ pub(crate) fn reverse(
         on: exceptions
             .iter()
             .find(|by| by.is_everywhere())
-            .map_or(to, |by| by.on),
+            .map_or(to, |by| by.on == Some(true)),
         open_sessions,
         exceptions,
     };

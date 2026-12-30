@@ -432,6 +432,7 @@ mod tests {
                 update_commit_at: None,
                 source_kind: SourceKind::SkillsSh,
                 deployments,
+                exceptions: Vec::new(),
                 has_spec: false,
                 description: None,
                 spec_violations: Vec::new(),

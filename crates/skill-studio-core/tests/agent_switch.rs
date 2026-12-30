@@ -679,9 +679,10 @@ fn a_skill_in_a_project_too_goes_off_for_codex_and_stays_in_the_project_for_pi()
     let still: Vec<_> = off
         .exceptions
         .iter()
-        .map(|by| (by.own_copy, &by.project))
+        .map(|by| (by.on, by.own_copy, &by.project))
         .collect();
-    let expected = [(true, &Some(app.clone())), (true, &Some(web))];
+    let (app_copy, web_copy) = (Some(app.clone()), Some(web));
+    let expected = [&app_copy, &web_copy].map(|project| (Some(true), true, project));
     assert_eq!(still, expected, "{off:?}");
 
     let pi = (AgentId::PI, ".pi/settings.json", r#"{"skills":["!alpha"]}"#);
@@ -1185,6 +1186,237 @@ fn a_projects_settings_decide_what_loads_there() {
     }
 }
 
+/// Where the scan says an agent has the global `skill` otherwise: `place: on
+/// by file`, or `place: not known by file`.
+fn differences_of(rt: &Runtime, home: &Path, skill: &str) -> Vec<String> {
+    let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.iter();
+    let skill = skills.find(|found| found.name.0 == skill).unwrap();
+    (skill.exceptions.iter())
+        .map(|by| {
+            assert_eq!((by.on.is_none(), by.own_copy), (by.unread, false), "{by:?}");
+            let place = match &by.project {
+                Some(project) => project.file_name().unwrap().to_string_lossy(),
+                None if by.in_home => "home".into(),
+                None => "everywhere".into(),
+            };
+            let own = by.own_agents.iter().map(|own| format!(" for {own}"));
+            let state = by
+                .on
+                .map_or("not known", |on| if on { "on" } else { "off" });
+            let file = by.file.as_ref().unwrap().strip_prefix(home).unwrap();
+            let own: String = own.collect();
+            format!("{place}: {state}{own} by {}", file.display())
+        })
+        .collect()
+}
+
+/// Flow: a person has `alpha` for every project, and some repositories have
+/// settings of their own about it.
+/// Expectation: the scan names each repository where an agent has it
+/// otherwise and the file that says so, names one with a file that cannot be
+/// read only as not known, and says nothing of those that agree.
+/// A failure means the app shows a skill as on, or off, in a repository where
+/// the agent does the opposite.
+#[test]
+fn a_global_skill_names_each_repo_that_has_it_otherwise() {
+    let (user, one, two) = (
+        ".claude/settings.json",
+        "work/one/.claude/settings.json",
+        "work/two/.claude/settings.json",
+    );
+    let (one_local, open) = ("work/one/.claude/settings.local.json", OPENCODE_DIR);
+    let open = format!("{open}/opencode.json");
+    let denies = r#"{"permission":{"skill":{"alpha":"deny"}}}"#;
+    let plan_denies = r#"{"agent":{"plan":{"permission":{"skill":{"alpha":"deny"}}}}}"#;
+    let pi_off = r#"{"skills":["!alpha"]}"#;
+    let cut = &CLAUDE_OFF[..20];
+    let explore = |effect| {
+        format!(r#"{{"agent":{{"explore":{{"permission":{{"skill":{{"alpha":"{effect}"}}}}}}}}}}"#)
+    };
+    let (explore_on, explore_off) = (explore("allow"), explore("deny"));
+    let out = r#"{"agent":{"build":{"disable":true},"explore":{"disable":true}}}"#;
+    let back = r#"{"agent":{"build":{"disable":false},"explore":{"disable":false}}}"#;
+    let mine = r#"{"agent":{"mine":{"description":"x"}}}"#;
+    let gamma = "---\nname: gamma\ndescription: a skill\n---\nBody.\n";
+    let gamma_off = r#"{"skillOverrides":{"gamma":"off"}}"#;
+    // The settings, what the scan says.
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
+    #[rustfmt::skip]
+    let cases: [Case<'_>; 20] = [
+        (&[(one, CLAUDE_OFF), (two, CLAUDE_ON)], &["one: off by work/one/.claude/settings.json"]),
+        (&[(user, CLAUDE_OFF), (one_local, CLAUDE_ON), (two, CLAUDE_OFF)], &["one: on by work/one/.claude/settings.local.json"]),
+        // Another file of the repository says off.
+        (&[(one, cut), (one_local, CLAUDE_OFF), (two, CLAUDE_OFF)],
+            &["two: off by work/two/.claude/settings.json", "one: not known by work/one/.claude/settings.json"]),
+        // Both are folders of one repository, and share its local file.
+        (&[("work/.git/HEAD", "ref: refs/heads/main\n"), ("work/.claude/settings.local.json", cut)],
+            &["one: not known by work/.claude/settings.local.json", "two: not known by work/.claude/settings.local.json"]),
+        // The user's own file does not hide what a repository says.
+        (&[(user, cut), (one, CLAUDE_OFF)],
+            &["one: off by work/one/.claude/settings.json", "everywhere: not known by .claude/settings.json"]),
+        (&[(&open, denies), ("work/one/opencode.json", OPENCODE_ALLOWS), ("work/two/opencode.json", denies)],
+            &["one: on by work/one/opencode.json"]),
+        (&[("work/one/opencode.json", plan_denies)], &["one: off for plan by work/one/opencode.json"]),
+        (&[(&open, "{}"), ("work/one/opencode.json", denies)], &["one: off by work/one/opencode.json"]),
+        // Explore has no skill by itself: only the repository that gives it one is different.
+        (&[(&open, "{}"), ("work/one/opencode.json", &explore_on), ("work/two/opencode.json", &explore_off)],
+            &["one: on for explore by work/one/opencode.json"]),
+        // An agent that the user took out, and one that a repository takes out.
+        // One that comes back has every skill, also Explore.
+        (&[(&open, out), ("work/one/opencode.json", back)], &["one: on for build for explore by work/one/opencode.json"]),
+        (&[(&open, "{}"), ("work/one/opencode.json", out)], &["one: off for build by work/one/opencode.json"]),
+        // The file that lets the agent load it, not the one that brings the agent back.
+        (&[(&open, r#"{"agent":{"plan":{"disable":true}}}"#), ("work/one/opencode.json", r#"{"agent":{"plan":{"disable":false}}}"#),
+              ("work/one/.opencode/agent/plan.md", "---\npermission:\n  skill: allow\n---\nYou plan.\n")],
+            &["one: on for plan by work/one/.opencode/agent/plan.md"]),
+        // The one that brings the agent back, or takes it out, where the rule is not what is new.
+        (&[(&open, r#"{"permission":{"skill":"allow"},"agent":{"plan":{"disable":true}}}"#),
+              ("work/one/opencode.json", r#"{"agent":{"plan":{"disable":false}}}"#)],
+            &["one: on for plan by work/one/opencode.json"]),
+        (&[("work/one/opencode.json", OPENCODE_ALLOWS), ("work/one/.opencode/agent/plan.md", "---\ndisable: true\n---\n")],
+            &["one: off for plan by work/one/.opencode/agent/plan.md"]),
+        // All agents that are there.
+        (&[(&open, r#"{"permission":{"skill":"deny"},"agent":{"plan":{"disable":true}}}"#), ("work/one/opencode.json", OPENCODE_ALLOWS)],
+            &["one: on by work/one/opencode.json"]),
+        // An agent that is in neither place.
+        (&[("work/one/opencode.json", mine), ("work/one/.opencode/agent/mine.md", "---\ndisable: true\n---\n")], &[]),
+        // The repository's own agent does what the others do.
+        (&[("work/one/opencode.json", mine)], &[]),
+        // A repository's list in pi is about its own copies.
+        (&[("work/one/.pi/settings.json", pi_off), ("work/two/.pi/settings.json", &pi_off[..9])], &[]),
+        // Claude Code has no global copy of a skill that only Codex, or one repository, has.
+        (&[(".codex/skills/gamma/SKILL.md", gamma), (one, gamma_off)], &[]),
+        (&[("work/one/.claude/skills/gamma/SKILL.md", gamma), (one, gamma_off)], &[]),
+    ];
+    for (files, expected) in cases {
+        let (home, _, rt) = home_with_projects("agent_settings_global", false);
+        for (file, text) in files {
+            write_in(&home, file, text);
+        }
+        let has_gamma = files.iter().any(|(file, _)| file.contains("gamma"));
+        let skill = if has_gamma { "gamma" } else { "alpha" };
+        assert_eq!(differences_of(&rt, &home, skill), expected, "{files:?}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: a person has `alpha` off for Claude Code and on in one repository.
+/// Then the only copy is moved to a folder where Skill Studio keeps what it
+/// takes away: the shared one, so that Claude Code's link leads nowhere, or
+/// the one in Claude Code's own folder.
+/// Expectation: the scan names the repository, and after the move does not.
+/// A failure means the app says that Claude Code loads a skill it cannot find.
+#[test]
+fn a_global_skill_that_is_moved_aside_is_on_nowhere() {
+    let (home, one, rt) = home_with_projects("agent_settings_broken", false);
+    write_in(&home, ".claude/settings.json", CLAUDE_OFF);
+    write_in(&one, ".claude/settings.json", CLAUDE_ON);
+    std::fs::remove_file(home.join(".claude/skills")).unwrap();
+    std::fs::create_dir(home.join(".claude/skills")).unwrap();
+    let link = home.join(".claude/skills/alpha");
+    std::os::unix::fs::symlink("../../.agents/skills/alpha", link).unwrap();
+    let on = ["one: on by work/one/.claude/settings.json"];
+    assert_eq!(differences_of(&rt, &home, "alpha"), on);
+
+    let shared = home.join(".agents/skills/alpha");
+    let parked = home.join(".agents/skills-parked");
+    std::fs::create_dir(&parked).unwrap();
+    std::fs::rename(&shared, parked.join("alpha")).unwrap();
+    assert_eq!(differences_of(&rt, &home, "alpha"), [] as [&str; 0]);
+
+    let own = home.join(".claude/skills/alpha");
+    std::fs::remove_file(&own).unwrap();
+    std::fs::rename(parked.join("alpha"), &own).unwrap();
+    assert_eq!(differences_of(&rt, &home, "alpha"), on);
+    let disabled = home.join(".claude/skills/.skill-studio-disabled");
+    std::fs::create_dir(&disabled).unwrap();
+    std::fs::rename(&own, disabled.join("alpha")).unwrap();
+    assert_eq!(differences_of(&rt, &home, "alpha"), [] as [&str; 0]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: a person works in a repository in the home, which turns `alpha` off
+/// for `OpenCode`, and in one outside it. `~/.opencode/opencode.json`, which
+/// `OpenCode` 2.6.7 reads after the first one's file and never for the
+/// second, says off, and later is cut off.
+/// Expectation: the scan names the home as off, then as not known together with
+/// the projects in it, and says nothing about the one outside.
+/// A failure means "off" for a repository where the file it could not read may
+/// turn it on again.
+#[test]
+fn a_file_for_the_home_that_cannot_be_read_counts_for_each_repo_in_the_home() {
+    let (home, one, _) = home_with_projects("agent_settings_home_unread", false);
+    let outside = unique_temp_dir("agent_settings_outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let rt = runtime_with(&home, vec![one.clone(), outside.canonicalize().unwrap()]);
+    let deny = r#"{"permission":{"skill":"deny"}}"#;
+    let home_file = ".opencode/opencode.json";
+    write_in(&home, home_file, deny);
+    let mut known = vec!["home: off by .opencode/opencode.json"];
+    assert_eq!(differences_of(&rt, &home, "alpha"), known);
+    // A file of one repository hides nothing about the rest of the home.
+    write_in(&one, "opencode.json", &deny[..20]);
+    known.push("one: not known by work/one/opencode.json");
+    assert_eq!(differences_of(&rt, &home, "alpha"), known);
+
+    std::fs::remove_file(home.join(home_file)).unwrap();
+    write_in(&one, "opencode.json", deny);
+    let off = ["one: off by work/one/opencode.json"];
+    assert_eq!(differences_of(&rt, &home, "alpha"), off);
+
+    write_in(&home, home_file, &OPENCODE_ALLOWS[..20]);
+
+    let unknown = ["home: not known by .opencode/opencode.json"];
+    assert_eq!(differences_of(&rt, &home, "alpha"), unknown);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.iter();
+    let alpha = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+    let said = alpha.exceptions[0].sentence("alpha", "OpenCode");
+    assert!(
+        said.contains("in your home folder and the projects"),
+        "{said}"
+    );
+    std::fs::remove_dir_all(&home).ok();
+    std::fs::remove_dir_all(&outside).ok();
+}
+
+/// Flow: the person's own settings take `OpenCode`'s Build agent out, or
+/// Explore. A repository brings it back and denies it `alpha`. The person turns
+/// `alpha` on for `OpenCode`, then off, then takes that back.
+/// Expectation: the turn-on and the undo name the agent, the repository and its
+/// file.
+/// A failure means "on" for an agent that does not load the skill there.
+#[test]
+fn a_turn_on_and_an_undo_name_an_agent_that_a_repo_brings_back_without_the_skill() {
+    for agent in ["build", "explore"] {
+        let (home, one, rt) = home_with_projects("agent_settings_back", false);
+        let user = format!(r#"{{"agent":{{"{agent}":{{"disable":true}}}}}}"#);
+        write_in(&home, &format!("{OPENCODE_DIR}/opencode.json"), &user);
+        let back = r#"{"disable":false,"permission":{"skill":"deny"}}"#;
+        let text = format!(r#"{{"agent":{{"{agent}":{back}}}}}"#);
+        write_in(&one, "opencode.json", &text);
+        let names_it = |said: &str| {
+            let file = one.join("opencode.json").display().to_string();
+            let who = format!("OpenCode's {agent} agent does not load alpha in");
+            assert!(said.contains(&who) && said.contains(&file), "{said}");
+        };
+
+        let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
+        names_it(&on.unchanged[0].why);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+        let undo = UndoRequest {
+            handle: undo_id(&off),
+            force: false,
+            detail: Default::default(),
+            dry_run: false,
+        };
+        let undone = writes::undo(&rt, &ctx(), &undo).unwrap();
+        names_it(&undone.warnings.join(" "));
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
 /// Flow: a person turns `alpha` off and on everywhere, while one
 /// project's settings say otherwise.
 /// Expectation: each answer, also "already off", the check before and the
@@ -1293,6 +1525,14 @@ fn the_scan_names_a_settings_file_it_cannot_read() {
         let name = file.display().to_string();
         let said = inventory.observations.iter().map(|each| &each.message);
         assert_eq!(said.filter(|message| message.contains(&name)).count(), 1);
+        let mut skills = inventory.skills.iter();
+        let alpha = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+        let said = alpha.exceptions[1].sentence("alpha", "Claude Code");
+        let two = home.join("work/two").display().to_string();
+        assert!(
+            said.contains(&name) && said.contains("does not know whether") && said.contains(&two),
+            "{said}"
+        );
         let mut copies = inventory.skills.iter().flat_map(|skill| &skill.deployments);
         let own = home.join(".claude/skills/alpha");
         let global = AgentOffRequest {

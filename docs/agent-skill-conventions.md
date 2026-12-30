@@ -220,7 +220,14 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   does any setting about one of OpenCode's agents, even a color: it can turn on
   again an agent that the user's file disables. A model at the top level does
   not count.
-  The scan does not yet say what a project's settings do to a global copy.
+  For a global copy, `exceptions` of the skill in the scan names each project
+  where an agent has it otherwise than everywhere else, and the file. Each of
+  OpenCode's agents is compared with what it has itself everywhere, by itself
+  (`opencode_config::BUILT_IN`) or because a file takes it out or brings it
+  back. A place where a file that cannot be read counts is only named as not
+  known, unless it is the user's own, which a project overrules. pi has none: a
+  project's list there is about the project's own copies
+  (`AgentSettings::differences`).
 - **A settings file that cannot be read** makes the scan partial, and the scan
   names it. So does the answer to a change for that agent. Every agent reads
   past a byte-order mark, and so does Skill Studio.
@@ -252,7 +259,8 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   `modes/` of the config folder or an `.opencode` folder; links to folders
   count too. In one file `mode`
   replaces `agent`, and `agents` replaces both. `explore` has a skill only when
-  a rule allows it. A copy counts as off only when none of these agents loads
+  a rule allows it, or after one file disables it and a later one enables it
+  again: then it has every skill (measured with 2.6.7). A copy counts as off only when none of these agents loads
   it. Measured with OpenCode 2.6.7 in throwaway homes.
 - **Where a change does not hold.** A turn-off, a turn-on and their undo name
   each project, and each of OpenCode's agents, that the settings give the

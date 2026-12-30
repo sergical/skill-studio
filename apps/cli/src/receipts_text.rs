@@ -525,7 +525,11 @@ fn beyond_project(copy: &str, in_project: bool) -> &'static str {
 }
 
 /// Where the change does not hold, one line each.
-fn exceptions_text(exceptions: &[SkillException], skill: &str, view: &View<'_>) -> String {
+pub(super) fn exceptions_text(
+    exceptions: &[SkillException],
+    skill: &str,
+    view: &View<'_>,
+) -> String {
     let mut out = String::new();
     for by in exceptions {
         let said = by.sentence(skill, agent_name(by.agent.as_str()));

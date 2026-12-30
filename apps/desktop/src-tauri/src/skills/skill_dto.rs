@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use skill_studio_core::dto::AgentSetting;
+use skill_studio_core::dto::{AgentSetting, SkillException};
 
 use super::frontmatter::InvocationPolicy;
 use super::github_skill_listing::GithubSkillEntry;
@@ -355,6 +355,10 @@ pub struct InstalledSkill {
     /// agent/scope. Empty when the skill is known only from the lock file.
     #[serde(default)]
     pub deployments: Vec<Deployment>,
+    /// Where an agent has the global copy otherwise than everywhere else, or
+    /// where that is not known. See `InstalledSkillDto::exceptions`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exceptions: Vec<SkillException>,
     /// True when the skill directory ships behavior specs/evals
     /// (a spec.md file or an evals/ directory), the getsentry/skillet pattern.
     #[serde(default)]
