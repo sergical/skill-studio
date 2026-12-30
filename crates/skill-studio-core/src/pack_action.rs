@@ -348,8 +348,6 @@ fn pack_update_with_limit(
             .as_deref()
             .filter(|_| req.all && !req.overwrite_edits)
             .map(pack::Sources::Updates);
-        // Every source: another tool can hold the only record of an edit to a
-        // folder this update replaces.
         let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
         let mut hashes = BTreeMap::new();
         if sources.is_some() {
@@ -359,7 +357,6 @@ fn pack_update_with_limit(
                 ReplacedFolders::of(rt, name, scope, InstallMethod::SkillsSh, &mut hashes);
             }
         }
-        let edited = installed.edited();
         let (mut report, inventory) = installed.report(rt, ctx, sources, false)?;
         if let Some(source) = source {
             report.packs.retain(|pack| {
@@ -425,11 +422,15 @@ fn pack_update_with_limit(
                 updates.push((pack, skill, method, replaced, unnamed));
             }
         }
-        let dotagents_edits = edit_check.ask_sources(rt, ctx)?;
+        let judged = updates
+            .iter()
+            .filter(|(_, _, _, replaced, _)| replaced.is_some() && !req.overwrite_edits);
+        let scopes = judged.map(|(_, skill, ..)| skill.scope.clone()).collect();
+        let edits = KnownEdits::after_recording(rt, ctx, scopes, edit_check)?;
         for (pack, skill, method, replaced, unnamed) in updates {
             let mut overwrites = unnamed;
             if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
-                let of = known_edits(&edited, &dotagents_edits, &skill.scope, method);
+                let of = edits.of(&skill.scope, method);
                 let losses = folders.loses_edits(rt, &skill.name, of, false);
                 overwrites = losses.reasons.into_iter().next();
             }
@@ -559,13 +560,10 @@ pub fn update_losses(
         }
         replaced.push((request, folders));
     }
-    // After the folders were hashed: an edit saved from here on is either
-    // found, or its folder no longer matches and the update refuses it.
     let scopes = requests.iter().map(|r| r.scope.clone()).collect();
-    let edited = pack::read_installed_in(rt, ctx, scopes)?.edited();
-    let dotagents_edits = edit_check.ask_sources(rt, ctx)?;
+    let edits = KnownEdits::after_recording(rt, ctx, scopes, edit_check)?;
     let losses = replaced.into_iter().map(|(request, folders)| {
-        let of = known_edits(&edited, &dotagents_edits, &request.scope, request.method);
+        let of = edits.of(&request.scope, request.method);
         let Losses { reasons, found } = folders.loses_edits(rt, &request.skill.0, of, true);
         UpdateLosses {
             folders: folders.seen,
@@ -576,22 +574,50 @@ pub fn update_losses(
     Ok(losses.collect())
 }
 
-/// The edits known of each skill of `scope`, by name.
-fn known_edits<'a>(
-    edited: &'a BTreeSet<(RootScope, String)>,
-    dotagents_edits: &'a BTreeMap<RootScope, BTreeMap<String, Edits>>,
-    scope: &'a RootScope,
-    method: InstallMethod,
-) -> impl Fn(&str) -> Option<&'a Edits> {
-    move |name| {
-        if edited.contains(&(scope.clone(), name.to_string())) {
-            return Some(&Edits::Found);
+/// The local edits in the folders that updates replace.
+struct KnownEdits {
+    /// Skills whose files are not the ones their tool recorded.
+    edited: BTreeSet<(RootScope, String)>,
+    dotagents: BTreeMap<RootScope, BTreeMap<String, Edits>>,
+}
+
+impl KnownEdits {
+    /// Looks in `scopes`, once every folder an update replaces is recorded in
+    /// [`ReplacedFolders`]: an edit saved after that is either found here, or
+    /// its folder no longer matches and the update refuses it.
+    fn after_recording(
+        rt: &Runtime,
+        ctx: &OpContext,
+        scopes: BTreeSet<RootScope>,
+        edit_check: EditCheck,
+    ) -> Result<Self, CoreError> {
+        let edited = if scopes.is_empty() {
+            BTreeSet::new()
+        } else {
+            // Every source: another tool can hold the only record of an edit
+            // to a folder an update replaces.
+            pack::read_installed_in(rt, ctx, scopes)?.edited()
+        };
+        let dotagents = edit_check.ask_sources(rt, ctx)?;
+        Ok(Self { edited, dotagents })
+    }
+
+    /// The edits known of each skill of `scope`, by name.
+    fn of<'a>(
+        &'a self,
+        scope: &'a RootScope,
+        method: InstallMethod,
+    ) -> impl Fn(&str) -> Option<&'a Edits> {
+        move |name| {
+            if self.edited.contains(&(scope.clone(), name.to_string())) {
+                return Some(&Edits::Found);
+            }
+            // Only dotagents compares a skill with this source.
+            self.dotagents
+                .get(scope)
+                .filter(|_| method == InstallMethod::Dotagents)?
+                .get(name)
         }
-        // Only dotagents compares a skill with this source.
-        dotagents_edits
-            .get(scope)
-            .filter(|_| method == InstallMethod::Dotagents)?
-            .get(name)
     }
 }
 

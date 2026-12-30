@@ -24,7 +24,7 @@ use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
-use crate::ops_agent_off::{is_link, turn_off_way, PendingLinks};
+use crate::ops_agent_off::{is_link, off_by_project, turn_off_way, PendingLinks};
 use crate::ops_agent_switch::{exception_notes, plugin_refusal, Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::{agent_loads_copy, plugin_is_off};
@@ -679,6 +679,9 @@ fn plan_turn_on(
         if let Some(reason) = refused {
             return Err(CoreError::new(ErrorCode::Unsupported, reason));
         }
+        if let Some(why) = off_by_project(rt, skill, only.as_ref(), agent) {
+            return Err(why);
+        }
     }
     if let Some(switch) = already {
         let (why, _) = switch.already(rt, true, agent.as_str());
@@ -769,12 +772,12 @@ fn with_restored_disables(rt: &Runtime, load_name: &str, place: &DeploymentDto) 
         };
         crate::harness_switch::AGENT_SETTINGS_FILES
             .iter()
-            .filter(|(agent, _)| {
+            .filter(|(agent, ..)| {
                 settings
                     .turned_off(fs, &AgentId::from(*agent), &copy)
                     .is_some()
             })
-            .map(|(agent, _)| AgentId::from(*agent))
+            .map(|(agent, ..)| AgentId::from(*agent))
             .collect()
     };
     place.disabled_readers.extend(hidden);

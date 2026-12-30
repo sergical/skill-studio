@@ -186,6 +186,47 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
 - **Several copies in Grok Build.** Of the copies with one header name, only the
   first that Grok reads goes by it; each other goes by its folder name
   (measured with Grok 1.0.122). Those copies get both entries.
+- **A project's own settings.** Three agents also read a settings file in the
+  project, for that project alone. Skill Studio reads these and does not write
+  them (`harness_switch::AGENT_SETTINGS_FILES`):
+
+  | Agent       | Files in the project, each overrules the ones before it                                                | What they decide there                     |
+  | ----------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
+  | Claude Code | `.claude/settings.json`, `.claude/settings.local.json`, then the main checkout's `settings.local.json` | global and project copies, off or on again |
+  | OpenCode    | `opencode.json`, `opencode.jsonc`, then `.opencode/`; see below                                        | global and project copies, off or on again |
+  | pi          | `.pi/settings.json`                                                                                    | the project's own copies only              |
+  | Codex, Grok | none: `.codex/config.toml` and `.grok/config.toml` in a project say nothing about skills, also trusted | nothing                                    |
+
+  The project's file wins over the user's in both directions, so a skill the
+  user turned off can be on in one project. In pi each list is about the copies
+  beside it: the user's about the global ones, the project's about its own.
+  A turn-off of a global copy names each project that has its own copy, which
+  it does not turn off.
+  In pi's patterns `*` stays in one folder and `**/` can be none (`minimatch`;
+  Skill Studio uses `glob`, without `{a,b}`).
+  Measured with Claude Code 2.1.358, OpenCode 2.6.7, pi 1.12.0, Codex 0.180.0
+  and Grok 1.0.122 in throwaway homes.
+
+- **Claude Code's local file.** In a folder below the top of a git repository,
+  and in a git worktree, Claude Code also reads `.claude/settings.local.json`
+  at the top of the main checkout, and that one wins. It does not read
+  `settings.json` there, the local file at the top of the worktree from a folder
+  below it, or the one in the home folder.
+- **Where it shows.** The scan names such a file on the project's own copy, and
+  a turn-off, a turn-on and undo name each project where they do not hold. A
+  folder where an agent reads such a setting counts as a project also without a
+  skills folder, and also when the file is in a folder above it or in the main
+  checkout (`harness_switch::files_read` is the one list of those files). So
+  does any setting about one of OpenCode's agents, even a color: it can turn on
+  again an agent that the user's file disables. A model at the top level does
+  not count.
+  The scan does not yet say what a project's settings do to a global copy.
+- **A settings file that cannot be read** makes the scan partial, and the scan
+  names it. So does the answer to a change for that agent. Every agent reads
+  past a byte-order mark, and so does Skill Studio.
+- **Beside these.** A manual-only `SKILL.md` stays manual whatever Claude Code's
+  `skillOverrides` say. Grok Build's `[skills] ignore = ["<path>"]` in the
+  user's file hides every copy at or under a path, and counts as off too.
 - **OpenCode's files in order.** OpenCode puts the rules of all its files one
   after another, and the last that matches a skill decides. For a session in one
   folder, `harness_switch` reads the same files:

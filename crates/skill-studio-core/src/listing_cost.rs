@@ -72,7 +72,7 @@ fn read(rt: &Runtime, path: &Path) -> Result<Option<Vec<u8>>, CoreError> {
 
 fn json(rt: &Runtime, path: &Path) -> Result<serde_json::Value, CoreError> {
     read(rt, path)?.map_or(Ok(serde_json::Value::Null), |bytes| {
-        serde_json::from_slice(&bytes).map_err(|_| {
+        serde_json::from_slice(crate::harness_switch::without_mark(&bytes)).map_err(|_| {
             CoreError::new(
                 ErrorCode::InvalidRequest,
                 "Invalid JSON in listing settings",
@@ -294,6 +294,11 @@ pub(crate) fn claude_settings(
             project.0.join(".claude/settings.json"),
             project.0.join(".claude/settings.local.json"),
         ]);
+        let fs = rt.ports.fs.as_ref();
+        let real = fs.canonicalize(&project.0).ok();
+        paths.extend(real.and_then(|project| {
+            crate::harness_switch::claude_shared_file(fs, &rt.scope.home.canonical, &project)
+        }));
     }
     for path in paths {
         let settings = json(rt, &path)?;

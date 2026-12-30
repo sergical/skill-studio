@@ -1179,6 +1179,49 @@ fn an_edit_saved_while_the_app_checks_is_never_approved_unseen() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: a person saves an edit while `skill-studio pack update` checks, at
+/// any point, for one pack and for all packs with their sources asked.
+/// Failure: the command calls the skill clean from the old text, records the
+/// new text as what it may replace, and overwrites it without a word.
+#[test]
+fn an_edit_saved_while_pack_update_checks_is_never_replaced() {
+    let home = home("edit_during_pack_update");
+    let project = home.join("proj");
+    write_skill(&project, "beta");
+    write_skill(&home, "alpha");
+    let folder = home.join(".agents/skills/alpha");
+    let installed = tree_hash_ignoring_junk(&RealFs::new(), &folder).unwrap();
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project],
+    };
+    let mut rt = runtime_in(&scope, &home, FakeSkillsCli::new(&home));
+    rt.pack_remote = Some(Arc::new(FakeRemote(vec!["alpha"])));
+    let all = PackUpdateRequest {
+        all: true,
+        ..PackUpdateRequest::default()
+    };
+    for request in [update(false), all] {
+        for after in 0.. {
+            installed_from_pack(&home, "alpha", &installed);
+            let edit = Arc::new(EditDuringCheck {
+                file: folder.join("SKILL.md"),
+                after,
+                asked: Default::default(),
+            });
+            let ctx = OpContext::with_cancel(CorrelationId("edit".into()), edit.clone());
+            let report = ops::pack_update(&rt, &ctx, &request).unwrap();
+            if edit.asked.load(Ordering::SeqCst) <= after {
+                assert!(after > 1, "the check never let the edit in");
+                break;
+            }
+            let text = std::fs::read_to_string(&edit.file).unwrap();
+            assert_eq!(text, "My own text.\n", "edit at point {after}: {report:?}");
+        }
+    }
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Flow: `skill-studio update foo` where `agents.toml` also has `review`,
 /// copied from a folder beside it and then edited, `new`, which is not
 /// installed yet but whose folder already has a person's files, and `mine`,

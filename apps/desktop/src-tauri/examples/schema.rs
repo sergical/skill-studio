@@ -133,7 +133,7 @@ fn main() {
                 "readsFoldersOf": row.reads_folders_of(),
                 // Whether its own settings can hide one global skill.
                 "hasSkillSetting": skill_studio_core::harness_switch::AGENT_SETTINGS_FILES
-                    .iter().any(|(agent, _)| *agent == id),
+                    .iter().any(|(agent, ..)| *agent == id),
                 "supportsInstall": row.supports_install(),
                 "linksIntoOwnFolder": row.links_into_own_folder(),
                 "usageReader": skill_studio_host::has_usage_reader(id),

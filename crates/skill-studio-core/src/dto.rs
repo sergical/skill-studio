@@ -345,7 +345,23 @@ pub struct Inventory {
     pub timings: Vec<Timing>,
 }
 
+/// Starts the observation about a settings file that could not be read.
+pub(crate) const UNREAD_SETTINGS: &str = "Could not read the settings in ";
+
 impl Inventory {
+    /// What this scan could not read, for a person: each settings file by its
+    /// name, and one note for the skill folders.
+    pub fn unread_notes(&self) -> Vec<String> {
+        let said = self.observations.iter().map(|each| &each.message);
+        let settings = said.filter(|message| message.starts_with(UNREAD_SETTINGS));
+        let mut notes: Vec<_> = settings.cloned().collect();
+        let has_all_roots = !notes.is_empty() && notes.len() == self.unread_roots.len();
+        if self.completeness == Completeness::Partial && !has_all_roots {
+            notes.push("Some skill folders could not be read.".to_owned());
+        }
+        notes
+    }
+
     /// A missing match is conclusive only when the scan could read every requested root.
     pub fn missing_target(&self, target: impl std::fmt::Display) -> crate::CoreError {
         match self.completeness {
@@ -1179,6 +1195,10 @@ pub struct AgentSetting {
     /// The settings file that decides.
     #[schemars(extend("x-untrusted" = true))]
     pub file: PathBuf,
+    /// The project of the copy, when the file is not for every project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub project: Option<PathBuf>,
 }
 
 /// Where an agent's settings have a skill otherwise than a change of it says.
@@ -1198,22 +1218,51 @@ pub struct SkillException {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub own_agents: Vec<String>,
-    /// Whether it loads the skill there.
+    /// Whether it loads the skill there; with `own_copy`, only that no setting
+    /// turns that copy off.
     pub on: bool,
+    /// It is about the project's own copy, which a change of the global one
+    /// leaves as it is. Whether the agent loads that copy is not known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_copy: bool,
     /// The settings file that decides; none when no rule does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub file: Option<PathBuf>,
+    /// The file could not be read, so a rule in it is not counted.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
 }
 
 impl SkillException {
+    /// Ends the headline of a change with `exceptions`.
+    pub fn headline(exceptions: &[Self]) -> &'static str {
+        if exceptions.iter().all(|by| by.unread) {
+            ""
+        } else {
+            ", but not everywhere"
+        }
+    }
+
     /// Whether the change holds nowhere, by a rule for everywhere.
     pub fn is_everywhere(&self) -> bool {
-        self.project.is_none() && !self.in_home && self.own_agents.is_empty()
+        self.project.is_none() && !self.in_home && self.own_agents.is_empty() && !self.unread
     }
 
     /// The sentence about `skill`. `agent` is the agent's name for people.
     pub fn sentence(&self, skill: &str, agent: &str) -> String {
+        let file = self.file.as_ref().map(|file| file.display());
+        if let Some(file) = file.as_ref().filter(|_| self.unread) {
+            return format!(
+                "Skill Studio could not read {file}, so it does not know what {agent} does with {skill} by the rules there."
+            );
+        }
+        if let Some(project) = self.project.as_ref().filter(|_| self.own_copy) {
+            return format!(
+                "{} has its own copy of {skill}, which this does not turn off for {agent}.",
+                project.display()
+            );
+        }
         let who = match self.own_agents.as_slice() {
             [] => agent.to_owned(),
             [one] => format!("{agent}'s {one} agent"),
@@ -1232,10 +1281,10 @@ impl SkillException {
                 let in_home = " in your home folder and the projects in it";
                 self.in_home.then(|| in_home.to_owned())
             });
-        let by = self.file.as_ref().map(|file| {
+        let by = file.map(|file| {
             let to = if self.on { "on" } else { "off" };
             let there = if place.is_some() { " there" } else { "" };
-            format!(": {} turns it {to}{there}", file.display())
+            format!(": {file} turns it {to}{there}")
         });
         let (place, by) = (place.unwrap_or_default(), by.unwrap_or_default());
         format!("{who} {does} {skill}{place}{by}.")
