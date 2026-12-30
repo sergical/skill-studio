@@ -4716,9 +4716,6 @@ pub enum UpdatedElsewhere {
     /// Claude Code updates the plugins it comes from: each install of each
     /// one, because updating a current install changes nothing.
     Plugin(Vec<crate::plugin_release::InstalledPlugin>),
-    /// `agents.toml` pins it to a commit, or to a tag or branch that has
-    /// nothing newer.
-    Pinned,
     /// No update by name changes it, for this reason.
     Skipped(&'static str),
 }
@@ -4728,48 +4725,26 @@ pub enum UpdatedElsewhere {
 /// not count: it is not the one that has the update.
 fn updated_elsewhere(
     rt: &Runtime,
-    ctx: &OpContext,
-    commit_lookup: &dyn crate::skill_update_check::CommitLookup,
     targets: &[crate::skill_update_check::OutdatedTarget],
     found: &BTreeMap<String, (usize, crate::skill_update_check::OutdatedRecord)>,
 ) -> BTreeMap<String, UpdatedElsewhere> {
-    let is_commit = |pin: &str| pin.len() == 40 && pin.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let mut ledgers = BTreeMap::new();
     let mut elsewhere = BTreeMap::new();
-    let mut on_tag_or_branch = Vec::new();
     for (name, (index, record)) in found {
         if record.currency != crate::skill_update_check::Currency::UpdateAvailable {
             continue;
         }
         let target = &targets[*index];
-        let how = match target.source_kind {
-            SourceKind::Plugin => (!target.plugins.is_empty())
-                .then(|| UpdatedElsewhere::Plugin(target.plugins.clone())),
-            SourceKind::Dotagents => {
-                let ledger = ledgers.entry(&target.project_path).or_insert_with(|| {
-                    let dir = crate::dotagents_ledger::dotagents_dir(
-                        &rt.scope.home.lexical,
-                        target.project_path.as_deref(),
-                    );
-                    crate::dotagents_ledger::read_dotagents_ledger(rt.ports.fs.as_ref(), &dir)
-                        .unwrap_or_default()
-                });
-                let row = ledger.iter().find(|row| row.name == *name);
-                match row.and_then(|row| row.declared_ref.as_deref()) {
-                    Some(pin) if is_commit(pin) => Some(UpdatedElsewhere::Pinned),
-                    Some(_) => {
-                        on_tag_or_branch.extend(row.cloned());
-                        None
-                    }
-                    None => None,
-                }
-            }
-            _ => None,
-        };
         let method = match target.source_kind {
-            SourceKind::SkillsSh => Some(crate::dto::InstallMethod::SkillsSh),
-            SourceKind::Dotagents => Some(crate::dto::InstallMethod::Dotagents),
-            _ => None,
+            SourceKind::Plugin => {
+                if !target.plugins.is_empty() {
+                    let plugins = UpdatedElsewhere::Plugin(target.plugins.clone());
+                    elsewhere.insert(name.clone(), plugins);
+                }
+                continue;
+            }
+            SourceKind::SkillsSh => crate::dto::InstallMethod::SkillsSh,
+            SourceKind::Dotagents => crate::dto::InstallMethod::Dotagents,
+            _ => continue,
         };
         let scope = target
             .project_path
@@ -4777,33 +4752,9 @@ fn updated_elsewhere(
             .map_or(RootScope::Global, |project| {
                 RootScope::Project(crate::identity::ProjectRef(project))
             });
-        let how = how.or_else(|| {
-            crate::pack_action::cannot_update_reason(rt, method?, name, &scope)
-                .map(UpdatedElsewhere::Skipped)
-        });
-        elsewhere.extend(how.map(|how| (name.clone(), how)));
+        let why = crate::pack_action::cannot_update_reason(rt, method, name, &scope);
+        elsewhere.extend(why.map(|why| (name.clone(), UpdatedElsewhere::Skipped(why))));
     }
-    // `found` compares a named entry with the default branch, but an update by
-    // name installs what the entry's own tag or branch has.
-    let nothing_newer = |row: crate::dotagents_ledger::DotagentsSkill| {
-        let (repo, installed) = (row.github_repo?, row.installed_commit?);
-        let newest = commit_lookup
-            .latest_commit(&repo, &row.path, row.declared_ref.as_deref())
-            .ok()??
-            .sha;
-        let has_newest = newest == installed
-            || commit_lookup
-                .contains(&repo, &installed, &newest)
-                .unwrap_or(false);
-        has_newest.then_some((row.name, UpdatedElsewhere::Pinned))
-    };
-    let pinned = crate::skill_update_check::run_pooled_by(
-        crate::skill_update_check::GITHUB_POOL_SIZE,
-        on_tag_or_branch,
-        ctx.cancel.as_ref(),
-        nothing_newer,
-    );
-    elsewhere.extend(pinned.into_iter().flatten().flatten());
     elsewhere
 }
 
@@ -4882,7 +4833,7 @@ fn outdated_body(
         plugin_lookup,
     );
     ctx.checkpoint()?;
-    let updated_elsewhere = updated_elsewhere(rt, ctx, commit_lookup, &targets, &found);
+    let updated_elsewhere = updated_elsewhere(rt, &targets, &found);
     let mut result: BTreeMap<_, _> = found
         .into_iter()
         .map(|(name, (_, record))| (name, record))

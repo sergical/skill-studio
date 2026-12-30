@@ -23,7 +23,7 @@ use crate::identity::{
 };
 use crate::install_targets::UNIVERSAL_TARGET;
 use crate::ops::{OpStatus, Operation, Outcome};
-use crate::pack::{self, git_url, Pack, PackKind, PackRemote, PackSkill, RemoteError};
+use crate::pack::{self, git_url, Pack, PackKind, PackRemote, PackSkill, RemoteError, RemoteState};
 use crate::ports::{OpContext, Runtime, ScopeFs};
 
 /// Input for `pack_add`.
@@ -191,6 +191,10 @@ pub struct PackActionReport {
     /// Skills that no step names and that dotagents rewrites with them.
     #[serde(skip)]
     pub others_refreshed: usize,
+    /// The sentence that names each commit pin in `agents.toml` the update
+    /// moves, also in `summary`. Empty when it moves none.
+    #[serde(skip)]
+    pub moved_pins: String,
     /// One line for a person or agent.
     pub summary: String,
 }
@@ -343,14 +347,19 @@ fn pack_update_with_limit(
         };
         // With `overwrite_edits`, an up-to-date skill can still have edits to
         // replace, and a pack or skill asked for by name is always reinstalled.
-        let sources = rt
-            .pack_remote
-            .as_deref()
-            .filter(|_| req.all && !req.overwrite_edits)
-            .map(pack::Sources::Updates);
+        // Those still ask the sources that say where a pinned commit moves to.
+        let only_newer = req.all && !req.overwrite_edits;
+        let sources = rt.pack_remote.as_deref().map(|remote| {
+            if only_newer {
+                pack::Sources::Updates(remote)
+            } else {
+                let skills = &req.skills;
+                pack::Sources::MovedPins(remote, pack::Asked { source, skills })
+            }
+        });
         let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
         let mut hashes = BTreeMap::new();
-        if sources.is_some() {
+        if only_newer && sources.is_some() {
             // Asking the sources takes seconds. Hashed before that, a folder
             // edited meanwhile no longer matches, and its update stops.
             for (name, scope) in installed.skills_sh() {
@@ -377,6 +386,7 @@ fn pack_update_with_limit(
             return Err(no_source(&inventory, name));
         }
         let mut up_to_date = Vec::new();
+        let mut moved_pins = Vec::new();
         let mut edit_check = EditCheck::default();
         let mut updates = Vec::new();
         let mut steps = Vec::new();
@@ -387,7 +397,8 @@ fn pack_update_with_limit(
             for skill in pack.skills.iter().filter(|skill| wanted(&skill.name)) {
                 // One whose source gave no answer is updated, and one missing
                 // from disk keeps its step, which says why it is skipped.
-                if skill.behind == Some(false) && (skill.forked || skill.path.is_some()) {
+                let current = only_newer && skill.behind == Some(false);
+                if current && (skill.forked || skill.path.is_some()) {
                     up_to_date.push(&skill.name);
                     continue;
                 }
@@ -447,6 +458,15 @@ fn pack_update_with_limit(
                     cannot_update_reason(rt, method, &skill.name, &skill.scope).map(str::to_string)
                 }),
             };
+            let (pin, skip) = match (skip, moved_pin(pack, skill)) {
+                (None, Ok(pin)) => (pin, None),
+                (None, Err(unknown)) => (None, Some(unknown)),
+                (skip, _) => (None, skip),
+            };
+            if let (Some(to), Some(from)) = (&pin, &pack.ref_pin) {
+                let (from, to) = (short_commit(from), short_commit(to));
+                moved_pins.push((steps.len(), format!("{} from {from} to {to}", skill.name)));
+            }
             let mut expected = Vec::new();
             if let (None, Some(folders)) = (&skip, replaced) {
                 refreshed.extend(folders.siblings);
@@ -455,7 +475,7 @@ fn pack_update_with_limit(
             steps.push(step(pack, skill, PackStepAction::Update, skip));
             owners.push(StepOwner {
                 method,
-                pin: pack.ref_pin.clone(),
+                pin,
                 expected,
             });
         }
@@ -489,6 +509,8 @@ fn pack_update_with_limit(
             .iter()
             .zip(&owners)
             .any(|(step, owner)| owner.method == InstallMethod::Dotagents && step.worked());
+        // A failed update puts `agents.toml` back.
+        moved_pins.retain(|(step, _)| req.dry_run || steps[*step].worked());
         steps.extend(forks);
         let conflicts: usize = steps
             .iter()
@@ -523,6 +545,15 @@ fn pack_update_with_limit(
         if conflicts > 0 {
             let count = pack::plural(conflicts, "conflict");
             let _ = write!(report.summary, " Resolve {count} in the local forks.");
+        }
+        if !moved_pins.is_empty() {
+            let moves = if req.dry_run { "moves" } else { "moved" };
+            let pins: Vec<String> = moved_pins.into_iter().map(|(_, pin)| pin).collect();
+            report.moved_pins = format!(
+                "The update {moves} the commit that agents.toml pins: {}.",
+                pins.join(", ")
+            );
+            let _ = write!(report.summary, " {}", report.moved_pins);
         }
         Ok(report)
     })
@@ -621,10 +652,37 @@ impl KnownEdits {
     }
 }
 
+/// The newest commit of `skill`'s source, when an update moves the commit
+/// that `agents.toml` pins it to ([`crate::dotagents_ledger::update_moves_pin`])
+/// and the source has other files for the skill there, the same test that
+/// `update --all` picks its skills with. `Err` says why the source could not
+/// tell, in the words a skipped step gives.
+fn moved_pin(pack: &Pack, skill: &PackSkill) -> Result<Option<String>, String> {
+    let pin = pack
+        .ref_pin
+        .as_deref()
+        .filter(|pin| pack.kind == PackKind::Dotagents && crate::ops_fork::is_full_commit(pin));
+    // Only a pin that an update moves is compared with its source.
+    match (pin, &pack.remote) {
+        (Some(pin), RemoteState::Checked { commit }) if skill.behind == Some(true) => {
+            Ok(Some(commit.clone()).filter(|commit| commit != pin))
+        }
+        (Some(pin), RemoteState::Failed { reason }) => Err(format!(
+            "agents.toml pins it to {}, and its source did not say what is newer: {reason}",
+            short_commit(pin)
+        )),
+        _ => Ok(None),
+    }
+}
+
+fn short_commit(commit: &str) -> &str {
+    commit.get(..7).unwrap_or(commit)
+}
+
 /// What one update step runs with.
 struct StepOwner {
     method: InstallMethod,
-    /// The version its pack is pinned to.
+    /// The commit the update moves the skill's `ref` in `agents.toml` to.
     pin: Option<String>,
     /// The folders it replaces as the plan saw them. An edit saved after
     /// that stops the update.
@@ -1511,7 +1569,7 @@ fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners
                 scope: steps[i].scope.clone(),
                 files: Vec::new(),
                 source: Some(steps[i].source.clone()),
-                ref_pin: None,
+                ref_pin: owners[i].pin.clone(),
                 expected_folders: Some(owners[i].expected.clone()),
             })
             .collect();
@@ -1525,16 +1583,7 @@ fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners
                     Ok(done) if done.tree_hash_before == done.tree_hash_after => {
                         step.unchanged_by = Some(done.event_id.clone());
                         PackStepState::Skipped {
-                            reason: match &owners[indexes[index]] {
-                                StepOwner {
-                                    method: InstallMethod::Dotagents,
-                                    pin: Some(pin),
-                                    ..
-                                } => format!(
-                                    "already at {pin}, which agents.toml pins; change ref there to get a newer version"
-                                ),
-                                _ => ALREADY_UP_TO_DATE.to_string(),
-                            },
+                            reason: ALREADY_UP_TO_DATE.to_string(),
                         }
                     }
                     Ok(done) => PackStepState::Done {
@@ -1598,6 +1647,7 @@ pub(crate) fn action_report(
         steps,
         up_to_date: 0,
         others_refreshed: 0,
+        moved_pins: String::new(),
         summary,
     }
 }

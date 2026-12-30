@@ -750,12 +750,7 @@ fn dotagents_currency(
     let (Some(repo), Some(installed)) = (&entry.github_repo, &entry.installed_commit) else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
-    // `dotagents install` fetches a wildcard member from its wildcard's `ref`.
-    // A named entry updates by pinning its own `ref` to the newest
-    // default-branch commit, so it is compared with the default branch.
-    let at = (!entry.has_manifest_row)
-        .then_some(entry.declared_ref.as_deref())
-        .flatten();
+    let at = entry.followed_ref();
     commit_lookup(repo, &entry.path, at, installed).unwrap_or_else(|message| {
         OutdatedRecord::unknown_with_error(Some(installed.clone()), message)
     })

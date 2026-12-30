@@ -28,6 +28,8 @@ Preconditions: baseline, then `pack add` of three pack skills, then `control-ski
 
 - **An agent's separate copy.** After the add and `track`, write other text to `home/.claude/skills/<name>/SKILL.md` and `home/.trae/skills/<name>/SKILL.md`, then `bump`. `pack update --all --dry-run` plans the skill, and after `pack update --all` the shared copy has the new revision and both copies still have your text. Add `"installMode": "copy"` to the skill's row in `home/.agents/.skill-lock.json` and `bump` again: the dry run skips the skill and names both copies, and with `--overwrite-edits` both get the new revision.
 
+- **A dotagents skill pinned to a commit.** `npx @sentry/dotagents` refuses the pack's `http://` loopback URL, so serve the same repo over the git protocol: `git daemon --base-path="$R/pack/srv" --export-all --listen=127.0.0.1 --port=<free port> --pid-file="$R/daemon.pid" --detach`, and stop it by that PID when you are done. Add one skill with `cli -- add "git:git://127.0.0.1:<port>/pack.git" --method dotagents --name bench-skill-00 --trust`, `bump`, and write the pin as the app's Update does: `cli -- update --method dotagents --skill bench-skill-00 --source <same source> --ref-pin <upstream HEAD>`. `bump` again. `update bench-skill-00 --dry-run` names the old and the new commit and leaves `agents.toml` as it was; `update bench-skill-00` (and MCP `update`) moves `ref`, and `SKILL.md` has the new revision; `restore --event-id` puts the old `ref` back. With a line added to `SKILL.md`, the update is skipped and `ref` stays.
+
 ## Gotchas
 
 - Without `track`, `pack update --all` plans no step: no pack is tracked for a loopback URL.
