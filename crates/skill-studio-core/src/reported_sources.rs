@@ -69,23 +69,22 @@ fn listed_form(source: &str) -> Option<String> {
         .then(|| format!("{owner}/{}", repo.to_ascii_lowercase()))
 }
 
-/// `source` as the list names it, when it is on the list.
-pub(crate) fn reported(source: &str) -> Option<String> {
-    listed_form(source).filter(|form| REPORTED.contains(form))
+/// Whether `source` is on the list.
+pub(crate) fn reported(source: &str) -> bool {
+    listed_form(source).is_some_and(|form| REPORTED.contains(&form))
 }
 
 /// Stops an install from a source on the list, unless the caller has seen
-/// the warning and `allowed` it.
+/// the warning and `allowed` it. The message does not name the source: error
+/// text reaches logs that people share, and the list names real accounts.
 pub fn refuse_reported(source: Option<&str>, allowed: bool) -> Result<(), CoreError> {
-    match source.filter(|_| !allowed).and_then(reported) {
-        Some(form) => Err(CoreError::new(
-            ErrorCode::ReportedSource,
-            format!(
-                "{form} is on the list of sources reported for malware, so nothing was installed."
-            ),
-        )),
-        None => Ok(()),
+    if allowed || !source.is_some_and(reported) {
+        return Ok(());
     }
+    Err(CoreError::new(
+        ErrorCode::ReportedSource,
+        "This source is on the list of sources reported for malware, so nothing was installed.",
+    ))
 }
 
 #[cfg(test)]
@@ -127,7 +126,7 @@ mod tests {
                 ]
             };
             for (spelling, typed) in spellings.iter().enumerate() {
-                prop_assert!(reported(typed).is_some(), "entry {at}, spelling {spelling}");
+                prop_assert!(reported(typed), "entry {at}, spelling {spelling}");
             }
         }
     }

@@ -58,7 +58,7 @@ test("a source reported for malware shows a warning and cannot be added", async 
   const sheet = page.getByRole("dialog", { name: "Add skill" });
   await sheet.getByRole("textbox", { name: "Source" }).fill(REPORTED_REPO);
 
-  await expect(sheet.getByRole("alert")).toContainText(REPORTED_REPO);
+  await expect(sheet.getByRole("alert")).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Add skill", exact: true })).toBeDisabled();
   await expect(sheet.getByRole("button", { name: "Retry" })).toHaveCount(0);
 });
