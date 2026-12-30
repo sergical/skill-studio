@@ -679,9 +679,10 @@ fn a_skill_in_a_project_too_goes_off_for_codex_and_stays_in_the_project_for_pi()
     let still: Vec<_> = off
         .exceptions
         .iter()
-        .map(|by| (by.own_copy, &by.project))
+        .map(|by| (by.on, by.own_copy, &by.project))
         .collect();
-    let expected = [(true, &Some(app.clone())), (true, &Some(web))];
+    let (app_copy, web_copy) = (Some(app.clone()), Some(web));
+    let expected = [&app_copy, &web_copy].map(|project| (Some(true), true, project));
     assert_eq!(still, expected, "{off:?}");
 
     let pi = (AgentId::PI, ".pi/settings.json", r#"{"skills":["!alpha"]}"#);
@@ -1303,9 +1304,9 @@ fn a_global_skill_names_each_repo_that_has_it_otherwise() {
 /// Flow: a person works in a repository in the home, which turns `alpha` off
 /// for `OpenCode`, and in one outside it. `~/.opencode/opencode.json`, which
 /// `OpenCode` 2.6.7 reads after the first one's file and never for the
-/// second, is cut off.
-/// Expectation: the scan does not know about the home and the projects in it,
-/// and says nothing about the one outside.
+/// second, says off, and later is cut off.
+/// Expectation: the scan names the home as off, then as not known together with
+/// the projects in it, and says nothing about the one outside.
 /// A failure means "off" for a repository where the file it could not read may
 /// turn it on again.
 #[test]
@@ -1314,11 +1315,22 @@ fn a_file_for_the_home_that_cannot_be_read_counts_for_each_repo_in_the_home() {
     let outside = unique_temp_dir("agent_settings_outside");
     std::fs::create_dir_all(&outside).unwrap();
     let rt = runtime_with(&home, vec![one.clone(), outside.canonicalize().unwrap()]);
-    write_in(&one, "opencode.json", r#"{"permission":{"skill":"deny"}}"#);
+    let deny = r#"{"permission":{"skill":"deny"}}"#;
+    let home_file = ".opencode/opencode.json";
+    write_in(&home, home_file, deny);
+    let mut known = vec!["home: off by .opencode/opencode.json"];
+    assert_eq!(differences_of(&rt, &home, "alpha"), known);
+    // A file of one repository hides nothing about the rest of the home.
+    write_in(&one, "opencode.json", &deny[..20]);
+    known.push("one: not known by work/one/opencode.json");
+    assert_eq!(differences_of(&rt, &home, "alpha"), known);
+
+    std::fs::remove_file(home.join(home_file)).unwrap();
+    write_in(&one, "opencode.json", deny);
     let off = ["one: off by work/one/opencode.json"];
     assert_eq!(differences_of(&rt, &home, "alpha"), off);
 
-    write_in(&home, ".opencode/opencode.json", &OPENCODE_ALLOWS[..20]);
+    write_in(&home, home_file, &OPENCODE_ALLOWS[..20]);
 
     let unknown = ["home: not known by .opencode/opencode.json"];
     assert_eq!(differences_of(&rt, &home, "alpha"), unknown);
