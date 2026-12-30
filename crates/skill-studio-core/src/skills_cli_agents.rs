@@ -44,7 +44,7 @@ pub fn own_skills_cli_dir(data_root: &Path) -> PathBuf {
 /// cache only once it has given up, and by default it first asks twice more, 10 and 60 seconds
 /// later: with no internet every `npx` call took 70 seconds longer. A package that is not in the
 /// cache needs the registry, so the first download gets no second try.
-const NPX_REGISTRY_RETRIES: (&str, &str) = ("npm_config_fetch_retries", "0");
+pub(crate) const NPX_REGISTRY_RETRIES: (&str, &str) = ("npm_config_fetch_retries", "0");
 
 /// The process that runs an owner tool. `args` start with [`SKILLS_CLI_PACKAGE`] for the skills
 /// CLI, or are dotagents' own `npx` arguments. `npx` costs about half a second before the tool

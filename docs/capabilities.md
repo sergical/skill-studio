@@ -79,7 +79,7 @@ Without a network or `npm` nothing is shown, and the next start tries again. `SK
 
 ## `npx` with no internet
 
-Before `npx` starts a tool it asks the npm registry about the package, also when npm's cache holds it. Skill Studio starts every `npx` with `npm_config_fetch_retries=0`, so after one failed request npm reads its cache and the tool starts: an add, update or removal with no internet takes about as long as with it. npm's default is two more requests, 10 and 60 seconds later, before it reads the cache. A tool that is not in the cache fails at once with npm's network error, and the first download gets no second try. The value replaces a `fetch-retries` from `.npmrc` or the environment. [Owner tool process](../crates/skill-studio-core/src/skills_cli_agents.rs)
+Before `npx` starts a tool it asks the npm registry about the package, also when npm's cache holds it. When Skill Studio runs the skills CLI or dotagents through `npx`, it sets `npm_config_fetch_retries=0`, so after one failed request npm reads its cache and the tool starts: an add, update, removal or park with no internet takes about as long as with it. npm's default is two more requests, 10 and 60 seconds later, before it reads the cache. A tool that is not in the cache fails at once with npm's network error, and the first download gets no second try. The value replaces a `fetch-retries` from `.npmrc` or the environment. The desktop's Connect command for the MCP server starts its own `npx` without this setting. [Owner tool process](../crates/skill-studio-core/src/skills_cli_agents.rs), [dotagents park](../crates/skill-studio-core/src/ops_park_dotagents.rs)
 
 ## Automatic app updates
 
