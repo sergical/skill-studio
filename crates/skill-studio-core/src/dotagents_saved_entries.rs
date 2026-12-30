@@ -331,6 +331,17 @@ impl SavedEntries {
     }
 }
 
+/// The files whose saved Dotagents entries `inverse` puts back. Undo compares those entries
+/// itself, forced or not, so a change elsewhere in such a file is not a change since.
+pub(crate) fn saved_entry_paths(inverse: &serde_json::Value) -> Vec<PathBuf> {
+    let saved = inverse.get("dotagents_saved_entries").cloned();
+    saved
+        .and_then(|saved| serde_json::from_value::<SavedEntries>(saved).ok())
+        .map_or_else(Vec::new, |saved| {
+            saved.files.into_iter().map(|entry| entry.path).collect()
+        })
+}
+
 /// This is the policy boundary for native saved-entry Undo. It makes no process calls.
 pub(crate) fn prepare_saved_entry_restore(
     rt: &Runtime,

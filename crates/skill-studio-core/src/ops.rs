@@ -6226,6 +6226,7 @@ fn list_events_body(
     let step_start = clock.monotonic();
     if req.check_drift {
         let fs = rt.ports.fs.as_ref();
+        let mut live = LivePaths::new(fs);
         let mut review_dates = None;
         for (row, dto) in rows.iter().zip(dtos.iter_mut()) {
             // Undo looks for all a stopped add can have left. A backup it cannot read is unchecked.
@@ -6278,24 +6279,19 @@ fn list_events_body(
                 dto.drift = crate::ops_invocation::invocation_file_drift(rt, inverse)?;
                 continue;
             }
-            let live = crate::events::fingerprint_path(fs, Path::new(path))?;
-            let mut clean = live.as_ref().map_or("absent", Fingerprint::bare_hex) == post;
-            for (copy, expected) in crate::events::parse_restore_remove_copies(inverse) {
-                clean = clean && !split_copy_changed(fs, &copy, &expected)?;
-            }
-            // Undo of a cut-off change also refuses over an edit in another path it saved, such
-            // as an agent's own copy.
-            if cut_off.is_some() {
-                for (other, expected) in crate::events::parse_restore_secondary_post(inverse) {
-                    let live = crate::events::fingerprint_path(fs, &other)?;
-                    clean =
-                        clean && live.as_ref().map_or("absent", Fingerprint::bare_hex) == expected;
-                }
-            }
-            dto.drift = if clean {
-                DriftState::Clean
+            let changed = if changed_path == "link" {
+                live.hex(Path::new(path))? != post
             } else {
+                // What Undo would refuse over. Unchecked when it cannot be read.
+                match changed_since(&mut live, inverse) {
+                    Ok(conflict) => conflict.is_some(),
+                    Err(_) => continue,
+                }
+            };
+            dto.drift = if changed {
                 DriftState::Drifted
+            } else {
+                DriftState::Clean
             };
         }
     }
@@ -6309,11 +6305,125 @@ fn list_events_body(
     Ok(dtos)
 }
 
-/// Whether Undo of a split would delete an edit in the copy it made.
-fn split_copy_changed(fs: &dyn ScopeFs, copy: &Path, expected: &str) -> Result<bool, CoreError> {
-    let live = crate::events::fingerprint_path(fs, copy)?;
-    Ok(live.is_some_and(|live| live.bare_hex() != expected)
-        && expected != crate::events::UNREADABLE_FINGERPRINT)
+/// What paths hold now, each read once: the rows of one history often name the same folder and
+/// the same lock file.
+pub(crate) struct LivePaths<'a> {
+    fs: &'a dyn ScopeFs,
+    hex: HashMap<PathBuf, String>,
+    lock_rows: HashMap<PathBuf, serde_json::Value>,
+}
+
+impl<'a> LivePaths<'a> {
+    pub(crate) fn new(fs: &'a dyn ScopeFs) -> Self {
+        Self {
+            fs,
+            hex: HashMap::new(),
+            lock_rows: HashMap::new(),
+        }
+    }
+
+    /// The row of `skill` in the lock file at `path`.
+    fn lock_row(
+        &mut self,
+        path: &Path,
+        skill: &str,
+    ) -> Result<Option<&serde_json::Value>, CoreError> {
+        if !self.lock_rows.contains_key(path) {
+            let rows = crate::lock_file::read_lock_rows(self.fs, path)?;
+            self.lock_rows.insert(path.to_path_buf(), rows);
+        }
+        Ok(self.lock_rows.get(path).and_then(|rows| rows.get(skill)))
+    }
+
+    /// The fingerprint of `path` as a change records it: its hex, or `absent`.
+    fn hex(&mut self, path: &Path) -> Result<&str, CoreError> {
+        if !self.hex.contains_key(path) {
+            let live = crate::events::fingerprint_path(self.fs, path)?;
+            let hex = live.as_ref().map_or("absent", Fingerprint::bare_hex);
+            self.hex.insert(path.to_path_buf(), hex.to_owned());
+        }
+        Ok(self.hex.get(path).map_or("absent", String::as_str))
+    }
+}
+
+/// What changed since the change that `inverse` undoes: the first folder, link, lock row or
+/// registry row that no longer holds what the change left there. Undo refuses over it unless
+/// forced, and the history list reports it. Both ask here, so that neither misses a kind of
+/// path the other compares. `None` when all of it is as the change left it.
+pub(crate) fn changed_since(
+    live: &mut LivePaths,
+    inverse: &serde_json::Value,
+) -> Result<Option<CoreError>, CoreError> {
+    let fs = live.fs;
+    if let Some((path, _, post)) = crate::events::parse_restore_backup_inverse(inverse) {
+        if live.hex(&path)? != post.as_deref().unwrap_or("absent") {
+            return Ok(Some(
+                CoreError::restore_conflict(
+                    "the file changed since this event; pass force to restore anyway",
+                )
+                .at(&path),
+            ));
+        }
+    }
+    // `split`'s per-harness copies: Undo would delete an edit made in a copy after the split.
+    for (copy, expected) in crate::events::parse_restore_remove_copies(inverse) {
+        let now = live.hex(&copy)?;
+        if now != "absent" && now != expected && expected != crate::events::UNREADABLE_FINGERPRINT {
+            return Ok(Some(
+                CoreError::restore_conflict(
+                    "a split copy changed since this event; pass force to restore anyway",
+                )
+                .at(&copy),
+            ));
+        }
+    }
+    if let Some(lock) = crate::lock_file::LockRowUndo::from_inverse(inverse)? {
+        if let Some(conflict) = lock.changed(live.lock_row(&lock.path, &lock.skill)?) {
+            return Ok(Some(conflict));
+        }
+    }
+    // Mirrors of an earlier restore's own work (see `with_write_back`): the
+    // links it recreated must still be exactly those links, and the places
+    // its removed copies go back to must be empty or hold such a link.
+    let remove_links = crate::events::parse_restore_remove_links(inverse);
+    for (link, target) in &remove_links {
+        let intact = match fs.symlink_metadata(link) {
+            Err(_) => true,
+            Ok(facts) => {
+                facts.kind == FileKind::Symlink
+                    && fs.read_link(link).ok().as_deref() == Some(target.as_path())
+            }
+        };
+        if !intact {
+            return Ok(Some(
+                CoreError::restore_conflict(
+                    "a link this restore created changed since; pass force to restore anyway",
+                )
+                .at(link),
+            ));
+        }
+    }
+    for copy in crate::events::parse_restore_write_back(inverse) {
+        let is_recorded_link = remove_links.iter().any(|(link, _)| *link == copy);
+        if !is_recorded_link && fs.symlink_metadata(&copy).is_ok() {
+            return Ok(Some(CoreError::restore_conflict(
+                "something now sits where this restore removed a copy; pass force to restore anyway",
+            )
+            .at(&copy)));
+        }
+    }
+    let dotagents_paths = crate::dotagents_saved_entries::saved_entry_paths(inverse);
+    for (secondary, expected) in crate::events::parse_restore_secondary_post(inverse) {
+        if !dotagents_paths.contains(&secondary) && live.hex(&secondary)? != expected {
+            return Ok(Some(
+                CoreError::restore_conflict(
+                    "a file this event also changed was edited since; pass force to restore anyway",
+                )
+                .at(&secondary),
+            ));
+        }
+    }
+    crate::ops_install::registry_drift(fs, inverse)
 }
 
 /// An invocation records the physical paths of the files it changed. A later
@@ -7165,31 +7275,13 @@ fn restore_event_body(
         })
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
-    if review.is_none() {
-        let expected = post.as_deref().unwrap_or("absent");
-        let live_fingerprint = crate::events::fingerprint_path(fs, &path)?;
-        let live = live_fingerprint
-            .as_ref()
-            .map_or("absent", super::identity::Fingerprint::bare_hex);
-        if live != expected && !req.force {
-            return Err(CoreError::restore_conflict(
-                "the file changed since this event; pass force to restore anyway",
-            )
-            .at(&path));
+    // A review date has no files: `prepare` compared the date.
+    if review.is_none() && !req.force {
+        if let Some(conflict) = changed_since(&mut LivePaths::new(fs), inverse)? {
+            return Err(conflict);
         }
     }
-    // `split`'s per-harness copies: each is drift-checked the same way as
-    // `path`, so an edit made in a copy after the split is never deleted
-    // without `force`.
     let remove_copies = crate::events::parse_restore_remove_copies(inverse);
-    for (copy, expected) in &remove_copies {
-        if !req.force && split_copy_changed(fs, copy, expected)? {
-            return Err(CoreError::restore_conflict(
-                "a split copy changed since this event; pass force to restore anyway",
-            )
-            .at(copy));
-        }
-    }
     // A backup holds files and folders only, so a link comes back from its target text.
     let (copied_links, remove_copies): (Vec<_>, Vec<_>) =
         remove_copies.into_iter().partition(|(copy, _)| {
@@ -7197,14 +7289,11 @@ fn restore_event_body(
                 .is_ok_and(|facts| facts.kind == FileKind::Symlink)
         });
 
-    // Mirrors of an earlier restore's own work (see `with_write_back`): the
-    // links it recreated must still be exactly those links, and the places
-    // its removed copies go back to must be empty or hold such a link.
     let lock_undo = crate::lock_file::LockRowUndo::from_inverse(inverse)?;
     let mirror_lock = lock_undo
         .as_ref()
         .map(|lock| {
-            let current = lock.check(fs, &rt.scope, req.force)?;
+            let current = lock.check(fs, &rt.scope)?;
             Ok::<_, CoreError>(crate::lock_file::LockRowUndo {
                 path: lock.path.clone(),
                 skill: lock.skill.clone(),
@@ -7230,50 +7319,6 @@ fn restore_event_body(
     }
     let remove_links = crate::events::parse_restore_remove_links(inverse);
     let write_back = crate::events::parse_restore_write_back(inverse);
-    if !req.force {
-        for (link, target) in &remove_links {
-            let intact = match fs.symlink_metadata(link) {
-                Err(_) => true,
-                Ok(facts) => {
-                    facts.kind == FileKind::Symlink
-                        && fs.read_link(link).ok().as_deref() == Some(target.as_path())
-                }
-            };
-            if !intact {
-                return Err(CoreError::restore_conflict(
-                    "a link this restore created changed since; pass force to restore anyway",
-                )
-                .at(link));
-            }
-        }
-        for copy in &write_back {
-            let is_recorded_link = remove_links.iter().any(|(link, _)| link == copy);
-            if !is_recorded_link && fs.symlink_metadata(copy).is_ok() {
-                return Err(CoreError::restore_conflict(
-                    "something now sits where this restore removed a copy; pass force to restore anyway",
-                )
-                .at(copy));
-            }
-        }
-        for (secondary, expected) in &secondary_post {
-            if dotagents_paths.contains(secondary) {
-                continue;
-            }
-            let live = crate::events::fingerprint_path(fs, secondary)?;
-            let live = live
-                .as_ref()
-                .map_or("absent", super::identity::Fingerprint::bare_hex);
-            if live != expected {
-                return Err(CoreError::restore_conflict(
-                    "a file this event also changed was edited since; pass force to restore anyway",
-                )
-                .at(secondary));
-            }
-        }
-        crate::ops_install::check_registry_drift(fs, inverse)?;
-        // `LockRowUndo::check` above already compared the lock row at the
-        // path the event recorded, global or project.
-    }
     let mut write_back_plans: Vec<(PathBuf, RestorePlan)> = Vec::new();
     if !write_back.is_empty() {
         let backup_dir = target.backup_dir.as_deref().ok_or_else(|| {

@@ -2048,7 +2048,7 @@ impl RegistryUndo {
 
 /// One `registry_undo` entry for a row an update or remove changed. Unlike
 /// [`RegistryUndo::push`]'s install entries, it also records `expected`, the
-/// row as that event left it (`None`: absent). [`check_registry_drift`]
+/// row as that event left it (`None`: absent). [`registry_drift`]
 /// compares it with the live row before undo, so a row someone else changed
 /// since is never overwritten without `force`.
 pub(crate) fn guarded_registry_undo(
@@ -2067,18 +2067,18 @@ pub(crate) fn guarded_registry_undo(
     })
 }
 
-/// Refuses an undo whose `registry_undo` entries carry an `expected` row that
-/// no longer matches the live registry. Entries without `expected` (installs,
-/// older events) are never checked.
-pub(crate) fn check_registry_drift(
+/// The refusal for an undo whose `registry_undo` entries carry an `expected`
+/// row that no longer matches the live registry. Entries without `expected`
+/// (installs, older events) are never checked.
+pub(crate) fn registry_drift(
     fs: &dyn ScopeFs,
     inverse: &serde_json::Value,
-) -> Result<(), CoreError> {
+) -> Result<Option<CoreError>, CoreError> {
     let Some(edits) = inverse
         .get("registry_undo")
         .and_then(serde_json::Value::as_array)
     else {
-        return Ok(());
+        return Ok(None);
     };
     for edit in edits {
         let (Some(expected), Some(root), Some(key), Some(id)) = (
@@ -2095,15 +2095,15 @@ pub(crate) fn check_registry_drift(
             .and_then(|map| map.get(id))
             .unwrap_or(&serde_json::Value::Null);
         if live != expected {
-            return Err(CoreError::restore_conflict(
+            return Ok(Some(CoreError::restore_conflict(
                 format!(
                     "the {key} registry row {id} changed since this event; pass force to restore anyway"
                 ),
             )
-            .at(registry_path(Path::new(root))));
+            .at(registry_path(Path::new(root)))));
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// Replays an inverse's `registry_undo` list: each key goes back to its

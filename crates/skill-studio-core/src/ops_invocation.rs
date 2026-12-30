@@ -1,7 +1,6 @@
 //! Invocation checks and journaled edits for all installed copies.
 use crate::dto::DriftState;
 use crate::frontmatter::InvocationPolicy;
-use crate::identity::Fingerprint;
 use crate::identity::{AgentId, DeploymentId, DeploymentMutability, EventId, PlanId, SkillName};
 use crate::ops::{Operation, Outcome};
 use crate::ports::{MutationSession, OpContext, PlanStatus, Runtime};
@@ -529,26 +528,20 @@ pub fn invocation_file_drift(
     rt: &Runtime,
     inverse: &serde_json::Value,
 ) -> Result<DriftState, CoreError> {
-    let (Some(path), Some(post)) = (
+    let (Some(path), Some(_)) = (
         inverse["path"].as_str(),
         inverse["post_fingerprint"].as_str(),
     ) else {
         return Ok(DriftState::Unchecked);
     };
-    let matches = |path: &Path, expected: &str| -> Result<bool, CoreError> {
-        if crate::ports::confine_recorded_file(&rt.scope, rt.ports.fs.as_ref(), path).is_err() {
-            return Ok(false);
-        }
-        let fingerprint = crate::events::fingerprint_path(rt.ports.fs.as_ref(), path)?;
-        Ok(fingerprint.as_ref().map_or("absent", Fingerprint::bare_hex) == expected)
-    };
-    if !matches(Path::new(path), post)? {
+    let fs = rt.ports.fs.as_ref();
+    let others = crate::events::parse_restore_secondary_post(inverse);
+    let moved = std::iter::once(Path::new(path))
+        .chain(others.iter().map(|(other, _)| other.as_path()))
+        .any(|file| crate::ports::confine_recorded_file(&rt.scope, fs, file).is_err());
+    let mut live = crate::ops::LivePaths::new(fs);
+    if moved || crate::ops::changed_since(&mut live, inverse)?.is_some() {
         return Ok(DriftState::Drifted);
-    }
-    for (other, expected) in crate::events::parse_restore_secondary_post(inverse) {
-        if !matches(&other, &expected)? {
-            return Ok(DriftState::Drifted);
-        }
     }
     Ok(DriftState::Clean)
 }
