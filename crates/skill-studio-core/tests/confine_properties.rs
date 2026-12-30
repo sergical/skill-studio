@@ -8,7 +8,8 @@
 //! The paths are random walks under the home through plain folders, `..`,
 //! links that stay inside the home, and links (absolute and relative) that
 //! leave it. The oracle is the filesystem itself: a path is confined exactly
-//! when it has no `..` and its parent's canonical form lies under the home.
+//! when it has no `..` and, read through its parent's canonical form, it is
+//! the home or lies under it.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -58,20 +59,27 @@ fn has_parent_dir(path: &Path) -> bool {
     path.components().any(|c| c == Component::ParentDir)
 }
 
+/// The place a real adapter writes: through the parent's canonical form,
+/// never through a link.
+fn through_real_parent(fs: &FixtureFs, path: &Path) -> Option<PathBuf> {
+    let parent = fs.canonicalize(path.parent()?).ok()?;
+    Some(match path.file_name() {
+        Some(leaf) => parent.join(leaf),
+        None => parent,
+    })
+}
+
 /// What `confine` must decide, worked out from the filesystem alone.
 fn confined_by_oracle(fs: &FixtureFs, path: &Path) -> bool {
     !has_parent_dir(path)
-        && path
-            .parent()
-            .and_then(|parent| fs.canonicalize(parent).ok())
-            .is_some_and(|canonical| canonical.starts_with(HOME))
+        && through_real_parent(fs, path).is_some_and(|real| real.starts_with(HOME))
 }
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
     #[test]
-    fn confine_accepts_exactly_the_paths_whose_real_parent_is_in_the_home(
+    fn confine_accepts_exactly_the_paths_that_are_in_the_home_through_their_real_parent(
         path in path_under_home(),
     ) {
         let fs = fixture();
@@ -87,14 +95,8 @@ proptest! {
         if let Ok(scoped) = result {
             prop_assert_eq!(scoped.root(), Path::new(HOME));
             prop_assert!(!has_parent_dir(scoped.in_root()));
-            // The place a real adapter writes: root + in_root, through the
-            // parent's canonical form, never through a link.
-            let canonical_parent = fs.canonicalize(path.parent().unwrap()).unwrap();
-            let expected = match path.file_name() {
-                Some(leaf) => canonical_parent.join(leaf),
-                None => canonical_parent,
-            };
-            prop_assert_eq!(scoped.root().join(scoped.in_root()), expected);
+            let written = scoped.root().join(scoped.in_root());
+            prop_assert_eq!(Some(written), through_real_parent(&fs, &path));
         }
     }
 

@@ -91,7 +91,7 @@ impl ScopedPath {
         &self.path
     }
 
-    /// The scope root that holds the path's canonical parent.
+    /// The scope root that holds the path, through its canonical parent.
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -128,21 +128,23 @@ pub fn confine(
     let parent_canonical = fs
         .canonicalize(parent)
         .map_err(|e| CoreError::io(parent, e))?;
+    // The whole path, not its parent, must lie in a root: a root is in the
+    // scope itself, and the parent of a project outside the home is not.
+    let through_parent = match path.file_name() {
+        Some(leaf) => parent_canonical.join(leaf),
+        None => parent_canonical,
+    };
     let root = scope
-        .root_holding(&parent_canonical)
+        .root_holding(&through_parent)
         .filter(|_| scope.contains(path))
         .ok_or_else(|| {
             CoreError::new(ErrorCode::InvalidRequest, "path lies outside the scope").at(path)
         })?;
-    let parent_in_root = parent_canonical.strip_prefix(root).unwrap_or(Path::new(""));
-    let in_root = match path.file_name() {
-        Some(leaf) => parent_in_root.join(leaf),
-        None => parent_in_root.to_path_buf(),
-    };
+    let in_root = through_parent.strip_prefix(root).unwrap_or(Path::new(""));
     Ok(ScopedPath {
         path: path.to_path_buf(),
         root: root.to_path_buf(),
-        in_root,
+        in_root: in_root.to_path_buf(),
     })
 }
 

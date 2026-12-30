@@ -1219,6 +1219,58 @@ fn project_skills_lock_json_classifies_a_skills_sh_install_as_owned_not_manual_o
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: the user adds a skill to a project that is not inside the home folder (another disk),
+/// then undoes the add. Fails if Undo stops half way and leaves the skill's row in the project's
+/// `skills-lock.json`.
+#[test]
+fn undo_of_a_skills_sh_add_in_a_project_outside_the_home_takes_its_lock_row_too() {
+    /// The fake CLI, plus the row the real one writes in the project's lock file.
+    struct WithLockRow(FakeNpxSpawner);
+    impl ProcessSpawner for WithLockRow {
+        fn run(
+            &self,
+            spec: &ProcessSpec,
+            cancel: &dyn CancelToken,
+        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+            let output = self.0.run(spec, cancel)?;
+            std::fs::write(
+                spec.cwd.as_ref().unwrap().join("skills-lock.json"),
+                r#"{"version":1,"skills":{"mu":{"source":"owner/repo"}}}"#,
+            )
+            .unwrap();
+            Ok(output)
+        }
+    }
+    let home = unique_temp_dir("install_outside_home");
+    let project = unique_temp_dir("install_outside_home_project");
+    for dir in [&home, &project] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut scope = RuntimeScope::fixture(&home);
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let spawner = Arc::new(WithLockRow(FakeNpxSpawner::new(home.clone())));
+    let rt = runtime_in(&scope, &home, Arc::new(RealFs::new()), Some(spawner));
+    let mut req = cli_request("mu", InstallMethod::SkillsSh);
+    req.scope = RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()));
+    let InstallOutcome::Installed { event_id, .. } = ops::install(&rt, &ctx(), &req).unwrap()
+    else {
+        panic!("expected Installed");
+    };
+
+    let force = false;
+    ops::restore_event(&rt, &ctx(), &RestoreRequest { event_id, force }).unwrap();
+
+    assert!(!project.join(".agents/skills/mu").exists());
+    let lock: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(project.join("skills-lock.json")).unwrap()).unwrap();
+    assert_eq!(lock["skills"], serde_json::json!({}), "Undo leaves the row");
+    for dir in [&home, &project] {
+        std::fs::remove_dir_all(dir).ok();
+    }
+}
+
 /// `install_over_a_non_object_registry_document_fails_before_any_write_or_names_the_wiped_registry`
 /// (R7): `<home>/.agents/skill-studio.json` holding `[]` (valid JSON, but
 /// not an object) or `{` (not JSON) must fail `read_registry_document`
