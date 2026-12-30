@@ -607,13 +607,6 @@ impl ClaudeSessionParser {
     }
 }
 
-/// Parses one whole Claude Code transcript.
-pub fn parse_claude_session(text: &str) -> ParsedSession {
-    let mut parser = ClaudeSessionParser::default();
-    text.lines().for_each(|line| parser.line(line));
-    parser.finish()
-}
-
 /// The `### Available skills` entries of a Codex `<skills_instructions>`
 /// block: `- name: description (file: path)`.
 fn parse_codex_listing(block: &str) -> Vec<(String, RecordedEntry)> {
@@ -745,13 +738,6 @@ impl CodexSessionParser {
     pub fn finish(self) -> ParsedSession {
         self.session
     }
-}
-
-/// Parses one whole Codex rollout.
-pub fn parse_codex_session(text: &str) -> ParsedSession {
-    let mut parser = CodexSessionParser::default();
-    text.lines().for_each(|line| parser.line(line));
-    parser.finish()
 }
 
 fn jsonl_files(rt: &Runtime, dir: &Path, out: &mut Vec<(DateTime<Utc>, PathBuf)>) {

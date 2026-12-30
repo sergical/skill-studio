@@ -25,14 +25,7 @@ const SKILL_MD_MARKER: &str = "SKILL.md";
 /// lines) is skipped, as is any non-assistant line. `at` is used for every
 /// use, since Cursor transcript lines carry no time of their own. Never
 /// panics: a malformed line is skipped rather than failing the whole file.
-pub fn parse_cursor_uses(
-    text: &str,
-    context: &TranscriptContext,
-    at: DateTime<Utc>,
-) -> Vec<SkillInvocation> {
-    parse_cursor_uses_checked(text, context, at, &mut 0)
-}
-
+///
 /// Parses history and counts corrupt JSON records without parsing a record twice.
 pub fn parse_cursor_uses_checked(
     text: &str,

@@ -1529,43 +1529,6 @@ pub fn is_plugin_cache_bookkeeping(name: &str) -> bool {
             .any(|candidate| candidate.split('/').next() == Some(name))
 }
 
-/// Claude Code's config directory: `CLAUDE_CONFIG_DIR` when the caller
-/// supplies the env var's value, else `<home>/.claude`. Reading the env var
-/// itself is a host concern (core has no `std::env` access); the caller
-/// resolves `CLAUDE_CONFIG_DIR` and passes it through. Every Claude Code
-/// path under the config dir (`skills`, `settings.json`) is resolved from
-/// this one function, so an override moves them all together.
-fn claude_code_config_dir(home: &Path, config_dir_override: Option<&Path>) -> PathBuf {
-    match config_dir_override {
-        Some(dir) => dir.to_path_buf(),
-        None => home.join(".claude"),
-    }
-}
-
-/// Reads `skillOverrides` from Claude Code's `<CLAUDE_CONFIG_DIR>/settings.json`
-/// (`~/.claude/settings.json` with no override). A missing file, an
-/// unparsable file, or a missing/malformed key all read as no overrides,
-/// matching [`read_claude_enabled_plugins`] in `ops.rs` (kept private there
-/// since it only serves `capabilities`).
-pub fn read_claude_skill_overrides(
-    fs: &dyn ScopeFs,
-    home: &Path,
-    config_dir_override: Option<&Path>,
-) -> serde_json::Map<String, serde_json::Value> {
-    let path = claude_code_config_dir(home, config_dir_override).join("settings.json");
-    let Ok(bytes) = fs.read_capped(&path, 1024 * 1024) else {
-        return serde_json::Map::new();
-    };
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
-        return serde_json::Map::new();
-    };
-    value
-        .get("skillOverrides")
-        .and_then(|v| v.as_object())
-        .cloned()
-        .unwrap_or_default()
-}
-
 /// One [`HarnessAdapter`] per first-class harness, in the same order as
 /// [`HarnessCatalog::builtin`].
 pub fn builtin_adapters() -> impl Iterator<Item = &'static dyn HarnessAdapter> {

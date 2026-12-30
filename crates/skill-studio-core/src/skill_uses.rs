@@ -23,12 +23,12 @@ pub use claude_code::{
     LOCAL_COMMAND_MARKER,
 };
 pub use codex::{codex_skill_name_from_package, parse_codex_uses, parse_codex_uses_checked};
-pub use cursor::{parse_cursor_uses, parse_cursor_uses_checked};
+pub use cursor::parse_cursor_uses_checked;
 pub use grok::{parse_grok_uses, parse_grok_uses_checked};
 pub use opencode::{
     parse_opencode_message, parse_opencode_part, OpenCodeMessageRow, OpenCodePartRow,
 };
-pub use pi::{parse_pi_uses, parse_pi_uses_checked};
+pub use pi::parse_pi_uses_checked;
 
 /// Days of agent history Skill Studio counts. Claude Code deletes its
 /// transcripts after 30 days by default, so older history is missing for

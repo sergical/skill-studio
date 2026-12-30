@@ -65,10 +65,7 @@ fn tool_call_arguments(value: &serde_json::Value) -> Option<serde_json::Value> {
 /// across calls (see the module doc); a `session` header only sets it the
 /// first time it's seen. Never panics: a malformed line, or one missing a
 /// `timestamp`, is skipped rather than failing the whole file.
-pub fn parse_pi_uses(text: &str, context: &mut TranscriptContext) -> Vec<SkillInvocation> {
-    parse_pi_uses_checked(text, context, &mut 0)
-}
-
+///
 /// Parses history and counts corrupt JSON records without parsing a record twice.
 pub fn parse_pi_uses_checked(
     text: &str,
