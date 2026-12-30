@@ -8270,7 +8270,9 @@ pub use crate::pack_export::pack_export;
 /// per-skill link into the folder (any harness) is removed first, then the
 /// directory is renamed into `.agents/skills-parked`.
 pub fn park(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
-    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req, false))
+    rt.run(Operation::Park, ctx, || {
+        park_body(rt, ctx, req, false, None)
+    })
 }
 
 /// Resolves the caller's target and checks git before moving it. The scan,
@@ -8284,7 +8286,20 @@ pub fn park_with_git_warning(
         let req = ParkRequest {
             deployment_id: target()?,
         };
-        park_body(rt, ctx, &req, true)
+        park_body(rt, ctx, &req, true, None)
+    })
+}
+
+/// One item of a park batch: [`park_with_git_warning`] in the session the
+/// batch holds.
+fn park_in_batch(
+    rt: &Runtime,
+    ctx: &OpContext,
+    batch: &mut crate::ports::BatchSession,
+    deployment_id: DeploymentId,
+) -> Result<ParkOutcome, CoreError> {
+    rt.run(Operation::Park, ctx, || {
+        park_body(rt, ctx, &ParkRequest { deployment_id }, true, Some(batch))
     })
 }
 
@@ -8296,8 +8311,8 @@ pub fn park_batch(
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
     let (items, failure, not_tried) =
-        run_batch(rt, ctx, Operation::Park, &req.skills, |deployment_id| {
-            park_with_git_warning(rt, ctx, || Ok(deployment_id))
+        run_batch(rt, ctx, Operation::Park, &req.skills, |batch, id| {
+            park_in_batch(rt, ctx, batch, id)
         })?;
     Ok(crate::dto::BatchParkOutcome {
         items,
@@ -8312,10 +8327,13 @@ pub fn unpark_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
-    let (items, failure, not_tried) =
-        run_batch(rt, ctx, Operation::Unpark, &req.skills, |deployment_id| {
-            unpark(rt, ctx, &UnparkRequest { deployment_id })
-        })?;
+    let (items, failure, not_tried) = run_batch(
+        rt,
+        ctx,
+        Operation::Unpark,
+        &req.skills,
+        |_, deployment_id| unpark(rt, ctx, &UnparkRequest { deployment_id }),
+    )?;
     Ok(crate::dto::BatchUnparkOutcome {
         items,
         failure,
@@ -8330,7 +8348,7 @@ fn run_batch<T: Outcome>(
     ctx: &OpContext,
     operation: Operation,
     names: &[SkillName],
-    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<BatchProgress<T>, CoreError> {
     run_resolved_batch(
         rt,
@@ -8346,13 +8364,14 @@ fn run_batch<T: Outcome>(
 
 /// Runs `run` on each resolved copy in order, inside one operation trace.
 /// A failure after resolution keeps the earlier results and names the
-/// failed item and the items not tried.
+/// failed item and the items not tried. `run` gets the write session the
+/// items share; it opens when an item first asks for it.
 fn run_resolved_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
     resolve: impl FnOnce() -> Result<Vec<(SkillName, DeploymentId)>, CoreError>,
-    mut run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    mut run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<BatchProgress<T>, CoreError> {
     let mut items = Vec::new();
     let mut resolved = Vec::new();
@@ -8364,17 +8383,24 @@ fn run_resolved_batch<T: Outcome>(
     ctx.set_batch(Some(rt.ports.ids.next_event_id()));
     let result = rt.run(operation, ctx, || {
         resolved = resolve()?;
+        let mut batch = crate::ports::BatchSession::new(resolved.iter().map(|(_, id)| id));
+        let mut failure = None;
         for (index, (_, id)) in resolved.iter().enumerate() {
-            match run(id.clone()) {
+            match run(&mut batch, id.clone()) {
                 Ok(item) => items.push(item),
                 Err(error) => {
                     failed_item = Some(index);
-                    let changed = items.iter().any(Outcome::changed);
-                    return Err(error.after_batch_changes(changed));
+                    failure = Some(error);
+                    break;
                 }
             }
         }
-        Ok(BatchChanged(items.iter().any(Outcome::changed)))
+        batch.finish(rt, ctx, !items.is_empty());
+        let changed = items.iter().any(Outcome::changed);
+        match failure {
+            Some(error) => Err(error.after_batch_changes(changed)),
+            None => Ok(BatchChanged(changed)),
+        }
     });
     ctx.set_batch(None);
     match result {
@@ -8418,8 +8444,8 @@ pub(crate) fn park_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<TargetBatch<ParkOutcome>, CoreError> {
-    run_target_batch(rt, ctx, Operation::Park, targets, |id| {
-        park_with_git_warning(rt, ctx, || Ok(id))
+    run_target_batch(rt, ctx, Operation::Park, targets, |batch, id| {
+        park_in_batch(rt, ctx, batch, id)
     })
 }
 
@@ -8430,7 +8456,7 @@ pub(crate) fn unpark_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<TargetBatch<UnparkOutcome>, CoreError> {
-    run_target_batch(rt, ctx, Operation::Unpark, targets, |deployment_id| {
+    run_target_batch(rt, ctx, Operation::Unpark, targets, |_, deployment_id| {
         unpark(rt, ctx, &UnparkRequest { deployment_id })
     })
 }
@@ -8440,7 +8466,7 @@ fn run_target_batch<T: Outcome>(
     ctx: &OpContext,
     operation: Operation,
     targets: &[String],
-    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<TargetBatch<T>, CoreError> {
     let mut scanned = None;
     let mut resolved = Vec::new();
@@ -8866,12 +8892,13 @@ fn park_body(
     ctx: &OpContext,
     req: &ParkRequest,
     include_git_warning: bool,
+    batch: Option<&mut crate::ports::BatchSession>,
 ) -> Result<ParkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = crate::ports::MutationSession::begin_for_deployment(rt, ctx, &req.deployment_id);
+    let session = crate::ports::ItemSession::begin(rt, ctx, &req.deployment_id, batch);
     ctx.take_timing();
     let mut session = session?;
 
@@ -9155,6 +9182,8 @@ pub(crate) fn park_found_copy(
         backup_dir,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // `dotagents remove` rewrites files that every dotagents skill shares.
+    session.changed_other_skills |= dotagents.is_some();
 
     // What this attempt created, so a failed move leaves no empty key folder.
     let mut created_dirs: Vec<PathBuf> = Vec::new();
@@ -9777,6 +9806,8 @@ fn migrate_legacy_flat_copy(
         backup_dir: None,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // The copy that moves belongs to the skill named `top_level`.
+    session.changed_other_skills = true;
 
     // A skill named `universal` would move into itself, so it goes through a
     // sibling name. Every other name moves in one step, which leaves no

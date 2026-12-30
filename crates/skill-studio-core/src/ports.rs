@@ -2084,7 +2084,132 @@ pub struct MutationSession {
     pub store: Box<dyn HistoryStore>,
     /// Inventory scanned under the lease.
     pub fresh: Inventory,
+    /// Set by a write that changed more than its own skill's folders and
+    /// links (it ran an installer, or moved another skill's parked copy), so
+    /// `fresh` may be wrong about other skills. [`BatchSession`] scans again
+    /// before its next item.
+    pub(crate) changed_other_skills: bool,
     _folder_guard: Box<dyn Send>,
+}
+
+/// The one write session the items of a batch share: one lease, one history
+/// open, one recovery check and one scan of every named skill, instead of
+/// one of each per item.
+///
+/// It opens on the first item, so a batch refused while its names are
+/// checked takes no write lease.
+pub(crate) struct BatchSession {
+    /// The skills the batch names; empty scans every skill.
+    skills: Vec<crate::identity::SkillName>,
+    /// Skills an earlier item changed: `fresh` is out of date for them.
+    changed: std::collections::HashSet<crate::identity::SkillName>,
+    session: Option<MutationSession>,
+}
+
+impl BatchSession {
+    /// A session for the copies a batch resolved. An id that names no skill
+    /// needs the full scan, as in [`MutationSession::begin_for_deployment`].
+    pub(crate) fn new<'a>(ids: impl IntoIterator<Item = &'a DeploymentId>) -> Self {
+        let skills: Option<Vec<_>> = ids.into_iter().map(DeploymentId::skill_name).collect();
+        Self {
+            skills: skills.unwrap_or_default(),
+            changed: std::collections::HashSet::new(),
+            session: None,
+        }
+    }
+
+    /// The session for the item that changes `id`, with `fresh` as a scan
+    /// made now would give it for that copy's skill. An item changes its own
+    /// skill only, so the one scan stays true for the others; it is made
+    /// again when an earlier item changed this skill or reported
+    /// [`MutationSession::changed_other_skills`].
+    pub(crate) fn for_item(
+        &mut self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        id: &DeploymentId,
+    ) -> Result<&mut MutationSession, CoreError> {
+        let changed_before = match id.skill_name() {
+            Some(name) => !self.changed.insert(name),
+            None => true,
+        };
+        match &mut self.session {
+            closed @ None => Ok(closed.insert(MutationSession::begin_for(rt, ctx, &self.skills)?)),
+            Some(session) => {
+                if changed_before || session.changed_other_skills {
+                    session.fresh = crate::ops::scan_inner(
+                        rt,
+                        ctx,
+                        &crate::dto::ScanRequest {
+                            skills: self.skills.clone(),
+                            timings: false,
+                            ..Default::default()
+                        },
+                    )?;
+                    session.changed_other_skills = false;
+                }
+                Ok(session)
+            }
+        }
+    }
+
+    /// Ends the session as [`MutationSession::finish`] does when `committed`
+    /// (an item finished), and only releases the lease when none did.
+    pub(crate) fn finish(self, rt: &Runtime, ctx: &OpContext, committed: bool) {
+        if let (Some(session), true) = (self.session, committed) {
+            session.finish(rt, ctx);
+        }
+    }
+}
+
+/// The write session of an operation that can also run as one item of a
+/// batch: its own, or the one its batch holds.
+pub(crate) enum ItemSession<'a> {
+    Own(MutationSession),
+    Shared(&'a mut MutationSession),
+}
+
+impl<'a> ItemSession<'a> {
+    /// Borrows `batch`'s session, or opens one for `id` alone.
+    pub(crate) fn begin(
+        rt: &Runtime,
+        ctx: &OpContext,
+        id: &DeploymentId,
+        batch: Option<&'a mut BatchSession>,
+    ) -> Result<Self, CoreError> {
+        Ok(match batch {
+            Some(batch) => Self::Shared(batch.for_item(rt, ctx, id)?),
+            None => Self::Own(MutationSession::begin_for_deployment(rt, ctx, id)?),
+        })
+    }
+
+    /// Finishes the operation's own session. A batch finishes the one it
+    /// shares after its last item.
+    pub(crate) fn finish(self, rt: &Runtime, ctx: &OpContext) {
+        if let Self::Own(session) = self {
+            session.finish(rt, ctx);
+        }
+    }
+}
+
+impl std::ops::Deref for ItemSession<'_> {
+    type Target = MutationSession;
+
+    fn deref(&self) -> &MutationSession {
+        match self {
+            Self::Own(session) => session,
+            Self::Shared(session) => session,
+        }
+    }
+}
+
+impl std::ops::DerefMut for ItemSession<'_> {
+    fn deref_mut(&mut self) -> &mut MutationSession {
+        match self {
+            Self::Own(session) => session,
+            Self::Shared(session) => session,
+        }
+    }
 }
 
 impl MutationSession {
@@ -2223,6 +2348,7 @@ impl MutationSession {
             guard: hold.guard,
             store: hold.store,
             fresh,
+            changed_other_skills: false,
             _folder_guard: hold.folder_guard,
         })
     }
