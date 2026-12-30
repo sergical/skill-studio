@@ -27,6 +27,7 @@ import {
 } from "../lib/skill-lifecycle-target";
 import type { EditLosses } from "../lib/skill-lifecycle-target";
 import type { ExpectedFolder, InstalledSkill, LifecycleTarget } from "@skill-studio/lib";
+import { behindDotfiles, dotfilesToast } from "../lib/pulled-dotfiles";
 import { useAppStore } from "../store/appStore";
 import { UpdateOverwritesEditsDialog } from "../components/SkillDetail/UpdateOverwritesEditsDialog";
 
@@ -214,6 +215,9 @@ export function useGuardedSkillUpdate() {
         throw error;
       });
       addToast(pullUpstreamToast(skill.name, pull));
+      const behind = behindDotfiles(skill.name, pull);
+      const dotfiles = dotfilesToast(behind && [behind]);
+      if (dotfiles) addToast(dotfiles);
       const updatedName = pull.draft ? `${skill.name}'s other copies` : skill.name;
       if (others.attempted > 0) addToast(skillUpdateToast(updatedName, others));
       for (const failure of plugins?.failures ?? []) {

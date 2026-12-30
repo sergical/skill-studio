@@ -1183,7 +1183,11 @@ pub fn pack_switch_source(
                     PackKind::SkillsSh if removable(&inventory, skill).is_none() => {
                         Some("no copy in .agents/skills to switch".to_string())
                     }
-                    PackKind::SkillsSh => edited_reason(skill),
+                    PackKind::SkillsSh => edited_reason(skill).or_else(|| {
+                        crate::ops_install::another_skill_in_the_source(&req.to, &skill.name).map(
+                            |named| format!("the new source names \"{named}\"; remove \"@{named}\" from it"),
+                        )
+                    }),
                     PackKind::Dotagents => Some(
                         "installed by dotagents, which keeps the source in agents.toml; change it there"
                             .to_string(),

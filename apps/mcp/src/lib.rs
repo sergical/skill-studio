@@ -969,7 +969,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Reinstall the fork from its original source and restore its original installer. Returns the Activity event for Undo.",
+        description = "Reinstall the fork from its original source and restore its original installer. A skill forked with `from` keeps its text and only stops following that repo. Returns the Activity event for Undo.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     async fn unfork(
@@ -984,12 +984,12 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Detach a global installed skill from its install tool so local edits survive future installs. Saves the upstream merge base and returns the event_id that restore_event can undo.",
+        description = "Detach a global installed skill from its install tool so local edits survive future installs. For a skill that no installer manages, `from` names the repo to follow; its text stays as it is. Saves the upstream merge base and returns the event_id that restore_event can undo.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn fork(
         &self,
-        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkRequest>,
+        Parameters(req): Parameters<skill_studio_core::ops_fork::ForkFromRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         run_op(Operation::Fork, true, &context, |rt, ctx| {

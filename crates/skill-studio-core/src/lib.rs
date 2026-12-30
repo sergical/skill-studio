@@ -95,6 +95,7 @@ mod park_move;
 pub mod plugin_release;
 pub mod ports;
 pub mod problem_report;
+mod pulled_dotfiles;
 pub mod registry;
 pub mod requirements;
 pub mod review;

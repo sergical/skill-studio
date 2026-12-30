@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "UnforkOutcome",
-  "description": "The reinstall that can be undone to recover the user's editable copy.",
+  "description": "The change that can be undone to recover the user's editable copy.",
   "type": "object",
   "properties": {
     "event_id": {
@@ -13,14 +13,20 @@
       "$ref": "#/$defs/SkillName"
     },
     "owner": {
-      "description": "The installer that manages the skill again.",
-      "$ref": "#/$defs/OriginTool"
+      "description": "The installer that manages the skill again. Absent for a skill that only\nfollowed a repo: it keeps its text and takes no more updates.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/OriginTool"
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "event_id",
-    "skill",
-    "owner"
+    "skill"
   ],
   "$defs": {
     "EventId": {

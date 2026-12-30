@@ -538,6 +538,13 @@
           ],
           "description": "Exact deployment to act on."
         },
+        "from": {
+          "description": "Only for a skill that no installer manages: the repo it takes updates\nfrom, as `owner/repo/folder` or a GitHub folder link. The folder can be\nleft out when the skill has the same name there. `#branch` follows that\nbranch; `#commit` says which version the skill was copied from.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "skill": {
           "description": "Name of the installed skill.",
           "type": "string",

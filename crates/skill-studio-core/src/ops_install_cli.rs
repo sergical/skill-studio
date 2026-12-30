@@ -10,6 +10,7 @@ use crate::dto::{InstallLinkMode, InstallMethod, InstallRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, RootScope, SkillName, UNIVERSAL_ROOT_RELATIVE};
 use crate::install_targets;
+use crate::ops_install::folder_the_cli_takes_for;
 use crate::ports::{FileKind, OpContext, Runtime};
 
 /// The `npx` package an [`InstallMethod`] shells out to, or `None` for
@@ -29,7 +30,7 @@ fn cli_package(method: InstallMethod) -> Option<&'static str> {
 /// `skill_install_plan.rs`'s `skills_sh_universal_add_args` (`npx skills add
 /// <source> --yes --global [--skill <n>] --agent <id>... [--copy]`, one
 /// `--agent` per requested harness in the CLI's own spelling, `universal`
-/// when none is named; `skills@1.8.1` has no
+/// when none is named; `skills@1.12.2` has no
 /// `--cwd` flag, so a project scope runs the process itself with its cwd set
 /// to the project path instead - PR #101's fix, ported here), and dotagents
 /// from `skill_add.rs`'s `add_via_dotagents` (`npx -y @sentry/dotagents
@@ -248,18 +249,26 @@ pub(crate) fn install_via_cli_batch(
     Ok(targets
         .iter()
         .zip(&fallbacks)
-        .map(|(target, fallback)| check_destination(rt, target.destination, fallback.as_ref()))
+        .map(|(target, fallback)| check_destination(rt, req.method, target, fallback.as_ref()))
         .collect())
 }
 
-/// After a successful CLI call: the destination exists, or an error that
-/// says whether the CLI put the skill in the home instead of the project.
+/// After a successful CLI call: the destination exists, or the folder that the skills CLI
+/// named after the pack's own spelling of the skill, or an error that says whether the CLI put
+/// the skill in the home instead of the project.
 fn check_destination(
     rt: &Runtime,
-    destination: &Path,
+    method: InstallMethod,
+    target: &CliTarget<'_>,
     fallback: Option<&(PathBuf, bool)>,
 ) -> Result<(), CoreError> {
-    if rt.ports.fs.symlink_metadata(destination).is_ok() {
+    let fs = rt.ports.fs.as_ref();
+    let destination = target.destination;
+    let planned = [destination.to_path_buf()];
+    if fs.symlink_metadata(destination).is_ok()
+        || (method == InstallMethod::SkillsSh
+            && folder_the_cli_takes_for(fs, &planned, target.skill)?.is_some())
+    {
         return Ok(());
     }
     if let Some((fallback, existed_before)) = fallback {

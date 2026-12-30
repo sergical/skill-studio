@@ -34,6 +34,9 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::dto::{DeploymentDto, RemoveOutcome, RemoveRequest};
 use crate::error::{CoreError, ErrorCode};
@@ -51,7 +54,7 @@ use crate::ports::{
 /// `skills_sh_remove_args_for_scope` (`npx skills remove <name>... --yes
 /// [--global]`) and `dotagents_remove_args` (`npx -y @sentry/dotagents
 /// [--project] remove <name>`). Matching `ops_install_cli::cli_args_and_cwd`
-/// (`skills@1.8.1 remove` has neither a `--cwd` nor a `--project` flag), both
+/// (`skills@1.12.2 remove` has neither a `--cwd` nor a `--project` flag), both
 /// kinds here get the project path as their process cwd for a project
 /// scope - `commands.rs`'s `remove_skill` sets `command.current_dir(path)`
 /// whenever `project_path` is `Some`, for both CLI kinds alike; `remove`
@@ -95,14 +98,23 @@ pub(crate) fn remove_cli_args_and_cwd(
     }
 }
 
-/// Folders, relative to a project, that `npx skills remove` of skills.sh CLI 1.7.0 deletes in
-/// project scope on top of the agents' own skills folders: the openclaw, eve and astrbot
-/// agents, whether or not they are installed. A skill-authoring repo keeps its source in
-/// `skills/<name>`, so the CLI would delete it, and the backup of a CLI removal does not
-/// cover it. The agent folders in [`crate::skills_cli_agents`] are backed up instead.
-const CLI_PROJECT_EXTRA_SKILL_DIRS: [&str; 3] = ["skills", "agent/skills", "data/skills"];
+/// Folders, relative to a project, that can hold the user's own source and that `npx skills
+/// remove` of skills CLI 1.12.2 can delete in project scope: the eve and astrbot agents',
+/// whether or not they are installed. The backup of a CLI removal does not cover them. The
+/// agent folders in [`crate::skills_cli_agents`] are backed up instead.
+const CLI_PROJECT_EXTRA_SKILL_DIRS: [&str; 2] = ["agent/skills", "data/skills"];
 
-/// The CLI's `sanitizeName` (1.7.0, `dist/cli.mjs`): the folder name it deletes for a skill.
+#[allow(clippy::expect_used)]
+static NOT_IN_A_WORD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}]+").expect("a fixed pattern"));
+#[allow(clippy::expect_used)]
+static NO_LETTER_BEFORE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|-)[\p{M}-]+").expect("a fixed pattern"));
+
+/// The CLI's `sanitizeName` (1.12.2, `dist/_chunks/diagnostics.mjs`): the folder name it
+/// deletes for a skill. A name without an ASCII letter or digit keeps its own letters. Not
+/// copied: the CLI also composes accents (NFC). A folder it made has them composed already, and
+/// macOS finds the folder under either spelling.
 pub(crate) fn cli_sanitize_name(name: &str) -> String {
     let mut out = String::new();
     let mut in_run = false;
@@ -120,10 +132,21 @@ pub(crate) fn cli_sanitize_name(name: &str) -> String {
         .chars()
         .take(255)
         .collect();
-    if trimmed.is_empty() {
-        "unnamed-skill".to_string()
-    } else {
-        trimmed
+    if trimmed.contains(|c: char| c.is_ascii_alphanumeric()) {
+        return trimmed;
+    }
+    // One hyphen for each run of anything else; a combining mark cannot start a word.
+    let lower = name.to_lowercase();
+    let words = NOT_IN_A_WORD.replace_all(&lower, "-");
+    let own_letters = NO_LETTER_BEFORE.replace_all(&words, "$1");
+    let mut end = own_letters.len().min(255);
+    while !own_letters.is_char_boundary(end) {
+        end -= 1;
+    }
+    match own_letters[..end].trim_end_matches('-') {
+        "" if trimmed.is_empty() => "unnamed-skill".to_string(),
+        "" => trimmed,
+        own_letters => own_letters.to_string(),
     }
 }
 
@@ -146,26 +169,15 @@ fn eve_subagent_skill_paths(fs: &dyn ScopeFs, base: &Path, name: &str) -> Vec<Pa
         .collect()
 }
 
-/// The folders skills CLI 1.7.0 deletes for a skills.sh removal beyond the first-class agents'
-/// own skills folders (the desktop's `skillsCliRemovesFolderAt` covers those). It is the
-/// folders known to hold data worth keeping, not every folder the CLI touches (it also clears
-/// the global skills folders of agents that are not first-class): in a project the three
-/// folders above plus each Eve subagent's `skills` folder; in the global scope Eve's
-/// `<home>/agent/skills`, which it falls back to because Eve has no global skills folder, plus
-/// each subagent's `skills` folder under `<home>`, where the CLI runs.
-fn cli_extra_deletion_paths(
-    fs: &dyn ScopeFs,
-    home: &Path,
-    scope: &RootScope,
-    name: &str,
-) -> Vec<PathBuf> {
+/// The folders skills CLI 1.12.2 can delete for a skills.sh removal beyond the first-class
+/// agents' own skills folders (the desktop's `skillsCliRemovesFolderAt` covers those). It is
+/// the folders known to hold data worth keeping, not every folder the CLI touches: in a
+/// project the two folders above plus each Eve subagent's `skills` folder; none in the global
+/// scope, which Eve does not have.
+fn cli_extra_deletion_paths(fs: &dyn ScopeFs, scope: &RootScope, name: &str) -> Vec<PathBuf> {
     let name = cli_sanitize_name(name);
     match scope {
-        RootScope::Global => {
-            let mut paths = vec![home.join("agent/skills").join(&name)];
-            paths.extend(eve_subagent_skill_paths(fs, home, &name));
-            paths
-        }
+        RootScope::Global => Vec::new(),
         RootScope::Project(project) => {
             let mut paths: Vec<PathBuf> = CLI_PROJECT_EXTRA_SKILL_DIRS
                 .iter()
@@ -182,7 +194,6 @@ fn cli_extra_deletion_paths(
 /// folder itself, reached through a directory link, is fine too.
 pub(crate) fn refuse_unbacked_cli_deletions(
     fs: &dyn ScopeFs,
-    home: &Path,
     owner_kind: LifecycleOwnerKind,
     name: &str,
     scope: &RootScope,
@@ -192,7 +203,7 @@ pub(crate) fn refuse_unbacked_cli_deletions(
         return Ok(());
     }
     let removed_real = fs.canonicalize(removed).ok();
-    for path in cli_extra_deletion_paths(fs, home, scope, name) {
+    for path in cli_extra_deletion_paths(fs, scope, name) {
         let is_real_folder = fs
             .symlink_metadata(&path)
             .is_ok_and(|facts| facts.kind == FileKind::Dir);
@@ -214,7 +225,7 @@ pub(crate) fn refuse_unbacked_cli_deletions(
     Ok(())
 }
 
-/// What skills CLI 1.7.0 deletes in the agent skills folders it knows
+/// What skills CLI 1.12.2 deletes in the agent skills folders it knows
 /// ([`crate::skills_cli_agents`]) for a skills.sh removal, read before the CLI runs: real
 /// folders to back up as copies, and symlinks as `(link, target)` pairs for the inverse's
 /// `links`. Both skip the removed folder itself (even when reached through a directory link)
@@ -234,28 +245,21 @@ pub(crate) fn cli_agent_folder_backups(
     links: &[PathBuf],
 ) -> Result<CliAgentBackups, CoreError> {
     let home = &normalized.home.lexical;
-    let codex_home = &normalized.codex_home;
     let removed_real = fs.canonicalize(removed).ok();
     let mut backups = CliAgentBackups::default();
     let mut folder_reals: Vec<PathBuf> = Vec::new();
     let name = cli_sanitize_name(name);
     // The CLI also clears Eve's subagent folders. A real folder there was
     // refused before; a link is saved like any other.
-    let base = match scope {
-        RootScope::Global => home,
-        RootScope::Project(project) => &project.0,
+    let eve_subagents = match scope {
+        RootScope::Global => Vec::new(),
+        RootScope::Project(project) => eve_subagent_skill_paths(fs, &project.0, &name),
     };
-    for path in crate::skills_cli_agents::cli_removal_targets(home, codex_home, scope, &name)
+    let deleted = crate::skills_cli_agents::cli_removal_targets(home, scope, &name)
         .into_iter()
-        .chain(eve_subagent_skill_paths(fs, base, &name))
-    {
-        // skills CLI 1.7.0 reads `CLAUDE_CONFIG_DIR` and `GROK_HOME`, not `PI_CODING_AGENT_DIR`.
-        let path = match path.strip_prefix(home) {
-            Ok(relative) if matches!(scope, RootScope::Global) && !relative.starts_with(".pi") => {
-                normalized.global_root_path(relative)
-            }
-            _ => path,
-        };
+        .chain(eve_subagents);
+    for path in deleted {
+        let path = cli_folder(normalized, scope, path);
         // Before any fs call: the caller's link loop reads these paths next.
         if links.contains(&path)
             || (matches!(scope, RootScope::Global)
@@ -282,7 +286,66 @@ pub(crate) fn cli_agent_folder_backups(
         folder_reals.push(real);
         backups.folders.push(path);
     }
+    let mut known = links.to_vec();
+    known.extend(backups.links.iter().map(|(link, _)| link.clone()));
+    let shared_links = cli_shared_links(normalized, fs, scope, &name, removed, &known)?;
+    backups.links.extend(shared_links);
     Ok(backups)
+}
+
+/// Where the CLI looks for `path`, a folder of its table: it reads `CLAUDE_CONFIG_DIR` and
+/// `GROK_HOME`, but no env var that moves pi's or `OpenCode`'s folder.
+fn cli_folder(
+    normalized: &crate::scope::NormalizedScope,
+    scope: &RootScope,
+    path: PathBuf,
+) -> PathBuf {
+    match path.strip_prefix(&normalized.home.lexical) {
+        Ok(relative)
+            if matches!(scope, RootScope::Global)
+                && !relative.starts_with(".pi")
+                && !relative.starts_with(".config/opencode") =>
+        {
+            normalized.global_root_path(relative)
+        }
+        _ => path,
+    }
+}
+
+/// The links to the `shared` copy, as `(link, target)`, that a removal or an update by the CLI
+/// deletes in the folders of agents that read the shared folder. Skips those in `known`.
+/// `name` must be the CLI's sanitized folder name.
+pub(crate) fn cli_shared_links(
+    normalized: &crate::scope::NormalizedScope,
+    fs: &dyn ScopeFs,
+    scope: &RootScope,
+    name: &str,
+    shared: &Path,
+    known: &[PathBuf],
+) -> Result<Vec<(PathBuf, PathBuf)>, CoreError> {
+    let Ok(shared) = fs.canonicalize(shared) else {
+        return Ok(Vec::new());
+    };
+    let mut links = Vec::new();
+    for path in crate::skills_cli_agents::cli_unlink_targets(&normalized.home.lexical, scope, name)
+    {
+        let path = cli_folder(normalized, scope, path);
+        if known.contains(&path) {
+            continue;
+        }
+        let is_link = match fs.symlink_metadata(&path) {
+            Ok(facts) => facts.kind == FileKind::Symlink,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(CoreError::io(&path, error)),
+        };
+        if is_link && fs.canonicalize(&path).is_ok_and(|real| real == shared) {
+            let target = fs
+                .read_link(&path)
+                .map_err(|error| CoreError::io(&path, error))?;
+            links.push((path, target));
+        }
+    }
+    Ok(links)
 }
 
 /// The first symlink inside the real folder at `dir`, if any. A backup copy cannot hold a
@@ -805,7 +868,6 @@ fn prepare_removal(
     let fs = rt.ports.fs.as_ref();
     refuse_unbacked_cli_deletions(
         fs,
-        &rt.scope.home.lexical,
         deployment.owner_kind,
         &skill.name.0,
         &deployment.root.scope,
@@ -872,6 +934,8 @@ fn prepare_removal(
         )
         .at(folder));
     }
+    let mut links_to_remove = links.clone();
+    links_to_remove.extend(cli_links.iter().map(|(link, _)| link.clone()));
     link_targets.extend(cli_links);
     // Undo recreates each saved link through `recreate_link`'s confinement; a link whose
     // target it would refuse must not be deleted first.
@@ -1026,7 +1090,7 @@ fn prepare_removal(
         deployment,
         skill: skill.name,
         tree_hash_before,
-        links,
+        links: links_to_remove,
         cli_folders,
         saved_dotagents,
         lock_undo,
@@ -1249,12 +1313,13 @@ fn remove_and_link(
     }
     for link_path in &removal.links {
         // The real `npx skills remove`/`npx -y @sentry/dotagents remove`
-        // (no `--agent` given) already deletes every per-agent link itself
-        // before this op ever reaches its own link loop (skills CLI v1.5.23
-        // `dist/cli.mjs:6217-6263`) - so for `Dotagents`/`SkillsSh` a link
-        // this finds already gone is the expected, successful case, not a
-        // crash partway through. `Copy`/`Fork` links are never touched by
-        // any CLI, so for them a missing link would instead mean this same
+        // (no `--agent` given) already deletes the per-agent links itself
+        // before this op ever reaches its own link loop - so for
+        // `Dotagents`/`SkillsSh` a link this finds already gone is the
+        // expected, successful case, not a crash partway through. The skills
+        // CLI leaves some, now dangling: it skips an agent folder that is
+        // itself a link, and every link when `.agents/skills` is one.
+        // `Copy`/`Fork` links are never touched by any CLI, so for them a missing link would instead mean this same
         // op already ran once for this deployment; treating it as removed
         // either way keeps `remove` idempotent rather than failing a row
         // whose deployment, links, and lock entry are already gone. Only
@@ -1279,8 +1344,8 @@ mod tests {
     use super::*;
     use crate::identity::ProjectRef;
 
-    /// `cli_sanitize_name` against the values skills CLI 1.7.0's own `sanitizeName`
-    /// (`dist/cli.mjs`) returned for the same inputs, run with node. A wrong value here means
+    /// `cli_sanitize_name` against the values skills CLI 1.12.2's own `sanitizeName`
+    /// (`dist/_chunks/diagnostics.mjs`) returned for the same inputs, run with node. A wrong value here means
     /// the guard checks a folder the CLI never deletes, or misses one it does.
     #[test]
     fn cli_sanitize_name_matches_the_skills_cli_sanitize_name_or_names_the_diverging_input() {
@@ -1295,6 +1360,13 @@ mod tests {
             ("\u{c4}B".into(), "b".into()),
             ("a".repeat(300), "a".repeat(255)),
             (long_with_dash, format!("{}-", "x".repeat(254))),
+            ("...".into(), "unnamed-skill".into()),
+            ("_".into(), "_".into()),
+            ("日本語 スキル".into(), "日本語-スキル".into()),
+            ("Привет--мир-".into(), "привет-мир".into()),
+            ("_日".into(), "日".into()),
+            ("हिन्दी".into(), "हिन्दी".into()),
+            ("ภาษา ไทย!".into(), "ภาษา-ไทย".into()),
         ];
         for (input, expected) in cases {
             assert_eq!(cli_sanitize_name(&input), expected, "input {input:?}");

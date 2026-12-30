@@ -1591,6 +1591,10 @@ export interface ForkInfo {
   repo: string;
   base_commit: string;
   forked_at: string;
+  /**
+   * It follows a repo but no installer put it there, so Un-fork keeps the text.
+   */
+  linked?: boolean;
 }
 /**
  * What is wrong with the skill and which agents load it, by the core
@@ -2076,6 +2080,12 @@ export interface ForkRecord {
    * compared an older version.
    */
   pulled_at?: string | null;
+  /**
+   * True for a skill that no installer manages and that follows this repo.
+   * `origin_tool` then only says which kind of pack lists it, and Un-fork
+   * stops following instead of reinstalling.
+   */
+  linked?: boolean;
 }
 /**
  * What changed when the saved fork, local edits and upstream were compared.
@@ -2120,6 +2130,11 @@ export interface PullResult {
    * resolved and pulled again.
    */
   draft?: PullDraft | null;
+  /**
+   * Set when the skill changed and chezmoi keeps it: the commands that bring
+   * the update into its source, and the templates to edit by hand.
+   */
+  dotfiles_steps?: string | null;
   /**
    * An already-current result, what `keep_mine` did, or a desktop editor error.
    */

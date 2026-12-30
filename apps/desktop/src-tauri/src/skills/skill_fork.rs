@@ -10,7 +10,7 @@ use super::skill_process::{
     MAX_PROCESS_OUTPUT_BYTES,
 };
 pub use skill_studio_core::ops_fork::PullResult;
-use skill_studio_core::ops_fork::{ForkRequest, PullUpstreamRequest};
+use skill_studio_core::ops_fork::{ForkFromRequest, ForkRequest, PullUpstreamRequest};
 
 // ============================================================================
 // Traits - real implementations shell out / hit the network; tests use fakes.
@@ -419,10 +419,18 @@ pub async fn fork_skill(
         let request = fork_target(&target)?;
         let rt = super::core_runtime::build_runtime_write()?;
         let ctx = fork_context();
+        let request = ForkFromRequest {
+            fork: request,
+            from: None,
+        };
         let result = skill_studio_host::fork(&rt, &ctx, &request);
         let record =
             super::core_runtime::finish_core_command(Operation::Fork, &rt, &ctx, result)?.fork;
-        super::skill_park::emit_snapshot_for_names(&state, "fork_skill", vec![request.skill.0]);
+        super::skill_park::emit_snapshot_for_names(
+            &state,
+            "fork_skill",
+            vec![request.fork.skill.0],
+        );
         Ok(record)
     })
     .await

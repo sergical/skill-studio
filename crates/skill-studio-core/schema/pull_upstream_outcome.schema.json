@@ -72,6 +72,14 @@
         }
       ]
     },
+    "dotfiles_steps": {
+      "description": "Set when the skill changed and chezmoi keeps it: the commands that bring\nthe update into its source, and the templates to edit by hand.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "x-untrusted": true
+    },
     "message": {
       "description": "An already-current result, what `keep_mine` did, or a desktop editor error.",
       "type": [

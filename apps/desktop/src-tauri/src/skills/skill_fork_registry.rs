@@ -628,6 +628,7 @@ mod tests {
                 declared_ref: None,
                 base_commit: "a".repeat(40),
                 pulled_at: None,
+                linked: false,
             },
         );
         write_fork_registry(tmp.path(), &mut reg).unwrap();

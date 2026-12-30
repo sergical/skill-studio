@@ -143,8 +143,8 @@ impl ProcessSpawner for FakeNpxSpawner {
             std::fs::remove_file(&claude_link).ok();
             if self.clears_cli_agent_folders.load(Ordering::SeqCst) {
                 // A hand-written subset of the CLI's global agent folders, kept apart from
-                // `cli_removal_targets` so a wrong table cannot hide behind itself. The vibe
-                // folder moves with `VIBE_HOME`, as in the CLI, from the env the child gets:
+                // `cli_removal_targets` so a wrong table cannot hide behind itself. The hermes
+                // folder moves with `HERMES_HOME`, as in the CLI, from the env the child gets:
                 // what the process inherited, overlaid by `spec.env`.
                 let mut effective = self.inherited_env.lock().unwrap().clone();
                 for (key, value) in &spec.env {
@@ -153,21 +153,21 @@ impl ProcessSpawner for FakeNpxSpawner {
                         effective.push((key.clone(), value.clone()));
                     }
                 }
-                let vibe_home = effective
+                let hermes_home = effective
                     .iter()
-                    .find(|(k, _)| k == "VIBE_HOME")
-                    .map_or_else(|| cwd.join(".vibe"), |(_, v)| PathBuf::from(v));
-                // skills 1.8.1 clears Antigravity's config folder, independent of pi's home.
+                    .find(|(k, _)| k == "HERMES_HOME")
+                    .map_or_else(|| cwd.join(".hermes"), |(_, v)| PathBuf::from(v));
+                // skills 1.12.2 clears Antigravity's config folder, independent of pi's home.
                 let mut targets: Vec<PathBuf> = [
-                    ".cursor/skills",
-                    ".deepagents/agent/skills",
-                    ".gemini/skills",
+                    ".continue/skills",
+                    ".snowflake/cortex/skills",
+                    ".trae/skills",
                     ".gemini/config/skills",
                 ]
                 .iter()
                 .map(|folder| cwd.join(folder).join(&name))
                 .collect();
-                targets.push(vibe_home.join("skills").join(&name));
+                targets.push(hermes_home.join("skills").join(&name));
                 for target in targets {
                     match std::fs::symlink_metadata(&target) {
                         Ok(facts) if facts.is_dir() => std::fs::remove_dir_all(&target).unwrap(),
@@ -1578,22 +1578,22 @@ impl ProjectInstall {
     }
 }
 
-/// Flow: a skill-authoring project keeps its source in `skills/x`, and also has a skills.sh
-/// install of `x` under `.agents/skills`; the user removes the install.
+/// Flow: a project keeps its source in `data/skills/x`, and also has a skills.sh install of `x`
+/// under `.agents/skills`; the user removes the install.
 /// Expectation: the remove is refused with the folder named, the CLI never runs, and
-/// `skills/x` is still there.
-/// A failure here means skills CLI 1.7.0's project `rm -rf <project>/skills/x` deletes the
-/// author's source with no backup for Undo to restore.
+/// `data/skills/x` is still there.
+/// A failure here means the CLI can delete the author's source, which it takes for an `AstrBot`
+/// copy, with no backup for Undo to restore.
 #[test]
 fn project_skills_sh_remove_is_refused_when_the_cli_would_delete_a_real_skills_folder_or_names_the_lost_folder(
 ) {
     let fixture = project_install("remove_project_source_folder");
-    let source = fixture.project.join("skills").join("x");
+    let source = fixture.project.join("data/skills/x");
     write_skill_md(&source);
     fixture.assert_refused_naming(&source);
 }
 
-/// Flow: the project's `skills` folder is a link to `.agents/skills`, so `skills/x` is the
+/// Flow: the project's `agent` folder is a link to `.agents`, so `agent/skills/x` is the
 /// installed folder itself; the user removes the install.
 /// Expectation: the guard lets the remove through and the CLI runs.
 /// A failure here means the guard mistakes the removed folder for a second one and blocks the
@@ -1604,8 +1604,8 @@ fn project_skills_sh_remove_is_allowed_when_skills_is_a_link_to_the_installed_fo
 ) {
     let fixture = project_install("remove_project_skills_link");
     std::os::unix::fs::symlink(
-        fixture.project.join(".agents/skills"),
-        fixture.project.join("skills"),
+        fixture.project.join(".agents"),
+        fixture.project.join("agent"),
     )
     .unwrap();
     fixture
@@ -1614,7 +1614,7 @@ fn project_skills_sh_remove_is_allowed_when_skills_is_a_link_to_the_installed_fo
     assert!(!fixture.project.join(".agents/skills/x").exists());
 }
 
-/// Flow: the reverse layout, `.agents/skills` is a link to the project's `skills` folder.
+/// Flow: the reverse layout, `.agents` is a link to the project's `agent` folder.
 /// Expectation: the remove goes through.
 /// A failure here means the guard only tests one direction of the link.
 #[cfg(unix)]
@@ -1622,9 +1622,9 @@ fn project_skills_sh_remove_is_allowed_when_skills_is_a_link_to_the_installed_fo
 fn project_skills_sh_remove_is_allowed_when_the_installed_folder_is_reached_through_a_link_to_skills_or_names_the_false_refusal(
 ) {
     let fixture = project_install("remove_project_agents_link");
-    let agents_skills = fixture.project.join(".agents/skills");
-    std::fs::rename(&agents_skills, fixture.project.join("skills")).unwrap();
-    std::os::unix::fs::symlink(fixture.project.join("skills"), &agents_skills).unwrap();
+    let agents = fixture.project.join(".agents");
+    std::fs::rename(&agents, fixture.project.join("agent")).unwrap();
+    std::os::unix::fs::symlink(fixture.project.join("agent"), &agents).unwrap();
     fixture
         .remove_install()
         .expect("a folder that is the install itself must not block its removal");
@@ -1643,40 +1643,6 @@ fn project_skills_sh_remove_is_refused_when_an_eve_subagent_has_a_real_skill_fol
     fixture.assert_refused_naming(&subagent_skill);
 }
 
-/// Flow: a global skills.sh install of `x` and a real `~/agent/skills/x` folder (Eve's fallback
-/// for a global install); the user removes the global install.
-/// Expectation: the remove is refused with that folder named and the CLI never runs.
-/// A failure here means the CLI's `rm -rf ~/agent/skills/x` goes unchecked.
-#[test]
-fn global_skills_sh_remove_is_refused_when_the_cli_would_delete_a_real_home_agent_skills_folder_or_names_the_lost_folder(
-) {
-    let home = unique_temp_dir("remove_global_eve_folder");
-    std::fs::create_dir_all(&home).unwrap();
-    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
-    let rt = runtime_with(
-        &home,
-        Arc::new(RealFs::new()),
-        Some(spawner.clone() as Arc<dyn ProcessSpawner>),
-    );
-    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let folder = home.join("agent/skills/x");
-    write_skill_md(&folder);
-
-    let error = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id })
-        .expect_err("the remove must be refused");
-
-    assert!(
-        error.to_string().contains(&folder.display().to_string()),
-        "the refusal names {}, got: {error}",
-        folder.display()
-    );
-    assert!(folder.join("SKILL.md").exists(), "the folder survives");
-    assert!(
-        spawner.recorded.lock().unwrap().is_empty(),
-        "the CLI must not run"
-    );
-}
-
 /// Flow: an Eve project has a subagent folder named `Helper Bot` with a real `skills/x`; the
 /// user removes the project's skills.sh install of `x`.
 /// Expectation: the remove goes through, because the CLI looks for `helper-bot/skills/x`, a
@@ -1693,40 +1659,6 @@ fn project_skills_sh_remove_is_allowed_when_an_eve_subagent_folder_name_needs_sa
         .remove_install()
         .expect("the CLI never reaches `Helper Bot`, so the guard must not refuse");
     assert!(subagent_skill.join("SKILL.md").exists());
-}
-
-/// Flow: a global skills.sh install of `x` and a real `~/agent/subagents/helper-bot/skills/x`,
-/// which the CLI deletes when it runs in the home folder; the user removes the global install.
-/// Expectation: refused with that folder named, and the CLI never runs.
-/// A failure here means a global remove deletes an Eve subagent's skill with no backup.
-#[test]
-fn global_skills_sh_remove_is_refused_when_an_eve_subagent_under_home_has_a_real_skill_folder_or_names_the_lost_folder(
-) {
-    let home = unique_temp_dir("remove_global_eve_subagent");
-    std::fs::create_dir_all(&home).unwrap();
-    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
-    let rt = runtime_with(
-        &home,
-        Arc::new(RealFs::new()),
-        Some(spawner.clone() as Arc<dyn ProcessSpawner>),
-    );
-    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let folder = home.join("agent/subagents/helper-bot/skills/x");
-    write_skill_md(&folder);
-
-    let error = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id })
-        .expect_err("the remove must be refused");
-
-    assert!(
-        error.to_string().contains(&folder.display().to_string()),
-        "the refusal names {}, got: {error}",
-        folder.display()
-    );
-    assert!(folder.join("SKILL.md").exists(), "the folder survives");
-    assert!(
-        spawner.recorded.lock().unwrap().is_empty(),
-        "the CLI must not run"
-    );
 }
 
 /// Every file under `dir` as (relative path, bytes), sorted, so two folders compare byte for byte.
@@ -1748,11 +1680,13 @@ fn folder_bytes(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
     out
 }
 
-/// Flow: a global skills.sh install of `x`, plus a real folder `x` in `~/.cursor/skills` and in
-/// `~/.deepagents/agent/skills` (an agent folder Skill Studio does not scan), and a symlink in
-/// `~/.gemini/skills` that points outside `.agents/skills`. The user removes the install, the
+/// Flow: a global skills.sh install of `x`, plus a real folder `x` in `~/.continue/skills` and in
+/// `~/.snowflake/cortex/skills` (an agent folder Skill Studio does not scan), and a symlink in
+/// `~/.trae/skills` that points outside `.agents/skills`. The user removes the install, the
 /// CLI clears every agent folder, and the user then undoes the remove.
 /// Expectation: Undo restores both real folders byte for byte and the symlink with its target.
+/// Cursor reads the shared folder, so its own real copy stays, and a link to the removed folder
+/// that the CLI leaves in Grok's folder goes and comes back with Undo.
 /// A failure here means the CLI's `rm -rf` in agent folders Skill Studio does not back up
 /// loses the user's data for good.
 #[test]
@@ -1768,9 +1702,9 @@ fn undo_after_global_skills_sh_remove_restores_every_agent_folder_the_cli_cleare
         Some(spawner.clone() as Arc<dyn ProcessSpawner>),
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let cursor = home.join(".cursor/skills/x");
-    let deepagents = home.join(".deepagents/agent/skills/x");
-    for (folder, note) in [(&cursor, "cursor"), (&deepagents, "deepagents")] {
+    let continue_copy = home.join(".continue/skills/x");
+    let cortex = home.join(".snowflake/cortex/skills/x");
+    for (folder, note) in [(&continue_copy, "continue_copy"), (&cortex, "cortex")] {
         write_skill_md(folder);
         std::fs::create_dir_all(folder.join("notes")).unwrap();
         std::fs::write(
@@ -1781,21 +1715,31 @@ fn undo_after_global_skills_sh_remove_restores_every_agent_folder_the_cli_cleare
     }
     let elsewhere = home.join("elsewhere/x");
     write_skill_md(&elsewhere);
-    let gemini_link = home.join(".gemini/skills/x");
-    std::fs::create_dir_all(gemini_link.parent().unwrap()).unwrap();
-    std::os::unix::fs::symlink(&elsewhere, &gemini_link).unwrap();
-    let cursor_before = folder_bytes(&cursor);
-    let deepagents_before = folder_bytes(&deepagents);
+    let trae_link = home.join(".trae/skills/x");
+    std::fs::create_dir_all(trae_link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&elsewhere, &trae_link).unwrap();
+    let kept = home.join(".cursor/skills/x");
+    write_skill_md(&kept);
+    let left_link = home.join(".grok/skills/x");
+    std::fs::create_dir_all(left_link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../../.agents/skills/x", &left_link).unwrap();
+    let continue_copy_before = folder_bytes(&continue_copy);
+    let cortex_before = folder_bytes(&cortex);
 
     let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    assert!(!cursor.exists(), "the fake CLI clears the cursor folder");
     assert!(
-        !deepagents.exists(),
-        "the fake CLI clears the deepagents folder"
+        !continue_copy.exists(),
+        "the fake CLI clears the continue_copy folder"
     );
+    assert!(!cortex.exists(), "the fake CLI clears the cortex folder");
     assert!(
-        std::fs::symlink_metadata(&gemini_link).is_err(),
-        "the fake CLI clears the gemini link"
+        std::fs::symlink_metadata(&trae_link).is_err(),
+        "the fake CLI clears the trae link"
+    );
+    assert!(kept.join("SKILL.md").exists(), "Cursor's own copy stays");
+    assert!(
+        std::fs::symlink_metadata(&left_link).is_err(),
+        "a link to the removed folder must not stay behind"
     );
     ops::restore_event(
         &rt,
@@ -1807,23 +1751,24 @@ fn undo_after_global_skills_sh_remove_restores_every_agent_folder_the_cli_cleare
     )
     .unwrap();
 
-    assert_eq!(folder_bytes(&cursor), cursor_before, "cursor folder");
     assert_eq!(
-        folder_bytes(&deepagents),
-        deepagents_before,
-        "deepagents folder"
+        folder_bytes(&continue_copy),
+        continue_copy_before,
+        "continue_copy folder"
     );
+    assert_eq!(folder_bytes(&cortex), cortex_before, "cortex folder");
     assert_eq!(
-        std::fs::read_link(&gemini_link).ok().as_deref(),
+        std::fs::read_link(&trae_link).ok().as_deref(),
         Some(elsewhere.as_path()),
-        "gemini link"
+        "trae link"
     );
+    assert!(left_link.join("SKILL.md").exists(), "grok link");
 }
 
-/// Removing a skills.sh skill also clears Antigravity's 1.8.1 config folder.
+/// Removing a skills.sh skill also clears Antigravity's 1.12.2 config folder.
 /// Undo must restore that unscanned folder with its local notes.
 #[test]
-fn undo_after_remove_restores_antigravity_config_cleared_by_skills_1_8_1() {
+fn undo_after_remove_restores_antigravity_config_cleared_by_the_skills_cli() {
     let home = unique_temp_dir("remove_undo_antigravity_config");
     std::fs::create_dir_all(&home).unwrap();
     let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
@@ -1861,8 +1806,8 @@ fn undo_after_remove_restores_antigravity_config_cleared_by_skills_1_8_1() {
     );
 }
 
-/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.cursor/skills`. The user
-/// removes the install, then puts a new folder `x` in `~/.cursor/skills`, then undoes the remove.
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills`. The user
+/// removes the install, then puts a new folder `x` in `~/.continue/skills`, then undoes the remove.
 /// Expectation: Undo refuses without force and leaves the new folder as it is.
 /// A failure here means Undo overwrites work the user did after the remove.
 #[test]
@@ -1877,13 +1822,17 @@ fn undo_after_skills_sh_remove_refuses_to_overwrite_a_folder_added_since_unless_
         Some(spawner.clone() as Arc<dyn ProcessSpawner>),
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let cursor = home.join(".cursor/skills/x");
-    write_skill_md(&cursor);
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
 
     let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    std::fs::create_dir_all(&cursor).unwrap();
-    std::fs::write(cursor.join("replacement.txt"), "written after the remove\n").unwrap();
-    let replacement_before = folder_bytes(&cursor);
+    std::fs::create_dir_all(&continue_copy).unwrap();
+    std::fs::write(
+        continue_copy.join("replacement.txt"),
+        "written after the remove\n",
+    )
+    .unwrap();
+    let replacement_before = folder_bytes(&continue_copy);
 
     let result = ops::restore_event(
         &rt,
@@ -1896,40 +1845,40 @@ fn undo_after_skills_sh_remove_refuses_to_overwrite_a_folder_added_since_unless_
 
     assert!(result.is_err(), "Undo must refuse over a replacement");
     assert_eq!(
-        folder_bytes(&cursor),
+        folder_bytes(&continue_copy),
         replacement_before,
         "the replacement folder"
     );
 }
 
-/// Flow: the host process has `VIBE_HOME` set to a folder of its own, which holds a folder `x`,
-/// and `~/.vibe/skills` holds one too. The user removes a global skills.sh install of `x`.
-/// Expectation: the CLI gets its own env pinned, so it clears `~/.vibe/skills/x`, which was
-/// backed up, and leaves the `VIBE_HOME` folder alone.
+/// Flow: the host process has `HERMES_HOME` set to a folder of its own, which holds a folder `x`,
+/// and `~/.hermes/skills` holds one too. The user removes a global skills.sh install of `x`.
+/// Expectation: the CLI gets its own env pinned, so it clears `~/.hermes/skills/x`, which was
+/// backed up, and leaves the `HERMES_HOME` folder alone.
 /// A failure here means the CLI deletes a folder Skill Studio did not back up.
 #[test]
 fn skills_sh_remove_pins_the_cli_env_so_a_custom_agent_home_is_not_cleared() {
     let home = unique_temp_dir("remove_cli_env_pins");
     std::fs::create_dir_all(&home).unwrap();
-    let custom_vibe = home.join("custom-vibe");
+    let custom_hermes = home.join("custom-hermes");
     let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
     spawner.clear_cli_agent_folders();
-    spawner.inherit_env("VIBE_HOME", &custom_vibe);
+    spawner.inherit_env("HERMES_HOME", &custom_hermes);
     let rt = runtime_with(
         &home,
         Arc::new(RealFs::new()),
         Some(spawner.clone() as Arc<dyn ProcessSpawner>),
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let custom = custom_vibe.join("skills/x");
-    let default = home.join(".vibe/skills/x");
+    let custom = custom_hermes.join("skills/x");
+    let default = home.join(".hermes/skills/x");
     write_skill_md(&custom);
     write_skill_md(&default);
     let default_before = folder_bytes(&default);
 
     let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    assert!(custom.exists(), "the VIBE_HOME folder is not the CLI's");
-    assert!(!default.exists(), "the fake CLI clears ~/.vibe/skills/x");
+    assert!(custom.exists(), "the HERMES_HOME folder is not the CLI's");
+    assert!(!default.exists(), "the fake CLI clears ~/.hermes/skills/x");
     // The CLI reads its home from `$HOME`, so a `--home` run must not reach the user's real one.
     let env = spawner.recorded.lock().unwrap().last().unwrap().2.clone();
     assert!(
@@ -1946,10 +1895,10 @@ fn skills_sh_remove_pins_the_cli_env_so_a_custom_agent_home_is_not_cleared() {
     )
     .unwrap();
 
-    assert_eq!(folder_bytes(&default), default_before, "~/.vibe/skills/x");
+    assert_eq!(folder_bytes(&default), default_before, "~/.hermes/skills/x");
 }
 
-/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.cursor/skills` that holds
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills` that holds
 /// a symlink. The user removes the install.
 /// Expectation: the remove is refused before the CLI runs, naming the link, and nothing is
 /// deleted.
@@ -1966,9 +1915,9 @@ fn skills_sh_remove_is_refused_when_an_agent_folder_holds_a_nested_symlink() {
         Some(spawner.clone() as Arc<dyn ProcessSpawner>),
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let cursor = home.join(".cursor/skills/x");
-    write_skill_md(&cursor);
-    let link = cursor.join("shared");
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
+    let link = continue_copy.join("shared");
     std::os::unix::fs::symlink(home.join("elsewhere"), &link).unwrap();
 
     let err = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
@@ -1987,8 +1936,8 @@ fn skills_sh_remove_is_refused_when_an_agent_folder_holds_a_nested_symlink() {
     );
 }
 
-/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.cursor/skills`. The user
-/// removes the install, `~/.cursor/skills` then becomes read-only, and the user undoes the remove.
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills`. The user
+/// removes the install, `~/.continue/skills` then becomes read-only, and the user undoes the remove.
 /// Expectation: Undo fails naming the folder it could not put back, and does not count as done:
 /// once the cause is fixed, a forced Undo restores the folder.
 /// A failure here means Undo reports success while a folder the CLI deleted stays lost.
@@ -2006,22 +1955,31 @@ fn undo_after_skills_sh_remove_fails_naming_the_folder_it_could_not_put_back_and
         Some(spawner.clone() as Arc<dyn ProcessSpawner>),
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let cursor = home.join(".cursor/skills/x");
-    write_skill_md(&cursor);
-    let cursor_before = folder_bytes(&cursor);
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
+    let continue_copy_before = folder_bytes(&continue_copy);
     let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    let cursor_skills = home.join(".cursor/skills");
-    std::fs::set_permissions(&cursor_skills, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let continue_copy_skills = home.join(".continue/skills");
+    std::fs::set_permissions(
+        &continue_copy_skills,
+        std::fs::Permissions::from_mode(0o555),
+    )
+    .unwrap();
     let request = RestoreRequest {
         event_id: outcome.event_id,
         force: false,
     };
 
     let err = ops::restore_event(&rt, &ctx(), &request).unwrap_err();
-    std::fs::set_permissions(&cursor_skills, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(
+        &continue_copy_skills,
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
 
     assert!(
-        err.to_string().contains(&cursor.display().to_string()),
+        err.to_string()
+            .contains(&continue_copy.display().to_string()),
         "the error names the folder: {err}"
     );
     ops::restore_event(
@@ -2033,10 +1991,14 @@ fn undo_after_skills_sh_remove_fails_naming_the_folder_it_could_not_put_back_and
         },
     )
     .unwrap();
-    assert_eq!(folder_bytes(&cursor), cursor_before, "cursor folder");
+    assert_eq!(
+        folder_bytes(&continue_copy),
+        continue_copy_before,
+        "continue_copy folder"
+    );
 }
 
-/// Flow: `~/.cursor/skills` is a link to a folder outside the home, which holds a folder `x`.
+/// Flow: `~/.continue/skills` is a link to a folder outside the home, which holds a folder `x`.
 /// The user removes a global skills.sh install of `x`.
 /// Expectation: the remove is refused before the CLI runs, naming the folder, and nothing is
 /// deleted.
@@ -2055,13 +2017,13 @@ fn skills_sh_remove_is_refused_when_an_agent_folder_is_reached_through_a_link_ou
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
     write_skill_md(&outside.join("x"));
-    std::fs::create_dir_all(home.join(".cursor")).unwrap();
-    std::os::unix::fs::symlink(&outside, home.join(".cursor/skills")).unwrap();
+    std::fs::create_dir_all(home.join(".continue")).unwrap();
+    std::os::unix::fs::symlink(&outside, home.join(".continue/skills")).unwrap();
 
     let err = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
 
     assert!(
-        err.to_string().contains(".cursor/skills/x"),
+        err.to_string().contains(".continue/skills/x"),
         "the error names the folder: {err}"
     );
     assert!(outside.join("x").exists(), "the folder is untouched");
@@ -2072,8 +2034,8 @@ fn skills_sh_remove_is_refused_when_an_agent_folder_is_reached_through_a_link_ou
     std::fs::remove_dir_all(&outside).ok();
 }
 
-/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.cursor/skills`. The CLI
-/// deletes the folders, then exits nonzero. The user puts a new folder `x` in `~/.cursor/skills`
+/// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills`. The CLI
+/// deletes the folders, then exits nonzero. The user puts a new folder `x` in `~/.continue/skills`
 /// and undoes the remove.
 /// Expectation: the remove counts as done, since the skill is gone. Undo refuses without force
 /// and leaves the new folder as it is.
@@ -2091,14 +2053,18 @@ fn skills_sh_remove_is_done_when_the_cli_fails_after_deleting_and_undo_keeps_a_r
         Some(spawner.clone() as Arc<dyn ProcessSpawner>),
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
-    let cursor = home.join(".cursor/skills/x");
-    write_skill_md(&cursor);
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
 
     ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    assert!(!cursor.exists(), "the fake CLI deleted the folder");
-    std::fs::create_dir_all(&cursor).unwrap();
-    std::fs::write(cursor.join("replacement.txt"), "written after the remove\n").unwrap();
-    let replacement_before = folder_bytes(&cursor);
+    assert!(!continue_copy.exists(), "the fake CLI deleted the folder");
+    std::fs::create_dir_all(&continue_copy).unwrap();
+    std::fs::write(
+        continue_copy.join("replacement.txt"),
+        "written after the remove\n",
+    )
+    .unwrap();
+    let replacement_before = folder_bytes(&continue_copy);
     let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
     let event_id = events
         .iter()
@@ -2118,13 +2084,13 @@ fn skills_sh_remove_is_done_when_the_cli_fails_after_deleting_and_undo_keeps_a_r
 
     assert!(result.is_err(), "Undo must refuse over a recreated folder");
     assert_eq!(
-        folder_bytes(&cursor),
+        folder_bytes(&continue_copy),
         replacement_before,
         "the recreated folder"
     );
 }
 
-/// Flow: a global skills.sh install of `x` and a link `~/.gemini/skills/x` to a folder outside the
+/// Flow: a global skills.sh install of `x` and a link `~/.trae/skills/x` to a folder outside the
 /// home. The user removes the install.
 /// Expectation: the remove is refused before the CLI runs, naming the link, and nothing is
 /// deleted.
@@ -2143,17 +2109,17 @@ fn skills_sh_remove_is_refused_when_an_agent_link_points_out_of_the_scope() {
     );
     let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
     write_skill_md(&outside.join("x"));
-    std::fs::create_dir_all(home.join(".gemini/skills")).unwrap();
-    std::os::unix::fs::symlink(outside.join("x"), home.join(".gemini/skills/x")).unwrap();
+    std::fs::create_dir_all(home.join(".trae/skills")).unwrap();
+    std::os::unix::fs::symlink(outside.join("x"), home.join(".trae/skills/x")).unwrap();
 
     let err = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap_err();
 
     assert!(
-        err.to_string().contains(".gemini/skills/x"),
+        err.to_string().contains(".trae/skills/x"),
         "the error names the link: {err}"
     );
     assert!(
-        std::fs::symlink_metadata(home.join(".gemini/skills/x")).is_ok(),
+        std::fs::symlink_metadata(home.join(".trae/skills/x")).is_ok(),
         "the link is untouched"
     );
     assert!(
@@ -2218,13 +2184,13 @@ fn undo_of_a_forced_remove_restore_returns_secondary_replacement_bytes_or_leaves
     spawner.clear_cli_agent_folders();
     let rt = runtime_with(home, Arc::new(RealFs::new()), Some(spawner));
     let deployment_id = setup_owner_kind(&rt, home, LifecycleOwnerKind::SkillsSh, "x");
-    let cursor = home.join(".cursor/skills/x");
-    write_skill_md(&cursor);
-    std::fs::write(cursor.join("old.txt"), "before remove\n").unwrap();
+    let continue_copy = home.join(".continue/skills/x");
+    write_skill_md(&continue_copy);
+    std::fs::write(continue_copy.join("old.txt"), "before remove\n").unwrap();
     let removed = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
-    std::fs::create_dir_all(&cursor).unwrap();
-    std::fs::write(cursor.join("replacement.txt"), "after remove\n").unwrap();
-    let replacement = folder_bytes(&cursor);
+    std::fs::create_dir_all(&continue_copy).unwrap();
+    std::fs::write(continue_copy.join("replacement.txt"), "after remove\n").unwrap();
+    let replacement = folder_bytes(&continue_copy);
     let restored = ops::restore_event(
         &rt,
         &ctx(),
@@ -2234,7 +2200,7 @@ fn undo_of_a_forced_remove_restore_returns_secondary_replacement_bytes_or_leaves
         },
     )
     .unwrap();
-    assert!(cursor.join("old.txt").is_file());
+    assert!(continue_copy.join("old.txt").is_file());
     ops::restore_event(
         &rt,
         &ctx(),
@@ -2244,7 +2210,7 @@ fn undo_of_a_forced_remove_restore_returns_secondary_replacement_bytes_or_leaves
         },
     )
     .unwrap();
-    assert_eq!(folder_bytes(&cursor), replacement);
+    assert_eq!(folder_bytes(&continue_copy), replacement);
     assert!(!home.join(".agents/skills/x").exists());
 }
 

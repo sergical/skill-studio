@@ -87,7 +87,7 @@ use crate::ports::{
 /// Both run with the process cwd set to the project path for a
 /// project-scope update (`commands.rs`'s `run_update_skill`:
 /// `command.current_dir(project_path)`), the same fix `install`'s own
-/// `cli_args_and_cwd` carries for a project-scope install (`skills@1.8.1`
+/// `cli_args_and_cwd` carries for a project-scope install (`skills@1.12.2`
 /// has no `--cwd` flag). `skills update` without a scope flag means scope
 /// "both", so a project update names `--project` to leave the global copy of
 /// the same name alone.
@@ -1398,6 +1398,13 @@ fn prepare_update(
         may_move = own_skills_dotagents_may_move(rt, &req.scope, plan, &universal_root);
     }
     let replaced = replaced_folders(rt, req, &destination, &siblings);
+    // The CLI deletes these; an undo puts back each one that is gone.
+    let links = if req.method == InstallMethod::SkillsSh {
+        let name = crate::ops_remove::cli_sanitize_name(&req.skill.0);
+        crate::ops_remove::cli_shared_links(&rt.scope, fs, &req.scope, &name, &destination, &[])?
+    } else {
+        Vec::new()
+    };
     // Before the backup row, so a refusal writes nothing.
     refuse_changed_folders(rt, req, &replaced)?;
     let lock_row = lock_undo.as_ref().and_then(|lock| lock.previous.as_ref());
@@ -1419,7 +1426,12 @@ fn prepare_update(
         .entries
         .first()
         .and_then(|e| e.fingerprint.as_ref());
-    let mut inverse = crate::events::restore_backup_inverse(&destination, pre_fingerprint, None);
+    let mut inverse = crate::events::restore_backup_inverse_with_links(
+        &destination,
+        pre_fingerprint,
+        None,
+        &links,
+    );
     if let Some(lock) = &lock_undo {
         inverse["lock_row_undo"] = serde_json::json!(lock);
     }

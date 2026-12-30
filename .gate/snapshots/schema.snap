@@ -3326,6 +3326,10 @@
             "description": "RFC 3339 creation time.",
             "type": "string"
           },
+          "linked": {
+            "description": "True for a skill that no installer manages and that follows this repo.\n`origin_tool` then only says which kind of pack lists it, and Un-fork\nstops following instead of reinstalling.",
+            "type": "boolean"
+          },
           "origin_source": {
             "description": "The exact source string the owning CLI would reinstall from -\n`agents.lock`'s `source` for dotagents, the lock file's `source` for\nskills.sh.",
             "type": "string",
@@ -7479,6 +7483,14 @@
         "type": "array",
         "x-untrusted": true
       },
+      "dotfiles_steps": {
+        "description": "Set when the skill changed and chezmoi keeps it: the commands that bring\nthe update into its source, and the templates to edit by hand.",
+        "type": [
+          "string",
+          "null"
+        ],
+        "x-untrusted": true
+      },
       "draft": {
         "anyOf": [
           {
@@ -9866,15 +9878,22 @@
       }
     },
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "description": "The reinstall that can be undone to recover the user's editable copy.",
+    "description": "The change that can be undone to recover the user's editable copy.",
     "properties": {
       "event_id": {
         "$ref": "#/$defs/EventId",
         "description": "Activity event that can put the fork and local files back."
       },
       "owner": {
-        "$ref": "#/$defs/OriginTool",
-        "description": "The installer that manages the skill again."
+        "anyOf": [
+          {
+            "$ref": "#/$defs/OriginTool"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "The installer that manages the skill again. Absent for a skill that only\nfollowed a repo: it keeps its text and takes no more updates."
       },
       "skill": {
         "$ref": "#/$defs/SkillName",
@@ -9883,8 +9902,7 @@
     },
     "required": [
       "event_id",
-      "skill",
-      "owner"
+      "skill"
     ],
     "title": "UnforkOutcome",
     "type": "object"

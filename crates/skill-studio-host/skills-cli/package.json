@@ -2,6 +2,6 @@
   "name": "skill-studio-skills-cli",
   "private": true,
   "dependencies": {
-    "skills": "1.8.1"
+    "skills": "1.12.2"
   }
 }

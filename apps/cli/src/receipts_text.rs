@@ -670,6 +670,19 @@ pub(super) fn turned_on(
 }
 
 pub(super) fn forked(outcome: &ForkOutcome, view: &View<'_>) -> Receipt {
+    let fork = &outcome.fork;
+    if fork.linked {
+        let name = folder_name(&fork.skill_dir);
+        return Receipt::one(
+            format!(
+                "{name} now follows {} in {}, from {}. Your text is unchanged.\nTo get later changes: skill-studio fork pull {name}\n",
+                if fork.path == "." { "the root folder" } else { &fork.path },
+                fork.repo,
+                short(&fork.base_commit),
+            ),
+            Some(&outcome.event_id),
+        );
+    }
     Receipt::one(
         format!(
             "Forked {} from {}. Edit it here:\n  {}\n",
@@ -737,15 +750,21 @@ pub(super) fn pulled(outcome: &PullResult, view: &View<'_>) -> Receipt {
     {
         let _ = writeln!(text, "{message}");
     }
+    if let Some(steps) = &outcome.dotfiles_steps {
+        let _ = writeln!(text, "\n{steps}");
+    }
     Receipt::one(text, outcome.event_id.as_ref())
 }
 
 pub(super) fn unforked(outcome: &UnforkOutcome, _view: &View<'_>) -> Receipt {
+    let name = &outcome.skill.0;
     Receipt::one(
-        format!(
-            "Reinstalled {} from its original source. It is no longer a fork.\n",
-            outcome.skill.0
-        ),
+        match outcome.owner {
+            Some(_) => {
+                format!("Reinstalled {name} from its original source. It is no longer a fork.\n")
+            }
+            None => format!("{name} no longer follows a repo. Your text is unchanged.\n"),
+        },
         Some(&outcome.event_id),
     )
 }
