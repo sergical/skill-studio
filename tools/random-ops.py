@@ -246,9 +246,10 @@ class Sequence:
         shown = " ".join(args[:2])
         self.check_user_made(shown)
         events = sorted(event_ids(answer), reverse=True)
+        wrote = self.snapshot() != before
         if answer.get("status") != "ok" or not events or self.random.random() < 0.5:
             if answer.get("status") == "ok":
-                self.changed += bool(events)
+                self.changed += wrote
                 self.write_lock_rows()
             return
         for event in events:
@@ -256,7 +257,7 @@ class Sequence:
             if undone.get("status") != "ok":
                 raise RuleBroken(f"Undo of `{shown}` failed: {json.dumps(undone.get('errors'))}")
             self.check_user_made(f"undo of {shown}")
-        self.undone += 1
+        self.undone += wrote
         after = self.snapshot()
         if after != before:
             lines = [f"  {key}: {before.get(key, 'absent')[:60]} -> {after.get(key, 'absent')[:60]}"
