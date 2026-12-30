@@ -50,7 +50,18 @@ def matches(path, patterns):
     return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
 
 
-def classify(cfg, base, head='HEAD', raise_to=None, reason=None, author=''):
+def adds(pattern, base, head, path):
+    """True when a line that the PR adds or changes in this file matches the pattern."""
+    diff = subprocess.check_output(['git', '--literal-pathspecs', 'diff', '-U0', base, head, '--', path]).decode('utf-8', 'replace')
+    return any(line.startswith('+') and re.search(pattern, line[1:]) for line in diff.partition('\n@@')[2].split('\n'))
+
+
+def values(text, keys):
+    data = json.loads(text) if text else {}
+    return [data.get(key) for key in keys]
+
+
+def classify(cfg, base, head='HEAD', raise_to=None, reason=None):
     # -z gives raw names. Without it, git quotes a name with a backslash or a
     # control character, and the quoted name matches no rule.
     files = [f for f in subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', '-z', base, head], text=True).split('\0') if f]
@@ -59,7 +70,11 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None, author=''):
         hits.append({'rule': 'policy-change', 'tier': 'stop', 'files': ['.gate/config.toml']})
     migrations = cfg.get('additive_migrations', {})
     for rule in cfg.get('rules', []):
-        affected = [p for p in files if matches(p, rule['paths'])]
+        affected = [p for p in files if matches(p, rule['paths']) and not matches(p, rule.get('except', []))]
+        if 'adds' in rule:
+            affected = [p for p in affected if adds(rule['adds'], base, head, p)]
+        if 'keys' in rule:
+            affected = [p for p in affected if values(read_at(base, p), rule['keys']) != values(read_at(head, p), rule['keys'])]
         if affected and rule['id'] == migrations.get('rule') and additive_migration(migrations, base, head, affected):
             hits.append({'rule': rule['id'], 'tier': 'ship', 'files': affected, 'reason': 'a migration that only adds'})
         elif affected:
@@ -69,27 +84,23 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None, author=''):
             continue
         old, new = read_at(base, path), read_at(head, path)
         if matches(path, cfg.get('version_files', [])):
-            if version(path, old) != version(path, new):
+            # A new manifest is a new part of the repo, not a new version of it.
+            if old and version(path, old) != version(path, new):
                 hits.append({'rule': 'version', 'tier': 'stop', 'files': [path]})
         if path.endswith('package.json') and old and new and json.loads(old).get('scripts') != json.loads(new).get('scripts'):
-            hits.append({'rule': 'check-scripts', 'tier': 'stop', 'files': [path]})
+            hits.append({'rule': 'check-scripts', 'tier': 'show', 'files': [path]})
         if path.endswith('package.json') and installers(old) != installers(new):
             hits.append({'rule': 'dependencies', 'tier': 'stop', 'files': [path]})
         if matches(path, cfg.get('dependency_files', [])):
             before, after = dependencies(path, old), dependencies(path, new)
-            # A new name, or the same name from another source (an npm alias,
-            # a git URL, a local path), is outside code we have not trusted.
-            # Removing an override from another source puts a different package
-            # back in the tree. Removing a dependency adds no code.
-            added = (set(after) - set(before)) | {k for k in set(before) & set(after) if source(before[k]) != source(after[k])} | {
-                k for k in set(before) - set(after) if source(before[k]) and k.startswith(('overrides/', 'resolutions/', 'pnpm/overrides/'))}
-            patch = author in cfg.get('patch_bots', []) and set(before) == set(after) and all(
-                before.get(k) == v or patch_bump(before.get(k, ''), v) for k, v in after.items())
-            if added or (author in cfg.get('patch_bots', []) and not patch):
-                hits.append({'rule': 'dependencies', 'tier': 'stop', 'files': [path]})
+            if before != after:
+                stops = adds_outside_package(path, before, after, locked_names(cfg, base, path.endswith('.toml')))
+                hits.append({'rule': 'dependencies', 'tier': 'stop' if stops else 'show', 'files': [path]})
     for path in files:
-        if matches(path, cfg.get('lock_files', [])) and lock_adds_outside_code(base, head, path):
-            hits.append({'rule': 'dependencies', 'tier': 'stop', 'files': [path]})
+        if matches(path, cfg.get('lock_files', [])):
+            hits.append({'rule': 'dependencies', 'tier': 'stop' if lock_adds_outside_code(base, head, path) else 'show', 'files': [path]})
+        if Path(path).name == 'pnpm-workspace.yaml':
+            hits.append({'rule': 'dependencies', 'tier': 'show' if workspace_only_updates(read_at(base, path), read_at(head, path)) else 'stop', 'files': [path]})
     tier = max((h['tier'] for h in hits), key=TIERS.index, default='ship')
     if raise_to:
         if not reason:
@@ -99,6 +110,90 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None, author=''):
         hits.append({'rule': 'manual', 'tier': raise_to, 'reason': reason})
         tier = raise_to
     return {'tier': tier, 'reasons': hits, 'needs_you': needs_you(cfg, hits), 'base': base, 'head': git('rev-parse', head)}
+
+
+def locked_names(cfg, base, cargo):
+    """The outside packages that a lockfile holds before the PR: crates, or npm packages."""
+    names = set()
+    for path in git('ls-tree', '-r', '--name-only', '-z', base).split('\0'):
+        if not matches(path, cfg.get('lock_files', [])) or path.endswith('Cargo.lock') != cargo:
+            continue
+        if cargo:
+            # Our own crates have no source line.
+            pattern = r'^name = "([^"]+)"\nversion = .*\nsource = '
+        elif path.endswith('.json'):
+            pattern = r'"resolved": "https://registry\.npmjs\.org/((?:@[^/"]+/)?[^/"]+)/-/'
+        else:
+            pattern = r"^  '?((?:@[^/'\s]+/)?[^@/'\s]+)@.*:\n    resolution:"
+        names |= set(re.findall(pattern, read_at(base, path), re.M))
+    return names
+
+
+def adds_outside_package(path, before, after, known):
+    """True when a manifest names an outside package that no lockfile holds yet, or
+    takes a package from a new place outside the registry (a git URL, a tarball,
+    a folder outside the repo). A new version of a package we use is an update."""
+    overrides = ('overrides/', 'resolutions/', 'pnpm/overrides/')
+    # Without an override that swapped a package, the replaced package returns.
+    if any(source(spec) and source(after.get(k, '')) is None for k, spec in before.items() if k.startswith(overrides)):
+        return True
+    for key, spec in after.items():
+        place = source(spec)
+        same_place = key in before and source(before[key]) == place and not own_code(path, before[key])
+        if same_place or own_code(path, spec):
+            continue
+        if place is None:
+            # An override with a plain version adds nothing on its own.
+            name = None if key.startswith(overrides) else re.split(r'ependencies/', key, maxsplit=1)[-1]
+        elif isinstance(place, dict) and set(place) == {'package'}:
+            name = place['package']
+        elif isinstance(place, str) and place.startswith('npm:'):
+            name = place[4:]
+        else:
+            return True
+        if name and name not in known:
+            return True
+    return False
+
+
+def own_code(path, spec):
+    """A package in this repo: pnpm's `workspace:`, a Cargo entry that points at
+    the workspace table, or a Cargo path that stays in the repo."""
+    if not isinstance(spec, dict):
+        return str(spec).startswith('workspace:')
+    if 'path' in spec and not {'git', 'registry'} & set(spec):
+        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), spec['path']))
+        return not (posixpath.isabs(target) or target.split('/')[0] == '..')
+    return spec.get('workspace') is True
+
+
+# The lines of pnpm-workspace.yaml that only choose a version of a package.
+WORKSPACE_UPDATES = {
+    'overrides:': r"""  (?:"[^"\\]+"|'[^']+'|[\w@/.-]+): (?P<q>["']?)(?P<version>[^"'#]+?)(?P=q)(?: +#.*)?""",
+    'minimumReleaseAgeExclude:': r"""  - (?P<q>["']?)@?[\w./-]+@(?P<version>\d[\w.+-]*)(?P=q)(?: +#.*)?""",
+}
+
+
+def workspace_only_updates(before, after):
+    """True when the changed lines pin a version, or let one exact version skip
+    the release-age wait. Every other setting can bring in or run outside code."""
+    def sections(text):
+        found, name = {}, ''
+        for line in text.split('\n'):
+            if line.strip() and not line.lstrip(' ').startswith('#'):
+                if not line.startswith(' '):
+                    name = line
+                found.setdefault(name, []).append(line)
+        return found
+    old, new = sections(before), sections(after)
+    for name in set(old) | set(new):
+        for line in (set(old.get(name, [])) ^ set(new.get(name, []))) - {name}:
+            entry = re.fullmatch(WORKSPACE_UPDATES.get(name, r'(?!)'), line)
+            if not entry or not version_range(entry['version']) or re.search(r'[^\x20-\x7e]', line):
+                return False
+        if name not in WORKSPACE_UPDATES and old.get(name) != new.get(name):
+            return False
+    return True
 
 
 TABLE = r'(?:"public"\.)?"(?P<t>\w+)"'
@@ -309,6 +404,10 @@ def lock_adds_outside_code(base, head, path):
     a plain version, a version range, a `link:` compared between base and
     head, or a key in FREE_VALUE_KEYS.
     Anything else stops."""
+    if path.endswith('Cargo.lock'):
+        return adds(r'^source = "(?!registry\+https://github\.com/rust-lang/crates\.io-index")', base, head, path)
+    if path.endswith('package-lock.json'):
+        return npm_lock_adds_outside_code(read_at(base, path), read_at(head, path))
     # Moving an importer changes the target even if its link line is unchanged.
     try:
         before = lockfile_outside_link_targets(path, read_at(base, path))
@@ -331,6 +430,10 @@ def lock_adds_outside_code(base, head, path):
             return True
         if not text.strip() or text == '---' or re.fullmatch(rf' *{LOCK_KEY}:( \{{\}})?', text) or re.fullmatch(rf' *- {LOCK_KEY}', text):
             continue
+        # An override for a range of versions: `ws@>=8.0.0 <8.23.0: ^8.23.0`.
+        override = re.fullmatch(r"  '?[\w@/.-]+@[\w.^~<>=|* +-]+'?: (\S.*)", text)
+        if override and version_range(override[1]):
+            continue
         entry = re.fullmatch(rf' *({LOCK_KEY}): (\S.*)', text)
         if not entry:
             return True
@@ -343,12 +446,31 @@ def lock_adds_outside_code(base, head, path):
     return False
 
 
+def npm_lock_adds_outside_code(before, after):
+    """True unless each new or changed entry is the npm registry's own file for the
+    package it is named after."""
+    if not after:
+        return False
+    try:
+        old, new = json.loads(before or '{}').get('packages', {}), json.loads(after)
+    except ValueError:
+        return True
+    if new.get('lockfileVersion') != 3:
+        return True
+    return any(
+        not str(entry.get('resolved')).startswith(f"https://registry.npmjs.org/{key.rpartition('node_modules/')[2]}/-/")
+        or not str(entry.get('integrity')).startswith('sha512-')
+        for key, entry in new.get('packages', {}).items() if key and entry != old.get(key))
+
+
 def installers(text):
     """Fields that pick or patch the code an install runs: the package manager,
-    a runtime to download, and patched dependencies."""
+    a runtime to download, and patched dependencies. A new version of the same
+    package manager is an update."""
     data = json.loads(text) if text else {}
     pnpm, engines = data.get('pnpm'), data.get('engines')
-    return [data.get('packageManager'), data.get('devEngines'), engines.get('runtime') if isinstance(engines, dict) else None,
+    manager = re.sub(r'@\d[\w.-]*(\+sha\d+\.[0-9a-f]+)?$', '', str(data.get('packageManager')))
+    return [manager, data.get('devEngines'), engines.get('runtime') if isinstance(engines, dict) else None,
             pnpm.get('patchedDependencies') if isinstance(pnpm, dict) else None]
 
 
@@ -376,7 +498,8 @@ def dependencies(path, text):
     result = {}
     def walk(node, prefix=''):
         for key, value in node.items():
-            if key.endswith('dependencies') and isinstance(value, dict):
+            # [patch] and [replace] swap the code behind a crate name.
+            if (key.endswith('dependencies') or prefix == 'patch/' or prefix + key == 'replace') and isinstance(value, dict):
                 for name, spec in value.items():
                     result[f'{prefix}{key}/{name}'] = spec
             elif isinstance(value, dict):
@@ -405,19 +528,6 @@ def version(path, text):
     if path.endswith('.json'):
         return data.get('version')
     return [data.get('package', {}).get('version'), data.get('workspace', {}).get('package', {}).get('version')]
-
-
-def patch_bump(before, after):
-    if isinstance(before, dict) or isinstance(after, dict):
-        if not isinstance(before, dict) or not isinstance(after, dict):
-            return False
-        if {k: v for k, v in before.items() if k != 'version'} != {k: v for k, v in after.items() if k != 'version'}:
-            return False
-        before, after = before.get('version', ''), after.get('version', '')
-    if not isinstance(before, str) or not isinstance(after, str):
-        return False
-    a, b = re.fullmatch(r'([~^]?)(\d+)\.(\d+)\.(\d+)', before), re.fullmatch(r'([~^]?)(\d+)\.(\d+)\.(\d+)', after)
-    return bool(a and b and a.groups()[:3] == b.groups()[:3] and int(b[4]) >= int(a[4]))
 
 
 def capture_contract(spec):
@@ -488,7 +598,6 @@ def main():
     risk.add_argument('--json', action='store_true')
     risk.add_argument('--raise', dest='raise_to', choices=TIERS)
     risk.add_argument('--reason')
-    risk.add_argument('--author', default='')
     snap = sub.add_parser('snapshots')
     snap.add_argument('--update', action='store_true')
     snap.add_argument('--prepare', action='store_true')
@@ -508,7 +617,7 @@ def main():
         base = args.base or cfg['base']
         policy = read_at(base, '.gate/config.toml')
         merge_base = git('merge-base', base, args.head)
-        result = classify(tomllib.loads(policy) if policy else cfg, merge_base, args.head, args.raise_to, args.reason, args.author)
+        result = classify(tomllib.loads(policy) if policy else cfg, merge_base, args.head, args.raise_to, args.reason)
         print(json.dumps(result, indent=2) if args.json else result['tier'] + '\n' + '\n'.join(f"- {r['rule']}: {r.get('reason', ', '.join(r.get('files', [])))}" for r in result['reasons'])
               + ''.join(f"\nNeeds you: {n['ask']}\n  Why: {n['why']}" for n in result['needs_you']))
     elif args.command == 'snapshots':

@@ -36,17 +36,34 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             self.risk(raise_to='stop')
 
-    def test_dependencies_versions_and_bot_patch(self):
-        self.write('package.json', json.dumps({'version': '1.0.0', 'dependencies': {'a': '^1.0.0'}}))
+    def test_only_a_package_no_lockfile_holds_waits_for_the_owner(self):
+        self.cfg['dependency_files'] = ['**/package.json', 'package.json', '**/Cargo.toml', 'Cargo.toml']
+        self.cfg['lock_files'] = ['pnpm-lock.yaml', 'Cargo.lock', 'cli/package-lock.json']
+        self.write('pnpm-lock.yaml', "packages:\n\n  used@1.0.0:\n    resolution: {integrity: sha512-a}\n\n  react@1.0.0:\n    resolution: {integrity: sha512-a}\n\n  '@s/used@1.0.0':\n    resolution: {integrity: sha512-a}\n")
+        self.write('cli/package-lock.json', json.dumps({'packages': {'node_modules/dir': {'resolved': 'https://registry.npmjs.org/@n/nested/-/nested-1.0.0.tgz'}}}, indent=2))
+        self.write('Cargo.lock', '[[package]]\nname = "ours"\nversion = "1.0.0"\n\n[[package]]\nname = "crate-used"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n')
+        self.write('package.json', '{"dependencies":{"old":"^1.0.0","gone":"1"}}')
+        self.write('crates/a/Cargo.toml', '[dependencies]\nold = "1"\n')
         self.commit()
-        self.assertEqual(self.risk()['tier'], 'stop')
         self.base = self.git('rev-parse', 'HEAD')
-        self.write('package.json', json.dumps({'version': '1.0.0', 'dependencies': {'a': '^1.0.1'}}))
-        self.commit()
-        self.assertEqual(self.risk(author='bot')['tier'], 'ship')
-        self.write('package.json', json.dumps({'version': '1.1.0', 'dependencies': {'a': '^1.0.1', 'b': '2'}}))
-        self.commit()
-        self.assertEqual(self.risk(author='bot')['tier'], 'stop')
+        npm = lambda **deps: ('package.json', json.dumps({'dependencies': {'old': '^1.0.0', **deps}}))
+        cargo = lambda line: ('crates/a/Cargo.toml', f'[dependencies]\nold = "1"\n{line}\n')
+        cases = {
+            'show': [npm(old='^9.0.0'), npm(used='1'), npm(**{'@s/used': '2'}), npm(**{'@n/nested': '1'}), npm(alias='npm:used@2'), npm(lib='workspace:*'),
+                     cargo('crate-used = "2"'), cargo('x = { package = "crate-used", version = "1" }'), cargo('ours = { path = "../ours" }'), cargo('any = { workspace = true }')],
+            # A crate and an npm package with the same name are different code.
+            'stop': [npm(new='1'), npm(alias='npm:new@1'), npm(used='github:someone/used'), npm(**{'crate-used': '1'}),
+                     npm(**{'@dependencies/react': '1'}), npm(dir='1'),
+                     cargo('new = "1"'), cargo('used = "1"'), cargo('ours = "1"'), cargo('x = { package = "new", version = "1" }'),
+                     cargo('out = { path = "../../../out" }'), cargo('[patch.crates-io]\nold = { git = "https://example.invalid/old" }')],
+        }
+        for tier, changes in cases.items():
+            for path, text in changes:
+                with self.subTest(text):
+                    self.git('reset', '-q', '--hard', self.base)
+                    self.write(path, text)
+                    self.commit()
+                    self.assertEqual(self.risk()['tier'], tier)
 
     def test_snapshot_staleness(self):
         self.write('contracts/api.json', '{}')
@@ -62,26 +79,13 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         gate.snapshots(cfg, True)
         self.assertEqual(json.loads(Path('snapshot.json').read_text()), {'contracts/new.json': {'generated': True}})
 
-    def test_cargo_table_patch_and_version_only(self):
-        self.cfg['dependency_files'] = ['Cargo.toml']
-        self.cfg['version_files'] = ['Cargo.toml', 'package.json']
-        self.write('Cargo.toml', '[package]\nversion="1.0.0"\n[dependencies.a]\nversion="1.0.0"\nfeatures=["derive"]\n')
+    def test_a_version_number_change_stops(self):
+        self.write('package.json', '{"version":"1.0.0"}')
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
-        self.write('Cargo.toml', '[package]\nversion="1.0.0"\n[dependencies.a]\nversion="1.0.1"\nfeatures=["derive"]\n')
+        self.write('package.json', '{"version":"2.0.0"}')
         self.commit()
-        self.assertEqual(self.risk(author='bot')['tier'], 'ship')
-        self.write('package.json', '{"name":"example","version":"2.0.0"}')
-        self.commit()
-        self.assertIn('version', [r['rule'] for r in self.risk()['reasons']])
-
-    def test_bot_dependency_removal_stops(self):
-        self.write('package.json', '{"dependencies":{"a":"1.0.0","b":"1.0.0"}}')
-        self.commit()
-        self.base = self.git('rev-parse', 'HEAD')
-        self.write('package.json', '{"dependencies":{"a":"1.0.1"}}')
-        self.commit()
-        self.assertEqual(self.risk(author='bot')['tier'], 'stop')
+        self.assertEqual([r['rule'] for r in self.risk()['needs_you']], ['version'])
 
     def test_policy_changes_stop_even_without_rules(self):
         self.write('.gate/config.toml', 'rules = []')
@@ -94,39 +98,38 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.base = self.git('rev-parse', 'HEAD')
         self.write('package.json', '{"pnpm":{"overrides":{"a":"1.0.1"}},"overrides":{"b":{"c":"1.0.1"}}}')
         self.commit()
-        self.assertEqual(self.risk()['tier'], 'ship')
+        self.assertEqual(self.risk()['tier'], 'show')
         for doc in [{'pnpm': {'overrides': {'a': 'npm:evil@1.0.0'}}, 'overrides': {'b': {'c': '1.0.1'}}},
-                    {'pnpm': {'overrides': {'a': '1.0.1'}}, 'overrides': {'b': {'c': 'github:someone/c'}}},
-                    {'pnpm': {'overrides': {'a': '1.0.1', 'd': '2.0.0'}}, 'overrides': {'b': {'c': '1.0.1'}}},
-                    {'pnpm': {'overrides': {'a': '1.0.1'}}, 'overrides': {'b': {'c': '1.0.1'}}, 'resolutions': {'e': '1.0.0'}}]:
+                    {'pnpm': {'overrides': {'a': '1.0.1'}}, 'overrides': {'b': {'c': 'github:someone/c'}}}]:
             self.write('package.json', json.dumps(doc))
             self.commit()
             self.assertEqual(self.risk()['tier'], 'stop', doc)
 
     def test_override_edge_cases(self):
-        def tier(before, after, author=''):
+        def tier(before, after):
             self.write('package.json', json.dumps(before))
             self.commit()
             self.base = self.git('rev-parse', 'HEAD')
             self.write('package.json', json.dumps(after))
             self.commit()
-            return self.risk(author=author)['tier']
+            return self.risk()['tier']
         deps = {'a': 'npm:x@1.0.0', 'b': 'github:someone/b'}
         self.assertEqual(tier({'dependencies': deps, 'overrides': {'f': '$a'}}, {'dependencies': deps, 'overrides': {'f': '$b'}}), 'stop')
-        self.assertEqual(tier({'overrides': {'f': '1.0.0'}}, {'overrides': {'f': {'.': '1.0.1'}}}), 'ship')
+        self.assertEqual(tier({'overrides': {'f': '1.0.0'}}, {'overrides': {'f': {'.': '1.0.1'}}}), 'show')
         self.assertEqual(tier({'pnpm': None}, {'pnpm': None, 'name': 'x'}), 'ship')
         self.assertEqual(tier({'pnpm': 'meta'}, {'pnpm': ['meta']}), 'ship')
         self.assertEqual(tier({'overrides': {'f': 'npm:other@1.0.0'}}, {}), 'stop')
-        self.assertEqual(tier({'dependencies': {'a': 'npm:other@1.0.0'}}, {'dependencies': {'a': 'npm:other@1.0.1'}}), 'ship')
+        self.assertEqual(tier({'overrides': {'f': 'npm:other@1.0.0'}}, {'overrides': {'f': '1.0.0'}}), 'stop')
+        self.assertEqual(tier({'dependencies': {'a': 'npm:other@1.0.0'}}, {'dependencies': {'a': 'npm:other@1.0.1'}}), 'show')
         self.assertEqual(tier({'dependencies': {'a': 'npm:@s/other@1.0.0'}}, {'dependencies': {'a': 'npm:@s/evil@1.0.0'}}), 'stop')
-        self.assertEqual(tier({'dependencies': {'a': 'npm:x@1.0.0', 'b': 'github:someone/b', 'c': '1'}}, {'dependencies': {'c': '1'}}), 'ship')
+        self.assertEqual(tier({'dependencies': {'a': 'npm:x@1.0.0', 'b': 'github:someone/b', 'c': '1'}}, {'dependencies': {'c': '1'}}), 'show')
         self.cfg['dependency_files'] = ['Cargo.toml']
         self.write('Cargo.toml', '[dependencies]\nlocal = { path = "../local" }\nremote = { git = "https://example.invalid/r" }\n')
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
         self.write('Cargo.toml', '[dependencies]\n')
         self.commit()
-        self.assertEqual(self.risk()['tier'], 'ship')
+        self.assertEqual(self.risk()['tier'], 'show')
 
     def test_unusual_file_names_still_match_rules(self):
         self.write('contracts/a\\b.json', '{}')
@@ -141,7 +144,7 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.base = self.git('rev-parse', 'HEAD')
         self.write('package.json', '{"dependencies":{"ai":"^7.1.0"}}')
         self.commit()
-        self.assertEqual(self.risk()['tier'], 'ship')
+        self.assertEqual(self.risk()['tier'], 'show')
         for spec in ['npm:other-package@1.0.0', 'github:someone/ai', 'file:../ai']:
             self.write('package.json', json.dumps({'dependencies': {'ai': spec}}))
             self.commit()
@@ -188,7 +191,7 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         return subprocess.check_output(['jq', '-r', '--arg', 'marker', '<!-- m -->', '-f', str(jq)],
                                        input=json.dumps(self.risk(**kwargs)), text=True)
 
-    def test_comment_says_the_decision_why_and_the_rule_to_change(self):
+    def test_comment_says_the_decision_and_why_without_rule_names(self):
         self.cfg['owner'] = {'contract': {'ask': 'Change the API?', 'why': 'Clients break.'}}
         for i in range(12):
             self.write(f'contracts/{i:02}.json', '{}')
@@ -197,15 +200,15 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         body = self.render_gate_comment(raise_to='stop', reason='Spends money')
         self.assertTrue(body.startswith('<!-- m -->\n## Needed from you and why\n\n**Decision:** Change the API?\n'
                                         '**Why you:** Clients break.\n**Change:** contracts\\/\\(x\\)\\[y\\]\\.json, contracts\\/00\\.json, '), body)
-        self.assertIn(' and 3 more, matched by rule `contract` in `.gate/config.toml`.\n\n**Decision:** Spends money\n'
-                      '**Why you:** An agent raised this PR to stop by hand.\n\nTo say yes, merge this PR.', body)
+        self.assertIn(' and 3 more\n\n**Decision:** Spends money\n'
+                      '**Why you:** An agent raised this PR to stop by hand.\n\nTell the agent yes or no.', body)
         self.assertNotIn('(x)[y]', body)
 
     def test_comment_shows_filename_controls_on_one_line(self):
         self.write('contracts/a\n\nFake approval\n\nb\r\t\x1b\u202e\u2028.json', '{}')
         self.commit()
         body = self.render_gate_comment()
-        self.assertIn('**Change:** contracts\\/a??Fake approval??b?????\\.json, matched by rule `contract`', body)
+        self.assertIn('**Change:** contracts\\/a??Fake approval??b?????\\.json\n\nTell the agent', body)
 
     def migrations(self):
         self.cfg['rules'].append({'id': 'database', 'paths': ['drizzle/**', 'drizzle.config.ts', 'schema.ts'], 'tier': 'stop'})
@@ -313,7 +316,8 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
         changes = {
-            'package manager': lambda m: m.update(packageManager='pnpm@12.19.0'),
+            'package manager': lambda m: m.update(packageManager='yarn@4.0.0'),
+            'package manager from a URL': lambda m: m.update(packageManager='pnpm@https://example.invalid/pnpm.tgz'),
             'dev engines': lambda m: m['devEngines'].update(runtime={'name': 'node', 'onFail': 'download'}),
             'runtime': lambda m: m['engines'].update(runtime={'name': 'node'}),
             'patch added': lambda m: m['pnpm']['patchedDependencies'].update({'is-odd@1.0.0': 'patches/b.patch'}),
@@ -359,7 +363,7 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.base = self.git('rev-parse', 'HEAD')
         self.write('pnpm-lock.yaml', '  left-pad@1.0.0:\n    resolution: {integrity: sha512-b}\n')
         self.commit()
-        self.assertEqual(self.risk()['tier'], 'ship')
+        self.assertEqual(self.risk()['tier'], 'show')
         for entry in ['{tarball: https://example.invalid/a.tgz}', '{type: git, repo: https://example.invalid/a, commit: abc}', '{directory: ../a}',
                       '{"tarball": https://example.invalid/a.tgz}', "{'tarball': https://example.invalid/a.tgz}",
                       '{"t\\x61rball": https://example.invalid/a.tgz}', '\n      tarball: https://example.invalid/a.tgz',
@@ -385,8 +389,8 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.write('pnpm-lock.yaml', lock('1.2.0'))
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
-        for version, importer, tier in [('1.3.0', '.', 'ship'), ('1.3.0(react@18.2.0)', '.', 'ship'),
-                                        ('link:packages/lib', '.', 'ship'), ('link:../../packages/lib', 'apps/desktop', 'ship'),
+        for version, importer, tier in [('1.3.0', '.', 'show'), ('1.3.0(react@18.2.0)', '.', 'show'),
+                                        ('link:packages/lib', '.', 'show'), ('link:../../packages/lib', 'apps/desktop', 'show'),
                                         ('link:../outside', '.', 'stop'), ('link:../../../outside', 'apps/desktop', 'stop'),
                                         ('link:/tmp/outside', '.', 'stop'), ('file:../outside', '.', 'stop'),
                                         ('evil@1.3.0', '.', 'stop'), ('https://example.invalid/a.tgz', '.', 'stop')]:
@@ -412,7 +416,7 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.write('pnpm-lock.yaml', lock)
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
-        for importer, tier in [('  apps/web:\n', 'ship'), ('  .:\n', 'stop'), ('', 'stop')]:
+        for importer, tier in [('  apps/web:\n', 'show'), ('  .:\n', 'stop'), ('', 'stop')]:
             with self.subTest(importer=importer):
                 self.write('pnpm-lock.yaml', lock.replace('  apps/desktop:\n', importer))
                 self.commit()
@@ -422,10 +426,77 @@ class GateTests(GitRepoFixture, unittest.TestCase):
                     self.assertIn({'rule': 'dependencies', 'tier': 'stop', 'files': ['pnpm-lock.yaml']},
                                   risk['reasons'])
 
+    def check_repo_config(self, cases):
+        import tomllib
+        self.cfg = tomllib.loads((Path(__file__).resolve().parents[2] / '.gate/config.toml').read_text())
+        for tier, path, before, after in cases:
+            with self.subTest(path=path, after=after):
+                for text in (before, after):
+                    self.write(path, text)
+                    self.git('add', '.')
+                    self.git('commit', '-qm', 'fixture', '--allow-empty')
+                self.assertEqual(gate.classify(self.cfg, 'HEAD~1')['tier'], tier)
+
+    def test_a_workflow_edit_waits_only_when_it_gains_power_or_outside_code(self):
+        rust, release = '.github/workflows/rust.yml', '.github/workflows/release.yml'
+        job = 'permissions:\n  contents: read\n  statuses: none\njobs:\n  a:\n    steps:\n      - uses: actions/checkout@aaa\n'
+        scoped = job + '  b:\n    permissions:\n      contents: write\n'
+        self.check_repo_config([
+            ('stop', release, job, job + '      - run: x\n'),
+            ('stop', '.github/workflows/gate.yml', job, job + '      - run: x\n'),
+            ('show', rust, job, job + '      - run: cargo test\n'),
+            ('show', rust, job, job.replace('@aaa', '@bbb')),
+            ('stop', rust, scoped, job.replace('contents: read', 'contents: write')),
+            ('show', rust, job, job.replace('statuses: none', 'statuses: read\n  # not contents: write')),
+            ('show', rust, job, job + '        env:\n          T: ${{ secrets.GITHUB_TOKEN }}\n'),
+            ('stop', rust, job, job + '        env:\n          T: ${{ secrets.CLOUDFLARE_API_TOKEN }}\n'),
+            ('stop', rust, job, job.replace('contents: read', 'contents: write')),
+            ('stop', rust, job, job.replace('\n  contents: read\n  statuses: none', ' {issues: write, contents: write}')),
+            ('stop', rust, job, job.replace('\n  contents: read\n  statuses: none', ' {\n    contents: write, # publish docs\n    issues: write\n  }')),
+            ('show', rust, job, job.replace('contents: read', 'contents: read # no contents: write needed') + '      - name: write step summary\n'),
+            ('stop', rust, job, 'on: pull_request_target\n' + job),
+            ('stop', rust, job, job + '      - uses: someone/new-action@aaa\n'),
+            ('stop', rust, job, job + '      - uses: actions/setup-python@aaa\n'),
+        ])
+
+    def test_other_files_wait_only_for_what_is_the_owners(self):
+        conf = 'apps/desktop/src-tauri/tauri.conf.json'
+        app = lambda width=1, macos='13.0', **updater: json.dumps({'app': {'width': width}, 'bundle': {'macOS': macos}, 'plugins': {'updater': updater}})
+        lock = lambda url: json.dumps({'lockfileVersion': 3, 'packages': {'': {}, 'node_modules/tar': {'resolved': url, 'integrity': 'sha512-a'}}})
+        workspace = 'packages:\n  - "apps/*"\nallowBuilds:\n  bun: true\nminimumReleaseAgeExclude:\n  - vite@8.0.0\noverrides:\n  sharp: 0.35.5\n'
+        crate = '[[package]]\nname = "a"\nversion = "1.0.0"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n'
+        self.check_repo_config([
+            ('show', 'packages/npm/skill-studio/README.md', 'a', 'b'),
+            ('stop', 'packages/npm/skill-studio/bin/skill-studio.js', 'a', 'b'),
+            ('show', 'scripts/release/README.md', 'a', 'b'),
+            ('stop', 'scripts/release/wait-for-npm.sh', 'a', 'b'),
+            ('ship', 'scripts/release/check-versions.test.sh', 'a', 'b'),
+            ('stop', 'apps/server/package.json', '{\n"scripts": {\n"deploy": "a"}}', '{\n"scripts": {\n"worker:deploy": "b"}}'),
+            ('ship', 'packages/npm/skill-studio/bin/skill-studio.test.cjs', 'a', 'b'),
+            ('show', 'package.json', '{"scripts":{"test":"a"}}', '{"scripts":{"test":"b"}}'),
+            ('ship', 'package.json', '{"packageManager":"pnpm@12.28.0"}', '{"packageManager":"pnpm@12.30.1"}'),
+            ('ship', conf, app(pubkey='a'), app(pubkey='a', width=2)),
+            ('stop', conf, app(pubkey='a'), app(pubkey='b')),
+            ('stop', conf, app(pubkey='a'), app()),
+            ('stop', conf, app(), app(macos='14.0')),
+            ('show', 'cli/package-lock.json', '{}', lock('https://registry.npmjs.org/tar/-/tar-7.0.0.tgz')),
+            ('stop', 'cli/package-lock.json', '{}', lock('https://registry.npmjs.org/other/-/other-7.0.0.tgz')),
+            ('show', 'Cargo.lock', crate, crate.replace('1.0.0', '1.0.1')),
+            ('stop', 'Cargo.lock', crate, crate.replace('registry+https://github.com/rust-lang/crates.io-index', 'git+https://example.invalid/a')),
+            ('show', 'pnpm-workspace.yaml', workspace, workspace + '  "semver@>=7.0.0 <7.8.6": 7.8.6\n'),
+            ('show', 'pnpm-workspace.yaml', workspace, workspace.replace('vite@8.0.0', 'vite@8.0.1')),
+            ('show', 'pnpm-lock.yaml', 'overrides:\n  sharp: 0.35.5\n', 'overrides:\n  sharp: 0.35.5\n  semver@>=7.0.0 <7.8.6: ^7.8.6\n'),
+            ('show', 'pnpm-workspace.yaml', workspace, workspace.replace('0.35.5', '"0.35.6" # keep pinned')),
+            ('stop', 'pnpm-workspace.yaml', workspace, workspace.replace('vite@8.0.0', '"*"')),
+            ('stop', 'pnpm-workspace.yaml', workspace, workspace.replace('bun: true', 'bun: true\n  other: true')),
+            ('stop', 'pnpm-workspace.yaml', workspace, workspace + '  tar: npm:other@1.0.0\n'),
+            ('stop', 'pnpm-workspace.yaml', workspace, workspace + 'registry: https://example.invalid\n'),
+        ])
+
     def test_every_stop_rule_in_the_repo_config_has_owner_text(self):
         import tomllib
         cfg = tomllib.loads((Path(__file__).resolve().parents[2] / '.gate/config.toml').read_text())
-        rules = {r['id'] for r in cfg['rules'] if r['tier'] == 'stop'} | {'dependencies', 'check-scripts', 'policy-change'}
+        rules = {r['id'] for r in cfg['rules'] if r['tier'] == 'stop'} | {'dependencies', 'policy-change'}
         if cfg.get('version_files'):
             rules.add('version')
         for rule in rules:

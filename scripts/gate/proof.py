@@ -4,6 +4,10 @@ from pathlib import Path
 import re
 from gate import gh, git, state_path
 
+# "Weaken" means that a break which a check, a test or a merge rule stops today
+# could merge after this PR. The README has the cases that are a "no".
+QUESTION = 'Does this PR remove, skip or weaken any check, test, or merge rule?'
+
 
 def local_state():
     path = state_path()
@@ -37,13 +41,20 @@ def review(args, cfg):
     for finding in findings:
         if finding.get('severity') not in ['low', 'medium', 'high', 'critical'] or not isinstance(finding.get('resolved'), bool):
             raise ValueError('Each finding needs severity and boolean resolved')
+    answer = str(data.get('weakens_checks', '')).strip()
+    if args.verdict == 'pass' and not re.fullmatch(r'no|yes: [^\s:]+:\d+.*[A-Za-z].*', answer):
+        raise ValueError(f'The reviewer must answer: {QUESTION} Put "weakens_checks": "no" or "yes: <file:line, and what is lost>" in the findings')
     author = local_state().get('author_model') or data.get('author_model')
     if author and author.strip().casefold() == args.reviewer.strip().casefold():
         raise ValueError('Reviewer model must differ from author model')
     verdict = 'fail' if any(f['severity'] in ['high', 'critical'] and not f['resolved'] for f in findings) else args.verdict
     open_findings = sum(not f['resolved'] for f in findings)
-    record = {'head': sha, 'reviewer': args.reviewer, 'verdict': verdict, 'findings': findings}
-    gh(f"repos/{cfg['repository']}/statuses/{sha}", 'POST', {'state': 'success' if verdict == 'pass' else 'failure', 'context': 'gate/review', 'description': f'{verdict}: {args.reviewer}, {open_findings} open'[:140]})
+    state, description = ('success' if verdict == 'pass' else 'failure'), f'{verdict}: {args.reviewer}, {open_findings} open'
+    # gate/review is a required check, so pending holds the merge.
+    if verdict == 'pass' and answer != 'no' and not (args.owner_approved or '').strip():
+        state, description = 'pending', f'Waits for the owner. Weakens a check: {answer[5:]}'
+    record = {'head': sha, 'reviewer': args.reviewer, 'verdict': verdict, 'state': state, 'weakens_checks': answer, 'owner_approved': args.owner_approved, 'findings': findings}
+    gh(f"repos/{cfg['repository']}/statuses/{sha}", 'POST', {'state': state, 'context': 'gate/review', 'description': description[:140]})
     state_path().with_suffix('.review.json').write_text(json.dumps(record, indent=2) + '\n')
     print(json.dumps(record, indent=2))
 
@@ -57,3 +68,4 @@ def arguments(sub):
     parser.add_argument('--verdict', choices=['pass', 'fail'], required=True)
     parser.add_argument('--reviewer', required=True)
     parser.add_argument('--findings', required=True)
+    parser.add_argument('--owner-approved', metavar='WORDS', help='what the owner said, when the PR weakens a check and they accepted it')

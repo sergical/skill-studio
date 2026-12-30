@@ -21,7 +21,7 @@ class GitRepoFixture:
         self.write('code.txt', 'before')
         self.commit()
         self.base = self.git('rev-parse', 'HEAD')
-        self.cfg = {'rules': [{'id': 'contract', 'paths': ['contracts/**'], 'tier': 'stop'}], 'dependency_files': ['package.json'], 'version_files': ['package.json'], 'patch_bots': ['bot']}
+        self.cfg = {'rules': [{'id': 'contract', 'paths': ['contracts/**'], 'tier': 'stop'}], 'dependency_files': ['package.json'], 'version_files': ['package.json']}
 
     def tearDown(self):
         os.chdir(self.previous)
