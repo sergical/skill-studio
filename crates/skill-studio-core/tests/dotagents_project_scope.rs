@@ -179,19 +179,21 @@ fn outdated_resolves_a_project_dotagents_skill_against_its_own_root_lock_or_repo
     assert_eq!(record.installed_commit.as_deref(), Some("old"));
 }
 
-/// Flow: `outdated`, then the update command it ends with, for a skill that
-/// `agents.toml` keeps on the release tag `v1`.
-/// Expectation: the skill is listed as pinned, and one with no pin is not.
-/// Failure means the printed command installs the same tag again, and
-/// `outdated` lists the skill forever.
+/// Flow: `outdated` for a skill whose own `agents.toml` row has a `ref`.
+/// Expectation: on the release tag `v1`, which has nothing newer, the skill is
+/// up to date. Pinned to the installed commit, it has the default branch's
+/// update, and an update by name can give it.
+/// Failure means `outdated` lists a skill on a tag forever, or sends the
+/// person to edit a pin that the update moves itself.
 #[test]
-fn outdated_names_a_skill_on_a_release_tag_as_pinned_and_not_as_one_to_update_by_name() {
-    let pinned = |manifest: &[u8]| {
+fn outdated_compares_a_skill_with_its_own_tag_and_a_commit_pin_with_the_default_branch() {
+    let alpha = |pin: &str, installed: &str| {
+        let manifest = [MANIFEST, format!("ref = \"{pin}\"\n").as_bytes()].concat();
         let fs = project_with_alpha()
-            .file("/home/proj/agents.toml", manifest)
-            .file("/home/proj/agents.lock", &lock_pinned_at("old"))
+            .file("/home/proj/agents.toml", &manifest)
+            .file("/home/proj/agents.lock", &lock_pinned_at(installed))
             .build_fs();
-        ops::outdated(
+        let report = ops::outdated(
             &runtime(Arc::new(fs)),
             &ctx(),
             &ScanRequest::default(),
@@ -199,11 +201,13 @@ fn outdated_names_a_skill_on_a_release_tag_as_pinned_and_not_as_one_to_update_by
             &NewerCommitLookup,
             &UnusedPluginLookup,
         )
-        .expect("outdated")
-        .updated_elsewhere
-        .remove("alpha")
+        .expect("outdated");
+        (
+            report.records["alpha"].currency,
+            report.updated_elsewhere.contains_key("alpha"),
+        )
     };
-    let on_tag = [MANIFEST, b"ref = \"v1\"\n"].concat();
-    assert_eq!(pinned(&on_tag), Some(ops::UpdatedElsewhere::Pinned));
-    assert_eq!(pinned(MANIFEST), None);
+    let commit = "a".repeat(40);
+    assert_eq!(alpha("v1", "old"), (Currency::UpToDate, false));
+    assert_eq!(alpha(&commit, &commit), (Currency::UpdateAvailable, false));
 }

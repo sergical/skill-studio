@@ -1133,18 +1133,18 @@ mod tests {
             .unwrap();
         }
         // "wildcard" has an agents.lock row but no `[[skills]]` row selects
-        // it, so `dotagents install` would not update it. "pinned" is declared with a `ref`
-        // (needs a `latest_commit` from "Check for updates" before it can update).
+        // it, so `dotagents install` would not update it. "pinned" is declared with a commit
+        // as its `ref` (needs a `latest_commit` from "Check for updates" before it can update).
         std::fs::write(
             agents_dir.join("agents.toml"),
-            "[[skills]]\nname = \"declared\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"pinned\"\nsource = \"o/r\"\nref = \"deadbeef\"\n\n[[skills]]\nname = \"adopted\"\nsource = \"path:skills/adopted\"\n",
+            format!("[[skills]]\nname = \"declared\"\nsource = \"o/r\"\n\n[[skills]]\nname = \"pinned\"\nsource = \"o/r\"\nref = \"{}\"\n\n[[skills]]\nname = \"adopted\"\nsource = \"path:skills/adopted\"\n", "c".repeat(40)),
         )
         .unwrap();
         std::fs::write(
             agents_dir.join("agents.lock"),
             "[skills.declared]\nsource = \"o/r\"\nresolved_path = \"skills/declared\"\nresolved_commit = \"aaa\"\n\
              [skills.wildcard]\nsource = \"o/r\"\nresolved_path = \"skills/wildcard\"\nresolved_commit = \"bbb\"\n\
-             [skills.pinned]\nsource = \"o/r\"\nresolved_path = \"skills/pinned\"\nresolved_commit = \"ccc\"\n\
+             [skills.pinned]\nsource = \"o/r\"\nresolved_path = \"skills/pinned\"\nresolved_commit = \"cccccccccccccccccccccccccccccccccccccccc\"\n\
              [skills.adopted]\nsource = \"path:skills/adopted\"\nresolved_path = \"skills/adopted\"\n",
         )
         .unwrap();
@@ -2397,11 +2397,9 @@ pub fn set_preferred_editor(app_name: Option<String>) -> Result<(), String> {
 /// Resolves one target's deployment into the `UpdateRequest`
 /// `skill_studio_core::ops::update` needs: `method`/`scope` from the
 /// deployment, and - `Dotagents` only - `source`/`ref_pin` from the
-/// matching ownership ledger entry. `ops::update`'s own argv builder
-/// (`ops_update::update_cli_args_and_cwd`) takes an already-resolved
-/// `ref_pin`; resolving a `declared_ref` ledger entry to a commit stays the
-/// caller's job (see `ops_update`'s module doc), the same lookup the old
-/// `update_skill` body ran before shelling out itself. Takes a bare
+/// matching ownership ledger entry. The core says which entry's pin an update
+/// moves (`DotagentsSkill::update_moves_pin`); the commit it moves to is the
+/// newest one the app's update check found. Takes a bare
 /// `app_data` path rather than a `tauri::AppHandle` (N3, review round 1) -
 /// the only thing it ever needed off the handle - so a table test over the
 /// three desktop-owned preconditions below can call it without a running
@@ -2439,9 +2437,8 @@ pub(super) fn build_update_request(
             let project_paths: Vec<PathBuf> = snapshot.projects.iter().map(Into::into).collect();
             let ledgers = super::skill_ownership::load_ownership_ledgers(&home, &project_paths);
             let entry = skill_lifecycle::dotagents_update_entry(&ledgers, deployment, &skill.name)?;
-            // A wildcard member has no `ref` of its own: `dotagents install`
-            // fetches it from its wildcard's `ref`.
-            let ref_pin = if entry.has_manifest_row && entry.declared_ref.is_some() {
+            // The core's one rule: only a row's own commit pin moves.
+            let ref_pin = if entry.update_moves_pin() {
                 let store = skill_update_check::read_update_check_store(app_data);
                 let owner_id = deployment.owner_id.as_deref().ok_or_else(|| {
                     ErrorEntry::new(

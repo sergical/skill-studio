@@ -63,6 +63,11 @@
       "type": "boolean",
       "default": false
     },
+    "allow_reported_source": {
+      "description": "Installs from a source reported for malware. Set only after the\nperson saw the `reported_source` error and asked to install anyway.",
+      "type": "boolean",
+      "default": false
+    },
     "save_as_preference": {
       "description": "Saves this call's method and harnesses as the preference\n`install_preferences` returns for the next install. Defaults to\n`true` so a caller opts out, not in.",
       "type": "boolean",

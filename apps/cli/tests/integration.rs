@@ -17,8 +17,13 @@ mod undo_fixtures;
 
 mod envelope;
 mod extras;
+mod feedback;
 mod flow_parity;
 mod invocation_parity;
+mod listing;
+mod mcp_stdio;
+mod random_ops;
+mod served_skills;
 mod telemetry;
 mod undo_fidelity;
 mod write_contention;
