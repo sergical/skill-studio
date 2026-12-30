@@ -667,14 +667,20 @@ fn undo_after_remove_restores_the_links_and_the_provenance_state_or_names_the_mi
 }
 
 /// One skill is installed globally and in a project. The user removes one of
-/// them, then runs undo, redo and undo.
-/// The project is outside the home folder, as on another disk.
+/// them, then runs undo, redo and undo. The project is inside the home folder,
+/// then outside it, as on another disk.
 /// Fails if a step leaves that copy's own lock row wrong (unknown fields
 /// included), touches the other scope's lock file, or reorders other rows.
 #[test]
 fn remove_undo_redo_undo_moves_the_lock_row_of_its_own_scope_only() {
-    let fixture = project_install("remove_lock_row_cycle");
-    let home = &fixture.home;
+    let home = unique_temp_dir("remove_lock_row_cycle");
+    remove_undo_redo_undo(&home, &home.join("proj"));
+    let home = unique_temp_dir("remove_lock_row_cycle_outside");
+    remove_undo_redo_undo(&home, &unique_temp_dir("remove_lock_row_cycle_project"));
+}
+
+fn remove_undo_redo_undo(home: &std::path::Path, project: &std::path::Path) {
+    let fixture = project_install_at(home, project);
     write_skill_md(&home.join(UNIVERSAL_ROOT_RELATIVE).join("x"));
     let row = |source: &str| {
         serde_json::json!({
@@ -1456,10 +1462,9 @@ fn undo_of_a_copy_remove_keeps_registry_rows_added_after_it_or_names_the_erased_
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// A project outside `home` with a skills.sh install of `x` in `.agents/skills`, and a runtime
+/// A project with a skills.sh install of `x` in `.agents/skills`, and a runtime
 /// that scans it.
 struct ProjectInstall {
-    home: PathBuf,
     project: PathBuf,
     spawner: Arc<FakeNpxSpawner>,
     rt: Runtime,
@@ -1476,18 +1481,21 @@ fn write_skill_md(dir: &std::path::Path) {
 
 fn project_install(label: &str) -> ProjectInstall {
     let home = unique_temp_dir(label);
-    let project = unique_temp_dir(&format!("{label}_project"));
-    std::fs::create_dir_all(&home).unwrap();
+    project_install_at(&home, &home.join("proj"))
+}
+
+fn project_install_at(home: &std::path::Path, project: &std::path::Path) -> ProjectInstall {
+    std::fs::create_dir_all(home).unwrap();
     write_skill_md(&project.join(UNIVERSAL_ROOT_RELATIVE).join("x"));
     std::fs::write(
         project.join("skills-lock.json"),
         r#"{"version":1,"skills":{"x":{"source":"owner/x","sourceType":"github","computedHash":"deadbeef"}}}"#,
     )
     .unwrap();
-    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
-    let mut scope = RuntimeScope::fixture(&home);
+    let spawner = Arc::new(FakeNpxSpawner::new(home.to_path_buf()));
+    let mut scope = RuntimeScope::fixture(home);
     scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
-        paths: vec![project.clone()],
+        paths: vec![project.to_path_buf()],
     };
     let ports = Ports {
         fs: Arc::new(RealFs::new()),
@@ -1508,8 +1516,7 @@ fn project_install(label: &str) -> ProjectInstall {
     };
     let rt = Runtime::new(&scope, ports).unwrap();
     ProjectInstall {
-        home,
-        project,
+        project: project.to_path_buf(),
         spawner,
         rt,
     }
