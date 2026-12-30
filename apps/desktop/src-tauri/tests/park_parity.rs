@@ -109,7 +109,7 @@ fn cli_park(home: &Path, deployment_id: &DeploymentId) {
     let binary = cli_binary_path();
     assert!(
         binary.is_file(),
-        "{} not found - run `cargo build -p skill-studio-cli` first",
+        "{} not found - run `cargo build --workspace --all-features --bins` first",
         binary.display()
     );
     let output = std::process::Command::new(&binary)
