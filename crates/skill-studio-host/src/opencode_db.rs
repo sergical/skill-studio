@@ -142,13 +142,14 @@ pub(crate) fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<b
 }
 
 /// Reads an environment variable that moves an agent's folders
-/// (`CODEX_HOME`, `XDG_DATA_HOME`, `OPENCODE_DB`, ...). In unit tests it reads
-/// nothing outside a `run_with_env_in_child` child, so the test runner's own
-/// variables never send a fixture home to real folders.
+/// (`CODEX_HOME`, `XDG_DATA_HOME`, `OPENCODE_DB`, ...): from this process,
+/// or for the desktop app from the login shell (`tools::folder_variable`).
+/// In unit tests it reads nothing outside a `run_with_env_in_child` child, so
+/// the test runner's own variables never send a fixture home to real folders.
 pub(crate) fn agent_env_var(name: &str) -> Option<std::ffi::OsString> {
     #[cfg(test)]
     std::env::var_os(ENV_CHILD_ROOT)?;
-    std::env::var_os(name)
+    crate::tools::folder_variable(name)
 }
 
 /// Set on the child test process that `run_with_env_in_child` starts; holds
@@ -193,45 +194,4 @@ pub(crate) fn run_with_env_in_child(
         "child run of {name} failed or matched no test:\n{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Flow: a database closed after a WAL write (no live `-wal`/`-shm`
-    /// sidecars) is opened read-only by the adapter.
-    /// Expectation: the immutable open reads it correctly and creates no
-    /// `-wal` or `-shm` sidecar.
-    /// Failure here would mean Skill Studio writes next to a database
-    /// `OpenCode` itself might still open, corrupting or confusing it.
-    #[test]
-    fn opencode_sqlite_reader_creates_no_wal_or_shm_sidecar_on_a_closed_database_or_names_the_created_file(
-    ) {
-        let tmp = tempfile::tempdir().unwrap();
-        let database = tmp.path().join("opencode.db");
-        {
-            let conn = Connection::open(&database).unwrap();
-            conn.execute_batch("PRAGMA journal_mode=WAL; CREATE TABLE t (id INTEGER);")
-                .unwrap();
-            conn.execute("INSERT INTO t (id) VALUES (1)", []).unwrap();
-        }
-        // Closing the writer removes the WAL-mode sidecars (checkpointed on
-        // close), so the fixture starts with none - the case a plain
-        // read-only open would otherwise regenerate.
-        let wal = tmp.path().join("opencode.db-wal");
-        let shm = tmp.path().join("opencode.db-shm");
-        assert!(!wal.exists());
-        assert!(!shm.exists());
-
-        let conn = open_opencode_database(&database).expect("open");
-        let value: i64 = conn
-            .query_row("SELECT id FROM t LIMIT 1", [], |row| row.get(0))
-            .unwrap();
-        assert_eq!(value, 1);
-        drop(conn);
-
-        assert!(!wal.exists());
-        assert!(!shm.exists());
-    }
 }

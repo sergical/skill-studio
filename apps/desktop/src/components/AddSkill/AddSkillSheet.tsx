@@ -40,6 +40,7 @@ import {
 } from "../../hooks/useAddSkillOperation";
 import { useClientIds } from "../../hooks/useClientRows";
 import { singleSelectToggleValue } from "../../lib/single-select-toggle-group";
+import { SkillCommandError } from "../../lib/skill-command-error";
 import {
   addSkillFinishAction,
   addSkillOperationProgressCopy,
@@ -308,6 +309,8 @@ interface ListingState {
   status: "idle" | "loading" | "ready" | "error";
   listing: GithubSkillListing | null;
   error: string | null;
+  /** The source is on the list of sources reported for malware: asking again changes nothing. */
+  refused?: boolean;
 }
 
 interface ListingResult {
@@ -369,6 +372,7 @@ async function loadGithubListing(
         status: "error",
         listing: null,
         error: err instanceof Error ? err.message : "Could not reach GitHub",
+        refused: err instanceof SkillCommandError && err.code === "reported_source",
       },
     });
   }
@@ -468,11 +472,13 @@ function GithubSkillPicker({
     return (
       <div className="flex flex-col gap-2">
         <span className={SECTION_LABEL_CLASS}>Skills</span>
-        <p className="m-0 flex h-9 items-center gap-2 text-caption text-error">
+        <p className="m-0 flex min-h-9 items-center gap-2 text-caption text-error" role="alert">
           {state.error ?? "Could not list this repo's skills"}
-          <Button variant="link" className="h-auto p-0 text-caption" onClick={state.retry}>
-            Retry
-          </Button>
+          {!state.refused && (
+            <Button variant="link" className="h-auto p-0 text-caption" onClick={state.retry}>
+              Retry
+            </Button>
+          )}
         </p>
       </div>
     );
@@ -973,7 +979,11 @@ function SubmitFooter({
         </p>
       )}
       {terminalFailure && (
-        <p className="m-0 text-small text-error" role="alert">
+        <p
+          role="alert"
+          tabIndex={0}
+          className="m-0 max-h-40 select-text overflow-y-auto break-words rounded-sm text-small text-error focus-visible:outline-2 focus-visible:outline-accent"
+        >
           {addSkillOperationTerminalCopy(operation)}
         </p>
       )}

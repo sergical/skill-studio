@@ -451,6 +451,7 @@ pub(crate) fn build_install_request(
         },
         trust_identity,
         trust_confirmed: false,
+        allow_reported_source: false,
         save_as_preference: true,
         link_mode: request.link_mode,
         destination: if per_harness {

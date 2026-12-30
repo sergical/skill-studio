@@ -245,6 +245,7 @@ fn run_controlled_command_with_search_dirs(
     let (resolved_program, child_path) = resolve_program_and_path(program, search_dirs);
     let mut command = Command::new(&resolved_program);
     command.env("PATH", &child_path);
+    skill_studio_host::set_folder_variables_for_child(&mut command);
     command
         .args(args)
         .stdin(Stdio::null())
@@ -385,6 +386,7 @@ fn run_controlled_command_io(
     let (resolved_program, child_path) = resolve_program_and_path(&program_str, search_dirs);
     let mut command = Command::new(&resolved_program);
     command.env("PATH", &child_path);
+    skill_studio_host::set_folder_variables_for_child(&mut command);
     command
         .args(args)
         .stdin(Stdio::null())

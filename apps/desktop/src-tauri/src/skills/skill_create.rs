@@ -195,6 +195,7 @@ pub(crate) fn create_pasted_skill_with(
         source: None,
         trust_identity: None,
         trust_confirmed: false,
+        allow_reported_source: false,
         save_as_preference: false,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));

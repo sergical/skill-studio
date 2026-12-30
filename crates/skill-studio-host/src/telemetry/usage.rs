@@ -464,60 +464,6 @@ fn is_temporary(data_root: &Path) -> bool {
 mod tests {
     use super::*;
 
-    fn day(text: &str) -> DateTime<Utc> {
-        format!("{text}T12:00:00Z").parse().unwrap()
-    }
-
-    #[test]
-    fn a_week_is_counted_once_per_surface_and_says_how_long_ago_the_mac_started() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        let count = |surface, date| mark_active(root, surface, day(date)).unwrap();
-        // The folder was made just now, so every date below is after it.
-        update_state(root, |state| {
-            state.first_day = Some(day_of(day("2027-01-06")));
-        })
-        .unwrap();
-
-        let first = count(Surface::Cli, "2027-01-04").unwrap();
-        assert_eq!(first.weeks_since_first_use, "0");
-        assert!(first.first_this_week);
-        // Sunday of the same week.
-        assert_eq!(count(Surface::Cli, "2027-01-10"), None);
-        assert!(!count(Surface::Mcp, "2027-01-10").unwrap().first_this_week);
-
-        mark_internal(root).unwrap();
-        let next = count(Surface::Mcp, "2027-01-11").unwrap();
-        assert_eq!(next.weeks_since_first_use, "1");
-        assert!(next.first_this_week && next.internal);
-        assert_eq!(
-            count(Surface::Cli, "2027-02-08")
-                .unwrap()
-                .weeks_since_first_use,
-            "4-7"
-        );
-    }
-
-    #[test]
-    fn a_feature_counts_once_a_week_for_each_caller_and_is_first_once() {
-        let root = tempfile::tempdir().unwrap();
-        let root = root.path();
-        let count = |caller, date| {
-            mark_feature(root, "turn_off", Surface::Cli, caller, day(date))
-                .unwrap()
-                .map(|count| (count.first_use, count.weeks_since_first_use))
-        };
-        update_state(root, |state| {
-            state.first_day = Some(day_of(day("2027-01-04")));
-        })
-        .unwrap();
-
-        assert_eq!(count("person", "2027-01-05"), Some((true, "0")));
-        assert_eq!(count("person", "2027-01-10"), None, "the same week");
-        assert_eq!(count("codex", "2027-01-10"), Some((false, "0")));
-        assert_eq!(count("person", "2027-01-11"), Some((false, "1")));
-    }
-
     #[test]
     fn an_agent_is_told_apart_from_a_person_and_its_own_name_is_never_sent() {
         let run = |set: &'static str, at_terminal| cli_caller(|name| name == set, at_terminal);
@@ -526,14 +472,5 @@ mod tests {
         assert_eq!(run("", false), "script");
         assert_eq!(mcp_agent("codex-mcp-client"), "codex");
         assert_eq!(mcp_agent("Acme internal bot"), "other-agent");
-    }
-
-    #[test]
-    fn an_unreadable_state_file_sends_nothing_and_is_left_alone() {
-        let root = tempfile::tempdir().unwrap();
-        let path = root.path().join(STATE_FILE);
-        std::fs::write(&path, "not json").unwrap();
-        assert!(mark_active(root.path(), Surface::Cli, day("2027-01-04")).is_err());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
     }
 }

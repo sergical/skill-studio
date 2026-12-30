@@ -1180,6 +1180,23 @@ export function installMockTauri(
     batch: boolean,
     retryOf?: string,
   ): Promise<AddSkillOperationEvent> {
+    // The app fails each skill of a GitHub add on its own. When none installs, the event is
+    // `failed` and the reasons are only in `outcomes`. Here each folder already holds a copy.
+    if (request.skills && request.source.repo === "taken-example/skills") {
+      const failed: AddSkillOperationEvent = {
+        operation_id: operationId,
+        sequence: 1,
+        phase: "failed",
+        message: "Add skill failed",
+        outcomes: request.skills.map((entry) => ({
+          name: entry.name,
+          result: null,
+          error: `a different copy already exists at this destination; install does not overwrite one (~/.agents/skills/${entry.name})`,
+        })),
+      };
+      if (retryOf) failed.retry_of = retryOf;
+      return emitOperation(failed);
+    }
     const results = await addSkills(request);
     const completed: AddSkillOperationEvent = {
       operation_id: operationId,
@@ -1616,6 +1633,15 @@ export function installMockTauri(
           // `getsentry/skills` holds `sentry-triage`, already installed in the
           // fixture, beside two that are not.
           const repo = String(payload.repo);
+          // The app rejects with this JSON text, which `normalizeCommandError` reads.
+          if (repo === "reported-example/skills")
+            return Promise.reject(
+              JSON.stringify({
+                code: "reported_source",
+                message:
+                  "This source is on the list of sources reported for malware, so nothing was installed.",
+              }),
+            );
           const catalog = setup.githubSkills?.get(repo);
           if (catalog || repo === "getsentry/skills") {
             const names = catalog

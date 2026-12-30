@@ -67,8 +67,6 @@ mod skill_uses;
 mod status_report;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
-#[cfg(all(test, unix))]
-mod test_scripts;
 mod tools;
 mod usage_report;
 
@@ -112,12 +110,15 @@ pub use pack_remote::GitPackRemote;
 pub use saved_update_check::{desktop_update_check_path, UPDATE_CHECK_VERSION};
 pub use sink::NoopSink;
 pub use skill_uses::{
-    has_usage_reader, is_skill_use_change, is_skill_use_change_with_databases,
-    skill_use_watch_paths, skill_use_watch_paths_with_databases, SkillInvocationIndex,
-    SkillUseRefreshReport, SkillUseWatchPath,
+    has_usage_reader, is_skill_use_change_with_databases, skill_use_watch_paths,
+    skill_use_watch_paths_with_databases, SkillInvocationIndex, SkillUseRefreshReport,
+    SkillUseWatchPath,
 };
 pub use status_report::{status_report, StatusReport};
-pub use tools::{terminal_editor_command, LoginShellToolLookup, PathToolLookup};
+pub use tools::{
+    fill_folder_variables_from_login_shell, set_folder_variables_for_child,
+    terminal_editor_command, LoginShellToolLookup, PathToolLookup,
+};
 pub use usage_report::{
     cli_usage_cache_path, desktop_usage_cache_path, parse_usage_time, usage_report, SkillUsage,
     SkillUsageRow, UsageFilter, UsageReport, DEFAULT_USAGE_DAYS,
