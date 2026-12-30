@@ -42,6 +42,9 @@ LOCK_TIMES = {"installedAt", "updatedAt"}
 # Skill Studio's own records and recovery copies, kept beside the skills. Its
 # settings file and the `.origin` note of a parked project are skipped below.
 OWN_FOLDERS = {"skill-studio-journal", ".skill-studio-quarantine"}
+# A command may say no: the name is taken, or it fits more than one copy. Any
+# other failure, such as a crash or an answer that is not JSON, breaks a run.
+REFUSALS = {"invalid_request", "ambiguous_target"}
 
 
 class RuleBroken(Exception):
@@ -107,6 +110,7 @@ class Sequence:
         self.env["SKILL_STUDIO_TELEMETRY"] = "0"
         pw.warm_cache(self.home, warm, self.env)
         self.user_made = {}
+        self.changed = self.undone = 0
         self.log = []
 
     # The places a skill folder can be, as (scope, agent) -> folder.
@@ -130,6 +134,11 @@ class Sequence:
                         f" {json.dumps(answer.get('errors'))[:200] if answer.get('status') != 'ok' else ''}")
         if self.verbose:
             print("   ", self.log[-1], flush=True)
+        codes = {error.get("code") if isinstance(error, dict) else None
+                 for error in answer.get("errors") or [None]}
+        if answer.get("status") != "ok" and not codes <= REFUSALS:
+            raise RuleBroken(f"`{' '.join(args[:2])}` failed in a way that is not a refusal: "
+                             f"{json.dumps(answer.get('errors'))[:400]}")
         return answer
 
     def note(self, text):
@@ -141,6 +150,7 @@ class Sequence:
         """Every file a person would call theirs or their tools': not Skill
         Studio's own history, not npm's cache, and no empty folder."""
         files = {}
+        skill_roots = set(self.skill_roots().values())
         for top in (self.home, self.project):
             for folder, dirs, names in os.walk(top):
                 relative = Path(folder).relative_to(top.parent)
@@ -152,6 +162,8 @@ class Sequence:
                     path = Path(folder) / name
                     if path.is_symlink():
                         files[str(relative / name)] = f"link to {os.readlink(path)}"
+                    elif Path(folder) in skill_roots:
+                        files[str(relative / name)] = "folder"
                 for name in names:
                     path = Path(folder) / name
                     key = str(relative / name)
@@ -162,20 +174,36 @@ class Sequence:
                     if path.is_symlink():
                         files[key] = f"link to {os.readlink(path)}"
                     elif inside in LOCK_FILES:
-                        rows = json.loads(path.read_text()).get("skills", {})
-                        for skill, row in rows.items():
-                            kept = {k: v for k, v in row.items() if k not in LOCK_TIMES}
+                        lock = json.loads(path.read_text())
+                        for skill, row in lock.get("skills", {}).items():
+                            kept = {k: "a time" if k in LOCK_TIMES else v for k, v in row.items()}
                             files[f"{key}#{skill}"] = json.dumps(kept, sort_keys=True)
+                            files[f"{key}#version"] = str(lock.get("version"))
                     else:
                         files[key] = hashlib.sha256(path.read_bytes()).hexdigest()
         return files
 
+    @staticmethod
+    def folder_state(folder):
+        """Every entry of a folder with its kind and content."""
+        if folder.is_symlink() or not folder.is_dir():
+            return "gone or replaced"
+        state = {}
+        for path in sorted(folder.rglob("*")):
+            name = str(path.relative_to(folder))
+            if path.is_symlink():
+                state[name] = f"link to {os.readlink(path)}"
+            elif path.is_dir():
+                state[name] = "folder"
+            else:
+                state[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return state
+
     def check_user_made(self, after):
-        for path, digest in self.user_made.items():
-            now = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else "gone"
-            if now != digest:
-                raise RuleBroken(f"`{after}` changed a file the user made and did not ask to "
-                                 f"change: {path} is now {'gone' if now == 'gone' else 'different'}")
+        for folder, state in self.user_made.items():
+            if self.folder_state(folder) != state:
+                raise RuleBroken(f"`{after}` changed a folder the user made and did not ask to "
+                                 f"change: {folder}")
 
     def installed(self):
         """Skill folders that an add wrote, as (scope, agent, name)."""
@@ -183,7 +211,7 @@ class Sequence:
         for (scope, agent), root in self.skill_roots().items():
             if root.is_dir():
                 for folder in sorted(root.iterdir()):
-                    if folder.name not in OWN_FOLDERS and not any(folder in path.parents for path in self.user_made):
+                    if folder.name not in OWN_FOLDERS and folder not in self.user_made:
                         found.append((scope, agent, folder.name))
         return found
 
@@ -205,9 +233,9 @@ class Sequence:
         if folder.exists() or folder.is_symlink():
             return
         folder.mkdir(parents=True)
-        for name, text in [("SKILL.md", skill_text(folder.name, "mine")), ("notes.md", "my notes\n")]:
-            (folder / name).write_text(text)
-            self.user_made[folder / name] = hashlib.sha256(text.encode()).hexdigest()
+        (folder / "SKILL.md").write_text(skill_text(folder.name, "mine"))
+        (folder / "notes.md").write_text("my notes\n")
+        self.user_made[folder] = self.folder_state(folder)
         self.note(f"the user makes {folder.relative_to(self.home.parent)}")
 
     def change(self, *args):
@@ -220,13 +248,15 @@ class Sequence:
         events = sorted(event_ids(answer), reverse=True)
         if answer.get("status") != "ok" or not events or self.random.random() < 0.5:
             if answer.get("status") == "ok":
+                self.changed += bool(events)
                 self.write_lock_rows()
             return
         for event in events:
             undone = self.run("undo", event)
             if undone.get("status") != "ok":
                 raise RuleBroken(f"Undo of `{shown}` failed: {json.dumps(undone.get('errors'))}")
-        self.check_user_made(f"undo of {shown}")
+            self.check_user_made(f"undo of {shown}")
+        self.undone += 1
         after = self.snapshot()
         if after != before:
             lines = [f"  {key}: {before.get(key, 'absent')[:60]} -> {after.get(key, 'absent')[:60]}"
@@ -235,7 +265,7 @@ class Sequence:
 
     def tracked(self):
         """Installed skills that have a source, so update and remove act on them."""
-        mine = {path.parent.name for path in self.user_made}
+        mine = {folder.name for folder in self.user_made}
         return sorted({name for _, agent, name in self.installed() if agent == "universal"
                        and not any(same_name(name, other) for other in mine)})
 
@@ -275,7 +305,7 @@ def main():
     args = parser.parse_args()
     cli = args.cli.resolve()
     started = time.monotonic()
-    played = 0
+    played = changed = undone = 0
     with tempfile.TemporaryDirectory(prefix="skill-studio-random-ops-") as tmp:
         root = Path(tmp)
         pack = Pack(root)
@@ -297,12 +327,18 @@ def main():
                           f"--seed {seed} --verbose")
                     return 1
                 played += 1
+                changed += sequence.changed
+                undone += sequence.undone
                 if not seeds and not args.seed and time.monotonic() - started < args.seconds:
                     seeds.append(random.SystemRandom().randrange(10**9))
         finally:
             server.shutdown()
-    print(f"{played} sequences of {STEPS_PER_SEED} steps kept both rules "
-          f"({time.monotonic() - started:.0f} s).")
+    if not args.seed and (changed < played or undone < played):
+        print(f"FAILED: {played} sequences kept only {changed} changes and undid {undone}; "
+              "the commands are refused too often to prove anything.")
+        return 1
+    print(f"{played} sequences of {STEPS_PER_SEED} steps kept both rules: {changed} changes "
+          f"kept, {undone} undone ({time.monotonic() - started:.0f} s).")
     return 0
 
 
