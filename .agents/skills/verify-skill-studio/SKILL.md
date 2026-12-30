@@ -19,8 +19,7 @@ Surfaces:
   UI flow, not the backend. The real Tauri window (WKWebView) has no
   automation port; no recipe here drives it. Say so in a PR.
 - **MCP server**: the same core ops as the CLI, driven with
-  `control-skill-studio mcp <tool> '<json>'`. `apps/cli/tests/pack.rs`
-  checks that both give the same result.
+  `control-skill-studio mcp <tool> '<json>'`.
 
 ## Launch
 

@@ -334,6 +334,11 @@ fn plan_new_window<R: tauri::Runtime>(
 pub fn run() {
     let launched = std::time::Instant::now();
     apply_fixture_home_override();
+    // macOS starts the app without the shell's variables, so a folder moved in
+    // a shell profile is read from the login shell. A fixture home ignores them.
+    if std::env::var_os("SKILL_STUDIO_FIXTURE").is_none() {
+        skill_studio_host::fill_folder_variables_from_login_shell();
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

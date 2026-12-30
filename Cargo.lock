@@ -4653,7 +4653,6 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
- "similar",
  "skill-studio-core",
  "skill-studio-host",
  "skill-studio-mcp",

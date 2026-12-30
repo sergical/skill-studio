@@ -54,6 +54,7 @@ pub(crate) fn run_gh(
     use std::process::Stdio;
 
     let mut cmd = Command::new(gh_bin);
+    skill_studio_host::set_folder_variables_for_child(&mut cmd);
     cmd.args(args);
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());

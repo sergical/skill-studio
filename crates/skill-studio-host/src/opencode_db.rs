@@ -142,13 +142,14 @@ pub(crate) fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<b
 }
 
 /// Reads an environment variable that moves an agent's folders
-/// (`CODEX_HOME`, `XDG_DATA_HOME`, `OPENCODE_DB`, ...). In unit tests it reads
-/// nothing outside a `run_with_env_in_child` child, so the test runner's own
-/// variables never send a fixture home to real folders.
+/// (`CODEX_HOME`, `XDG_DATA_HOME`, `OPENCODE_DB`, ...): from this process,
+/// or for the desktop app from the login shell (`tools::folder_variable`).
+/// In unit tests it reads nothing outside a `run_with_env_in_child` child, so
+/// the test runner's own variables never send a fixture home to real folders.
 pub(crate) fn agent_env_var(name: &str) -> Option<std::ffi::OsString> {
     #[cfg(test)]
     std::env::var_os(ENV_CHILD_ROOT)?;
-    std::env::var_os(name)
+    crate::tools::folder_variable(name)
 }
 
 /// Set on the child test process that `run_with_env_in_child` starts; holds
