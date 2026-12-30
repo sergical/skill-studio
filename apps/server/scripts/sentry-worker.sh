@@ -7,8 +7,8 @@
 #   release <version> <commit>           release, commits and production deploy, then the read-back
 #
 # <version> is the Cloudflare version ID the Worker reports as its release.
-# SENTRY_AUTH_TOKEN is an organization token (org:ci). SENTRY_READ_TOKEN, a
-# token with project:read, is used only for the stack-trace link lookup.
+# SENTRY_AUTH_TOKEN is an organization token (org:ci). The read-back
+# (scripts/sentry/read-back.sh) also uses SENTRY_READ_TOKEN.
 # SENTRY_PROJECT overrides the project for a rehearsal against a scratch project.
 set -euo pipefail
 
@@ -55,27 +55,7 @@ release() {
   sentry release finalize "$org/$version"
   sentry release deploy "$org/$version" production --url https://api.useskillstudio.com
 
-  # Sentry fetches the commits from GitHub after set-commits returns; in
-  # rehearsals that took 2 to 6 minutes.
-  local last=""
-  for _ in $(seq 40); do
-    last=$(sentry api "/organizations/$org/releases/$version/" | jq -r '.lastCommit.id // empty')
-    [[ -n $last ]] && break
-    sleep 15
-  done
-  [[ $last == "$commit" ]] ||
-    fail "Sentry release $version ends at commit '${last:-none}', not $commit, after up to 10 minutes."
-  echo "Sentry release $version ends at commit $commit."
-
-  # The link lookup needs project:read, which an organization token (org:ci) lacks.
-  local response link
-  response=$(SENTRY_AUTH_TOKEN="${SENTRY_READ_TOKEN:-${SENTRY_AUTH_TOKEN:-}}" \
-    sentry api "/projects/$org/$project/stacktrace-link/?file=$known_frame&platform=javascript&commitId=$commit") ||
-    fail "Sentry refused the stack-trace link lookup. Set the SENTRY_READ_TOKEN secret to a token with project:read."
-  link=$(jq -r '.sourceUrl // ("none: " + (.error // "unknown"))' <<<"$response")
-  [[ $link == "https://github.com/$repo/blob/$commit/apps/server/src/skills-proxy-app.ts" ]] ||
-    fail "Sentry links $known_frame to $link, not to $repo at $commit."
-  echo "Sentry links $known_frame to $link."
+  "$repo_root/scripts/sentry/read-back.sh" "$project" "$version" "$commit" "$known_frame"
 }
 
 case "${1:-}" in

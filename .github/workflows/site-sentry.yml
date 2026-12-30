@@ -1,0 +1,49 @@
+name: Site Sentry read-back
+
+# Cloudflare Workers Builds builds and publishes the marketing site, and that
+# build tells Sentry the release's commits, deploy and code mapping. This job
+# reads them back afterwards and fails when Sentry would show the site's
+# release without its commits or without a link to GitHub. It cannot stop the
+# site from publishing: a failure here is the alert.
+on:
+  push:
+    branches: [main]
+    # The paths Workers Builds watches. A push it did not build ends with a
+    # notice, so this list may hold more than Cloudflare's, never less.
+    paths:
+      - packages/marketing/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Full SHA of a main commit that Workers Builds built
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  checks: read
+
+jobs:
+  read-back:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile
+      - name: Wait for the site build, then check what Sentry shows for it
+        run: packages/marketing/scripts/sentry-read-back.sh "$COMMIT"
+        env:
+          COMMIT: ${{ inputs.commit || github.sha }}
+          GH_TOKEN: ${{ github.token }}
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_READ_TOKEN: ${{ secrets.SENTRY_READ_TOKEN }}
