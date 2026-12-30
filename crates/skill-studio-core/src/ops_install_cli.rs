@@ -101,17 +101,25 @@ pub(crate) fn cli_args_and_cwd(
 /// list `code-review` for a skill whose `SKILL.md` says `name: review`: the CLI finds it under
 /// both names and writes the folder `code-review`, which nothing checked or backed up. `--rename`
 /// makes it write the folder that was asked for. The CLI takes that flag for one skill only, so
-/// such a source gets one call per skill. A yes for a git address only costs the shared call.
+/// such a source gets one call per skill. A git address or a local path gets no `--rename`: it
+/// would change the name inside the skill's own `SKILL.md`.
 pub(crate) fn may_be_a_website(source: &str) -> bool {
+    // The CLI drops `github:` and reads the rest as a source of its own.
+    let source = source.trim_start_matches("github:");
     let Some((_, address)) = source
         .split_once("://")
         .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
     else {
-        return source.contains('.') && !source.contains('/');
+        return source.contains('.') && !source.starts_with('.') && !source.contains('/');
     };
     let host = address.split(['/', '?', '#']).next().unwrap_or(address);
     let path = address.split('#').next().unwrap_or(address);
-    !matches!(host, "github.com" | "gitlab.com") && !path.ends_with(".git")
+    let git_page = ["/_git/", "/-/tree/"]
+        .iter()
+        .any(|part| path.contains(part));
+    !matches!(host, "github.com" | "www.github.com" | "gitlab.com")
+        && !git_page
+        && path.strip_suffix(".git").is_none()
 }
 
 /// A project scope becomes the spawned process's cwd (`cli_args_and_cwd`),

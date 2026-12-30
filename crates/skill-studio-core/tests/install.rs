@@ -1057,7 +1057,11 @@ fn skills_sh_install_from_a_website_keeps_my_folder_that_its_index_names() {
             })
         }
     }
-    for source in ["https://skills.example.com", "example.com"] {
+    for source in [
+        "https://skills.example.com",
+        "example.com",
+        "github:https://skills.example.com",
+    ] {
         let home = unique_temp_dir("install_skills_sh_website");
         let mine = home.join(".agents/skills/code-review/SKILL.md");
         std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
