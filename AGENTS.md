@@ -148,7 +148,7 @@ Tests exist for two promises: Skill Studio never loses a user's files, and Undo
 really undoes. Beyond that they keep the main flows working. Nothing else is
 tested ([why](https://github.com/sergical/skill-studio/issues/1222)).
 
-**A PR adds a test only if it is one of these five kinds, and says which in its
+**A PR adds a test only if it is one of these six kinds, and says which in its
 description.** A test of any other kind is not kept up: when it fails after a
 change that was meant, delete it. The reviewer still answers the question
 about weakened checks as `scripts/gate/README.md` says.
@@ -167,13 +167,17 @@ about weakened checks as `scripts/gate/README.md` says.
    running the real tool: one test at the level it was seen, that fails
    without the fix. A bug first found by reading code or in review is not of
    this kind, also when someone reproduces it afterwards.
+6. Security and privacy: a secret or personal detail that must not leak,
+   nothing sent after telemetry is off, file permissions that must not widen,
+   untrusted text or sources, and a read or write that must stay inside its
+   folder.
 
 Everything else gets no test: a fix found in review, a rare case, a second
 entry point, wording, the shape of an answer, a helper function, a mock.
 Prove such a change by running it (`tools/random-ops.py`, the
 `verify-skill-studio` skill, the dev harness) and put the output in the PR.
-When a review asks for a test outside the five kinds, answer "not one of the
-five kinds" and add none. There is no coverage target and no retry setting.
+When a review asks for a test outside the six kinds, answer "not one of the
+six kinds" and add none. There is no coverage target and no retry setting.
 Fix a flaky test by injecting time or state, or delete it.
 
 - Rust: tests live in colocated `#[cfg(test)]` modules and crate-level `tests/` directories.
@@ -185,7 +189,7 @@ Fix a flaky test by injecting time or state, or delete it.
   and Chromium, with real key presses and clicks. Specs live in
   `apps/desktop/e2e/*.e2e.ts`. A change to a main flow's keyboard shortcuts,
   focus, menus or dialogs updates that flow's spec. A new spec needs one of
-  the five kinds above, and must fail without the change. Specs find
+  the six kinds above, and must fail without the change. Specs find
   controls by role and accessible name and check the outcome (the list, the
   switch state, the page), not copy or CSS. Component tests that set
   the store directly do not prove these flows: a window key handler in
