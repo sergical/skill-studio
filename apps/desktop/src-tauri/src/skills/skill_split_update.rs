@@ -328,4 +328,19 @@ mod tests {
         assert!(message.contains(".pi/agent/skills/gamma"), "{message}");
         assert!(message.contains("changes of its own"), "{message}");
     }
+
+    /// Flow: Update on a copy that is not a global per-harness copy. Expect a
+    /// plain-words error, and none for a global per-harness copy. Catches a
+    /// project or Universal copy being updated as if it were a global split.
+    #[test]
+    fn only_a_global_per_harness_copy_is_routed_to_the_split_update() {
+        assert!(check_split_deployment("global", SkillDestination::PerHarness).is_ok());
+        for (scope, destination) in [
+            ("project", SkillDestination::PerHarness),
+            ("global", SkillDestination::Universal),
+        ] {
+            let message = check_split_deployment(scope, destination).unwrap_err();
+            assert!(message.contains("home folder only"), "{message}");
+        }
+    }
 }

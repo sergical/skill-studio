@@ -1021,12 +1021,12 @@ mod tests {
     use crate::skills::github_lookup::CommitLookup;
     use crate::skills::skill_deployment::SkillDestination;
     use crate::skills::skill_dto::{InstallScope, ParsedSkillSource, ParsedSkillSourceKind};
-    use crate::skills::skill_fork::UpstreamFetch;
+    use crate::skills::skill_fork::{RepoSnapshot, UpstreamFetch};
     use skill_studio_core::harness::HarnessCatalog;
     use skill_studio_core::ports::Ports;
     use skill_studio_core::RuntimeScope;
     use std::fs;
-    use std::sync::Barrier;
+    use std::sync::{Barrier, Mutex as StdMutex};
     use std::thread;
 
     // Unit 3.5c removed 8 tests along with the mechanics they exercised,
@@ -1396,6 +1396,111 @@ mod tests {
                  installed"
             );
         }
+    }
+
+    struct CountingFetch {
+        downloads: StdMutex<usize>,
+    }
+    struct FakeSnapshot;
+    impl RepoSnapshot for FakeSnapshot {
+        fn copy_dir(&self, path: &str, into: &Path) -> Result<(), String> {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            fs::create_dir_all(into).unwrap();
+            fs::write(
+                into.join("SKILL.md"),
+                format!("---\nname: {name}\ndescription: test\n---\nBody."),
+            )
+            .unwrap();
+            Ok(())
+        }
+    }
+    impl UpstreamFetch for CountingFetch {
+        fn fetch_skill_dir(&self, _: &str, _: &str, _: &str, _: &Path) -> Result<(), String> {
+            panic!("batch copy must use the snapshot");
+        }
+        fn open_repo(&self, _: &str, _: &str) -> Result<Option<Box<dyn RepoSnapshot>>, String> {
+            *self.downloads.lock().unwrap() += 1;
+            Ok(Some(Box::new(FakeSnapshot)))
+        }
+    }
+
+    #[test]
+    fn partial_batch_reconciles_verified_and_root_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        fs::create_dir_all(home.join(".agents/skills/other")).unwrap();
+        let state = AddSkillOperationState::default();
+        let request = AddSkillsRequest {
+            source: {
+                let mut source = github("kentcdodds/kcd-skills", "visual-recap");
+                source.skill_name = None;
+                source.git_ref = Some("main".to_string());
+                source.path = Some("skills".to_string());
+                source
+            },
+            skills: vec![
+                crate::skills::github_skill_listing::GithubSkillEntry {
+                    name: "other".to_string(),
+                    path: "skills/other".to_string(),
+                },
+                crate::skills::github_skill_listing::GithubSkillEntry {
+                    name: "visual-recap".to_string(),
+                    path: "skills/visual-recap".to_string(),
+                },
+            ],
+            method: AddMethod::Copy,
+            destination: SkillDestination::Universal,
+            agents: vec![],
+            link_mode: skill_studio_core::dto::InstallLinkMode::Link,
+            scope: InstallScope::Global,
+            project_path: None,
+        };
+        state
+            .begin(
+                "op-batch".to_string(),
+                AddSkillOperationKind::Batch(request),
+                None,
+            )
+            .unwrap();
+        let fetch = CountingFetch {
+            downloads: StdMutex::new(0),
+        };
+        // The repository is not trusted yet: the whole group pauses for
+        // trust, and the retry after the confirmation runs the same group.
+        let rt = test_runtime(home);
+        run_operation_body(None, &state, "op-batch", || Ok(rt), &fetch, &NeverLookup);
+        let paused = state.snapshot("op-batch").unwrap();
+        assert_eq!(paused.phase, AddSkillOperationPhase::NeedsTrust);
+        assert!(!home.join(".agents/skills/visual-recap").exists());
+        let identity = paused.untrusted_source.unwrap().identity;
+        confirm_add_skill_trust_with(
+            home,
+            "op-batch",
+            "op-batch-retry",
+            &identity,
+            &state,
+            &crate::skills::write_lease::WriteLease::default(),
+        )
+        .unwrap();
+        let rt = test_runtime(home);
+        run_operation_body(
+            None,
+            &state,
+            "op-batch-retry",
+            || Ok(rt),
+            &fetch,
+            &NeverLookup,
+        );
+        let status = state.snapshot("op-batch-retry").unwrap();
+        assert_eq!(status.phase, AddSkillOperationPhase::Completed);
+        let outcomes = status.outcomes.unwrap();
+        assert!(outcomes[0]
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("already exists"));
+        assert!(outcomes[1].result.is_some());
+        assert!(home.join(".agents/skills/visual-recap/SKILL.md").exists());
     }
 
     #[test]

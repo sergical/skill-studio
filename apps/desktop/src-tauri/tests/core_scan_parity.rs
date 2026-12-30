@@ -254,6 +254,66 @@ fn write_dotagents_ledger(root: &Path, name: &str) {
     .unwrap();
 }
 
+/// Proves `Dotagents` and `WildcardDotagents` classify distinctly: core reads
+/// `agents.lock`/`agents.toml` through `ScopeFs` (a lock row with a matching
+/// manifest row is `Dotagents`, mutable; a lock-only row from a wildcard
+/// install is `WildcardDotagents`, read-only).
+#[test]
+fn named_and_wildcard_dotagents_rows_classify_distinctly() {
+    let dir = unique_temp_dir("dotagents-owner");
+    std::fs::create_dir_all(&dir).unwrap();
+    let home = dir.canonicalize().unwrap();
+
+    // `docs-writer` has both a `agents.lock` entry and a `agents.toml`
+    // `[[skills]]` row - a full dotagents install.
+    let docs_writer = write_universal_skill(&home, "docs-writer");
+    // `wildcard-tool` has only the `agents.lock` entry: it was pulled in by
+    // a wildcard (`dotagents install --all`), so it has no manifest row.
+    let wildcard_tool = write_universal_skill(&home, "wildcard-tool");
+
+    let agents_dir = home.join(".agents");
+    std::fs::write(
+        agents_dir.join("agents.lock"),
+        r#"
+[skills.docs-writer]
+source = "someorg/docs-writer"
+resolved_path = "skills/docs-writer"
+resolved_commit = "1111111111111111111111111111111111aaaa"
+
+[skills.wildcard-tool]
+source = "someorg/wildcard-tool"
+resolved_path = "skills/wildcard-tool"
+resolved_commit = "2222222222222222222222222222222222bbbb"
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        agents_dir.join("agents.toml"),
+        r#"
+[[skills]]
+name = "docs-writer"
+source = "someorg/docs-writer"
+path = "skills/docs-writer"
+"#,
+    )
+    .unwrap();
+
+    let inventory = core_scan(&home, &[], None);
+
+    let docs_row = deployment_at(&inventory, "docs-writer", &home, &docs_writer);
+    assert_eq!(docs_row.owner_kind, LifecycleOwnerKind::Dotagents);
+    assert_eq!(docs_row.mutability, DeploymentMutability::Mutable);
+
+    let wildcard_row = deployment_at(&inventory, "wildcard-tool", &home, &wildcard_tool);
+    assert_eq!(
+        wildcard_row.owner_kind,
+        LifecycleOwnerKind::WildcardDotagents
+    );
+    assert_eq!(wildcard_row.mutability, DeploymentMutability::ReadOnly);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Proves `Ambiguous` parity: a name claimed by both the dotagents ledger
 /// and the skills.sh lock file is `Ambiguous` on both sides, refusing
 /// owner-wide actions rather than letting either ledger's weaker kind widen
