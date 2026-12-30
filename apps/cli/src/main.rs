@@ -3322,7 +3322,11 @@ fn run_outdated(
 /// `.agents/skills` quarantine directory is swept the next time that
 /// project's own `remove` runs.
 fn run_sweep_quarantine(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
-    let rt = match build_runtime_write::<()>(scope, Operation::SweepQuarantine, json) {
+    let rt = match build_runtime_write::<ops::QuarantineSwept>(
+        scope,
+        Operation::SweepQuarantine,
+        json,
+    ) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
@@ -3874,10 +3878,14 @@ fn run_turn_off(
     } else {
         build_runtime_write::<AgentOffOutcome>(scope, operation, json)
     };
-    let rt = match rt {
+    let mut rt = match rt {
         Ok(rt) => rt,
         Err(code) => return code,
     };
+    if mode == TurnOffMode::Check {
+        // Like a dry run: a check must not look like a skill turned off.
+        rt.ports.telemetry = Arc::new(skill_studio_core::ports::NoopTelemetry);
+    }
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let request = || -> Result<AgentOffRequest, skill_studio_core::CoreError> {
         let agent = AgentId::parse_harness(agent)?;

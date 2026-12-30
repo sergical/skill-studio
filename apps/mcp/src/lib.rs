@@ -447,6 +447,9 @@ fn run_op_envelope_with_cancel<T: Outcome + serde::Serialize + schemars::JsonSch
             rt.ports.scan_memo = scan_memo;
             let ctx = OpContext::with_cancel(correlation_id, cancel);
             let result = call(&rt, &ctx);
+            if T::reports_change(&result) {
+                skill_studio_host::telemetry::record_feature_used(operation);
+            }
             ResultEnvelope::from_result(operation, &rt.scope, &ctx, result)
         }
         Err(err) => {
@@ -1659,6 +1662,9 @@ impl ServerHandler for SkillStudioServer {
         }
         let timing = skill_studio_host::telemetry::Invocation::start();
         if let Some(root) = scope::usage_counts_root() {
+            if let Some(client) = context.peer.peer_info() {
+                skill_studio_host::telemetry::set_mcp_client(&client.client_info.name);
+            }
             skill_studio_host::telemetry::record_active(&root, || {
                 dirs::home_dir().is_some_and(|home| {
                     skill_studio_host::telemetry::told_about_usage_counts(&home)

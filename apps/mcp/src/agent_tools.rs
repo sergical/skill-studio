@@ -42,7 +42,7 @@ use skill_studio_core::agent::writes::{
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
 use skill_studio_core::dry_run::run_write;
 use skill_studio_core::identity::CorrelationId;
-use skill_studio_core::ops::Operation;
+use skill_studio_core::ops::{Operation, Outcome};
 use skill_studio_core::ports::{CancelToken, NeverCancel, OpContext, Runtime};
 use skill_studio_core::view::ViewRequest;
 use skill_studio_core::{CoreError, RuntimeScope};
@@ -141,7 +141,8 @@ enum Access {
 }
 
 /// Runs one schema 2 write on a fresh `Runtime` with the history open and
-/// the usual exclusive leases.
+/// the usual exclusive leases. A call whose answer reports a change counts as
+/// one use of the feature `operation` names.
 fn run_agent_write(
     tool: &'static str,
     operation: Operation,
@@ -156,7 +157,13 @@ fn run_agent_write(
         detail,
         &(),
         Arc::new(NeverCancel),
-        write,
+        |rt, ctx| {
+            let result = write(rt, ctx);
+            if WriteAnswer::reports_change(&result) {
+                skill_studio_host::telemetry::record_feature_used(operation);
+            }
+            result
+        },
     )
 }
 
@@ -640,7 +647,7 @@ impl SkillStudioServer {
         with_tool_progress(&context, || {
             run_write_tool(
                 "turn_on",
-                Operation::Unpark,
+                Operation::TurnOnForAgent,
                 &req,
                 skill_studio_core::agent::agent_writes::turn_on,
             )

@@ -164,6 +164,25 @@ impl Sink {
             .collect()
     }
 
+    /// The named attributes of each count called `name`, in the order sent.
+    fn counts<const N: usize>(&self, name: &str, attributes: [&str; N]) -> Vec<[String; N]> {
+        self.drain();
+        self.metrics
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|metric| metric["name"] == name)
+            .map(|metric| {
+                attributes.map(|attribute| {
+                    metric["attributes"][attribute]["value"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("no text in {attribute}: {metric}"))
+                        .to_owned()
+                })
+            })
+            .collect()
+    }
+
     fn crashes(&self) -> usize {
         self.drain();
         self.crashes.load(Ordering::Relaxed)
@@ -821,4 +840,80 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     std::fs::write(&state, saved.to_string()).unwrap();
     run(home, &["harnesses"], &env);
     assert_eq!(sink.weeks_active()[1..], [("1".to_owned(), true)]);
+}
+
+/// The count says which feature an agent used and nothing about the skill.
+#[test]
+fn a_feature_is_counted_once_without_the_name_of_its_skill() {
+    assert!(skill_studio_host::telemetry::compiled_dsn().is_none());
+    let sink = Sink::start();
+    let dsn = sink.dsn();
+    let env = [
+        ("SKILL_STUDIO_SENTRY_DSN", dsn.as_str()),
+        ("CLAUDECODE", "1"),
+    ];
+    let home = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let home = home.path();
+    let skill = home.join(".agents/skills/private-name");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: private-name\ndescription: d\n---\n",
+    )
+    .unwrap();
+
+    // A second skill that cannot be parked: its folder is read-only.
+    let locked = home.join(".codex/skills");
+    std::fs::create_dir_all(locked.join("locked")).unwrap();
+    std::fs::write(
+        locked.join("locked/SKILL.md"),
+        "---\nname: locked\ndescription: d\n---\n",
+    )
+    .unwrap();
+    let set_mode = |mode| {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let features = || sink.counts("skill_studio.usage.feature_used", ["feature", "caller"]);
+    let row = |feature: &str| [feature, "claude-code"].map(str::to_owned);
+
+    let check = ["turn-off", "private-name", "--agent", "codex", "--check"];
+    let untrusted = [
+        "add",
+        "acme/tools",
+        "--method",
+        "dotagents",
+        "--name",
+        "private-tool",
+    ];
+    for args in [&check[..], &untrusted] {
+        assert!(run(home, args, &env).status.success(), "{args:?}");
+    }
+    assert!(
+        features().is_empty(),
+        "a check and an install that asks for trust are not use"
+    );
+
+    set_mode(0o555);
+    let partial = run(home, &["park", "private-name", "locked"], &env);
+    set_mode(0o755);
+    assert!(!partial.status.success() && !skill.exists());
+    assert_eq!(features(), [row("park")], "one of the two was parked");
+
+    for args in [["unpark", "private-name"], ["park", "private-name"]] {
+        let output = run(home, &args, &env);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            text(&output.stderr)
+        );
+    }
+
+    assert_eq!(
+        features(),
+        [row("park"), row("unpark")],
+        "a second park in the week is not counted"
+    );
+    let sent = serde_json::to_string(&*sink.metrics.lock().unwrap()).unwrap();
+    assert!(!sent.contains("private-name"), "{sent}");
 }

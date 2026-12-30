@@ -24,6 +24,7 @@ use crate::dto::RestoreOutcome;
 use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
 use crate::fsops::Root;
 use crate::identity::{AgentId, EventId, SkillName};
+use crate::ops::Operation;
 use crate::ports::{
     ConvertedRoot, ExclusiveGuard, FileKind, HistoryStore, MutationSession, OpContext, Runtime,
     ScopeFs,
@@ -155,7 +156,9 @@ pub fn convert_root_then_turn_off(
     ctx: &OpContext,
     req: &ConvertThenTurnOffRequest,
 ) -> Result<EventId, CoreError> {
-    convert_root_then_turn_off_with_phases(rt, ctx, req, &|_| Ok(()))
+    rt.run(Operation::TurnOffForAgent, ctx, || {
+        convert_root_then_turn_off_with_phases(rt, ctx, req, &|_| Ok(()))
+    })
 }
 
 /// [`convert_root_then_turn_off`] that calls `phase` between its steps, for
@@ -268,6 +271,14 @@ pub fn convert_root_then_turn_off_with_phases(
 
 /// Removes or repoints one broken skill link.
 pub fn repair_link(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &RepairLinkRequest,
+) -> Result<EventId, CoreError> {
+    rt.run(Operation::FixSkill, ctx, || repair_link_body(rt, ctx, req))
+}
+
+fn repair_link_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &RepairLinkRequest,

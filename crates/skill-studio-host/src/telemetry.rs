@@ -35,7 +35,7 @@ pub use feedback::{
 pub use structured_logs::{
     record_desktop_data_folder, record_desktop_startup, record_desktop_update_check,
 };
-pub use usage::{mark_internal, record_active};
+pub use usage::{mark_internal, record_active, record_feature_used, set_mcp_client};
 pub use webview::{WebviewBundle, WebviewItem, WebviewTelemetry, WEBVIEW_ERROR_CAP};
 
 /// Run-time fallback for the compile-time DSN; see [`resolve_dsn`].
@@ -781,6 +781,7 @@ fn capture_command_failure(
 
 impl Telemetry for SentryTelemetry {
     fn record(&self, record: OpRecord) {
+        usage::record_operation(&record);
         let ok = matches!(record.outcome, OpOutcome::Ok);
         let elapsed = Duration::from_millis(record.timing.elapsed_ms);
         let timestamp = SystemTime::now();
@@ -959,6 +960,7 @@ pub fn record_early_refusal(
         return;
     }
     port(surface, env!("CARGO_PKG_VERSION")).record(OpRecord {
+        changed: false,
         operation,
         correlation_id: correlation_id.clone(),
         outcome: OpOutcome::Err {
@@ -1409,6 +1411,7 @@ mod tests {
 
     fn three_step_record(op: &str) -> OpRecord {
         OpRecord {
+            changed: false,
             operation: Operation::Scan,
             correlation_id: CorrelationId("c-telemetry".into()),
             outcome: OpOutcome::Ok,
@@ -1529,6 +1532,7 @@ mod tests {
     #[test]
     fn a_failed_op_record_carries_the_error_code_tag_and_error_status() {
         let record = OpRecord {
+            changed: false,
             operation: Operation::Install,
             correlation_id: CorrelationId("01ARZ3NDEKTSV4RRFFQ69G5FAV".into()),
             outcome: OpOutcome::Err {
@@ -1703,6 +1707,7 @@ mod tests {
     #[test]
     fn a_diagnose_shaped_record_keeps_the_nested_scan_inside_the_transaction() {
         let mut record = OpRecord {
+            changed: false,
             operation: Operation::Diagnose,
             correlation_id: CorrelationId("c-diagnose".into()),
             outcome: OpOutcome::Ok,
@@ -2973,15 +2978,17 @@ mod tests {
                 ));
                 let error = runtime
                     .run(Operation::Listing, &ctx, || {
-                        Err::<(), _>(skill_studio_core::error::CoreError::io(
-                            PRIVATE_PATH,
-                            std::io::Error::other(skill_studio_core::fsops::FsOpsError::Io {
-                                path: PRIVATE_PATH.into(),
-                                source: std::io::Error::from_raw_os_error(
-                                    rustix::io::Errno::MFILE.raw_os_error(),
-                                ),
-                            }),
-                        ))
+                        Err::<Vec<skill_studio_core::dto::EventDto>, _>(
+                            skill_studio_core::error::CoreError::io(
+                                PRIVATE_PATH,
+                                std::io::Error::other(skill_studio_core::fsops::FsOpsError::Io {
+                                    path: PRIVATE_PATH.into(),
+                                    source: std::io::Error::from_raw_os_error(
+                                        rustix::io::Errno::MFILE.raw_os_error(),
+                                    ),
+                                }),
+                            ),
+                        )
                     })
                     .expect_err("listing failed");
                 assert_eq!(error.code, ErrorCode::Io);

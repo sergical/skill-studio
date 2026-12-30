@@ -44,7 +44,7 @@ use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
 use crate::identity::{
     BackingRelationship, DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillName,
 };
-use crate::ops::Operation;
+use crate::ops::{BatchChanged, Operation, Outcome};
 use crate::ports::{
     ExclusiveGuard, FileKind, HistoryStore, MutationSession, OpContext, Runtime, ScopeFs,
 };
@@ -746,9 +746,10 @@ pub fn remove_batch(
     let run = rt.run(Operation::Remove, ctx, || {
         results = remove_targets(rt, ctx, targets)?;
         // The trace reports a failed skill; the caller reads each result.
+        let changed = results.changed();
         match results.iter().find_map(|result| result.as_ref().err()) {
-            Some(error) => Err(error.for_each_item()),
-            None => Ok(()),
+            Some(error) => Err(error.for_each_item().after_batch_changes(changed)),
+            None => Ok(BatchChanged(changed)),
         }
     });
     match run {
@@ -1217,17 +1218,27 @@ fn finish_removal(
 /// no `Option` of its own, so an empty name is the sentinel, and Activity
 /// renders the row without a skill subject when it sees one (see
 /// `SkillHistorySection.tsx`).
-pub fn sweep_quarantine(rt: &Runtime, ctx: &OpContext, scope: &RootScope) -> Result<(), CoreError> {
+pub fn sweep_quarantine(
+    rt: &Runtime,
+    ctx: &OpContext,
+    scope: &RootScope,
+) -> Result<QuarantineSwept, CoreError> {
     rt.run(Operation::SweepQuarantine, ctx, || {
         sweep_quarantine_body(rt, ctx, scope)
     })
 }
 
+/// A sweep ended. It does not say whether it pruned anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+pub struct QuarantineSwept;
+
+impl Outcome for QuarantineSwept {}
+
 fn sweep_quarantine_body(
     rt: &Runtime,
     ctx: &OpContext,
     scope: &RootScope,
-) -> Result<(), CoreError> {
+) -> Result<QuarantineSwept, CoreError> {
     ctx.checkpoint()?;
     let mut session = MutationSession::begin(rt, ctx)?;
     let fs = rt.ports.fs.as_ref();
@@ -1237,7 +1248,7 @@ fn sweep_quarantine_body(
     let no_triggering_skill = crate::identity::SkillName(String::new());
     prune_quarantine(rt, &mut session, fs, &quarantine_dir, &no_triggering_skill);
     session.finish(rt, ctx);
-    Ok(())
+    Ok(QuarantineSwept)
 }
 
 /// The write-and-link step every `remove` call shares, once its journal row

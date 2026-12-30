@@ -213,6 +213,9 @@ pub enum OpStatus {
 ///
 /// Invariant: a `Partial` outcome maps to exit status 4 even though no
 /// error was raised.
+///
+/// `()` does not implement it, on purpose: an operation that answers nothing
+/// could change a skill without anyone counting it.
 pub trait Outcome {
     /// Lists in the serialized value and their stable row keys.
     /// A view pages, projects and counts the first list by default.
@@ -233,6 +236,26 @@ pub trait Outcome {
     /// look at (`diagnose` with issues). Maps to exit status `1`.
     fn found_issues(&self) -> bool {
         false
+    }
+
+    /// True when this call changed something. Every change writes an Activity
+    /// event, so a result that names one did. A result that holds several
+    /// calls answers for them. An update answers true once it ran, also when
+    /// it found nothing newer: only the tool that ran it knows what it wrote.
+    fn changed(&self) -> bool {
+        self.event_id().is_some() || !self.event_ids().is_empty()
+    }
+
+    /// [`Self::changed`] for a finished call. A failed one changed something
+    /// only when it is a batch and some of its items worked.
+    fn reports_change(result: &Result<Self, CoreError>) -> bool
+    where
+        Self: Sized,
+    {
+        match result {
+            Ok(value) => value.changed(),
+            Err(error) => error.some_items_changed(),
+        }
     }
 
     /// All undoable events when this operation can write one event per skill copy.
@@ -351,6 +374,10 @@ impl Outcome for RestoreOutcome {
     }
 }
 impl Outcome for crate::dto::BatchParkOutcome {
+    fn changed(&self) -> bool {
+        self.items.iter().any(Outcome::changed)
+    }
+
     fn status(&self) -> OpStatus {
         if self.failure.is_some() && self.items.is_empty() {
             OpStatus::Error
@@ -372,6 +399,10 @@ impl Outcome for crate::dto::BatchParkOutcome {
     }
 }
 impl Outcome for crate::dto::BatchUnparkOutcome {
+    fn changed(&self) -> bool {
+        self.items.iter().any(Outcome::changed)
+    }
+
     fn status(&self) -> OpStatus {
         if self.failure.is_some() && self.items.is_empty() {
             OpStatus::Error
@@ -466,6 +497,10 @@ impl Outcome for crate::dto::UpdateOutcome {
     }
 }
 impl Outcome for crate::dto::UpdateAllOutcome {
+    fn changed(&self) -> bool {
+        self.items.iter().any(|item| item.outcome.is_some())
+    }
+
     fn status(&self) -> OpStatus {
         if self.errors.is_empty() {
             OpStatus::Ok
@@ -520,10 +555,28 @@ impl Outcome for OutdatedReport {
         self.completeness.into()
     }
 }
-/// `sweep_quarantine` has no outcome payload of its own - it either prunes
-/// the cap or returns an error - so it wraps in an envelope over `()`,
-/// taking every `Outcome` default (always `Ok`, no event).
-impl Outcome for () {}
+/// Whether a batch changed something, when its items stay outside
+/// [`Runtime::run`] so that a failure keeps the ones that worked.
+pub(crate) struct BatchChanged(pub bool);
+impl Outcome for BatchChanged {
+    fn changed(&self) -> bool {
+        self.0
+    }
+}
+/// The Activity event of a change that answers nothing else.
+impl Outcome for EventId {
+    fn event_id(&self) -> Option<EventId> {
+        Some(self.clone())
+    }
+}
+/// Answers read from sources and the review dates kept for skills.
+impl<K, V> Outcome for std::collections::BTreeMap<K, V> {}
+/// Skills handled together, each with its own result.
+impl<T: Outcome> Outcome for Vec<Result<T, CoreError>> {
+    fn changed(&self) -> bool {
+        self.iter().flatten().any(Outcome::changed)
+    }
+}
 
 /// The envelope every surface returns.
 ///
@@ -6500,13 +6553,15 @@ fn restore_rows(
             .filter(|outcome| !outcome.already_restored)
             .map(|outcome| outcome.restore_event_id)
             .collect();
+        let undone_count = undone.len();
         error.message = format!(
-            "Undid {} of the {} skills of that change. Not undone: {}.",
-            undone.len(),
+            "Undid {undone_count} of the {} skills of that change. Not undone: {}.",
             rows.len(),
             not_undone.join(", ")
         );
-        return Err(error.with_completed_events(undone));
+        return Err(error
+            .with_completed_events(undone)
+            .after_batch_changes(undone_count != 0));
     }
     if outcomes.is_empty() {
         return Err(CoreError::new(
@@ -8138,6 +8193,7 @@ pub use crate::ops_doctor::doctor;
 pub use crate::ops_install::{install, install_batch, install_preferences, install_revision_copy};
 /// Stuck recovery plans, shared by CLI and MCP.
 pub use crate::ops_recovery::{recovery_drop, recovery_list};
+pub use crate::ops_remove::QuarantineSwept;
 pub use crate::ops_remove::{remove, remove_batch, remove_with_request, sweep_quarantine};
 pub use crate::ops_split::split;
 pub use crate::ops_update::update_replaced_folders;
@@ -8218,7 +8274,7 @@ pub fn unpark_batch(
 
 type BatchProgress<T> = (Vec<T>, Option<crate::dto::BatchFailure>, Vec<SkillName>);
 
-fn run_batch<T>(
+fn run_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
@@ -8240,7 +8296,7 @@ fn run_batch<T>(
 /// Runs `run` on each resolved copy in order, inside one operation trace.
 /// A failure after resolution keeps the earlier results and names the
 /// failed item and the items not tried.
-fn run_resolved_batch<T>(
+fn run_resolved_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
@@ -8258,13 +8314,20 @@ fn run_resolved_batch<T>(
     let result = rt.run(operation, ctx, || {
         resolved = resolve()?;
         for (index, (_, id)) in resolved.iter().enumerate() {
-            items.push(run(id.clone()).inspect_err(|_| failed_item = Some(index))?);
+            match run(id.clone()) {
+                Ok(item) => items.push(item),
+                Err(error) => {
+                    failed_item = Some(index);
+                    let changed = items.iter().any(Outcome::changed);
+                    return Err(error.after_batch_changes(changed));
+                }
+            }
         }
-        Ok(())
+        Ok(BatchChanged(items.iter().any(Outcome::changed)))
     });
     ctx.set_batch(None);
     match result {
-        Ok(()) => Ok((items, None, Vec::new())),
+        Ok(_) => Ok((items, None, Vec::new())),
         Err(error) => {
             let Some(index) = failed_item else {
                 return Err(error);
@@ -8321,7 +8384,7 @@ pub(crate) fn unpark_targets(
     })
 }
 
-fn run_target_batch<T>(
+fn run_target_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
@@ -8811,7 +8874,7 @@ pub fn unlist_parked_dotagents(
     rt: &Runtime,
     ctx: &OpContext,
     deployment_id: &DeploymentId,
-) -> Result<(), CoreError> {
+) -> Result<TakenOutOfDotagents, CoreError> {
     rt.run(Operation::Remove, ctx, || {
         ctx.checkpoint()?;
         let session = crate::ports::MutationSession::begin_for_deployment(rt, ctx, deployment_id);
@@ -8870,8 +8933,19 @@ pub fn unlist_parked_dotagents(
             return Err(CoreError::new(e.code, message).at(&deployment.path));
         }
         session.finish(rt, ctx);
-        Ok(())
+        Ok(TakenOutOfDotagents)
     })
+}
+
+/// [`unlist_parked_dotagents`] changed `agents.toml`. It names no event,
+/// because it writes none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TakenOutOfDotagents;
+
+impl Outcome for TakenOutOfDotagents {
+    fn changed(&self) -> bool {
+        true
+    }
 }
 
 /// What [`park_found_copy`] left behind.
@@ -11476,10 +11550,11 @@ mod tests {
             let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
             let ctx = OpContext::uncancellable(CorrelationId("c-noop".into()));
 
-            let result: Result<(), crate::error::CoreError> = rt.run(Operation::Scan, &ctx, || {
-                fake_clock.advance(Duration::from_millis(42));
-                Ok(())
-            });
+            let result: Result<BatchChanged, crate::error::CoreError> =
+                rt.run(Operation::Scan, &ctx, || {
+                    fake_clock.advance(Duration::from_millis(42));
+                    Ok(BatchChanged(false))
+                });
             result.unwrap();
 
             let records = telemetry.records();
@@ -11663,6 +11738,8 @@ mod tests {
             );
             let record = &records[0];
             assert_eq!(record.operation, Operation::UpdateAll);
+            assert_eq!(record.outcome, OpOutcome::Ok);
+            assert!(!record.changed, "both updates failed");
             // Derived from the fixture, not from a run: two installed skills
             // means two `update` calls in `update_all`'s loop.
             let update_count = record
@@ -11701,7 +11778,8 @@ mod tests {
             // A body that files no timing of its own: without the fix,
             // `Runtime::run` would leave the planted `install` timing in
             // `ctx` untouched and attribute it to this `doctor` call.
-            rt.run(Operation::Doctor, &ctx, || Ok(())).unwrap();
+            rt.run(Operation::Doctor, &ctx, || Ok(BatchChanged(false)))
+                .unwrap();
 
             let records = telemetry.records();
             assert_eq!(records.len(), 1);
@@ -11729,8 +11807,8 @@ mod tests {
                     elapsed_ms: step.elapsed_ms,
                     steps: vec![step],
                 });
-                rt.run(Operation::Scan, &ctx, || Ok(()))?;
-                Ok(())
+                rt.run(Operation::Scan, &ctx, || Ok(BatchChanged(false)))?;
+                Ok(BatchChanged(false))
             })
             .unwrap();
 
