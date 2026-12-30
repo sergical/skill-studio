@@ -1043,7 +1043,11 @@ The host resolves these roots for scan, extras, and skill operations; project pa
 | Grok Build  | Non-empty `GROK_HOME` replaces `~/.grok`, including skills, hooks, config, plugins and sessions. The value is a directory path used as given.                                                                                                                                          | Grok is not installed on this machine. Checked upstream `xai-org/grok-build`, `crates/codegen/xai-dirs/src/lib.rs`, `resolve_grok_home_from`, and `crates/codegen/xai-grok-config/src/paths.rs`. |
 | skills.sh   | Non-empty `XDG_STATE_HOME` moves the global lock file to `$XDG_STATE_HOME/skills/.skill-lock.json`. Skill folders stay. Skill Studio uses that file (`lock_file::global_lock_file_path`) and starts the skills CLI with the same value, so both keep one list.                         | `skills@1.12.2`, `getSkillLockPath` in `dist/_chunks/global.mjs`, checked on 2026-12-30.                                                                                                         |
 
-On macOS, the desktop app started from Finder or the Dock does not receive shell environment variables: a variable set only in a shell profile moves these folders for the CLI and the MCP server, and not for the app.
+On macOS, the desktop app started from Finder or the Dock does not receive shell environment variables, so it asks the login shell for them: once per launch, in the same shell start that gives it `PATH`. The list is `FOLDER_VARIABLES` in [tools.rs](../crates/skill-studio-host/src/tools.rs): the variables in this table, `XDG_DATA_HOME`, `COPILOT_HOME` and `CURSOR_CONFIG_DIR`. A variable set only in a shell profile then moves these folders for the app as it does for the CLI and the MCP server, and the tools the app starts (`npx skills`, `npx @sentry/dotagents`, `gh`) get the same values.
+
+- A value the app's own process has wins, an empty one too: it is what the person set for this start (`launchctl setenv`, or the app started from a terminal), and what the CLI started the same way reads. The shell fills only a variable the process lacks.
+- A shell profile can print anything. Only a listed variable with an absolute path counts. When the shell does not answer in time, the app uses the default folders.
+- `OPENCODE_DB` names a file, not a folder, and is read from the process only.
 
 ## skills CLI pack contract
 

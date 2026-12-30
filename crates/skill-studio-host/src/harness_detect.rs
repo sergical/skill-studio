@@ -641,6 +641,7 @@ impl ProcessSpawner for RealProcessSpawner {
         if !self.search_dirs.is_empty() && !spec.env.iter().any(|(key, _)| key == "PATH") {
             command.env("PATH", child_path(&self.search_dirs));
         }
+        crate::tools::set_folder_variables_for_child(&mut command);
         self.isolate_environment(&mut command);
         // No stdin: the MCP server's JSON-RPC stream must not reach a child,
         // and a CLI that asks a question then fails instead of waiting.

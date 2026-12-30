@@ -1,9 +1,11 @@
 //! [`ToolLookup`] over the real `PATH`.
 
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, OnceLock};
 use std::time::Duration;
 
@@ -124,17 +126,60 @@ fn run_with_timeout(mut command: Command, end_marker: &str, timeout: Duration) -
     result
 }
 
-/// The login shell command that prints `$PATH`, per
-/// `docs/agent-skill-conventions.md`'s "PATH resolution":
-/// macOS launches a desktop app with the minimal `launchd` PATH, so this
-/// asks the user's own login shell instead.
+/// The variables that move an agent's or a tool's folders, written once:
+/// the login-shell probe asks for these, [`folder_variable`] answers for
+/// these, and [`set_folder_variables_for_child`] passes these on. A new one
+/// goes here and in "Agent home overrides" of
+/// `docs/agent-skill-conventions.md`.
+const FOLDER_VARIABLES: [&str; 10] = [
+    "XDG_STATE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "CLAUDE_CONFIG_DIR",
+    "CODEX_HOME",
+    "OPENCODE_CONFIG_DIR",
+    "PI_CODING_AGENT_DIR",
+    "GROK_HOME",
+    "COPILOT_HOME",
+    "CURSOR_CONFIG_DIR",
+];
+
+/// The login shell command that prints `$PATH`, the editor and the folder
+/// variables. macOS launches a desktop app with the minimal `launchd`
+/// environment, so this asks the user's own login shell instead
+/// (`docs/capabilities.md`, and "Agent home overrides" in
+/// `docs/agent-skill-conventions.md`).
 fn login_shell_path_probe(shell: &str) -> Command {
+    let folders = FOLDER_VARIABLES
+        .map(|name| format!(" echo \"{name}=${name}\";"))
+        .concat();
     let mut command = Command::new(shell);
     command.env_remove("VISUAL").env_remove("EDITOR").arg("-lic").arg(format!(
-        "{}echo {PATH_MARKER_START}; echo \"$PATH\"; echo {PATH_MARKER_END}; echo {MARKER_START}; echo \"VISUAL=$VISUAL\"; echo \"EDITOR=$EDITOR\"; echo {MARKER_END}",
+        "{}echo {PATH_MARKER_START}; echo \"$PATH\"; echo {PATH_MARKER_END}; echo {MARKER_START}; echo \"VISUAL=$VISUAL\"; echo \"EDITOR=$EDITOR\";{folders} echo {MARKER_END}",
         mise_hook_snippet(shell)
     ));
     command
+}
+
+/// The folder variables in the probe's answer. A shell profile can print
+/// anything, so only a listed name with an absolute path counts.
+fn parse_folder_variables(output: &str) -> Vec<(&'static str, PathBuf)> {
+    let Some(start) = output.find(MARKER_START) else {
+        return Vec::new();
+    };
+    let body = &output[start + MARKER_START.len()..];
+    let body = &body[..body.find(MARKER_END).unwrap_or(body.len())];
+    FOLDER_VARIABLES
+        .iter()
+        .filter_map(|name| {
+            let value = body
+                .lines()
+                .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))?;
+            Path::new(value)
+                .is_absolute()
+                .then(|| (*name, PathBuf::from(value)))
+        })
+        .collect()
 }
 
 fn parse_terminal_editor(output: &str) -> Option<String> {
@@ -201,6 +246,7 @@ fn parse_path_probe_output(stdout: &str) -> Option<String> {
 struct ShellEnvironment {
     path_dirs: Vec<PathBuf>,
     editor: Option<String>,
+    folder_variables: Vec<(&'static str, PathBuf)>,
 }
 fn probe_shell_environment(shell: &str, timeout: Duration) -> ShellEnvironment {
     let output = run_with_timeout(login_shell_path_probe(shell), MARKER_END, timeout);
@@ -211,6 +257,10 @@ fn probe_shell_environment(shell: &str, timeout: Duration) -> ShellEnvironment {
             .map(|line| std::env::split_paths(&line).collect())
             .unwrap_or_default(),
         editor: output.as_deref().and_then(parse_terminal_editor),
+        folder_variables: output
+            .as_deref()
+            .map(parse_folder_variables)
+            .unwrap_or_default(),
     }
 }
 fn cached_shell_environment<'a>(
@@ -228,6 +278,51 @@ fn shell_environment() -> &'static ShellEnvironment {
 /// The editor and PATH come from the same login shell, once per app launch.
 pub fn terminal_editor_command() -> Option<String> {
     shell_environment().editor.clone()
+}
+
+/// Set by the desktop app, which macOS starts without the shell's variables.
+static FOLDER_VARIABLES_FROM_LOGIN_SHELL: AtomicBool = AtomicBool::new(false);
+
+/// From now on a folder variable that this process lacks is read from the
+/// login shell: the same answer that gives `PATH`, so no second shell starts.
+/// For the desktop app only. The CLI and the MCP server are started by a
+/// shell and never call this.
+pub fn fill_folder_variables_from_login_shell() {
+    FOLDER_VARIABLES_FROM_LOGIN_SHELL.store(true, Ordering::Relaxed);
+}
+
+fn login_shell_folder_variables() -> &'static [(&'static str, PathBuf)] {
+    if FOLDER_VARIABLES_FROM_LOGIN_SHELL.load(Ordering::Relaxed) {
+        &shell_environment().folder_variables
+    } else {
+        &[]
+    }
+}
+
+/// A variable that moves an agent's or a tool's folders, such as
+/// `CODEX_HOME`. The one place that reads them. The process's own value
+/// wins, an empty one too: it is what the person set for this start, and
+/// what the CLI started the same way reads. The login shell fills only a
+/// variable that the process lacks.
+pub(crate) fn folder_variable(name: &str) -> Option<OsString> {
+    std::env::var_os(name).or_else(|| {
+        login_shell_folder_variables()
+            .iter()
+            .find(|(listed, _)| *listed == name)
+            .map(|(_, folder)| folder.clone().into_os_string())
+    })
+}
+
+/// Gives a child the folder variables [`folder_variable`] answers with, so
+/// the tool it starts (`npx skills`, `gh`) uses the same folders as the app.
+/// A variable the command already sets or removes stays as it is.
+pub fn set_folder_variables_for_child(command: &mut Command) {
+    for (name, folder) in login_shell_folder_variables() {
+        let decided = command.get_envs().any(|(key, _)| key == *name);
+        if !decided && std::env::var_os(name).is_none() {
+            command.env(name, folder);
+        }
+    }
 }
 
 /// Fallback directories checked when the login-shell `PATH` probe fails.

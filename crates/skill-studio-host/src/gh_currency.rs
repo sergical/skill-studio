@@ -46,7 +46,9 @@ impl GhRunner for RealGhRunner {
             &[],
             self.parent,
         );
-        let output = Command::new(&self.gh_bin).args(args).output()?;
+        let mut command = Command::new(&self.gh_bin);
+        crate::tools::set_folder_variables_for_child(&mut command);
+        let output = command.args(args).output()?;
         #[cfg(feature = "telemetry")]
         {
             timing.succeeded = output.status.success();
