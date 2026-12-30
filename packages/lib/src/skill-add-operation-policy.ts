@@ -4,6 +4,7 @@
 // ============================================================================
 
 import type { AddSkillOperationEvent, AddSkillOperationPhase } from "./skill-add-operation-types";
+import type { AddSkillOutcome } from "./skill-types";
 
 const TERMINAL_PHASES = new Set<AddSkillOperationPhase>([
   "completed",
@@ -63,7 +64,22 @@ export function addSkillOperationProgressCopy(status: AddSkillOperationEvent): s
   return status.message || addSkillOperationStatusTitle(status.phase);
 }
 
-/** Distinct failed / cancelled / timed-out copy. */
+/**
+ * The reasons of the skills that failed in a group add: the reason alone when
+ * every skill of the group failed for the same one, else `name: reason` for each.
+ */
+function failedSkillReasons(outcomes: AddSkillOutcome[]): string | undefined {
+  const failed = outcomes.filter((outcome) => outcome.error);
+  if (failed.length === 0) return undefined;
+  const sameReason = failed.every((outcome) => outcome.error === failed[0].error);
+  if (failed.length === outcomes.length && sameReason) return failed[0].error ?? undefined;
+  return failed.map((outcome) => `${outcome.name}: ${outcome.error}`).join("; ");
+}
+
+/**
+ * Distinct failed / cancelled / timed-out copy. A group add that installed
+ * nothing carries its reasons per skill, not in `error`.
+ */
 export function addSkillOperationTerminalCopy(status: AddSkillOperationEvent): string {
   switch (status.phase) {
     case "cancelled":
@@ -71,7 +87,7 @@ export function addSkillOperationTerminalCopy(status: AddSkillOperationEvent): s
     case "timed-out":
       return "Timed out";
     default:
-      return status.error ?? status.message;
+      return status.error ?? failedSkillReasons(status.outcomes ?? []) ?? status.message;
   }
 }
 
@@ -101,13 +117,6 @@ export function addSkillFinishAction(status: AddSkillOperationEvent): AddSkillFi
   if (status.outcomes) {
     const installed = status.outcomes.filter((outcome) => outcome.result);
     const failed = status.outcomes.filter((outcome) => outcome.error);
-    if (installed.length === 0) {
-      return {
-        kind: "error",
-        error:
-          failed.map((item) => `${item.name}: ${item.error}`).join("; ") || "Nothing was installed",
-      };
-    }
     const repeated = installed.filter((outcome) => outcome.result?.already_installed).length;
     const added = installed.length - repeated;
     const plural = (count: number) => `${count} skill${count === 1 ? "" : "s"}`;
@@ -122,10 +131,7 @@ export function addSkillFinishAction(status: AddSkillOperationEvent): AddSkillFi
         failed.length > 0
           ? `${failed.length} skill${failed.length !== 1 ? "s" : ""} failed`
           : undefined,
-      failedMessage:
-        failed.length > 0
-          ? failed.map((item) => `${item.name}: ${item.error}`).join("; ")
-          : undefined,
+      failedMessage: failedSkillReasons(status.outcomes),
     };
   }
   if (status.result) {
