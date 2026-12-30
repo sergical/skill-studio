@@ -28,7 +28,7 @@ use crate::fs::RealFs;
 use crate::opencode_db::{open_opencode_database, opencode_data_dir, opencode_databases};
 
 /// Codex's own directory: `$CODEX_HOME` when set to a non-empty value, else
-/// `<home>/.codex`. This is the one place allowed to read `CODEX_HOME` - the
+/// `<home>/.codex`. This is the one place that resolves `CODEX_HOME` - the
 /// core crate never does (`docs/agent-skill-conventions.md`, "Resolved by
 /// the docs on 2026-09-16": "`CODEX_HOME` overrides `~/.codex` for config,
 /// sessions, and the `SQLite` state; every Codex path in the app must honour
@@ -77,7 +77,8 @@ fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
         skill_studio_core::scope::COPILOT_HOME_ROOT => "COPILOT_HOME",
         _ => return None,
     };
-    let path = PathBuf::from(std::env::var_os(variable).filter(|v| !v.is_empty())?);
+    let path =
+        PathBuf::from(crate::opencode_db::agent_env_var(variable).filter(|v| !v.is_empty())?);
     if relative == skill_studio_core::pack::SKILLS_CLI_STATE_ROOT {
         return Some(parent_steps_folded(&path.join("skills")));
     }
