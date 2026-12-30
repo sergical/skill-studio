@@ -390,6 +390,10 @@
             "null"
           ]
         },
+        "reported_source": {
+          "description": "True when the source in this copy's lock entry is on the list of\nsources reported for malware.",
+          "type": "boolean"
+        },
         "in_git_repo": {
           "description": "True when the skill's directory sits inside a git working tree (a\n`.git` file or directory on some ancestor). Distinguishes a\nversion-controlled directory from a genuinely unmanaged one - see\n[`SourceKind::InRepo`].",
           "type": "boolean"

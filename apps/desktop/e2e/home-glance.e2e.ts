@@ -589,27 +589,42 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
   await expect(page.getByText(`${script} unpacks hidden text`)).toBeVisible();
 });
 
-test("a skill from a source reported for malware is listed under Warnings, warned about on its page, and its row offers no update", async ({
+test("a skill from a source reported for malware is named on Home and its page, every prompt that covers it says not to use it, and its row offers no update", async ({
   page,
 }) => {
+  await catchClipboard(page);
   const home = await openHome(page, "everything-wrong");
   const message = "Made-up warning about where this skill came from.";
+  // A skill that is broken and has an update too: neither may hide the safety warning.
   const name = await page.evaluate(async (message) => {
     const harness = window.__harness!;
-    const healthy = harness
+    const broken = harness
       .snapshot()
-      .skills.find((s) => s.health.problems.length === 0 && s.deployments.some((d) => !d.plugin))!;
-    // It has an update too: the row must warn, not offer the update.
-    await harness.updateSkill(healthy.name, (s) => ({
+      .skills.find((s) => s.health.problems.some((p) => p.level === "broken"))!;
+    await harness.updateSkill(broken.name, (s) => ({
       ...s,
       update_owner_ids: ["test-owner"],
       health: {
         ...s.health,
-        problems: [{ level: "warning", code: "reported_source", copy: null, message }],
+        problems: [
+          { level: "warning", code: "reported_source", copy: s.deployments[0].id, message },
+          ...s.health.problems,
+        ],
       },
     }));
-    return healthy.name;
+    return broken.name;
   }, message);
+
+  await expect(home.getByText("Source reported for malware")).toBeVisible();
+  await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
+  await expect.poll(() => copiedText(page)).toContain(`Do not use ${name}`);
+  await home.getByRole("button", { name: "Show the prompt" }).click();
+  await home
+    .getByRole("button", { name: /^Copy only this line as a prompt: Show me what changed/ })
+    .click();
+  await expect
+    .poll(() => copiedText(page))
+    .toMatch(new RegExp(`^Use [^:]* to show me what changed.*Do not use ${name}`));
 
   await home.getByRole("button", { name: /^\d+ updates?$/ }).click();
   await expect(skillRow(page, name)).toBeVisible();

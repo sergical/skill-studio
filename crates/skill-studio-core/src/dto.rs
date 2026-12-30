@@ -252,6 +252,10 @@ pub struct DeploymentDto {
     /// found, not that the skill is safe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_code: Option<String>,
+    /// True when the source in this copy's lock entry is on the list of
+    /// sources reported for malware.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reported_source: bool,
     /// True when the skill's directory sits inside a git working tree (a
     /// `.git` file or directory on some ancestor). Distinguishes a
     /// version-controlled directory from a genuinely unmanaged one - see

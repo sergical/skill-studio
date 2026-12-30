@@ -1156,7 +1156,8 @@ while [ $# -gt 1 ]; do
 done
 mkdir -p ".agents/skills/$name"
 printf '%s\n' '---' "name: $name" 'description: Example' '---' > ".agents/skills/$name/SKILL.md"
-echo "{\"version\":1,\"skills\":{\"$name\":{\"source\":\"$source\",\"sourceType\":\"github\"}}}" > skills-lock.json
+echo "\"$name\":{\"source\":\"$source\",\"sourceType\":\"github\"}" > "$HOME/lock-$name"
+echo "{\"version\":1,\"skills\":{$(cat "$HOME"/lock-* | paste -sd, -)}}" > skills-lock.json
 "#;
     for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
         let path = bin.join(name);
@@ -1188,7 +1189,6 @@ echo "{\"version\":1,\"skills\":{\"$name\":{\"source\":\"$source\",\"sourceType\
     assert!(project.join(".agents/skills/second/SKILL.md").exists());
     assert_eq!(std::fs::read_to_string(calls).unwrap(), "add\nadd\n");
 
-    // The skill that was installed anyway is warned about from then on.
     let args = ["diagnose", "--project", project.to_str().unwrap()];
     let mcp_project = ("SKILL_STUDIO_PROJECT".into(), project.display().to_string());
     let found = f.raw_with_env(&args, "diagnose", "diagnose", &json!({}), &[mcp_project]);
@@ -1203,6 +1203,17 @@ echo "{\"version\":1,\"skills\":{\"$name\":{\"source\":\"$source\",\"sourceType\
         [(Some("reported_source"), Some("second"))],
         "{found}"
     );
+    let sources: Vec<_> = found["data"]["inventory"]["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|skill| (skill["name"].as_str(), skill["source"].as_str()))
+        .collect();
+    let expected = [
+        (Some("first"), Some("fixture/example")),
+        (Some("second"), Some(listed)),
+    ];
+    assert_eq!(sources, expected, "{found}");
 }
 
 fn share_installed_pack(f: &Fixture) {

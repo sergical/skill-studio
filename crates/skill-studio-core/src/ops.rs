@@ -1227,6 +1227,18 @@ fn scan_inventory(
         .into_values()
         .filter_map(|mut skill| {
             set_copy_status(home, &scope_ledgers, &resolved_paths, &mut skill);
+            // Each copy by its own lock entry: a global copy from one source
+            // and a project copy from another share a name.
+            for deployment in &mut skill.deployments {
+                deployment.reported_source = matches!(
+                    deployment.source_kind,
+                    SourceKind::Dotagents | SourceKind::SkillsSh
+                ) && scope_ledgers
+                    .get(&deployment.root.scope)
+                    .is_some_and(|ledger| {
+                        crate::reported_sources::reported(&ledger_source(ledger, &skill.name.0))
+                    });
+            }
             if req.root.is_some() {
                 skill
                     .deployments
@@ -1804,6 +1816,7 @@ fn scan_one_plugin_target(
                     modified_at: facts.modified_at,
                     folder_truncated: facts.folder_truncated,
                     hidden_code: facts.hidden_code,
+                    reported_source: false,
                     // A plugin cache root is never walked through the
                     // `.skill-studio-disabled/` move-aside directory.
                     in_git_repo: in_git_repo(sc.fs, &sc.rt.scope, &plugin_skill.skill_dir),
@@ -2344,6 +2357,7 @@ fn process_entries(
             modified_at: facts.modified_at,
             folder_truncated: facts.folder_truncated,
             hidden_code: facts.hidden_code,
+            reported_source: false,
             in_git_repo,
             studio_disabled,
             source_kind,
@@ -10669,6 +10683,7 @@ mod tests {
             modified_at: None,
             folder_truncated: false,
             hidden_code: None,
+            reported_source: false,
             in_git_repo: false,
             studio_disabled: false,
             source_kind,

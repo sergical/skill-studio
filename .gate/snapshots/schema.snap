@@ -1515,6 +1515,10 @@
             ],
             "description": "Plugin provenance for a plugin-cache deployment."
           },
+          "reported_source": {
+            "description": "True when the source in this copy's lock entry is on the list of\nsources reported for malware.",
+            "type": "boolean"
+          },
           "resolved_path": {
             "description": "Canonicalized directory the deployment resolves to, when that is\nmeaningfully different from `path`. Distinct from `link_target`:\n`link_target` is the symlink's own target, while `resolved_path` is\n`None` for an ordinary directory that canonicalizes to itself or for\na symlink whose target does not resolve.",
             "type": [
@@ -4622,6 +4626,10 @@
               }
             ],
             "description": "Plugin provenance for a plugin-cache deployment."
+          },
+          "reported_source": {
+            "description": "True when the source in this copy's lock entry is on the list of\nsources reported for malware.",
+            "type": "boolean"
           },
           "resolved_path": {
             "description": "Canonicalized directory the deployment resolves to, when that is\nmeaningfully different from `path`. Distinct from `link_target`:\n`link_target` is the symlink's own target, while `resolved_path` is\n`None` for an ordinary directory that canonicalizes to itself or for\na symlink whose target does not resolve.",
