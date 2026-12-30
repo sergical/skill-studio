@@ -790,14 +790,20 @@ pub(crate) fn run_remove(
         }
     };
     args.extend(["remove".to_string(), skill.0.clone(), "-y".to_string()]);
+    let mut env = vec![
+        ("HOME".to_string(), home.display().to_string()),
+        ("DOTAGENTS_HOME".to_string(), dotagents_home),
+    ];
+    // The plan runs dotagents through `npx` when it has these.
+    if !plan.prefix_args.is_empty() {
+        let (name, value) = crate::skills_cli_agents::NPX_REGISTRY_RETRIES;
+        env.push((name.to_string(), value.to_string()));
+    }
     let spec = ProcessSpec {
         program: plan.program.display().to_string(),
         args,
         cwd: Some(cwd),
-        env: vec![
-            ("HOME".to_string(), home.display().to_string()),
-            ("DOTAGENTS_HOME".to_string(), dotagents_home),
-        ],
+        env,
         timeout_ms: 120_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;

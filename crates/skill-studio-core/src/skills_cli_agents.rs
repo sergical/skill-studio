@@ -39,6 +39,13 @@ pub fn own_skills_cli_dir(data_root: &Path) -> PathBuf {
     data_root.join("skills-cli").join(SKILLS_CLI_PACKAGE)
 }
 
+/// How often npm asks the registry again after a request failed. Before `npx` starts a tool it
+/// asks the registry about the package, also when its cache holds the package. npm reads that
+/// cache only once it has given up, and by default it first asks twice more, 10 and 60 seconds
+/// later: with no internet every `npx` call took 70 seconds longer. A package that is not in the
+/// cache needs the registry, so the first download gets no second try.
+pub(crate) const NPX_REGISTRY_RETRIES: (&str, &str) = ("npm_config_fetch_retries", "0");
+
 /// The process that runs an owner tool. `args` start with [`SKILLS_CLI_PACKAGE`] for the skills
 /// CLI, or are dotagents' own `npx` arguments. `npx` costs about half a second before the tool
 /// starts, so the skills CLI runs from Skill Studio's own copy when there is one. The choice is
@@ -49,17 +56,23 @@ pub(crate) fn owner_tool_process(
     cwd: Option<PathBuf>,
 ) -> ProcessSpec {
     let mut program = "npx".to_string();
-    if args.first().is_some_and(|arg| arg == SKILLS_CLI_PACKAGE) {
-        if let Some((node, entry)) = own_skills_cli(rt) {
-            program = node.display().to_string();
-            args[0] = entry.display().to_string();
-        }
+    let mut env = cli_environment(&rt.scope);
+    let own_copy = args
+        .first()
+        .filter(|arg| *arg == SKILLS_CLI_PACKAGE)
+        .and_then(|_| own_skills_cli(rt));
+    if let Some((node, entry)) = own_copy {
+        program = node.display().to_string();
+        args[0] = entry.display().to_string();
+    } else {
+        let (name, value) = NPX_REGISTRY_RETRIES;
+        env.push((name.to_string(), value.to_string()));
     }
     ProcessSpec {
         program,
         args,
         cwd,
-        env: cli_environment(&rt.scope),
+        env,
         timeout_ms: 120_000,
     }
 }

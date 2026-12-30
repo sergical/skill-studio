@@ -165,14 +165,20 @@ impl RealProcessSpawner {
         let Some(home) = &self.isolated_home else {
             return;
         };
+        // The caller's npm and git settings point outside `home`. What the spec
+        // set is Skill Studio's own and stays.
+        let set_by_spec: Vec<_> = command
+            .get_envs()
+            .filter_map(|(key, value)| value.map(|_| key.to_os_string()))
+            .collect();
         let keys: Vec<_> = std::env::vars_os()
             .map(|(key, _)| key)
-            .chain(command.get_envs().map(|(key, _)| key.to_os_string()))
             .filter(|key| {
-                let key = key.to_string_lossy().to_ascii_lowercase();
-                key.starts_with("npm_config_")
-                    || key == "git_config"
-                    || key.starts_with("git_config_")
+                let name = key.to_string_lossy().to_ascii_lowercase();
+                !set_by_spec.contains(key)
+                    && (name.starts_with("npm_config_")
+                        || name == "git_config"
+                        || name.starts_with("git_config_"))
             })
             .collect();
         for key in keys {
