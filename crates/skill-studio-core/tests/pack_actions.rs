@@ -1117,8 +1117,14 @@ fn the_app_names_every_agent_copy_an_update_replaces_and_no_other() {
     };
     assert_eq!(reasons(), [""; 0], "installed by link");
 
-    installed_by_copy(&home, "alpha");
+    // A shared folder without its `SKILL.md` is no install by link to the CLI.
     let copies = "the copies in ~/.claude/skills/alpha, ~/.trae/skills/alpha are not the same as the shared one, and this would overwrite them";
+    let skill_md = std::fs::read(shared.join("SKILL.md")).unwrap();
+    std::fs::remove_file(shared.join("SKILL.md")).unwrap();
+    assert!(reasons().iter().any(|reason| reason == copies));
+    std::fs::write(shared.join("SKILL.md"), skill_md).unwrap();
+
+    installed_by_copy(&home, "alpha");
     assert_eq!(reasons(), [copies]);
 
     std::fs::write(shared.join("SKILL.md"), "Mine.\n").unwrap();
