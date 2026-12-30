@@ -320,9 +320,10 @@ impl WriteAnswer {
                 if !answer.warnings.is_empty() {
                     error.detail = Some(answer.warnings.join("\n"));
                 }
-                return Err(
-                    error.after_batch_changes(answer.did_change && !rt.ports.fs.is_dry_run())
-                );
+                if rt.ports.fs.is_dry_run() {
+                    return Err(error);
+                }
+                return Err(error.after_batch_changes(answer.did_change));
             }
         }
         // A preview still needs its file list before it can budget rows.

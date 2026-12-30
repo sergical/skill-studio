@@ -15,7 +15,7 @@ pub(crate) const DEFAULT_ROWS: usize = 10;
 
 /// Under a count that may be too low.
 pub(crate) const MAY_MISS: &str =
-    "Some folders could not be read, so skills may be missing here.\n";
+    "Some folders or settings files could not be read, so skills may be missing here.\n";
 
 /// How a command prints: rows per list, the home folder that becomes `~`,
 /// and color.
@@ -35,7 +35,7 @@ impl View<'_> {
     /// The verdict when there is nothing to report.
     pub(crate) fn nothing<'v>(&self, verdict: &'v str) -> &'v str {
         if self.partial {
-            "Nothing found, but some folders could not be read."
+            "Nothing found, but some folders or settings files could not be read."
         } else {
             verdict
         }

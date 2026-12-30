@@ -524,15 +524,6 @@ fn beyond_project(copy: &str, in_project: bool) -> &'static str {
     }
 }
 
-/// Ends the headline of a change that other settings overrule somewhere.
-fn except(exceptions: &[SkillException]) -> &'static str {
-    if exceptions.is_empty() {
-        ""
-    } else {
-        ", but not everywhere"
-    }
-}
-
 /// Where the change does not hold, one line each.
 fn exceptions_text(exceptions: &[SkillException], skill: &str, view: &View<'_>) -> String {
     let mut out = String::new();
@@ -548,7 +539,7 @@ pub(super) fn turned_off(outcome: &AgentOffOutcome, in_project: bool, view: &Vie
     let mut text = format!(
         "Turned off {} for {agent}{}.\n",
         outcome.skill.0,
-        except(&outcome.exceptions)
+        SkillException::headline(&outcome.exceptions)
     );
     text.push_str(beyond_project(outcome.deployment_id.as_str(), in_project));
     if let Some(file) = &outcome.settings_file {
@@ -638,7 +629,7 @@ pub(super) fn turned_on(
 ) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let skill = &outcome.skill.0;
-    let except = except(&outcome.exceptions);
+    let except = SkillException::headline(&outcome.exceptions);
     let still_off = outcome.restored_path.is_some() && outcome.open_sessions.is_none();
     let verb = if still_off {
         format!("Put back the {agent} copy of {skill}, but {agent}'s settings still turn the skill off.")

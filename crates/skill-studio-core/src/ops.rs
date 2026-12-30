@@ -26,7 +26,7 @@ use crate::dto::{
     Issue, IssueKind, ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest,
     ParkOutcome, ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
     RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, Timing,
-    UnparkOutcome, UnparkRequest,
+    UnparkOutcome, UnparkRequest, UNREAD_SETTINGS,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::events::{EventFilter, UndoOrigin};
@@ -1064,9 +1064,9 @@ fn scan_inventory(
 
     let ScanAccum {
         mut skills,
-        observations,
-        unread_roots,
-        completeness,
+        mut observations,
+        mut unread_roots,
+        mut completeness,
         resolved_paths,
         content_cache: _,
         watched_links: _,
@@ -1113,6 +1113,14 @@ fn scan_inventory(
     .into_iter()
     .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
     .collect();
+    for (_, file, why) in &disable_sources.settings.unread {
+        completeness = Completeness::Partial;
+        unread_roots.push(file.clone());
+        observations.push(Observation {
+            root: None,
+            message: format!("{UNREAD_SETTINGS}{}: {why}.", file.display()),
+        });
+    }
     for skill in skills.values_mut() {
         // An agent's setting names a skill wherever the agent reads it.
         // Its own folder got `disabled_by`; a folder it also reads, such

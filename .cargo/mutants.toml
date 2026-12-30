@@ -38,8 +38,13 @@ exclude_re = [
   "Outcome for .*UpdateAllOutcome>::changed -> bool with false",
   "<impl .*Outcome for (EventId|MovedBack)>::event_id",
   "CoreError::some_items_changed",
+  "delete field did_change from struct WriteAnswer",
+  "agent/(agent_writes|writes)\\.rs:.* replace \\|= with &= in (apply|undo)$",
   "replace != with == in restore_rows",
   "telemetry/usage\\.rs:.*\\b(record_active|record_agents|agents_in|agent_folder|record_operation|record_feature_used|sending_surface|in_own_trace|feature|caller|set_mcp_client)\\b( ->| with|$)",
+  # The `unpark` that agents call. Its tests are in the MCP crate, on real
+  # folders (`mcp_server.rs`), which this check does not run.
+  "agent/writes\\.rs:.* replace unpark ->",
   # Tells Sentry about a call that was refused before the core ran. The person
   # or agent gets the same answer without it.
   "replace record_early_refusal with",

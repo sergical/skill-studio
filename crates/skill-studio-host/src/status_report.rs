@@ -33,7 +33,7 @@ pub struct StatusReport {
     /// Skills no agent used in the window. A lead, not advice to park:
     /// `usage --compare` gives that.
     pub unused: usize,
-    /// Some skill folders could not be read; `diagnose` names them.
+    /// Some skill folders or settings files could not be read; `diagnose` names them.
     pub unread_folders: bool,
     /// Some history could not be read; `usage` names it.
     pub unread_history: bool,
