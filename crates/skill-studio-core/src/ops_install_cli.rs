@@ -116,7 +116,13 @@ pub(crate) fn may_be_a_website(source: &str) -> bool {
     let host = host.trim_start_matches("www.");
     let page = address.split('#').next().unwrap_or(address);
     let path = page.split('?').next().unwrap_or(page);
-    let git_page = path.contains("/_git/") || path.contains("/-/tree/");
+    let parts: Vec<&str> = path.split('/').skip(1).filter(|p| !p.is_empty()).collect();
+    let at = |name: &str| parts.iter().position(|part| *part == name);
+    // Azure's `.../_git/<repo>` and GitLab's `<repo>/-/tree/<ref>`, as the CLI finds them.
+    let git_page = at("_git").is_some_and(|git| git + 1 < parts.len())
+        || at("-").is_some_and(|dash| {
+            dash > 0 && parts.get(dash + 1) == Some(&"tree") && dash + 2 < parts.len()
+        });
     !matches!(host, "github.com" | "gitlab.com") && !git_page && page.strip_suffix(".git").is_none()
 }
 
