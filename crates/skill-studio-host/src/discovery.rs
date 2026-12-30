@@ -860,6 +860,34 @@ mod tests {
         assert_eq!(discover_skill_projects(home), vec![project]);
     }
 
+    /// Flow: `XDG_CONFIG_HOME` and `OPENCODE_CONFIG_DIR` are both set to temp
+    /// directories unrelated to the fixture `home`.
+    /// Expectation: `opencode_config_dir_under(fixture)` still resolves to
+    /// `<fixture>/.config/opencode` and starts with neither env value.
+    /// Failure here would mean a `--fixture` scan reads or writes the real
+    /// user's `OpenCode` config instead of staying under the fixture.
+    #[test]
+    fn a_fixture_scope_keeps_opencode_config_under_the_fixture_or_names_the_real_directory_it_would_write(
+    ) {
+        run_with_env_in_child(
+            module_path!(),
+            "a_fixture_scope_keeps_opencode_config_under_the_fixture_or_names_the_real_directory_it_would_write",
+            |root| {
+                vec![
+                    ("XDG_CONFIG_HOME", root.join("xdg-config")),
+                    ("OPENCODE_CONFIG_DIR", root.join("opencode-config-dir-env")),
+                ]
+            },
+            |root| {
+                let fixture = root.join("fixture-home");
+                let resolved = opencode_config_dir_under(&fixture);
+                assert_eq!(resolved, fixture.join(".config").join("opencode"));
+                assert!(!resolved.starts_with(root.join("xdg-config")));
+                assert!(!resolved.starts_with(root.join("opencode-config-dir-env")));
+            },
+        );
+    }
+
     /// Flow: `XDG_DATA_HOME` points at a temp directory that is not `home`,
     /// and `OpenCode`'s database lives under it.
     /// Expectation: `opencode_worktrees` (the project-worktree scan) and

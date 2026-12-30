@@ -938,6 +938,91 @@ fn is_api_key_value_char(ch: char) -> bool {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Duration;
+
+    fn report(task: &str, description: &str) -> Result<Feedback, FeedbackError> {
+        Feedback::try_new(
+            task,
+            "broken",
+            "blocked",
+            description,
+            Some("scan"),
+            FeedbackSource::McpAgent,
+        )
+    }
+
+    /// Serves one canned status on a loopback port and returns the body of
+    /// the first POST it receives.
+    fn loopback_receiver(status_line: &'static str) -> (u16, mpsc::Receiver<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(header_end) = find_header_end(&buf) {
+                            let headers = String::from_utf8_lossy(&buf[..header_end]);
+                            let content_length = headers
+                                .lines()
+                                .find_map(|line| {
+                                    let (name, value) = line.split_once(':')?;
+                                    if name.eq_ignore_ascii_case("content-length") {
+                                        value.trim().parse::<usize>().ok()
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(0);
+                            while buf.len() < header_end + content_length {
+                                let n = stream.read(&mut chunk).unwrap_or(0);
+                                if n == 0 {
+                                    break;
+                                }
+                                buf.extend_from_slice(&chunk[..n]);
+                            }
+                            let body = buf[header_end..header_end + content_length].to_vec();
+                            let _ = tx.send(body);
+                            break;
+                        }
+                    }
+                }
+            }
+            let body = b"{\"id\":\"ok\"}";
+            let response = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                String::from_utf8_lossy(body)
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (port, rx)
+    }
+
+    fn find_header_end(buf: &[u8]) -> Option<usize> {
+        buf.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4)
+    }
+
+    fn client_for_port(port: u16) -> Client {
+        let dsn = format!("http://public@127.0.0.1:{port}/1");
+        Client::with_options(
+            sentry::ClientOptions::new()
+                .dsn(dsn.as_str())
+                .release("skill-studio@test"),
+        )
+    }
 
     /// Text a person or an agent may paste: what must not leave the machine,
     /// and how it is written.
@@ -1009,5 +1094,237 @@ mod tests {
                 prop_assert!(!sent.contains(private.as_str()), "{private:?} left in {sent:?}");
             }
         }
+    }
+
+    // Run in a child because the Sentry client and the desktop consent are process-wide.
+    #[test]
+    fn desktop_feedback_sends_only_the_scrubbed_message_with_telemetry_off() {
+        use crate::telemetry;
+
+        if let Ok(port) = std::env::var("SKILL_STUDIO_TEST_FEEDBACK_PORT") {
+            assert!(telemetry::compiled_dsn().is_none());
+            assert_eq!(
+                std::env::var("SKILL_STUDIO_SENTRY_DSN").unwrap(),
+                format!("http://public@127.0.0.1:{}/1", port.parse::<u16>().unwrap())
+            );
+            let consent = telemetry::Consent::new(false);
+            let _guard = telemetry::init(Surface::Desktop, "0.0.0", consent.clone()).unwrap();
+            assert!(feedback_offered());
+            send_feedback(&Feedback::desktop("Scan missed ada@example.com").unwrap()).unwrap();
+            assert!(!consent.enabled());
+            return;
+        }
+
+        let (port, rx) = loopback_receiver("200 OK");
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("desktop_feedback_sends_only_the_scrubbed_message_with_telemetry_off")
+            .env_remove("SKILL_STUDIO_TELEMETRY")
+            .env("SKILL_STUDIO_TEST_FEEDBACK_PORT", port.to_string())
+            .env(
+                "SKILL_STUDIO_SENTRY_DSN",
+                format!("http://public@127.0.0.1:{port}/1"),
+            )
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let body = String::from_utf8(rx.recv_timeout(Duration::from_secs(2)).unwrap()).unwrap();
+        let event: serde_json::Value = serde_json::from_str(body.lines().nth(2).unwrap()).unwrap();
+        assert_eq!(
+            event["contexts"]["feedback"]["message"],
+            "Scan missed [filtered]"
+        );
+        assert_eq!(event["contexts"]["feedback"]["source"], "desktop");
+        assert_eq!(event["tags"], serde_json::json!({"surface": "desktop"}));
+    }
+
+    /// Flow: paste GitHub tokens and Authorization bearer variants into
+    /// feedback, then post through the real HTTP path to a loopback
+    /// receiver. Expectation: the body that leaves the process is scrubbed,
+    /// a max-length description keeps its ending, and a 503 is reported as
+    /// failure rather than a delivered id.
+    #[test]
+    fn loopback_redacts_gho_and_lowercase_bearer_and_rejects_http_failure() {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/Users/ada".to_owned());
+        let oauth = "gho_abcdefghijklmnopqrstuvwxyz1234567890";
+        let app_token = "ghs_abcdefghijklmnopqrstuvwxyz1234567890";
+        let npm_line = "//registry.npmjs.org/:_authToken=npm_0123456789abcdef";
+        let npm_spaced = "//registry.npmjs.org/:_authToken = \"npm_spacedtokenvalue99\"";
+        let npm_short = "//registry.example.org/:_authToken = 'abc1234'";
+        let npm_json = r#"{"token":_authToken=abc12345xyz,"code":"E401","op":"install"}"#;
+        let npm_stringified = r#"{"line":"//registry.npmjs.org/:_authToken=\"npm_jsonescapedtoken99\"","code":"E401","op":"install"}"#;
+        let npm_setting = "npm_config_registry was ignored.";
+        let npm_lifecycle = "npm_lifecycle_event and npm_lifecycle_script are unset.";
+        let sentence_email = "Contact ada@example.com.";
+        let diagnostic = r#"{"code":"E404","contact":"ada@example.com","op":"install"}"#;
+        let bearer = "authorization: bearer secretbearerTokenValue99";
+        let spaced = "authorization: Bearer   short";
+        let with_tilde = "Authorization: bearer abc~def+ghi=";
+        // Split so secret scanners do not treat the fixture as a live credential.
+        let basic_value = ["YmFzaWMtdGVz", "dC12YWx1ZS05OQ=="].concat();
+        let basic = format!("Authorization: Basic {basic_value}");
+        let api_key = "X-Api-Key: opaque-api-key-value-99";
+        let api_key_short = "Api-Key: shortkey99";
+        let api_key_json = r#"{"X-Api-Key":"example-opaque-12345","op":"install"}"#;
+        let basic_json = format!(r#"{{"Authorization":"Basic {basic_value}","op":"install"}}"#);
+        // JSON may escape `/` in base64 as `\/`; the scrubber must not stop there.
+        let basic_json_escaped_slash =
+            r#"{"Authorization":"Basic dXNlcjo\/cHJpdmF0ZQ==","op":"install"}"#;
+        let basic_phrase = "Run a basic scan";
+        let marker = "END_DESC_MARKER";
+        let prefix = format!(
+            "Called scan on {home}/skills. {sentence_email} {diagnostic} {npm_json} {npm_stringified} {npm_line} {npm_spaced} {npm_short} {npm_setting} {npm_lifecycle} {bearer} {spaced} {with_tilde} {basic} {api_key} {api_key_short} {api_key_json} {basic_json} {basic_json_escaped_slash} {basic_phrase} {oauth} {app_token} ghp_abcdefghijklmnopqrstuvwxyz /Users/other/proj "
+        );
+        let pad = DESCRIPTION_MAX.saturating_sub(prefix.chars().count() + marker.chars().count());
+        let description = format!("{prefix}{}{marker}", "x".repeat(pad));
+        assert_eq!(description.chars().count(), DESCRIPTION_MAX);
+        let feedback = report("Scan failed for this task", &description).unwrap();
+
+        let (ok_port, ok_rx) = loopback_receiver("200 OK");
+        let ok_client = client_for_port(ok_port);
+        let id = deliver(&feedback, &ok_client).unwrap();
+        let body = ok_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let text = String::from_utf8(body).unwrap();
+        assert!(text.contains("\"type\":\"feedback\""), "{text}");
+        assert!(text.contains(&id), "{text}");
+        assert!(text.contains("\"source\":\"mcp_agent\""), "{text}");
+        assert!(text.contains("\"feedback.kind\":\"broken\""), "{text}");
+        assert!(text.contains("\"feedback.impact\":\"blocked\""), "{text}");
+        assert!(text.contains("\"feedback.tool\":\"scan\""), "{text}");
+        assert!(text.contains("\"surface\":\"mcp\""), "{text}");
+        assert!(text.contains("\"ip_address\":null"), "{text}");
+        assert!(text.contains("skill-studio@test"), "{text}");
+        assert!(text.contains(marker), "{text}");
+        assert!(text.contains("E404"), "{text}");
+        assert!(text.contains("E401"), "{text}");
+        assert!(text.contains("install"), "{text}");
+        assert!(text.contains("Contact [filtered]."), "{text}");
+        assert!(text.contains("npm_config_registry was ignored."), "{text}");
+        assert!(
+            text.contains("npm_lifecycle_event and npm_lifecycle_script are unset."),
+            "{text}"
+        );
+        assert!(
+            text.matches("//registry.npmjs.org/:[filtered]").count() >= 2,
+            "{text}"
+        );
+        assert!(
+            text.contains("//registry.example.org/:[filtered]"),
+            "{text}"
+        );
+        assert!(
+            text.contains(r#"{\"token\":[filtered],\"code\":\"E401\""#),
+            "{text}"
+        );
+        assert!(!text.contains("_authToken"), "{text}");
+        assert!(!text.contains("ada@example.com"), "{text}");
+        assert!(!text.contains("npm_0123456789abcdef"), "{text}");
+        assert!(!text.contains("npm_spacedtokenvalue99"), "{text}");
+        assert!(!text.contains("abc1234"), "{text}");
+        assert!(!text.contains("abc12345xyz"), "{text}");
+        assert!(!text.contains("npm_jsonescapedtoken99"), "{text}");
+        assert!(
+            text.contains(r#"{\"line\":\"//registry.npmjs.org/:[filtered]\",\"code\":\"E401\""#),
+            "{text}"
+        );
+        // Bearer scrubbing replaces the scheme word and token together, so
+        // the header becomes `authorization: [filtered]` with no leftover
+        // token characters (including a `~` suffix after a short prefix).
+        assert_eq!(
+            text.matches("authorization: [filtered]").count(),
+            2,
+            "{text}"
+        );
+        assert!(text.contains("Authorization: [filtered]"), "{text}");
+        assert!(
+            text.matches("Authorization: [filtered]").count() >= 2,
+            "Basic and titled Bearer must both redact: {text}"
+        );
+        assert!(text.contains("X-Api-Key: [filtered]"), "{text}");
+        assert!(text.contains("Api-Key: [filtered]"), "{text}");
+        assert!(
+            text.contains(r#"{\"X-Api-Key\":\"[filtered]\",\"op\":\"install\"}"#),
+            "{text}"
+        );
+        assert!(
+            text.matches(r#"{\"Authorization\":\"[filtered]\",\"op\":\"install\"}"#)
+                .count()
+                >= 2,
+            "{text}"
+        );
+        assert!(text.contains("Run a basic scan"), "{text}");
+        assert!(!text.contains("secretbearerTokenValue99"), "{text}");
+        assert!(!text.contains("bearer "), "{text}");
+        assert!(!text.contains("Bearer "), "{text}");
+        assert!(!text.contains("Basic "), "{text}");
+        assert!(!text.contains(&basic_value), "{text}");
+        assert!(!text.contains("cHJpdmF0ZQ=="), "{text}");
+        assert!(!text.contains(r"\/"), "{text}");
+        assert!(!text.contains("opaque-api-key-value-99"), "{text}");
+        assert!(!text.contains("shortkey99"), "{text}");
+        assert!(!text.contains("example-opaque-12345"), "{text}");
+        assert!(!text.contains("~def"), "{text}");
+        assert!(!text.contains("def+ghi"), "{text}");
+        assert!(!text.contains("short"), "{text}");
+        assert!(!text.contains("abc~def+ghi="), "{text}");
+        assert!(!text.contains(oauth), "{text}");
+        assert!(!text.contains(app_token), "{text}");
+        assert!(!text.contains("ghp_abcdefghijklmnopqrstuvwxyz"), "{text}");
+        assert!(!text.contains("/Users/other"), "{text}");
+        if home.len() > 1 {
+            assert!(!text.contains(&home), "{text}");
+        }
+        assert!(!text.contains("\"email\""), "{text}");
+        assert!(text.contains("[filtered]"), "{text}");
+
+        let (fail_port, fail_rx) = loopback_receiver("503 Service Unavailable");
+        let fail_client = client_for_port(fail_port);
+        assert_eq!(
+            deliver(&feedback, &fail_client),
+            Err(FeedbackError::SendFailed)
+        );
+        let failed_body = fail_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        let failed_text = String::from_utf8(failed_body).unwrap();
+        assert!(
+            !failed_text.contains(oauth)
+                && !failed_text.contains(app_token)
+                && !failed_text.contains("secretbearerTokenValue99")
+                && !failed_text.contains("abc~def+ghi=")
+                && !failed_text.contains("~def")
+                && !failed_text.contains(&basic_value)
+                && !failed_text.contains("opaque-api-key-value-99"),
+            "{failed_text}"
+        );
+    }
+
+    /// A redirect to a 200 page must not count as delivery.
+    #[test]
+    fn a_redirect_to_a_success_page_is_a_delivery_failure() {
+        let feedback = report(
+            "Scan failed for this task",
+            "Scan returned nothing and I expected the list.",
+        )
+        .unwrap();
+        let (ok_port, ok_rx) = loopback_receiver("200 OK");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let redirect_port = listener.local_addr().unwrap().port();
+        let location = format!("http://127.0.0.1:{ok_port}/");
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf);
+            let body = b"";
+            let response = format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                String::from_utf8_lossy(body)
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        let client = client_for_port(redirect_port);
+        assert_eq!(deliver(&feedback, &client), Err(FeedbackError::SendFailed));
+        assert!(
+            ok_rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "following the redirect would POST to the 200 sink"
+        );
     }
 }

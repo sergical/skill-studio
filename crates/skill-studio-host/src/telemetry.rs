@@ -1383,3 +1383,855 @@ fn update_settings(
         other => other,
     }
 }
+
+#[cfg(all(test, feature = "telemetry"))]
+mod tests {
+    use super::*;
+    use skill_studio_core::error::ErrorCode;
+    use skill_studio_core::identity::CorrelationId;
+    use skill_studio_core::ops::Operation;
+    use skill_studio_core::ports::NestedOp;
+    use skill_studio_core::timing::{OpTiming, StepTiming};
+
+    fn three_step_record(op: &str) -> OpRecord {
+        OpRecord {
+            changed: false,
+            operation: Operation::Scan,
+            correlation_id: CorrelationId("c-telemetry".into()),
+            outcome: OpOutcome::Ok,
+            timing: OpTiming {
+                op: op.to_string(),
+                elapsed_ms: 60,
+                steps: vec![
+                    StepTiming {
+                        name: "read_roots".into(),
+                        elapsed_ms: 10,
+                        parent: None,
+                    },
+                    StepTiming {
+                        name: "read_skills".into(),
+                        elapsed_ms: 20,
+                        parent: None,
+                    },
+                    StepTiming {
+                        name: "build_inventory".into(),
+                        elapsed_ms: 30,
+                        parent: None,
+                    },
+                ],
+            },
+            nested: Vec::new(),
+            scanned_skill_counts: Vec::new(),
+        }
+    }
+
+    fn capture_trace_envelopes(run: impl FnOnce()) -> Vec<Envelope> {
+        sentry::test::with_captured_envelopes(run)
+            .into_iter()
+            .filter(|envelope| {
+                envelope
+                    .items()
+                    .any(|item| matches!(item, sentry::protocol::EnvelopeItem::Transaction(_)))
+            })
+            .collect()
+    }
+
+    fn telemetry() -> SentryTelemetry {
+        SentryTelemetry {
+            surface: Surface::Desktop,
+            release: "skill-studio@9.9.9".to_string(),
+            environment: "development",
+        }
+    }
+
+    /// guards: `record`'s typed-fields-only shape - the type itself, not a
+    /// redaction pass, is what keeps a path or a skill name out, since no
+    /// field on `OpRecord` sends free text into the transaction. Every
+    /// string field `OpRecord` carries can hold arbitrary text at the type
+    /// level - `correlation_id`, `timing.op`, each `nested[].timing.op`,
+    /// and each `steps[].parent` - so the sentinel goes in all of them,
+    /// including a step whose `parent` names no real sibling, to prove the
+    /// adapter treats that as "no parent found" (lays the step at the
+    /// root) rather than ever writing the string itself into a span.
+    #[test]
+    fn a_transaction_carries_only_op_and_step_names_outcome_and_error_code() {
+        const SENTINEL: &str = "sentinel-correlation-/Users/x/.claude/skills/my-skill";
+        let mut record = three_step_record("scan");
+        record.correlation_id = CorrelationId(SENTINEL.to_string());
+        record.timing.op = SENTINEL.to_string();
+        record.timing.steps.push(StepTiming {
+            name: "orphan_step".into(),
+            elapsed_ms: 5,
+            parent: Some(SENTINEL.to_string()),
+        });
+        record.nested = vec![NestedOp {
+            operation: Operation::Diagnose,
+            outcome: OpOutcome::Ok,
+            timing: OpTiming {
+                op: SENTINEL.to_string(),
+                elapsed_ms: 5,
+                steps: Vec::new(),
+            },
+            depth: 1,
+            offset_ms: 0,
+        }];
+        let envelopes = capture_trace_envelopes(|| {
+            telemetry().record(record);
+        });
+        let mut bytes = Vec::new();
+        envelopes[0].to_writer(&mut bytes).expect("serialize");
+        let serialized = String::from_utf8_lossy(&bytes);
+
+        assert!(serialized.contains("skill.scan"), "op name must be present");
+        for step in [
+            "read_roots",
+            "read_skills",
+            "build_inventory",
+            "orphan_step",
+        ] {
+            assert!(
+                serialized.contains(step),
+                "step name {step} must be present"
+            );
+        }
+        assert!(
+            serialized.contains("diagnose"),
+            "nested op name must be present"
+        );
+        assert!(serialized.contains("outcome"));
+        assert!(serialized.contains("\"ok\""));
+        assert!(
+            !serialized.contains("error_code"),
+            "a successful op tags no error_code"
+        );
+        assert!(!serialized.contains(SENTINEL));
+        assert!(!serialized.contains("/Users/"));
+    }
+
+    /// guards: `consent_from_registry` reading any key besides the switch,
+    /// or a present-but-false switch resolving to `true`.
+    #[test]
+    fn consent_from_registry_reads_only_the_switch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents_dir = dir.path().join(".agents");
+        std::fs::create_dir_all(&agents_dir).expect("mkdir");
+        let registry_path = agents_dir.join("skill-studio.json");
+
+        assert!(
+            consent_from_registry(dir.path()),
+            "a missing registry file is no saved choice, so the CLI and MCP send"
+        );
+
+        std::fs::write(&registry_path, "not json").expect("write");
+        assert!(
+            !consent_from_registry(dir.path()),
+            "a malformed registry file must stay off"
+        );
+
+        std::fs::write(&registry_path, r#"{"skills_sh_api_key": "x"}"#).expect("write");
+        assert!(
+            consent_from_registry(dir.path()),
+            "an absent switch key is no saved choice, so the CLI and MCP send"
+        );
+
+        std::fs::write(
+            &registry_path,
+            r#"{"skills_sh_api_key": "x", "telemetry_enabled": false}"#,
+        )
+        .expect("write");
+        assert!(
+            !consent_from_registry(dir.path()),
+            "a saved off must stay off"
+        );
+
+        std::fs::write(
+            &registry_path,
+            r#"{"skills_sh_api_key": "x", "telemetry_enabled": true}"#,
+        )
+        .expect("write");
+        assert!(
+            consent_from_registry(dir.path()),
+            "a true switch alongside other keys must resolve to true"
+        );
+    }
+
+    #[test]
+    fn running_mcp_observes_the_desktop_switch() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents = dir.path().join(".agents");
+        std::fs::create_dir(&agents).expect("create settings directory");
+        let registry = agents.join("skill-studio.json");
+        let consent = Consent::for_server(dir.path().to_owned(), &TelemetryProcessEnv::default());
+        assert!(
+            consent.enabled(),
+            "MCP sends when no telemetry choice is saved"
+        );
+        std::fs::write(&registry, r#"{"telemetry_enabled":true}"#).expect("opt in");
+        assert!(consent.enabled());
+        std::fs::write(&registry, r#"{"telemetry_enabled":false}"#).expect("opt out");
+        assert!(!consent.enabled());
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_not_a_missing_choice() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents = dir.path().join(".agents");
+        std::fs::create_dir(&agents).expect("create settings directory");
+        std::fs::write(agents.join("skill-studio.json"), "not json").expect("write");
+        let error = saved_telemetry_choice(dir.path()).expect_err("unreadable");
+        assert!(
+            error.contains("Could not read"),
+            "unreadable settings must not look like no choice: {error}"
+        );
+    }
+
+    /// guards: the rc-era `error_reporting_enabled` key silently losing an
+    /// opted-in user's consent once the switch was renamed to
+    /// `telemetry_enabled`.
+    #[test]
+    fn an_rc_registry_saved_under_error_reporting_enabled_still_turns_telemetry_on() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let agents_dir = dir.path().join(".agents");
+        std::fs::create_dir_all(&agents_dir).expect("mkdir");
+        std::fs::write(
+            agents_dir.join("skill-studio.json"),
+            r#"{"skills_sh_api_key": "x", "error_reporting_enabled": true}"#,
+        )
+        .expect("write");
+
+        assert!(
+            consent_from_registry(dir.path()),
+            "the CLI and MCP server must honour an rc user's opt-in saved under the old key"
+        );
+
+        std::fs::write(
+            agents_dir.join("skill-studio.json"),
+            r#"{"skills_sh_api_key": "x", "telemetry_enabled": false, "error_reporting_enabled": true}"#,
+        )
+        .expect("write");
+        assert!(
+            !consent_from_registry(dir.path()),
+            "when both keys exist the new key wins; the old key must not reopen consent"
+        );
+    }
+
+    /// guards: an env override of `"1"`/`"true"` forcing telemetry on over
+    /// the in-app switch's "off", or `"0"`/`"false"` failing to turn it off
+    /// regardless of case or surrounding whitespace.
+    #[test]
+    fn the_env_override_can_only_turn_telemetry_off() {
+        let cases: &[(Option<&str>, bool, bool)] = &[
+            (Some("0"), true, false),
+            (Some("0"), false, false),
+            (Some("false"), true, false),
+            (Some("false"), false, false),
+            (Some("FALSE"), true, false),
+            (Some("FALSE"), false, false),
+            (Some(" 0 "), true, false),
+            (Some(" 0 "), false, false),
+            // Never a way to force telemetry on; the registry still decides.
+            (Some("1"), true, true),
+            (Some("1"), false, false),
+            (Some("true"), true, true),
+            (Some("true"), false, false),
+            (Some("yes"), true, true),
+            (Some("yes"), false, false),
+            (Some(""), true, true),
+            (Some(""), false, false),
+            (None, true, true),
+            (None, false, false),
+        ];
+        for (env, registry, expected) in cases {
+            let actual = resolve_consent(env.map(str::to_string), *registry);
+            assert_eq!(
+                actual, *expected,
+                "resolve_consent({env:?}, {registry}) should be {expected}"
+            );
+        }
+    }
+
+    #[test]
+    fn usage_counts_wait_until_the_person_was_told() {
+        let leases = tempfile::tempdir().expect("leases");
+        let home = tempfile::tempdir().expect("tempdir");
+        assert!(!told_about_usage_counts(home.path()), "nothing saved");
+        save_telemetry_enabled(home.path(), leases.path(), true).expect("save on");
+        assert!(!told_about_usage_counts(home.path()), "not told yet");
+        record_cli_notice(home.path(), leases.path());
+        assert!(told_about_usage_counts(home.path()), "told by the CLI");
+
+        // The app writes this key itself.
+        std::fs::write(
+            registry_path(home.path()),
+            r#"{"telemetry_enabled":true,"usage_notice_shown":true}"#,
+        )
+        .expect("app settings");
+        assert!(told_about_usage_counts(home.path()), "told by the app");
+    }
+
+    /// A fresh home sends. A saved off, `DO_NOT_TRACK=1`, `CI`, and
+    /// `SKILL_STUDIO_TELEMETRY=0` each send nothing. Saving the switch does
+    /// not drop the other settings in the same file, and the notice is recorded once.
+    #[test]
+    fn default_telemetry_sends_until_a_saved_off_or_an_env_switch() {
+        let home = tempfile::tempdir().expect("tempdir");
+        let leases = tempfile::tempdir().expect("leases");
+        let env = TelemetryProcessEnv::default();
+        assert_eq!(telemetry_status_line(home.path(), &env), "on");
+        assert!(consent_with_env(true, &env));
+
+        let blocked = [
+            (
+                TelemetryProcessEnv {
+                    do_not_track: Some("1".to_string()),
+                    ..TelemetryProcessEnv::default()
+                },
+                "off (DO_NOT_TRACK=1)",
+            ),
+            (
+                TelemetryProcessEnv {
+                    ci: true,
+                    ..TelemetryProcessEnv::default()
+                },
+                "off (CI)",
+            ),
+            (
+                TelemetryProcessEnv {
+                    skill_studio_telemetry: Some("0".to_string()),
+                    ..TelemetryProcessEnv::default()
+                },
+                "off (SKILL_STUDIO_TELEMETRY=0)",
+            ),
+        ];
+        for (env, line) in blocked {
+            assert!(!consent_with_env(true, &env), "{line}");
+            assert_eq!(telemetry_status_line(home.path(), &env), line);
+        }
+
+        assert_eq!(saved_telemetry_choice(home.path()).expect("readable"), None);
+        assert_eq!(
+            record_cli_notice(home.path(), leases.path()),
+            NoticeRecord::Recorded
+        );
+        assert_eq!(
+            record_cli_notice(home.path(), leases.path()),
+            NoticeRecord::Already
+        );
+        let noted: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(home.path().join(".agents").join("skill-studio.json"))
+                .expect("notice file"),
+        )
+        .expect("notice json");
+        assert_eq!(noted["telemetry_notice_shown"], true);
+        assert!(noted.get("telemetry_enabled").is_none());
+
+        std::fs::write(
+            home.path().join(".agents").join("skill-studio.json"),
+            r#"{"forks":{"kept":{"repo":"acme/skills"}},"future":{"keep":true}}"#,
+        )
+        .expect("seed settings");
+        save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
+        let saved = std::fs::read_to_string(home.path().join(".agents").join("skill-studio.json"))
+            .expect("read settings");
+        let document: serde_json::Value = serde_json::from_str(&saved).expect("json");
+        assert_eq!(
+            saved_telemetry_choice(home.path()).expect("readable"),
+            Some(false)
+        );
+        assert_eq!(document["telemetry_enabled"], false);
+        assert_eq!(document["forks"]["kept"]["repo"], "acme/skills");
+        assert_eq!(document["future"]["keep"], true);
+        assert_eq!(
+            telemetry_status_line(home.path(), &TelemetryProcessEnv::default()),
+            "off"
+        );
+        assert!(!consent_from_registry(home.path()));
+
+        save_telemetry_enabled(home.path(), leases.path(), true).expect("save on");
+        assert_eq!(
+            telemetry_status_line(home.path(), &TelemetryProcessEnv::default()),
+            "on"
+        );
+        let saved: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(home.path().join(".agents").join("skill-studio.json"))
+                .expect("read settings"),
+        )
+        .expect("json");
+        assert_eq!(saved["forks"]["kept"]["repo"], "acme/skills");
+        assert_eq!(
+            saved_telemetry_choice(home.path()).expect("readable"),
+            Some(true)
+        );
+    }
+
+    use std::sync::Mutex;
+
+    // Panic hooks are process-global; this test binary's other tests must
+    // not install or restore one while `a_real_panic_produces_one_event...`
+    // is mid-swap.
+    static HOOK_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// guards: a real panic reaching the installed hook, through the real
+    /// `ContextIntegration`/`AttachStacktraceIntegration`/`redact_event`
+    /// pipeline (not the bare-default client `with_captured_events` builds),
+    /// must produce exactly one Sentry event carrying only the code
+    /// location, OS context, and a redacted stack trace - never the panic
+    /// payload text, which here quotes a skill name and a home path, and
+    /// never the build-machine's absolute paths.
+    #[test]
+    fn a_real_panic_produces_one_event_with_the_location_only() {
+        let _guard = HOOK_TEST_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let previous_hook = std::panic::take_hook();
+        install_panic_hook(Surface::Desktop);
+
+        // This panic is the test fixture, not a mistake: it stands in for a
+        // real panic payload that could quote a path or a skill name, which
+        // `a_real_panic_produces_one_event_with_the_location_only` asserts
+        // never reaches the captured event.
+        #[allow(clippy::panic)]
+        fn panic_with_a_sensitive_message() {
+            panic!("secret /Users/someone/.claude/skills/my-skill");
+        }
+        let panic_line = line!() - 2;
+
+        let dsn: sentry::types::Dsn = "https://examplePublicKey@o0.ingest.sentry.io/0"
+            .parse()
+            .expect("placeholder dsn parses");
+        let mut opts = client_options(dsn, Surface::Desktop, "0.0.0", Consent::new(true));
+        opts.integrations.push(Arc::new(
+            sentry::integrations::contexts::ContextIntegration::default(),
+        ));
+        opts.integrations.push(Arc::new(
+            sentry::integrations::backtrace::AttachStacktraceIntegration,
+        ));
+        opts.integrations.push(Arc::new(
+            sentry::integrations::backtrace::ProcessStacktraceIntegration,
+        ));
+
+        let span = CommandSpan::start(Trigger::User, None);
+        let events = sentry::test::with_captured_events_options(
+            || {
+                let _ = span.enter(|| std::panic::catch_unwind(panic_with_a_sensitive_message));
+            },
+            opts,
+        );
+        std::panic::set_hook(previous_hook);
+
+        assert_eq!(
+            events.len(),
+            1,
+            "expected exactly one captured event, got {events:?}"
+        );
+        let event = &events[0];
+        assert_eq!(event.level, Level::Fatal);
+        let message = event.message.clone().unwrap_or_default();
+        let expected_prefix = format!("panicked at telemetry.rs:{panic_line}:");
+        assert!(
+            message.starts_with(&expected_prefix),
+            "message {message:?} did not start with {expected_prefix:?}"
+        );
+
+        assert!(event.server_name.is_none(), "server_name must be redacted");
+        assert!(event.user.is_none(), "user must be redacted");
+        assert!(event.request.is_none(), "request must be redacted");
+        assert!(event.breadcrumbs.is_empty(), "breadcrumbs must be redacted");
+        assert!(event.extra.is_empty(), "extra must be redacted");
+
+        let context_keys: std::collections::BTreeSet<&str> =
+            event.contexts.keys().map(String::as_str).collect();
+        let allowed: std::collections::BTreeSet<&str> =
+            ["os", "device", "rust", "runtime", "trace"]
+                .into_iter()
+                .collect();
+        assert!(
+            context_keys.is_subset(&allowed),
+            "unexpected context keys {context_keys:?}"
+        );
+        assert!(context_keys.contains("os"), "expected an os context");
+        assert!(
+            matches!(event.contexts.get("trace"), Some(Context::Trace(trace))
+            if trace.trace_id == span.trace_id && trace.span_id == span.span_id)
+        );
+
+        let mut saw_function = false;
+        let mut saw_stacktrace = false;
+        let mut saw_panicking_frame = false;
+        for thread in &event.threads.values {
+            if let Some(stacktrace) = &thread.stacktrace {
+                saw_stacktrace = true;
+                for frame in &stacktrace.frames {
+                    assert!(
+                        frame.abs_path.is_none(),
+                        "a frame kept its absolute path: {frame:?}"
+                    );
+                    let Some(function) = frame.function.as_deref() else {
+                        continue;
+                    };
+                    saw_function = true;
+                    // Ours in-app, everything else (std, sentry, libtest) not.
+                    let ours = function.starts_with("skill_studio");
+                    assert_eq!(
+                        frame.in_app == Some(true),
+                        ours,
+                        "wrong in_app on {function}: {:?}",
+                        frame.in_app
+                    );
+                    saw_panicking_frame |= function.ends_with("panic_with_a_sensitive_message");
+                }
+            }
+        }
+        assert!(saw_stacktrace, "expected at least one thread stacktrace");
+        assert!(
+            saw_function,
+            "expected at least one frame with a function name"
+        );
+        assert!(saw_panicking_frame, "expected the panicking frame");
+
+        let serialized = serde_json::to_string(event).expect("serialize event");
+        assert!(
+            !serialized.contains("my-skill"),
+            "a skill name leaked into the event: {serialized}"
+        );
+        if let Ok(home) = std::env::var("HOME") {
+            assert!(
+                !serialized.contains(&home),
+                "the home path leaked into the event: {serialized}"
+            );
+        }
+    }
+
+    /// guards: `redact_event` failing to strip a hostname, user, request,
+    /// breadcrumbs, or a frame's absolute path - the safety net this
+    /// function exists to be.
+    #[test]
+    fn before_send_strips_hostname_user_request_and_breadcrumbs() {
+        let mut event = Event {
+            server_name: Some("alices-mac.local".into()),
+            user: Some(sentry::User {
+                email: Some("alice@example.com".to_string()),
+                ..Default::default()
+            }),
+            request: Some(sentry::protocol::Request {
+                url: Some("https://example.com".parse().expect("url")),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        event.breadcrumbs.values.push(sentry::Breadcrumb::default());
+        event.debug_meta = serde_json::from_value(serde_json::json!({"images": [
+            {"type": "symbolic", "name": "/Users/alice/Skill Studio.app/Contents/MacOS/skill-studio-desktop",
+             "debug_file": "/Users/alice/skill-studio-desktop.dSYM",
+             "image_addr": "0x1000", "image_size": 4096, "id": "d0e05a8a-3463-30ac-a860-2ca48cc10209"},
+            {"type": "symbolic", "name": "/Users/alice/libPrivate.dylib",
+             "image_addr": "0x2000", "image_size": 4096, "id": "88a5ff48-a9dd-3a46-971c-b38d394141f2"}
+        ]})).expect("debug images");
+        event.extra.insert(
+            "note".to_string(),
+            serde_json::Value::String("secret".to_string()),
+        );
+        event.threads.values.push(sentry::protocol::Thread {
+            stacktrace: Some(sentry::protocol::Stacktrace {
+                frames: vec![sentry::protocol::Frame {
+                    abs_path: Some("/Users/someone/.cargo/registry/x/lib.rs".into()),
+                    filename: Some("lib.rs".into()),
+                    function: Some("skill_studio_core::ops::install".into()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+
+        let redacted = redact_event(event, Surface::Desktop);
+
+        assert!(redacted.server_name.is_none());
+        assert!(redacted.user.is_none());
+        assert!(redacted.request.is_none());
+        assert!(redacted.breadcrumbs.is_empty());
+        assert!(redacted.extra.is_empty());
+        let images = &redacted.debug_meta.images;
+        assert_eq!(images.len(), 1);
+        let image = images
+            .iter()
+            .find_map(|image| match image {
+                sentry::protocol::DebugImage::Symbolic(image) => Some(image),
+                _ => None,
+            })
+            .expect("the app image is present");
+        assert_eq!(image.name, "skill-studio-desktop");
+        assert!(image.debug_file.is_none());
+        assert_eq!(image.id.to_string(), "d0e05a8a-3463-30ac-a860-2ca48cc10209");
+        assert_eq!(
+            redacted.tags.get("surface").map(String::as_str),
+            Some("desktop")
+        );
+        let frame = &redacted.threads.values[0]
+            .stacktrace
+            .as_ref()
+            .expect("stacktrace")
+            .frames[0];
+        assert!(frame.abs_path.is_none(), "abs_path must be stripped");
+        assert_eq!(frame.filename.as_deref(), Some("lib.rs"));
+        assert_eq!(
+            frame.function.as_deref(),
+            Some("skill_studio_core::ops::install")
+        );
+    }
+
+    /// guards: the worker-time consent gate sending while off. The real
+    /// transport checks `Consent::enabled` inside its send function; this
+    /// keeps that predicate honest without spinning an HTTP worker.
+    #[test]
+    fn consent_enabled_is_the_worker_send_gate() {
+        let consent = Consent::new(false);
+        assert!(
+            !consent.enabled(),
+            "an off flag must block the worker from starting a request"
+        );
+        consent.set(true);
+        assert!(
+            consent.enabled(),
+            "turning consent on must let the worker send"
+        );
+        let home = tempfile::tempdir().expect("home");
+        std::fs::create_dir_all(home.path().join(".agents")).expect("agents");
+        let leases = tempfile::tempdir().expect("leases");
+        let live = Consent::with_home(true, home.path().to_path_buf());
+        assert!(live.enabled(), "no saved choice keeps consent on");
+        save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
+        assert!(
+            !live.enabled(),
+            "a later saved off must flip the worker gate without set()"
+        );
+    }
+
+    /// guards: removing the consent check that runs after prepare. The
+    /// watch integration test alone still passes without it, because the
+    /// next envelope is prepared only after the held response returns and
+    /// opt-out is already saved. This case prepares while on, saves off,
+    /// then polls the prepared send.
+    #[test]
+    fn prepared_send_is_dropped_when_consent_turns_off_before_the_socket() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_thread = Arc::clone(&hits);
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stop_thread = Arc::clone(&stop);
+        std::thread::spawn(move || {
+            listener.set_nonblocking(true).expect("nonblocking");
+            while !stop_thread.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        let mut buf = [0_u8; 4096];
+                        let _ = stream.read(&mut buf);
+                        if buf.starts_with(b"POST ") {
+                            hits_thread.fetch_add(1, Ordering::Relaxed);
+                        }
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+
+        let home = tempfile::tempdir().expect("home");
+        std::fs::create_dir_all(home.path().join(".agents")).expect("agents");
+        let leases = tempfile::tempdir().expect("leases");
+        let consent = Consent::with_home(true, home.path().to_path_buf());
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(2))
+            .build()
+            .expect("client");
+        let url = format!("http://127.0.0.1:{port}/api/1/envelope/");
+        let envelope = {
+            let event = Event {
+                message: Some("prepared-send".into()),
+                ..Default::default()
+            };
+            let mut envelope = Envelope::new();
+            envelope.add_item(event);
+            envelope
+        };
+        let recorder = sentry::client_report::Recorder::default();
+        // Prepare while on, then save off before the future is polled. The
+        // helper builds the request body synchronously, so opt-out after it
+        // returns still hits the socket consent check.
+        let send = prepare_and_maybe_send(
+            PreparedSend {
+                consent: consent.clone(),
+                client: &client,
+                url: &url,
+                auth: "Sentry sentry_key=public",
+                envelope,
+                send_recorder: recorder,
+                rl: RateLimiter::new(),
+            },
+            || {},
+        );
+        save_telemetry_enabled(home.path(), leases.path(), false).expect("save off");
+        assert!(
+            !consent.enabled(),
+            "opt-out must be visible before the prepared send is polled"
+        );
+        // Drive the future to completion. Assert zero POSTs rather than
+        // Ready-on-first-poll, so a harmless yield before the consent check
+        // does not fail the test while the server still sees nothing.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let _ = runtime.block_on(send);
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(
+            hits.load(Ordering::Relaxed),
+            0,
+            "a prepared send must not POST after telemetry is saved off"
+        );
+    }
+
+    /// guards: `client_options` growing a default that carries PII (a real
+    /// hostname, an unbounded breadcrumb trail) or losing the release
+    /// string the version passed in.
+    #[test]
+    fn client_options_never_carry_pii_defaults() {
+        let dsn: sentry::types::Dsn = "https://examplePublicKey@o0.ingest.sentry.io/0"
+            .parse()
+            .expect("placeholder dsn parses");
+        let options = client_options(dsn, Surface::Desktop, "9.9.9", Consent::new(false));
+
+        assert!(!options.send_default_pii);
+        assert_eq!(options.server_name.as_deref(), Some("skill-studio"));
+        assert_eq!(options.max_breadcrumbs, 0);
+        assert_eq!(options.release.as_deref(), Some("skill-studio@9.9.9"));
+    }
+
+    fn trace_context(transaction: &Transaction<'static>) -> TraceContext {
+        let Some(Context::Trace(trace)) = transaction.contexts.get("trace") else {
+            unreachable!("every transaction this module builds carries a trace context");
+        };
+        (**trace).clone()
+    }
+
+    #[test]
+    fn a_core_file_limit_failure_sends_one_issue_linked_to_the_operation_without_the_path() {
+        use sentry::protocol::{EnvelopeItem, ItemContainer};
+
+        const PRIVATE_PATH: &str = "/Users/alice/.agents/skills/private-skill/SKILL.md";
+        let home = tempfile::tempdir().expect("fixture home");
+        let options = client_options(
+            "https://examplePublicKey@o0.ingest.sentry.io/0"
+                .parse()
+                .expect("fixture DSN"),
+            Surface::Cli,
+            "9.9.9",
+            Consent::new(true),
+        );
+        let envelopes = sentry::test::with_captured_envelopes_options(
+            || {
+                let mut ports = crate::default_ports(
+                    home.path().join("leases"),
+                    Arc::new(skill_studio_core::harness::HarnessCatalog::builtin()),
+                );
+                ports.telemetry = port(Surface::Cli, "9.9.9");
+                let runtime = skill_studio_core::ports::Runtime::new(
+                    &skill_studio_core::RuntimeScope::fixture(home.path()),
+                    ports,
+                )
+                .expect("fixture runtime");
+                let ctx = skill_studio_core::ports::OpContext::uncancellable(CorrelationId(
+                    "c-file-limit".into(),
+                ));
+                let error = runtime
+                    .run(Operation::Listing, &ctx, || {
+                        Err::<Vec<skill_studio_core::dto::EventDto>, _>(
+                            skill_studio_core::error::CoreError::io(
+                                PRIVATE_PATH,
+                                std::io::Error::other(skill_studio_core::fsops::FsOpsError::Io {
+                                    path: PRIVATE_PATH.into(),
+                                    source: std::io::Error::from_raw_os_error(
+                                        rustix::io::Errno::MFILE.raw_os_error(),
+                                    ),
+                                }),
+                            ),
+                        )
+                    })
+                    .expect_err("listing failed");
+                assert_eq!(error.code, ErrorCode::Io);
+                let client = Hub::current().client().expect("test client");
+                assert!(client.flush(Some(SHUTDOWN_FLUSH)));
+            },
+            options,
+        );
+        let events: Vec<_> = envelopes
+            .iter()
+            .flat_map(Envelope::items)
+            .filter_map(|item| match item {
+                EnvelopeItem::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events.len(), 1, "expected one issue event");
+        let event = events[0];
+        assert_eq!(event.tags["command"], "skill.listing");
+        assert_eq!(event.tags["error_code"], "too_many_open_files");
+        assert_eq!(event.tags["surface"], "cli");
+        assert_eq!(event.release.as_deref(), Some("skill-studio@9.9.9"));
+        assert_eq!(
+            &*event.fingerprint,
+            ["skill.listing", "too_many_open_files"]
+        );
+        let transaction = envelopes
+            .iter()
+            .flat_map(Envelope::items)
+            .find_map(|item| match item {
+                EnvelopeItem::Transaction(transaction) => Some(transaction),
+                _ => None,
+            })
+            .expect("operation transaction");
+        assert_eq!(event.contexts["trace"], transaction.contexts["trace"]);
+        assert_eq!(transaction.tags["error_code"], "too_many_open_files");
+        assert_eq!(
+            trace_context(transaction).data["operation_error_code"],
+            "io"
+        );
+        assert!(envelopes.iter().flat_map(Envelope::items).any(|item| {
+            matches!(item, EnvelopeItem::ItemContainer(ItemContainer::Logs(logs))
+                if logs.iter().any(|log| log.body == "Command failed"
+                    && log.attributes["error_code"] == "too_many_open_files".into()))
+        }));
+        assert!(envelopes.iter().flat_map(Envelope::items).any(|item| {
+            matches!(item, EnvelopeItem::ItemContainer(ItemContainer::Metrics(metrics))
+                if metrics.iter().any(|metric| metric.name == "skill_studio.command.failures"
+                    && metric.attributes["error_code"] == "too_many_open_files".into()))
+        }));
+        let listing_error = format!(
+            "io: {} ({PRIVATE_PATH})",
+            std::io::Error::from_raw_os_error(rustix::io::Errno::MFILE.raw_os_error()),
+        );
+        assert_eq!(
+            CommandFailure::from_legacy(&listing_error).as_str(),
+            "too_many_open_files"
+        );
+
+        for envelope in envelopes {
+            let mut bytes = Vec::new();
+            envelope.to_writer(&mut bytes).expect("serialize envelope");
+            let serialized = String::from_utf8_lossy(&bytes);
+            assert!(!serialized.contains("/Users/alice"));
+            assert!(!serialized.contains("private-skill"));
+        }
+    }
+}

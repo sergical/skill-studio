@@ -380,17 +380,17 @@ opaque URI, name and description. It has no local deployment.
 
 ## Agent reads, schema 2 (MCP-only for now)
 
-| Flow                                                                 | Desktop entry | CLI                              | MCP tool        | Flow tests                                                                                                |
-| -------------------------------------------------------------------- | ------------- | -------------------------------- | --------------- | --------------------------------------------------------------------------------------------------------- |
-| Start a job: counts, needs attention, candidates and the call to act | Home          | Later slice (`--json`)           | `overview`      |                                                                                                           |
-| List skills by unused days, agent, source, status or mode            | Skills        | Later slice (`--json`)           | `skills`        |                                                                                                           |
-| Read one skill by name or copy ref: copies, problems, links, changes | Skill page    | `skill-studio show <skill>`      | `skill`         | `apps/cli/tests/short_answers.rs::show_says_how_a_skill_is_used_and_undoes_its_last_change`               |
-| See which skills each agent's skill list shortens or leaves out      | Settings      | Later slice (`--json`)           | `skill_lists`   |                                                                                                           |
-| List hooks, MCP servers and instruction files per agent, schema 2    | Unavailable   | `skill-studio extras` (schema 1) | `extras`        | `apps/cli/tests/extras.rs::extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity` |
-| Count uses by skill, agent or project, with recent sessions          | Usage         | Later slice (`--json`)           | `usage`         |                                                                                                           |
-| Page through recent changes and interrupted ones, newest first       | Activity      | Later slice (`--json`)           | `history`       |                                                                                                           |
-| List installed packs and their skills from local files               | Packs         | Later slice (`--json`)           | `packs`         |                                                                                                           |
-| Ask each skill's source for a newer version                          | Updates       | Later slice (`--json`)           | `check_updates` |                                                                                                           |
+| Flow                                                                 | Desktop entry | CLI                              | MCP tool        | Flow tests                                                                                                                                                                                                    |
+| -------------------------------------------------------------------- | ------------- | -------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start a job: counts, needs attention, candidates and the call to act | Home          | Later slice (`--json`)           | `overview`      | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes`                                                                                                           |
+| List skills by unused days, agent, source, status or mode            | Skills        | Later slice (`--json`)           | `skills`        | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes`                                                                                                           |
+| Read one skill by name or copy ref: copies, problems, links, changes | Skill page    | `skill-studio show <skill>`      | `skill`         | `apps/cli/tests/short_answers.rs::show_says_how_a_skill_is_used_and_undoes_its_last_change`                                                                                                                   |
+| See which skills each agent's skill list shortens or leaves out      | Settings      | Later slice (`--json`)           | `skill_lists`   | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_lists_extras_usage_history_packs_and_updates`                                                                                                            |
+| List hooks, MCP servers and instruction files per agent, schema 2    | Unavailable   | `skill-studio extras` (schema 1) | `extras`        | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_lists_extras_usage_history_packs_and_updates`; `apps/cli/tests/extras.rs::extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity` |
+| Count uses by skill, agent or project, with recent sessions          | Usage         | Later slice (`--json`)           | `usage`         | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_lists_extras_usage_history_packs_and_updates`                                                                                                            |
+| Page through recent changes and interrupted ones, newest first       | Activity      | Later slice (`--json`)           | `history`       | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_lists_extras_usage_history_packs_and_updates`                                                                                                            |
+| List installed packs and their skills from local files               | Packs         | Later slice (`--json`)           | `packs`         | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_lists_extras_usage_history_packs_and_updates`                                                                                                            |
+| Ask each skill's source for a newer version                          | Updates       | Later slice (`--json`)           | `check_updates` | `apps/mcp/tests/mcp_server.rs::schema_2_reads_answer_lists_extras_usage_history_packs_and_updates`                                                                                                            |
 
 These tools answer in schema 2 ([docs/spec-agent-surface.md](spec-agent-surface.md)):
 `untrusted` first, the result's fields, `page` only when a list was cut, and
@@ -405,7 +405,8 @@ until later slices retire them; MCP `extras` answers in schema 2 now, while
 CLI `extras` keeps schema 1 until the CLI slice, and the parity test compares
 their declarations. The other reads build on existing reports
 (`skill_studio_host::agent_report_reads`). A read that meets a running change
-waits 2 s, then answers `partial: true` with a note instead of `scope_busy`.
+waits 2 s, then answers `partial: true` with a note instead of `scope_busy`
+(`schema_2_reads_answer_overview_skills_and_skill_with_refs_and_fixes`).
 Every read-only tool leaves the home byte for byte unchanged
 (`apps/mcp/tests/mcp_server.rs::every_read_only_tool_leaves_the_home_unchanged`).
 

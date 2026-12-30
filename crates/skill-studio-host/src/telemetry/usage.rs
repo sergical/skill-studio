@@ -459,3 +459,18 @@ fn is_temporary(data_root: &Path) -> bool {
         .iter()
         .any(|folder| data_root.starts_with(folder))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_is_told_apart_from_a_person_and_its_own_name_is_never_sent() {
+        let run = |set: &'static str, at_terminal| cli_caller(|name| name == set, at_terminal);
+        assert_eq!(run("CLAUDECODE", true), "claude-code");
+        assert_eq!(run("", true), "person");
+        assert_eq!(run("", false), "script");
+        assert_eq!(mcp_agent("codex-mcp-client"), "codex");
+        assert_eq!(mcp_agent("Acme internal bot"), "other-agent");
+    }
+}

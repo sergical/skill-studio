@@ -83,6 +83,20 @@ fn read_umask_without_clearing() -> io::Result<u32> {
         .ok_or_else(|| io::Error::other("could not read the process umask without changing it"))
 }
 
+/// Drops the cached umask so the next [`process_umask`] read probes again.
+#[cfg(test)]
+fn clear_process_umask_cache() {
+    *PROCESS_UMASK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+}
+
+/// Parent directory for the mkdir umask probe. Tests point this at a
+/// search-only folder so the probe fails without touching `TMPDIR` (which
+/// other tests share).
+#[cfg(test)]
+static UMASK_PROBE_PARENT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
 #[cfg(target_os = "linux")]
 fn umask_from_proc_status() -> Option<u32> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
@@ -97,6 +111,13 @@ fn umask_from_proc_status() -> Option<u32> {
 
 /// Infers the umask from a `mkdir` of mode `0777`, without calling `umask`.
 fn infer_umask_via_mkdir() -> Option<u32> {
+    #[cfg(test)]
+    let parent = UMASK_PROBE_PARENT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+        .unwrap_or_else(std::env::temp_dir);
+    #[cfg(not(test))]
     let parent = std::env::temp_dir();
     let name = format!(
         "skill-studio-umask-{}-{}",
@@ -1021,5 +1042,103 @@ mod atomic_exchange {
             io::ErrorKind::Unsupported,
             "this platform has no atomic exchange adapter",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Serializes tests that change the umask probe parent or cache.
+    fn umask_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[test]
+    fn process_umask_does_not_clear_the_mask_for_creates() {
+        let _lock = umask_test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let before_path = dir.path().join("before");
+        fs::create_dir(&before_path).unwrap();
+        let before = fs::metadata(&before_path).unwrap().permissions().mode() & 0o777;
+        let mask = process_umask().unwrap();
+        let after_path = dir.path().join("after");
+        fs::create_dir(&after_path).unwrap();
+        let after = fs::metadata(&after_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(
+            before, after,
+            "process_umask must not leave the process mask cleared; before={before:#o} after={after:#o} mask={mask:#o}"
+        );
+        assert_eq!(
+            process_umask().unwrap(),
+            mask,
+            "a second read must return the same cached mask"
+        );
+        assert_eq!(
+            after,
+            0o777 & !mask,
+            "mkdir mode must match 0777 masked by the reported umask"
+        );
+    }
+
+    #[test]
+    fn process_umask_fails_closed_when_the_probe_cannot_run() {
+        let _lock = umask_test_lock();
+        // Force the mkdir probe to fail and assert we error instead of
+        // clearing the process mask. On Linux `/proc/self/status` still
+        // answers, so skip there.
+        if cfg!(target_os = "linux") {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let locked = dir.path().join("no-create");
+        fs::create_dir(&locked).unwrap();
+        let mut perms = fs::metadata(&locked).unwrap().permissions();
+        perms.set_mode(0o555);
+        fs::set_permissions(&locked, perms).unwrap();
+
+        // Known restrictive mask: a cleared mask (0) would widen create modes.
+        let _restore = {
+            struct Restore(u32);
+            impl Drop for Restore {
+                fn drop(&mut self) {
+                    let _ = set_process_umask(self.0);
+                }
+            }
+            Restore(set_process_umask(0o077))
+        };
+        clear_process_umask_cache();
+        let before_path = dir.path().join("before");
+        fs::create_dir(&before_path).unwrap();
+        let before = fs::metadata(&before_path).unwrap().permissions().mode() & 0o777;
+
+        *UMASK_PROBE_PARENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(locked);
+        clear_process_umask_cache();
+        let result = process_umask();
+        *UMASK_PROBE_PARENT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+
+        let after_path = dir.path().join("after");
+        fs::create_dir(&after_path).unwrap();
+        let after = fs::metadata(&after_path).unwrap().permissions().mode() & 0o777;
+
+        let error = result.expect_err("probe failure must not clear the umask");
+        assert!(
+            error
+                .to_string()
+                .contains("could not read the process umask without changing it"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(
+            before, after,
+            "a failed probe must leave the process mask alone; before={before:#o} after={after:#o}"
+        );
+        assert_eq!(before, 0o700, "setup must have applied umask 077");
+        clear_process_umask_cache();
     }
 }

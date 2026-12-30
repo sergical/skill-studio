@@ -27,6 +27,10 @@ impl ProbeKey {
     pub(crate) fn is_current(&self) -> bool {
         Self::read_with_path(&self.path, self.effective_path.clone()).as_ref() == Some(self)
     }
+    #[cfg(test)]
+    pub(crate) fn read(path: &Path) -> Option<Self> {
+        Self::read_with_path(path, OsString::new())
+    }
     pub(crate) fn read_with_path(path: &Path, effective_path: OsString) -> Option<Self> {
         let path = std::path::absolute(path).ok()?;
         let target = std::fs::canonicalize(&path).ok()?;
@@ -231,4 +235,76 @@ fn cacheable(output: &ProcessOutput) -> bool {
     !output.timed_out
         && output.status == Some(0)
         && output.stdout.len() + output.stderr.len() <= 8192
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_directory_swap_keeps_reads_writes_and_cleanup_bound_or_escapes_home() {
+        let home = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let parent = home.path().join(".skill-studio");
+        let file = parent.join("version-probes.json");
+        let mut directory = CacheDirectory::open(&file).unwrap();
+        directory.write(b"original").unwrap();
+        std::fs::rename(&parent, home.path().join("retained")).unwrap();
+        std::os::unix::fs::symlink(outside.path(), &parent).unwrap();
+        std::fs::write(outside.path().join("version-probes.json"), b"outside").unwrap();
+        let mut bytes = String::new();
+        directory
+            .read()
+            .unwrap()
+            .read_to_string(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, "original");
+        directory.write(b"updated").unwrap();
+        assert_eq!(
+            std::fs::read(home.path().join("retained/version-probes.json")).unwrap(),
+            b"updated"
+        );
+        assert_eq!(
+            std::fs::read(outside.path().join("version-probes.json")).unwrap(),
+            b"outside"
+        );
+        assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn caching_under_symlinked_home_entries_skips_writes_or_modifies_an_outside_file() {
+        for symlink_directory in [true, false] {
+            let home = tempfile::tempdir().unwrap();
+            let outside = tempfile::tempdir().unwrap();
+            let parent = home.path().join(".skill-studio");
+            let file = parent.join("version-probes.json");
+            let victim = outside.path().join("version-probes.json");
+            std::fs::write(&victim, b"untouched").unwrap();
+            if symlink_directory {
+                std::os::unix::fs::symlink(outside.path(), &parent).unwrap();
+            } else {
+                std::fs::create_dir(&parent).unwrap();
+                std::os::unix::fs::symlink(&victim, &file).unwrap();
+            }
+            let program = home.path().join("program");
+            std::fs::write(&program, b"\x7fELFfixture").unwrap();
+            ProbeCache::load(file.clone()).put(ProbeKey::read(&program).unwrap(), &output());
+            assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
+            assert!(
+                std::fs::symlink_metadata(if symlink_directory { &parent } else { &file })
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 1);
+        }
+    }
+
+    fn output() -> ProcessOutput {
+        ProcessOutput {
+            status: Some(0),
+            stdout: "1.2.3".into(),
+            stderr: String::new(),
+            timed_out: false,
+        }
+    }
 }

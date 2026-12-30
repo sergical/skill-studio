@@ -8,6 +8,7 @@
 #![allow(clippy::unwrap_used)]
 
 mod confine_race;
+mod doctor_history;
 mod fsops_crash;
 mod fsops_macos;
 mod lease;
