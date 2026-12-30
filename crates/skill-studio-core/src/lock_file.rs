@@ -297,9 +297,8 @@ impl LockRowUndo {
         .at(&self.path)
     }
 
-    /// Puts the row back when it is still the `expected` one. The row is
-    /// compared on the same bytes that guard the write, so `npx skills`
-    /// cannot change it between the comparison and the write.
+    /// Puts the row back when it is still the `expected` one. The row
+    /// comparison and the write guard use the same bytes.
     pub fn apply(
         &self,
         _guard: &ExclusiveGuard,
