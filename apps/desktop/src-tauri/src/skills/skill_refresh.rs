@@ -3687,6 +3687,14 @@ pub fn desired_watch_paths(home: &Path, projects: &[PathBuf]) -> Vec<WatchPath> 
     }
 
     add(&mut merged, home.join(".agents"), false);
+    // `XDG_STATE_HOME` moves the skills CLI's lock out of `~/.agents`, to a
+    // folder the first install makes, so that folder's parent is watched too.
+    let lock_path = skill_studio_host::global_lock_file_path(home);
+    if !lock_path.starts_with(home.join(".agents")) {
+        for folder in lock_path.ancestors().skip(1).take(2) {
+            add(&mut merged, folder.to_path_buf(), false);
+        }
+    }
     add(&mut merged, home.join(".codex"), false);
     for watch in skill_studio_host::skill_use_watch_paths(home) {
         // A dir that doesn't exist yet at startup is skipped by

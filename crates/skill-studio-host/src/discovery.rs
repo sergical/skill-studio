@@ -46,15 +46,20 @@ fn without_parent_steps(path: PathBuf) -> PathBuf {
     if !path.components().any(|part| part == Component::ParentDir) {
         return path;
     }
-    path.canonicalize().unwrap_or_else(|_| {
-        path.components().fold(PathBuf::new(), |mut full, part| {
-            if part == Component::ParentDir {
-                full.pop();
-            } else {
-                full.push(part);
-            }
-            full
-        })
+    path.canonicalize()
+        .unwrap_or_else(|_| parent_steps_folded(&path))
+}
+
+/// `path` with each `..` removed together with the name before it, as text:
+/// what Node's `path.join` returns, so what the skills CLI opens.
+fn parent_steps_folded(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut full, part| {
+        if part == Component::ParentDir {
+            full.pop();
+        } else {
+            full.push(part);
+        }
+        full
     })
 }
 
@@ -74,7 +79,7 @@ fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
     };
     let path = PathBuf::from(std::env::var_os(variable).filter(|v| !v.is_empty())?);
     if relative == skill_studio_core::pack::SKILLS_CLI_STATE_ROOT {
-        return Some(path.join("skills"));
+        return Some(parent_steps_folded(&path.join("skills")));
     }
     if relative == ".pi/agent" {
         if let Ok(rest) = path.strip_prefix("~") {
@@ -85,12 +90,17 @@ fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 /// The skills CLI's global lock file, for a caller that has a home and no
-/// scope: the desktop's own reads. It is the file that the core's
-/// `lock_file::global_lock_file_path` names for the scope
-/// [`resolve_agent_homes`] builds from the same home.
+/// scope: the desktop's own reads. The core's
+/// `lock_file::global_lock_file_path` answers, for the scope
+/// [`resolve_agent_homes`] builds from the same home, so the two cannot name
+/// different files.
 pub fn global_lock_file_path(home: &Path) -> PathBuf {
-    let folder = agent_home_override(home, skill_studio_core::pack::SKILLS_CLI_STATE_ROOT);
-    skill_studio_core::lock_file::lock_file_path_in(&folder.unwrap_or_else(|| home.join(".agents")))
+    let mut scope = resolve_agent_homes(skill_studio_core::RuntimeScope::live(home, home));
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit { paths: Vec::new() };
+    skill_studio_core::scope::NormalizedScope::normalize(&scope, &RealFs).map_or_else(
+        |_| skill_studio_core::lock_file::lock_file_path_in(&home.join(".agents")),
+        |scope| skill_studio_core::lock_file::global_lock_file_path(&scope),
+    )
 }
 
 /// Resolve an agent directory in the host. Fixture homes ignore ambient overrides.
