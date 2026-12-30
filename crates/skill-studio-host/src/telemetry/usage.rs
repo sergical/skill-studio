@@ -126,8 +126,26 @@ fn agents_in(home: &Path) -> impl Iterator<Item = AgentId> + '_ {
                 .into_iter()
                 .flatten()
                 .any(|path| agent_folder(home, path).exists())
+                || (agent.id().as_str() == AgentId::CURSOR && has_cursor_cli(home))
         })
         .map(HarnessAdapter::id)
+}
+
+/// Cursor's command-line tool, which people also use without the editor. The
+/// catalog lists only files of the editor.
+fn has_cursor_cli(home: &Path) -> bool {
+    let moved = |variable| {
+        let folder = crate::opencode_db::agent_env_var(variable)?;
+        (!folder.is_empty()).then(|| PathBuf::from(folder))
+    };
+    [
+        moved("CURSOR_CONFIG_DIR"),
+        moved("XDG_CONFIG_HOME").map(|folder| folder.join("cursor")),
+        Some(home.join(".cursor")),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|folder| folder.join("cli-config.json").exists())
 }
 
 /// Where a path of an agent is on this Mac. Each agent has an environment

@@ -40,7 +40,7 @@ exclude_re = [
   "CoreError::some_items_changed",
   "agent/(agent_writes|writes)\\.rs:.* replace \\|= with &= in (apply|undo)$",
   "replace != with == in restore_rows",
-  "telemetry/usage\\.rs:.*\\b(record_active|record_agents|agents_in|agent_folder|record_operation|record_feature_used|sending_surface|in_own_trace|feature|caller|set_mcp_client)\\b( ->| with|$)",
+  "telemetry/usage\\.rs:.*\\b(record_active|record_agents|agents_in|has_cursor_cli|agent_folder|record_operation|record_feature_used|sending_surface|in_own_trace|feature|caller|set_mcp_client)\\b( ->| with|$)",
   # The `unpark` that agents call. Its tests are in the MCP crate, on real
   # folders (`mcp_server.rs`), which this check does not run.
   "agent/writes\\.rs:.* replace unpark ->",

@@ -827,6 +827,9 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     for agent_data in ["moved-codex/sessions", ".pi/agent/sessions"] {
         std::fs::create_dir_all(home.join(agent_data)).unwrap();
     }
+    // Cursor's command-line tool, without the editor.
+    std::fs::create_dir_all(home.join(".cursor")).unwrap();
+    std::fs::write(home.join(".cursor/cli-config.json"), "{}").unwrap();
 
     let first = run(home, &["harnesses"], &env);
     assert!(
@@ -840,8 +843,8 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     assert!(!text(&second.stderr).contains("usage counts"));
     assert_eq!(sink.weeks_active().len(), 1, "a week counts once");
     let agents = || sink.counts("skill_studio.usage.agent_found", ["agent"]);
-    let both = [["codex".to_owned()], ["pi".to_owned()]];
-    assert_eq!(agents(), both);
+    let all = ["codex", "pi", "cursor"].map(|agent| [agent.to_owned()]);
+    assert_eq!(agents(), all);
 
     let state = home.join(".local/share/skill-studio/usage.json");
     let mut saved: serde_json::Value =
@@ -853,7 +856,7 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     std::fs::write(&state, saved.to_string()).unwrap();
     run(home, &["harnesses"], &env);
     assert_eq!(sink.weeks_active()[1..], [("1".to_owned(), true)]);
-    assert_eq!(agents()[2..], both, "the agents count again in a new week");
+    assert_eq!(agents()[3..], all, "the agents count again in a new week");
 
     // The app was already counted this week, and with it the agents.
     let week = saved["active"]["cli"].as_i64().unwrap() + 1;
@@ -861,7 +864,7 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     std::fs::write(&state, saved.to_string()).unwrap();
     run(home, &["harnesses"], &env);
     assert_eq!(sink.weeks_active()[2..], [("1".to_owned(), false)]);
-    assert_eq!(agents().len(), 4, "one Mac counts its agents once a week");
+    assert_eq!(agents().len(), 6, "one Mac counts its agents once a week");
 }
 
 /// The count says which feature an agent used and nothing about the skill.
