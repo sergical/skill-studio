@@ -35,7 +35,7 @@ exclude_re = [
   "<impl .*Outcome for (EventId|MovedBack)>::event_id",
   "CoreError::some_items_changed",
   "replace != with == in restore_rows",
-  "telemetry/usage\\.rs:.*\\b(record_active|record_operation|record_feature_used|sending_surface|in_own_trace|feature|caller|set_mcp_client)\\b( ->| with|$)",
+  "telemetry/usage\\.rs:.*\\b(record_active|record_agents|agents_in|agent_folder|record_operation|record_feature_used|sending_surface|in_own_trace|feature|caller|set_mcp_client)\\b( ->| with|$)",
   # Tells Sentry about a call that was refused before the core ran. The person
   # or agent gets the same answer without it.
   "replace record_early_refusal with",
