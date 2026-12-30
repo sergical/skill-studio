@@ -1,13 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
-import {
-  addExceptions,
-  openApp,
-  openSidebarPage,
-  openSkillPage,
-  shipInPlugins,
-  toasts,
-} from "./app-harness";
+import type { InstalledSkill, SkillException } from "@skill-studio/lib";
+import { openApp, openSidebarPage, openSkillPage, shipInPlugins, toasts } from "./app-harness";
 
 // Global Universal folder, a Claude Code link to it, and Codex and OpenCode copies of their own.
 const SKILL = "test-flake-hunt";
@@ -264,7 +258,7 @@ test("A skill for every project names the repo where an agent has it off or on a
   await page.getByRole("button", { name: "Turn off for OpenCode" }).click();
   await expect(page.getByRole("switch", { name: "Global · OpenCode copy" })).not.toBeChecked();
   const broken = HARNESS_PROJECT.replace("agent-studio", "acme-dashboard");
-  await addExceptions(page, SKILL, [
+  const exceptions: SkillException[] = [
     {
       agent: "claude-code",
       project: HARNESS_PROJECT,
@@ -283,7 +277,15 @@ test("A skill for every project names the repo where an agent has it off or on a
       file: `${broken}/.claude/settings.json`,
       unread: true,
     },
-  ]);
+  ];
+  await page.evaluate(
+    ([name, added]) =>
+      window.__harness?.updateSkill(name, (skill: InstalledSkill) => ({
+        ...skill,
+        exceptions: added,
+      })),
+    [SKILL, exceptions] as const,
+  );
 
   await expect(lines).toHaveCount(3);
   await expect(lines.nth(0)).toContainText("Claude Code does not load it in agent-studio");

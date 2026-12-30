@@ -1241,18 +1241,28 @@ pub struct SkillException {
 }
 
 impl SkillException {
-    /// The settings `file` of `agent` could not be read, which counts in
-    /// `project` when one is given.
-    pub(crate) fn unread(agent: &AgentId, project: Option<&Path>, file: &Path) -> Self {
+    /// About `agent` and no place yet.
+    pub(crate) fn of(agent: &AgentId) -> Self {
         Self {
             agent: agent.clone(),
-            project: project.map(Path::to_path_buf),
+            project: None,
             in_home: false,
             own_agents: Vec::new(),
             on: None,
             own_copy: false,
+            file: None,
+            unread: false,
+        }
+    }
+
+    /// The settings `file` of `agent` could not be read, which counts in
+    /// `project` when one is given.
+    pub(crate) fn unread(agent: &AgentId, project: Option<&Path>, file: &Path) -> Self {
+        Self {
+            project: project.map(Path::to_path_buf),
             file: Some(file.to_path_buf()),
             unread: true,
+            ..Self::of(agent)
         }
     }
 
@@ -1272,10 +1282,17 @@ impl SkillException {
 
     /// The sentence about `skill`. `agent` is the agent's name for people.
     pub fn sentence(&self, skill: &str, agent: &str) -> String {
+        let place = self.project.as_ref();
+        let place = place
+            .map(|project| format!(" in {}", project.display()))
+            .or_else(|| {
+                let in_home = " in your home folder and the projects in it";
+                self.in_home.then(|| in_home.to_owned())
+            });
         let file = self.file.as_ref().map(|file| file.display());
         if let Some(file) = file.as_ref().filter(|_| self.unread) {
-            let unknown = match &self.project {
-                Some(project) => format!("whether {agent} loads {skill} in {}", project.display()),
+            let unknown = match place {
+                Some(place) => format!("whether {agent} loads {skill}{place}"),
                 None => format!("what {agent} does with {skill} by the rules there"),
             };
             return format!("Skill Studio could not read {file}, so it does not know {unknown}.");
@@ -1298,13 +1315,6 @@ impl SkillException {
             (false, false) => "does not load",
             (false, true) => "do not load",
         };
-        let place = self.project.as_ref();
-        let place = place
-            .map(|project| format!(" in {}", project.display()))
-            .or_else(|| {
-                let in_home = " in your home folder and the projects in it";
-                self.in_home.then(|| in_home.to_owned())
-            });
         let by = file.map(|file| {
             let to = if on { "on" } else { "off" };
             let there = if place.is_some() { " there" } else { "" };

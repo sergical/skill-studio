@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use crate::dto::{AgentSetting, SkillException};
 use crate::identity::AgentId;
-use crate::opencode_config::{self, pattern_matches, Decided, OpencodeRules};
+use crate::opencode_config::{self, pattern_matches, AgentState, Decided, OpencodeRules};
 use crate::ports::ScopeFs;
 use crate::scope::{NormalizedScope, PhysicalRoot};
 
@@ -515,6 +515,58 @@ struct Decision<'a> {
     /// By each of the agent's own agents, such as `build` of `OpenCode`. An
     /// agent without those is one, with no name.
     agents: Vec<(&'a str, Option<Decided<'a>>)>,
+    /// The same agents, and those that have no skill by themselves or that a
+    /// file takes out.
+    states: Vec<AgentState<'a>>,
+}
+
+impl Decision<'_> {
+    /// Where the agents have the skill otherwise than in `outer`: one for each
+    /// file that says so. An agent that `outer` does not know has it there as
+    /// the general rules say.
+    fn differences(&self, outer: &Self, base: &SkillException) -> Vec<SkillException> {
+        let there = |name| {
+            let known = outer.states.iter().find(|own| own.name == name);
+            known.copied().unwrap_or(AgentState {
+                name,
+                by: outer.general,
+                is_off: is_off(outer.general),
+                moved: None,
+            })
+        };
+        let mut groups: Vec<(bool, Option<&Path>, Vec<&str>)> = Vec::new();
+        for here in &self.states {
+            let there = there(here.name);
+            if here.is_off == there.is_off {
+                continue;
+            }
+            let file = match here.moved.filter(|_| here.moved != there.moved) {
+                None => here.by.map(|(_, file)| file),
+                moved => moved,
+            };
+            let mut known = groups.iter_mut();
+            match known.find(|(off, by, _)| (*off, *by) == (here.is_off, file)) {
+                Some((.., names)) => names.push(here.name),
+                None => groups.push((here.is_off, file, vec![here.name])),
+            }
+        }
+        let is_for_all = |names: &[&str]| {
+            // One that never has the skill does not make it "some of them".
+            let mut others = self.states.iter().filter(|own| !names.contains(&own.name));
+            others.all(|own| own.is_off && there(own.name).is_off && there(own.name).by.is_none())
+        };
+        let groups = groups.into_iter().map(|(off, file, names)| SkillException {
+            on: Some(!off),
+            file: file.map(Path::to_path_buf),
+            own_agents: if is_for_all(&names) {
+                Vec::new()
+            } else {
+                names.into_iter().map(str::to_owned).collect()
+            },
+            ..base.clone()
+        });
+        groups.collect()
+    }
 }
 
 fn is_off(by: Option<Decided<'_>>) -> bool {
@@ -710,6 +762,12 @@ impl AgentSettings {
             return Decision {
                 general,
                 agents: vec![("", general)],
+                states: vec![AgentState {
+                    name: "",
+                    by: general,
+                    is_off: is_off(general),
+                    moved: None,
+                }],
             };
         }
         let Some(name) = copy.names_for(agent).pop() else {
@@ -721,8 +779,15 @@ impl AgentSettings {
                 _ => None,
             })
             .collect();
-        let (general, agents) = opencode_config::agents_decide(&rules, &name);
-        Decision { general, agents }
+        let (general, states) = opencode_config::agents_decide(&rules, &name);
+        // One that has no skill by itself, or that is not there, counts for
+        // no change.
+        let counts = states.iter().filter(|own| own.by.is_some() || !own.is_off);
+        Decision {
+            general,
+            agents: counts.map(|own| (own.name, own.by)).collect(),
+            states,
+        }
     }
 
     /// Whether `agent` has `copy` off by its rules for everywhere, and the
@@ -812,69 +877,8 @@ impl AgentSettings {
         copy: &SkillCopy<'_>,
         on: bool,
     ) -> Vec<SkillException> {
-        let mut found = Self::decided_otherwise(&self.places(agent), fs, agent, copy, Some(on));
-        let unread = self
-            .unread
-            .iter()
-            .filter(|file| file.agent == agent.as_str());
-        found.extend(unread.map(|file| SkillException::unread(agent, None, &file.path)));
-        found
-    }
-
-    /// Where `agent` has the global `copy` otherwise than everywhere else: in
-    /// the home, then in each project. A project with a file that could not be
-    /// read is only named as that, whatever its other files say.
-    pub(crate) fn differences(
-        &self,
-        places: &AgentPlaces<'_>,
-        fs: &dyn ScopeFs,
-        agent: &AgentId,
-        copy: &SkillCopy<'_>,
-    ) -> Vec<SkillException> {
-        let home = Some(self.home.canonical.as_path());
-        let mut found = Self::decided_otherwise(places, fs, agent, copy, None);
-        let unread = self
-            .unread
-            .iter()
-            .filter(|file| file.agent == agent.as_str());
-        for file in unread {
-            let places = file.places.iter();
-            let places: Vec<_> = places
-                .filter(|place| place.is_about(agent.as_str(), copy))
-                .collect();
-            if places.iter().any(|place| place.holds(home)) {
-                found.push(SkillException::unread(agent, None, &file.path));
-                continue;
-            }
-            for project in &self.projects {
-                let mut places = places.iter();
-                if places.any(|place| place.holds(Some(&project.canonical))) {
-                    let project = Some(project.lexical.as_path());
-                    found.retain(|by| by.unread || by.project.as_deref() != project);
-                    found.push(SkillException::unread(agent, project, &file.path));
-                }
-            }
-        }
-        found
-    }
-
-    /// What the settings of `agent` that could be read say about the global
-    /// `copy` otherwise than `on`, or off; without `on`, otherwise than what
-    /// they say everywhere.
-    fn decided_otherwise(
-        places: &AgentPlaces<'_>,
-        fs: &dyn ScopeFs,
-        agent: &AgentId,
-        copy: &SkillCopy<'_>,
-        on: Option<bool>,
-    ) -> Vec<SkillException> {
-        if on.is_none()
-            && places.projects.is_empty()
-            && places.home.len() == places.everywhere.len()
-        {
-            return Vec::new();
-        }
         let decides = |files: &[_]| Self::decides(fs, agent.as_str(), copy, files);
+        let places = self.places(agent);
         let mut found = Vec::new();
         // `outer` holds where `here` says nothing of its own. About an agent
         // that is only here it says what it says about all.
@@ -892,11 +896,13 @@ impl AgentSettings {
                     };
                     own.or_else(all).map(|(_, by)| *by)
                 });
-                let is_asked = on.is_some_and(|on| off != on);
-                let is_known = said.map_or(is_asked, |said| {
-                    is_off(said) == off && (said == *by || is_asked || on.is_none())
+                let is_known = said.map_or(off != on, |said| {
+                    is_off(said) == off && (said == *by || off != on)
                 });
-                if is_known {
+                // Such as Explore, which has no skill where no rule gives it.
+                let never =
+                    |own: &AgentState<'_>| own.name == *name && own.is_off && own.by.is_none();
+                if is_known || off && outer.is_some_and(|outer| outer.states.iter().any(never)) {
                     continue;
                 }
                 match groups.iter_mut().find(|(other, _)| other == by) {
@@ -915,20 +921,9 @@ impl AgentSettings {
                 ..base.clone()
             }));
         };
-        let base = SkillException {
-            agent: agent.clone(),
-            project: None,
-            in_home: false,
-            own_agents: Vec::new(),
-            on: None,
-            own_copy: false,
-            file: None,
-            unread: false,
-        };
+        let base = SkillException::of(agent);
         let everywhere = decides(&places.everywhere);
-        if on.is_some() {
-            add(&everywhere, None, base.clone());
-        }
+        add(&everywhere, None, base.clone());
         let home = decides(&places.home);
         let in_home = SkillException {
             in_home: true,
@@ -942,6 +937,83 @@ impl AgentSettings {
                 ..base.clone()
             };
             add(&decides(files), Some(outer), in_project);
+        }
+        let unread = self.unread.iter();
+        let unread = unread.filter(|file| file.agent == agent.as_str());
+        found.extend(unread.map(|file| SkillException::unread(agent, None, &file.path)));
+        found
+    }
+
+    /// Where `agent` has the global `copy` otherwise than everywhere else: in
+    /// the home, then in each project. A project with a file that could not be
+    /// read is only named as that, whatever its other files say.
+    pub(crate) fn differences(
+        &self,
+        places: &AgentPlaces<'_>,
+        fs: &dyn ScopeFs,
+        agent: &AgentId,
+        copy: &SkillCopy<'_>,
+    ) -> Vec<SkillException> {
+        let mut found = Vec::new();
+        let base = SkillException::of(agent);
+        // Most skills and agents: no file counts in only some places.
+        if !places.projects.is_empty() || places.home.len() != places.everywhere.len() {
+            let decides = |files: &[_]| Self::decides(fs, agent.as_str(), copy, files);
+            let everywhere = decides(&places.everywhere);
+            let home = decides(&places.home);
+            let in_home = SkillException {
+                in_home: true,
+                ..base.clone()
+            };
+            found = home.differences(&everywhere, &in_home);
+            for (project, in_home, files) in &places.projects {
+                let outer = if *in_home { &home } else { &everywhere };
+                let in_project = SkillException {
+                    project: Some(project.lexical.clone()),
+                    ..base.clone()
+                };
+                found.extend(decides(files).differences(outer, &in_project));
+            }
+        }
+        let real_home = self.home.canonical.as_path();
+        let unread = self.unread.iter();
+        for file in unread.filter(|file| file.agent == agent.as_str()) {
+            let holds = |place| {
+                let mut places = file.places.iter();
+                places.any(|by| by.is_about(agent.as_str(), copy) && by.holds(place))
+            };
+            // The user's own file comes first, so what a project says stands.
+            if holds(None) {
+                found.push(SkillException::unread(agent, None, &file.path));
+                continue;
+            }
+            let in_home = holds(Some(real_home));
+            let is_in_home = |project: &PhysicalRoot| project.canonical.starts_with(real_home);
+            let projects = self
+                .projects
+                .iter()
+                .filter(|project| holds(Some(&project.canonical)));
+            let projects: Vec<_> = projects.collect();
+            found.retain(|by| {
+                let mut projects = projects.iter();
+                let is_there = in_home && by.in_home
+                    || projects.any(|project| by.project.as_ref() == Some(&project.lexical));
+                by.unread || !is_there
+            });
+            if in_home {
+                found.push(SkillException {
+                    in_home,
+                    ..SkillException::unread(agent, None, &file.path)
+                });
+            }
+            let others = projects
+                .iter()
+                .filter(|project| !(in_home && is_in_home(project)));
+            found.extend(
+                others.map(|project| {
+                    SkillException::unread(agent, Some(&project.lexical), &file.path)
+                }),
+            );
         }
         found
     }

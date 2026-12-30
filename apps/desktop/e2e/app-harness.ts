@@ -4,7 +4,7 @@
 
 import { expect } from "@playwright/test";
 import type { Locator, Page } from "@playwright/test";
-import type { InstalledSkill, SkillException } from "@skill-studio/lib";
+import type { InstalledSkill } from "@skill-studio/lib";
 import { deployment, HARNESS_HOME } from "../src/dev/harness/skill-fixture";
 
 /** Opens the first-run screen at `path` with its art still. A CI runner has no GPU, so each frame
@@ -124,22 +124,6 @@ export async function shipInPlugins(page: Page, name: string): Promise<void> {
         deployments: [...skill.deployments.filter((copy) => copy.agent !== "Codex"), ...plugins],
       })),
     [name, copies] as const,
-  );
-}
-
-/** Adds places where the scan found that an agent has the global `name` otherwise. */
-export async function addExceptions(
-  page: Page,
-  name: string,
-  exceptions: SkillException[],
-): Promise<void> {
-  await page.evaluate(
-    ([skillName, added]) =>
-      window.__harness?.updateSkill(skillName, (skill: InstalledSkill) => ({
-        ...skill,
-        exceptions: [...(skill.exceptions ?? []), ...added],
-      })),
-    [name, exceptions] as const,
   );
 }
 

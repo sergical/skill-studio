@@ -161,9 +161,14 @@ export function exceptionText(
   agentLabel: string,
   { project, in_home, own_agents: own = [], on, own_copy, file, unread }: SkillException,
 ): string {
+  const place = in_home
+    ? " in your home folder and the projects in it"
+    : project
+      ? ` in ${basename(project)}`
+      : "";
   if (file && unread) {
-    const unknown = project
-      ? `whether ${agentLabel} loads it in ${basename(project)}`
+    const unknown = place
+      ? `whether ${agentLabel} loads it${place}`
       : `what ${agentLabel} does by the rules there`;
     return `Skill Studio could not read ${homeRelativePath(file)}, so it does not know ${unknown}.`;
   }
@@ -174,11 +179,6 @@ export function exceptionText(
   const who = names ? `${agentLabel}'s ${names} agent${many ? "s" : ""}` : agentLabel;
   const load = on && !many ? "loads" : "load";
   const does = on ? `still ${load}` : `${many ? "do" : "does"} not ${load}`;
-  const place = in_home
-    ? " in your home folder and the projects in it"
-    : project
-      ? ` in ${basename(project)}`
-      : "";
   const by = file
     ? `: ${homeRelativePath(file)} turns it ${on ? "on" : "off"}${place ? " there" : ""}`
     : "";
