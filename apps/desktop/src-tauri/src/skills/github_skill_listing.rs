@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::gh_cli::run_gh;
 use super::github_lookup;
+use crate::timing_log::CommandError;
 
 const GITHUB_API: &str = "https://api.github.com";
 const USER_AGENT: &str = concat!("SkillStudio/", env!("CARGO_PKG_VERSION"));
@@ -343,6 +344,7 @@ pub async fn list_github_skills(
     app: tauri::AppHandle,
 ) -> Result<GithubSkillListing, String> {
     crate::timing_log::time_command_async(&app, trace, "list_github_skills", async move {
+        skill_studio_core::reported_sources::refuse_reported(Some(&repo), false)?;
         let api = HttpGithubApi::new();
         list_github_skills_cached(
             &api,
@@ -352,8 +354,10 @@ pub async fn list_github_skills(
             refresh.unwrap_or(false),
         )
         .await
+        .map_err(CommandError::from)
     })
     .await
+    .map_err(CommandError::into_ipc_rejection)
 }
 
 // ============================================================================

@@ -120,7 +120,7 @@
       "file": "crates/skill-studio-core/src/ports.rs",
       "function": "begin_inner",
       "mirrors": ["YouAskCoreToUndo", "AnotherWriteStarts", "RecoveryEnds"],
-      "sha256": "791dd441de22553c84fac51a452309d5a58d2d09d77cc8aa533c05b39e5e2093"
+      "sha256": "06ec3f5ffc6f3b59d9082a149f4928c6d40e3ba888b8014fec3e1d126378e830"
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",

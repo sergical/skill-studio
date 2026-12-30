@@ -10,7 +10,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::ops;
 use skill_studio_core::pack_export::PackExportRequest;
 use skill_studio_core::ports::{
     DirEntryFacts, DirHandle, ExclusiveGuard, FileKind, Ports, Runtime, ScopeFs, ScopedPath,
@@ -18,6 +17,7 @@ use skill_studio_core::ports::{
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, PanicOnSpawn, RecordingSink};
+use skill_studio_core::{ops, ErrorCode};
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 fn runtime(home: &Path) -> Runtime {
@@ -77,6 +77,62 @@ fn export(dir: &Path, skills: &[&str], dry_run: bool) -> PackExportRequest {
         dry_run,
         ..PackExportRequest::default()
     }
+}
+
+#[test]
+fn pack_export_refuses_bad_requests_before_it_writes_anything() {
+    let home = home("pack_export_refusals");
+    write(
+        &home.join(".agents/skills-parked/charlie/SKILL.md"),
+        &skill_md("charlie"),
+    );
+    let outside = home.join("outside.md");
+    write(&outside, "secret\n");
+    let delta = home.join(".agents/skills/delta");
+    write(&delta.join("SKILL.md"), &skill_md("delta"));
+    std::os::unix::fs::symlink(&outside, delta.join("notes.md")).unwrap();
+    let foxtrot = home.join(".agents/skills/foxtrot");
+    write(&foxtrot.join("SKILL.md"), &skill_md("foxtrot"));
+    std::os::unix::fs::symlink("../../../outside.md", foxtrot.join("notes.md")).unwrap();
+    std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(home.join("gone/hotel"), home.join(".claude/skills/hotel")).unwrap();
+    let india = home.join(".agents/skills/india");
+    write(&india.join("SKILL.md"), &skill_md("india"));
+    std::os::unix::fs::symlink("SKILL.md/", india.join("notes")).unwrap();
+    let rt = runtime(&home);
+    let out = home.join("pack");
+
+    let cases: Vec<(PackExportRequest, &str)> = vec![
+        (export(&out, &[], false), "at least one skill"),
+        (export(&out, &["alpha", "alpha"], false), "named twice"),
+        (
+            export(&out, &["../alpha"], false),
+            "not a skill folder name",
+        ),
+        (
+            export(Path::new("relative/pack"), &["alpha"], false),
+            "absolute path",
+        ),
+        (
+            export(&out, &["nobody"], false),
+            "no installed skill is named nobody",
+        ),
+        (export(&out, &["charlie"], false), "parked"),
+        (
+            export(&out, &["alpha", "delta"], false),
+            "leaves its folder",
+        ),
+        (export(&out, &["foxtrot"], false), "leaves its folder"),
+        (export(&out, &["hotel"], false), "broken link"),
+        (export(&out, &["india"], false), "names nothing"),
+    ];
+    for (req, expected) in cases {
+        let err = ops::pack_export(&rt, &ctx(), &req).unwrap_err();
+        assert_eq!(err.code, ErrorCode::InvalidRequest, "{expected}: {err:?}");
+        assert!(err.message.contains(expected), "{expected}: {err:?}");
+        assert!(!out.exists(), "{expected}: refused after writing");
+    }
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// The install lines are pasted into a shell, so a name or source with a

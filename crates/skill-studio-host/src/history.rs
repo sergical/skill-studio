@@ -4,7 +4,6 @@
 //! (`apps/desktop/src-tauri/src/skills/event_store.rs`), so a user
 //! upgrading from the shipped app keeps every existing event restorable.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::ffi::OsStringExt as _;
@@ -1097,42 +1096,12 @@ fn settle_event_status(
     Ok(status)
 }
 
-thread_local! {
-    static FAIL_CONVERTED_SKILL_OFF: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Makes the next converted-skill off-mark write fail, then clears itself.
-/// For tests that check the write stays in the same commit as finishing Undo.
-#[doc(hidden)]
-pub struct FailConvertedSkillOff {
-    previous: bool,
-}
-
-impl Drop for FailConvertedSkillOff {
-    fn drop(&mut self) {
-        FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.set(self.previous));
-    }
-}
-
-#[doc(hidden)]
-pub fn fail_next_converted_skill_off() -> FailConvertedSkillOff {
-    FailConvertedSkillOff {
-        previous: FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.replace(true)),
-    }
-}
-
 fn set_converted_skill_off_sql(
     conn: &rusqlite::Connection,
     root: &Path,
     skill: &str,
     off: bool,
 ) -> Result<(), CoreError> {
-    if FAIL_CONVERTED_SKILL_OFF.with(|slot| slot.replace(false)) {
-        return Err(CoreError::new(
-            ErrorCode::Internal,
-            "injected converted-skill off-mark failure",
-        ));
-    }
     let sql = if off {
         "INSERT OR IGNORE INTO materialized_disabled (root_path, skill) VALUES (?1, ?2)"
     } else {
@@ -2133,32 +2102,6 @@ fn sql_err(e: rusqlite::Error) -> CoreError {
 #[allow(clippy::needless_pass_by_value)]
 fn json_err(e: serde_json::Error) -> CoreError {
     CoreError::new(ErrorCode::Io, format!("json error: {e}"))
-}
-
-/// Test seam: re-files the event `id` in the `events.sqlite3` under `data_dir`
-/// as an imported legacy row, with id `imported_id`, timestamp `ts`, and a
-/// `rowid` above every existing row, the way the desktop's
-/// `import_legacy_events` appends older events.
-#[doc(hidden)]
-pub fn reimport_event_as_legacy(
-    data_dir: &Path,
-    id: &EventId,
-    imported_id: &str,
-    ts: &str,
-) -> rusqlite::Result<()> {
-    let folder = data_dir.join(".history");
-    let _guard =
-        crate::lock_data_folders(&[&folder]).map_err(rusqlite::Error::InvalidParameterName)?;
-    let db = Connection::open(folder.join("events.sqlite3"))?;
-    db.execute(
-        "INSERT INTO events
-            (id, ts, kind, skill, harness, scope, project_path, payload, inverse, backup_dir, status, reverted_by, restorable)
-         SELECT ?2, ?3, kind, skill, harness, scope, project_path, payload, inverse, backup_dir, status, reverted_by, restorable
-         FROM events WHERE id = ?1",
-        params![id.0, imported_id, ts],
-    )?;
-    db.execute("DELETE FROM events WHERE id = ?1", params![id.0])?;
-    Ok(())
 }
 
 /// Content hash for an existing path: matches the desktop's

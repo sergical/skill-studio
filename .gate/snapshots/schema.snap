@@ -4237,6 +4237,11 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Request to install one skill by [`InstallMethod::Copy`], `Dotagents`, or\n`SkillsSh`.",
     "properties": {
+      "allow_reported_source": {
+        "default": false,
+        "description": "Installs from a source reported for malware. Set only after the\nperson saw the `reported_source` error and asked to install anyway.",
+        "type": "boolean"
+      },
       "destination": {
         "$ref": "#/$defs/SkillDestination",
         "default": "universal",
@@ -6400,6 +6405,11 @@
           {
             "const": "cancelled",
             "description": "The caller cancelled the operation.",
+            "type": "string"
+          },
+          {
+            "const": "reported_source",
+            "description": "The source is on the list of sources reported for malware, so nothing\nwas installed.",
             "type": "string"
           }
         ]
@@ -10326,6 +10336,11 @@
           {
             "const": "cancelled",
             "description": "The caller cancelled the operation.",
+            "type": "string"
+          },
+          {
+            "const": "reported_source",
+            "description": "The source is on the list of sources reported for malware, so nothing\nwas installed.",
             "type": "string"
           }
         ]

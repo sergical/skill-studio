@@ -278,6 +278,27 @@ impl DotagentsSkill {
         is_local_path_source(&self.source)
     }
 
+    /// [`update_moves_pin`] for this skill.
+    pub fn update_moves_pin(&self) -> bool {
+        let own_ref = self
+            .declared_ref
+            .as_deref()
+            .filter(|_| self.has_manifest_row);
+        let source_changed = self
+            .declared_source
+            .as_deref()
+            .is_some_and(|declared| !sources_match(declared, &self.source));
+        update_moves_pin(own_ref, self.installed_commit.as_deref(), source_changed)
+    }
+
+    /// The branch, tag or commit that an update takes this skill from, and
+    /// that the update check compares it with; the default branch when `None`.
+    pub fn followed_ref(&self) -> Option<&str> {
+        self.declared_ref
+            .as_deref()
+            .filter(|_| !self.update_moves_pin())
+    }
+
     /// The folders that can hold this skill's source, for a `path:` source and
     /// the `agents.toml` in `dir`; empty for any other source. A wildcard's
     /// source holds many skills, and dotagents records which folder it took
@@ -295,6 +316,23 @@ impl DotagentsSkill {
         ];
         [source].into_iter().chain(in_collection).collect()
     }
+}
+
+/// The one rule for what an update does with a `ref`, in the app, the CLI
+/// and MCP. A commit ID never moves, so a skill's own `[[skills]]` row that
+/// pins the installed commit (`own_ref`) says which version is installed: an
+/// update moves that `ref` to the newest commit of the default branch. Every
+/// other `ref` stays as written: a branch or tag, the `ref` of a wildcard,
+/// which pins its other skills too, and a row whose commit or source a person
+/// changed since the install, which gets what it now names.
+pub fn update_moves_pin(
+    own_ref: Option<&str>,
+    installed_commit: Option<&str>,
+    source_changed: bool,
+) -> bool {
+    !source_changed
+        && own_ref.is_some_and(crate::ops_fork::is_full_commit)
+        && own_ref == installed_commit
 }
 
 /// "owner/repo" -> `Some("owner/repo")`; `"git:https://github.com/o/r.git"` ->

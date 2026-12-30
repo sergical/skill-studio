@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::{
     InstallFile, InstallLinkMode, InstallMethod, InstallOutcome, InstallRequest, ListEventsRequest,
+    RestoreRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, RootScope, SkillName};
@@ -192,6 +193,7 @@ fn copy_request(skill: &str) -> InstallRequest {
         source: None,
         trust_identity: None,
         trust_confirmed: false,
+        allow_reported_source: false,
         save_as_preference: true,
         link_mode: InstallLinkMode::Link,
         destination: skill_studio_core::identity::SkillDestination::Universal,
@@ -213,6 +215,7 @@ fn cli_request(skill: &str, method: InstallMethod) -> InstallRequest {
         // the gate for `Dotagents` the way it still does for the other
         // methods.
         trust_confirmed: method == InstallMethod::Dotagents,
+        allow_reported_source: false,
         save_as_preference: true,
         link_mode: InstallLinkMode::Link,
         destination: skill_studio_core::identity::SkillDestination::Universal,
@@ -312,6 +315,220 @@ fn install_for_a_harness_folder_linked_out_of_the_scope_is_refused_before_its_jo
 
     std::fs::remove_dir_all(&home).ok();
     std::fs::remove_dir_all(&outside).ok();
+}
+
+/// Flow: the user adds `core-*`, which the skills CLI takes for every skill that matches, or a
+/// name the CLI gives another folder. Fails if the CLI runs: it would overwrite folders, such as
+/// an edited `core-review`, that nothing checked or backed up.
+#[test]
+fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
+    let home = unique_temp_dir("install_skills_sh_pattern");
+    std::fs::create_dir_all(&home).unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner.clone()));
+    for name in ["core-*", "日本語 スキル"] {
+        let err = ops::install(&rt, &ctx(), &cli_request(name, InstallMethod::SkillsSh))
+            .expect_err("must be refused");
+        assert!(err.message.contains(name), "{err}");
+    }
+    for source in [
+        "acme/pack@core-*",
+        "github:acme/pack@core-review",
+        "acme/pack#main@core-%2A",
+        "https://github.com/acme/pack#@core-review",
+    ] {
+        let mut req = cli_request("core-test", InstallMethod::SkillsSh);
+        req.source = Some(source.to_string());
+        let err = ops::install(&rt, &ctx(), &req).expect_err(source);
+        assert!(err.message.contains("source address"), "{source}: {err}");
+    }
+    for (mine, asked) in [("review", "Review"), ("core_-test", "core-test")] {
+        let mine = home.join(".agents/skills").join(mine).join("SKILL.md");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "my own copy").unwrap();
+        ops::install(&rt, &ctx(), &cli_request(asked, InstallMethod::SkillsSh)).expect_err(asked);
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own copy");
+    }
+    assert!(spawner.recorded.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the user has their own `code-review` and adds `review` and `alpha` from a website whose
+/// index lists the skill `review` as `code-review`. Fails if the add replaces their folder, or if
+/// Undo leaves something that the add wrote.
+#[test]
+fn skills_sh_install_from_a_website_keeps_my_folder_that_its_index_names() {
+    /// Writes the folder that the real CLI writes for a website: the index's name, or `--rename`,
+    /// which it takes for one skill only.
+    struct WebsiteSpawner(PathBuf);
+    impl ProcessSpawner for WebsiteSpawner {
+        fn run(
+            &self,
+            spec: &ProcessSpec,
+            _cancel: &dyn CancelToken,
+        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+            let values = |flag: &str| -> Vec<&String> {
+                let pairs = spec.args.windows(2).filter(|w| w[0] == flag);
+                pairs.map(|w| &w[1]).collect()
+            };
+            let (skills, rename) = (values("--skill"), values("--rename"));
+            let refused = !rename.is_empty() && skills.len() != 1;
+            for skill in skills.iter().filter(|_| !refused) {
+                let index_name = match skill.as_str() {
+                    "review" => "code-review",
+                    other => other,
+                };
+                let folder = rename.first().map_or(index_name, |name| name.as_str());
+                let folder = self.0.join(UNIVERSAL_ROOT_RELATIVE).join(folder);
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("SKILL.md"), "from the website").unwrap();
+            }
+            Ok(ProcessOutput {
+                status: Some(i32::from(refused)),
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        }
+    }
+    for source in [
+        "https://skills.example.com",
+        "example.com",
+        "github:https://skills.example.com",
+    ] {
+        let home = unique_temp_dir("install_skills_sh_website");
+        let mine = home.join(".agents/skills/code-review/SKILL.md");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "my own copy").unwrap();
+        let spawner = Arc::new(WebsiteSpawner(home.clone()));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
+        let requests = ["review", "alpha"].map(|name| InstallRequest {
+            source: Some(source.into()),
+            harnesses: vec![],
+            ..cli_request(name, InstallMethod::SkillsSh)
+        });
+        for outcome in ops::install_batch(&rt, &ctx(), &requests) {
+            let InstallOutcome::Installed {
+                event_id,
+                deployment_path,
+                ..
+            } = outcome.unwrap()
+            else {
+                panic!("expected Installed");
+            };
+            assert!(deployment_path.join("SKILL.md").exists(), "{source}");
+            let force = false;
+            ops::restore_event(&rt, &ctx(), &RestoreRequest { event_id, force }).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own copy");
+        let left = std::fs::read_dir(home.join(".agents/skills")).unwrap();
+        assert_eq!(left.count(), 1, "Undo leaves only my own folder");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: the user adds `core-test` from a pack with `core test` and `core_test`. The CLI takes the
+/// name for both and writes both. Fails if one of them, its link or its lock row stays, also when
+/// the CLI fails after its writes, or if two exact names cannot be added in one call.
+#[cfg(unix)]
+#[test]
+fn skills_sh_install_of_a_name_that_fits_two_skills_of_the_pack_leaves_nothing_behind() {
+    /// Picks the skills of the pack as the real CLI does: the exact name, else all that read alike.
+    struct TwoSkillsSpawner {
+        home: PathBuf,
+        pack: [&'static str; 2],
+        status: i32,
+    }
+    impl ProcessSpawner for TwoSkillsSpawner {
+        fn run(
+            &self,
+            spec: &ProcessSpec,
+            _cancel: &dyn CancelToken,
+        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+            let lock_path = self.home.join(".agents/.skill-lock.json");
+            let mut lock: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+            let claude = self.home.join(".claude/skills");
+            std::fs::create_dir_all(&claude).unwrap();
+            let read = |name: &str| name.replace([' ', '_'], "-");
+            for flag in spec.args.windows(2).filter(|w| w[0] == "--skill") {
+                let exact = self.pack.contains(&flag[1].as_str());
+                let fits = |name: &&&str| {
+                    let alike = !exact && read(name) == read(&flag[1]);
+                    alike || **name == flag[1]
+                };
+                for name in self.pack.iter().filter(fits) {
+                    let folder = name.replace(' ', "-");
+                    let shared = self.home.join(UNIVERSAL_ROOT_RELATIVE).join(&folder);
+                    std::fs::create_dir_all(&shared).unwrap();
+                    std::fs::write(shared.join("SKILL.md"), name).unwrap();
+                    std::os::unix::fs::symlink(&shared, claude.join(&folder)).unwrap();
+                    lock["skills"][name] = serde_json::json!({ "source": "acme/pack" });
+                }
+            }
+            std::fs::write(&lock_path, lock.to_string()).unwrap();
+            Ok(ProcessOutput {
+                status: Some(self.status),
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        }
+    }
+    let two_that_fit = ["core test", "core_test"];
+    // `core test` is refused before the CLI runs, so its folder does not count as asked for.
+    for (pack, asked, status, works) in [
+        (two_that_fit, vec!["core-test"], 0, false),
+        (two_that_fit, vec!["core-test"], 1, false),
+        (two_that_fit, vec!["core test", "core-test"], 0, false),
+        (
+            ["core-test", "core_test"],
+            vec!["core-test", "core_test"],
+            0,
+            true,
+        ),
+    ] {
+        let home = unique_temp_dir("install_skills_sh_two_skills");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let lock_path = home.join(".agents/.skill-lock.json");
+        let lock = serde_json::json!({
+            "version": 3,
+            "skills": { "core_test": { "source": "acme/pack", "ref": "v1" } },
+        });
+        std::fs::write(&lock_path, lock.to_string()).unwrap();
+        let spawner = Arc::new(TwoSkillsSpawner {
+            home: home.clone(),
+            pack,
+            status,
+        });
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
+        let requests: Vec<InstallRequest> = asked
+            .iter()
+            .map(|name| InstallRequest {
+                source: Some("acme/pack".into()),
+                ..cli_request(name, InstallMethod::SkillsSh)
+            })
+            .collect();
+        let mut refusals = 0;
+        for outcome in ops::install_batch(&rt, &ctx(), &requests) {
+            assert_eq!(outcome.is_ok(), works, "{asked:?} {status}");
+            let named = |e: skill_studio_core::CoreError| e.message.contains("core_test");
+            refusals += usize::from(outcome.is_err_and(named));
+        }
+        let told = usize::from(!works);
+        assert_eq!(
+            refusals, told,
+            "{asked:?} {status}: the user reads which names to use"
+        );
+        for dir in [UNIVERSAL_ROOT_RELATIVE, ".claude/skills"] {
+            let left = std::fs::read_dir(home.join(dir)).unwrap().count();
+            assert_eq!(left, if works { 2 } else { 0 }, "{asked:?} {status} {dir}");
+        }
+        let after: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+        assert_eq!(after == lock, !works, "{asked:?} {status}: {after}");
+        std::fs::remove_dir_all(&home).ok();
+    }
 }
 
 // ---------------------------------------------------------------------------

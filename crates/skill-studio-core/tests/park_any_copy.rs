@@ -108,6 +108,56 @@ fn live_copy(rt: &Runtime, name: &str, path: &Path) -> DeploymentDto {
         .unwrap_or_else(|| panic!("no live copy of {name} at {}", path.display()))
 }
 
+/// The one parked copy of `name` that came from `origin_kind`.
+fn parked_copy(rt: &Runtime, name: &str, origin_kind: &RootKind) -> DeploymentDto {
+    deployments(rt, name)
+        .into_iter()
+        .find(|d| {
+            d.root.kind == RootKind::Parked
+                && d.parked_origin.as_ref().map(|o| &o.kind) == Some(origin_kind)
+        })
+        .unwrap_or_else(|| panic!("no parked copy of {name} from {origin_kind:?}"))
+}
+
+/// Flow: park a Universal copy, then put a new copy back at its origin and
+/// unpark. Expectation: unpark refuses and leaves both folders alone.
+/// Failure: unpark overwrites the live copy or deletes the parked one.
+#[test]
+fn unpark_refuses_when_a_live_copy_already_sits_at_the_origin() {
+    let home = unique_temp_dir("park_any_unpark_blocked");
+    let live = home.join(".agents/skills/foo");
+    write_skill(&live, "foo");
+    let rt = runtime(&home, &[]);
+    let outcome = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(&rt, "foo", &live).id,
+        },
+    )
+    .unwrap();
+    write_skill(&live, "foo");
+
+    let err = ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked_copy(&rt, "foo", &RootKind::Universal).id,
+        },
+    )
+    .unwrap_err();
+
+    let displayed = err.sanitized(&rt.scope).to_string();
+    assert!(
+        displayed.contains("already exists") && displayed.contains(".agents/skills/foo"),
+        "{displayed}"
+    );
+    assert!(!displayed.contains(home.to_str().unwrap()), "{displayed}");
+    assert!(outcome.parked_path.join("SKILL.md").exists());
+    assert!(live.join("SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Forgets every journal row, so an unpark has only the parked folder and
 /// its markers to go on.
 fn forget_history(home: &Path) {

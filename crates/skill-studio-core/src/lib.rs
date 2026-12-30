@@ -97,6 +97,7 @@ pub mod ports;
 pub mod problem_report;
 mod pulled_dotfiles;
 pub mod registry;
+pub mod reported_sources;
 pub mod requirements;
 pub mod review;
 pub mod scan_memo;

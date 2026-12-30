@@ -118,6 +118,27 @@ medians: with `main` before #690, `pack add` 8.9 s (5 `npx` calls) and
 `pack update` 8.4 s (5 calls); with #690, 5.5 s (1 call) and 2.7 s (1 call).
 `park` and `unpark` take 0.45 s and 0.12 s and run no `npx`.
 
+## Many skills in one call
+
+`tools/perf-park.py` times `park`, `unpark` and the MCP preview (`park` with
+`dry_run`) of 100 skills named in one call, through a built CLI and one
+`skill-studio mcp` process. Each sample starts from a new home made by
+`tools/agent-bench/realistic_home.py` (140 global skills, 90 projects;
+`--global-only` removes the projects). Give `--cli` twice to compare two
+builds: the order alternates from run to run. The run stops when a call runs
+`npx`, writes another number of history events than one per skill, or leaves
+a skill where it was.
+
+```bash
+python3 tools/perf-park.py --cli base=/path/to/main/skill-studio \
+  --cli change=target/debug/skill-studio --out target/perf-park
+```
+
+Measured on 2026-12-30 on a 16-core Linux server, debug builds, 5 runs,
+medians, 90 projects, before and after one write session per call (#1006):
+the preview 13.0 s and 0.5 s, MCP `park` 2.8 s and 0.9 s. Release builds:
+4.7 s and 0.2 s, 2.5 s and 0.8 s.
+
 ## Cleanup flows
 
 `tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:

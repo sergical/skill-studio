@@ -9,6 +9,8 @@
 
 #![allow(clippy::unwrap_used)]
 
+mod agent_switch;
+mod ancestor_holds_scope;
 mod architecture;
 mod cli_mcp_parity;
 mod confine_properties;
@@ -23,6 +25,7 @@ mod legacy_registry_spelling;
 mod lock_file_properties;
 mod materialize;
 mod name_and_source_properties;
+mod pack_actions;
 mod pack_export;
 mod pack_list;
 mod park_any_copy;

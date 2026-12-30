@@ -291,6 +291,11 @@
           "description": "The caller cancelled the operation.",
           "type": "string",
           "const": "cancelled"
+        },
+        {
+          "description": "The source is on the list of sources reported for malware, so nothing\nwas installed.",
+          "type": "string",
+          "const": "reported_source"
         }
       ]
     }

@@ -53,6 +53,9 @@ pub enum ErrorCode {
     Incomplete,
     /// The caller cancelled the operation.
     Cancelled,
+    /// The source is on the list of sources reported for malware, so nothing
+    /// was installed.
+    ReportedSource,
 }
 
 impl ErrorCode {
@@ -68,6 +71,7 @@ impl ErrorCode {
             | ErrorCode::AmbiguousTarget
             | ErrorCode::Unsupported
             | ErrorCode::BackupExpired
+            | ErrorCode::ReportedSource
             | ErrorCode::NotFound => 2,
             ErrorCode::ExecutionFailed => 5,
             ErrorCode::Internal => 70,
@@ -103,6 +107,7 @@ impl ErrorCode {
             ErrorCode::RecoveryPending => "recovery_pending",
             ErrorCode::Incomplete => "incomplete",
             ErrorCode::Cancelled => "cancelled",
+            ErrorCode::ReportedSource => "reported_source",
         }
     }
 }

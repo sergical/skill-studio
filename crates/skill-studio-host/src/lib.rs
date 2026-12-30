@@ -67,8 +67,6 @@ mod skill_uses;
 mod status_report;
 #[cfg(feature = "telemetry")]
 pub mod telemetry;
-#[cfg(all(test, unix))]
-mod test_scripts;
 mod tools;
 mod usage_report;
 
@@ -100,9 +98,8 @@ pub use gh_currency::{
 pub use gh_unavailable::NoGhLookup;
 pub use harness_detect::{child_path, resolve_program, spawn_retrying_busy, RealProcessSpawner};
 pub use history::{
-    fail_next_converted_skill_off, hash_entry, park_event_times, reimport_event_as_legacy,
-    FailConvertedSkillOff, GuardedHistoryConnection, GuardedNoHistoryOpener, NoHistoryOpener,
-    SqliteHistoryOpener,
+    hash_entry, park_event_times, GuardedHistoryConnection, GuardedNoHistoryOpener,
+    NoHistoryOpener, SqliteHistoryOpener,
 };
 pub use ids::UlidIds;
 pub use lease::FileLease;
@@ -112,9 +109,9 @@ pub use pack_remote::GitPackRemote;
 pub use saved_update_check::{desktop_update_check_path, UPDATE_CHECK_VERSION};
 pub use sink::NoopSink;
 pub use skill_uses::{
-    has_usage_reader, is_skill_use_change, is_skill_use_change_with_databases,
-    skill_use_watch_paths, skill_use_watch_paths_with_databases, SkillInvocationIndex,
-    SkillUseRefreshReport, SkillUseWatchPath,
+    has_usage_reader, is_skill_use_change_with_databases, skill_use_watch_paths,
+    skill_use_watch_paths_with_databases, SkillInvocationIndex, SkillUseRefreshReport,
+    SkillUseWatchPath,
 };
 pub use status_report::{status_report, StatusReport};
 pub use tools::{terminal_editor_command, LoginShellToolLookup, PathToolLookup};

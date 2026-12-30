@@ -638,6 +638,34 @@ mod tests {
         }
     }
 
+    /// A configured root behind a symlink is contained by both its given and
+    /// its canonical name.
+    #[test]
+    fn configured_roots_behind_a_symlink_are_contained_by_either_name_or_installs_there_fail() {
+        let fs = FixtureBuilder::new()
+            .dir("/home/alice")
+            .dir("/private/tmp/oc")
+            .dir("/private/tmp/cx")
+            .alias("/tmp/oc", "/private/tmp/oc")
+            .alias("/tmp/cx", "/private/tmp/cx")
+            .build_fs();
+        let mut raw = RuntimeScope::fixture("/home/alice");
+        raw.codex_home = Some(PathBuf::from("/tmp/cx"));
+        raw.opencode_config_root = Some(PathBuf::from("/tmp/oc"));
+
+        let scope = NormalizedScope::normalize(&raw, &fs).unwrap();
+
+        for path in [
+            "/tmp/oc/skills/x",
+            "/private/tmp/oc/skills/x",
+            "/tmp/cx/skills/x",
+            "/private/tmp/cx/skills/x",
+        ] {
+            assert!(scope.contains(Path::new(path)), "{path} must be contained");
+        }
+        assert!(!scope.contains(Path::new("/private/tmp/other")));
+    }
+
     /// With no usable setting, the default `~/.codex` gets the same width
     /// check: a `~/.codex` symlink to `/` must not make every path in scope.
     #[test]
