@@ -149,10 +149,13 @@ really undoes. Beyond that they keep the main flows working. Nothing else is
 tested ([why](https://github.com/sergical/skill-studio/issues/1222)).
 
 **A PR adds a test only if it is one of these five kinds, and says which in its
-description. Deleting a test of any other kind does not weaken a check.**
+description.** A test of any other kind is not kept up: when it fails after a
+change that was meant, delete it. The reviewer still answers the question
+about weakened checks as `scripts/gate/README.md` says.
 
-1. A main flow, end to end, once: a row in `apps/cli/tests/flow_parity.rs`
-   (it runs through the CLI and MCP), or a spec in `apps/desktop/e2e`.
+1. A main flow, end to end, once: for a flow the CLI and MCP have, a row in
+   `apps/cli/tests/flow_parity.rs` (it runs through both); for a flow only
+   the desktop app has, a spec in `apps/desktop/e2e`.
 2. The real `skills` tool: `tools/random-ops.py` (random add, update, park,
    remove and undo in a throwaway home; extend it when a flow gains a write)
    and `skills_cli_contract`.
@@ -160,8 +163,10 @@ description. Deleting a test of any other kind does not weaken a check.**
    a round trip, a second run that changes nothing, a write that stays inside
    its folder, a crash at every step.
 4. Old saved data read by new code.
-5. A bug a user hit, or one a real run showed: one test at the level they saw
-   it, that fails without the fix.
+5. A bug that a user reported, or that we first met by using the app or by
+   running the real tool: one test at the level it was seen, that fails
+   without the fix. A bug first found by reading code or in review is not of
+   this kind, also when someone reproduces it afterwards.
 
 Everything else gets no test: a fix found in review, a rare case, a second
 entry point, wording, the shape of an answer, a helper function, a mock.
@@ -178,9 +183,9 @@ Fix a flaky test by injecting time or state, or delete it.
 - End to end: `pnpm --filter skill-studio run test:e2e` runs the whole app on
   the dev harness (`src/dev/harness`) in WebKit (the Tauri engine on macOS)
   and Chromium, with real key presses and clicks. Specs live in
-  `apps/desktop/e2e/*.e2e.ts`. A change to keyboard shortcuts, focus, menus
-  or dialogs, or a fix for a bug that shows only across components, adds or
-  updates a spec there, and the spec must fail without the change. Specs find
+  `apps/desktop/e2e/*.e2e.ts`. A change to a main flow's keyboard shortcuts,
+  focus, menus or dialogs updates that flow's spec. A new spec needs one of
+  the five kinds above, and must fail without the change. Specs find
   controls by role and accessible name and check the outcome (the list, the
   switch state, the page), not copy or CSS. Component tests that set
   the store directly do not prove these flows: a window key handler in
@@ -357,14 +362,16 @@ reason in the PR description; `docs/` holds what applies across the system.
   Skill Studio runs skills.sh and dotagents for their managed installs and
   moves removed Skill Studio copies and forks into quarantine.
 - [Flow map](docs/flows.md) links each user flow to its entry points and tests.
-  A new flow adds one `executable_coverage` row in `flow_parity.rs` (two
-  generated surface tests from one scenario) and no other test.
+  A new flow that the CLI and MCP have adds one `executable_coverage` row in
+  `flow_parity.rs` (two generated surface tests from one scenario); a flow
+  only the desktop app has adds one e2e spec. Neither adds another test.
 - [App map](docs/map.md) is generated from the code: each operation and the
   files that call it, the CLI commands, MCP tools and desktop commands, the
   history tables, the event kinds and the status diagrams. Run `pnpm run regen` after
   a change it lists; CI fails when it is stale.
 - [State machines](docs/state-machines.md) lists the states and legal moves.
-  A new transition rule adds one row; the machine's one table test walks it.
+  A new transition rule adds one row; if the machine has a table test, that
+  test walks it.
 - [Core contracts](docs/spec-core-primitives.md), [event store](docs/spec-event-store.md)
   and [headless performance](docs/spec-headless-performance-observability.md)
   describe shared behavior.

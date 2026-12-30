@@ -74,7 +74,8 @@ right skill when a name is mistyped`. Run `git log` to see recent examples.
 A pull request adds a test only if it is one of the five kinds in
 [AGENTS.md](AGENTS.md#testing): a main flow end to end, the real `skills`
 tool, a property test of a rule that must always hold, old saved data read by
-new code, or a bug a user hit. It says which in its description. A new test
+new code, or a bug that a user reported or that showed up in real use. It says
+which in its description. A new test
 must fail without its matching production change. Everything else is proved
 by running the change and showing the output.
 
