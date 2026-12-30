@@ -4442,7 +4442,9 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
 }
 
 /// Undo runs an unpark, and a dry run runs a park. Counting those would say
-/// that people use features they did not use.
+/// that people use features they did not use. An update that finds nothing
+/// newer is a use: leaving it out would say that people do not update.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_tool_call_counts_as_the_feature_it_names_and_a_dry_run_as_none() {
     assert!(skill_studio_host::telemetry::compiled_dsn().is_none());
@@ -4451,21 +4453,33 @@ async fn a_tool_call_counts_as_the_feature_it_names_and_a_dry_run_as_none() {
     // Not in the temporary folder: counts are never kept there.
     let data = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let data = data.path();
-    let skill = home.join(".agents/skills/gamma");
-    std::fs::create_dir_all(&skill).unwrap();
-    std::fs::write(
-        skill.join("SKILL.md"),
-        "---\nname: gamma\ndescription: d\n---\n",
-    )
-    .unwrap();
+    for name in ["current", "gamma"] {
+        let skill = home.join(".agents/skills").join(name);
+        std::fs::create_dir_all(&skill).unwrap();
+        let text = format!("---\nname: {name}\ndescription: d\n---\n");
+        std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    }
     std::fs::write(
         home.join(".agents/skill-studio.json"),
         r#"{"telemetry_enabled":true,"usage_notice_shown":true}"#,
     )
     .unwrap();
+    std::fs::write(
+        home.join(".agents/.skill-lock.json"),
+        r#"{"version":3,"skills":{"current":{"source":"acme/tools","sourceType":"github","sourceUrl":"https://github.com/acme/tools.git","skillPath":"skills/current/SKILL.md","skillFolderHash":"deadbeef","installedAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}}}"#,
+    )
+    .unwrap();
+    // The skills tool finds nothing newer: it succeeds and writes nothing.
+    let bin = home.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::fs::write(bin.join("npx"), "#!/bin/sh\nexit 0\n").unwrap();
+    let executable = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(bin.join("npx"), executable).unwrap();
     let (client, _) = connect(&[
         ("HOME", home.to_str().unwrap()),
         ("XDG_DATA_HOME", data.to_str().unwrap()),
+        ("PATH", &format!("{}:/usr/bin:/bin", bin.display())),
+        ("SKILL_STUDIO_AUTO_UPDATE", "0"),
         ("SKILL_STUDIO_TELEMETRY", "1"),
         ("SKILL_STUDIO_SENTRY_DSN", "http://public@127.0.0.1:9/1"),
     ])
@@ -4501,6 +4515,11 @@ async fn a_tool_call_counts_as_the_feature_it_names_and_a_dry_run_as_none() {
     add["trust_confirmed"] = true.into();
     call_tool(&client, "add", add).await;
     assert_eq!(counted(), ["install", "park", "undo"]);
+
+    let update = serde_json::json!({"skills": ["current"]});
+    let (answer, _) = write_answer(&client, "update", update).await;
+    assert_eq!(answer["up_to_date"], 1, "{answer}");
+    assert_eq!(counted(), ["install", "park", "undo", "update"]);
     client.cancel().await.ok();
 }
 

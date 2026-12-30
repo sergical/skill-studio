@@ -29,9 +29,13 @@ exclude_re = [
   "replace \\|\\| with && in PreparedInstall::follow_the_cli",
   # Whether a finished call counts as use of a feature, and sending that count.
   # Nobody sees it and nothing lands on disk but the note of what was counted.
-  # The CLI, MCP and desktop tests check it. This check does not run them: it
-  # tests only the core and host crates.
-  "\\bOutcome( for .+>)?::(changed|reports_change)\\b",
+  # The CLI, MCP and desktop tests check the way from an operation to its count.
+  # This check does not run them: it tests only the core and host crates. What
+  # the core tests do check, such as when a pack update counts, stays in.
+  "\\bOutcome::changed\\b",
+  "replace Outcome::reports_change -> bool with false",
+  "Outcome for .*(BatchParkOutcome|BatchUnparkOutcome|BatchChanged|EventId|MovedBack|PullResult|SplitCopiesOutcome|TakenOutOfDotagents|WriteAnswer|Vec<Result<T, CoreError>>)>::changed\\b",
+  "Outcome for .*UpdateAllOutcome>::changed -> bool with false",
   "<impl .*Outcome for (EventId|MovedBack)>::event_id",
   "CoreError::some_items_changed",
   "replace != with == in restore_rows",

@@ -1142,6 +1142,7 @@ pub(crate) fn apply(
                         }
                         continue;
                     }
+                    answer.did_change = true;
                     ids.extend(ran.ids);
                     answer.open_sessions = answer.open_sessions.max(ran.open_sessions);
                     answer
@@ -1155,6 +1156,7 @@ pub(crate) fn apply(
                     }
                 }
                 Err(error) => {
+                    answer.did_change |= error.some_items_changed();
                     let entry = error.sanitized(&rt.scope);
                     let (_, completed) = error.into_entries(&rt.scope);
                     if !completed.is_empty() {

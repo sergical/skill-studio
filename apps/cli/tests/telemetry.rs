@@ -166,7 +166,7 @@ impl Sink {
 
     /// The named attributes of each count called `name`, in the order sent.
     fn counts<const N: usize>(&self, name: &str, attributes: [&str; N]) -> Vec<[String; N]> {
-        std::thread::sleep(Duration::from_millis(300));
+        self.drain();
         self.metrics
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

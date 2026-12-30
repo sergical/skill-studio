@@ -27,7 +27,7 @@ use crate::dto::{
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventKind, EventRecord};
 use crate::identity::{DeploymentId, EventId, RootKind};
-use crate::ops::{self, MAX_BATCH_ITEMS};
+use crate::ops::{self, Outcome, MAX_BATCH_ITEMS};
 use crate::ops_undo_move;
 use crate::ports::{HistoryAccess, OpContext, Runtime};
 
@@ -126,6 +126,16 @@ pub struct WriteAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub notes: Vec<String>,
+    /// What the operations this call ran answer to [`Outcome::changed`].
+    /// It is not part of the answer.
+    #[serde(skip)]
+    pub(crate) did_change: bool,
+}
+
+impl Outcome for WriteAnswer {
+    fn changed(&self) -> bool {
+        self.did_change && !self.dry_run
+    }
 }
 
 impl AnswerPayload for WriteAnswer {
@@ -310,7 +320,9 @@ impl WriteAnswer {
                 if !answer.warnings.is_empty() {
                     error.detail = Some(answer.warnings.join("\n"));
                 }
-                return Err(error);
+                return Err(
+                    error.after_batch_changes(answer.did_change && !rt.ports.fs.is_dry_run())
+                );
             }
         }
         // A preview still needs its file list before it can budget rows.
@@ -463,7 +475,10 @@ pub fn park(
 ) -> Result<WriteAnswer, CoreError> {
     let batch = ops::park_targets(rt, ctx, &req.skills)?;
     let names = ProjectNames::for_inventory(&batch.inventory);
-    let mut answer = WriteAnswer::default();
+    let mut answer = WriteAnswer {
+        did_change: batch.items.iter().any(Outcome::changed),
+        ..WriteAnswer::default()
+    };
     let mut ids = Vec::new();
     let mut warnings: Vec<(String, Vec<&str>)> = Vec::new();
     for ((skill, id), outcome) in batch.targets.iter().zip(batch.items) {
@@ -508,7 +523,10 @@ pub fn unpark(
 ) -> Result<WriteAnswer, CoreError> {
     let batch = ops::unpark_targets(rt, ctx, &req.skills)?;
     let names = ProjectNames::for_inventory(&batch.inventory);
-    let mut answer = WriteAnswer::default();
+    let mut answer = WriteAnswer {
+        did_change: batch.items.iter().any(Outcome::changed),
+        ..WriteAnswer::default()
+    };
     let mut ids = Vec::new();
     for ((skill, id), outcome) in batch.targets.iter().zip(batch.items) {
         let copy = find_copy(&batch.inventory, id);
@@ -729,6 +747,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     while let Some((row, how)) = remaining.next() {
         match reverse_one(rt, ctx, row, how, req.force, &projects) {
             Ok(Reversed::Changed(change, event, switched)) => {
+                answer.did_change = true;
                 answer.changed.push(*change);
                 if let Some(by) = switched {
                     let notes =
@@ -746,6 +765,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
                 why: "already undone".to_owned(),
             }),
             Err(error) => {
+                answer.did_change |= error.some_items_changed();
                 let entry = error.sanitized(&rt.scope);
                 answer.failed = Some(Failed {
                     skill: row.skill.0.clone(),
