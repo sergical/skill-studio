@@ -26,6 +26,8 @@ Preconditions: baseline, then `pack add` of three pack skills, then `control-ski
 
 - **Update an edited fork.** Fork one installed skill and edit its instructions. Change the same file upstream and add a guide. Preview the pack update and confirm it. Open the reported conflict file to see both edits, then restore the returned event and check the original edit. With a dotagents wildcard, change another managed member too and check that the pack update installs its new version.
 
+- **An agent's separate copy.** After the add and `track`, write other text to `home/.claude/skills/<name>/SKILL.md` and `home/.trae/skills/<name>/SKILL.md`, then `bump`. `pack update --all --dry-run` plans the skill, and after `pack update --all` the shared copy has the new revision and both copies still have your text. Add `"installMode": "copy"` to the skill's row in `home/.agents/.skill-lock.json` and `bump` again: the dry run skips the skill and names both copies, and with `--overwrite-edits` both get the new revision.
+
 ## Gotchas
 
 - Without `track`, `pack update --all` plans no step: no pack is tracked for a loopback URL.

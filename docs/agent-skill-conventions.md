@@ -1061,6 +1061,16 @@ OpenCode and Grok Build among them. In such an agent's own folder it deletes onl
 to the shared copy, on a removal and on an update. A real folder there stays, so after a
 removal Skill Studio still shows it as a separate copy.
 
+What an update writes depends on how the skill was installed (`placementResolver` in the
+CLI's `update.mjs`). By link, which is a lock row without `installMode: copy` and a shared
+copy with a `SKILL.md`, 1.12.2 writes the shared copy, and Eve's copies in a project. An
+agent's separate copy in a folder of its own, such as `~/.claude/skills` or `~/.trae/skills`,
+stays as it is. By copy, or with no shared copy, it rewrites every real copy it finds in the
+agents' folders. `cli_update_targets` follows this rule, so Update asks about a separate copy,
+and backs it up, only when the CLI writes it. 1.13.0 and 1.13.1 rewrite the separate copies
+of a linked install too: under another pinned version `cli_update_targets` lists every folder
+until its rule is read again.
+
 Skill Studio sets `SKILLS_NO_CONFIG=1`, so a `skills.config.yaml` does not change the scope,
 agents or lock file of a run it starts. Turn telemetry off with `DISABLE_TELEMETRY=1`.
 For a skill from a public GitHub repo, the CLI asks skills.sh for security audits before an

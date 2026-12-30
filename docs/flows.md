@@ -240,7 +240,9 @@ deleted), because `npx skills update` updates only that copy.
 
 An update also skips a skill when it would replace edits in another folder it
 writes: an agent's own copy that differs from the shared copy, or a dotagents
-skill in the same scope that is known to be edited. dotagents updates every
+skill in the same scope that is known to be edited. `npx skills update` writes
+an agent's own copy only when the skill was installed by copy; a copy beside
+an install by link stays as it is and stops no update. dotagents updates every
 skill of a scope at once, so an update by name skips a dotagents skill unless
 all of them are named. An edit saved after the plan stops that skill's update.
 The app asks instead of skipping: its Update buttons make the same comparison

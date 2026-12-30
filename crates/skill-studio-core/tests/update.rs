@@ -3184,9 +3184,9 @@ impl ProcessSpawner for LateFailureSpawner {
             output.status = Some(1);
             return Ok(output);
         }
-        // The first read notes for the rest of the batch what the tool wrote;
-        // the second checks this update.
-        self.fs.fail_nth_read_capped(2);
+        // The first two reads note for the rest of the batch what the tool
+        // wrote: the lock row, then the folder. The third checks this update.
+        self.fs.fail_nth_read_capped(3);
         Ok(output)
     }
 }
