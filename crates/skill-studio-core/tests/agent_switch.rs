@@ -208,6 +208,37 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
     }
 }
 
+/// Undo puts back the choice the user had made for the skill, not the default.
+#[test]
+fn undo_restores_the_choice_the_switch_replaced() {
+    for (agent, file, text) in [
+        (
+            "claude-code",
+            ".claude/settings.json",
+            r#"{"skillOverrides":{"alpha":"name-only"}}"#,
+        ),
+        (
+            "open-code",
+            ".config/opencode/opencode.json",
+            r#"{"permission":{"skill":{"*":"deny","alpha":"allow"}}}"#,
+        ),
+    ] {
+        let home = home("agent_switch_choice");
+        std::fs::write(home.join(file), text).unwrap();
+        let rt = runtime(&home);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request(agent)).unwrap();
+        let restore = RestoreRequest {
+            event_id: EventId(undo_id(&off)),
+            force: false,
+        };
+        ops::restore_event(&rt, &ctx(), &restore).unwrap();
+        let read = std::fs::read_to_string(home.join(file)).unwrap();
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(&read), json(text), "{agent}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
 /// Two skills with crossed names: folder `alpha` says `beta` in its header,
 /// and folder `beta` says `alpha`. Codex and Grok Build go by the header, the
 /// others by the folder. Only the skill asked for goes off, for each of them.
@@ -325,6 +356,31 @@ fn undo_leaves_a_permission_the_person_set_around_the_skill_rules() {
         assert!(refused.message.contains(&by_hand), "{}", refused.message);
         std::fs::remove_dir_all(&home).ok();
     }
+}
+
+/// An earlier Skill Studio hid one copy from Codex by its path. Undo of
+/// "Turn on" puts that row back as it was. A row by name in its place would
+/// hide every project's copy too.
+#[test]
+fn undo_of_turn_on_puts_back_the_row_that_was_there() {
+    let home = home("agent_switch_undo_on");
+    let config = home.join(".codex/config.toml");
+    let text = format!(
+        "{CODEX}\n# too long\n[[skills.config]]\npath = \"{}/.agents/skills/alpha/SKILL.md\"\nenabled = false\n",
+        home.display()
+    );
+    std::fs::write(&config, &text).unwrap();
+    let rt = runtime(&home);
+    let on = agent_writes::turn_on(&rt, &ctx(), &request("codex")).unwrap();
+    assert_eq!(hidden_from(&rt), [] as [&str; 0]);
+    let restore = RestoreRequest {
+        event_id: EventId(undo_id(&on)),
+        force: false,
+    };
+    ops::restore_event(&rt, &ctx(), &restore).unwrap();
+    assert_eq!(hidden_from(&rt), ["codex"]);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), text);
+    std::fs::remove_dir_all(&home).ok();
 }
 
 /// A file chezmoi renders whole would lose the switch on the next apply, so

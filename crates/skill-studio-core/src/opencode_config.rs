@@ -501,6 +501,38 @@ mod tests {
         );
     }
 
+    /// Flow: two v2 rules for the same skill in opposite orders.
+    /// Expectation: the later rule wins either way.
+    /// Failure: the earlier rule wins instead, i.e. rule order is ignored.
+    #[test]
+    fn a_later_v2_rule_overrides_an_earlier_one_or_names_the_rule_it_ignored() {
+        let fs = FixtureBuilder::new()
+            .dir("/home/.config/opencode")
+            .file(
+                "/home/.config/opencode/opencode.json",
+                br#"{"permissions":[{"action":"skill","resource":"*","effect":"deny"},{"action":"skill","resource":"epsilon","effect":"allow"}]}"#,
+            )
+            .build_fs();
+        let rules = read_skill_rules(&fs, Path::new("/home/.config/opencode"));
+        assert!(
+            !rules.is_denied("epsilon"),
+            "later \"allow epsilon\" rule was ignored"
+        );
+
+        let fs = FixtureBuilder::new()
+            .dir("/home/.config/opencode")
+            .file(
+                "/home/.config/opencode/opencode.json",
+                br#"{"permissions":[{"action":"skill","resource":"epsilon","effect":"allow"},{"action":"skill","resource":"*","effect":"deny"}]}"#,
+            )
+            .build_fs();
+        let rules = read_skill_rules(&fs, Path::new("/home/.config/opencode"));
+        assert!(
+            rules.is_denied("epsilon"),
+            "later \"deny *\" rule was ignored"
+        );
+    }
+
     /// Flow: `permission.skill = "deny"` (a bare string, not an object).
     /// Expectation: every skill is denied, matching `ConfigPermissionV1.Rule
     /// = Action | Object` - a bare `Action` applies to every skill.

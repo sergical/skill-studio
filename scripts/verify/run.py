@@ -203,6 +203,7 @@ IGNORE
             ('copy-undo-contention', '#304: refuse copy and undo without changing files while another process holds the lease, then retry successfully.', 'copy_and_undo_refuse_another_process_lease_then_succeed_after_release'),
             ('lease-two-processes', '#227 → #304: another process must see a held write lease as busy.', 'a_second_process_holding_the_lease_gets_busy'),
             ('lease-undo', '#227 → #304: undo must complete with the command lease held.', 'undo_of_a_done_make_independent_copy_row_restores_the_link_and_removes_copy_ownership'),
+            ('lease-copy-undo', '#227 → #304: copy and undo must complete with a real write lease held.', 'a_copy_replaces_the_link_and_undo_puts_the_link_back'),
         ]
         for name, intent, test_filter in regressions:
             def regression(home, env, log, test_filter=test_filter):

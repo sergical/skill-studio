@@ -465,3 +465,118 @@ fn strip_for_output(value: &mut Value) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Serialize, JsonSchema)]
+    struct Rows {
+        count: usize,
+        skills: Vec<Row>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        #[schemars(extend("x-untrusted" = true))]
+        notes: Vec<String>,
+    }
+
+    #[derive(Serialize, JsonSchema)]
+    struct Row {
+        #[schemars(extend("x-untrusted" = true))]
+        name: String,
+        status: Vec<String>,
+        #[schemars(extend("x-untrusted" = true))]
+        description: String,
+    }
+
+    impl AnswerPayload for Rows {
+        const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/name"])];
+
+        fn mark_partial(&mut self, note: String) {
+            self.notes.push(note);
+        }
+    }
+
+    fn rows(count: usize, description_bytes: usize) -> Rows {
+        Rows {
+            count,
+            skills: (0..count)
+                .map(|i| Row {
+                    name: format!("skill-{i:03}"),
+                    status: vec!["warning".into()],
+                    description: "界".repeat(description_bytes / 3),
+                })
+                .collect(),
+            notes: Vec::new(),
+        }
+    }
+
+    fn meta() -> AnswerMeta {
+        AnswerMeta {
+            correlation_id: "c".into(),
+            scope: AnswerScope {
+                id: ScopeId::for_canonical_home(std::path::Path::new("/h")),
+                kind: ScopeKind::Live,
+                home: "/h".into(),
+            },
+        }
+    }
+
+    fn answer(rows: Rows, cursor: Option<&str>, detail: AnswerDetail) -> Value {
+        let view = ViewRequest {
+            cursor: cursor.map(str::to_owned),
+            ..ViewRequest::default()
+        };
+        let built = agent_answer(Ok(rows), &view, detail, &"skills", &meta());
+        assert!(!built.is_error, "{}", built.structured);
+        built.structured
+    }
+
+    /// Flow: one skill's row alone is over 4 KB (a very long description).
+    /// Expectation: the row shows its name and status, a note names
+    /// `detail: "full"`, and `untrusted` lists only paths with values.
+    #[test]
+    fn a_row_over_the_limit_shows_its_name_and_status_with_a_note() {
+        let page = answer(rows(1, 10_000), None, AnswerDetail::Default);
+        assert!(page.to_string().len() <= DEFAULT_ANSWER_BYTES);
+        assert_eq!(
+            page["skills"][0],
+            serde_json::json!({"name": "skill-000", "status": ["warning"]})
+        );
+        assert_eq!(page["notes"], serde_json::json!([SHORTENED_ROW_NOTE]));
+        assert_eq!(
+            page["untrusted"],
+            serde_json::json!(["skills[].name", "notes"])
+        );
+
+        // Asked for alone, the description comes in parts of at most 4 KB.
+        let (mut text, mut cursor) = (String::new(), None);
+        loop {
+            let view = ViewRequest {
+                cursor: cursor.take(),
+                fields: vec!["description".into()],
+                ..ViewRequest::default()
+            };
+            let built = agent_answer(
+                Ok(rows(1, 10_000)),
+                &view,
+                AnswerDetail::Default,
+                &"skills",
+                &meta(),
+            );
+            let part = built.structured;
+            assert!(!built.is_error, "{part}");
+            assert!(part.to_string().len() <= DEFAULT_ANSWER_BYTES);
+            let row = part["skills"][0].as_object().unwrap();
+            assert_eq!(row.keys().collect::<Vec<_>>(), ["description"]);
+            text.push_str(row["description"].as_str().unwrap());
+            let next = part["page"]["also"][0]["next"]
+                .as_str()
+                .or(part["page"]["next"].as_str());
+            match next {
+                Some(next) => cursor = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        assert_eq!(text, rows(1, 10_000).skills[0].description);
+    }
+}

@@ -41,8 +41,13 @@ struct FakeSkillsCli {
     nothing_new: AtomicBool,
     /// `remove` leaves this skill and still exits 0, as the real CLI does.
     keep_on_remove: Mutex<Option<&'static str>>,
+    /// `remove` deletes only the Cursor copies, then the app dies.
+    die_in_remove: AtomicBool,
     /// When set, `add` exits 1 and prints this skills diagnostic code.
     fail_auth: Mutex<Option<&'static str>>,
+    /// When set, `add` also moves the skill's lock row to the added source,
+    /// as the real CLI does over an existing install.
+    lock_on_add: AtomicBool,
     /// When set, the next call appends a line to this file first, as a person
     /// who saves an edit while the tool runs.
     edit_during_call: Mutex<Option<PathBuf>>,
@@ -55,7 +60,9 @@ impl FakeSkillsCli {
             calls: Mutex::new(Vec::new()),
             nothing_new: AtomicBool::new(false),
             keep_on_remove: Mutex::new(None),
+            die_in_remove: AtomicBool::new(false),
             fail_auth: Mutex::new(None),
+            lock_on_add: AtomicBool::new(false),
             edit_during_call: Mutex::new(None),
         })
     }
@@ -107,7 +114,17 @@ impl ProcessSpawner for FakeSkillsCli {
         if !named.is_empty() {
             for skill in &named {
                 write_skill(&cwd, skill);
+                if let (true, Some(source)) =
+                    (self.lock_on_add.load(Ordering::SeqCst), after("add"))
+                {
+                    set_lock_source(&cwd, skill, &source);
+                }
             }
+        } else if self.die_in_remove.load(Ordering::SeqCst) {
+            for copy in std::fs::read_dir(cwd.join(".continue/skills")).unwrap() {
+                std::fs::remove_dir_all(copy.unwrap().path()).unwrap();
+            }
+            panic!("the app died");
         } else if after("remove").is_some() {
             let kept = *self.keep_on_remove.lock().unwrap();
             let lock = cwd.join(".agents/.skill-lock.json");
@@ -272,6 +289,16 @@ fn lock_path(root: &Path) -> PathBuf {
     } else {
         root.join(".agents/.skill-lock.json")
     }
+}
+
+fn set_lock_source(root: &Path, skill: &str, source: &str) {
+    let lock = lock_path(root);
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+    doc["skills"][skill]["source"] = serde_json::json!(source);
+    doc["skills"][skill]["sourceUrl"] =
+        serde_json::json!(format!("https://github.com/{source}.git"));
+    std::fs::write(&lock, serde_json::to_vec(&doc).unwrap()).unwrap();
 }
 
 fn lock_source(root: &Path, skill: &str) -> String {
@@ -875,6 +902,65 @@ fn an_edit_saved_while_pack_update_checks_is_never_replaced() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: `skill-studio update foo` where `agents.toml` also has `review`,
+/// copied from a folder beside it and then edited, `new`, which is not
+/// installed yet but whose folder already has a person's files, and `mine`,
+/// whose own folder was its source until its row got a repository. It no
+/// longer has `aaa`, which `agents.lock` still lists.
+/// Expectation: `foo` waits while any of them would lose files. After that
+/// it updates without naming them, because an update cannot name them.
+/// Failure means Update destroys work, or asks for names it then refuses.
+#[test]
+fn pack_update_waits_for_a_local_or_new_dotagents_skill_that_would_lose_files() {
+    let home = home("pack_update_local_source");
+    for name in ["aaa", "foo", "review", "mine"] {
+        write_skill(&home, name);
+    }
+    let rows = [
+        ("aaa", "other/pack"),
+        ("foo", "other/pack"),
+        ("review", "path:local/review"),
+        ("mine", "path:skills/mine"),
+    ];
+    dotagents_owns(&home, &rows);
+    let config = home.join(".agents/agents.toml");
+    let declared = std::fs::read_to_string(&config).unwrap();
+    let mut declared =
+        declared.replace("[[skills]]\nname = \"aaa\"\nsource = \"other/pack\"\n", "");
+    declared.push_str("\n[[skills]]\nname = \"new\"\nsource = \"other/pack\"\n");
+    std::fs::write(&config, &declared).unwrap();
+    let source = home.join(".agents/local/review/SKILL.md");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "Before the edit.\n").unwrap();
+    let cli = FakeSkillsCli::new(&home);
+    let rt = runtime(&home, cli.clone());
+    let update = || {
+        let request = PackUpdateRequest {
+            skills: vec!["aaa".into(), "foo".into()],
+            ..PackUpdateRequest::default()
+        };
+        ops::pack_update(&rt, &ctx(), &request).unwrap()
+    };
+    let waits_for = |name: &str| {
+        let report = update();
+        let state = &report.steps[1].state;
+        let named = matches!(state, PackStepState::Skipped { reason } if reason.contains(name));
+        assert!(named && cli.calls().is_empty(), "{name}: {report:?}");
+    };
+
+    waits_for("review could not be checked");
+    std::fs::copy(home.join(".agents/skills/review/SKILL.md"), &source).unwrap();
+    write_skill(&home, "new");
+    waits_for("new could not be checked");
+    std::fs::remove_dir_all(home.join(".agents/skills/new")).unwrap();
+    std::fs::write(&config, declared.replace("path:skills/mine", "other/pack")).unwrap();
+    waits_for("mine could not be checked");
+    std::fs::write(&config, &declared).unwrap();
+    let report = update();
+    assert_eq!(cli.calls().len(), 1, "{report:?}");
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Appends a line to this file while its source is asked, as a person who
 /// saves an edit then. Lists no skills.
 struct EditDuringFetch(PathBuf);
@@ -1058,6 +1144,41 @@ fn continue_copy(home: &Path, skill: &str) -> PathBuf {
     copy
 }
 
+/// The app is killed after the CLI deleted agent copies and before it reached
+/// the shared folders. Fails if Undo then says there is nothing to undo, or
+/// brings back only some of the copies.
+#[test]
+fn undo_after_a_pack_remove_was_cut_off_brings_back_every_deleted_agent_copy() {
+    let home = home("pack_remove_cut_off");
+    let copies = ["a", "b"].map(|skill| {
+        installed_from_pack(&home, skill, "deadbeef");
+        continue_copy(&home, skill)
+    });
+    let cli = FakeSkillsCli::new(&home);
+    cli.die_in_remove.store(true, Ordering::SeqCst);
+    let rt = runtime(&home, cli);
+    let req = PackRemoveRequest {
+        source: "owner/pack".to_string(),
+        ..PackRemoveRequest::default()
+    };
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ops::pack_remove(&rt, &ctx(), &req)
+    }))
+    .unwrap_err();
+    assert!(copies.iter().all(|copy| !copy.exists()));
+
+    ops::restore_event_and_batch(&rt, &ctx(), || {
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default())?;
+        Ok(RestoreRequest {
+            event_id: events[0].id.clone(),
+            force: false,
+        })
+    })
+    .unwrap();
+    assert!(copies.iter().all(|copy| copy.join("SKILL.md").exists()));
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Fails if a target that is the same pack, a local path, or a skill the
 /// pack lacks gets a plan, or if a skill whose move failed reports the fork's
 /// original.
@@ -1093,6 +1214,52 @@ fn pack_switch_source_refuses_bad_targets_and_a_failed_move_shows_no_original() 
     assert_eq!(report.status(), OpStatus::Error);
     assert_eq!(lock_source(&home, "alpha"), "owner/pack");
     assert_eq!(shown_original(&rt, "owner/pack"), None);
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A move from the fork to a second fork that failed, or that was undone,
+/// overwrote the skill's only record, so the first fork lost its original.
+/// Fails if the skill, back on the first fork, does not show the original
+/// it moved away from.
+#[test]
+fn pack_switch_source_a_failed_or_undone_second_move_keeps_the_first_original() {
+    let home = home("pack_switch_chain");
+    installed_from_pack(&home, "alpha", "deadbeef");
+    let cli = FakeSkillsCli::new(&home);
+    cli.lock_on_add.store(true, Ordering::SeqCst);
+    let rt = runtime(&home, cli.clone());
+    ops::pack_switch_source(&rt, &ctx(), &switch("owner/pack", "me/fork", false)).unwrap();
+
+    *cli.fail_auth.lock().unwrap() = Some("ERR_AUTH");
+    let failed =
+        ops::pack_switch_source(&rt, &ctx(), &switch("me/fork", "me/other", false)).unwrap();
+    assert_eq!(states(&failed), [("alpha".into(), "failed")]);
+    assert_eq!(
+        shown_original(&rt, "me/fork").as_deref(),
+        Some("owner/pack")
+    );
+
+    *cli.fail_auth.lock().unwrap() = None;
+    let moved =
+        ops::pack_switch_source(&rt, &ctx(), &switch("me/fork", "me/other", false)).unwrap();
+    assert_eq!(shown_original(&rt, "me/other").as_deref(), Some("me/fork"));
+    let PackStepState::Done { event_id } = &moved.steps[0].state else {
+        unreachable!()
+    };
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: event_id.clone(),
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(lock_source(&home, "alpha"), "me/fork");
+    assert_eq!(
+        shown_original(&rt, "me/fork").as_deref(),
+        Some("owner/pack")
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 

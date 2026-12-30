@@ -43,6 +43,10 @@ fn runtime_with_scope(home: &Path, scope: &RuntimeScope) -> Runtime {
     Runtime::new(scope, ports).unwrap()
 }
 
+fn runtime_for(home: &Path) -> Runtime {
+    runtime_with_scope(home, &RuntimeScope::fixture(home))
+}
+
 fn write_skill(dir: &Path, name: &str) {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(
@@ -66,6 +70,74 @@ fn deployment_in<'a>(inventory: &'a Inventory, name: &str, kind: &RootKind) -> &
         .iter()
         .find(|d| &d.root.kind == kind)
         .unwrap_or_else(|| panic!("the scan found no {kind:?} deployment of {name}"))
+}
+
+fn codex_root() -> RootKind {
+    RootKind::Harness(AgentId::from(AgentId::CODEX))
+}
+
+/// The overlay's question, asked the way the desktop asks it: does Codex's
+/// config turn off the `SKILL.md` under `skill_dir`?
+fn codex_config_turns_off(home: &Path, skill_dir: &Path) -> bool {
+    let fs = RealFs::new();
+    ops::codex_disabled_skill_md_paths(&fs, &home.join(".codex"))
+        .contains(&ops::codex_path_form(&fs, &skill_dir.join("SKILL.md")))
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_row_codex_wrote_through_a_symlinked_skills_folder_reads_as_off_or_names_the_missed_canonical_path(
+) {
+    let home = unique_temp_dir("codex_symlinked_root");
+    let real_root = home.join("dotfiles/codex-skills");
+    write_skill(&real_root.join("gamma"), "gamma");
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::os::unix::fs::symlink(&real_root, home.join(".codex/skills")).unwrap();
+    // Codex's own `/skills` toggle writes the canonical path.
+    let canonical_skill_md = real_root.join("gamma/SKILL.md").canonicalize().unwrap();
+    std::fs::write(
+        home.join(".codex/config.toml"),
+        format!(
+            "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
+            canonical_skill_md.display()
+        ),
+    )
+    .unwrap();
+    let rt = runtime_for(&home);
+
+    assert_eq!(
+        deployment_in(&scan(&rt), "gamma", &codex_root()).disabled_by,
+        Some(DisabledBy::CodexConfig),
+        "the scan compared the lexical deployment path with Codex's canonical row and missed that the skill is off"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn codex_row_for_a_skill_in_a_symlinked_universal_folder_reads_as_off_in_the_overlay_check() {
+    let home = unique_temp_dir("codex_symlinked_universal");
+    let real_root = home.join("dotfiles/agents-skills");
+    write_skill(&real_root.join("gamma"), "gamma");
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    std::os::unix::fs::symlink(&real_root, home.join(".agents/skills")).unwrap();
+    let universal_dir = home.join(".agents/skills/gamma");
+    let canonical_skill_md = universal_dir.join("SKILL.md").canonicalize().unwrap();
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    std::fs::write(
+        home.join(".codex/config.toml"),
+        format!(
+            "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
+            canonical_skill_md.display()
+        ),
+    )
+    .unwrap();
+
+    assert!(
+        codex_config_turns_off(&home, &universal_dir),
+        "the overlay check does not see the Universal skill as off for Codex"
+    );
+    std::fs::remove_dir_all(&home).ok();
 }
 
 fn opencode_root() -> RootKind {

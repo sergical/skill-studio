@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use skill_studio_core::dto::{
-    DeploymentDto, DiscardRequest, ListEventsRequest, ParkRequest, ScanRequest,
+    DeploymentDto, DiscardRequest, ListEventsRequest, ParkRequest, RestoreRequest, ScanRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{LifecycleOwnerKind, RootKind};
@@ -373,5 +373,64 @@ fn a_failed_delete_leaves_a_failed_row_and_the_folder() {
         rows.iter().any(|(k, s)| k == "remove" && s == "failed"),
         "{rows:?}"
     );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the leftover delete fails halfway; undo the event. Expectation:
+/// the discard is Done and undo brings every file back.
+#[test]
+fn a_partial_trash_delete_still_undoes_to_the_full_folder() {
+    let home = unique_temp_dir("discard_partial");
+    let live = home.join(".agents/skills/foo");
+    write_skill(&live, "foo");
+    let (rt, failing) = failing_runtime(&home);
+    let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
+    std::fs::write(parked.join("notes.txt"), "keep me").unwrap();
+    let req = discard_request(&rt, "foo", true);
+    failing.fail_next_remove_file();
+
+    let outcome = ops::discard(&rt, &ctx(), &req).unwrap();
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    assert!(parked.join("SKILL.md").exists());
+    assert!(parked.join("notes.txt").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: discard a parked agent copy, then undo. Expectation: the
+/// `.origin/<name>` note comes back with the folder. Failure: the restored
+/// copy has no origin and cannot be unparked.
+#[test]
+fn undoing_a_discard_of_a_parked_agent_copy_restores_its_origin_note() {
+    let home = unique_temp_dir("discard_origin_note");
+    let live = home.join(".codex/skills/foo");
+    write_skill(&live, "foo");
+    let rt = runtime(&home, &[]);
+    let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
+    let note = parked.parent().unwrap().join(".origin/foo");
+    assert!(note.exists(), "park must leave an origin note");
+
+    let outcome = ops::discard(&rt, &ctx(), &discard_request(&rt, "foo", true)).unwrap();
+    assert!(!note.exists());
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    assert!(parked.join("SKILL.md").exists());
+    assert!(note.exists(), "undo must bring the origin note back");
     std::fs::remove_dir_all(&home).ok();
 }

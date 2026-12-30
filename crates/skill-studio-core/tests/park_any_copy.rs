@@ -19,9 +19,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::dto::{DeploymentDto, ParkRequest, ScanRequest, UnparkRequest};
+use skill_studio_core::dto::{
+    DeploymentDto, ListEventsRequest, ParkRequest, ScanRequest, UnparkRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::RootKind;
+use skill_studio_core::identity::{RootKind, SkillName};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{Ports, ProcessSpawner, Runtime, ScopeFs, ToolLookup};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
@@ -452,6 +454,53 @@ fn cross_volume_park_rejects_a_copy_whose_content_differs() {
         .unwrap()
         .contains("Body."));
     assert!(!home.join(PARKED_ROOT_RELATIVE).exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: unpark moves the skill back, then recreating its link fails.
+/// Expectation: unpark errors, the message says the skill is back, the
+/// skill is at its origin, and the journal row is Failed, not Pending.
+/// Failure: the row stays Pending forever while the files already moved.
+#[test]
+fn unpark_marks_the_row_failed_when_a_link_cannot_be_recreated() {
+    let home = unique_temp_dir("park_any_relink_fails");
+    let live = home.join(".codex/skills/foo");
+    write_skill(&live, "foo");
+    let link = home.join(".claude/skills/foo");
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../../.codex/skills/foo", &link).unwrap();
+    let (rt, failing) = failing_runtime(&home, &[]);
+    park_copy_at(&rt, "foo", &live);
+    failing.fail_next_symlink();
+
+    let result = ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: only_parked_copy(&rt, "foo").id,
+        },
+    );
+
+    let err = result.unwrap_err();
+    assert!(
+        err.message.contains("is back at its place"),
+        "{}",
+        err.message
+    );
+    assert!(live.join("SKILL.md").exists());
+    let events = ops::list_events(
+        &rt,
+        &ctx(),
+        &ListEventsRequest {
+            skill: Some(SkillName("foo".to_string())),
+            limit: 0,
+            after: None,
+            check_drift: false,
+        },
+    )
+    .unwrap();
+    let unpark_row = events.iter().find(|e| e.kind == "unpark").unwrap();
+    assert_eq!(unpark_row.status, "failed");
     std::fs::remove_dir_all(&home).ok();
 }
 

@@ -682,6 +682,165 @@ fn undo_of_a_copy_update_refuses_when_its_registry_row_changed_since_or_names_th
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// The `SQLite` history, except `patch_inverse` does nothing: the state a
+/// crash between an op's write and its inverse patch leaves behind.
+struct PatchlessHistory(SqliteHistoryOpener);
+
+struct PatchlessStore(Box<dyn skill_studio_core::ports::HistoryStore>);
+
+impl skill_studio_core::ports::HistoryOpener for PatchlessHistory {
+    fn open(
+        &self,
+        scope: &skill_studio_core::scope::NormalizedScope,
+        access: skill_studio_core::ports::HistoryAccess,
+    ) -> Result<Option<Box<dyn skill_studio_core::ports::HistoryStore>>, skill_studio_core::CoreError>
+    {
+        Ok(self.0.open(scope, access)?.map(|store| {
+            Box::new(PatchlessStore(store)) as Box<dyn skill_studio_core::ports::HistoryStore>
+        }))
+    }
+}
+
+impl skill_studio_core::ports::HistoryStore for PatchlessStore {
+    fn list(
+        &self,
+        filter: &skill_studio_core::events::EventFilter,
+    ) -> Result<Vec<skill_studio_core::events::EventRecord>, skill_studio_core::CoreError> {
+        self.0.list(filter)
+    }
+    fn get(
+        &self,
+        id: &skill_studio_core::identity::EventId,
+    ) -> Result<Option<skill_studio_core::events::EventRecord>, skill_studio_core::CoreError> {
+        self.0.get(id)
+    }
+    fn backup_paths(
+        &mut self,
+        guard: &skill_studio_core::ports::ExclusiveGuard,
+        id: &skill_studio_core::identity::EventId,
+        paths: &[PathBuf],
+    ) -> Result<skill_studio_core::events::BackupManifest, skill_studio_core::CoreError> {
+        self.0.backup_paths(guard, id, paths)
+    }
+    fn record(
+        &mut self,
+        guard: &skill_studio_core::ports::ExclusiveGuard,
+        id: &skill_studio_core::identity::EventId,
+        draft: &skill_studio_core::events::EventDraft,
+    ) -> Result<(), skill_studio_core::CoreError> {
+        self.0.record(guard, id, draft)
+    }
+    fn finish(
+        &mut self,
+        guard: &skill_studio_core::ports::ExclusiveGuard,
+        id: &skill_studio_core::identity::EventId,
+        status: skill_studio_core::events::EventStatus,
+        post_fingerprint: Option<skill_studio_core::identity::Fingerprint>,
+    ) -> Result<(), skill_studio_core::CoreError> {
+        self.0.finish(guard, id, status, post_fingerprint)
+    }
+    fn claim_revert(
+        &mut self,
+        guard: &skill_studio_core::ports::ExclusiveGuard,
+        target: &skill_studio_core::identity::EventId,
+        by: &skill_studio_core::identity::EventId,
+    ) -> Result<bool, skill_studio_core::CoreError> {
+        self.0.claim_revert(guard, target, by)
+    }
+    fn release_revert(
+        &mut self,
+        guard: &skill_studio_core::ports::ExclusiveGuard,
+        target: &skill_studio_core::identity::EventId,
+        restore: &skill_studio_core::identity::EventId,
+    ) -> Result<bool, skill_studio_core::CoreError> {
+        self.0.release_revert(guard, target, restore)
+    }
+    fn pending(
+        &self,
+    ) -> Result<Vec<skill_studio_core::events::EventRecord>, skill_studio_core::CoreError> {
+        self.0.pending()
+    }
+    fn held_restore_claims(
+        &self,
+    ) -> Result<Vec<skill_studio_core::ports::HeldRestoreClaim>, skill_studio_core::CoreError> {
+        self.0.held_restore_claims()
+    }
+    fn read_manifest(
+        &self,
+        backup_dir: &str,
+    ) -> Result<skill_studio_core::events::BackupManifest, skill_studio_core::CoreError> {
+        self.0.read_manifest(backup_dir)
+    }
+    fn read_backup_bytes(
+        &self,
+        backup_dir: &str,
+        relative: &str,
+    ) -> Result<Vec<u8>, skill_studio_core::CoreError> {
+        self.0.read_backup_bytes(backup_dir, relative)
+    }
+    fn read_backup_files(
+        &self,
+        backup_dir: &str,
+        relative: &str,
+    ) -> Result<Vec<skill_studio_core::fsops::StageFile>, skill_studio_core::CoreError> {
+        self.0.read_backup_files(backup_dir, relative)
+    }
+    fn patch_payload(
+        &mut self,
+        guard: &skill_studio_core::ports::ExclusiveGuard,
+        id: &skill_studio_core::identity::EventId,
+        patch: serde_json::Value,
+    ) -> Result<(), skill_studio_core::CoreError> {
+        self.0.patch_payload(guard, id, patch)
+    }
+}
+
+/// Flow: Copy-update `lambda` through a history that drops every inverse
+/// patch (a crash right after the write), then undo the update.
+/// Expectation: `lambda`'s `copies` row gets its old `content_hash` back
+/// with the old bytes. Failure here means the undo entry only exists once
+/// the post-write patch lands, so a crash in that window leaves undo
+/// restoring the old folder under the new hash, which reads as unowned.
+#[test]
+fn undo_of_a_copy_update_restores_the_registry_row_without_the_post_write_patch() {
+    let home = unique_temp_dir("update_undo_registry_without_patch");
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_with_history(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(Arc::new(FakeNpxUpdateSpawner::new(home.clone(), "v2"))),
+        Arc::new(PatchlessHistory(SqliteHistoryOpener::new(
+            home.join(".history").join("events.sqlite3"),
+        ))),
+    );
+    install_copy(&rt, "lambda");
+    let key = copy_row_key(&read_registry(&home), "lambda");
+    let hash_before = read_registry(&home)["copies"][&key]["content_hash"].clone();
+    let outcome = ops::update(&rt, &ctx(), &copy_request("lambda", "v2")).unwrap();
+    assert_ne!(
+        read_registry(&home)["copies"][&key]["content_hash"],
+        hash_before,
+        "setup: the update must change the row's hash"
+    );
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        read_registry(&home)["copies"][&key]["content_hash"],
+        hash_before
+    );
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
 const SIBLINGS_TOML: &str = "version = 1\n\n[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\nref = \"aaa\"\n\n[[skills]]\nname = \"beta\"\nsource = \"o/r\"\n";
 
 /// Two declared skills, `alpha` pinned and `beta` not, both at v1 with the
@@ -769,6 +928,47 @@ fn undoing_a_dotagents_update_refuses_over_an_edited_sibling_and_force_keeps_the
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: `alpha` has a shared copy and the user's own, different copy in
+/// Claude Code's folder; `npx skills update` rewrites both. Undo must bring
+/// the user's text back, and the links `npm install` made in the skill.
+/// The CLI also drops Grok Build's and Amp's links to the shared copy, which
+/// must come back. Fails when only the shared copy was backed up, or when a link inside
+/// a backup stops the undo.
+#[test]
+fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_skill() {
+    let home = siblings_home("update_agent_copy_undo");
+    let bin = dir_of(&home, "alpha").join("node_modules/.bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink("../tsx/cli.mjs", bin.join("tsx")).unwrap();
+    let own = home.join(".claude/skills/alpha/SKILL.md");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    let mine = "---\nname: alpha\ndescription: mine\n---\nMy own steps.\n";
+    std::fs::write(&own, mine).unwrap();
+    let links = [".grok/skills/alpha", ".config/agents/skills/alpha"].map(|link| home.join(link));
+    for link in &links {
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(dir_of(&home, "alpha"), link).unwrap();
+    }
+    let npx = FakeNpxUpdateSpawner::new(home.clone(), "v2").copying_into(&[".claude/skills"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(npx)));
+    let outcome = ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap();
+    assert_ne!(std::fs::read_to_string(&own).unwrap(), mine);
+    assert!(links.iter().all(|link| link.symlink_metadata().is_err()));
+
+    undo(&rt, outcome.event_id, false).unwrap();
+
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), mine);
+    assert!(links.iter().all(|link| link.join("SKILL.md").exists()));
+    assert_eq!(
+        std::fs::read_link(bin.join("tsx")).unwrap(),
+        PathBuf::from("../tsx/cli.mjs")
+    );
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    assert!(skill_body(&home, "beta").contains("Body at v1"));
+
+    std::fs::remove_dir_all(&home).ok();
+}
+
 fn walk_files(dir: &std::path::Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -783,6 +983,116 @@ fn walk_files(dir: &std::path::Path) -> Vec<PathBuf> {
         }
     }
     found
+}
+
+/// `dotagents install` for the agents with these folders: moves the skills in
+/// each one to the shared folder, and links the agent's folder to it. By then
+/// it has deleted a shared skill of the same name that `agents.toml` no longer
+/// has.
+#[cfg(unix)]
+struct MovesOwnSkills(FakeNpxUpdateSpawner, &'static [&'static str]);
+
+#[cfg(unix)]
+impl ProcessSpawner for MovesOwnSkills {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        let output = self.0.run(spec, cancel)?;
+        let shared = self.0.home.join(UNIVERSAL_ROOT_RELATIVE);
+        for agent in self.1 {
+            let own = self.0.home.join(agent).join("skills");
+            for entry in std::fs::read_dir(&own).unwrap().flatten() {
+                let _ = std::fs::remove_dir_all(shared.join(entry.file_name()));
+                std::fs::rename(entry.path(), shared.join(entry.file_name())).unwrap();
+            }
+            std::fs::remove_dir(&own).unwrap();
+            std::os::unix::fs::symlink(&shared, &own).unwrap();
+        }
+        Ok(output)
+    }
+}
+
+/// Flow: Claude Code's own folder has a skill that the person wrote. Copilot's
+/// has a copy they made of a dotagents skill, to keep it, before they took that
+/// one out of `agents.toml`. An update deletes the shared one and moves both to
+/// the shared folder. The person undoes the update.
+/// Expectation: undo leaves the copy alone and says so. Once they rename it,
+/// undo brings the old version of every skill back and keeps both of theirs.
+/// Failure: undo deletes what the person wrote, or gives the copy back to
+/// dotagents, because the text is the same, and the next install deletes it.
+#[cfg(unix)]
+#[test]
+fn undoing_a_dotagents_update_keeps_the_skills_that_the_install_moved_to_the_shared_folder() {
+    let home = siblings_home("update_moved_own_skills");
+    seed_installed_skill(&home, "retired", "v1");
+    std::fs::write(
+        home.join(".agents/agents.lock"),
+        "[skills.retired]\nsource = \"o/r\"\n",
+    )
+    .unwrap();
+    let copy = skill_body(&home, "retired");
+    for (own, text) in [
+        (".claude/skills/mine", "My own skill.\n"),
+        (".copilot/skills/retired", copy.as_str()),
+    ] {
+        let own = home.join(own);
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("SKILL.md"), text).unwrap();
+    }
+    let spawner = FakeNpxUpdateSpawner::new(home.clone(), "v2");
+    let spawner = MovesOwnSkills(spawner, &[".claude", ".copilot"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+    let outcome = pinned_alpha_update(&rt);
+
+    for force in [false, true] {
+        let refused = undo(&rt, outcome.event_id.clone(), force).unwrap_err();
+        assert!(refused.message.contains("your own skill retired"));
+        assert!(skill_body(&home, "alpha").contains("Body at v2"));
+    }
+
+    let shared = home.join(UNIVERSAL_ROOT_RELATIVE);
+    std::fs::rename(shared.join("retired"), shared.join("kept")).unwrap();
+    undo(&rt, outcome.event_id, false).unwrap();
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    assert_eq!(skill_body(&home, "retired"), copy);
+    assert_eq!(skill_body(&home, "kept"), copy);
+    assert_eq!(skill_body(&home, "mine"), "My own skill.\n");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: Claude Code already reads the shared folder. The person adds
+/// Antigravity, which has a skill they wrote with the name of a shared one that
+/// its source drops. They update that skill, and undo.
+/// Expectation: undo says to rename theirs, and after that it works.
+/// Failure: undo takes Claude Code's link to the same folder for a copy that
+/// was edited, and refuses again without force.
+#[cfg(unix)]
+#[test]
+fn undoing_a_dotagents_update_works_after_the_rename_it_asked_for() {
+    let home = siblings_home("update_moved_selected_skill");
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    let shared = home.join(UNIVERSAL_ROOT_RELATIVE);
+    std::os::unix::fs::symlink(&shared, home.join(".claude/skills")).unwrap();
+    let own = home.join(".gemini/config/skills/alpha");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("SKILL.md"), "My own skill.\n").unwrap();
+    let spawner = FakeNpxUpdateSpawner::new(home.clone(), "v2");
+    let spawner = MovesOwnSkills(spawner, &[".gemini/config"]);
+    let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(spawner)));
+    let req = cli_request("alpha", InstallMethod::Dotagents);
+    let failed = ops::update(&rt, &ctx(), &req).unwrap_err();
+    let event_id = failed.completed_events()[0].clone();
+
+    let refused = undo(&rt, event_id.clone(), false).unwrap_err();
+    assert!(refused.message.contains("your own skill alpha"));
+
+    std::fs::rename(shared.join("alpha"), shared.join("mine")).unwrap();
+    undo(&rt, event_id, false).unwrap();
+    assert!(skill_body(&home, "alpha").contains("Body at v1"));
+    assert_eq!(skill_body(&home, "mine"), "My own skill.\n");
+    std::fs::remove_dir_all(&home).ok();
 }
 
 fn history_holds_text(home: &std::path::Path, text: &str) -> bool {
@@ -1299,6 +1609,86 @@ fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strand
         let link = home.join(".claude/skills/alpha");
         assert!(link.symlink_metadata().is_err(), "left on for Claude Code");
         std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+/// Stands in for an app that quits, or a Mac that restarts, while it waits
+/// for `npx skills`: the call never returns, and the CLI wrote nothing.
+struct QuitsBeforeTheCliWrites;
+
+impl ProcessSpawner for QuitsBeforeTheCliWrites {
+    fn run(
+        &self,
+        _spec: &ProcessSpec,
+        _cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        panic!("the app quit");
+    }
+}
+
+/// The app quits while an update of a project's skill waits for `npx skills`,
+/// before the CLI changed anything. Fails if Undo of that update then refuses
+/// without `force`, or if the skill's folder or the project's lock row differ
+/// from before the update. The skill is installed by copy, so the update saves
+/// Claude Code's own copy and Undo rewrites it: fails if Undo runs without
+/// `force` over an edit saved there after the app quit.
+#[test]
+fn undo_of_a_project_update_cut_off_before_the_cli_wrote_anything_needs_no_force() {
+    for edited_since in [false, true] {
+        let home = unique_temp_dir("update_cut_off_before_the_cli");
+        let project = home.join("proj");
+        seed_installed_skill(&project, "alpha", "v1");
+        let skill_file = dir_of(&project, "alpha").join("SKILL.md");
+        let own_copy = project.join(".claude/skills/alpha/SKILL.md");
+        std::fs::create_dir_all(own_copy.parent().unwrap()).unwrap();
+        std::fs::write(&own_copy, "---\nname: alpha\ndescription: mine\n---\n").unwrap();
+        let lock_file = project.join("skills-lock.json");
+        std::fs::write(
+            &lock_file,
+            r#"{"version":1,"skills":{"alpha":{"source":"owner/repo","sourceType":"github","computedHash":"fixture","installMode":"copy"}}}"#,
+        )
+        .unwrap();
+        let lock = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&lock_file).unwrap()).unwrap()
+        };
+        let (skill_before, lock_before) = (std::fs::read(&skill_file).unwrap(), lock());
+        let mut scope = RuntimeScope::fixture(&home);
+        scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+            paths: vec![project.clone()],
+        };
+        let rt = runtime_in(
+            &scope,
+            &home,
+            Arc::new(RealFs::new()),
+            Some(Arc::new(QuitsBeforeTheCliWrites)),
+            Arc::new(SqliteHistoryOpener::new(
+                home.join(".history").join("events.sqlite3"),
+            )),
+        );
+        let mut request = cli_request("alpha", InstallMethod::SkillsSh);
+        request.scope =
+            RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ops::update(&rt, &ctx(), &request)
+        }))
+        .unwrap_err();
+        if edited_since {
+            std::fs::write(&own_copy, "edited after the app quit").unwrap();
+        }
+        let own_before = std::fs::read(&own_copy).unwrap();
+
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+        let undone = undo(&rt, events[0].id.clone(), false);
+
+        if edited_since {
+            assert_eq!(undone.unwrap_err().code, ErrorCode::DriftConflict);
+        } else {
+            undone.unwrap();
+        }
+        assert_eq!(std::fs::read(&own_copy).unwrap(), own_before);
+        assert_eq!(std::fs::read(&skill_file).unwrap(), skill_before);
+        assert_eq!(lock(), lock_before);
+        std::fs::remove_dir_all(&home).ok();
     }
 }
 

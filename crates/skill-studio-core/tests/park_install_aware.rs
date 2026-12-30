@@ -23,12 +23,13 @@ use skill_studio_core::dto::{
     DeploymentDto, InstallMethod, ListEventsRequest, ParkRequest, ScanRequest, UnparkRequest,
     UpdateRequest,
 };
+use skill_studio_core::events::{EventDraft, EventKind, EventStatus};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{RootKind, RootScope, SkillName};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{
-    CancelToken, DirEntryFacts, ExclusiveGuard, FileFacts, NeverCancel, Ports, ProcessOutput,
-    ProcessSpawner, ProcessSpec, Runtime, ScopeFs, ScopedPath,
+    acquire_exclusive, CancelToken, DirEntryFacts, ExclusiveGuard, FileFacts, HistoryAccess,
+    NeverCancel, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime, ScopeFs, ScopedPath,
 };
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
@@ -601,6 +602,86 @@ fn explicit_skill_stays_parked_through_dotagents_install_and_returns_on_turn_on(
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Parks `foo` (dotagents, with a Claude Code link), writes one more
+/// finished event for it than a `list_events` page holds, optionally turns the
+/// park row into an imported legacy row (older `ts`, higher `rowid`, the way
+/// the desktop's `import_legacy_events` appends rows), then turns `foo` on and
+/// checks the link and both dotagents files came back.
+#[cfg(unix)]
+fn assert_unpark_restores_a_buried_park_row(label: &str, import_the_park_row: bool) {
+    let (home, stub) = dotagents_home(label, EXPLICIT_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    let claude_link = home.join(".claude/skills/foo");
+    std::fs::create_dir_all(claude_link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(home.join(".agents/skills/foo"), &claude_link).unwrap();
+    let parked = park_foo(&rt);
+    assert!(std::fs::symlink_metadata(&claude_link).is_err());
+
+    let guard = acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).unwrap();
+    let mut store = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadWrite)
+        .unwrap()
+        .unwrap();
+    for _ in 0..=ops::DEFAULT_EVENT_LIMIT {
+        let draft = EventDraft {
+            kind: EventKind::InvocationChange,
+            skill: SkillName("foo".into()),
+            harness: None,
+            scope: None,
+            project_path: None,
+            payload: serde_json::json!({}),
+            inverse: None,
+            backup_dir: None,
+        };
+        let id = rt.ports.ids.next_event_id();
+        store.record(&guard, &id, &draft).unwrap();
+        store.finish(&guard, &id, EventStatus::Done, None).unwrap();
+    }
+    drop(store);
+    drop(guard);
+
+    if import_the_park_row {
+        skill_studio_host::reimport_event_as_legacy(
+            &home,
+            parked.event_id.as_ref().unwrap(),
+            "imported-park",
+            "2000-01-01T00:00:00+00:00",
+        )
+        .unwrap();
+    }
+
+    unpark_foo(&rt);
+
+    assert!(
+        std::fs::symlink_metadata(&claude_link).is_ok(),
+        "the recorded Claude link was not recreated"
+    );
+    assert_eq!(
+        std::fs::canonicalize(&claude_link).unwrap(),
+        std::fs::canonicalize(home.join(".agents/skills/foo")).unwrap(),
+    );
+    assert_eq!(
+        read(&stub.toml_path()),
+        EXPLICIT_TOML,
+        "agents.toml was not restored"
+    );
+    assert!(read(&stub.lock_path()).contains("[skills.foo]"));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: same, but the park row is an imported legacy row: older `ts`, higher
+/// `rowid` than the 201 newer events. Expectation: paging follows the same
+/// `(ts, rowid)` order as the list, so the row is still found and the link and
+/// dotagents files come back. Failure: the page cursor compares `rowid` only,
+/// skips the imported row, and unpark reports success without them.
+#[cfg(unix)]
+#[test]
+fn unpark_finds_an_imported_park_row_with_an_older_ts_and_a_higher_rowid() {
+    assert_unpark_restores_a_buried_park_row("park_dotagents_imported_row", true);
+}
+
 /// Flow: park a project skill dotagents manages. Expectation: the call is
 /// `--project remove foo -y` in the project folder with no `DOTAGENTS_HOME`,
 /// the project's `agents.toml` changes, and the global one does not. Failure:
@@ -670,6 +751,36 @@ fn project_park_inside_a_larger_repository_is_refused() {
     assert!(err.message.contains(&repo.display().to_string()));
     assert!(stub.calls().is_empty());
     assert!(project.join(".agents/skills/foo/SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: the process dies after the copy moved and before `dotagents remove`
+/// ran, so the park row stays pending. The next operation marks it
+/// interrupted; then the person turns the skill on. Expectation: the copy
+/// comes back and `agents.toml` and `agents.lock` do not change (the skill was
+/// never removed from them). Failure: turn-on needs the finished park, or it
+/// rewrites files the park never touched.
+#[test]
+fn a_park_that_crashed_after_the_move_can_still_be_turned_on() {
+    let (home, stub) = dotagents_home("park_dotagents_crash", WILDCARD_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    let (toml_before, lock_before) = (read(&stub.toml_path()), read(&stub.lock_path()));
+    stub.crash_in_remove.store(true, Ordering::SeqCst);
+    let deployment_id = live_copy(&rt, "foo").id;
+
+    let crashed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        ops::park(&rt, &ctx(), &ParkRequest { deployment_id })
+    }));
+    assert!(crashed.is_err());
+    assert!(!home.join(".agents/skills/foo").exists());
+    stub.crash_in_remove.store(false, Ordering::SeqCst);
+
+    unpark_foo(&rt);
+
+    assert!(home.join(".agents/skills/foo/SKILL.md").exists());
+    assert_eq!(read(&stub.toml_path()), toml_before);
+    assert_eq!(read(&stub.lock_path()), lock_before);
+    assert_eq!(statuses(&rt), ["done", "interrupted"]);
     std::fs::remove_dir_all(&home).ok();
 }
 
@@ -1052,6 +1163,131 @@ fn turn_on_after_agents_toml_was_edited_keeps_the_new_row_and_lists_the_skill_ag
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: `dotagents remove` exits non-zero and the rollback cannot move the
+/// copy back, because a folder now sits at the skill's own path. Then that
+/// folder goes away and the person turns the skill on. Expectation: the
+/// failed row is still offered, so turn-on moves the copy back and the skill
+/// is listed in `agents.toml` and `agents.lock` as before. Failure: the row
+/// is dropped as failed, and turn-on restores the folder without the
+/// recorded entries.
+#[test]
+fn a_failed_remove_whose_rollback_also_failed_can_still_be_turned_on() {
+    let (home, stub) = dotagents_home("park_dotagents_rollback_fails", EXPLICIT_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    let (toml, lock) = (read(&stub.toml_path()), read(&stub.lock_path()));
+    stub.remove_exit.store(3, Ordering::SeqCst);
+    stub.block_move_back.store(true, Ordering::SeqCst);
+
+    let err = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(&rt, "foo").id,
+        },
+    )
+    .unwrap_err();
+    assert!(
+        err.message.contains("could not be moved back"),
+        "{}",
+        err.message
+    );
+    assert_eq!(statuses(&rt), ["failed"]);
+    assert!(home
+        .join(".agents/skills-parked/universal/foo/SKILL.md")
+        .exists());
+
+    std::fs::remove_dir_all(home.join(".agents/skills/foo")).unwrap();
+    // The files as a half-done park could leave them: no entry for foo.
+    std::fs::write(stub.toml_path(), "version = 1\n").unwrap();
+    std::fs::write(stub.lock_path(), "version = 1\n").unwrap();
+    unpark_foo(&rt);
+
+    assert!(home.join(".agents/skills/foo/SKILL.md").exists());
+    let (turned_on_toml, turned_on_lock) = (read(&stub.toml_path()), read(&stub.lock_path()));
+    assert!(
+        turned_on_toml.contains("name = \"foo\""),
+        "{turned_on_toml}"
+    );
+    assert!(turned_on_lock.contains("[skills.foo]"), "{turned_on_lock}");
+    assert!(toml.contains("name = \"foo\"") && lock.contains("[skills.foo]"));
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: park and turn on a wildcard skill, the person changes the wildcard
+/// source, then a second park fails and its rollback fails too. Expectation:
+/// turn-on uses the second park's record, so the skill comes back under the
+/// new source. Failure: turn-on picks the first, finished park row, lists the
+/// old source, and the skill stays parked.
+#[test]
+fn turn_on_after_a_failed_second_park_uses_the_newest_park_record() {
+    let (home, stub) = dotagents_home("park_dotagents_newest_row", WILDCARD_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+
+    park_foo(&rt);
+    unpark_foo(&rt);
+    let new_source = WILDCARD_TOML.replace("owner/pack", "owner/other");
+    std::fs::write(stub.toml_path(), &new_source).unwrap();
+    let lock = read(&stub.lock_path()).replace("owner/pack", "owner/other");
+    std::fs::write(stub.lock_path(), lock).unwrap();
+
+    stub.remove_exit.store(3, Ordering::SeqCst);
+    stub.block_move_back.store(true, Ordering::SeqCst);
+    let second = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(&rt, "foo").id,
+        },
+    );
+    assert!(second.is_err());
+    assert!(home
+        .join(".agents/skills-parked/universal/foo/SKILL.md")
+        .exists());
+
+    std::fs::remove_dir_all(home.join(".agents/skills/foo")).unwrap();
+    unpark_foo(&rt);
+
+    assert!(home.join(".agents/skills/foo/SKILL.md").exists());
+    let toml = read(&stub.toml_path());
+    assert!(
+        toml.contains("owner/other") && !toml.contains("owner/pack"),
+        "{toml}"
+    );
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: `dotagents remove` exits non-zero and the rollback works. The copy
+/// is then moved into the parked folder by hand and turned on. Expectation:
+/// the failed row is not offered, so turn-on does not rewrite `agents.toml`
+/// from it. Failure: a failed park's recorded files overwrite what the
+/// person has now.
+#[test]
+fn a_failed_row_with_a_completed_rollback_is_not_offered_to_turn_on() {
+    let (home, stub) = dotagents_home("park_dotagents_failed_not_offered", EXPLICIT_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    stub.remove_exit.store(3, Ordering::SeqCst);
+    let parked = ops::park(
+        &rt,
+        &ctx(),
+        &ParkRequest {
+            deployment_id: live_copy(&rt, "foo").id,
+        },
+    );
+    assert!(parked.is_err());
+    assert_eq!(statuses(&rt), ["failed"]);
+
+    let edited = format!("{}\n# edited by hand\n", read(&stub.toml_path()));
+    std::fs::write(stub.toml_path(), &edited).unwrap();
+    let slot = home.join(".agents/skills-parked/universal");
+    std::fs::create_dir_all(&slot).unwrap();
+    std::fs::rename(home.join(".agents/skills/foo"), slot.join("foo")).unwrap();
+    unpark_foo(&rt);
+
+    assert!(home.join(".agents/skills/foo/SKILL.md").exists());
+    assert_eq!(read(&stub.toml_path()), edited);
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Flow: `.agents/.gitignore` is a link to a file outside the home and the
 /// configured projects. Expectation: park refuses before anything moves or
 /// dotagents runs. Failure: park succeeds and turn-on later fails at the
@@ -1218,6 +1454,30 @@ fn turn_on_refuses_changed_rule_anchors_or_overrides_external_negation() {
         assert!(!home.join(".agents/skills/foo").exists());
         std::fs::remove_dir_all(home).unwrap();
     }
+}
+
+#[test]
+fn parking_an_ambiguous_dotagents_skill_unlists_it_so_install_cannot_revive_it() {
+    let (home, stub) = dotagents_home("park_ambiguous_dotagents", EXPLICIT_TOML);
+    std::fs::write(home.join(".agents/.skill-lock.json"), r#"{"version":3,"skills":{"foo":{"source":"owner/foo","sourceType":"github","sourceUrl":"https://github.com/owner/foo","skillPath":"skills/foo/SKILL.md","skillFolderHash":"abc","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#).unwrap();
+    let rt = runtime(&home, stub.clone(), true);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let foo = inventory
+        .skills
+        .iter()
+        .find(|skill| skill.name.0 == "foo")
+        .unwrap();
+    assert!(foo
+        .deployments
+        .iter()
+        .any(|copy| copy.owner_kind == skill_studio_core::identity::LifecycleOwnerKind::Ambiguous));
+    park_foo(&rt);
+    dotagents_install(&stub);
+    assert!(
+        !home.join(".agents/skills/foo").exists(),
+        "dotagents install revived the parked ambiguous skill"
+    );
+    std::fs::remove_dir_all(home).ok();
 }
 
 struct EditIgnoreOnConfigWrite {

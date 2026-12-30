@@ -9,7 +9,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use skill_studio_core::dto::{EventDto, ListEventsRequest, RestoreCapability, RestoreRequest};
+use skill_studio_core::dto::{
+    DriftState, EventDto, ListEventsRequest, RestoreCapability, RestoreRequest,
+};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId, RootScope, SkillName};
 use skill_studio_core::ops;
@@ -170,6 +172,188 @@ fn agent_folder_names(home: &Path) -> Vec<String> {
         .collect();
     names.sort();
     names
+}
+
+/// The copy holds the same files, script mode and inner link as the shared
+/// skill, never the editor file kept beside it, and is recorded as owned.
+/// Undo refuses while the copy holds an edit or while the shared skill is
+/// gone, then puts the exact link back and drops the ownership entry.
+#[test]
+fn a_copy_replaces_the_link_and_undo_puts_the_link_back() {
+    let home = home(false);
+    let rt = runtime(&home);
+    let link = home.join(".claude/skills/alpha");
+
+    let id = make_independent_copy(&rt, &ctx(), &request(&home, false)).unwrap();
+
+    assert!(is_real_folder(&link));
+    assert_eq!(
+        std::fs::read_to_string(link.join("SKILL.md")).unwrap(),
+        SKILL_MD
+    );
+    let mode = std::fs::metadata(link.join("scripts/run.sh"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o755);
+    assert_eq!(
+        link_text(&link.join("README.md")),
+        Some(PathBuf::from("SKILL.md"))
+    );
+    let mut copied: Vec<_> = std::fs::read_dir(&link)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    copied.sort();
+    assert_eq!(
+        copied,
+        ["README.md", "SKILL.md", "scripts"],
+        "the kept editor file stays out of the copy"
+    );
+    assert_eq!(agent_folder_names(&home), ["alpha", "beta"]);
+    assert_eq!(ownership(&home, &link).unwrap()["name"], "alpha");
+    assert_eq!(event_of(&rt, "make_independent_copy").status, "done");
+
+    std::fs::write(link.join("SKILL.md"), format!("{SKILL_MD}my edit\n")).unwrap();
+    let edited = event_of(&rt, "make_independent_copy");
+    assert_eq!(edited.drift, DriftState::Drifted);
+    let refused = undo(&rt, &id).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::DriftConflict);
+    assert!(
+        link.join("SKILL.md").exists(),
+        "a refused Undo keeps the edit"
+    );
+    std::fs::write(link.join("SKILL.md"), SKILL_MD).unwrap();
+
+    let shared = home.join(".agents/skills/alpha");
+    let moved = home.join(".agents/alpha-moved");
+    std::fs::rename(&shared, &moved).unwrap();
+    let refused = undo(&rt, &id).unwrap_err();
+    assert_eq!(refused.code, ErrorCode::DriftConflict);
+    assert!(
+        is_real_folder(&link),
+        "the copy stays while it is the only one"
+    );
+    std::fs::rename(&moved, &shared).unwrap();
+
+    undo(&rt, &id).unwrap();
+    assert_eq!(
+        link_text(&link),
+        Some(PathBuf::from("../../.agents/skills/alpha"))
+    );
+    assert_eq!(ownership(&home, &link), None);
+    assert_eq!(agent_folder_names(&home), ["alpha", "beta"]);
+    assert!(matches!(
+        event_of(&rt, "make_independent_copy").restore,
+        RestoreCapability::Reverted { .. }
+    ));
+}
+
+/// The app killed at each step of making a copy: the next write puts the
+/// link back when the copy had not replaced it yet, and otherwise keeps the
+/// copy and records its ownership. Either way nothing temporary is left and
+/// the result undoes.
+#[test]
+fn a_copy_cut_short_is_finished_or_rolled_back_by_the_next_write() {
+    for (whole_folder, phase, kept) in [
+        (false, "staged", false),
+        (false, "replaced", true),
+        (false, "registry", true),
+        (false, "link_dropped", true),
+        (true, "staged", false),
+    ] {
+        let home = home(whole_folder);
+        let rt = runtime(&home);
+        let root = home.join(".claude/skills");
+        let link = root.join("alpha");
+
+        let crashed = make_independent_copy_with_phases(
+            &rt,
+            &ctx(),
+            &request(&home, whole_folder),
+            &crash_at(phase),
+        );
+        assert!(crashed.is_err());
+        next_write(&rt);
+
+        let case = format!("crash at {phase}, whole folder {whole_folder}");
+        let copy = event_of(&rt, "make_independent_copy");
+        if kept {
+            assert_eq!(copy.status, "done", "{case}");
+            assert!(is_real_folder(&link), "{case}");
+            assert!(ownership(&home, &link).is_some(), "{case}");
+            assert_eq!(agent_folder_names(&home), ["alpha", "beta"], "{case}");
+            undo(&rt, &copy.id).unwrap();
+            assert_eq!(
+                link_text(&link),
+                Some(PathBuf::from("../../.agents/skills/alpha")),
+                "{case}"
+            );
+        } else if whole_folder {
+            assert_eq!(copy.status, "failed", "{case}");
+            assert_eq!(
+                link_text(&root),
+                Some(PathBuf::from("../.agents/skills")),
+                "{case}"
+            );
+            assert!(
+                !home.join(".claude").read_dir().unwrap().any(|entry| {
+                    entry
+                        .unwrap()
+                        .file_name()
+                        .to_string_lossy()
+                        .starts_with(".skill-studio")
+                }),
+                "{case}"
+            );
+        } else {
+            assert_eq!(copy.status, "failed", "{case}");
+            assert_eq!(
+                link_text(&link),
+                Some(PathBuf::from("../../.agents/skills/alpha")),
+                "{case}"
+            );
+            assert_eq!(agent_folder_names(&home), ["alpha", "beta"], "{case}");
+        }
+        if !kept {
+            assert_eq!(ownership(&home, &link), None, "{case}");
+        }
+    }
+}
+
+/// The app killed during Undo: the next write finishes it, so the link is
+/// back, the ownership entry is gone and the copy shows as undone.
+#[test]
+fn an_undo_cut_short_is_finished_by_the_next_write() {
+    for phase in ["ownership_removed", "copy_moved", "link_back"] {
+        let home = home(false);
+        let rt = runtime(&home);
+        let link = home.join(".claude/skills/alpha");
+        let id = make_independent_copy(&rt, &ctx(), &request(&home, false)).unwrap();
+
+        let crashed = undo_independent_copy_with_phases(&rt, &ctx(), &id, &crash_at(phase));
+        assert!(crashed.is_err());
+        next_write(&rt);
+
+        assert_eq!(
+            link_text(&link),
+            Some(PathBuf::from("../../.agents/skills/alpha")),
+            "crash at {phase}"
+        );
+        assert_eq!(ownership(&home, &link), None, "crash at {phase}");
+        assert_eq!(
+            agent_folder_names(&home),
+            ["alpha", "beta"],
+            "crash at {phase}"
+        );
+        assert!(
+            matches!(
+                event_of(&rt, "make_independent_copy").restore,
+                RestoreCapability::Reverted { .. }
+            ),
+            "crash at {phase}"
+        );
+    }
 }
 
 /// The app killed during Undo, then the shared skill removed before the

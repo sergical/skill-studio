@@ -449,6 +449,190 @@ fn setup_owner_kind(
     }
 }
 
+/// One skill is installed globally and in a project. The user removes one of
+/// them, then runs undo, redo and undo. The project is inside the home folder,
+/// then outside it, as on another disk.
+/// Fails if a step leaves that copy's own lock row wrong (unknown fields
+/// included), touches the other scope's lock file, or reorders other rows.
+#[test]
+fn remove_undo_redo_undo_moves_the_lock_row_of_its_own_scope_only() {
+    let home = unique_temp_dir("remove_lock_row_cycle");
+    remove_undo_redo_undo(&home, &home.join("proj"));
+    let home = unique_temp_dir("remove_lock_row_cycle_outside");
+    remove_undo_redo_undo(&home, &unique_temp_dir("remove_lock_row_cycle_project"));
+}
+
+fn remove_undo_redo_undo(home: &std::path::Path, project: &std::path::Path) {
+    let fixture = project_install_at(home, project);
+    write_skill_md(&home.join(UNIVERSAL_ROOT_RELATIVE).join("x"));
+    let row = |source: &str| {
+        serde_json::json!({
+            "source": source,
+            "sourceType": "github",
+            "sourceUrl": "https://github.com/owner/x",
+            "skillFolderHash": "deadbeef",
+            "computedHash": "deadbeef",
+            "installedAt": "2024-01-01T00:00:00Z",
+            "updatedAt": "2024-01-01T00:00:00Z",
+            "dismissed": true,
+        })
+    };
+    let locks = [
+        home.join(".agents/.skill-lock.json"),
+        fixture.project.join("skills-lock.json"),
+    ];
+    for (lock, scope) in locks.iter().zip(["global", "project"]) {
+        let doc = serde_json::json!({
+            "version": 3,
+            "skills": { "z": row("other/z"), "b": row("other/b"), "x": row(scope) },
+        });
+        std::fs::write(lock, serde_json::to_vec(&doc).unwrap()).unwrap();
+    }
+    let rows = || {
+        locks.each_ref().map(|lock| {
+            let doc: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(lock).unwrap()).unwrap();
+            let rows = doc["skills"].as_object().unwrap().clone();
+            rows.into_iter().collect::<Vec<_>>()
+        })
+    };
+    let installed = rows();
+
+    for scope in [0, 1] {
+        let mut removed = installed.clone();
+        removed[scope].pop();
+        let outcome = if scope == 0 {
+            fixture.remove_global_install()
+        } else {
+            fixture.remove_install()
+        };
+        let mut event_id = outcome.unwrap().event_id;
+        assert_eq!(rows(), removed, "remove");
+        for (step, expected) in [
+            ("undo", &installed),
+            ("redo", &removed),
+            ("undo", &installed),
+        ] {
+            let request = RestoreRequest {
+                event_id,
+                force: false,
+            };
+            event_id = ops::restore_event(&fixture.rt, &ctx(), &request)
+                .unwrap()
+                .restore_event_id;
+            assert_eq!(&rows(), expected, "{step}");
+        }
+    }
+}
+
+/// The user updates Skill Studio, then undoes a remove that an older version
+/// recorded: its global lock row is in `lock_entry`, and the oldest events
+/// have none. Fails if the folder or a saved row does not come back, or if a
+/// row is made up for an event that saved none.
+#[test]
+fn undo_of_a_remove_recorded_by_an_older_version_restores_the_tree_and_its_saved_lock_row() {
+    undo_old_format_remove(false);
+    undo_old_format_remove(true);
+}
+
+fn undo_old_format_remove(saved_row: bool) {
+    let home = unique_temp_dir(&format!("remove_undo_old_format_{saved_row}"));
+    std::fs::create_dir_all(&home).unwrap();
+    let rt = runtime_for(&home);
+    let skill = "lock-undo-old-format";
+    write_manual_universal_skill(&home, skill);
+    mark_skills_sh(&home, skill);
+    let deployment_path = home.join(UNIVERSAL_ROOT_RELATIVE).join(skill);
+    let lock_path = home.join(".agents").join(".skill-lock.json");
+    let row = |path: &std::path::Path| {
+        let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        doc["skills"].get(skill).cloned()
+    };
+    let expected = saved_row.then(|| row(&lock_path).unwrap());
+
+    let id = {
+        let mut store = rt
+            .ports
+            .history
+            .open(
+                &rt.scope,
+                skill_studio_core::ports::HistoryAccess::ReadWrite,
+            )
+            .unwrap()
+            .unwrap();
+        let guard =
+            skill_studio_core::ports::acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope)
+                .unwrap();
+        let id = rt.ports.ids.next_event_id();
+        let manifest = store
+            .backup_paths(&guard, &id, std::slice::from_ref(&deployment_path))
+            .unwrap();
+        let pre_fingerprint = manifest.entries.first().and_then(|e| e.fingerprint.clone());
+        let mut inverse = serde_json::json!({
+            "op": "restore_backup",
+            "path": &deployment_path,
+            "pre_fingerprint": pre_fingerprint
+                .as_ref()
+                .map_or_else(|| "absent".to_string(), |f| f.bare_hex().to_string()),
+            "post_fingerprint": "absent",
+        });
+        if let Some(value) = &expected {
+            inverse["lock_entry"] = serde_json::json!({ "skill": skill, "value": value });
+        }
+        store
+            .record(
+                &guard,
+                &id,
+                &skill_studio_core::events::EventDraft {
+                    kind: skill_studio_core::events::EventKind::Remove,
+                    skill: SkillName(skill.to_string()),
+                    harness: None,
+                    scope: Some("global".to_string()),
+                    project_path: None,
+                    payload: serde_json::json!({}),
+                    inverse: Some(inverse),
+                    backup_dir: Some(manifest.backup_dir.clone()),
+                },
+            )
+            .unwrap();
+        store
+            .finish(
+                &guard,
+                &id,
+                skill_studio_core::events::EventStatus::Done,
+                None,
+            )
+            .unwrap();
+        id
+    };
+
+    // Simulate what a real `remove` (and the CLI it shells out to) already
+    // did before this row existed: the tree is gone, and so is the lock row.
+    std::fs::remove_dir_all(&deployment_path).unwrap();
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock_path).unwrap()).unwrap();
+    doc.get_mut("skills")
+        .and_then(|s| s.as_object_mut())
+        .and_then(|m| m.shift_remove(skill));
+    std::fs::write(&lock_path, serde_json::to_vec(&doc).unwrap()).unwrap();
+
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    assert!(
+        deployment_path.join("SKILL.md").exists(),
+        "an old-format event must still restore the tree"
+    );
+    assert_eq!(row(&lock_path), expected);
+}
+
 /// `undo_after_skills_sh_remove_keeps_a_lock_entry_recreated_before_the_undo_or_names_the_clobbered_row`
 /// (item 10's race guard): the skill is reinstalled - a new lock row lands
 /// under the same key - after `remove` but before the undo runs. Undo must
@@ -732,6 +916,12 @@ impl ProjectInstall {
         self.remove_where(|scope| matches!(scope, RootScope::Project(_)))
     }
 
+    fn remove_global_install(
+        &self,
+    ) -> Result<skill_studio_core::dto::RemoveOutcome, skill_studio_core::CoreError> {
+        self.remove_where(|scope| matches!(scope, RootScope::Global))
+    }
+
     fn remove_where(
         &self,
         in_scope: impl Fn(&RootScope) -> bool,
@@ -831,6 +1021,47 @@ fn folder_bytes(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
     walk(dir, dir, &mut out);
     out.sort();
     out
+}
+
+/// Removing a skills.sh skill also clears Antigravity's 1.12.2 config folder.
+/// Undo must restore that unscanned folder with its local notes.
+#[test]
+fn undo_after_remove_restores_antigravity_config_cleared_by_the_skills_cli() {
+    let home = unique_temp_dir("remove_undo_antigravity_config");
+    std::fs::create_dir_all(&home).unwrap();
+    let spawner = Arc::new(FakeNpxSpawner::new(home.clone()));
+    spawner.clear_cli_agent_folders();
+    let rt = runtime_with(
+        &home,
+        Arc::new(RealFs::new()),
+        Some(spawner.clone() as Arc<dyn ProcessSpawner>),
+    );
+    let deployment_id = setup_owner_kind(&rt, &home, LifecycleOwnerKind::SkillsSh, "x");
+    let antigravity = home.join(".gemini/config/skills/x");
+    write_skill_md(&antigravity);
+    std::fs::write(antigravity.join("own.txt"), "my own Antigravity notes\n").unwrap();
+    let before = folder_bytes(&antigravity);
+
+    let outcome = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    assert!(
+        !antigravity.exists(),
+        "the fake CLI clears the Antigravity config folder"
+    );
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: outcome.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(
+        folder_bytes(&antigravity),
+        before,
+        "Antigravity config folder"
+    );
 }
 
 /// Flow: a global skills.sh install of `x` and a real folder `x` in `~/.continue/skills`. The user
@@ -1340,6 +1571,99 @@ fn dotagents_remove_undo_refuses_a_changed_entry_even_when_forced_or_clobbers_it
             );
         }
     }
+}
+
+#[test]
+fn project_dotagents_remove_undo_restores_the_managed_ignore_entry_or_edits_the_root_ignore_file() {
+    struct ProjectRemove(PathBuf);
+    impl ProcessSpawner for ProjectRemove {
+        fn run(
+            &self,
+            spec: &ProcessSpec,
+            _: &dyn CancelToken,
+        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+            assert!(spec.args.iter().any(|arg| arg == "remove"));
+            assert!(spec.args.iter().any(|arg| arg == "--project"));
+            std::fs::remove_dir_all(self.0.join(".agents/skills/alpha")).unwrap();
+            std::fs::write(
+                self.0.join("agents.toml"),
+                include_str!("fixtures/dotagents-remove-3.0.1/after-agents.toml"),
+            )
+            .unwrap();
+            std::fs::write(
+                self.0.join("agents.lock"),
+                include_str!("fixtures/dotagents-remove-3.0.1/after-agents.lock"),
+            )
+            .unwrap();
+            std::fs::write(self.0.join(".agents/.gitignore"), "/skills/beta\n").unwrap();
+            Ok(ProcessOutput {
+                status: Some(0),
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        }
+    }
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    write_manual_universal_skill(&project, "alpha");
+    for (name, bytes) in [
+        (
+            "agents.toml",
+            include_str!("fixtures/dotagents-remove-3.0.1/before-agents.toml"),
+        ),
+        (
+            "agents.lock",
+            include_str!("fixtures/dotagents-remove-3.0.1/before-agents.lock"),
+        ),
+        (".gitignore", "agents.lock\n.agents/.gitignore\n"),
+        (".agents/.gitignore", "/skills/alpha\r\n/skills/beta\n"),
+    ] {
+        std::fs::write(project.join(name), bytes).unwrap();
+    }
+    let mut scope = RuntimeScope::fixture(home.path());
+    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+        paths: vec![project.clone()],
+    };
+    let mut ports = runtime_for(home.path()).ports.clone();
+    ports.spawner = Some(Arc::new(ProjectRemove(project.clone())));
+    let rt = Runtime::new(&scope, ports).unwrap();
+    let deployment_id = resolve_deployment_id(&rt, "alpha");
+    let removed = ops::remove(&rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
+    let restored = ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: removed.event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(project.join(".agents/.gitignore")).unwrap(),
+        "/skills/alpha\r\n/skills/beta\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join(".gitignore")).unwrap(),
+        "agents.lock\n.agents/.gitignore\n"
+    );
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id: restored.restore_event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(project.join(".agents/.gitignore")).unwrap(),
+        "/skills/beta\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join(".gitignore")).unwrap(),
+        "agents.lock\n.agents/.gitignore\n"
+    );
 }
 
 fn removed_then_restored_alpha_beside_a_later_beta(

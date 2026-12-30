@@ -21,7 +21,8 @@ use skill_studio_core::identity::{
 };
 use skill_studio_core::ops;
 use skill_studio_core::ops_materialize::{
-    self as ops_materialize, convert_root_then_turn_off, ConvertThenTurnOffRequest,
+    self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
+    crash_link_undo_at, ConvertThenTurnOffRequest, INJECTED_CRASH,
 };
 use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
@@ -265,6 +266,48 @@ fn record_removed_link(rt: &Runtime, id: &str, link: &Path, parent: Option<&Path
         .unwrap();
 }
 
+/// Undo of a per-agent turn-off puts the link back and clears the off mark
+/// in the same commit as recording the undo finished. A crash before that
+/// commit leaves the skill off, so the next reconcile removes the restored
+/// link and Undo can be tried again.
+#[test]
+fn a_crash_before_undo_of_a_turn_off_commits_can_be_retried() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
+    let turn_off = event_of(&rt, "unlink_harness").id;
+
+    let crashed = {
+        let _crash = crash_link_undo_at("before_restore_commit");
+        undo(&rt, &turn_off)
+    };
+    assert!(crashed.unwrap_err().message.starts_with(INJECTED_CRASH));
+    let off = skills_off(&rt, &root);
+    assert!(
+        off.iter().any(|name| name == "alpha"),
+        "the off mark was cleared before the undo was recorded as finished: {off:?}"
+    );
+
+    ops_materialize::reconcile(&rt, &ctx()).unwrap();
+    assert!(
+        std::fs::symlink_metadata(root.join("alpha")).is_err(),
+        "reconcile left the restored link while the skill was still off"
+    );
+
+    undo(&rt, &turn_off).unwrap();
+    assert!(root.join("alpha/SKILL.md").exists());
+    let off = skills_off(&rt, &root);
+    assert!(
+        !off.iter().any(|name| name == "alpha"),
+        "Undo finished and left the skill marked off: {off:?}"
+    );
+    assert!(matches!(
+        event_of(&rt, "unlink_harness").restore,
+        RestoreCapability::Reverted { .. }
+    ));
+}
+
 /// If clearing the off mark fails inside the Undo finish commit, the restore
 /// row must stay unfinished. A store that finishes first and clears the mark
 /// afterward would leave Activity done while the skill stayed off.
@@ -307,6 +350,36 @@ fn skills_off(rt: &Runtime, root: &Path) -> Vec<String> {
         .unwrap()
         .unwrap();
     skill_studio_core::ports::HistoryStore::converted_skills_off(store.as_ref(), root).unwrap()
+}
+
+/// The app killed right after the skill's link is removed: the next write
+/// finishes the turn-off, and both steps still undo in order.
+#[test]
+fn a_crash_after_the_link_is_removed_still_leaves_both_steps_undoable() {
+    let home = linked_home();
+    let rt = runtime(&home);
+    let root = home.join(".claude/skills");
+
+    let crashed = convert_root_then_turn_off_with_phases(
+        &rt,
+        &ctx(),
+        &turn_off_request(&home, "alpha"),
+        &|phase| {
+            if phase == "disable_link_removed" {
+                Err(CoreError::new(ErrorCode::Internal, INJECTED_CRASH))
+            } else {
+                Ok(())
+            }
+        },
+    );
+    assert!(crashed.is_err());
+    let _ = undo(&rt, &EventId("01JNOSUCHEVENT000000000000".into()));
+    assert_eq!(event_of(&rt, "materialize_then_disable").status, "done");
+
+    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
+    assert!(root.join("alpha/SKILL.md").exists());
+    undo(&rt, &event_of(&rt, "explode_shared_dir").id).unwrap();
+    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
 }
 
 /// A link added to the converted folder that the shared folder lacks would

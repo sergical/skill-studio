@@ -10255,10 +10255,4 @@ mod tests {
             assert_eq!(inv.skills.len(), 1, "scan must still find the skill");
         }
     }
-
-    /// [`Runtime::run`]'s own coverage: every op records itself, the
-    /// recorded timing matches the envelope's, a failure carries its error
-    /// code with no steps, and the `Operation` -> [`crate::timing::OpTiming::op`]
-    /// mapping every body relies on stays pinned.
-    mod telemetry_tests {}
 }

@@ -15,6 +15,7 @@
 //! interrupted conversion also live here, so the desktop, CLI and MCP undo
 //! these rows the same way.
 
+use std::cell::Cell;
 use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -36,6 +37,39 @@ const ABSENT: &str = "absent";
 /// A crash test's hook error with this prefix stops the op where it is,
 /// with no cleanup, the way a killed process would.
 pub const INJECTED_CRASH: &str = "injected crash";
+
+thread_local! {
+    static LINK_UNDO_CRASH: Cell<Option<&'static str>> = const { Cell::new(None) };
+}
+
+/// Stops the next link Undo at `phase`, the way a killed process would, and
+/// restores the previous setting when dropped. For crash tests. Undo itself
+/// is [`crate::ops::restore_event`].
+#[doc(hidden)]
+pub struct LinkUndoCrash {
+    previous: Option<&'static str>,
+}
+
+impl Drop for LinkUndoCrash {
+    fn drop(&mut self) {
+        LINK_UNDO_CRASH.with(|slot| slot.set(self.previous));
+    }
+}
+
+#[doc(hidden)]
+pub fn crash_link_undo_at(phase: &'static str) -> LinkUndoCrash {
+    LinkUndoCrash {
+        previous: LINK_UNDO_CRASH.with(|slot| slot.replace(Some(phase))),
+    }
+}
+
+fn link_undo_crash(phase: &str) -> Result<(), CoreError> {
+    if LINK_UNDO_CRASH.with(|slot| slot.get() == Some(phase)) {
+        Err(CoreError::new(ErrorCode::Internal, INJECTED_CRASH))
+    } else {
+        Ok(())
+    }
+}
 
 pub(crate) type Phase<'a> = &'a dyn Fn(&str) -> Result<(), CoreError>;
 
@@ -1321,7 +1355,7 @@ fn undo_link(
             &root,
             &name,
             !recreate,
-            &|| Ok(()),
+            &|| link_undo_crash("before_restore_commit"),
         )?;
     } else {
         store.finish(guard, &restore_id, EventStatus::Done, None)?;
