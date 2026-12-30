@@ -193,7 +193,16 @@ fn runtime_with_history(
     spawner: Option<Arc<dyn ProcessSpawner>>,
     history: Arc<dyn skill_studio_core::ports::HistoryOpener>,
 ) -> Runtime {
-    let scope = RuntimeScope::fixture(home);
+    runtime_in(&RuntimeScope::fixture(home), home, fs, spawner, history)
+}
+
+fn runtime_in(
+    scope: &RuntimeScope,
+    home: &std::path::Path,
+    fs: Arc<dyn skill_studio_core::ports::ScopeFs>,
+    spawner: Option<Arc<dyn ProcessSpawner>>,
+    history: Arc<dyn skill_studio_core::ports::HistoryOpener>,
+) -> Runtime {
     let ports = Ports {
         fs,
         clock: Arc::new(FakeClock::at(0)),
@@ -211,7 +220,7 @@ fn runtime_with_history(
         scan_memo: None,
         codex_reload: None,
     };
-    Runtime::new(&scope, ports).unwrap()
+    Runtime::new(scope, ports).unwrap()
 }
 
 fn runtime_for(home: &std::path::Path, revision: &'static str) -> Runtime {
@@ -3238,6 +3247,86 @@ fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strand
         let link = home.join(".claude/skills/alpha");
         assert!(link.symlink_metadata().is_err(), "left on for Claude Code");
         std::fs::remove_dir_all(home).unwrap();
+    }
+}
+
+/// Stands in for an app that quits, or a Mac that restarts, while it waits
+/// for `npx skills`: the call never returns, and the CLI wrote nothing.
+struct QuitsBeforeTheCliWrites;
+
+impl ProcessSpawner for QuitsBeforeTheCliWrites {
+    fn run(
+        &self,
+        _spec: &ProcessSpec,
+        _cancel: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        panic!("the app quit");
+    }
+}
+
+/// The app quits while an update of a project's skill waits for `npx skills`,
+/// before the CLI changed anything. Fails if Undo of that update then refuses
+/// without `force`, or if the skill's folder or the project's lock row differ
+/// from before the update. The skill is installed by copy, so the update saves
+/// Claude Code's own copy and Undo rewrites it: fails if Undo runs without
+/// `force` over an edit saved there after the app quit.
+#[test]
+fn undo_of_a_project_update_cut_off_before_the_cli_wrote_anything_needs_no_force() {
+    for edited_since in [false, true] {
+        let home = unique_temp_dir("update_cut_off_before_the_cli");
+        let project = home.join("proj");
+        seed_installed_skill(&project, "alpha", "v1");
+        let skill_file = dir_of(&project, "alpha").join("SKILL.md");
+        let own_copy = project.join(".claude/skills/alpha/SKILL.md");
+        std::fs::create_dir_all(own_copy.parent().unwrap()).unwrap();
+        std::fs::write(&own_copy, "---\nname: alpha\ndescription: mine\n---\n").unwrap();
+        let lock_file = project.join("skills-lock.json");
+        std::fs::write(
+            &lock_file,
+            r#"{"version":1,"skills":{"alpha":{"source":"owner/repo","sourceType":"github","computedHash":"fixture","installMode":"copy"}}}"#,
+        )
+        .unwrap();
+        let lock = || -> serde_json::Value {
+            serde_json::from_slice(&std::fs::read(&lock_file).unwrap()).unwrap()
+        };
+        let (skill_before, lock_before) = (std::fs::read(&skill_file).unwrap(), lock());
+        let mut scope = RuntimeScope::fixture(&home);
+        scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
+            paths: vec![project.clone()],
+        };
+        let rt = runtime_in(
+            &scope,
+            &home,
+            Arc::new(RealFs::new()),
+            Some(Arc::new(QuitsBeforeTheCliWrites)),
+            Arc::new(SqliteHistoryOpener::new(
+                home.join(".history").join("events.sqlite3"),
+            )),
+        );
+        let mut request = cli_request("alpha", InstallMethod::SkillsSh);
+        request.scope =
+            RootScope::Project(skill_studio_core::identity::ProjectRef(project.clone()));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            ops::update(&rt, &ctx(), &request)
+        }))
+        .unwrap_err();
+        if edited_since {
+            std::fs::write(&own_copy, "edited after the app quit").unwrap();
+        }
+        let own_before = std::fs::read(&own_copy).unwrap();
+
+        let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
+        let undone = undo(&rt, events[0].id.clone(), false);
+
+        if edited_since {
+            assert_eq!(undone.unwrap_err().code, ErrorCode::DriftConflict);
+        } else {
+            undone.unwrap();
+        }
+        assert_eq!(std::fs::read(&own_copy).unwrap(), own_before);
+        assert_eq!(std::fs::read(&skill_file).unwrap(), skill_before);
+        assert_eq!(lock(), lock_before);
+        std::fs::remove_dir_all(&home).ok();
     }
 }
 

@@ -368,7 +368,8 @@ impl EventRecord {
     /// the desktop's own partial-write path): the backup is a real
     /// snapshot of what was on disk before the write that failed, so
     /// `restore_event`'s ordinary drift-checked path can still apply it
-    /// (`force` required unless the live bytes still match `post`). A
+    /// (`force` required unless the live bytes still match `post` or, for an
+    /// `interrupted` row, the backup). A
     /// `failed`/`interrupted` row missing either - a symlink toggle whose
     /// write never reached the filesystem, say - has nothing a restore can
     /// apply and stays `NotCompleted`.
