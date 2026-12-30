@@ -11,6 +11,8 @@
 // exit takes 100ms.
 // ============================================================================
 
+import { useEffect, useRef, type RefObject } from "react";
+
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip";
 
 import { cn } from "../lib/cn";
@@ -30,19 +32,50 @@ function TooltipProvider({
   );
 }
 
+/**
+ * A page that covers a tooltip's trigger makes it `inert`, but the browser tells the trigger that
+ * the pointer left only later (WebKit: 100 to 300 ms). Until then the tooltip stayed over the
+ * covering page and took its Escape. Call the result with the trigger of a tooltip that opened,
+ * and with nothing once it closes.
+ */
+function useCloseWhenCovered(actions: RefObject<TooltipPrimitive.Root.Actions | null>) {
+  const observer = useRef<MutationObserver | null>(null);
+  useEffect(() => () => observer.current?.disconnect(), []);
+  return (trigger: Element | undefined) => {
+    observer.current?.disconnect();
+    if (!trigger) return;
+    observer.current = new MutationObserver(() => {
+      if (trigger.closest("[inert]")) actions.current?.close();
+    });
+    observer.current.observe(document, {
+      attributes: true,
+      attributeFilter: ["inert"],
+      subtree: true,
+    });
+  };
+}
+
 function Tooltip<Payload = unknown>({
   onOpenChange,
+  actionsRef,
   ...props
 }: TooltipPrimitive.Root.Props<Payload>) {
+  const ownActions = useRef<TooltipPrimitive.Root.Actions>(null);
+  const actions = actionsRef ?? ownActions;
+  const watchTrigger = useCloseWhenCovered(actions);
   return (
     <TooltipPrimitive.Root
       data-slot="tooltip"
+      actionsRef={actions}
       onOpenChange={(open, details) => {
-        // The wait before a tooltip opens can outlast its trigger: a page that covers the trigger
-        // (`inert`) sends it no pointer event to end the wait. The tooltip then opened over that
-        // page and took the next Escape.
-        if (open && details.trigger?.closest("[inert]")) details.cancel();
-        else onOpenChange?.(open, details);
+        // Only a pointer event ends the wait before a tooltip opens, and a covered trigger gets
+        // none: the wait ran out and the tooltip opened over the covering page.
+        if (open && details.trigger?.closest("[inert]")) {
+          details.cancel();
+          return;
+        }
+        onOpenChange?.(open, details);
+        watchTrigger(open && !details.isCanceled ? details.trigger : undefined);
       }}
       {...props}
     />

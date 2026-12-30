@@ -225,11 +225,26 @@ test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab o
   await expect(last).toBeInViewport();
   // The pointer comes to rest on a cell, whose tooltip is due half a second later. The skill page
   // covers the grid first; a tooltip that opened anyway would take the Escape.
+  const cell = grid.getByRole("row").last().getByRole("img").first();
   await page.clock.install();
-  await grid.getByRole("row").last().getByRole("img").first().hover();
+  await cell.hover();
   await page.keyboard.press("Enter");
   await expect(skillPageTitle(page, name)).toBeVisible();
   await page.clock.fastForward(500);
+
+  await page.keyboard.press("Escape");
+  await expect(last).toBeInViewport();
+
+  // The same with the cell's tooltip already open when the skill page covers the grid.
+  await last.focus();
+  await page.mouse.move(0, 0);
+  await cell.hover();
+  await page.clock.fastForward(500);
+  await expect(
+    page.getByText((await cell.getAttribute("aria-label"))!, { exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(skillPageTitle(page, name)).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(last).toBeInViewport();
