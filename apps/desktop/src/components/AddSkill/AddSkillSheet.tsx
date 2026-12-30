@@ -979,7 +979,11 @@ function SubmitFooter({
         </p>
       )}
       {terminalFailure && (
-        <p className="m-0 max-h-40 overflow-y-auto break-words text-small text-error" role="alert">
+        <p
+          role="alert"
+          tabIndex={0}
+          className="m-0 max-h-40 select-text overflow-y-auto break-words rounded-sm text-small text-error focus-visible:outline-2 focus-visible:outline-accent"
+        >
           {addSkillOperationTerminalCopy(operation)}
         </p>
       )}
