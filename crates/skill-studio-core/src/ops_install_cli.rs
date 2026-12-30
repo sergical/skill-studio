@@ -101,29 +101,48 @@ pub(crate) fn cli_args_and_cwd(
 /// list `code-review` for a skill whose `SKILL.md` says `name: review`: the CLI finds it under
 /// both names and writes the folder `code-review`, which nothing checked or backed up. `--rename`
 /// makes it write the folder that was asked for. The CLI takes that flag for one skill only, so
-/// such a source gets one call per skill. A git address or a local path gets no `--rename`: it
-/// would change the name inside the skill's own `SKILL.md`.
+/// such a source gets one call per skill.
+///
+/// Every web address counts as a website unless it plainly is a git address. A wrong yes costs a
+/// call per skill and can change the name inside the skill's `SKILL.md`; a wrong no can replace a
+/// skill of the user.
 pub(crate) fn may_be_a_website(source: &str) -> bool {
     // The CLI drops `github:` and reads the rest as a source of its own.
     let source = source.trim_start_matches("github:");
-    let Some((_, address)) = source
-        .split_once("://")
-        .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
-    else {
-        return source.contains('.') && !source.starts_with('.') && !source.contains('/');
-    };
-    let host = address.split(['/', '?', '#']).next().unwrap_or(address);
-    let host = host.trim_start_matches("www.");
+    match source.split_once("://") {
+        Some(("http" | "https", address)) => !is_plainly_a_git_address(address),
+        _ => source.contains('.') && !source.starts_with('.') && !source.contains('/'),
+    }
+}
+
+/// Whether `address`, without its `https://`, has a shape that the skills CLI always clones.
+fn is_plainly_a_git_address(address: &str) -> bool {
     let page = address.split('#').next().unwrap_or(address);
     let path = page.split('?').next().unwrap_or(page);
-    let parts: Vec<&str> = path.split('/').skip(1).filter(|p| !p.is_empty()).collect();
+    let mut parts = path.trim_end_matches('/').split('/');
+    let host = parts.next().unwrap_or_default();
+    let parts: Vec<&str> = parts.collect();
+    // `..` and `\` can lead back to the website's root.
+    let plain = |part: &&str| {
+        let known = |c: char| c.is_ascii_alphanumeric() || "-_.~%".contains(c);
+        let dots = part.starts_with('.') || part.to_ascii_lowercase().starts_with("%2e");
+        !part.is_empty() && !dots && part.chars().all(known)
+    };
+    if host.is_empty() || parts.is_empty() || !parts.iter().all(plain) {
+        return false;
+    }
     let at = |name: &str| parts.iter().position(|part| *part == name);
-    // Azure's `.../_git/<repo>` and GitLab's `<repo>/-/tree/<ref>`, as the CLI finds them.
-    let git_page = at("_git").is_some_and(|git| git + 1 < parts.len())
-        || at("-").is_some_and(|dash| {
-            dash > 0 && parts.get(dash + 1) == Some(&"tree") && dash + 2 < parts.len()
-        });
-    !matches!(host, "github.com" | "gitlab.com") && !git_page && page.strip_suffix(".git").is_none()
+    let dash = at("-").unwrap_or(parts.len());
+    match host.trim_start_matches("www.") {
+        "github.com" => parts.len() > 1,
+        "gitlab.com" => dash > 1,
+        _ => {
+            let azure = at("_git").is_some_and(|git| git + 1 < parts.len());
+            let gitlab = dash > 0 && parts.get(dash + 1) == Some(&"tree") && dash + 2 < parts.len();
+            let suffix = page.strip_suffix(".git").is_some() && !address.ends_with('#');
+            azure || gitlab || (suffix && page == path)
+        }
+    }
 }
 
 /// A project scope becomes the spawned process's cwd (`cli_args_and_cwd`),
