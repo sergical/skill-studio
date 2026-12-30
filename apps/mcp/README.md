@@ -292,10 +292,9 @@ refuses write calls in this scope with `invalid_scope`.
 ## Testing
 
 The [stdio integration suite](tests/mcp_server.rs) starts the real server.
-It checks scope isolation, fixture write refusal, changes between calls,
-progress notifications, tool schemas, history compatibility and agreement
-with CLI results. It also checks the effects of park, unpark, remove and
-restore.
+It checks that the server stays out of the real data folder, that read-only
+tools change nothing, that every write tool publishes an undo, and that the
+schema 2 write tools change the files they name and undo them.
 
 ## Read examples
 

@@ -110,9 +110,9 @@ pub use pack_remote::GitPackRemote;
 pub use saved_update_check::{desktop_update_check_path, UPDATE_CHECK_VERSION};
 pub use sink::NoopSink;
 pub use skill_uses::{
-    has_usage_reader, is_skill_use_change, is_skill_use_change_with_databases,
-    skill_use_watch_paths, skill_use_watch_paths_with_databases, SkillInvocationIndex,
-    SkillUseRefreshReport, SkillUseWatchPath,
+    has_usage_reader, is_skill_use_change_with_databases, skill_use_watch_paths,
+    skill_use_watch_paths_with_databases, SkillInvocationIndex, SkillUseRefreshReport,
+    SkillUseWatchPath,
 };
 pub use status_report::{status_report, StatusReport};
 pub use tools::{terminal_editor_command, LoginShellToolLookup, PathToolLookup};

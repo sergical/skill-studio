@@ -1105,7 +1105,7 @@ const SOURCES: &[UseSource] = &[
         // No static entry here: OpenCode's watch set is dynamic (a
         // custom `OPENCODE_DB` can point outside the data dir), so it's
         // derived from `opencode_databases` itself in
-        // `skill_use_watch_paths`/`is_skill_use_change` instead of a fixed
+        // `skill_use_watch_paths`/`is_skill_use_change_with_databases` instead of a fixed
         // `dir`/`accepts` pair.
         watch: &[],
     },
@@ -1261,12 +1261,7 @@ pub fn skill_use_watch_paths_with_databases(
 /// recursive watch dir, or directly inside a non-recursive one, and the
 /// path relative to that dir passes the watch's `accepts`; or `path` is an
 /// `OpenCode` skill-use change per [`is_opencode_skill_use_change`].
-pub fn is_skill_use_change(home: &Path, path: &Path) -> bool {
-    is_skill_use_change_with_databases(home, path, &opencode_databases(home))
-}
-
-/// Same as [`is_skill_use_change`], but takes an already-computed `OpenCode`
-/// database list rather than calling `opencode_databases(home)` itself; see
+/// Takes an already-computed `OpenCode` database list; see
 /// [`skill_use_watch_paths_with_databases`].
 pub fn is_skill_use_change_with_databases(home: &Path, path: &Path, databases: &[PathBuf]) -> bool {
     SOURCES.iter().flat_map(|source| source.watch).any(|watch| {

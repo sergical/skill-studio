@@ -377,20 +377,6 @@ impl LoginShellToolLookup {
         }
     }
 
-    /// Explicit fixture roots; does not spawn a shell or inspect installed applications.
-    pub fn with_search_and_fallback(
-        path_dirs: Vec<PathBuf>,
-        fallback_dirs: Vec<PathBuf>,
-        applications: &[PathBuf],
-    ) -> Self {
-        let mut lookup = Self::with_probe(move || path_dirs.clone());
-        lookup.fallback_dirs = fallback_dirs;
-        lookup
-            .fallback_dirs
-            .extend(application_resource_dirs(applications));
-        lookup
-    }
-
     fn search_dirs(&self) -> &[PathBuf] {
         self.search_dirs.get_or_init(|| (self.probe)())
     }

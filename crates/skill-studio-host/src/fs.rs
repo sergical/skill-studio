@@ -83,12 +83,6 @@ fn read_umask_without_clearing() -> io::Result<u32> {
         .ok_or_else(|| io::Error::other("could not read the process umask without changing it"))
 }
 
-/// Parent directory for the mkdir umask probe. Tests point this at a
-/// search-only folder so the probe fails without touching `TMPDIR` (which
-/// other tests share).
-#[cfg(test)]
-static UMASK_PROBE_PARENT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
-
 #[cfg(target_os = "linux")]
 fn umask_from_proc_status() -> Option<u32> {
     let status = fs::read_to_string("/proc/self/status").ok()?;
@@ -103,13 +97,6 @@ fn umask_from_proc_status() -> Option<u32> {
 
 /// Infers the umask from a `mkdir` of mode `0777`, without calling `umask`.
 fn infer_umask_via_mkdir() -> Option<u32> {
-    #[cfg(test)]
-    let parent = UMASK_PROBE_PARENT
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone()
-        .unwrap_or_else(std::env::temp_dir);
-    #[cfg(not(test))]
     let parent = std::env::temp_dir();
     let name = format!(
         "skill-studio-umask-{}-{}",

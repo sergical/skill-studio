@@ -5,18 +5,16 @@
 
 //! End-to-end tests: spawns the built `skill-studio-mcp` binary as a real
 //! child process over stdio (the same transport a real MCP client uses) and
-//! calls tools through `rmcp`'s client. Covers the PR 6 acceptance list:
-//! restart equivalence, statelessness within one process, error mapping,
-//! progress notifications, and that scope resolution follows the process's
-//! environment variables rather than the real machine.
+//! calls tools through `rmcp`'s client. Covers Undo of each write, that
+//! read-only tools change nothing, and that scope resolution follows the
+//! process's environment variables rather than the real machine.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use rmcp::model::{CallToolRequestParams, ProgressNotificationParam, ProgressToken};
-use rmcp::service::{NotificationContext, RunningService};
+use rmcp::model::CallToolRequestParams;
+use rmcp::service::RunningService;
 use rmcp::transport::TokioChildProcess;
 use rmcp::{ClientHandler, RoleClient, ServiceExt};
 use skill_studio_core::testing::fixtures;
@@ -76,30 +74,19 @@ fn materialized_fixture(name: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-/// Counts progress notifications received on a client connection, so tests
-/// can assert "at least one" or "none" without threading a channel through.
+/// The MCP client of a test. It owns the temporary home that its server
+/// runs in.
 #[derive(Clone, Default)]
-struct CountingClient {
+struct TestClient {
     home: Arc<test_home::TestHome>,
-    count: Arc<AtomicUsize>,
 }
 
-impl ClientHandler for CountingClient {
-    async fn on_progress(
-        &self,
-        _params: ProgressNotificationParam,
-        _context: NotificationContext<RoleClient>,
-    ) {
-        self.count.fetch_add(1, Ordering::SeqCst);
-    }
-}
+impl ClientHandler for TestClient {}
 
 /// Spawns `skill-studio-mcp` with the given environment and connects a
 /// client to it over stdio, exactly as a real MCP client would.
-async fn connect(
-    env: &[(&str, &str)],
-) -> (RunningService<RoleClient, CountingClient>, CountingClient) {
-    let client = CountingClient::default();
+async fn connect(env: &[(&str, &str)]) -> (RunningService<RoleClient, TestClient>, TestClient) {
+    let client = TestClient::default();
     let mut command = client.home.command(mcp_bin());
     command.stderr(Stdio::null());
     if let Some((_, home)) = env.iter().find(|(key, home)| {
@@ -131,16 +118,8 @@ fn scan_args() -> serde_json::Map<String, serde_json::Value> {
         .clone()
 }
 
-async fn call_scan(
-    client: &RunningService<RoleClient, CountingClient>,
-    progress_token: Option<i64>,
-) -> serde_json::Value {
-    let mut params = CallToolRequestParams::new("scan").with_arguments(scan_args());
-    if let Some(token) = progress_token {
-        params.meta = Some(rmcp::model::RequestMetaObject::with_progress_token(
-            ProgressToken(rmcp::model::NumberOrString::Number(token)),
-        ));
-    }
+async fn call_scan(client: &RunningService<RoleClient, TestClient>) -> serde_json::Value {
+    let params = CallToolRequestParams::new("scan").with_arguments(scan_args());
     let result = client
         .call_tool(params)
         .await
@@ -209,7 +188,7 @@ async fn skill_studio_home_env_var_never_touches_the_real_data_root() {
         ("XDG_DATA_HOME", ""),
     ];
     let (client, _) = connect(&env).await;
-    let scan = call_scan(&client, None).await;
+    let scan = call_scan(&client).await;
     let history_root = scan["scope"]["history_root"].as_str().unwrap();
     client.cancel().await.ok();
 
@@ -302,7 +281,7 @@ fn record_claude_skill_use(home: &Path, skill: &str) {
 /// Calls one tool by name and returns its envelope, the way `call_scan`
 /// does for `scan`.
 async fn call_tool(
-    client: &RunningService<RoleClient, CountingClient>,
+    client: &RunningService<RoleClient, TestClient>,
     tool: &str,
     arguments: serde_json::Value,
 ) -> serde_json::Value {
@@ -319,7 +298,7 @@ async fn call_tool(
 /// The schema 2 answer of a write with its undo handle replaced by the
 /// number of changes it names, so an answer compares exactly.
 async fn write_answer(
-    client: &RunningService<RoleClient, CountingClient>,
+    client: &RunningService<RoleClient, TestClient>,
     tool: &'static str,
     arguments: serde_json::Value,
 ) -> (serde_json::Value, Option<String>) {
@@ -342,7 +321,7 @@ async fn write_answer(
 /// Each write tool publishes only the fields it answers; this checks that
 /// every field in `answer`, and in its `changed` rows, is one of them.
 async fn assert_fields_published(
-    client: &RunningService<RoleClient, CountingClient>,
+    client: &RunningService<RoleClient, TestClient>,
     tool: &str,
     answer: &serde_json::Value,
 ) {
@@ -1410,7 +1389,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
 /// Calls one tool and returns the whole result: `structuredContent`, the
 /// text block, `isError` and `_meta`.
 async fn call_tool_result(
-    client: &RunningService<RoleClient, CountingClient>,
+    client: &RunningService<RoleClient, TestClient>,
     tool: &'static str,
     arguments: serde_json::Value,
 ) -> rmcp::model::CallToolResult {

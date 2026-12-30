@@ -259,11 +259,6 @@ impl GhSourceTreeLookup {
             runner: Arc::new(RealGhRunner::new(gh_bin)),
         }
     }
-
-    /// For tests: a `GhSourceTreeLookup` over a scripted [`GhRunner`].
-    pub fn with_runner(runner: Arc<dyn GhRunner>) -> Self {
-        Self { runner }
-    }
 }
 
 impl SourceTreeLookup for GhSourceTreeLookup {
@@ -349,11 +344,6 @@ impl GhCommitLookup {
         Self {
             runner: Arc::new(RealGhRunner::new(gh_bin)),
         }
-    }
-
-    /// For tests: a `GhCommitLookup` over a scripted [`GhRunner`].
-    pub fn with_runner(runner: Arc<dyn GhRunner>) -> Self {
-        Self { runner }
     }
 }
 
