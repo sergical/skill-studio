@@ -219,7 +219,7 @@ fn build_library(
     let mut partial = partial;
     let lock = crate::lock_file::read_lock_file(
         rt.ports.fs.as_ref(),
-        &crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+        &crate::lock_file::global_lock_file_path(&rt.scope),
     )
     .map_err(|_| {
         partial = true;

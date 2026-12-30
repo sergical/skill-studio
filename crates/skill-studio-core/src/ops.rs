@@ -863,7 +863,7 @@ fn project_ledger(
 ) -> ownership::ScopeLedgers {
     ownership::read_scope_ledgers(
         fs,
-        &project.lexical.join(".agents"),
+        &lock_file::lock_file_path_in(&project.lexical.join(".agents")),
         &crate::dotagents_ledger::dotagents_dir(home, Some(&project.lexical)),
         Some(&lock_file::project_lock_file_path(&project.lexical)),
     )
@@ -927,7 +927,7 @@ fn scan_inventory(
         RootScope::Global,
         ownership::read_scope_ledgers(
             fs,
-            &home.join(".agents"),
+            &lock_file::global_lock_file_path(&rt.scope),
             &crate::dotagents_ledger::dotagents_dir(home, None),
             None,
         ),
@@ -4553,6 +4553,7 @@ fn fix_skill_body(
         .chain(crate::doctor::check_lockfile_entry_has_folder(
             fs,
             home,
+            &lock_file::global_lock_file_path(&rt.scope),
             &diagnosis.inventory,
         ))
         .chain(crate::doctor::check_no_folder_in_two_states(
@@ -4874,7 +4875,7 @@ fn outdated_body(
     let found = crate::skill_update_check::outdated_targets(
         ctx.cancel.as_ref(),
         rt.ports.fs.as_ref(),
-        &rt.scope.home.lexical,
+        &rt.scope,
         &targets,
         tree_lookup,
         commit_lookup,
@@ -4961,7 +4962,7 @@ pub fn outdated_owners_in(
     let records = crate::skill_update_check::currency_per_target(
         ctx.cancel.as_ref(),
         rt.ports.fs.as_ref(),
-        &rt.scope.home.lexical,
+        &rt.scope,
         &targets,
         tree_lookup,
         commit_lookup,
@@ -8048,7 +8049,7 @@ fn restore_event_body(
     // lock row here; put it back the same best-effort way as the harness links
     // above. Every other event has none.
     if let Some((skill_name, entry)) = crate::events::parse_restore_lock_entry(inverse) {
-        let lock_path = crate::lock_file::lock_file_path(&rt.scope.home.lexical);
+        let lock_path = crate::lock_file::global_lock_file_path(&rt.scope);
         if let Err(error) = crate::lock_file::restore_lock_entry(
             &session.guard,
             fs,

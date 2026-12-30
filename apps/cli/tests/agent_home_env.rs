@@ -196,3 +196,85 @@ fn grok_env_scan_and_extras_use_moved_home_instead_of_default() {
         "[mcp_servers.moved-server]\n",
     );
 }
+
+/// Flow: a person with `XDG_STATE_HOME` set installed a skill with
+/// `npx skills` in their own shell, so the tool keeps its list in
+/// `$XDG_STATE_HOME/skills/.skill-lock.json`. They scan, remove the skill and
+/// undo. The tool here is a stand-in that picks the list the way skills
+/// 1.12.2 does.
+/// Expectation: the scan names skills.sh as the installer on the CLI and
+/// over MCP, the remove drops the row from that list, and Undo puts it back
+/// there. No second list appears in `~/.agents`.
+/// A failure means the skill looks hand-made and gets no updates, or that
+/// Skill Studio and the tool each keep a list of their own.
+#[test]
+fn the_skills_list_that_xdg_state_home_moved_is_the_one_scan_remove_and_undo_use() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let home = sandbox.path().join("home");
+    let moved_lock = sandbox.path().join("state/skills/.skill-lock.json");
+    write(
+        &home,
+        ".agents/skills/moved/SKILL.md",
+        "---\nname: moved\ndescription: Moved skill\n---\n",
+    );
+    let row = json!({
+        "source": "owner/repo",
+        "sourceType": "github",
+        "sourceUrl": "https://github.com/owner/repo.git",
+        "skillPath": "skills/moved/SKILL.md",
+        "skillFolderHash": "fixture",
+        "installedAt": "2026-01-01T00:00:00.000Z",
+        "updatedAt": "2026-01-01T00:00:00.000Z",
+    });
+    write(
+        sandbox.path(),
+        "state/skills/.skill-lock.json",
+        &json!({"version": 3, "skills": {"moved": row}, "dismissed": {}}).to_string(),
+    );
+    let bin = sandbox.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::os::unix::fs::symlink("/bin/sh", bin.join("npx")).unwrap();
+    write(
+        &home,
+        skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE,
+        r#"lock="${XDG_STATE_HOME:+$XDG_STATE_HOME/skills}"
+lock="${lock:-$HOME/.agents}/.skill-lock.json"
+if [ "$1" = remove ]; then
+    unlink "$HOME/.agents/skills/moved/SKILL.md" && rmdir "$HOME/.agents/skills/moved"
+    printf '%s\n' '{"version":3,"skills":{},"dismissed":{}}' > "$lock"
+fi
+"#,
+    );
+    let env = vec![
+        (
+            "XDG_STATE_HOME".to_string(),
+            sandbox.path().join("state").display().to_string(),
+        ),
+        (
+            "PATH".to_string(),
+            format!("{}:/usr/bin:/bin", bin.display()),
+        ),
+    ];
+    let listed = || -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(&moved_lock).unwrap()).unwrap()
+    };
+
+    let cli = headless::cli_request(&home, &["scan"], &env, false);
+    let mcp = headless::mcp_request(&home, "scan", &json!({}), &env, false);
+    assert_eq!(
+        cli["data"], mcp["result"]["structuredContent"]["data"],
+        "CLI/MCP differ"
+    );
+    let copy = &cli["data"]["skills"][0]["deployments"][0];
+    assert_eq!(copy["owner_kind"], "skills_sh", "{cli}");
+
+    let removed = headless::cli_request(&home, &["remove", "moved"], &env, false);
+    assert_eq!(removed["status"], "ok", "{removed}");
+    assert_eq!(listed()["skills"], json!({}), "the row stayed in the list");
+
+    let undone = headless::cli_request(&home, &["undo"], &env, false);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    assert_eq!(listed()["skills"]["moved"], row, "Undo lost the row");
+    assert!(home.join(".agents/skills/moved/SKILL.md").exists());
+    assert!(!home.join(".agents/.skill-lock.json").exists());
+}

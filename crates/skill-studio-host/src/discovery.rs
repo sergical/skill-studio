@@ -84,6 +84,15 @@ fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
     Some(without_parent_steps(path))
 }
 
+/// The skills CLI's global lock file, for a caller that has a home and no
+/// scope: the desktop's own reads. It is the file that the core's
+/// `lock_file::global_lock_file_path` names for the scope
+/// [`resolve_agent_homes`] builds from the same home.
+pub fn global_lock_file_path(home: &Path) -> PathBuf {
+    let folder = agent_home_override(home, skill_studio_core::pack::SKILLS_CLI_STATE_ROOT);
+    skill_studio_core::lock_file::lock_file_path_in(&folder.unwrap_or_else(|| home.join(".agents")))
+}
+
 /// Resolve an agent directory in the host. Fixture homes ignore ambient overrides.
 pub fn agent_home(home: &Path, relative: &str) -> PathBuf {
     agent_home_override(home, relative).unwrap_or_else(|| home.join(relative))

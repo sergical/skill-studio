@@ -446,7 +446,7 @@ pub(crate) fn removal_progress(
     }
     if row.payload["owner_kind"] == serde_json::json!(LifecycleOwnerKind::SkillsSh) {
         let lock_path = match &row.project_path {
-            None => crate::lock_file::lock_file_path(&rt.scope.home.lexical),
+            None => crate::lock_file::global_lock_file_path(&rt.scope),
             Some(project) => crate::lock_file::project_lock_file_path(project),
         };
         // The CLI drops the row last, so the row alone is never `changed`.
@@ -1016,7 +1016,7 @@ fn prepare_removal(
     let lock_undo = if deployment.owner_kind == LifecycleOwnerKind::SkillsSh {
         let lock = crate::lock_file::LockRowUndo::before_write(
             fs,
-            &rt.scope.home.lexical,
+            &rt.scope,
             &deployment.root.scope,
             &skill.name.0,
         )?;

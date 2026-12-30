@@ -229,7 +229,8 @@ struct SkillsShLock {
 /// Compares each installed copy with its source using that scope's lock.
 /// The one row returned per name shows an available update first, followed by
 /// an unresolved check. Both take precedence over a current copy.
-pub fn outdated(
+#[cfg(test)]
+fn outdated(
     fs: &dyn ScopeFs,
     home: &Path,
     targets: &[OutdatedTarget],
@@ -237,10 +238,12 @@ pub fn outdated(
     commit_lookup: &dyn CommitLookup,
     plugin_lookup: &dyn PluginManifestLookup,
 ) -> BTreeMap<String, OutdatedRecord> {
+    let scope = crate::scope::RuntimeScope::fixture(home);
+    let scope = crate::scope::NormalizedScope::normalize(&scope, fs).expect("scope");
     outdated_targets(
         &crate::ports::NeverCancel,
         fs,
-        home,
+        &scope,
         targets,
         tree_lookup,
         commit_lookup,
@@ -256,7 +259,7 @@ pub fn outdated(
 pub(crate) fn outdated_targets(
     cancel: &dyn crate::ports::CancelToken,
     fs: &dyn ScopeFs,
-    home: &Path,
+    scope: &crate::scope::NormalizedScope,
     targets: &[OutdatedTarget],
     tree_lookup: &dyn SourceTreeLookup,
     commit_lookup: &dyn CommitLookup,
@@ -265,7 +268,7 @@ pub(crate) fn outdated_targets(
     let mut records: Vec<(usize, OutdatedRecord)> = currency_per_target(
         cancel,
         fs,
-        home,
+        scope,
         targets,
         tree_lookup,
         commit_lookup,
@@ -304,21 +307,25 @@ pub(crate) struct TargetCurrency {
 pub(crate) fn currency_per_target(
     cancel: &dyn crate::ports::CancelToken,
     fs: &dyn ScopeFs,
-    home: &Path,
+    scope: &crate::scope::NormalizedScope,
     targets: &[OutdatedTarget],
     tree_lookup: &dyn SourceTreeLookup,
     commit_lookup: &dyn CommitLookup,
     plugin_lookup: &dyn PluginManifestLookup,
 ) -> Vec<Option<TargetCurrency>> {
+    let home = scope.home.lexical.as_path();
     let mut locks = HashMap::new();
     for target in targets
         .iter()
         .filter(|target| target.source_kind == SourceKind::SkillsSh)
     {
         locks.entry(target.project_path.clone()).or_insert_with(|| {
-            let root = target.project_path.as_deref().unwrap_or(home);
+            let path = target.project_path.as_deref().map_or_else(
+                || lock_file::global_lock_file_path(scope),
+                |project| lock_file::lock_file_path_in(&project.join(".agents")),
+            );
             SkillsShLock {
-                full: lock_file::read_lock_file(fs, &lock_file::lock_file_path(root)),
+                full: lock_file::read_lock_file(fs, &path),
                 compact_names: OnceLock::new(),
             }
         });

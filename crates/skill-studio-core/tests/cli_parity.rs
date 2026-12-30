@@ -52,7 +52,7 @@ use skill_studio_core::dto::{
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, ProjectRef, RootKind, RootScope, SkillName};
-use skill_studio_core::lock_file::{lock_file_path, read_lock_file};
+use skill_studio_core::lock_file::{global_lock_file_path, read_lock_file};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{
     CancelToken, Ports, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime,
@@ -778,7 +778,11 @@ fn cli_remove_last_deployment_matches_the_recorded_trace_or_names_the_diverging_
     ops::remove(&tc.rt, &ctx(), &RemoveRequest { deployment_id }).unwrap();
     tc.assert_argv_matches(trace_name);
     tc.assert_tree_matches_after(trace_name);
-    let lock = read_lock_file(tc.rt.ports.fs.as_ref(), &lock_file_path(&tc.home)).unwrap();
+    let lock = read_lock_file(
+        tc.rt.ports.fs.as_ref(),
+        &global_lock_file_path(&tc.rt.scope),
+    )
+    .unwrap();
     assert!(
         !lock.skills.contains_key("academy-guide"),
         "the removed skill's lock entry must be gone"

@@ -26,7 +26,7 @@ use std::path::{Path, PathBuf};
 
 use crate::dto::{Diagnosis, Inventory, IssueKind};
 use crate::identity::{BackingRelationship, DeploymentId, RootKind, SkillName};
-use crate::lock_file::{lock_file_path, read_lock_file, SkillLockFile};
+use crate::lock_file::{read_lock_file, SkillLockFile};
 use crate::ownership::read_home_registry_result;
 use crate::ports::{Journal, ScopeFs};
 
@@ -184,6 +184,7 @@ pub fn check_registry_entry_has_folder(fs: &dyn ScopeFs, home: &Path) -> Vec<Doc
 pub fn check_lockfile_entry_has_folder(
     fs: &dyn ScopeFs,
     home: &Path,
+    lock_path: &Path,
     inventory: &Inventory,
 ) -> Vec<DoctorViolation> {
     // `read_lock_file` already turns a missing file (a fresh home with no
@@ -191,10 +192,10 @@ pub fn check_lockfile_entry_has_folder(
     // means the file exists but could not be read or parsed - a corrupt
     // lockfile silently treated as "no entries" would hide every stale row
     // it names, so it is reported as its own violation instead.
-    let lock: SkillLockFile = match read_lock_file(fs, &lock_file_path(home)) {
+    let lock: SkillLockFile = match read_lock_file(fs, lock_path) {
         Ok(lock) => lock,
         Err(e) => {
-            let path = lock_file_path(home);
+            let path = lock_path.to_path_buf();
             return vec![DoctorViolation {
                 invariant: DoctorInvariant::LockfileEntryHasFolder,
                 skill: None,
@@ -399,7 +400,12 @@ mod tests {
                 .build_fs(),
         );
 
-        let violations = check_lockfile_entry_has_folder(fs.as_ref(), &home(), &inventory_for(&fs));
+        let violations = check_lockfile_entry_has_folder(
+            fs.as_ref(),
+            &home(),
+            &home().join(".agents/.skill-lock.json"),
+            &inventory_for(&fs),
+        );
         assert!(
             !violations.is_empty(),
             "a corrupt lockfile must not read back as a healthy, entry-free one"
@@ -434,7 +440,12 @@ mod tests {
                 .build_fs(),
         );
 
-        let violations = check_lockfile_entry_has_folder(fs.as_ref(), &home(), &inventory_for(&fs));
+        let violations = check_lockfile_entry_has_folder(
+            fs.as_ref(),
+            &home(),
+            &home().join(".agents/.skill-lock.json"),
+            &inventory_for(&fs),
+        );
         assert_eq!(
             violations.len(),
             1,

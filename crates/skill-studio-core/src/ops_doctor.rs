@@ -74,6 +74,7 @@ fn doctor_body(
         .chain(check_lockfile_entry_has_folder(
             fs,
             home,
+            &crate::lock_file::global_lock_file_path(&rt.scope),
             &diagnosis.inventory,
         ))
         .chain(check_no_folder_in_two_states(

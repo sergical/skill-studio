@@ -54,25 +54,22 @@ pub(crate) struct ScopeLedgers {
     pub project_lock: BTreeMap<String, serde_json::Value>,
 }
 
-/// Reads the skills.sh lock under `agents_dir` (normally
-/// `<scope root>/.agents`) and the dotagents ledger under `dotagents_dir`
+/// Reads the skills.sh lock at `lock_path` (the home's is
+/// [`lock_file::global_lock_file_path`]) and the dotagents ledger under `dotagents_dir`
 /// (see [`crate::dotagents_ledger::dotagents_dir`]), plus the project's `skills-lock.json` when applicable. A missing or unreadable file
 /// yields an empty ledger rather than an error: most scopes have no
 /// dotagents or skills.sh install at all, and a scan must still report
 /// every other deployment.
 pub(crate) fn read_scope_ledgers(
     fs: &dyn ScopeFs,
-    agents_dir: &Path,
+    lock_path: &Path,
     dotagents_dir: &Path,
     project_lock_path: Option<&Path>,
 ) -> ScopeLedgers {
-    let lock =
-        lock_file::read_lock_file(fs, &agents_dir.join(".skill-lock.json")).unwrap_or_else(|_| {
-            SkillLockFile {
-                version: 3,
-                skills: std::collections::HashMap::new(),
-            }
-        });
+    let lock = lock_file::read_lock_file(fs, lock_path).unwrap_or_else(|_| SkillLockFile {
+        version: 3,
+        skills: std::collections::HashMap::new(),
+    });
     let project_lock = project_lock_path
         .and_then(|path| lock_file::read_project_lock_entries(fs, path).ok())
         .unwrap_or_default();

@@ -306,8 +306,10 @@ pub(crate) fn cli_environment(scope: &crate::scope::NormalizedScope) -> Vec<(Str
             "DOTAGENTS_HOME".to_string(),
             home.join(".agents").display().to_string(),
         ),
-        // skills uses HOME/.agents/.skill-lock.json when XDG_STATE_HOME is empty.
-        ("XDG_STATE_HOME".to_string(), String::new()),
+        (
+            "XDG_STATE_HOME".to_string(),
+            crate::lock_file::skills_cli_state_home(scope),
+        ),
     ]);
     env
 }
