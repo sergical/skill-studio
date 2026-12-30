@@ -213,7 +213,10 @@ git to list its skills, also on a dry run. A real run gives each skill to
 and each skill gets its own event to undo with `restore`. Skills that share
 a source and scope cost one `npx` call: `npx skills add <source> --skill a
 --skill b` for add, and `npx skills update a b --global|--project` for each run of
-consecutive skills.sh updates of one scope in `update_all` (#687). Requests
+consecutive skills.sh updates of one scope in `update_all` (#687). A source
+that can be a website costs one call per skill, with `--rename <skill>`: a
+website's index can list the skill under another name, and `npx skills` would
+write, and replace, the folder of that name. Requests
 keep their order, and cancel is checked before each run. Each skill still
 gets its own backup and event before the call, and a failed add or update
 fails each skill it covered.

@@ -70,6 +70,10 @@ pub(crate) fn cli_args_and_cwd(
             if link_mode == InstallLinkMode::Copy {
                 args.push("--copy".to_string());
             }
+            if let ([skill], true) = (skills, may_be_a_website(source)) {
+                args.push("--rename".to_string());
+                args.push(crate::ops_remove::cli_sanitize_name(&skill.0));
+            }
             (args, cwd)
         }
         InstallMethod::Dotagents => {
@@ -91,6 +95,23 @@ pub(crate) fn cli_args_and_cwd(
         }
         InstallMethod::Copy => (Vec::new(), None),
     }
+}
+
+/// Whether the skills CLI can read `source` as a website with its own skill index. The index can
+/// list `code-review` for a skill whose `SKILL.md` says `name: review`: the CLI finds it under
+/// both names and writes the folder `code-review`, which nothing checked or backed up. `--rename`
+/// makes it write the folder that was asked for. The CLI takes that flag for one skill only, so
+/// such a source gets one call per skill. A yes for a git address only costs the shared call.
+pub(crate) fn may_be_a_website(source: &str) -> bool {
+    let Some((_, address)) = source
+        .split_once("://")
+        .filter(|(scheme, _)| matches!(*scheme, "http" | "https"))
+    else {
+        return source.contains('.') && !source.contains('/');
+    };
+    let host = address.split(['/', '?', '#']).next().unwrap_or(address);
+    let path = address.split('#').next().unwrap_or(address);
+    !matches!(host, "github.com" | "gitlab.com") && !path.ends_with(".git")
 }
 
 /// A project scope becomes the spawned process's cwd (`cli_args_and_cwd`),
@@ -234,6 +255,15 @@ pub(crate) fn install_via_cli_batch(
         return Err(CoreError::new(
             ErrorCode::ExecutionFailed,
             crate::install_tools::no_access(repo),
+        ));
+    }
+    if output.status != Some(0) && output.stdout.contains("[SKILLS_RENAME_MULTIPLE_SKILLS]") {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "The website has more than one skill for the name \"{}\", so nothing was installed. Use the skill's name in the website's own list.",
+                req.skill.0
+            ),
         ));
     }
     if output.timed_out || output.status != Some(0) {

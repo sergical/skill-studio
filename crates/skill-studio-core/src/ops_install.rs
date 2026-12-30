@@ -65,7 +65,7 @@ use crate::journal::{FsJournal, PlanWriter};
 use crate::lock_file::{read_lock_entry_value, LockRowUndo};
 use crate::ops::Operation;
 use crate::ops_install_cli::{
-    install_via_cli, install_via_cli_batch, validate_cli_project_path, CliTarget,
+    install_via_cli, install_via_cli_batch, may_be_a_website, validate_cli_project_path, CliTarget,
 };
 use crate::ports::{
     self, ExclusiveGuard, FileKind, MutationSession, OpContext, PlanStatus, Runtime, ScopeFs,
@@ -286,7 +286,8 @@ pub fn install(
 /// trust fields runs one `npx skills add` with a `--skill` per skill, so the
 /// source is fetched once (#687). The group holds one lease and records one
 /// journal row per skill, so each skill keeps its own undo. Every other
-/// request, and a group of one, goes through [`install`].
+/// request, a website's skills ([`may_be_a_website`]) and a group of one go
+/// through [`install`].
 pub fn install_batch(
     rt: &Runtime,
     ctx: &OpContext,
@@ -331,7 +332,10 @@ pub fn install_batch(
 fn batch_groups(requests: &[InstallRequest]) -> Vec<Vec<usize>> {
     let batchable = |req: &InstallRequest| {
         req.method == InstallMethod::SkillsSh
-            && req.source.is_some()
+            && req
+                .source
+                .as_deref()
+                .is_some_and(|source| !may_be_a_website(source))
             && req.destination == SkillDestination::Universal
             && req.files.is_empty()
     };
