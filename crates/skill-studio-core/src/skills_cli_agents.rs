@@ -371,7 +371,7 @@ pub(crate) fn cli_update_targets(
     name: &str,
 ) -> Vec<PathBuf> {
     let home = &runtime_scope.home.lexical;
-    let rows = lock_rows(fs, home, scope, name);
+    let rows = lock_rows(fs, runtime_scope, scope, name);
     let shared_alone = updates_the_shared_copy_alone(fs, home, scope, name, &rows);
     match scope {
         RootScope::Global if shared_alone => Vec::new(),
@@ -399,13 +399,13 @@ pub(crate) fn cli_update_targets(
 /// `scope`. A lock that cannot be read gives none: the CLI then refuses to update.
 fn lock_rows(
     fs: &dyn crate::ports::ScopeFs,
-    home: &Path,
+    runtime_scope: &crate::scope::NormalizedScope,
     scope: &RootScope,
     name: &str,
 ) -> Vec<serde_json::Value> {
     use crate::{lock_file, ops_remove::cli_sanitize_name};
     let lock = match scope {
-        RootScope::Global => lock_file::lock_file_path(home),
+        RootScope::Global => lock_file::global_lock_file_path(runtime_scope),
         RootScope::Project(project) => lock_file::project_lock_file_path(&project.0),
     };
     let rows = lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock);
