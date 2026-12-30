@@ -6226,7 +6226,7 @@ fn list_events_body(
     let step_start = clock.monotonic();
     if req.check_drift {
         let fs = rt.ports.fs.as_ref();
-        let mut live = LivePaths::new(fs);
+        let mut live = LivePaths::new(rt);
         let mut review_dates = None;
         for (row, dto) in rows.iter().zip(dtos.iter_mut()) {
             // Undo looks for all a stopped add can have left. A backup it cannot read is unchecked.
@@ -6309,14 +6309,16 @@ fn list_events_body(
 /// the same lock file.
 pub(crate) struct LivePaths<'a> {
     fs: &'a dyn ScopeFs,
+    scope: &'a NormalizedScope,
     hex: HashMap<PathBuf, String>,
     lock_rows: HashMap<PathBuf, serde_json::Value>,
 }
 
 impl<'a> LivePaths<'a> {
-    pub(crate) fn new(fs: &'a dyn ScopeFs) -> Self {
+    pub(crate) fn new(rt: &'a Runtime) -> Self {
         Self {
-            fs,
+            fs: rt.ports.fs.as_ref(),
+            scope: &rt.scope,
             hex: HashMap::new(),
             lock_rows: HashMap::new(),
         }
@@ -6346,10 +6348,10 @@ impl<'a> LivePaths<'a> {
     }
 }
 
-/// What changed since the change that `inverse` undoes: the first folder, link, lock row or
-/// registry row that no longer holds what the change left there. Undo refuses over it unless
-/// forced, and the history list reports it. Both ask here, so that neither misses a kind of
-/// path the other compares. `None` when all of it is as the change left it.
+/// What changed since the change that `inverse` undoes: the first folder, link, lock row,
+/// Dotagents entry or registry row that no longer holds what the change left there. Undo
+/// refuses over it, and the history list reports it. Both ask here, so that neither misses a
+/// kind of path the other compares. `None` when all of it is as the change left it.
 pub(crate) fn changed_since(
     live: &mut LivePaths,
     inverse: &serde_json::Value,
@@ -6411,6 +6413,12 @@ pub(crate) fn changed_since(
             )
             .at(&copy)));
         }
+    }
+    // A file with a saved Dotagents entry counts by that entry, not by its other lines.
+    let entry_moved =
+        crate::dotagents_saved_entries::saved_entries_changed(fs, live.scope, inverse)?;
+    if entry_moved.is_some() {
+        return Ok(entry_moved);
     }
     let dotagents_paths = crate::dotagents_saved_entries::saved_entry_paths(inverse);
     for (secondary, expected) in crate::events::parse_restore_secondary_post(inverse) {
@@ -7276,8 +7284,9 @@ fn restore_event_body(
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
     // A review date has no files: `prepare` compared the date.
+    let mut live = LivePaths::new(rt);
     if review.is_none() && !req.force {
-        if let Some(conflict) = changed_since(&mut LivePaths::new(fs), inverse)? {
+        if let Some(conflict) = changed_since(&mut live, inverse)? {
             return Err(conflict);
         }
     }
@@ -7293,7 +7302,9 @@ fn restore_event_body(
     let mirror_lock = lock_undo
         .as_ref()
         .map(|lock| {
-            let current = lock.check(fs, &rt.scope)?;
+            crate::ports::confine_write_through(&rt.scope, fs, &lock.path)?;
+            // The row compared above: Undo's own Undo expects what this Undo found.
+            let current = live.lock_row(&lock.path, &lock.skill)?.cloned();
             Ok::<_, CoreError>(crate::lock_file::LockRowUndo {
                 path: lock.path.clone(),
                 skill: lock.skill.clone(),

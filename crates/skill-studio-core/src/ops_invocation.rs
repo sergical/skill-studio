@@ -539,7 +539,7 @@ pub fn invocation_file_drift(
     let moved = std::iter::once(Path::new(path))
         .chain(others.iter().map(|(other, _)| other.as_path()))
         .any(|file| crate::ports::confine_recorded_file(&rt.scope, fs, file).is_err());
-    let mut live = crate::ops::LivePaths::new(fs);
+    let mut live = crate::ops::LivePaths::new(rt);
     if moved || crate::ops::changed_since(&mut live, inverse)?.is_some() {
         return Ok(DriftState::Drifted);
     }

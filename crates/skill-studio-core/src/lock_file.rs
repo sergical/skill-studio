@@ -283,16 +283,6 @@ impl LockRowUndo {
             .transpose()
     }
 
-    /// The row as it is now, once the lock file is known to be one Undo may write.
-    pub fn check(
-        &self,
-        fs: &dyn ScopeFs,
-        scope: &NormalizedScope,
-    ) -> Result<Option<serde_json::Value>, CoreError> {
-        crate::ports::confine_write_through(scope, fs, &self.path)?;
-        read_lock_entry_value(fs, &self.path, &self.skill)
-    }
-
     /// The refusal when `current`, the row as it is now, is not the one the change left.
     pub(crate) fn changed(&self, current: Option<&serde_json::Value>) -> Option<CoreError> {
         (current != self.expected.as_ref()).then(|| self.row_changed())
