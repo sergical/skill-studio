@@ -106,7 +106,9 @@ impl CommandFailure {
                 | ErrorCode::OwnershipChanged,
             ) => SpanStatus::Aborted,
             Self::Core(ErrorCode::Cancelled) => SpanStatus::Cancelled,
-            Self::Core(ErrorCode::Incomplete) => SpanStatus::Unavailable,
+            Self::Core(ErrorCode::Incomplete | ErrorCode::RegistryUnreachable) => {
+                SpanStatus::Unavailable
+            }
             Self::Core(ErrorCode::Io | ErrorCode::ExecutionFailed | ErrorCode::Internal)
             | Self::OtherIo => SpanStatus::InternalError,
             Self::PermissionDenied | Self::Core(ErrorCode::ReportedSource) => {
@@ -135,6 +137,7 @@ impl CommandFailure {
                 | ErrorCode::OwnershipChanged
                 | ErrorCode::AlreadyReverted
                 | ErrorCode::ReportedSource
+                | ErrorCode::RegistryUnreachable
                 | ErrorCode::Cancelled => false,
                 ErrorCode::Internal
                 | ErrorCode::ExecutionFailed

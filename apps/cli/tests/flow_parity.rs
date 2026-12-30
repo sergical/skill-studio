@@ -1183,6 +1183,67 @@ printf '%s\n' '---' "name: $name" 'description: Example' '---' > ".agents/skills
     assert_eq!(std::fs::read_to_string(calls).unwrap(), "add\nadd\n");
 }
 
+/// What `npx skills@1.12.2` printed with no DNS and an empty npm cache
+/// (npm 11.21.3), recorded for issue 1249. Only the log's folder is changed.
+const NPX_WITH_NO_CONNECTION: &str = "\
+npm error code ENOTFOUND
+npm error syscall getaddrinfo
+npm error errno ENOTFOUND
+npm error network request to https://registry.npmjs.org/skills failed, reason: getaddrinfo ENOTFOUND registry.npmjs.org
+npm error network This is a problem related to network connectivity.
+npm error network In most cases you are behind a proxy or have bad network settings.
+npm error network
+npm error network If you are behind a proxy, please make sure that the 'proxy' config is set properly.  See: 'npm help config'
+npm error A complete log of this run can be found in: /tmp/home/.npm/_logs/2026-12-30T23_50_47_676Z-debug-0.log
+";
+
+/// An add that `npx` could not download the tool for says so with its own
+/// code, and an add that fails for another reason keeps that reason.
+fn add_with_no_connection_to_npm(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = f.home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let npx = "#!/bin/sh\ncat \"$HOME/npx-says\" >&2\nexit 1\n";
+    for (name, body) in [("npx", npx), ("node", "#!/bin/sh\necho v22.20.0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let add = |npx_says: &str| {
+        std::fs::write(f.home.path().join("npx-says"), npx_says).unwrap();
+        let args = ["add", "fixture/example", "--method", "skills-sh"];
+        let input = json!({"skill":"first","method":"skills_sh","source":"fixture/example","scope":{"scope":"global"}});
+        let answer = f.raw_with_env(
+            &[&args[..], &["--name", "first"]].concat(),
+            "add",
+            "install",
+            &input,
+            &env,
+        );
+        answer["errors"][0].clone()
+    };
+
+    let no_connection = add(NPX_WITH_NO_CONNECTION);
+    assert_eq!(
+        no_connection["code"], "registry_unreachable",
+        "{no_connection}"
+    );
+    let npm_said = no_connection["detail"].as_str().unwrap();
+    assert!(
+        npm_said.contains("getaddrinfo ENOTFOUND registry.npmjs.org"),
+        "{no_connection}"
+    );
+
+    let other = add("error: could not fetch fixture/example\n");
+    assert_eq!(other["code"], "execution_failed", "{other}");
+    let tool_said = other["detail"].as_str().unwrap();
+    assert!(
+        tool_said.contains("could not fetch fixture/example"),
+        "{other}"
+    );
+}
+
 fn share_installed_pack(f: &Fixture) {
     let agents = f.home.path().join(".agents");
     for name in ["triage", "review"] {
@@ -1224,6 +1285,9 @@ fn exercise(flow: &str, surface: Surface) {
     }
     if flow == "Install from a reported source" {
         return add_from_a_reported_source(&f);
+    }
+    if flow == "Install with no connection to npm" {
+        return add_with_no_connection_to_npm(&f);
     }
     if flow == "Share an installed pack" {
         return share_installed_pack(&f);
@@ -2058,6 +2122,7 @@ executable_coverage! {
     "Outdated check" => (cli_outdated_reports_gamma_or_names_the_missing_result, mcp_outdated_reports_gamma_or_names_the_missing_result),
     "Install" => (cli_install_writes_gamma_or_names_the_missing_bytes, mcp_install_writes_gamma_or_names_the_missing_bytes),
     "Install from a reported source" => (cli_reported_source_installs_nothing_until_allowed, mcp_reported_source_installs_nothing_until_allowed),
+    "Install with no connection to npm" => (cli_add_names_the_missing_connection_to_npm, mcp_add_names_the_missing_connection_to_npm),
     "Update one" => (cli_update_replaces_gamma_bytes_or_names_the_stale_copy, mcp_update_replaces_gamma_bytes_or_names_the_stale_copy),
     "Update all" => (cli_update_all_replaces_each_copy_or_names_the_stale_skill, mcp_update_all_replaces_each_copy_or_names_the_stale_skill),
     "Update a skill pinned to a commit" => (cli_update_moves_a_commit_pin_and_installs_the_newest_files, mcp_update_moves_a_commit_pin_and_installs_the_newest_files),

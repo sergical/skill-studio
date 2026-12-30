@@ -6411,6 +6411,11 @@
             "const": "reported_source",
             "description": "The source is on the list of sources reported for malware, so nothing\nwas installed.",
             "type": "string"
+          },
+          {
+            "const": "registry_unreachable",
+            "description": "`npx` could not download the tool it was asked to run, because npm\ncould not connect to its registry. Nothing ran.",
+            "type": "string"
           }
         ]
       },
@@ -10341,6 +10346,11 @@
           {
             "const": "reported_source",
             "description": "The source is on the list of sources reported for malware, so nothing\nwas installed.",
+            "type": "string"
+          },
+          {
+            "const": "registry_unreachable",
+            "description": "`npx` could not download the tool it was asked to run, because npm\ncould not connect to its registry. Nothing ran.",
             "type": "string"
           }
         ]

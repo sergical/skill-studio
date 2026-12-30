@@ -56,6 +56,9 @@ pub enum ErrorCode {
     /// The source is on the list of sources reported for malware, so nothing
     /// was installed.
     ReportedSource,
+    /// `npx` could not download the tool it was asked to run, because npm
+    /// could not connect to its registry. Nothing ran.
+    RegistryUnreachable,
 }
 
 impl ErrorCode {
@@ -73,7 +76,7 @@ impl ErrorCode {
             | ErrorCode::BackupExpired
             | ErrorCode::ReportedSource
             | ErrorCode::NotFound => 2,
-            ErrorCode::ExecutionFailed => 5,
+            ErrorCode::ExecutionFailed | ErrorCode::RegistryUnreachable => 5,
             ErrorCode::Internal => 70,
             ErrorCode::Io => 74,
             ErrorCode::ScopeBusy
@@ -108,6 +111,7 @@ impl ErrorCode {
             ErrorCode::Incomplete => "incomplete",
             ErrorCode::Cancelled => "cancelled",
             ErrorCode::ReportedSource => "reported_source",
+            ErrorCode::RegistryUnreachable => "registry_unreachable",
         }
     }
 }
@@ -365,6 +369,9 @@ impl CoreError {
 
 fn error_text(message: &str, detail: Option<&str>) -> String {
     match detail {
+        // A message that is whole sentences is followed by its detail, not
+        // joined to it with a colon.
+        Some(detail) if message.ends_with('.') => format!("{message} {detail}"),
         Some(detail) => format!("{message}: {detail}"),
         None => message.to_string(),
     }
@@ -461,6 +468,7 @@ mod tests {
             ErrorCode::Incomplete,
             ErrorCode::Cancelled,
             ErrorCode::ReportedSource,
+            ErrorCode::RegistryUnreachable,
         ];
         for code in all {
             let exhaustive_name = match code {
@@ -482,6 +490,7 @@ mod tests {
                 ErrorCode::Incomplete => "incomplete",
                 ErrorCode::Cancelled => "cancelled",
                 ErrorCode::ReportedSource => "reported_source",
+                ErrorCode::RegistryUnreachable => "registry_unreachable",
             };
             assert_eq!(code.as_str(), exhaustive_name);
             let json = serde_json::to_value(code).unwrap();
