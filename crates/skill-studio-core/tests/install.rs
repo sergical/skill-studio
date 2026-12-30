@@ -1030,6 +1030,80 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
     }
 }
 
+/// Flow: the user has their own `code-review` and adds `review` and `alpha` from a website whose
+/// index lists the skill `review` as `code-review`. Fails if the add replaces their folder, or if
+/// Undo leaves something that the add wrote.
+#[test]
+fn skills_sh_install_from_a_website_keeps_my_folder_that_its_index_names() {
+    /// Writes the folder that the real CLI writes for a website: the index's name, or `--rename`,
+    /// which it takes for one skill only.
+    struct WebsiteSpawner(PathBuf);
+    impl ProcessSpawner for WebsiteSpawner {
+        fn run(
+            &self,
+            spec: &ProcessSpec,
+            _cancel: &dyn CancelToken,
+        ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+            let values = |flag: &str| -> Vec<&String> {
+                let pairs = spec.args.windows(2).filter(|w| w[0] == flag);
+                pairs.map(|w| &w[1]).collect()
+            };
+            let (skills, rename) = (values("--skill"), values("--rename"));
+            let refused = !rename.is_empty() && skills.len() != 1;
+            for skill in skills.iter().filter(|_| !refused) {
+                let index_name = match skill.as_str() {
+                    "review" => "code-review",
+                    other => other,
+                };
+                let folder = rename.first().map_or(index_name, |name| name.as_str());
+                let folder = self.0.join(UNIVERSAL_ROOT_RELATIVE).join(folder);
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("SKILL.md"), "from the website").unwrap();
+            }
+            Ok(ProcessOutput {
+                status: Some(i32::from(refused)),
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out: false,
+            })
+        }
+    }
+    for source in [
+        "https://skills.example.com",
+        "example.com",
+        "github:https://skills.example.com",
+    ] {
+        let home = unique_temp_dir("install_skills_sh_website");
+        let mine = home.join(".agents/skills/code-review/SKILL.md");
+        std::fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        std::fs::write(&mine, "my own copy").unwrap();
+        let spawner = Arc::new(WebsiteSpawner(home.clone()));
+        let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(spawner));
+        let requests = ["review", "alpha"].map(|name| InstallRequest {
+            source: Some(source.into()),
+            harnesses: vec![],
+            ..cli_request(name, InstallMethod::SkillsSh)
+        });
+        for outcome in ops::install_batch(&rt, &ctx(), &requests) {
+            let InstallOutcome::Installed {
+                event_id,
+                deployment_path,
+                ..
+            } = outcome.unwrap()
+            else {
+                panic!("expected Installed");
+            };
+            assert!(deployment_path.join("SKILL.md").exists(), "{source}");
+            let force = false;
+            ops::restore_event(&rt, &ctx(), &RestoreRequest { event_id, force }).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&mine).unwrap(), "my own copy");
+        let left = std::fs::read_dir(home.join(".agents/skills")).unwrap();
+        assert_eq!(left.count(), 1, "Undo leaves only my own folder");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
 /// Undo of an add that stopped after the tool wrote its files asks first, because the user can
 /// have made them, then removes the folder, the agent's link and the lock row. Undo of that Undo
 /// puts them back. Fails if Undo says it worked and leaves one of them.
