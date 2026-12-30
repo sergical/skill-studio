@@ -112,6 +112,18 @@ const EXCLUSIONS: &[Exclusion] = &[
                   unlists the skill",
     },
     Exclusion {
+        name: "park_each",
+        reason: "`park_batch` for a caller that reports every copy on its own and keeps going \
+                  after a refused one (the desktop's bulk Park); the CLI and MCP `park` check \
+                  every name first and stop at the first failure",
+    },
+    Exclusion {
+        name: "unpark_each",
+        reason: "`unpark_batch` for a caller that reports every copy on its own and keeps going \
+                  after a refused one (the desktop's bulk Turn on); the CLI and MCP `unpark` \
+                  check every name first and stop at the first failure",
+    },
+    Exclusion {
         name: "resolve_batch_names",
         reason: "the name-to-id step `park_batch` and `unpark_batch` share; MCP tools that \
                   take a `skills` list call it to find one copy's id, not a request/outcome op",
