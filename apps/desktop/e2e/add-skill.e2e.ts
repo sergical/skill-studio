@@ -8,17 +8,17 @@ const SKILL = "frontend-design";
 const REPORTED_REPO = "reported-example/skills";
 
 /** Opens Add skill and fills in an add, by `method`, from a repository the user has not trusted. */
-async function startUntrustedAdd(page: Page, method = "dotagents"): Promise<Locator> {
+async function startUntrustedAdd(page: Page, method = "dotagents", repo = REPO): Promise<Locator> {
   await page.getByRole("navigation").getByRole("button", { name: "Add skill" }).click();
   const sheet = page.getByRole("dialog", { name: "Add skill" });
-  await sheet.getByRole("textbox", { name: "Source" }).fill(REPO);
+  await sheet.getByRole("textbox", { name: "Source" }).fill(repo);
   await sheet
     .getByRole("group", { name: "Install method" })
     .getByRole("button", { name: method, exact: true })
     .click();
   await sheet.getByRole("button", { name: "Add skill", exact: true }).click();
   await expect(sheet.getByRole("button", { name: "Trust repository and retry" })).toBeVisible();
-  await expect(sheet.getByText(REPO, { exact: true })).toBeVisible();
+  await expect(sheet.getByText(repo, { exact: true })).toBeVisible();
   return sheet;
 }
 
@@ -117,4 +117,13 @@ test("Add skill on a Grok Build-only machine offers Grok Build and never Claude 
     sheet.getByRole("checkbox", { name: "Install for Grok Build Terminal" }),
   ).toBeVisible();
   await expect(sheet.getByRole("checkbox", { name: "Install for Claude Code" })).toHaveCount(0);
+});
+
+test("a GitHub add where every skill fails shows the skill's reason", async ({ page }) => {
+  // The harness fails every skill of this repository: the folder already holds a copy.
+  const sheet = await startUntrustedAdd(page, "dotagents", "taken-example/skills");
+
+  await sheet.getByRole("button", { name: "Trust repository and retry" }).click();
+
+  await expect(sheet.getByRole("alert")).toContainText(`~/.agents/skills/${SKILL}`);
 });

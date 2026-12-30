@@ -1180,6 +1180,23 @@ export function installMockTauri(
     batch: boolean,
     retryOf?: string,
   ): Promise<AddSkillOperationEvent> {
+    // The app fails each skill of a GitHub add on its own. When none installs, the event is
+    // `failed` and the reasons are only in `outcomes`. Here each folder already holds a copy.
+    if (batch && request.source.repo === "taken-example/skills") {
+      const failed: AddSkillOperationEvent = {
+        operation_id: operationId,
+        sequence: 1,
+        phase: "failed",
+        message: "Add skill failed",
+        outcomes: (request.skills ?? []).map((entry) => ({
+          name: entry.name,
+          result: null,
+          error: `a different copy already exists at this destination; install does not overwrite one (~/.agents/skills/${entry.name})`,
+        })),
+      };
+      if (retryOf) failed.retry_of = retryOf;
+      return emitOperation(failed);
+    }
     const results = await addSkills(request);
     const completed: AddSkillOperationEvent = {
       operation_id: operationId,
