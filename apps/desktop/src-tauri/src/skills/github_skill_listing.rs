@@ -355,3 +355,20 @@ pub async fn list_github_skills(
     })
     .await
 }
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_repo_that_is_not_an_owner_repo_pair_is_rejected() {
+        assert!(validate_repo("kentcdodds/kcd-skills").is_ok());
+        assert!(validate_repo("kcd-skills").is_err());
+        assert!(validate_repo("a/b/c").is_err());
+        assert!(validate_repo("../etc/passwd").is_err());
+    }
+}

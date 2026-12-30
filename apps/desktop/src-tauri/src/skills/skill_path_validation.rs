@@ -23,3 +23,19 @@ pub(crate) fn validate_skill_dir_name(name: &str) -> Result<&str, String> {
     }
     Ok(name)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn validate_skill_dir_name_rejects_traversal_and_bad_shapes() {
+        assert!(validate_skill_dir_name("../x").is_err());
+        assert!(validate_skill_dir_name("/abs").is_err());
+        assert!(validate_skill_dir_name("a/b").is_err());
+        assert!(validate_skill_dir_name("").is_err());
+        assert!(validate_skill_dir_name(".").is_err());
+        assert!(validate_skill_dir_name("..").is_err());
+        assert!(validate_skill_dir_name(&"a".repeat(129)).is_err());
+        assert!(validate_skill_dir_name("say-banana").is_ok());
+    }
+}

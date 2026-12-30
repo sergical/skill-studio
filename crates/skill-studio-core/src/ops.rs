@@ -4716,9 +4716,6 @@ pub enum UpdatedElsewhere {
     /// Claude Code updates the plugins it comes from: each install of each
     /// one, because updating a current install changes nothing.
     Plugin(Vec<crate::plugin_release::InstalledPlugin>),
-    /// `agents.toml` pins it to a commit, or to a tag or branch that has
-    /// nothing newer.
-    Pinned,
     /// No update by name changes it, for this reason.
     Skipped(&'static str),
 }
@@ -4728,48 +4725,26 @@ pub enum UpdatedElsewhere {
 /// not count: it is not the one that has the update.
 fn updated_elsewhere(
     rt: &Runtime,
-    ctx: &OpContext,
-    commit_lookup: &dyn crate::skill_update_check::CommitLookup,
     targets: &[crate::skill_update_check::OutdatedTarget],
     found: &BTreeMap<String, (usize, crate::skill_update_check::OutdatedRecord)>,
 ) -> BTreeMap<String, UpdatedElsewhere> {
-    let is_commit = |pin: &str| pin.len() == 40 && pin.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let mut ledgers = BTreeMap::new();
     let mut elsewhere = BTreeMap::new();
-    let mut on_tag_or_branch = Vec::new();
     for (name, (index, record)) in found {
         if record.currency != crate::skill_update_check::Currency::UpdateAvailable {
             continue;
         }
         let target = &targets[*index];
-        let how = match target.source_kind {
-            SourceKind::Plugin => (!target.plugins.is_empty())
-                .then(|| UpdatedElsewhere::Plugin(target.plugins.clone())),
-            SourceKind::Dotagents => {
-                let ledger = ledgers.entry(&target.project_path).or_insert_with(|| {
-                    let dir = crate::dotagents_ledger::dotagents_dir(
-                        &rt.scope.home.lexical,
-                        target.project_path.as_deref(),
-                    );
-                    crate::dotagents_ledger::read_dotagents_ledger(rt.ports.fs.as_ref(), &dir)
-                        .unwrap_or_default()
-                });
-                let row = ledger.iter().find(|row| row.name == *name);
-                match row.and_then(|row| row.declared_ref.as_deref()) {
-                    Some(pin) if is_commit(pin) => Some(UpdatedElsewhere::Pinned),
-                    Some(_) => {
-                        on_tag_or_branch.extend(row.cloned());
-                        None
-                    }
-                    None => None,
-                }
-            }
-            _ => None,
-        };
         let method = match target.source_kind {
-            SourceKind::SkillsSh => Some(crate::dto::InstallMethod::SkillsSh),
-            SourceKind::Dotagents => Some(crate::dto::InstallMethod::Dotagents),
-            _ => None,
+            SourceKind::Plugin => {
+                if !target.plugins.is_empty() {
+                    let plugins = UpdatedElsewhere::Plugin(target.plugins.clone());
+                    elsewhere.insert(name.clone(), plugins);
+                }
+                continue;
+            }
+            SourceKind::SkillsSh => crate::dto::InstallMethod::SkillsSh,
+            SourceKind::Dotagents => crate::dto::InstallMethod::Dotagents,
+            _ => continue,
         };
         let scope = target
             .project_path
@@ -4777,33 +4752,9 @@ fn updated_elsewhere(
             .map_or(RootScope::Global, |project| {
                 RootScope::Project(crate::identity::ProjectRef(project))
             });
-        let how = how.or_else(|| {
-            crate::pack_action::cannot_update_reason(rt, method?, name, &scope)
-                .map(UpdatedElsewhere::Skipped)
-        });
-        elsewhere.extend(how.map(|how| (name.clone(), how)));
+        let why = crate::pack_action::cannot_update_reason(rt, method, name, &scope);
+        elsewhere.extend(why.map(|why| (name.clone(), UpdatedElsewhere::Skipped(why))));
     }
-    // `found` compares a named entry with the default branch, but an update by
-    // name installs what the entry's own tag or branch has.
-    let nothing_newer = |row: crate::dotagents_ledger::DotagentsSkill| {
-        let (repo, installed) = (row.github_repo?, row.installed_commit?);
-        let newest = commit_lookup
-            .latest_commit(&repo, &row.path, row.declared_ref.as_deref())
-            .ok()??
-            .sha;
-        let has_newest = newest == installed
-            || commit_lookup
-                .contains(&repo, &installed, &newest)
-                .unwrap_or(false);
-        has_newest.then_some((row.name, UpdatedElsewhere::Pinned))
-    };
-    let pinned = crate::skill_update_check::run_pooled_by(
-        crate::skill_update_check::GITHUB_POOL_SIZE,
-        on_tag_or_branch,
-        ctx.cancel.as_ref(),
-        nothing_newer,
-    );
-    elsewhere.extend(pinned.into_iter().flatten().flatten());
     elsewhere
 }
 
@@ -4882,7 +4833,7 @@ fn outdated_body(
         plugin_lookup,
     );
     ctx.checkpoint()?;
-    let updated_elsewhere = updated_elsewhere(rt, ctx, commit_lookup, &targets, &found);
+    let updated_elsewhere = updated_elsewhere(rt, &targets, &found);
     let mut result: BTreeMap<_, _> = found
         .into_iter()
         .map(|(name, (_, record))| (name, record))
@@ -8270,7 +8221,9 @@ pub use crate::pack_export::pack_export;
 /// per-skill link into the folder (any harness) is removed first, then the
 /// directory is renamed into `.agents/skills-parked`.
 pub fn park(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
-    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req, false))
+    rt.run(Operation::Park, ctx, || {
+        park_body(rt, ctx, req, false, None)
+    })
 }
 
 /// Resolves the caller's target and checks git before moving it. The scan,
@@ -8284,7 +8237,20 @@ pub fn park_with_git_warning(
         let req = ParkRequest {
             deployment_id: target()?,
         };
-        park_body(rt, ctx, &req, true)
+        park_body(rt, ctx, &req, true, None)
+    })
+}
+
+/// One item of a park batch: [`park_with_git_warning`] in the session the
+/// batch holds.
+fn park_in_batch(
+    rt: &Runtime,
+    ctx: &OpContext,
+    batch: &mut crate::ports::BatchSession,
+    deployment_id: DeploymentId,
+) -> Result<ParkOutcome, CoreError> {
+    rt.run(Operation::Park, ctx, || {
+        park_body(rt, ctx, &ParkRequest { deployment_id }, true, Some(batch))
     })
 }
 
@@ -8296,8 +8262,8 @@ pub fn park_batch(
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
     let (items, failure, not_tried) =
-        run_batch(rt, ctx, Operation::Park, &req.skills, |deployment_id| {
-            park_with_git_warning(rt, ctx, || Ok(deployment_id))
+        run_batch(rt, ctx, Operation::Park, &req.skills, |batch, id| {
+            park_in_batch(rt, ctx, batch, id)
         })?;
     Ok(crate::dto::BatchParkOutcome {
         items,
@@ -8312,10 +8278,13 @@ pub fn unpark_batch(
     ctx: &OpContext,
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
-    let (items, failure, not_tried) =
-        run_batch(rt, ctx, Operation::Unpark, &req.skills, |deployment_id| {
-            unpark(rt, ctx, &UnparkRequest { deployment_id })
-        })?;
+    let (items, failure, not_tried) = run_batch(
+        rt,
+        ctx,
+        Operation::Unpark,
+        &req.skills,
+        |_, deployment_id| unpark(rt, ctx, &UnparkRequest { deployment_id }),
+    )?;
     Ok(crate::dto::BatchUnparkOutcome {
         items,
         failure,
@@ -8330,7 +8299,7 @@ fn run_batch<T: Outcome>(
     ctx: &OpContext,
     operation: Operation,
     names: &[SkillName],
-    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<BatchProgress<T>, CoreError> {
     run_resolved_batch(
         rt,
@@ -8346,13 +8315,14 @@ fn run_batch<T: Outcome>(
 
 /// Runs `run` on each resolved copy in order, inside one operation trace.
 /// A failure after resolution keeps the earlier results and names the
-/// failed item and the items not tried.
+/// failed item and the items not tried. `run` gets the write session the
+/// items share; it opens when an item first asks for it.
 fn run_resolved_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
     resolve: impl FnOnce() -> Result<Vec<(SkillName, DeploymentId)>, CoreError>,
-    mut run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    mut run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<BatchProgress<T>, CoreError> {
     let mut items = Vec::new();
     let mut resolved = Vec::new();
@@ -8364,17 +8334,24 @@ fn run_resolved_batch<T: Outcome>(
     ctx.set_batch(Some(rt.ports.ids.next_event_id()));
     let result = rt.run(operation, ctx, || {
         resolved = resolve()?;
+        let mut batch = crate::ports::BatchSession::new(resolved.iter().map(|(_, id)| id));
+        let mut failure = None;
         for (index, (_, id)) in resolved.iter().enumerate() {
-            match run(id.clone()) {
+            match run(&mut batch, id.clone()) {
                 Ok(item) => items.push(item),
                 Err(error) => {
                     failed_item = Some(index);
-                    let changed = items.iter().any(Outcome::changed);
-                    return Err(error.after_batch_changes(changed));
+                    failure = Some(error);
+                    break;
                 }
             }
         }
-        Ok(BatchChanged(items.iter().any(Outcome::changed)))
+        batch.finish(rt, ctx, !items.is_empty());
+        let changed = items.iter().any(Outcome::changed);
+        match failure {
+            Some(error) => Err(error.after_batch_changes(changed)),
+            None => Ok(BatchChanged(changed)),
+        }
     });
     ctx.set_batch(None);
     match result {
@@ -8418,8 +8395,8 @@ pub(crate) fn park_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<TargetBatch<ParkOutcome>, CoreError> {
-    run_target_batch(rt, ctx, Operation::Park, targets, |id| {
-        park_with_git_warning(rt, ctx, || Ok(id))
+    run_target_batch(rt, ctx, Operation::Park, targets, |batch, id| {
+        park_in_batch(rt, ctx, batch, id)
     })
 }
 
@@ -8430,7 +8407,7 @@ pub(crate) fn unpark_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<TargetBatch<UnparkOutcome>, CoreError> {
-    run_target_batch(rt, ctx, Operation::Unpark, targets, |deployment_id| {
+    run_target_batch(rt, ctx, Operation::Unpark, targets, |_, deployment_id| {
         unpark(rt, ctx, &UnparkRequest { deployment_id })
     })
 }
@@ -8440,7 +8417,7 @@ fn run_target_batch<T: Outcome>(
     ctx: &OpContext,
     operation: Operation,
     targets: &[String],
-    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<TargetBatch<T>, CoreError> {
     let mut scanned = None;
     let mut resolved = Vec::new();
@@ -8866,12 +8843,13 @@ fn park_body(
     ctx: &OpContext,
     req: &ParkRequest,
     include_git_warning: bool,
+    batch: Option<&mut crate::ports::BatchSession>,
 ) -> Result<ParkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = crate::ports::MutationSession::begin_for_deployment(rt, ctx, &req.deployment_id);
+    let session = crate::ports::ItemSession::begin(rt, ctx, &req.deployment_id, batch);
     ctx.take_timing();
     let mut session = session?;
 
@@ -9070,9 +9048,13 @@ pub(crate) fn park_found_copy(
     let fs = rt.ports.fs.as_ref();
     // Before any row: a refusal here leaves no journal entry behind.
     let dotagents = crate::ops_park_dotagents::plan_park(rt, deployment, &skill.name)?;
+    // The scan can be older than this item: a batch scans once. Only a link
+    // that still leads to this folder comes down.
+    let here = fs.canonicalize(&deployment.path).ok();
     let links: Vec<PathBuf> = find_all_links(skill, &deployment.path, fs)
         .into_iter()
         .chain(find_independent_links(skill, deployment, fs))
+        .filter(|d| fs.canonicalize(&d.path).ok() == here)
         .map(|d| d.path.clone())
         .collect();
     let scoped_links = links
@@ -9155,6 +9137,8 @@ pub(crate) fn park_found_copy(
         backup_dir,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // `dotagents remove` rewrites files that every dotagents skill shares.
+    session.changed_other_skills |= dotagents.is_some();
 
     // What this attempt created, so a failed move leaves no empty key folder.
     let mut created_dirs: Vec<PathBuf> = Vec::new();
@@ -9777,6 +9761,8 @@ fn migrate_legacy_flat_copy(
         backup_dir: None,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // The copy that moves belongs to the skill named `top_level`.
+    session.changed_other_skills = true;
 
     // A skill named `universal` would move into itself, so it goes through a
     // sibling name. Every other name moves in one step, which leaves no

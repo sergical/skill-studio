@@ -524,3 +524,125 @@ pub(crate) fn registry_lease_root_for_test(root: PathBuf) -> RegistryLeaseRootOv
         thread_bound: std::marker::PhantomData,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_registry_with_a_saved_first_run_and_no_telemetry_key_reads_as_off_or_opts_the_user_in() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".agents")).unwrap();
+        std::fs::write(
+            tmp.path().join(".agents/skill-studio.json"),
+            r#"{"version":4,"write_version":0,"harnesses":{"kept":["claude-code"],"search_project_folders":false,"saved_at":"2026-09-28T00:00:00Z"}}"#,
+        )
+        .unwrap();
+
+        let reg = read_fork_registry(tmp.path()).unwrap();
+        assert!(
+            !reg.telemetry_enabled,
+            "an absent key must read as off - only the welcome screen or Settings may turn it on"
+        );
+    }
+
+    #[test]
+    fn a_saved_false_for_telemetry_survives_a_round_trip_or_names_the_dropped_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut reg = ForkRegistry {
+            telemetry_enabled: false,
+            ..ForkRegistry::default()
+        };
+        write_fork_registry(tmp.path(), &mut reg).unwrap();
+
+        let content =
+            std::fs::read_to_string(tmp.path().join(".agents/skill-studio.json")).unwrap();
+        assert!(
+            content.contains(r#""telemetry_enabled": false"#),
+            "a saved false must be written, not dropped by skip_serializing_if: {content}"
+        );
+
+        let reloaded = read_fork_registry(tmp.path()).unwrap();
+        assert!(
+            !reloaded.telemetry_enabled,
+            "a saved false must still read back as false after the round trip"
+        );
+    }
+
+    /// Flow: an rc build wrote `error_reporting_enabled: true` into
+    /// `~/.agents/skill-studio.json` before this rename. Expectation:
+    /// `migrate_rc_telemetry_key` reads that opt-in as `telemetry_enabled:
+    /// true`, and a subsequent write migrates the key rather than carrying
+    /// the old name forward.
+    #[test]
+    fn an_rc_registry_saved_under_error_reporting_enabled_still_reads_as_telemetry_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".agents")).unwrap();
+        std::fs::write(
+            tmp.path().join(".agents/skill-studio.json"),
+            r#"{"version":4,"write_version":0,"error_reporting_enabled":true}"#,
+        )
+        .unwrap();
+
+        let mut reg = read_fork_registry(tmp.path()).unwrap();
+        assert!(
+            reg.telemetry_enabled,
+            "an rc user's opt-in under the old key must not be lost by the rename"
+        );
+
+        write_fork_registry(tmp.path(), &mut reg).unwrap();
+        let content =
+            std::fs::read_to_string(tmp.path().join(".agents/skill-studio.json")).unwrap();
+        assert!(
+            content.contains(r#""telemetry_enabled": true"#)
+                && !content.contains("error_reporting_enabled"),
+            "a rewrite must migrate the key, not carry the old name forward"
+        );
+
+        // A later rc build could rewrite the file with both keys present -
+        // the new key it doesn't understand round-trips through `unknown`,
+        // and it writes its own `error_reporting_enabled` alongside it.
+        std::fs::write(
+            tmp.path().join(".agents/skill-studio.json"),
+            r#"{"version":4,"write_version":0,"telemetry_enabled":false,"error_reporting_enabled":true,"trials":{},"later_key":1}"#,
+        )
+        .unwrap();
+
+        let reg = read_fork_registry(tmp.path());
+        assert!(
+            reg.is_ok(),
+            "a file an rc build rewrote after this build must still read, not fail as malformed"
+        );
+        let mut reg = reg.unwrap();
+        assert!(
+            !reg.telemetry_enabled,
+            "when both keys exist the new key wins; an OR merge would reopen consent from the old key"
+        );
+        assert_eq!(
+            reg.unknown.keys().collect::<Vec<_>>(),
+            ["trials", "later_key"],
+            "dropping the old key must not reorder the other unknown keys"
+        );
+
+        write_fork_registry(tmp.path(), &mut reg).unwrap();
+        let content =
+            std::fs::read_to_string(tmp.path().join(".agents/skill-studio.json")).unwrap();
+        assert!(
+            !content.contains("error_reporting_enabled"),
+            "a rewrite must drop the old key even when both were present: {content}"
+        );
+
+        // An rc opt-out under the old key alone must stay off, not be
+        // replaced by a hard-coded true.
+        std::fs::write(
+            tmp.path().join(".agents/skill-studio.json"),
+            r#"{"version":4,"write_version":0,"error_reporting_enabled":false}"#,
+        )
+        .unwrap();
+        let reg = read_fork_registry(tmp.path()).unwrap();
+        assert!(
+            !reg.telemetry_enabled,
+            "an rc user's opt-out under the old key must read as off"
+        );
+    }
+}

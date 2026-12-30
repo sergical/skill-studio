@@ -515,3 +515,98 @@ pub async fn unfork_skill(
     })
     .await
 }
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    fn write_file(path: &Path, content: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, content).unwrap();
+    }
+
+    // ------------------------------------------------------------------
+    // Tarball extraction
+    // ------------------------------------------------------------------
+
+    #[test]
+    fn locate_extracted_skill_dir_finds_top_and_rejects_traversal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let extract_dir = tmp.path().join("extract");
+        let top = extract_dir.join("owner-repo-abc1234");
+        write_file(&top.join("skills/find-bugs/SKILL.md"), "body");
+        fs::create_dir_all(&extract_dir).unwrap();
+        // Build the extraction the way `tar -xzf` would leave it, by
+        // actually round-tripping through a real tarball built with the
+        // `tar` binary, so this test exercises the same tool the real
+        // implementation shells out to.
+        let build_dir = tmp.path().join("build");
+        write_file(
+            &build_dir.join("owner-repo-abc1234/skills/find-bugs/SKILL.md"),
+            "body",
+        );
+        let tarball = tmp.path().join("test.tar.gz");
+        let status = Command::new("tar")
+            .args([
+                "-czf",
+                &tarball.to_string_lossy(),
+                "-C",
+                &build_dir.to_string_lossy(),
+                "owner-repo-abc1234",
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        fs::create_dir_all(&extract_dir).unwrap();
+        let status = Command::new("tar")
+            .args([
+                "-xzf",
+                &tarball.to_string_lossy(),
+                "-C",
+                &extract_dir.to_string_lossy(),
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        let found = locate_extracted_skill_dir(&extract_dir, "skills/find-bugs").unwrap();
+        assert!(found.join("SKILL.md").exists());
+
+        let err = locate_extracted_skill_dir(&extract_dir, "../../etc").unwrap_err();
+        assert!(err.contains("outside") || err.contains("not found"));
+    }
+
+    fn extraction_with(files: &[(&str, &str)]) -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        for (relative, body) in files {
+            write_file(&tmp.path().join("owner-repo-abc1234").join(relative), body);
+        }
+        tmp
+    }
+
+    #[test]
+    fn locate_extracted_skill_dir_keeps_the_not_found_error_and_skips_node_modules_and_symlinks() {
+        let tmp = extraction_with(&[
+            ("node_modules/pkg/find-bugs/SKILL.md", "vendored"),
+            ("skills/other/SKILL.md", "body"),
+        ]);
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(
+            tmp.path().join("owner-repo-abc1234/skills/other"),
+            tmp.path().join("owner-repo-abc1234/skills/find-bugs"),
+        )
+        .unwrap();
+
+        let err = locate_extracted_skill_dir(tmp.path(), "find-bugs").unwrap_err();
+        assert_eq!(err, "find-bugs was not found in the fetched tarball");
+    }
+}
+
+#[cfg(test)]
+#[path = "skill_fork_traversal_tests.rs"]
+mod traversal_tests;

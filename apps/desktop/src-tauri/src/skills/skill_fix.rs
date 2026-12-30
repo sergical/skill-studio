@@ -82,3 +82,28 @@ pub async fn open_conflict_paths(
     })
     .await
 }
+
+#[cfg(test)]
+mod tests {
+
+    use super::*;
+
+    /// Row F5 (unit 3.7b review round 1): `open_conflict_paths` must not open
+    /// whatever path the webview sends - only a path inside an installed
+    /// skill's own snapshot, the same containment `open_skill_path`
+    /// (`commands.rs`) applies. Proves the refusal at the pure-helper level
+    /// `open_conflict_paths` itself delegates to.
+    #[test]
+    fn open_conflict_paths_refuses_a_path_outside_the_snapshot_or_names_the_escaping_path() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dep_dir = tmp.path().join("foo");
+        std::fs::create_dir_all(&dep_dir).expect("dep dir");
+        let outside = tmp.path().join("outside.md");
+        std::fs::write(&outside, "body").expect("write outside");
+
+        let snapshot = crate::skills::test_support::fixture_snapshot_owning(&dep_dir);
+
+        assert!(require_conflict_path_is_owned(Some(&snapshot), &outside).is_err());
+        assert!(require_conflict_path_is_owned(None, &outside).is_err());
+    }
+}

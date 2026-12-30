@@ -615,3 +615,54 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{is_openable_external_url, plan_new_window};
+    use tauri::webview::NewWindowResponse;
+
+    fn parse(url: &str) -> tauri::Url {
+        url.parse().expect("test URL parses")
+    }
+
+    // Flow: skill markdown, which is untrusted, contains a link with a
+    // local or custom scheme.
+    // Expectation: the click opens nothing.
+    // Failure: page content launches a local file or app handler.
+    #[test]
+    fn external_link_filter_refuses_file_javascript_and_custom_schemes() {
+        for url in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "vscode://file/etc/passwd",
+            "x-apple.systempreferences:com.apple.preference",
+            "data:text/html,hi",
+            "ftp://example.com/",
+        ] {
+            assert!(
+                !is_openable_external_url(&parse(url)),
+                "{url} must be refused"
+            );
+        }
+    }
+
+    // Flow: any new-window request (http, file:, javascript:) reaches the handler.
+    // Expectation: the webview is always told Deny; only the http URL is queued for `open`.
+    // Failure: Allow lets the webview open a window, or a local scheme reaches `open`.
+    #[test]
+    fn new_window_is_always_denied_and_only_web_urls_are_opened() {
+        let cases = [
+            ("https://skills.sh/a/b", Some("https://skills.sh/a/b")),
+            ("file:///etc/passwd", None),
+            ("javascript:alert(1)", None),
+        ];
+        for (url, expected) in cases {
+            let (to_open, response) = plan_new_window::<tauri::Wry>(&parse(url));
+            assert!(
+                matches!(response, NewWindowResponse::Deny),
+                "{url} must be denied"
+            );
+            assert_eq!(to_open.as_deref(), expected, "{url}");
+        }
+    }
+}

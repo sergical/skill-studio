@@ -159,6 +159,123 @@ mod tests {
 
     use super::*;
 
+    /// A minimal `SkillSnapshot` with one skill deployed at `dep_dir`, with
+    /// or without a plugin deployment, for `check_skill_md_write_allowed` tests.
+    fn fixture_snapshot(
+        dep_dir: &std::path::Path,
+        plugin: Option<super::super::skill_dto::PluginInfo>,
+    ) -> skill_refresh::SkillSnapshot {
+        use super::super::skill_dto::{Deployment, InstalledSkill};
+        use super::super::SourceKind;
+        use chrono::Utc;
+        use skill_studio_core::skill_uses::InvocationHeatmap;
+        use std::collections::BTreeMap;
+
+        skill_refresh::SkillSnapshot {
+            revision: 0,
+            skills_revision: 0,
+            skills: vec![InstalledSkill {
+                name: "foo".to_string(),
+                source: "manual".to_string(),
+                source_type: "manual".to_string(),
+                source_url: None,
+                skill_path: None,
+                installed_at: Utc::now().to_rfc3339(),
+                updated_at: None,
+                has_update: false,
+                update_owner_ids: Vec::new(),
+                update_owners: Vec::new(),
+                update_commit: None,
+                update_commit_at: None,
+                source_kind: if plugin.is_some() {
+                    SourceKind::Plugin
+                } else {
+                    SourceKind::Manual
+                },
+                exceptions: Vec::new(),
+                deployments: vec![Deployment {
+                    agent: "Claude Code".to_string(),
+                    scope: "project".to_string(),
+                    path: dep_dir.to_string_lossy().to_string(),
+                    is_symlink: false,
+                    plugin,
+                    ..Default::default()
+                }],
+                has_spec: false,
+                description: None,
+                spec_violations: Vec::new(),
+                skill_md_tokens: 0,
+                description_tokens: 0,
+                folder_bytes: 0,
+                file_count: 0,
+                content_hash: String::new(),
+                content_hashes: Vec::new(),
+                modified_at: None,
+                frontmatter_fields: BTreeMap::new(),
+                folder_truncated: false,
+                fork: None,
+                parked: false,
+                parked_at: None,
+                invocation: super::super::frontmatter::InvocationPolicy::Both,
+                health: Default::default(),
+            }],
+            projects: Vec::new(),
+            invocations: Vec::new(),
+            agents_with_history: None,
+            history_status: Default::default(),
+            heatmap: InvocationHeatmap::default(),
+            scanned_at: Utc::now().to_rfc3339(),
+            update_check: Default::default(),
+            opencode_config_kind: None,
+            scan_partial: false,
+            scan_observations: Vec::new(),
+            unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn write_refused_for_non_owned_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dep_dir = tmp.path().join("foo");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        std::fs::write(dep_dir.join("SKILL.md"), "original").unwrap();
+        let outside = tmp.path().join("outside").join("SKILL.md");
+        std::fs::create_dir_all(outside.parent().unwrap()).unwrap();
+        std::fs::write(&outside, "original").unwrap();
+
+        let snapshot = fixture_snapshot(&dep_dir, None);
+
+        let err = check_skill_md_write_allowed(Some(&snapshot), &outside).unwrap_err();
+        assert!(err.contains("not an installed skill"));
+    }
+
+    /// Flow: the detail page opens an installed skill's SKILL.md.
+    /// Expectation: the file's text comes back; a path outside the snapshot
+    /// is refused with the "not an installed skill" error.
+    /// A failure here means the viewer shows the wrong text or reads any file.
+    #[test]
+    fn read_installed_skill_md_returns_the_file_and_refuses_paths_outside_the_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dep_dir = tmp.path().join("foo");
+        std::fs::create_dir_all(&dep_dir).unwrap();
+        let skill_md = dep_dir.join("SKILL.md");
+        std::fs::write(&skill_md, "---\nname: foo\n---\nbody").unwrap();
+        let outside_dir = tmp.path().join("other");
+        std::fs::create_dir_all(&outside_dir).unwrap();
+        let outside = outside_dir.join("SKILL.md");
+        std::fs::write(&outside, "secret").unwrap();
+        let snapshot = fixture_snapshot(&dep_dir, None);
+
+        let body =
+            read_skill_md_for_snapshot(Some(&snapshot), &skill_md.to_string_lossy()).unwrap();
+        assert_eq!(body, "---\nname: foo\n---\nbody");
+
+        let err =
+            read_skill_md_for_snapshot(Some(&snapshot), &outside.to_string_lossy()).unwrap_err();
+        assert!(err.contains("Path is not an installed skill"), "{err}");
+    }
+
     /// `update_for_a_project_owner_does_not_write_a_global_legacy_record_or_names_the_borrowed_state`
     /// (N2, review round 3): the round-2 `clear_owner_after_update` fell
     /// back to `legacy_skills[skill_name]` for *any* owner with no `owners`
@@ -675,11 +792,9 @@ pub fn set_preferred_editor(app_name: Option<String>) -> Result<(), String> {
 /// Resolves one target's deployment into the `UpdateRequest`
 /// `skill_studio_core::ops::update` needs: `method`/`scope` from the
 /// deployment, and - `Dotagents` only - `source`/`ref_pin` from the
-/// matching ownership ledger entry. `ops::update`'s own argv builder
-/// (`ops_update::update_cli_args_and_cwd`) takes an already-resolved
-/// `ref_pin`; resolving a `declared_ref` ledger entry to a commit stays the
-/// caller's job (see `ops_update`'s module doc), the same lookup the old
-/// `update_skill` body ran before shelling out itself. Takes a bare
+/// matching ownership ledger entry. The core says which entry's pin an update
+/// moves (`DotagentsSkill::update_moves_pin`); the commit it moves to is the
+/// newest one the app's update check found. Takes a bare
 /// `app_data` path rather than a `tauri::AppHandle` (N3, review round 1) -
 /// the only thing it ever needed off the handle - so a table test over the
 /// three desktop-owned preconditions below can call it without a running
@@ -717,9 +832,8 @@ pub(super) fn build_update_request(
             let project_paths: Vec<PathBuf> = snapshot.projects.iter().map(Into::into).collect();
             let ledgers = super::skill_ownership::load_ownership_ledgers(&home, &project_paths);
             let entry = skill_lifecycle::dotagents_update_entry(&ledgers, deployment, &skill.name)?;
-            // A wildcard member has no `ref` of its own: `dotagents install`
-            // fetches it from its wildcard's `ref`.
-            let ref_pin = if entry.has_manifest_row && entry.declared_ref.is_some() {
+            // The core's one rule: only a row's own commit pin moves.
+            let ref_pin = if entry.update_moves_pin() {
                 let store = skill_update_check::read_update_check_store(app_data);
                 let owner_id = deployment.owner_id.as_deref().ok_or_else(|| {
                     ErrorEntry::new(

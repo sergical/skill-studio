@@ -305,3 +305,72 @@ pub fn update_plugin_without_refresh_with(
 ) -> Result<PluginUpdateResult, String> {
     update_plugin_inner(runner, plugin_id, scope, project_path, false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct FakeRunner {
+        calls: Mutex<Vec<(String, Vec<String>)>>,
+        cwds: Mutex<Vec<Option<PathBuf>>>,
+        fail: Option<String>,
+        stdout: String,
+    }
+
+    impl CommandRunner for FakeRunner {
+        fn run(&self, program: &str, args: &[String], cwd: Option<&Path>) -> Result<(), String> {
+            self.cwds.lock().unwrap().push(cwd.map(Path::to_path_buf));
+            self.calls
+                .lock()
+                .unwrap()
+                .push((program.to_string(), args.to_vec()));
+            match &self.fail {
+                Some(err) => Err(err.clone()),
+                None => Ok(()),
+            }
+        }
+
+        fn run_output(
+            &self,
+            program: &str,
+            args: &[String],
+            cwd: Option<&Path>,
+        ) -> Result<Vec<u8>, String> {
+            self.run(program, args, cwd)?;
+            Ok(self.stdout.clone().into_bytes())
+        }
+    }
+
+    #[test]
+    fn invalid_plugin_id_is_rejected_without_running_anything() {
+        let runner = FakeRunner::default();
+        let err = set_plugin_enabled_with(&runner, "not-a-plugin-id", true).unwrap_err();
+        assert!(err.contains("plugin"));
+        assert!(runner.calls.lock().unwrap().is_empty());
+
+        let err = uninstall_plugin_with(&runner, "codex@").unwrap_err();
+        assert!(err.contains("plugin"));
+        assert!(runner.calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn update_with_an_invalid_plugin_id_runs_nothing() {
+        let runner = FakeRunner::default();
+        let err = update_plugin_with(&runner, "codex@", "user", None).unwrap_err();
+        assert!(err.contains("plugin"));
+        assert!(runner.calls.lock().unwrap().is_empty());
+    }
+
+    /// Flow: a plugin id whose marketplace half looks like a flag.
+    /// Expect: rejected before `claude plugin marketplace update` sees it.
+    /// Fails if: `-h` reaches the CLI as an option instead of a name.
+    #[test]
+    fn update_with_a_flag_like_marketplace_runs_nothing() {
+        let runner = FakeRunner::default();
+        assert!(update_plugin_with(&runner, "codex@-h", "user", None).is_err());
+        assert!(runner.calls.lock().unwrap().is_empty());
+    }
+}

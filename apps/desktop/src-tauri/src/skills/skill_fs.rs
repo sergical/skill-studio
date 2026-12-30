@@ -89,3 +89,32 @@ fn copy_file_with_check(
         )
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn copies_files_and_skips_symlinks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src");
+        fs::create_dir_all(src.join("sub")).unwrap();
+        fs::write(src.join("SKILL.md"), "hello").unwrap();
+        fs::write(src.join("sub/file.txt"), "world").unwrap();
+        #[cfg(unix)]
+        symlink("SKILL.md", src.join("link.md")).unwrap();
+
+        let dst = tmp.path().join("dst");
+        copy_dir_all(&src, &dst).unwrap();
+
+        assert_eq!(fs::read_to_string(dst.join("SKILL.md")).unwrap(), "hello");
+        assert_eq!(
+            fs::read_to_string(dst.join("sub/file.txt")).unwrap(),
+            "world"
+        );
+        assert!(!dst.join("link.md").exists());
+    }
+}

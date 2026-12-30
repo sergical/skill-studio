@@ -642,5 +642,36 @@ async fn send_skill_details<T: serde::de::DeserializeOwned>(
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Flow: build the details URL for a normal skill and for names that try
+    /// to add path levels.
+    /// Expectation: the path is exactly base + skills + owner + repo + skill;
+    /// a segment carrying a slash or dot-dot is encoded or refused, never a
+    /// different path.
+    /// A failure here means a crafted skill name can reach another repo's page.
+    #[test]
+    fn skill_details_url_has_exactly_the_four_segments() {
+        let access = SkillsShAccess::Server {
+            base_url: "http://127.0.0.1:8787/api/v1".to_string(),
+        };
+
+        let url = skill_details_url(&access, &["obra", "write-tests", "tdd"]).unwrap();
+        let segments: Vec<&str> = url.path_segments().unwrap().collect();
+        assert_eq!(
+            segments,
+            ["api", "v1", "skills", "obra", "write-tests", "tdd"]
+        );
+
+        for hostile in ["..", "a/b", "%2e%2e/%2e%2e/x/y/z"] {
+            if let Ok(url) = skill_details_url(&access, &["obra", "write-tests", hostile]) {
+                assert_eq!(url.path_segments().unwrap().count(), 6, "{url}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 #[path = "api_url_properties.rs"]
 mod url_properties;

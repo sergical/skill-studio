@@ -461,3 +461,47 @@ pub fn open_paths_in_editor(home: &Path, paths: &[PathBuf]) -> Result<(), String
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_launch_script_escapes_the_folder_target_and_command() {
+        let folder = Path::new("/Users/me/My Skills/it's mine");
+        let script = terminal_launch_script(folder, "sub's dir/$(x).md", "code --wait");
+        assert!(script.contains("cd -- '/Users/me/My Skills/it'\\''s mine' || exit 1"));
+        assert!(script.contains("ED='code --wait'"));
+        assert!(script.starts_with("#!/bin/sh\n"));
+        // The target lives in its own single-quoted variable, referenced as
+        // `"$T"` rather than interpolated straight into the `eval` string -
+        // otherwise a `$(...)` or backtick in a file name would expand before
+        // `eval` runs.
+        assert!(script.contains("T='sub'\\''s dir/$(x).md'"));
+        assert!(script.contains("eval \"exec $ED \\\"$T\\\"\""));
+        // The literal `$(x)` must appear only inside the single-quoted `T='…'`
+        // assignment, never inside the `eval` line itself.
+        let eval_line = script
+            .lines()
+            .find(|line| line.starts_with("eval "))
+            .expect("eval line");
+        assert!(!eval_line.contains("$(x)"));
+    }
+
+    /// Both conflicting paths land in one `eval`, each in its own quoted
+    /// variable - so opening two copies side by side never merges their
+    /// contents into a single shell argument.
+    #[test]
+    fn terminal_launch_script_multi_hands_both_paths_to_one_eval() {
+        let paths = vec![
+            PathBuf::from("/Users/me/skills/claude-copy/SKILL.md"),
+            PathBuf::from("/Users/me/skills/codex-copy/SKILL.md"),
+        ];
+        let script = terminal_launch_script_multi(&paths, "nvim -p");
+        assert!(script.starts_with("#!/bin/sh\n"));
+        assert!(script.contains("ED='nvim -p'"));
+        assert!(script.contains("T0='/Users/me/skills/claude-copy/SKILL.md'"));
+        assert!(script.contains("T1='/Users/me/skills/codex-copy/SKILL.md'"));
+        assert!(script.contains("eval \"exec $ED \\\"$T0\\\" \\\"$T1\\\"\""));
+    }
+}

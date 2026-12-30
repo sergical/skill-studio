@@ -510,11 +510,27 @@ fn is_auth_failure(message: &str) -> bool {
 }
 
 /// For each distinct source repo among `candidates`, find forks whose original
-/// has commits the fork lacks, on `pool_size` workers. A repo that no longer exists loses its record. Any other failure
+/// has commits the fork lacks, on a small worker pool. A repo that no longer exists loses its record. Any other failure
 /// keeps the record from `previous` (if any), so a rate limit neither hides nor
 /// invents a note. After an auth failure or a second timeout the remaining repos are
 /// not asked and also keep their previous records. Repos no longer among
 /// `candidates` are dropped. Keyed by `normalize_repo_key`.
+#[cfg(test)]
+fn find_upstream_ahead(
+    candidates: &[ForkCandidate],
+    lookup: &dyn ForkLookup,
+    previous: &BTreeMap<String, UpstreamAhead>,
+) -> BTreeMap<String, UpstreamAhead> {
+    find_upstream_ahead_with_pool(
+        candidates,
+        lookup,
+        previous,
+        LOOKUP_POOL_SIZE,
+        &mut Vec::new(),
+    )
+}
+
+/// `find_upstream_ahead` on `pool_size` workers.
 fn find_upstream_ahead_with_pool(
     candidates: &[ForkCandidate],
     lookup: &dyn ForkLookup,
@@ -1401,6 +1417,7 @@ pub fn spawn_update_check_loop(app: AppHandle) {
 mod tests {
     use super::*;
     use std::fs;
+    use std::sync::Mutex as StdMutex;
 
     use skill_studio_core::skill_update_check::{
         CommitInfo, CommitLookup as CoreCommitLookup, SourceTreeLookup,
@@ -1623,4 +1640,132 @@ mod tests {
     }
 
     // --- fork note: the original repo is ahead of the fork ----------------
+
+    /// Fake `ForkLookup`: `repos` answers `repo_info`, `behind` answers the
+    /// compare; every call is recorded so tests can assert what was (not) asked.
+    struct FakeForkLookup {
+        repos: HashMap<String, Result<RepoForkInfo, String>>,
+        behind: HashMap<String, u32>,
+        /// Branch tip SHA per fork repo; unlisted repos share one default tip.
+        tips: HashMap<String, String>,
+        /// Behind count per head SHA, taking precedence over `behind`.
+        behind_by_tip: HashMap<String, u32>,
+        info_calls: StdMutex<Vec<String>>,
+        compare_calls: StdMutex<Vec<String>>,
+    }
+
+    impl FakeForkLookup {
+        fn new() -> Self {
+            Self {
+                repos: HashMap::new(),
+                behind: HashMap::new(),
+                tips: HashMap::new(),
+                behind_by_tip: HashMap::new(),
+                info_calls: StdMutex::new(Vec::new()),
+                compare_calls: StdMutex::new(Vec::new()),
+            }
+        }
+
+        fn fork(mut self, repo: &str, parent: &str, behind_by: u32) -> Self {
+            self.repos.insert(
+                repo.to_string(),
+                Ok(RepoForkInfo {
+                    default_branch: "main".to_string(),
+                    parent: Some(ForkParent {
+                        full_name: parent.to_string(),
+                        default_branch: "main".to_string(),
+                    }),
+                }),
+            );
+            self.behind.insert(parent.to_string(), behind_by);
+            self
+        }
+    }
+
+    impl ForkLookup for FakeForkLookup {
+        fn repo_info(&self, repo: &str) -> Result<RepoForkInfo, String> {
+            self.info_calls.lock().unwrap().push(repo.to_string());
+            self.repos
+                .get(repo)
+                .cloned()
+                .unwrap_or_else(|| Err(format!("{repo}: HTTP 404")))
+        }
+
+        fn branch_tip(&self, repo: &str, _branch: &str) -> Result<String, String> {
+            Ok(self
+                .tips
+                .get(repo)
+                .cloned()
+                .unwrap_or_else(|| "a".repeat(40)))
+        }
+
+        fn commits_behind(
+            &self,
+            base_repo: &str,
+            _base_branch: &str,
+            head_sha: &str,
+        ) -> Result<u32, String> {
+            self.compare_calls
+                .lock()
+                .unwrap()
+                .push(base_repo.to_string());
+            Ok(self
+                .behind_by_tip
+                .get(head_sha)
+                .or_else(|| self.behind.get(base_repo))
+                .copied()
+                .unwrap_or(0))
+        }
+    }
+
+    fn repo_candidate(name: &str, repo: &str) -> ForkCandidate {
+        ForkCandidate {
+            owner_id: format!("owner:v1/global/{name}"),
+            repo: repo.to_string(),
+        }
+    }
+
+    #[test]
+    fn an_invalid_owner_or_branch_is_skipped_without_a_call() {
+        let lookup = FakeForkLookup::new();
+        let found = find_upstream_ahead(
+            &[
+                repo_candidate("a", "bad owner/repo"),
+                repo_candidate("b", "me/re?po"),
+            ],
+            &lookup,
+            &BTreeMap::new(),
+        );
+        assert!(found.is_empty());
+        assert!(lookup.info_calls.lock().unwrap().is_empty());
+
+        let mut bad_branch = FakeForkLookup::new().fork("me/fork", "them/orig", 5);
+        bad_branch.repos.insert(
+            "me/fork".to_string(),
+            Ok(RepoForkInfo {
+                default_branch: "main?x=1".to_string(),
+                parent: Some(ForkParent {
+                    full_name: "them/orig".to_string(),
+                    default_branch: "main".to_string(),
+                }),
+            }),
+        );
+        let found = find_upstream_ahead(
+            &[repo_candidate("a", "me/fork")],
+            &bad_branch,
+            &BTreeMap::new(),
+        );
+        assert!(found.is_empty());
+        assert!(bad_branch.compare_calls.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_branch_tip_that_is_not_a_commit_sha_is_a_failed_lookup() {
+        let mut lookup = FakeForkLookup::new().fork("me/fork", "them/orig", 5);
+        lookup
+            .tips
+            .insert("me/fork".to_string(), "main".to_string());
+        assert!(upstream_ahead_for_repo("me/fork", &lookup).is_err());
+        assert!(lookup.compare_calls.lock().unwrap().is_empty());
+    }
 }

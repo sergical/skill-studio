@@ -347,6 +347,113 @@ ln -s ../../.agents/skills/team-onboarding .claude/skills/team-onboarding
     assert!(!link.is_symlink());
 }
 
+/// `agents.toml` pins `deploy` to the commit an update in the app left, and
+/// the source has a newer one. `update deploy` says which commit the pin moves
+/// to before it runs, then moves it and installs the newer files. The Git
+/// source and the surface calls are real; the stand-in for `dotagents install`
+/// installs what `ref` names, as dotagents does.
+fn update_moves_commit_pin(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let home = f.home.path();
+    let upstream = home.join("upstream");
+    let package = upstream.join("skills/deploy");
+    let (bin, agents) = (home.join("bin"), home.join(".agents"));
+    for dir in [&package, &bin, &agents.join("skills/deploy")] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let commit = |body: &str| {
+        std::fs::write(package.join("SKILL.md"), Fixture::md("deploy", body)).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["add", "."],
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                body,
+            ],
+        ] {
+            let git = Command::new("git")
+                .current_dir(&upstream)
+                .args(args)
+                .status();
+            assert!(git.unwrap().success());
+        }
+        let head = Command::new("git")
+            .current_dir(&upstream)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8(head.stdout).unwrap().trim().to_owned()
+    };
+    let installed = commit("Installed");
+    let manifest_path = agents.join("agents.toml");
+    let manifest = format!(
+        "[[skills]]\nname = \"deploy\"\nsource = \"fixture/pack\"\nref = \"{installed}\"\n"
+    );
+    std::fs::write(&manifest_path, &manifest).unwrap();
+    std::fs::write(
+        agents.join("agents.lock"),
+        format!("[skills.deploy]\nsource = \"fixture/pack\"\nresolved_commit = \"{installed}\"\nresolved_path = \"skills/deploy\"\n"),
+    )
+    .unwrap();
+    std::fs::write(f.path("deploy"), Fixture::md("deploy", "Installed")).unwrap();
+    let newest = commit("Newest");
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[url \"file://{}\"]\n    insteadOf = https://github.com/fixture/pack.git\n",
+            upstream.display()
+        ),
+    )
+    .unwrap();
+    let install = r#"#!/bin/sh
+set -eu
+cd "$HOME/.agents"
+case " $* " in *" install "*) ;; *) exit 1 ;; esac
+ref=$(sed -n 's/^ref = "\(.*\)"$/\1/p' agents.toml)
+git -C "$HOME/upstream" show "$ref:skills/deploy/SKILL.md" > skills/deploy/SKILL.md
+printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_commit = "%s"\nresolved_path = "skills/deploy"\n' "$ref" > agents.lock
+"#;
+    for (name, content) in [("npx", install), ("node", "#!/bin/sh\necho v22.20.0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, content).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let update = |dry_run: bool| {
+        let args: &[&str] = if dry_run {
+            &["update", "deploy", "--dry-run"]
+        } else {
+            &["update", "deploy"]
+        };
+        let request = json!({"skills":["deploy"],"dry_run":dry_run});
+        let answer = f.raw_with_env(args, "update", "pack_update", &request, &env);
+        let told = match f.surface {
+            Surface::Cli => answer["data"]["summary"].to_string(),
+            Surface::Mcp => answer["warnings"].to_string(),
+        };
+        let names = |commit: &str| told.contains(&commit[..7]);
+        assert!(names(&installed) && names(&newest), "{answer}");
+    };
+
+    update(true);
+    assert_eq!(std::fs::read_to_string(&manifest_path).unwrap(), manifest);
+    update(false);
+    assert_eq!(
+        std::fs::read_to_string(&manifest_path).unwrap(),
+        manifest.replace(&installed, &newest)
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.path("deploy")).unwrap(),
+        Fixture::md("deploy", "Newest")
+    );
+}
+
 /// The fake install tool owns the manifest and can delete the entire live folder, as
 /// dotagents does. The Git remote, disk, registry, journal and surface calls are real.
 fn fork_and_restore(f: &Fixture, flow: &str) {
@@ -1069,6 +1176,9 @@ fn exercise(flow: &str, surface: Surface) {
     }
     if flow == "Share an installed pack" {
         return share_installed_pack(&f);
+    }
+    if flow == "Update a skill pinned to a commit" {
+        return update_moves_commit_pin(&f);
     }
     if flow == "Restore npm pack skills" {
         return restore_npm_pack(&f);
@@ -1898,6 +2008,7 @@ executable_coverage! {
     "Install" => (cli_install_writes_gamma_or_names_the_missing_bytes, mcp_install_writes_gamma_or_names_the_missing_bytes),
     "Update one" => (cli_update_replaces_gamma_bytes_or_names_the_stale_copy, mcp_update_replaces_gamma_bytes_or_names_the_stale_copy),
     "Update all" => (cli_update_all_replaces_each_copy_or_names_the_stale_skill, mcp_update_all_replaces_each_copy_or_names_the_stale_skill),
+    "Update a skill pinned to a commit" => (cli_update_moves_a_commit_pin_and_installs_the_newest_files, mcp_update_moves_a_commit_pin_and_installs_the_newest_files),
     "Park / unpark" => (cli_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path, mcp_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path),
     "Park for every agent" => (cli_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path, mcp_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path),
     "Turn off for one agent" => (cli_agent_off_changes_only_its_settings_or_names_the_moved_skill, mcp_agent_off_changes_only_its_settings_or_names_the_moved_skill),

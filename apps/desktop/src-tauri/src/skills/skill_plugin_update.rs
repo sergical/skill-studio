@@ -553,3 +553,139 @@ pub fn require_plugin_install(
         Err("This plugin install was not found.".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::fs;
+
+    fn remote(sha: Option<&str>) -> RemoteSource {
+        RemoteSource {
+            url: "https://github.com/getsentry/sentry-for-claude".to_string(),
+            path: None,
+            sha: sha.map(str::to_string),
+            git_ref: None,
+        }
+    }
+
+    #[test]
+    fn unsafe_or_unpinned_remote_sources_build_no_gh_call() {
+        let base = remote(Some("abcd"));
+        assert!(gh_manifest_api_path(&base).is_some());
+        let with = |edit: &dyn Fn(&mut RemoteSource)| {
+            let mut source = base.clone();
+            edit(&mut source);
+            gh_manifest_api_path(&source)
+        };
+        assert_eq!(with(&|s| s.sha = None), None);
+        assert_eq!(with(&|s| s.sha = Some("abc;rm".to_string())), None);
+        assert_eq!(with(&|s| s.path = Some("../etc".to_string())), None);
+        assert_eq!(with(&|s| s.path = Some("a/../b".to_string())), None);
+        assert_eq!(with(&|s| s.path = Some("a b".to_string())), None);
+        assert_eq!(
+            with(&|s| s.url = "https://gitlab.com/o/r".to_string()),
+            None
+        );
+        assert_eq!(
+            with(&|s| s.url = "https://github.com/../r".to_string()),
+            None
+        );
+        assert_eq!(
+            with(&|s| s.url = "https://github.com/o/r?x=1".to_string()),
+            None
+        );
+    }
+
+    /// Flow: a marketplace entry's relative source walks out of the
+    /// marketplace folder, by `..` or by a symlink.
+    /// Expectation: the manifest outside is never read (Unknown).
+    #[test]
+    fn a_relative_source_that_escapes_the_marketplace_is_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let market = dir.path().join("market");
+        fs::create_dir_all(&market).unwrap();
+        let outside = dir.path().join("outside/.claude-plugin");
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("plugin.json"), r#"{"version":"6.6.6"}"#).unwrap();
+
+        assert_eq!(
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                &market,
+                "../outside"
+            ),
+            ManifestVersion::Unknown
+        );
+        assert_eq!(
+            skill_studio_core::plugin_release::local_manifest_version(
+                &skill_studio_host::RealFs,
+                &market,
+                dir.path().join("outside").to_str().unwrap()
+            ),
+            ManifestVersion::Unknown
+        );
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("outside"), market.join("link")).unwrap();
+            assert_eq!(
+                skill_studio_core::plugin_release::local_manifest_version(
+                    &skill_studio_host::RealFs,
+                    &market,
+                    "./link"
+                ),
+                ManifestVersion::Unknown
+            );
+        }
+    }
+
+    fn write_fixture(home: &Path, installed: &str, marketplace: Option<&str>) {
+        let plugins = home.join(".claude/plugins");
+        fs::create_dir_all(&plugins).unwrap();
+        fs::write(plugins.join("installed_plugins.json"), installed).unwrap();
+        if let Some(body) = marketplace {
+            let dir = plugins.join("marketplaces/claude-plugins-official/.claude-plugin");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join("marketplace.json"), body).unwrap();
+        }
+    }
+
+    fn write_manifest(home: &Path, relative: &str, body: &str) {
+        let dir = home
+            .join(".claude/plugins/marketplaces/claude-plugins-official")
+            .join(relative)
+            .join(".claude-plugin");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("plugin.json"), body).unwrap();
+    }
+
+    /// Flow: the marketplace sets `metadata.pluginRoot` and lists a bare name.
+    /// Expectation: the manifest is read under the root; an escaping root is
+    /// still rejected. A failure means those plugins never report updates.
+    #[test]
+    fn plugin_root_is_prepended_to_bare_relative_sources() {
+        let body = r#"{"metadata":{"pluginRoot":"./plugins"},"plugins":[
+            {"name":"fmt","source":"formatter"},
+            {"name":"dot","source":"./other"},
+            {"name":"up","source":"../escape"}]}"#;
+        let source = |name| marketplace_release(body, name).unwrap().source;
+        assert_eq!(
+            source("fmt"),
+            PluginSource::Relative("./plugins/formatter".to_string())
+        );
+        assert_eq!(source("dot"), PluginSource::Relative("./other".to_string()));
+
+        let home = tempfile::tempdir().unwrap();
+        write_fixture(
+            home.path(),
+            r#"{"plugins":{
+                "fmt@claude-plugins-official":[{"scope":"user","version":"1.0.0"}],
+                "up@claude-plugins-official":[{"scope":"user","version":"1.0.0"}]}}"#,
+            Some(body),
+        );
+        write_manifest(home.path(), "plugins/formatter", r#"{"version":"1.1.0"}"#);
+        let updates = read_plugin_updates(home.path(), &[], &PluginVersionCache::default());
+        assert!(updates.contains_key("fmt@claude-plugins-official"));
+        assert!(!updates.contains_key("up@claude-plugins-official"));
+    }
+}

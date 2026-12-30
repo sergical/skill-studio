@@ -991,3 +991,284 @@ pub async fn confirm_add_skill_trust(
     )
     .await
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::skills::github_lookup::CommitLookup;
+    use crate::skills::skill_deployment::SkillDestination;
+    use crate::skills::skill_dto::{InstallScope, ParsedSkillSource, ParsedSkillSourceKind};
+    use crate::skills::skill_fork::UpstreamFetch;
+    use skill_studio_core::harness::HarnessCatalog;
+    use skill_studio_core::ports::Ports;
+    use skill_studio_core::RuntimeScope;
+
+    use std::sync::Barrier;
+    use std::thread;
+
+    // Unit 3.5c removed 8 tests along with the mechanics they exercised,
+    // none of which survive `ops::install` owning the actual write:
+    // `start_returns_before_blocked_runner_finishes` (no shelled-out
+    // `CommandRunner` to block on anymore - `ops::install` itself is the
+    // blocking call); `partial_batch_collects_affected_names` (the
+    // before/after directory-listing diff it tested, `affected_skill_names`,
+    // is gone - `ops::install`'s own result names are now the source of
+    // truth); `timeout_without_mutation_is_timed_out`,
+    // `stored_operation_deadline_stops_copy_before_lookup_or_mutation`,
+    // `cancellation_after_committed_install_is_reported_completed`, and
+    // `timeout_after_in_place_change_reports_partial_failure` (the stored
+    // per-operation deadline and mid-run cancel/timeout classification are
+    // gone - `run_operation_body` only ever checks `cancel` once, before any
+    // work starts; see its own doc comment); `cancel_during_fake_fetch_...`
+    // (fetch-time cancellation via `AddOperationControl` is gone -
+    // `open_batch_snapshot` no longer threads a control token); and
+    // `trusted_retry_uses_the_same_request` (asserting a real post-trust
+    // Dotagents install would need a working core-level GitHub port this
+    // adapter's own fakes don't reach - `needs_trust_retry_succeeds_before_expiry`
+    // below still covers the retry event shape). See
+    // `issue-3.5c-followup-a.md` for the cancellation/timeout follow-up.
+
+    fn test_runtime(home: &Path) -> Runtime {
+        let lease_root = home.join("leases");
+        let catalog = Arc::new(HarnessCatalog::builtin());
+        let scope = RuntimeScope::fixture(home.to_path_buf());
+        let db_path = scope.history_root.join("events.sqlite3");
+        let ports: Ports =
+            skill_studio_host::default_ports_with_history(lease_root, catalog, db_path);
+        Runtime::new(&scope, ports).unwrap()
+    }
+
+    struct NeverFetch;
+    impl UpstreamFetch for NeverFetch {
+        fn fetch_skill_dir(&self, _: &str, _: &str, _: &str, _: &Path) -> Result<(), String> {
+            panic!("fetch should not have been called");
+        }
+    }
+    struct NeverLookup;
+    impl CommitLookup for NeverLookup {
+        fn latest_commit(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<Option<(String, String)>, String> {
+            panic!("lookup should not have been called");
+        }
+    }
+
+    fn github(repo: &str, name: &str) -> ParsedSkillSource {
+        ParsedSkillSource {
+            kind: ParsedSkillSourceKind::Github,
+            repo: Some(repo.to_string()),
+            path: None,
+            git_ref: None,
+            skill_name: Some(name.to_string()),
+            url: None,
+            local_path: None,
+        }
+    }
+
+    fn single_request(repo: &str, name: &str, method: AddMethod) -> AddSkillRequest {
+        AddSkillRequest {
+            source: github(repo, name),
+            method,
+            destination: SkillDestination::Universal,
+            agents: vec![],
+            link_mode: skill_studio_core::dto::InstallLinkMode::Link,
+            scope: InstallScope::Global,
+            project_path: None,
+        }
+    }
+
+    /// `run_operation_body`'s Dotagents path never even reaches `fetch`/
+    /// `lookup` before the trust check: `ops::install`'s own trust gate
+    /// (see `skill_install.rs`) runs before any filesystem or network work,
+    /// so `NeverFetch`/`NeverLookup` proves nothing was reached that
+    /// shouldn't have been.
+    #[test]
+    fn untrusted_kcd_skills_pauses_for_explicit_trust() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AddSkillOperationState::default();
+        state
+            .begin(
+                "op-trust".to_string(),
+                AddSkillOperationKind::Single(single_request(
+                    "kentcdodds/kcd-skills",
+                    "visual-recap",
+                    AddMethod::Dotagents,
+                )),
+                None,
+            )
+            .unwrap();
+        let rt = test_runtime(tmp.path());
+        run_operation_body(
+            None,
+            &state,
+            "op-trust",
+            || Ok(rt),
+            &NeverFetch,
+            &NeverLookup,
+        );
+        let status = state.snapshot("op-trust").unwrap();
+        assert_eq!(status.phase, AddSkillOperationPhase::NeedsTrust);
+        assert_eq!(
+            status
+                .untrusted_source
+                .as_ref()
+                .map(|source| source.identity.as_str()),
+            Some("kentcdodds/kcd-skills")
+        );
+        assert!(status
+            .error
+            .as_deref()
+            .unwrap()
+            .starts_with("Untrusted dotagents source"));
+    }
+
+    #[test]
+    fn trust_confirm_rejects_mismatch_and_replay() {
+        let tmp = tempfile::tempdir().unwrap();
+        let state = AddSkillOperationState::default();
+        state
+            .begin(
+                "op-replay".to_string(),
+                AddSkillOperationKind::Single(single_request(
+                    "kentcdodds/kcd-skills",
+                    "visual-recap",
+                    AddMethod::Dotagents,
+                )),
+                None,
+            )
+            .unwrap();
+        let rt = test_runtime(tmp.path());
+        run_operation_body(
+            None,
+            &state,
+            "op-replay",
+            || Ok(rt),
+            &NeverFetch,
+            &NeverLookup,
+        );
+
+        let lock =
+            super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases"));
+        let mismatch = confirm_add_skill_trust_with(
+            tmp.path(),
+            "op-replay",
+            "op-retry",
+            "evil/repo",
+            &state,
+            &lock,
+        )
+        .unwrap_err();
+        assert_eq!(mismatch, "Trust confirmation does not match this operation");
+        assert!(
+            super::super::skill_fork_registry::read_fork_registry(tmp.path())
+                .unwrap()
+                .trusted_dotagents_sources
+                .is_empty()
+        );
+
+        let (_, queued) = confirm_add_skill_trust_with(
+            tmp.path(),
+            "op-replay",
+            "op-retry",
+            "kentcdodds/kcd-skills",
+            &state,
+            &lock,
+        )
+        .unwrap();
+        assert_eq!(queued.phase, AddSkillOperationPhase::Queued);
+        assert_eq!(queued.retry_of.as_deref(), Some("op-replay"));
+
+        let replay = confirm_add_skill_trust_with(
+            tmp.path(),
+            "op-replay",
+            "op-retry-2",
+            "kentcdodds/kcd-skills",
+            &state,
+            &lock,
+        )
+        .unwrap_err();
+        assert_eq!(replay, "Trust confirmation does not match this operation");
+    }
+
+    #[test]
+    fn trust_confirmation_serializes_registry_updates_without_losing_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().to_path_buf();
+        let state = AddSkillOperationState::default();
+        state
+            .begin(
+                "op-concurrent".to_string(),
+                AddSkillOperationKind::Single(single_request(
+                    "kentcdodds/kcd-skills",
+                    "visual-recap",
+                    AddMethod::Dotagents,
+                )),
+                None,
+            )
+            .unwrap();
+        let rt = test_runtime(&home);
+        run_operation_body(
+            None,
+            &state,
+            "op-concurrent",
+            || Ok(rt),
+            &NeverFetch,
+            &NeverLookup,
+        );
+
+        let lock = Arc::new(super::super::write_lease::WriteLease::with_lease_root(
+            tmp.path().join("leases"),
+        ));
+        let ready = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let writer_home = home.clone();
+        let writer_lock = Arc::clone(&lock);
+        let writer_ready = Arc::clone(&ready);
+        let writer_release = Arc::clone(&release);
+        let writer = thread::spawn(move || {
+            let _guard = writer_lock.try_acquire(&writer_home).unwrap();
+            let mut registry =
+                super::super::skill_fork_registry::read_fork_registry(&writer_home).unwrap();
+            registry.preferred_editor = Some("Cursor".to_string());
+            writer_ready.wait();
+            writer_release.wait();
+            super::super::skill_fork_registry::write_fork_registry(&writer_home, &mut registry)
+                .unwrap();
+        });
+        ready.wait();
+
+        let busy = confirm_add_skill_trust_with(
+            &home,
+            "op-concurrent",
+            "op-concurrent-retry",
+            "kentcdodds/kcd-skills",
+            &state,
+            &lock,
+        )
+        .unwrap_err();
+        assert!(
+            busy.starts_with("Another write is in progress"),
+            "unexpected message: {busy}"
+        );
+        release.wait();
+        writer.join().unwrap();
+
+        confirm_add_skill_trust_with(
+            &home,
+            "op-concurrent",
+            "op-concurrent-retry",
+            "kentcdodds/kcd-skills",
+            &state,
+            &lock,
+        )
+        .unwrap();
+        let registry = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert_eq!(registry.preferred_editor.as_deref(), Some("Cursor"));
+        assert!(registry
+            .trusted_dotagents_sources
+            .contains("kentcdodds/kcd-skills"));
+    }
+}

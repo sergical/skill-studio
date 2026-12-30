@@ -816,3 +816,269 @@ pub async fn add_skill(
     .await
     .map_err(crate::timing_log::CommandError::into_ipc_rejection)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use super::super::test_support::fixture_runtime as test_runtime;
+
+    struct NeverFetch;
+    impl UpstreamFetch for NeverFetch {
+        fn fetch_skill_dir(&self, _: &str, _: &str, _: &str, _: &Path) -> Result<(), String> {
+            panic!("fetch should not have been called");
+        }
+    }
+    struct NeverLookup;
+    impl CommitLookup for NeverLookup {
+        fn latest_commit(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+        ) -> Result<Option<(String, String)>, String> {
+            panic!("lookup should not have been called");
+        }
+    }
+    fn never_github() -> GithubTools {
+        (Box::new(NeverFetch), Box::new(NeverLookup))
+    }
+
+    fn local_source(dir: &Path, name: &str) -> ParsedSkillSource {
+        ParsedSkillSource {
+            kind: ParsedSkillSourceKind::Local,
+            repo: None,
+            path: None,
+            git_ref: None,
+            skill_name: Some(name.to_string()),
+            url: None,
+            local_path: Some(dir.to_string_lossy().into_owned()),
+        }
+    }
+
+    fn github_source(repo: &str, name: &str) -> ParsedSkillSource {
+        ParsedSkillSource {
+            kind: ParsedSkillSourceKind::Github,
+            repo: Some(repo.to_string()),
+            path: None,
+            git_ref: None,
+            skill_name: Some(name.to_string()),
+            url: None,
+            local_path: None,
+        }
+    }
+
+    /// The Skill Store's real request shape (`SkillStoreInstallFlow.tsx`):
+    /// `method: "skills-sh"` against a GitHub source.
+    fn skills_sh_request(repo: &str, name: &str) -> AddSkillRequest {
+        AddSkillRequest {
+            source: github_source(repo, name),
+            method: AddMethod::SkillsSh,
+            destination: SkillDestination::Universal,
+            agents: vec![],
+            link_mode: skill_studio_core::dto::InstallLinkMode::Link,
+            scope: InstallScope::Global,
+            project_path: None,
+        }
+    }
+
+    /// "Promote to global"'s real method (`skill-location-actions.ts:227`)
+    /// is `copy` against a `local` source, which never carries a repository
+    /// identity to gate (`normalize_dotagents_source_identity` returns
+    /// `None` for `Local` - promoting an already-installed local skill has
+    /// nothing remote left to trust). This helper instead pairs `Copy` with
+    /// a GitHub source, the only shape that exercises the same `trust_identity`
+    /// threading `build_install_request` now does for `Copy`/`SkillsSh` (item
+    /// 4): a Copy install of an *un-promoted* GitHub source still needs the
+    /// same gate. See the module's test for the exact deviation this covers.
+    fn copy_github_request(repo: &str, name: &str) -> AddSkillRequest {
+        let mut request = skills_sh_request(repo, name);
+        request.method = AddMethod::Copy;
+        request
+    }
+
+    /// A `UpstreamFetch`/`CommitLookup` pair that actually succeeds, for a
+    /// `Copy` request whose files are gathered before `ops::install`'s trust
+    /// check runs (unlike `Dotagents`/`SkillsSh`, `Copy` always reads its
+    /// source first - see `install_one`), so `NeverFetch`/`NeverLookup` would
+    /// panic on it even when the write itself is later refused.
+    struct StubFetch;
+    impl UpstreamFetch for StubFetch {
+        fn fetch_skill_dir(
+            &self,
+            _repo: &str,
+            _path: &str,
+            _commit: &str,
+            into: &Path,
+        ) -> Result<(), String> {
+            super::super::test_support::write_skill(into, "visual-recap");
+            Ok(())
+        }
+    }
+    struct StubLookup;
+    impl CommitLookup for StubLookup {
+        fn latest_commit(
+            &self,
+            _repo: &str,
+            _path: &str,
+            _until: Option<&str>,
+        ) -> Result<Option<(String, String)>, String> {
+            Ok(Some((
+                "deadbeef".to_string(),
+                "2024-01-01T00:00:00Z".to_string(),
+            )))
+        }
+    }
+
+    fn stub_github() -> GithubTools {
+        (Box::new(StubFetch), Box::new(StubLookup))
+    }
+
+    /// `store_install_of_an_untrusted_skills_sh_source_or_names_needs_trust_as_a_plain_error`:
+    /// the Skill Store's real request (`SkillStoreInstallFlow.tsx:129`) is
+    /// `method: "skills-sh"`, not `Dotagents` - fixed per review item 4/12, so
+    /// this proves `build_install_request`'s explicit `trust_identity` for
+    /// `SkillsSh` (not just core's own built-in `Dotagents` gate) reaches the
+    /// prompt. The Store install flow has no operation event stream to read a
+    /// structured `NeedsTrust` from (see the module doc), so it must see the
+    /// same plain-error text `add_skill` returns for every other caller.
+    #[tokio::test]
+    async fn store_install_of_an_untrusted_skills_sh_source_or_names_needs_trust_as_a_plain_error()
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let rt = test_runtime(&home);
+        let request = skills_sh_request("kentcdodds/kcd-skills", "visual-recap");
+
+        let error = add_skill_with_runtime(move || Ok(rt), request, never_github())
+            .await
+            .unwrap_err()
+            .message;
+
+        assert!(
+            error.starts_with(UNTRUSTED_DOTAGENTS_SOURCE_PREFIX),
+            "unexpected error: {error}"
+        );
+        assert!(error.contains("kentcdodds/kcd-skills"), "{error}");
+    }
+
+    /// `confirm_add_skill_trust_retries_the_same_request_and_installs_or_names_the_changed_field`:
+    /// replaces the dropped `trusted_retry_uses_the_same_request` (see
+    /// `skill_add_operation.rs`'s own doc on why that one was cut) - a
+    /// `Copy` install can be retried end to end with only this adapter's own
+    /// fakes, unlike a `Dotagents`/`SkillsSh` retry which needs a real `npx`.
+    /// First call is refused with `NeedsTrust`; recording trust the same way
+    /// `confirm_add_skill_trust` does, then retrying the identical request
+    /// with `trust_confirmed` true, must install.
+    #[tokio::test]
+    async fn confirm_add_skill_trust_retries_the_same_request_and_installs_or_names_the_changed_field(
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let request = copy_github_request("kentcdodds/kcd-skills", "visual-recap");
+
+        let rt = test_runtime(&home);
+        let first_error = add_skill_with_runtime(move || Ok(rt), request.clone(), stub_github())
+            .await
+            .unwrap_err()
+            .message;
+        assert!(
+            first_error.starts_with(UNTRUSTED_DOTAGENTS_SOURCE_PREFIX),
+            "unexpected error: {first_error}"
+        );
+        assert!(
+            first_error.contains("kentcdodds/kcd-skills"),
+            "{first_error}"
+        );
+
+        super::super::skill_trust_policy::record_trusted_dotagents_source(
+            &home,
+            "kentcdodds/kcd-skills",
+        )
+        .unwrap();
+
+        let rt = test_runtime(&home);
+        let result = add_skill_with_runtime(move || Ok(rt), request, stub_github())
+            .await
+            .unwrap_or_else(|e| panic!("retry after trust should have installed, or names the field it still refused: {e}"));
+        assert_eq!(result.name, "visual-recap");
+    }
+
+    // Review item 1: the deleted `skill_add.rs`'s four local-Copy-source
+    // guard tests, restored against `gather_copy_files` directly (the guard
+    // now lives in `guard_local_copy_source`, called from there before any
+    // read) rather than the whole `add_skill` flow those originally ran
+    // through - `gather_copy_files` is the one shared choke point both
+    // `add_skill` and the background operation worker call through, so a
+    // test here covers both.
+
+    fn never_fetch_lookup() -> (NeverFetch, NeverLookup) {
+        (NeverFetch, NeverLookup)
+    }
+
+    /// `local_copy_of_a_home_ancestor_is_refused_before_any_read_or_names_the_path`
+    #[test]
+    fn local_copy_of_a_home_ancestor_is_refused_before_any_read_or_names_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("SKILL.md"), "body").unwrap();
+        let source = local_source(&home, "nested-copy");
+        let destination = home.join(".agents/skills/nested-copy");
+        let (fetch, lookup) = never_fetch_lookup();
+
+        let error =
+            gather_copy_files(&source, &home, &destination, &fetch, &lookup, None).unwrap_err();
+
+        assert!(error.contains(&home.display().to_string()), "{error}");
+        assert!(!home.join(".agents").exists());
+    }
+
+    /// `local_copy_of_a_symlink_into_a_destination_ancestor_is_refused_or_names_the_resolved_path`
+    #[cfg(unix)]
+    #[test]
+    fn local_copy_of_a_symlink_into_a_destination_ancestor_is_refused_or_names_the_resolved_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let source_link = tmp.path().join("source-link");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("SKILL.md"), "body").unwrap();
+        std::os::unix::fs::symlink(&home, &source_link).unwrap();
+        let source = local_source(&source_link, "nested-copy");
+        let destination = home.join(".agents/skills/nested-copy");
+        let (fetch, lookup) = never_fetch_lookup();
+
+        let error =
+            gather_copy_files(&source, &home, &destination, &fetch, &lookup, None).unwrap_err();
+
+        assert!(error.contains(&home.display().to_string()), "{error}");
+        assert!(!home.join(".agents").exists());
+    }
+
+    /// `local_copy_of_the_destination_itself_is_refused_without_a_write_or_names_the_path`
+    #[test]
+    fn local_copy_of_the_destination_itself_is_refused_without_a_write_or_names_the_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let source = home.join(".agents/skills/existing");
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::write(source.join("SKILL.md"), "body").unwrap();
+        let parsed_source = local_source(&source, "existing");
+        let (fetch, lookup) = never_fetch_lookup();
+
+        let error =
+            gather_copy_files(&parsed_source, &home, &source, &fetch, &lookup, None).unwrap_err();
+
+        assert!(error.contains(&source.display().to_string()), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(source.join("SKILL.md")).unwrap(),
+            "body"
+        );
+        assert_eq!(
+            std::fs::read_dir(source.parent().unwrap()).unwrap().count(),
+            1
+        );
+    }
+}

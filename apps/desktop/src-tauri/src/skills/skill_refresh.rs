@@ -3699,6 +3699,84 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// Build a minimal `SkillSnapshot` with one skill deployed at `dep_dir`,
+    /// for `snapshot_owns_path` tests.
+    fn fixture_snapshot(dep_dir: &Path) -> SkillSnapshot {
+        use super::super::skill_dto::{Deployment, InstalledSkill};
+        use super::super::SourceKind;
+
+        SkillSnapshot {
+            revision: 0,
+            skills_revision: 0,
+            skills: vec![InstalledSkill {
+                name: "foo".to_string(),
+                source: "manual".to_string(),
+                source_type: "manual".to_string(),
+                source_url: None,
+                skill_path: None,
+                installed_at: Utc::now().to_rfc3339(),
+                updated_at: None,
+                has_update: false,
+                update_owner_ids: Vec::new(),
+                update_owners: Vec::new(),
+                update_commit: None,
+                update_commit_at: None,
+                source_kind: SourceKind::Manual,
+                exceptions: Vec::new(),
+                deployments: vec![Deployment {
+                    agent: "Claude Code".to_string(),
+                    scope: "project".to_string(),
+                    path: dep_dir.to_string_lossy().to_string(),
+                    is_symlink: false,
+                    plugin: None,
+                    ..Default::default()
+                }],
+                has_spec: false,
+                description: None,
+                spec_violations: Vec::new(),
+                skill_md_tokens: 0,
+                description_tokens: 0,
+                folder_bytes: 0,
+                file_count: 0,
+                content_hash: String::new(),
+                content_hashes: Vec::new(),
+                modified_at: None,
+                frontmatter_fields: BTreeMap::new(),
+                folder_truncated: false,
+                fork: None,
+                parked: false,
+                parked_at: None,
+                invocation: super::super::frontmatter::InvocationPolicy::Both,
+                health: Default::default(),
+            }],
+            projects: Vec::new(),
+            invocations: Vec::new(),
+            agents_with_history: None,
+            history_status: Default::default(),
+            heatmap: InvocationHeatmap::default(),
+            scanned_at: Utc::now().to_rfc3339(),
+            update_check: Default::default(),
+            opencode_config_kind: None,
+            scan_partial: false,
+            scan_observations: Vec::new(),
+            unread_roots: Vec::new(),
+            blocked_folders: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn snapshot_owns_path_rejects_path_outside_snapshot() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dep_dir = tmp.path().join("foo");
+        fs::create_dir_all(&dep_dir).unwrap();
+        fs::write(dep_dir.join("SKILL.md"), "body").unwrap();
+        let outside = tmp.path().join("outside.md");
+        fs::write(&outside, "body").unwrap();
+
+        let snapshot = fixture_snapshot(&dep_dir);
+        assert!(!snapshot_owns_path(&snapshot, &outside));
+    }
+
     /// A `SkillRefreshState` with no snapshot, for `mark_built_at`/
     /// `is_hour_stale` tests that don't need a running Tauri app.
     fn fixture_state() -> SkillRefreshState {
@@ -3717,6 +3795,36 @@ mod tests {
             cache_path: PathBuf::from("/dev/null"),
             update_check_path: PathBuf::from("/dev/null"),
         }
+    }
+
+    /// The #77 fix judges a `SKILL.md` by the folder it lives in; it must not
+    /// widen the check to other files. A link named `SKILL.md` in a folder the
+    /// snapshot does not know, and a non-`SKILL.md` link inside a deployment
+    /// folder, both point at a file outside and must stay refused.
+    #[test]
+    fn links_outside_a_deployments_own_skill_md_stay_refused_or_names_the_arbitrary_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dep_dir = tmp.path().join("foo");
+        fs::create_dir_all(&dep_dir).unwrap();
+        fs::write(dep_dir.join("SKILL.md"), "body").unwrap();
+        let secret = tmp.path().join("secret.txt");
+        fs::write(&secret, "secret").unwrap();
+        let stranger_dir = tmp.path().join("stranger");
+        fs::create_dir_all(&stranger_dir).unwrap();
+        let stranger_link = stranger_dir.join("SKILL.md");
+        std::os::unix::fs::symlink(&secret, &stranger_link).unwrap();
+        let notes_link = dep_dir.join("notes.md");
+        std::os::unix::fs::symlink(&secret, &notes_link).unwrap();
+        let snapshot = fixture_snapshot(&dep_dir);
+
+        assert!(
+            !snapshot_owns_path(&snapshot, &stranger_link),
+            "a SKILL.md link outside every deployment folder was accepted"
+        );
+        assert!(
+            !snapshot_owns_path(&snapshot, &notes_link),
+            "a non-SKILL.md link inside a deployment folder was accepted"
+        );
     }
 
     fn write_skill(home: &Path, name: &str) {
@@ -3780,5 +3888,43 @@ mod tests {
                 "the scan kept its lease while waiting"
             );
         });
+    }
+
+    #[test]
+    fn a_harness_removed_in_first_run_is_never_read_for_activity() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        let sessions = home.join(".claude/projects/fixture");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::create_dir_all(home.join(".agents")).unwrap();
+        let transcript = format!(
+            "{{\"type\":\"user\",\"timestamp\":\"{}\",\"message\":{{\"content\":\"/alpha\"}}}}\n",
+            Utc::now().to_rfc3339()
+        );
+        fs::write(sessions.join("session.jsonl"), &transcript).unwrap();
+        let mut discovery = DiscoverySources::default();
+        for harness in
+            skill_studio_host::discovery_harnesses().filter(|harness| *harness != "claude-code")
+        {
+            discovery.set(harness, false);
+        }
+        let write_choice = |kept: Vec<&str>| {
+            fs::write(home.join(".agents/skill-studio.json"), serde_json::to_vec(&serde_json::json!({"version":4,"discovery":discovery,"harnesses":{"kept":kept,"search_project_folders":true,"saved_at":Utc::now().to_rfc3339()}})).unwrap()).unwrap();
+        };
+        write_choice(Vec::new());
+        let mut index = SkillInvocationIndex::default();
+        let disabled = index.refresh(home, &activity_sources(home).unwrap());
+        assert_eq!(
+            disabled.files_reparsed, 0,
+            "an agent removed in first run was read"
+        );
+        assert_eq!(disabled.bytes_read, 0);
+        write_choice(vec!["claude-code"]);
+        let enabled = index.refresh(home, &activity_sources(home).unwrap());
+        assert!(
+            enabled.files_reparsed > 0,
+            "the fixture was not readable when enabled"
+        );
+        assert!(enabled.bytes_read >= transcript.len() as u64);
     }
 }

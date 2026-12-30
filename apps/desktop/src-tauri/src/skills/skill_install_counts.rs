@@ -533,3 +533,322 @@ pub async fn lookup_install_counts_with_report<A: InstallsApi>(
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct FakeApi {
+        installs: Option<u32>,
+        calls: AtomicUsize,
+        /// What GitHub says about every repo.
+        visibility: Result<Visibility, String>,
+        visibility_calls: AtomicUsize,
+    }
+
+    impl FakeApi {
+        fn answering(installs: Option<u32>) -> Arc<Self> {
+            Self::with_visibility(installs, Ok(Visibility::Public))
+        }
+
+        fn with_visibility(
+            installs: Option<u32>,
+            visibility: Result<Visibility, String>,
+        ) -> Arc<Self> {
+            Arc::new(Self {
+                installs,
+                calls: AtomicUsize::new(0),
+                visibility,
+                visibility_calls: AtomicUsize::new(0),
+            })
+        }
+    }
+
+    impl InstallsApi for FakeApi {
+        async fn is_public_repo(&self, _source: &str) -> Result<Visibility, String> {
+            self.visibility_calls.fetch_add(1, Ordering::SeqCst);
+            // A real answer takes a network round trip; yielding lets a
+            // concurrent lookup of the same repo arrive while this one is open.
+            tokio::task::yield_now().await;
+            self.visibility.clone()
+        }
+
+        async fn installs(&self, _source: &str, _name: &str) -> Result<u32, InstallsFailure> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            self.installs
+                .ok_or_else(|| InstallsFailure::Other("offline".to_string()))
+        }
+    }
+
+    fn key(source: &str, name: &str) -> InstallCountKey {
+        InstallCountKey {
+            source: source.to_string(),
+            name: name.to_string(),
+        }
+    }
+
+    fn scheduler() -> Arc<InstallScheduler> {
+        Arc::new(InstallScheduler::new(Duration::ZERO))
+    }
+
+    /// One lookup on its own fresh scheduler, so no memory carries between
+    /// calls; tests of that shared memory pass their own scheduler.
+    async fn lookup(api: &Arc<FakeApi>, path: &Path, now: u64) -> Vec<InstallCount> {
+        lookup_with(api, &scheduler(), path, "write-tests", now).await
+    }
+
+    async fn lookup_with(
+        api: &Arc<FakeApi>,
+        scheduler: &Arc<InstallScheduler>,
+        path: &Path,
+        name: &str,
+        now: u64,
+    ) -> Vec<InstallCount> {
+        lookup_install_counts(
+            Arc::clone(api),
+            Arc::clone(scheduler),
+            path,
+            vec![key("obra/write-tests", name)],
+            now,
+        )
+        .await
+    }
+
+    async fn lookup_keys<A: InstallsApi>(
+        api: &Arc<A>,
+        path: &Path,
+        keys: Vec<InstallCountKey>,
+        now: u64,
+    ) -> Vec<InstallCount> {
+        lookup_install_counts(Arc::clone(api), scheduler(), path, keys, now).await
+    }
+
+    /// Flow: sources that are a git URL, a local path, or not `owner/repo`.
+    /// Expectation: nothing is fetched and no count comes back.
+    /// A failure here means a private source string is sent to skills.sh.
+    #[tokio::test]
+    async fn a_source_that_is_not_owner_repo_is_never_fetched() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        let api = FakeApi::answering(Some(5));
+        let keys = [
+            "https://git.example.com/team/repo.git",
+            "/Users/me/skills",
+            "local",
+            "a/b/c",
+        ]
+        .into_iter()
+        .map(|source| key(source, "s"))
+        .collect();
+
+        let result = lookup_keys(&api, &path, keys, 1_000).await;
+
+        assert!(result.iter().all(|c| c.installs.is_none()));
+        assert_eq!(api.calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Answers `Public` only once its gate opens, like a slow GitHub reply.
+    struct GatedApi {
+        gate: tokio::sync::Notify,
+        calls: AtomicUsize,
+    }
+
+    impl InstallsApi for GatedApi {
+        async fn is_public_repo(&self, _source: &str) -> Result<Visibility, String> {
+            self.gate.notified().await;
+            Ok(Visibility::Public)
+        }
+
+        async fn installs(&self, _source: &str, _name: &str) -> Result<u32, InstallsFailure> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(5)
+        }
+    }
+
+    /// Flow: task A is told `Public` but has not yet sent its skills.sh
+    /// request; meanwhile another task records the repo as not public.
+    /// Expectation: A sends nothing to skills.sh.
+    /// A failure here means a repo that just turned private still has its
+    /// name and skill sent to skills.sh by a task that was already queued.
+    #[tokio::test]
+    async fn a_newer_not_public_verdict_stops_a_task_holding_a_public_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        let api = Arc::new(GatedApi {
+            gate: tokio::sync::Notify::new(),
+            calls: AtomicUsize::new(0),
+        });
+        let scheduler = scheduler();
+        let task_a = tokio::spawn({
+            let (api, scheduler) = (Arc::clone(&api), Arc::clone(&scheduler));
+            async move {
+                lookup_install_counts(
+                    api,
+                    scheduler,
+                    &path,
+                    vec![key("obra/write-tests", "a")],
+                    1_000,
+                )
+                .await
+            }
+        });
+        tokio::task::yield_now().await;
+        scheduler.remember_negative("repo:obra/write-tests");
+        api.gate.notify_one();
+
+        let result = task_a.await.unwrap();
+
+        assert_eq!(api.calls.load(Ordering::SeqCst), 0);
+        assert_eq!(result[0].installs, None);
+    }
+
+    /// Public for the first GitHub check, private for every later one.
+    struct TurnsPrivateApi {
+        visibility_calls: AtomicUsize,
+        calls: AtomicUsize,
+    }
+
+    impl InstallsApi for TurnsPrivateApi {
+        async fn is_public_repo(&self, _source: &str) -> Result<Visibility, String> {
+            let earlier = self.visibility_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(if earlier == 0 {
+                Visibility::Public
+            } else {
+                Visibility::NotPublic
+            })
+        }
+
+        async fn installs(&self, _source: &str, _name: &str) -> Result<u32, InstallsFailure> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(5)
+        }
+    }
+
+    /// Flow: two different skills of one repo; the first is told `Public` and
+    /// sends, then the repo turns private while the second is still waiting.
+    /// Expectation: the second makes no skills.sh call.
+    /// A failure here means a Public verdict is shared between requests, and
+    /// a repo that just turned private still has a skill name sent.
+    #[tokio::test]
+    async fn a_repo_that_turns_private_after_one_skill_sent_stops_the_next() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        let api = Arc::new(TurnsPrivateApi {
+            visibility_calls: AtomicUsize::new(0),
+            calls: AtomicUsize::new(0),
+        });
+        let keys = vec![key("a/b", "first"), key("a/b", "second")];
+
+        let result = lookup_keys(&api, &path, keys, 1_000).await;
+
+        let counts: Vec<_> = result.iter().map(|c| c.installs).collect();
+        assert_eq!(counts.iter().filter(|c| c.is_some()).count(), 1);
+        assert_eq!(api.calls.load(Ordering::SeqCst), 1);
+        assert_eq!(api.visibility_calls.load(Ordering::SeqCst), 2);
+    }
+
+    /// Flow: GitHub says the repo is private.
+    /// Expectation: no skills.sh request, and no count.
+    /// A failure here means a private repo's name and skill reach skills.sh.
+    #[tokio::test]
+    async fn a_private_repo_makes_no_skills_sh_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        let api = FakeApi::with_visibility(Some(5), Ok(Visibility::NotPublic));
+
+        let result = lookup(&api, &path, 1_000).await;
+
+        assert_eq!(result[0].installs, None);
+        assert_eq!(api.calls.load(Ordering::SeqCst), 0);
+        assert!(!path.exists());
+    }
+
+    /// Flow: GitHub answers 404, is rate limited, or is unreachable, and an
+    /// older count is cached.
+    /// Expectation: fail closed: no skills.sh request; the stale count shows.
+    /// A failure here means an unknown visibility is treated as public.
+    #[tokio::test]
+    async fn an_unknown_visibility_makes_no_skills_sh_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        lookup(&FakeApi::answering(Some(77)), &path, 1_000).await;
+
+        for visibility in [
+            Ok(Visibility::NotPublic),
+            Ok(Visibility::RateLimited(Duration::from_mins(1))),
+            Err("unreachable".to_string()),
+        ] {
+            let api = FakeApi::with_visibility(Some(5), visibility);
+            let result = lookup(&api, &path, 1_000 + 3 * CACHE_TTL_SECS).await;
+            assert_eq!(result[0].installs, Some(77));
+            assert_eq!(api.calls.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    /// Flow: a repo was public at an earlier lookup and is private now; a new
+    /// skill key from it has no cached count.
+    /// Expectation: GitHub is asked again and skills.sh gets no request.
+    /// A failure here means a remembered "public" verdict leaks a repo that
+    /// has since gone private.
+    #[tokio::test]
+    async fn a_repo_that_turned_private_makes_no_skills_sh_call_for_a_new_skill() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        lookup(&FakeApi::answering(Some(5)), &path, 1_000).await;
+        let api = FakeApi::with_visibility(Some(6), Ok(Visibility::NotPublic));
+
+        let result = lookup_with(&api, &scheduler(), &path, "new-skill", 2_000).await;
+
+        assert_eq!(result[0].installs, None);
+        assert_eq!(api.visibility_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(api.calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Flow: a public source with a skill name that encodes a path traversal
+    /// into another repo, or carries `%`, `/` or dots only.
+    /// Expectation: no GitHub call and no skills.sh call for any repo, no count.
+    /// A failure here means a crafted lock entry sends a private repo's
+    /// coordinates to skills.sh without a visibility check.
+    #[tokio::test]
+    async fn an_unsafe_skill_name_makes_no_calls_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        let api = FakeApi::answering(Some(5));
+        let keys = [
+            "%2e%2e/%2e%2e/private-owner/private-repo/secret-skill",
+            "../x",
+            "..",
+            ".",
+            "a%2Fb",
+            "a/b",
+            "",
+        ]
+        .into_iter()
+        .map(|name| key("obra/write-tests", name))
+        .collect();
+
+        let result = lookup_keys(&api, &path, keys, 1_000).await;
+
+        assert!(result.iter().all(|c| c.installs.is_none()));
+        assert_eq!(api.visibility_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(api.calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// Flow: three skills from one repo in one batch.
+    /// Expectation: each skills.sh request has its own GitHub check.
+    /// A failure here means a verdict is shared, and a repo that turned
+    /// private mid-batch still gets its names sent.
+    #[tokio::test]
+    async fn each_skills_sh_request_has_its_own_visibility_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("install-counts.json");
+        let api = FakeApi::answering(Some(5));
+        let keys = vec![key("a/b", "one"), key("a/b", "two"), key("a/b", "three")];
+
+        lookup_keys(&api, &path, keys, 1_000).await;
+
+        assert_eq!(api.calls.load(Ordering::SeqCst), 3);
+        assert_eq!(api.visibility_calls.load(Ordering::SeqCst), 3);
+    }
+}

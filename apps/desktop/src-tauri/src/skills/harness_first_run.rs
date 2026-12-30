@@ -272,6 +272,152 @@ fn save_harnesses_choice_at(
 }
 
 #[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `a_first_run_save_writes_the_telemetry_choice_or_leaves_the_registrys_default`:
+    /// `save_harnesses_choice_at` must write `telemetry_enabled`
+    /// alongside `harnesses` in the same locked write, not leave it at
+    /// whatever `ForkRegistry::default()` picked, and must flip the live
+    /// `Consent` passed in so the choice takes effect without a restart.
+    /// Fails if the telemetry switch's value never reaches the registry or
+    /// the `Consent`. Uses `WriteLease::with_lease_root` rooted inside the
+    /// tempdir so this test never touches the real data root's lock files.
+    #[test]
+    fn a_first_run_save_writes_the_telemetry_choice_or_leaves_the_registrys_default() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let write_lease =
+            super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases"));
+        let consent = skill_studio_host::telemetry::Consent::new(false);
+
+        super::save_harnesses_choice_at(
+            &write_lease,
+            &home,
+            HarnessesChoice {
+                kept: vec!["claude-code".to_string()],
+                search_project_folders: false,
+                saved_at: "2026-09-28T00:00:00Z".to_string(),
+            },
+            false,
+            true,
+            &consent,
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
+        )
+        .unwrap();
+        let after_off = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(
+            !after_off.telemetry_enabled,
+            "a save with false must turn telemetry off in the registry"
+        );
+
+        super::save_harnesses_choice_at(
+            &write_lease,
+            &home,
+            HarnessesChoice {
+                kept: vec!["claude-code".to_string()],
+                search_project_folders: false,
+                saved_at: "2026-09-28T00:01:00Z".to_string(),
+            },
+            true,
+            true,
+            &consent,
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
+        )
+        .unwrap();
+        let after_on = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(
+            after_on.telemetry_enabled,
+            "a save with true must turn telemetry on in the registry"
+        );
+        assert!(
+            consent.enabled(),
+            "a save with true must flip the live Consent, not just the registry"
+        );
+    }
+
+    #[test]
+    fn an_untouched_welcome_save_keeps_a_newer_opt_out_under_the_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let write_lease =
+            super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases"));
+        let consent = skill_studio_host::telemetry::Consent::new(true);
+        skill_studio_host::telemetry::save_telemetry_enabled(
+            &home,
+            &tmp.path().join("leases"),
+            false,
+        )
+        .unwrap();
+
+        super::save_harnesses_choice_at(
+            &write_lease,
+            &home,
+            HarnessesChoice {
+                kept: vec!["claude-code".to_string()],
+                search_project_folders: true,
+                saved_at: "2026-09-28T00:03:00Z".to_string(),
+            },
+            true,
+            false,
+            &consent,
+            &skill_studio_host::telemetry::TelemetryProcessEnv::default(),
+        )
+        .unwrap();
+
+        let after = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(
+            !after.telemetry_enabled,
+            "an untouched switch must keep a saved off, not write the welcome default on"
+        );
+        assert!(!consent.enabled());
+    }
+
+    /// `DO_NOT_TRACK=1` must win even when the first-run screen's own
+    /// telemetry switch is saved on. Fails if `save_harnesses_choice_at`
+    /// passes the switch's value straight to `Consent`.
+    #[test]
+    fn do_not_track_keeps_consent_off_when_the_welcome_switch_is_saved_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(home.join(".agents")).unwrap();
+        let write_lease =
+            super::super::write_lease::WriteLease::with_lease_root(tmp.path().join("leases"));
+        let consent = skill_studio_host::telemetry::Consent::new(false);
+
+        super::save_harnesses_choice_at(
+            &write_lease,
+            &home,
+            HarnessesChoice {
+                kept: vec!["claude-code".to_string()],
+                search_project_folders: false,
+                saved_at: "2026-09-28T00:02:00Z".to_string(),
+            },
+            true,
+            true,
+            &consent,
+            &skill_studio_host::telemetry::TelemetryProcessEnv {
+                do_not_track: Some("1".to_string()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        assert!(
+            !consent.enabled(),
+            "DO_NOT_TRACK must keep Consent off even though the welcome switch was saved on"
+        );
+        let after = super::super::skill_fork_registry::read_fork_registry(&home).unwrap();
+        assert!(
+            after.telemetry_enabled,
+            "the registry must still record the user's saved choice, only Consent is overridden"
+        );
+    }
+}
+
+#[cfg(test)]
 mod legacy_choice_regression {
     #[test]
     fn first_run_reads_legacy_kept_opencode_as_enabled_instead_of_switching_it_off() {

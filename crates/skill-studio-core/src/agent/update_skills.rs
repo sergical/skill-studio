@@ -160,6 +160,9 @@ pub fn update(
             names.join(", ")
         ));
     }
+    if !report.moved_pins.is_empty() {
+        answer.warnings.push(report.moved_pins.clone());
+    }
     if report.others_refreshed > 0 {
         let verb = if req.dry_run { "can" } else { "may" };
         answer.warnings.push(format!(
