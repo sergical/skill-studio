@@ -7010,16 +7010,23 @@ fn restore_event_body(
     if let Some(inverse) = stopped_add.as_ref().filter(|_| !req.force) {
         ops_install::refuse_undo_of_a_stopped_add(rt.ports.fs.as_ref(), inverse)?;
     }
-    let mut recovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
+    let unrecovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
+    let mut recovered_inverse = unrecovered_inverse.clone();
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
     // A change that was cut off never recorded what it left behind. What still
     // matches its backup is as it was before, so Undo has no edit to lose there.
     if target.status == crate::events::EventStatus::Interrupted {
+        // A remove only deletes, and an update of split copies lists the copies it replaces, so
+        // each path is judged alone. Undo of any other change rewrites all that it saved, so
+        // all of it must be as it was.
+        let judged_by_path = stopped_remove || target.payload["split_copies"] == true;
+        let mut untouched = true;
         if let Some(backup) = &target.backup_dir {
             let manifest = session.store.read_manifest(backup)?;
             for entry in &manifest.entries {
                 let live = crate::events::fingerprint_path(fs, &entry.original)?;
+                untouched &= live == entry.fingerprint;
                 // A remove that was cut off had only deleted, so a missing path is its work.
                 if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
                     continue;
@@ -7047,6 +7054,8 @@ fn restore_event_body(
                     [edit["id"].as_str().unwrap_or_default()];
                 if live == &edit["previous"] {
                     edit["expected"] = live.clone();
+                } else {
+                    untouched = false;
                 }
             }
         }
@@ -7060,6 +7069,10 @@ fn restore_event_body(
             if live.as_ref() == Some(&edit["previous"]) {
                 edit["expected"] = edit["previous"].clone();
             }
+            untouched &= live.unwrap_or_default() == edit["previous"];
+        }
+        if !judged_by_path && !untouched {
+            recovered_inverse = unrecovered_inverse;
         }
     }
     let inverse = &recovered_inverse;
