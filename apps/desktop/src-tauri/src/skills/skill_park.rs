@@ -306,7 +306,11 @@ fn run_batch<T: Outcome>(
         .map(|target| deployment_id_from_target(target, action).map_err(String::from))
         .collect();
     let copies: Vec<DeploymentId> = ids.iter().filter_map(|id| id.clone().ok()).collect();
-    let mut outcomes = each(&new_ctx(), &copies).into_iter();
+    let ctx = new_ctx();
+    let mut outcomes = each(&ctx, &copies).into_iter();
+    // The batch brings agent folders in step once. Take that warning before
+    // a copy's own answer does, so every refused copy names the folder.
+    let batch_warnings = ctx.take_warnings();
     let results = BulkTargetResult::collect(&ids, |id| {
         id.clone()?;
         let result = outcomes
@@ -314,6 +318,7 @@ fn run_batch<T: Outcome>(
             .ok_or("the batch gave no answer for this copy")?;
         super::core_runtime::finish_core_command(operation, rt, &new_ctx(), result)
             .map(&event)
+            .map_err(|error| super::core_runtime::with_batch_warnings(error, &batch_warnings))
             .map_err(String::from)
     });
     eprintln!(
