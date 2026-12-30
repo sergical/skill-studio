@@ -362,9 +362,10 @@ reason in the PR description; `docs/` holds what applies across the system.
   Skill Studio runs skills.sh and dotagents for their managed installs and
   moves removed Skill Studio copies and forks into quarantine.
 - [Flow map](docs/flows.md) links each user flow to its entry points and tests.
-  A new flow that the CLI and MCP have adds one `executable_coverage` row in
-  `flow_parity.rs` (two generated surface tests from one scenario); a flow
-  only the desktop app has adds one e2e spec. Neither adds another test.
+  A new main flow that the CLI and MCP have adds one `executable_coverage` row
+  in `flow_parity.rs` (two generated surface tests from one scenario); a main
+  flow only the desktop app has adds one e2e spec. Neither adds another test,
+  and another way into a flow that exists adds a table row and no test.
 - [App map](docs/map.md) is generated from the code: each operation and the
   files that call it, the CLI commands, MCP tools and desktop commands, the
   history tables, the event kinds and the status diagrams. Run `pnpm run regen` after
