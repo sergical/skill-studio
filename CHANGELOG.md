@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- `skill-studio pack update` and the MCP `update` tool no longer replace an edit you save while they check for edits. They now look for edits after they record the folders, as the app does.
 - Pulling a fork's updates says "Already up to date" when only other skills in its repo changed. Before, it said it had pulled, with 0 changed, and added an entry to Activity.
 - An update that fails and changes nothing, for example with no network, no longer offers Undo. Before, Undo refused and said the file had changed. `skill-studio undo` now takes back the last change before it.
 - The app asks before an update replaces your edits in a dotagents skill, as it did for global skills.sh skills. dotagents updates all its skills at once, so the question also names the other skills whose edits would go.
