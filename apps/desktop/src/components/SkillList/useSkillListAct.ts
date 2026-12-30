@@ -10,6 +10,7 @@
 // ============================================================================
 
 import { useAppStore } from "../../store/appStore";
+import { probe } from "../../lib/probe";
 import type { SkillCommands } from "../../store/skillCommands";
 import { useGuardedSkillUpdate } from "../../hooks/useGuardedSkillUpdate";
 import { lifecycleTargetForPark } from "../../lib/skill-lifecycle-target";
@@ -92,11 +93,13 @@ export async function actInPlace(
 ): Promise<boolean> {
   const store = useAppStore.getState();
   const held = store.holdSkills(names);
+  probe(`actInPlace ${names.join(",")} held=${held.join(",")}`);
   if (held.length < names.length) {
     store.releaseSkills(held);
     return false;
   }
   const ok = await task().catch(() => false);
+  probe(`actInPlace done ok=${ok}`);
   if (ok) store.settleSkills(names, pastTense);
   else store.releaseSkills(names);
   return ok;

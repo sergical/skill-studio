@@ -9,6 +9,8 @@ const PORT = Number(process.env.E2E_PORT ?? 1440);
 const config = defineConfig({
   testDir: "./e2e",
   testMatch: "**/*.e2e.ts",
+  // TEMPORARY PROBE for issue #1176. Never merge.
+  grep: /a fork whose edits overlap/,
   globalSetup: "./e2e/warm-up.ts",
   forbidOnly: !!process.env.CI,
   retries: 0,
@@ -24,6 +26,7 @@ const config = defineConfig({
   projects: [
     {
       name: "webkit",
+      repeatEach: Number(process.env.PROBE_REPEAT ?? 600),
       use: { ...devices["Desktop Safari"], viewport: { width: 1280, height: 800 } },
     },
     {

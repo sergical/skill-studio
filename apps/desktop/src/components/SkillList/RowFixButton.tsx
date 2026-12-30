@@ -11,6 +11,7 @@ import { Button } from "@skill-studio/ui";
 import { leftBehindPairs } from "@skill-studio/lib";
 import type { InstalledSkill } from "@skill-studio/lib";
 import { useAppStore } from "../../store/appStore";
+import { probe } from "../../lib/probe";
 import { ResolveLeftBehindMenu } from "./ResolveLeftBehindMenu";
 import { FIX_CLASS } from "./skill-row-format";
 
@@ -59,6 +60,7 @@ export function RowFixButton({ skill, label, onAct, busy, children }: RowFixButt
       className={FIX_CLASS}
       onClick={(e) => {
         e.stopPropagation();
+        probe(`RowFixButton onClick ${label} ${skill.name} source_kind=${skill.source_kind}`);
         // The button disables while it runs, which would drop focus to the page; the row keeps it.
         e.currentTarget.closest<HTMLElement>('[role="row"]')?.focus({ preventScroll: true });
         onAct(label, skill);

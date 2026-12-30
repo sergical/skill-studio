@@ -1,8 +1,12 @@
 import { expect, test } from "@playwright/test";
+import { keepEvents, recordEvents } from "./probe";
 import { catchClipboard, copiedText, openApp, openSkillPage } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
+
+test.beforeEach(({ page }) => recordEvents(page));
+test.afterEach(({ page }, testInfo) => keepEvents(page, testInfo));
 
 const UPDATES_COUNT = /^\d+ updates?$/;
 /** A skill row, not a group header: only skill rows carry `aria-selected`. */

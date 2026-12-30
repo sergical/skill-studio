@@ -28,6 +28,7 @@ import {
 import type { EditLosses } from "../lib/skill-lifecycle-target";
 import type { ExpectedFolder, InstalledSkill, LifecycleTarget } from "@skill-studio/lib";
 import { useAppStore } from "../store/appStore";
+import { probe } from "../lib/probe";
 import { UpdateOverwritesEditsDialog } from "../components/SkillDetail/UpdateOverwritesEditsDialog";
 
 function canForkPending({ skill, scopeTarget, losses }: PendingUpdate): boolean {
@@ -159,6 +160,7 @@ export function useGuardedSkillUpdate() {
     }
     const checkedFolders = checked.folders();
     const overwrite = overwriteFor(skill, options, checkedFolders);
+    probe(`requestUpdate ${skill.name} edited=${edited.length}`);
     if (edited.length > 0) {
       const losses = checked.losses();
       const question = { skill, overwrite, checkedFolders, losses, scopeTarget, options };
@@ -253,6 +255,9 @@ export function useGuardedSkillUpdate() {
    * folder race. `onSettled` hears once how it ended - also after the dialog, with `false` when
    * the user cancels it, and at once with `false` when the pull is dropped. */
   const pullLatest = async (skill: InstalledSkill, onSettled?: (ok: boolean) => void) => {
+    probe(
+      `pullLatest ${skill.name} source_kind=${skill.source_kind} updating=${updating.current.has(skill.name)} settlers=${settlers.current.has(skill.name)}`,
+    );
     if (updating.current.has(skill.name) || settlers.current.has(skill.name)) {
       onSettled?.(false);
       return;
