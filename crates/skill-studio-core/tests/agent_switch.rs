@@ -423,8 +423,11 @@ fn a_skill_only_in_cursors_folder_goes_off_for_grok_build_but_not_for_cursor_alo
     assert_eq!(hidden_from(&rt), [] as [&str; 0]);
     agent_writes::turn_off(&rt, &ctx(), &request("grok-build")).unwrap();
     let config = std::fs::read_to_string(home.join(".grok/config.toml")).unwrap();
-    for known_as in ["\"alpha\"", "\"alpha-helper\""] {
-        assert!(config.contains(known_as), "{config}");
+    let config: toml::Value = toml::from_str(&config).unwrap();
+    let disabled = config["skills"]["disabled"].as_array().unwrap();
+    for known_as in ["alpha", "alpha-helper"] {
+        let mut names = disabled.iter().filter_map(toml::Value::as_str);
+        assert!(names.any(|name| name == known_as), "{disabled:?}");
     }
     let both = [home.join(".cursor"), home.join(".agents")];
     let both = both.each_ref().map(PathBuf::as_path);
@@ -1243,6 +1246,27 @@ fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
     agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
     let on = turn_on_for_agent(&rt, &ctx(), &global).unwrap();
     assert_eq!(on.exceptions[0].file, Some(one.join(file)), "{agent}: on");
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// Flow: one project turns `alpha` off, and the home's own settings file is
+/// cut off. The person turns `alpha` on for Claude Code.
+/// Expectation: the answer still names the project where it stays off.
+/// A failure means "already on" for a skill that is off in a repository.
+#[test]
+fn a_turn_on_names_the_project_that_says_off_when_the_homes_file_is_cut_off() {
+    let (home, one, rt) = home_with_projects("agent_settings_home_cut", false);
+    write_in(&home, ".claude/settings.json", &CLAUDE_OFF[..20]);
+    write_in(&one, ".claude/settings.json", CLAUDE_OFF);
+
+    let answer = agent_writes::turn_on(&rt, &ctx(), &request("claude-code")).unwrap();
+
+    let said = &answer.unchanged[0].why;
+    let file = one.join(".claude/settings.json").display().to_string();
+    assert!(
+        said.contains(&file) && said.contains("turns it off there"),
+        "{answer:?}"
+    );
     std::fs::remove_dir_all(&home).ok();
 }
 
