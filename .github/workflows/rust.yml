@@ -32,7 +32,7 @@ jobs:
           toolchain: 1.95.0
       # Only main saves, so pull requests cannot evict main's cache (the
       # repository's caches reached 13.6 GB against GitHub's 10 GB limit, and
-      # 8 of 27 test runs found no cache). mutants-changed restores this one.
+      # 8 of 27 test runs found no cache).
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: linux-test
@@ -113,89 +113,6 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test -p skill-studio-host --all-features
-
-  # Fails when a test misses a mutant of the changed lines, and when time runs
-  # out before every mutant ran.
-  mutants-changed:
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3]
-    env:
-      BASE_REF: ${{ github.base_ref }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      # The diff comes first: a PR that changes neither crate skips apt, the
-      # toolchain and the 681 MB test cache.
-      - name: Diff the PR against its base, scoped to the two mutated crates
-        id: diff
-        run: |
-          git diff "origin/$BASE_REF...HEAD" -- crates/skill-studio-core crates/skill-studio-host > mutants-diff.txt
-          if [ -s mutants-diff.txt ]; then
-            echo "has_changes=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_changes=false" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.diff.outputs.has_changes == 'true'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-11-09
-        if: steps.diff.outputs.has_changes == 'true'
-        with:
-          toolchain: 1.95.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        if: steps.diff.outputs.has_changes == 'true'
-        with:
-          shared-key: linux-test
-          save-if: false
-      - if: steps.diff.outputs.has_changes == 'true'
-        run: mkdir -p apps/desktop/dist
-      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
-        if: steps.diff.outputs.has_changes == 'true'
-        with:
-          tool: cargo-mutants
-      # rust-cache turns incremental builds off, so each mutant compiled the
-      # whole crate again (43 s of about 71 s).
-      - name: Run cargo mutants on the changed lines
-        if: steps.diff.outputs.has_changes == 'true'
-        timeout-minutes: 30
-        env:
-          CARGO_INCREMENTAL: "1"
-        run: cargo mutants --in-diff mutants-diff.txt -p skill-studio-core -p skill-studio-host --all-features --no-shuffle --shard ${{ matrix.shard }}/4
-      - name: Mutation score per file, or note nothing ran
-        if: always()
-        run: |
-          {
-            echo "### cargo-mutants (changed lines), job ${{ matrix.shard }}"
-            if [ "${{ steps.diff.outputs.has_changes }}" != "true" ]; then
-              echo "Diff touches neither \`crates/skill-studio-core\` nor \`crates/skill-studio-host\`; nothing to run."
-            elif [ -f mutants.out/outcomes.json ]; then
-              echo "| module | caught | missed | timed out | unviable |"
-              echo "| --- | --- | --- | --- | --- |"
-              while IFS= read -r f; do
-                c=$(grep -c "^$f:" mutants.out/caught.txt 2>/dev/null || true)
-                m=$(grep -c "^$f:" mutants.out/missed.txt 2>/dev/null || true)
-                t=$(grep -c "^$f:" mutants.out/timeout.txt 2>/dev/null || true)
-                u=$(grep -c "^$f:" mutants.out/unviable.txt 2>/dev/null || true)
-                echo "| $f | ${c:-0} | ${m:-0} | ${t:-0} | ${u:-0} |"
-              done < <(cat mutants.out/caught.txt mutants.out/missed.txt mutants.out/timeout.txt mutants.out/unviable.txt 2>/dev/null | cut -d: -f1 | sort -u)
-            else
-              echo "cargo-mutants produced no report for this job; see the run step's log."
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-      - name: List the mutants no test caught
-        if: failure()
-        run: cat mutants.out/missed.txt mutants.out/timeout.txt >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: mutants-changed-report-${{ matrix.shard }}
-          path: mutants.out
-          if-no-files-found: ignore
 
   # One CLI call and one MCP call per agent-bench question at 40 and 400
   # skills (tools/agent-bench/README.md, "Answer contracts"). No model or

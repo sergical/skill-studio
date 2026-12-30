@@ -29,8 +29,7 @@ lerna-debug.log*
 # Cargo workspace build output
 /target/
 
-# cargo-mutants scratch output (unit 5.2); CI uploads its own copy as an
-# artifact instead of committing it.
+# cargo-mutants scratch output, for a run by hand.
 /mutants.out/
 /mutants.out.old/
 
