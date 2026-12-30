@@ -11,7 +11,9 @@ main run does not make a pull request look fast or slow. A step fails only
 when its median is at least `ratio` times main AND at least `floor_ms`
 slower, with the pair for its group (cli_mcp or desktop) from
 docs/perf/timing-thresholds.json. Exit 1 when a step fails, or when this run
-has no timings for a group (a measuring job failed). No main run yet passes.
+has no timings for a group (a measuring job failed), unless
+`--not-measured <group>` names it: the workflow passes that for desktop when
+the pull request changes no file the browser loads. No main run yet passes.
 
 Re-tune the thresholds:
   tools/cost-timing-check.py fetch <new folder> [--runs 30]
@@ -171,6 +173,7 @@ def main():
     check.add_argument("--now", required=True)
     check.add_argument("--main", nargs="+", required=True)
     check.add_argument("--thresholds", type=Path, default=THRESHOLDS)
+    check.add_argument("--not-measured", action="append", default=[], choices=GROUPS)
     fetch_cmd = sub.add_parser("fetch")
     fetch_cmd.add_argument("folder")
     fetch_cmd.add_argument("--runs", type=int, default=30)
@@ -204,7 +207,8 @@ def main():
     now = timings(args.now)
     # This PR's own results must be complete: a measurement that failed would
     # otherwise pass the gate by having nothing to compare.
-    missing = [group for group in GROUPS if not any(key[0] == group for key in now)]
+    missing = [group for group in GROUPS
+               if group not in args.not_measured and not any(key[0] == group for key in now)]
     if missing:
         print(f"Timing gate: this run measured nothing for {', '.join(missing)}; "
               "a measuring job failed.")
@@ -219,6 +223,9 @@ def main():
                        for g, t in thresholds.items())
     print(f"Timing gate against main ({limits}):")
     for group in GROUPS:
+        if group in args.not_measured:
+            print(f"- {group}: not measured, because this pull request cannot change it")
+            continue
         steps = [key for key in now if key[0] == group]
         unmatched = sorted(step for g, step, fixture in steps if (g, step, fixture) not in main)
         matching = sum(any(key in run and key in main for key in steps) for run in main_runs)

@@ -123,7 +123,7 @@ class TimingGate(unittest.TestCase):
             self.assertEqual({step for _, _, step, _, _ in gate.failures(new, gate.baseline([old, matching]), LIMITS)},
                              {"cli.remove", "webkit:open"})
 
-    def test_check_fails_when_this_run_measured_no_desktop_timings(self):
+    def test_check_fails_without_desktop_timings_unless_the_ui_job_skipped_them(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             mains = [write_run(tmp / "main", {"cli.remove": 740}, {"app-open": 500})]
@@ -136,6 +136,9 @@ class TimingGate(unittest.TestCase):
                 capture_output=True, text=True)
             self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
             self.assertIn("desktop", done.stdout)
+            # The ui job skips a pull request that changes no browser file.
+            skipped = subprocess.run([*done.args, "--not-measured", "desktop"], capture_output=True, text=True)
+            self.assertEqual(skipped.returncode, 0, skipped.stdout + skipped.stderr)
 
 
 if __name__ == "__main__":
