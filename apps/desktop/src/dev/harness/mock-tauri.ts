@@ -63,6 +63,7 @@ import { mockUsageCompare } from "./mock-usage-compare";
 import { mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackRestore, mockPackChange, mockPackReport } from "./mock-packs";
 import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
+import { SkillCommandError } from "../../lib/skill-command-error";
 
 /** Mirrors the core's `split_target_root` with default `CODEX_HOME` and OpenCode config root. */
 function splitCopyPath(harness: string, skillName: string, projectPath: string | null): string {
@@ -1616,6 +1617,11 @@ export function installMockTauri(
           // `getsentry/skills` holds `sentry-triage`, already installed in the
           // fixture, beside two that are not.
           const repo = String(payload.repo);
+          if (repo === "reported-example/skills")
+            throw new SkillCommandError(
+              `${repo} is on the list of sources reported for malware, so nothing was installed.`,
+              "reported_source",
+            );
           const catalog = setup.githubSkills?.get(repo);
           if (catalog || repo === "getsentry/skills") {
             const names = catalog

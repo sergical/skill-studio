@@ -76,7 +76,7 @@ pub(crate) fn reported(source: &str) -> Option<String> {
 
 /// Stops an install from a source on the list, unless the caller has seen
 /// the warning and `allowed` it.
-pub(crate) fn refuse_reported(source: Option<&str>, allowed: bool) -> Result<(), CoreError> {
+pub fn refuse_reported(source: Option<&str>, allowed: bool) -> Result<(), CoreError> {
     match source.filter(|_| !allowed).and_then(reported) {
         Some(form) => Err(CoreError::new(
             ErrorCode::ReportedSource,

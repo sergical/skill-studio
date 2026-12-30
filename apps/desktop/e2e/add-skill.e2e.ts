@@ -4,6 +4,8 @@ import { openApp, openSkillsPage, skillPageTitle, skillRow } from "./app-harness
 // The harness lists one skill, frontend-design, for any repository but getsentry/skills.
 const REPO = "acme/agent-skills";
 const SKILL = "frontend-design";
+// The harness refuses to list this one, as the app does for a source on the reported list.
+const REPORTED_REPO = "reported-example/skills";
 
 /** Opens Add skill and fills in an add, by `method`, from a repository the user has not trusted. */
 async function startUntrustedAdd(page: Page, method = "dotagents"): Promise<Locator> {
@@ -49,6 +51,16 @@ test("Close on the trust prompt installs nothing", async ({ page }) => {
   await openSkillsPage(page, "Skills", SKILL);
   await expect(page.getByRole("textbox", { name: "Filter skills" })).toHaveValue(SKILL);
   await expect(skillRow(page, SKILL)).toHaveCount(0);
+});
+
+test("a source reported for malware shows a warning and cannot be added", async ({ page }) => {
+  await page.getByRole("navigation").getByRole("button", { name: "Add skill" }).click();
+  const sheet = page.getByRole("dialog", { name: "Add skill" });
+  await sheet.getByRole("textbox", { name: "Source" }).fill(REPORTED_REPO);
+
+  await expect(sheet.getByRole("alert")).toContainText(REPORTED_REPO);
+  await expect(sheet.getByRole("button", { name: "Add skill", exact: true })).toBeDisabled();
+  await expect(sheet.getByRole("button", { name: "Retry" })).toHaveCount(0);
 });
 
 test("pasting a SKILL.md adds a new skill and opens its page", async ({ page }) => {
