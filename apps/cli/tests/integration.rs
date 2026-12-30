@@ -38,6 +38,7 @@ mod mcp_stdio;
 mod pack;
 mod park_display;
 mod process_scope;
+mod random_ops;
 mod review;
 mod served_skills;
 mod sessions;
