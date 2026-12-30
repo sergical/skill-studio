@@ -3959,8 +3959,8 @@ packages:
   glob-to-regexp@0.4.1:
     resolution: {integrity: sha512-lkX1HJXwyMcprw/5YUZc2s7DrpAiHB21/V+E1rHUrVNokkvB6bqMzT0VfV6/86ZNabt1k14YOIaT7nDvOX3Iiw==}
 
-  glob@14.0.7:
-    resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
+  glob@14.0.9:
+    resolution: {integrity: sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==}
     engines: {node: 18 || 20 || >=22}
 
   globster@1.0.1:
@@ -7122,7 +7122,7 @@ snapshots:
   '@sentry/bundler-plugins@11.28.0(webpack@5.105.0(esbuild@0.28.1)(lightningcss@1.33.0)(postcss@8.5.34))':
     dependencies:
       '@sentry/core': 11.28.0
-      glob: 14.0.7
+      glob: 14.0.9
       magic-string: 0.30.21
       oxc-parser: 0.152.0
       sentry: 0.50.0
@@ -7132,7 +7132,7 @@ snapshots:
   '@sentry/bundler-plugins@11.28.0(webpack@5.105.0(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.35))':
     dependencies:
       '@sentry/core': 11.28.0
-      glob: 14.0.7
+      glob: 14.0.9
       magic-string: 0.30.21
       oxc-parser: 0.152.0
       sentry: 0.50.0
@@ -8613,7 +8613,7 @@ snapshots:
 
   glob-to-regexp@0.4.1: {}
 
-  glob@14.0.7:
+  glob@14.0.9:
     dependencies:
       minimatch: 11.0.30
       minipass: 7.1.3
