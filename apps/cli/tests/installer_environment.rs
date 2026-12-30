@@ -147,10 +147,15 @@ printf '%s\n' '---' 'name: gamma' 'description: probe' '---' 'Body' > "$HOME/.ag
             .unwrap();
     let registry = std::fs::read_to_string(home.path().join("npm-registry")).unwrap();
     let git = std::fs::read_to_string(home.path().join("git-scope")).unwrap();
+    assert_eq!(
+        child.get("npm_config_fetch_retries"),
+        Some(&json!("0")),
+        "{surface}: with no internet npx waits 70 seconds before it reads its cache"
+    );
     if scoped {
         for (key, value) in &child {
             let name = key.to_ascii_lowercase();
-            if name.starts_with("npm_config_") {
+            if name.starts_with("npm_config_") && name != "npm_config_fetch_retries" {
                 assert!(
                     Path::new(value.as_str().unwrap()).starts_with(home.path()),
                     "{surface}: npm override {key} is not scoped"
