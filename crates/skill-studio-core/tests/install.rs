@@ -922,6 +922,7 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
 enum AfterTheWrite {
     Finishes,
     ToolFails,
+    KilledBeforeTheLock,
     Killed,
 }
 
@@ -954,11 +955,9 @@ impl ProcessSpawner for PackNamesSpawner {
             std::os::unix::fs::symlink(&shared, claude.join(folder)).unwrap();
             lock["skills"][folder] = serde_json::json!({ "source": "acme/pack" });
         }
+        assert!(self.1 != AfterTheWrite::KilledBeforeTheLock, "killed here");
         std::fs::write(&lock_path, lock.to_string()).unwrap();
-        assert!(
-            self.1 != AfterTheWrite::Killed,
-            "Skill Studio is killed here"
-        );
+        assert!(self.1 != AfterTheWrite::Killed, "killed here");
         Ok(ProcessOutput {
             status: Some(i32::from(self.1 == AfterTheWrite::ToolFails)),
             stdout: String::new(),
@@ -1039,6 +1038,7 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
 fn undo_of_a_stopped_skills_sh_add_asks_then_removes_all_it_wrote_and_can_put_it_back() {
     for (asked, folder, stop) in [
         ("core-test", "core_test", AfterTheWrite::ToolFails),
+        ("core-test", "core_test", AfterTheWrite::KilledBeforeTheLock),
         ("core-test", "core_test", AfterTheWrite::Killed),
         ("core_test", "core_test", AfterTheWrite::Killed),
         ("Review", "review", AfterTheWrite::Killed),
