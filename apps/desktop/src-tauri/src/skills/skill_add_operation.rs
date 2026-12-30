@@ -602,12 +602,10 @@ fn run_operation_body(
             }
             let mut outcomes = Vec::with_capacity(total);
             let mut names = Vec::new();
+            let mut untrusted = None;
             for (entry, outcome) in request.skills.iter().zip(installed) {
-                // A per-entry NeedsTrust has no single retry target in a
-                // batch, so `untrusted_source` (the operation-level phase
-                // event's own field) is discarded here; it is reported as
-                // this entry's `error` text below instead.
-                let (_, _, result, error, _untrusted_source) = terminal_for_result(outcome);
+                let (_, _, result, error, untrusted_source) = terminal_for_result(outcome);
+                untrusted = untrusted.or(untrusted_source);
                 if let Some(result) = result.as_ref().filter(|r| !r.already_installed) {
                     names.push(result.name.clone());
                 }
@@ -618,6 +616,31 @@ fn run_operation_body(
                 });
             }
             let any_success = outcomes.iter().any(|o| o.result.is_some());
+            // Every skill of a group comes from one repository, so there is
+            // one thing to trust: the whole group pauses, as a single add
+            // does, and the retry after the confirmation runs it again.
+            if let Some(source) = untrusted.filter(|_| !any_success) {
+                let (phase, message, result, error, untrusted_source) =
+                    terminal_for_result(Ok(skill_install::InstallAdapterOutcome::NeedsTrust {
+                        identity: source.identity,
+                    }));
+                finish_operation(
+                    app,
+                    state,
+                    operation_id,
+                    &affected_projects(&AddSkillOperationKind::Batch(request)),
+                    Vec::new(),
+                    OperationTerminal {
+                        phase,
+                        message,
+                        result,
+                        outcomes: None,
+                        error,
+                        untrusted_source,
+                    },
+                );
+                return;
+            }
             let phase = if any_success {
                 AddSkillOperationPhase::Completed
             } else {
@@ -1710,27 +1733,36 @@ mod tests {
                 None,
             )
             .unwrap();
-        // Copy now carries a `trust_identity` derived from the source
-        // (review item 4), so a Copy-from-GitHub batch is gated the same
-        // way Dotagents is - trust it up front to exercise the rest of the
-        // batch flow this test is actually about.
-        crate::skills::skill_trust_policy::record_trusted_dotagents_source(
+        let fetch = CountingFetch {
+            downloads: StdMutex::new(0),
+        };
+        // The repository is not trusted yet: the whole group pauses for
+        // trust, and the retry after the confirmation runs the same group.
+        let rt = test_runtime(home);
+        run_operation_body(None, &state, "op-batch", || Ok(rt), &fetch, &NeverLookup);
+        let paused = state.snapshot("op-batch").unwrap();
+        assert_eq!(paused.phase, AddSkillOperationPhase::NeedsTrust);
+        assert!(!home.join(".agents/skills/visual-recap").exists());
+        let identity = paused.untrusted_source.unwrap().identity;
+        confirm_add_skill_trust_with(
             home,
-            "kentcdodds/kcd-skills",
+            "op-batch",
+            "op-batch-retry",
+            &identity,
+            &state,
+            &crate::skills::write_lease::WriteLease::default(),
         )
         .unwrap();
         let rt = test_runtime(home);
         run_operation_body(
             None,
             &state,
-            "op-batch",
+            "op-batch-retry",
             || Ok(rt),
-            &CountingFetch {
-                downloads: StdMutex::new(0),
-            },
+            &fetch,
             &NeverLookup,
         );
-        let status = state.snapshot("op-batch").unwrap();
+        let status = state.snapshot("op-batch-retry").unwrap();
         assert_eq!(status.phase, AddSkillOperationPhase::Completed);
         let outcomes = status.outcomes.unwrap();
         assert!(outcomes[0]
