@@ -613,6 +613,7 @@ fn install_request(
         source: Some(source.to_string()),
         trust_identity: None,
         trust_confirmed: true,
+        allow_reported_source: false,
         save_as_preference: false,
         link_mode: InstallLinkMode::Link,
         destination: skill_studio_core::identity::SkillDestination::Universal,

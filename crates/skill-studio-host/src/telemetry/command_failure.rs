@@ -109,7 +109,9 @@ impl CommandFailure {
             Self::Core(ErrorCode::Incomplete) => SpanStatus::Unavailable,
             Self::Core(ErrorCode::Io | ErrorCode::ExecutionFailed | ErrorCode::Internal)
             | Self::OtherIo => SpanStatus::InternalError,
-            Self::PermissionDenied => SpanStatus::PermissionDenied,
+            Self::PermissionDenied | Self::Core(ErrorCode::ReportedSource) => {
+                SpanStatus::PermissionDenied
+            }
             Self::TooManyOpenFiles => SpanStatus::ResourceExhausted,
             Self::NotFound | Self::Core(ErrorCode::NotFound) => SpanStatus::NotFound,
             Self::TimedOut => SpanStatus::DeadlineExceeded,
@@ -132,6 +134,7 @@ impl CommandFailure {
                 | ErrorCode::DriftConflict
                 | ErrorCode::OwnershipChanged
                 | ErrorCode::AlreadyReverted
+                | ErrorCode::ReportedSource
                 | ErrorCode::Cancelled => false,
                 ErrorCode::Internal
                 | ErrorCode::ExecutionFailed

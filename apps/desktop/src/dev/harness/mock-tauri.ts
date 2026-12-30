@@ -1616,6 +1616,15 @@ export function installMockTauri(
           // `getsentry/skills` holds `sentry-triage`, already installed in the
           // fixture, beside two that are not.
           const repo = String(payload.repo);
+          // The app rejects with this JSON text, which `normalizeCommandError` reads.
+          if (repo === "reported-example/skills")
+            return Promise.reject(
+              JSON.stringify({
+                code: "reported_source",
+                message:
+                  "This source is on the list of sources reported for malware, so nothing was installed.",
+              }),
+            );
           const catalog = setup.githubSkills?.get(repo);
           if (catalog || repo === "getsentry/skills") {
             const names = catalog

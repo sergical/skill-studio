@@ -70,6 +70,7 @@ use crate::ops_install_cli::{
 use crate::ports::{
     self, ExclusiveGuard, FileKind, MutationSession, OpContext, PlanStatus, Runtime, ScopeFs,
 };
+use crate::reported_sources::refuse_reported;
 
 /// `<home>/.agents/skill-studio-journal` - the [`FsJournal`] root
 /// [`crate::ports::MutationSession::begin`] reconciles for every op, and the
@@ -346,6 +347,7 @@ fn batch_groups(requests: &[InstallRequest]) -> Vec<Vec<usize>> {
             && a.link_mode == b.link_mode
             && a.trust_identity == b.trust_identity
             && a.trust_confirmed == b.trust_confirmed
+            && a.allow_reported_source == b.allow_reported_source
             && a.save_as_preference == b.save_as_preference
     };
     let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -379,6 +381,7 @@ fn install_group(
 ) -> Result<Vec<Result<InstallOutcome, CoreError>>, CoreError> {
     let first = batch[0];
     ctx.checkpoint()?;
+    refuse_reported(first.source.as_deref(), first.allow_reported_source)?;
     install_targets::validate_harnesses(&first.harnesses)?;
     validate_cli_project_path(rt, first)?;
     let clock = rt.ports.clock.as_ref();
@@ -539,6 +542,7 @@ fn install_body(
     verified_revision: bool,
 ) -> Result<InstallOutcome, CoreError> {
     ctx.checkpoint()?;
+    refuse_reported(req.source.as_deref(), req.allow_reported_source)?;
     install_targets::validate_harnesses(&req.harnesses)?;
     // Before anything below creates so much as a directory: `ensure_dir_all`
     // (further down, via `install_and_link`) `mkdir -p`s

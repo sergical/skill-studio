@@ -1135,6 +1135,54 @@ echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":
     );
 }
 
+/// A person or an agent adds a skill from a source on the list of sources
+/// reported for malware. Nothing starts and nothing is written until they
+/// allow it. A source that is not on the list installs as before.
+fn add_from_a_reported_source(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let listed = skill_studio_core::reported_sources::EXAMPLE_REPORTED_SOURCE;
+    let project = f.home.path().join("a-project");
+    let bin = f.home.path().join("bin");
+    std::fs::create_dir(&project).unwrap();
+    std::fs::create_dir(&bin).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+echo add >> "$HOME/installer-calls"
+while [ $# -gt 1 ]; do if [ "$1" = --skill ]; then name=$2; fi; shift; done
+mkdir -p ".agents/skills/$name"
+printf '%s\n' '---' "name: $name" 'description: Example' '---' > ".agents/skills/$name/SKILL.md"
+"#;
+    for (name, body) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let add = |skill: &str, source: &str, allow: bool| {
+        let mut args = vec!["add", source, "--method", "skills-sh", "--name", skill];
+        args.extend(["--project-path", project.to_str().unwrap()]);
+        args.extend(allow.then_some("--allow-reported-source"));
+        let input = json!({"skill":skill,"method":"skills_sh","source":source,"allow_reported_source":allow,"scope":{"scope":"project","project":project}});
+        f.raw_with_env(&args, "add", "install", &input, &env)
+    };
+    let history = || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
+    let calls = f.home.path().join("installer-calls");
+    let before = history();
+
+    let refused = add("first", listed, false);
+    assert_eq!(refused["errors"][0]["code"], "reported_source", "{refused}");
+    assert!(!calls.exists(), "an installer started: {refused}");
+    assert!(!project.join(".agents").exists(), "{refused}");
+    assert_eq!(history(), before);
+
+    let unlisted = add("first", "fixture/example", false);
+    assert_eq!(unlisted["data"]["kind"], "installed", "{unlisted}");
+    let allowed = add("second", listed, true);
+    assert_eq!(allowed["data"]["kind"], "installed", "{allowed}");
+    assert!(project.join(".agents/skills/second/SKILL.md").exists());
+    assert_eq!(std::fs::read_to_string(calls).unwrap(), "add\nadd\n");
+}
+
 fn share_installed_pack(f: &Fixture) {
     let agents = f.home.path().join(".agents");
     for name in ["triage", "review"] {
@@ -1173,6 +1221,9 @@ fn exercise(flow: &str, surface: Surface) {
     }
     if flow == "Follow a repo with your own skill" {
         return follow_a_repo(&f);
+    }
+    if flow == "Install from a reported source" {
+        return add_from_a_reported_source(&f);
     }
     if flow == "Share an installed pack" {
         return share_installed_pack(&f);
@@ -2006,6 +2057,7 @@ executable_coverage! {
     "Activity" => (cli_activity_contains_install_or_names_the_missing_event, mcp_activity_contains_install_or_names_the_missing_event),
     "Outdated check" => (cli_outdated_reports_gamma_or_names_the_missing_result, mcp_outdated_reports_gamma_or_names_the_missing_result),
     "Install" => (cli_install_writes_gamma_or_names_the_missing_bytes, mcp_install_writes_gamma_or_names_the_missing_bytes),
+    "Install from a reported source" => (cli_reported_source_installs_nothing_until_allowed, mcp_reported_source_installs_nothing_until_allowed),
     "Update one" => (cli_update_replaces_gamma_bytes_or_names_the_stale_copy, mcp_update_replaces_gamma_bytes_or_names_the_stale_copy),
     "Update all" => (cli_update_all_replaces_each_copy_or_names_the_stale_skill, mcp_update_all_replaces_each_copy_or_names_the_stale_skill),
     "Update a skill pinned to a commit" => (cli_update_moves_a_commit_pin_and_installs_the_newest_files, mcp_update_moves_a_commit_pin_and_installs_the_newest_files),
