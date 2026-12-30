@@ -127,8 +127,8 @@ fn run_with_timeout(mut command: Command, end_marker: &str, timeout: Duration) -
 }
 
 /// The variables that move an agent's or a tool's folders, written once:
-/// the login-shell probe asks for these, [`folder_variable`] answers for
-/// these, and [`set_folder_variables_for_child`] passes these on. A new one
+/// these are kept from the login shell's answer, [`folder_variable`] answers
+/// for these, and [`set_folder_variables_for_child`] passes these on. A new one
 /// goes here and in "Agent home overrides" of
 /// `docs/agent-skill-conventions.md`.
 const FOLDER_VARIABLES: [&str; 10] = [
@@ -144,25 +144,25 @@ const FOLDER_VARIABLES: [&str; 10] = [
     "CURSOR_CONFIG_DIR",
 ];
 
-/// The login shell command that prints `$PATH`, the editor and the folder
-/// variables. macOS launches a desktop app with the minimal `launchd`
-/// environment, so this asks the user's own login shell instead
-/// (`docs/capabilities.md`, and "Agent home overrides" in
-/// `docs/agent-skill-conventions.md`).
+/// The login shell command that prints `$PATH`, the editor and the shell's
+/// exported environment, which holds the folder variables. `env` and not
+/// `$NAME`: a variable the profile sets without `export` reaches no program
+/// the shell starts, so it must not reach the app either. macOS launches a
+/// desktop app with the minimal `launchd` environment, so this asks the
+/// user's own login shell instead (`docs/capabilities.md`, and "Agent home
+/// overrides" in `docs/agent-skill-conventions.md`).
 fn login_shell_path_probe(shell: &str) -> Command {
-    let folders = FOLDER_VARIABLES
-        .map(|name| format!(" echo \"{name}=${name}\";"))
-        .concat();
     let mut command = Command::new(shell);
     command.env_remove("VISUAL").env_remove("EDITOR").arg("-lic").arg(format!(
-        "{}echo {PATH_MARKER_START}; echo \"$PATH\"; echo {PATH_MARKER_END}; echo {MARKER_START}; echo \"VISUAL=$VISUAL\"; echo \"EDITOR=$EDITOR\";{folders} echo {MARKER_END}",
+        "{}echo {PATH_MARKER_START}; echo \"$PATH\"; echo {PATH_MARKER_END}; echo {MARKER_START}; /usr/bin/env; echo \"VISUAL=$VISUAL\"; echo \"EDITOR=$EDITOR\"; echo {MARKER_END}",
         mise_hook_snippet(shell)
     ));
     command
 }
 
 /// The folder variables in the probe's answer. A shell profile can print
-/// anything, so only a listed name with an absolute path counts.
+/// anything and the environment can hold anything, so only a listed name
+/// with an absolute path counts, and nothing else is kept.
 fn parse_folder_variables(output: &str) -> Vec<(&'static str, PathBuf)> {
     let Some(start) = output.find(MARKER_START) else {
         return Vec::new();
