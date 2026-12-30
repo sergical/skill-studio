@@ -218,7 +218,7 @@ impl Outcome for PackActionReport {
                 if [FORK_UP_TO_DATE, FORK_NEEDS_RESOLVING].contains(&reason.as_str()))
         };
         !self.dry_run
-            && (self.up_to_date > 0 || self.steps.iter().any(|step| step.worked() || pulled(step)))
+            && (self.up_to_date != 0 || self.steps.iter().any(|step| step.worked() || pulled(step)))
     }
 
     fn status(&self) -> OpStatus {
