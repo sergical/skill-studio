@@ -1004,9 +1004,17 @@ fn split_update_undo_force_restores_deleted_lock_before_undo_or_retry_instead_of
     ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
     let event_id = latest_update(&rt);
     if before_retry {
-        let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
-        let failed_rt = runtime_with(&home, failing.clone());
-        failing.fail_next_write_atomic();
+        let failed_rt = runtime_with(
+            &home,
+            Arc::new(edit_on_read::EditOnRead {
+                path: home.join("unused"),
+                backups: home.join(".history/backups"),
+                bytes: vec![],
+                reads: Default::default(),
+                after_v2: None,
+                crash_after: Some("fail-undo-lock"),
+            }),
+        );
         ops::restore_event(
             &failed_rt,
             &ctx(),

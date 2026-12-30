@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{CoreError, ErrorCode};
+use crate::fsops::{self, FsOpsError, ReadStamp};
 use crate::identity::RootScope;
 use crate::invocation_setting::is_source_apart_from_setting;
 use crate::ops_remove::cli_sanitize_name;
@@ -177,15 +178,14 @@ pub fn restore_lock_entry(
     skill_name: &str,
     entry: &serde_json::Value,
 ) -> Result<(), CoreError> {
-    let mut doc: serde_json::Value = match fs.read_capped(path, LOCK_FILE_MAX_BYTES) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
+    let read = read_for_write(fs, path)?;
+    let mut doc: serde_json::Value = if let Some(bytes) = &read {
+        serde_json::from_slice(bytes).map_err(|e| {
             CoreError::new(ErrorCode::Io, format!("failed to parse lock file: {e}")).at(path)
-        })?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            let empty = empty_lock_file();
-            serde_json::json!({ "version": empty.version, "skills": {} })
-        }
-        Err(e) => return Err(CoreError::io(path, e)),
+        })?
+    } else {
+        let empty = empty_lock_file();
+        serde_json::json!({ "version": empty.version, "skills": {} })
     };
     let skills = doc
         .as_object_mut()
@@ -204,7 +204,7 @@ pub fn restore_lock_entry(
         fs.create_dir_all(guard, &scoped_parent)
             .map_err(|e| CoreError::io(parent, e))?;
     }
-    write_lock_document(guard, fs, scope, path, &doc)
+    write_lock_document(fs, scope, path, read.as_deref(), &doc)
 }
 
 /// A single CLI-owned lock row before and after an install, update or remove.
@@ -285,33 +285,31 @@ impl LockRowUndo {
         crate::ports::confine_write_through(scope, fs, &self.path)?;
         let current = read_lock_entry_value(fs, &self.path, &self.skill)?;
         if !force && current != self.expected {
-            return Err(CoreError::restore_conflict(
-                "the skill's lock row changed since this event; pass force to restore anyway",
-            )
-            .at(&self.path));
+            return Err(self.row_changed());
         }
         Ok(current)
     }
 
+    fn row_changed(&self) -> CoreError {
+        CoreError::restore_conflict(
+            "the skill's lock row changed since this event; pass force to restore anyway",
+        )
+        .at(&self.path)
+    }
+
+    /// Puts the row back when it is still the `expected` one. The row
+    /// comparison and the write guard use the same bytes.
     pub fn apply(
         &self,
-        guard: &ExclusiveGuard,
+        _guard: &ExclusiveGuard,
         fs: &dyn ScopeFs,
         scope: &NormalizedScope,
     ) -> Result<(), CoreError> {
-        let mut document: serde_json::Value = match fs.read_capped(&self.path, LOCK_FILE_MAX_BYTES)
-        {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+        let read = read_for_write(fs, &self.path)?;
+        let mut document: serde_json::Value = match &read {
+            Some(bytes) => serde_json::from_slice(bytes)
                 .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(&self.path))?,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound && self.previous.is_none() =>
-            {
-                return Ok(())
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                serde_json::json!({"version":self.version,"skills":{}})
-            }
-            Err(error) => return Err(CoreError::io(&self.path, error)),
+            None => serde_json::json!({"version":self.version,"skills":{}}),
         };
         let skills = document
             .as_object_mut()
@@ -324,6 +322,9 @@ impl LockRowUndo {
             .ok_or_else(|| {
                 CoreError::new(ErrorCode::Io, "lock skills is not a JSON object").at(&self.path)
             })?;
+        if skills.get(&self.skill) != self.expected.as_ref() {
+            return Err(self.row_changed());
+        }
         if skills.get(&self.skill) == self.previous.as_ref() {
             return Ok(());
         }
@@ -335,22 +336,26 @@ impl LockRowUndo {
                 skills.shift_remove(&self.skill);
             }
         }
-        write_lock_document(guard, fs, scope, &self.path, &document)
+        write_lock_document(fs, scope, &self.path, read.as_deref(), &document).map_err(
+            |mut error| {
+                // The rest of this undo is done by now, so the retry needs force.
+                error.force_restorable = true;
+                error
+            },
+        )
     }
 }
 
 pub(crate) fn set_skill_folder_hash_with_undo(
-    guard: &ExclusiveGuard,
+    _guard: &ExclusiveGuard,
     fs: &dyn ScopeFs,
     scope: &NormalizedScope,
     path: &Path,
     skill_name: &str,
     hash: &str,
 ) -> Result<Option<serde_json::Value>, CoreError> {
-    let bytes = match fs.read_capped(path, LOCK_FILE_MAX_BYTES) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(CoreError::io(path, e)),
+    let Some(bytes) = read_for_write(fs, path)? else {
+        return Ok(None);
     };
     let mut doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
         CoreError::new(ErrorCode::Io, format!("failed to parse lock file: {e}")).at(path)
@@ -368,21 +373,34 @@ pub(crate) fn set_skill_folder_hash_with_undo(
         serde_json::Value::String(hash.to_string()),
     );
     let expected = serde_json::Value::Object(row.clone());
-    write_lock_document(guard, fs, scope, path, &doc)?;
+    write_lock_document(fs, scope, path, Some(&bytes), &doc)?;
     Ok(Some(
         serde_json::json!({ "skill": skill_name, "previous": previous, "expected": expected }),
     ))
 }
 
+/// The lock file's bytes, for a caller that changes a row and hands them to
+/// [`write_lock_document`]. `None` when there is no file.
+fn read_for_write(fs: &dyn ScopeFs, path: &Path) -> Result<Option<Vec<u8>>, CoreError> {
+    match fs.read_capped(path, LOCK_FILE_MAX_BYTES) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(CoreError::io(path, e)),
+    }
+}
+
 /// Serializes `doc` the way `npx skills` does and writes it atomically.
+/// `read` is what the caller read before it changed `doc`: `npx skills` holds
+/// no lease, so when the file is no longer those bytes the write is refused
+/// and the file stays as that tool left it.
 /// The lock's folder must exist. A project lock's folder is the project itself,
 /// which [`confine`] refuses for a project outside the home, so this never
 /// confines the folder on its own.
 fn write_lock_document(
-    guard: &ExclusiveGuard,
     fs: &dyn ScopeFs,
     scope: &NormalizedScope,
     path: &Path,
+    read: Option<&[u8]>,
     doc: &serde_json::Value,
 ) -> Result<(), CoreError> {
     // The `npx skills` CLI itself always writes this file pretty-printed
@@ -394,9 +412,25 @@ fn write_lock_document(
         CoreError::new(ErrorCode::Io, format!("failed to serialize lock file: {e}")).at(path)
     })?;
     bytes.push(b'\n');
-    let scoped = confine(scope, fs, path)?;
-    fs.write_atomic(guard, &scoped, &bytes)
-        .map_err(|e| CoreError::io(path, e))
+    confine(scope, fs, path)?;
+    let stamp = read.map_or(ReadStamp::Absent, |read| {
+        use sha2::{Digest, Sha256};
+        ReadStamp::Present(Sha256::digest(read).into())
+    });
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(CoreError::new(ErrorCode::InvalidRequest, "not a lock file path").at(path));
+    };
+    fsops::Root::open(fs, folder.to_path_buf())
+        .and_then(|root| fsops::write_file_unjournaled(&root, Path::new(name), &bytes, &stamp))
+        .map_err(|error| match error {
+            FsOpsError::StaleRead { .. } => CoreError::new(
+                ErrorCode::DriftConflict,
+                "another tool changed the lock file at the same moment, so nothing was written over it. Try again",
+            )
+            .at(path),
+            FsOpsError::Io { path, source } => CoreError::io(path, source),
+            other => CoreError::new(ErrorCode::Io, other.to_string()).at(path),
+        })
 }
 
 /// `<project>/skills-lock.json`'s file name - the CLI's own project-scope
