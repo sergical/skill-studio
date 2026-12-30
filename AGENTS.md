@@ -365,7 +365,7 @@ reason in the PR description; `docs/` holds what applies across the system.
   A new main flow that the CLI and MCP have adds one `executable_coverage` row
   in `flow_parity.rs` (two generated surface tests from one scenario); a main
   flow only the desktop app has adds one e2e spec. Neither adds another test,
-  and another way into a flow that exists adds a table row and no test.
+  and another way into a flow that exists updates its row and adds no test.
 - [App map](docs/map.md) is generated from the code: each operation and the
   files that call it, the CLI commands, MCP tools and desktop commands, the
   history tables, the event kinds and the status diagrams. Run `pnpm run regen` after
