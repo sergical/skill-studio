@@ -62,8 +62,7 @@ pub enum ProblemCode {
     /// A script in the skill unpacks hidden text and runs it as code, the
     /// way malicious skills on skills.sh did. `message` is the script.
     HiddenCode,
-    /// The source a copy was installed from is on the list of sources
-    /// reported for malware. `message` is what to say about it.
+    /// A copy's source is on the list of sources reported for malware.
     ReportedSource,
 }
 
