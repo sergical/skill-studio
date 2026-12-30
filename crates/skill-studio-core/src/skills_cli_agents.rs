@@ -84,9 +84,9 @@ fn own_skills_cli(rt: &Runtime) -> Option<(PathBuf, PathBuf)> {
 /// The folders, relative to the home, where skills CLI 1.12.2 keeps a copy or link of its own
 /// for an agent that does not read `~/.agents/skills` (`AGENT_SPECS` in
 /// `dist/_chunks/discovery.mjs`). A removal deletes `<folder>/<name>` in each, and an update
-/// rewrites a copy there. Folders the CLI reads from an env var (see [`cli_env_pins`]) are
-/// listed at their default location: the env we hand the CLI pins them there. It picks one
-/// `OpenClaw` home by which of the three exists.
+/// of an install by copy rewrites a copy there ([`cli_update_targets`]). Folders the CLI reads
+/// from an env var (see [`cli_env_pins`]) are listed at their default location: the env we
+/// hand the CLI pins them there. It picks one `OpenClaw` home by which of the three exists.
 const GLOBAL_FOLDERS: &[&str] = &[
     ".adal/skills",
     ".aider-desk/skills",
@@ -349,49 +349,116 @@ pub fn cli_unlink_targets(home: &Path, scope: &RootScope, name: &str) -> Vec<Pat
     skill_paths(home, scope, folders, name)
 }
 
+/// The one CLI version whose `update` leaves agents' own copies of a linked install alone
+/// ([`updates_the_shared_copy_alone`]). 1.13.0 and 1.13.1 write them again, so under another
+/// pin every folder is listed until that version's rule is read.
+const UPDATE_KEEPS_OWN_COPIES_IN: &str = "skills@1.12.2";
+
+/// Eve's folder in a project, relative to it. Eve keeps a copy of its own, which an update
+/// writes also when the install is by link.
+const PROJECT_OWN_COPY_FOLDERS: &[&str] = &["agent/skills"];
+
 /// Every `<agent skills folder>/<name>` `npx skills update` can write in `scope`, besides the
 /// shared copy of a global update. A project update also writes the Eve subagents that the
-/// skill's `skills-lock.json` row names.
+/// skill's `skills-lock.json` row names. An update of an install by link writes no other
+/// agent's folder: a real copy there stays as it is.
 pub(crate) fn cli_update_targets(
     fs: &dyn crate::ports::ScopeFs,
     runtime_scope: &crate::scope::NormalizedScope,
     scope: &RootScope,
     name: &str,
 ) -> Vec<PathBuf> {
+    let home = &runtime_scope.home.lexical;
+    let rows = lock_rows(fs, home, scope, name);
+    let shared_alone = updates_the_shared_copy_alone(fs, home, scope, name, &rows);
     match scope {
+        RootScope::Global if shared_alone => Vec::new(),
         RootScope::Global => GLOBAL_FOLDERS
             .iter()
             .map(|folder| runtime_scope.global_root_path(Path::new(folder)).join(name))
             .collect(),
-        RootScope::Project(project) => PROJECT_FOLDERS
-            .iter()
-            .map(|folder| project.0.join(folder))
-            .chain(recorded_eve_subagent_folders(fs, &project.0, name))
-            .map(|folder| folder.join(name))
-            .collect(),
+        RootScope::Project(project) => {
+            let folders = if shared_alone {
+                PROJECT_OWN_COPY_FOLDERS
+            } else {
+                PROJECT_FOLDERS
+            };
+            folders
+                .iter()
+                .map(|folder| project.0.join(folder))
+                .chain(recorded_eve_subagent_folders(&project.0, &rows))
+                .map(|folder| folder.join(name))
+                .collect()
+        }
     }
 }
 
-/// The skills folder of each Eve subagent recorded for the skill `name`. The CLI records the
-/// root agent as an empty name; its folder is in [`PROJECT_FOLDERS`]. A lock that cannot be read gives
-/// none: the CLI then refuses to update.
-fn recorded_eve_subagent_folders(
+/// The rows for the skill in the folder `name` in the lock the CLI reads for an update in
+/// `scope`. A lock that cannot be read gives none: the CLI then refuses to update.
+fn lock_rows(
     fs: &dyn crate::ports::ScopeFs,
-    project: &Path,
+    home: &Path,
+    scope: &RootScope,
     name: &str,
-) -> Vec<PathBuf> {
+) -> Vec<serde_json::Value> {
     use crate::{lock_file, ops_remove::cli_sanitize_name};
-    let lock = lock_file::project_lock_file_path(project);
+    let lock = match scope {
+        RootScope::Global => lock_file::lock_file_path(home),
+        RootScope::Project(project) => lock_file::project_lock_file_path(&project.0),
+    };
     let rows = lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock);
     rows.unwrap_or_default()
-        .iter()
+        .into_iter()
         .filter(|(skill, _)| cli_sanitize_name(skill) == name)
-        .filter_map(|(_, row)| row["subagents"].as_array())
+        .map(|(_, row)| row)
+        .collect()
+}
+
+/// Whether skills CLI 1.12.2 updates the skill in the folder `name` as an install by link: it
+/// writes the shared copy, and Eve's in a project, and no other agent's folder
+/// (`placementResolver` in `dist/_chunks/update.mjs`). That takes a lock row that does not say
+/// `installMode: copy` and a shared copy with a `SKILL.md`, both inside the project for a
+/// project update. Otherwise it rewrites every real copy it finds in the agents' folders.
+fn updates_the_shared_copy_alone(
+    fs: &dyn crate::ports::ScopeFs,
+    home: &Path,
+    scope: &RootScope,
+    name: &str,
+    rows: &[serde_json::Value],
+) -> bool {
+    let by_copy = rows.iter().any(|row| row["installMode"] == "copy");
+    if SKILLS_CLI_PACKAGE != UPDATE_KEEPS_OWN_COPIES_IN || rows.is_empty() || by_copy {
+        return false;
+    }
+    let root = match scope {
+        RootScope::Global => home,
+        RootScope::Project(project) => project.0.as_path(),
+    };
+    let shared_folder = root.join(crate::identity::UNIVERSAL_ROOT_RELATIVE);
+    let shared = shared_folder.join(name);
+    let skill_md = shared.join("SKILL.md");
+    match scope {
+        RootScope::Global => fs.canonicalize(&skill_md).is_ok(),
+        RootScope::Project(_) => fs.canonicalize(root).is_ok_and(|root| {
+            [&shared_folder, &shared, &skill_md].iter().all(|path| {
+                let real = fs.canonicalize(path);
+                real.is_ok_and(|real| real != root && real.starts_with(&root))
+            })
+        }),
+    }
+}
+
+/// The skills folder of each Eve subagent recorded in `rows`, a skill's lock rows. The CLI
+/// records the root agent as an empty name; its folder is in [`PROJECT_OWN_COPY_FOLDERS`].
+fn recorded_eve_subagent_folders(project: &Path, rows: &[serde_json::Value]) -> Vec<PathBuf> {
+    rows.iter()
+        .filter_map(|row| row["subagents"].as_array())
         .flatten()
         .filter_map(|subagent| subagent.as_str().filter(|subagent| !subagent.is_empty()))
         .map(|subagent| {
             let folder = project.join("agent/subagents");
-            folder.join(cli_sanitize_name(subagent)).join("skills")
+            let subagent = crate::ops_remove::cli_sanitize_name(subagent);
+            folder.join(subagent).join("skills")
         })
         .collect()
 }

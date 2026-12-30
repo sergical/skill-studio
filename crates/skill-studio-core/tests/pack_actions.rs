@@ -257,6 +257,16 @@ fn installed_from_pack(home: &Path, skill: &str, hash: &str) {
     std::fs::write(&lock, serde_json::to_vec(&doc).unwrap()).unwrap();
 }
 
+/// Marks `skill`'s lock row as an install by copy: an update then rewrites
+/// each agent's real copy too. Without the mark it writes the shared copy alone.
+fn installed_by_copy(home: &Path, skill: &str) {
+    let lock = home.join(".agents/.skill-lock.json");
+    let mut doc: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+    doc["skills"][skill]["installMode"] = "copy".into();
+    std::fs::write(&lock, doc.to_string()).unwrap();
+}
+
 /// A source whose installed commit has each skill as [`write_skill`] writes it.
 struct PublishedSkills;
 
@@ -875,7 +885,7 @@ fn pack_update_by_name_updates_only_that_skill_and_refuses_one_without_a_source(
 }
 
 /// Flow: `skill-studio update` on a home where Claude Code has its own,
-/// edited copy of `alpha`, and where skills.sh knows that `bar` has local
+/// edited copy of `alpha`, installed by copy, and where skills.sh knows that `bar` has local
 /// edits while dotagents also declares it beside `foo`.
 /// Expectation: none of them updates and no tool runs, because each update
 /// would replace edited files.
@@ -884,6 +894,7 @@ fn pack_update_by_name_updates_only_that_skill_and_refuses_one_without_a_source(
 fn pack_update_skips_a_skill_whose_update_would_replace_edits_in_another_folder() {
     let home = home("pack_update_other_edits");
     installed_from_pack(&home, "alpha", "deadbeef");
+    installed_by_copy(&home, "alpha");
     installed_from_pack(&home, "bar", EDITED_TREE);
     write_skill(&home, "foo");
     let claude = home.join(".claude/skills/alpha");
@@ -1073,7 +1084,9 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
 
 /// Flow: a person clicks Update on a global skill that three agents hold as
 /// real copies with other text, one of them Gemini, whose own copy the skills CLI
-/// leaves alone; then they also edit the shared copy.
+/// leaves alone; then they also edit the shared copy. The skills CLI rewrites the
+/// other two copies when the lock row says the install is by copy, and neither
+/// when it is by link.
 /// Failure means the question names one copy and the update also replaces
 /// another, or it warns about a copy that stays.
 #[test]
@@ -1102,7 +1115,16 @@ fn the_app_names_every_agent_copy_an_update_replaces_and_no_other() {
         let losses = ops::update_losses(&rt, &ctx(), std::slice::from_ref(&request)).unwrap();
         losses[0].reasons.clone()
     };
+    assert_eq!(reasons(), [""; 0], "installed by link");
+
+    // A shared folder without its `SKILL.md` is no install by link to the CLI.
     let copies = "the copies in ~/.claude/skills/alpha, ~/.trae/skills/alpha are not the same as the shared one, and this would overwrite them";
+    let skill_md = std::fs::read(shared.join("SKILL.md")).unwrap();
+    std::fs::remove_file(shared.join("SKILL.md")).unwrap();
+    assert!(reasons().iter().any(|reason| reason == copies));
+    std::fs::write(shared.join("SKILL.md"), skill_md).unwrap();
+
+    installed_by_copy(&home, "alpha");
     assert_eq!(reasons(), [copies]);
 
     std::fs::write(shared.join("SKILL.md"), "Mine.\n").unwrap();
