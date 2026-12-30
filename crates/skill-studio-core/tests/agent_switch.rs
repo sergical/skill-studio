@@ -1301,6 +1301,30 @@ fn a_global_skill_names_each_repo_that_has_it_otherwise() {
     }
 }
 
+/// Flow: a person has `alpha` off for Claude Code and on in one repository.
+/// Then the shared copy is moved aside, and Claude Code's link to it leads
+/// nowhere.
+/// Expectation: the scan names the repository, and after the move does not.
+/// A failure means the app says that Claude Code loads a skill it cannot find.
+#[test]
+fn a_global_skill_whose_link_is_broken_is_on_nowhere() {
+    let (home, one, rt) = home_with_projects("agent_settings_broken", false);
+    write_in(&home, ".claude/settings.json", CLAUDE_OFF);
+    write_in(&one, ".claude/settings.json", CLAUDE_ON);
+    std::fs::remove_file(home.join(".claude/skills")).unwrap();
+    std::fs::create_dir(home.join(".claude/skills")).unwrap();
+    let link = home.join(".claude/skills/alpha");
+    std::os::unix::fs::symlink("../../.agents/skills/alpha", link).unwrap();
+    let on = ["one: on by work/one/.claude/settings.json"];
+    assert_eq!(differences_of(&rt, &home, "alpha"), on);
+
+    let aside = home.join(".agents/skills-parked");
+    std::fs::create_dir(&aside).unwrap();
+    std::fs::rename(home.join(".agents/skills/alpha"), aside.join("alpha")).unwrap();
+    assert_eq!(differences_of(&rt, &home, "alpha"), [] as [&str; 0]);
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Flow: a person works in a repository in the home, which turns `alpha` off
 /// for `OpenCode`, and in one outside it. `~/.opencode/opencode.json`, which
 /// `OpenCode` 2.6.7 reads after the first one's file and never for the

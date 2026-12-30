@@ -490,7 +490,8 @@ fn pack_of(skill: &InstalledSkillDto) -> Option<String> {
     (!skill.source.is_empty() && skill.source != "manual").then(|| skill.source.clone())
 }
 
-fn readable(d: &DeploymentDto) -> bool {
+/// The copy is where an agent can find it: not parked, and no broken link.
+pub(crate) fn readable(d: &DeploymentDto) -> bool {
     !d.symlink_is_broken && d.root.kind != RootKind::Parked
 }
 

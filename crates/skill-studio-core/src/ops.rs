@@ -1131,6 +1131,7 @@ fn scan_inventory(
         for (facts, places) in &readers {
             let global = skill.deployments.iter().find(|copy| {
                 copy.root.scope == RootScope::Global
+                    && crate::ops_skill_links::readable(copy)
                     && crate::harness::root_visible_to(&copy.root.kind, facts)
             });
             if let Some(global) = global {
