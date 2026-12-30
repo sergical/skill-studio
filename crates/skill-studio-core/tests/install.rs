@@ -918,7 +918,6 @@ fn skills_sh_install_refuses_a_name_that_is_not_the_folder_the_cli_writes() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// How an add goes on once the skills CLI has written its files.
 #[derive(Clone, Copy, PartialEq)]
 enum AfterTheWrite {
     Finishes,
@@ -1038,10 +1037,11 @@ fn skills_sh_install_under_the_packs_own_folder_name_is_reported_and_undone() {
 #[cfg(unix)]
 #[test]
 fn undo_of_a_stopped_skills_sh_add_asks_then_removes_all_it_wrote_and_can_put_it_back() {
-    for (asked, stop) in [
-        ("core-test", AfterTheWrite::ToolFails),
-        ("core-test", AfterTheWrite::Killed),
-        ("core_test", AfterTheWrite::Killed),
+    for (asked, folder, stop) in [
+        ("core-test", "core_test", AfterTheWrite::ToolFails),
+        ("core-test", "core_test", AfterTheWrite::Killed),
+        ("core_test", "core_test", AfterTheWrite::Killed),
+        ("Review", "review", AfterTheWrite::Killed),
     ] {
         let home = unique_temp_dir("install_skills_sh_stopped");
         std::fs::create_dir_all(home.join(".agents")).unwrap();
@@ -1051,7 +1051,10 @@ fn undo_of_a_stopped_skills_sh_add_asks_then_removes_all_it_wrote_and_can_put_it
         };
         let before = serde_json::json!({
             "version": 3,
-            "skills": { "core_test": { "source": "acme/pack", "ref": "v1" } },
+            "skills": {
+                "core_test": { "source": "acme/pack", "ref": "v1" },
+                "Review": { "source": "other/pack" },
+            },
         });
         std::fs::write(&lock_path, before.to_string()).unwrap();
         let spawner = Arc::new(PackNamesSpawner(home.clone(), stop));
@@ -1063,8 +1066,8 @@ fn undo_of_a_stopped_skills_sh_add_asks_then_removes_all_it_wrote_and_can_put_it
         let add = std::panic::AssertUnwindSafe(|| ops::install(&rt, &ctx(), &req).is_ok());
         assert!(!std::panic::catch_unwind(add).unwrap_or(false));
 
-        let shared = home.join(UNIVERSAL_ROOT_RELATIVE).join("core_test");
-        let link = home.join(".claude/skills/core_test");
+        let shared = home.join(UNIVERSAL_ROOT_RELATIVE).join(folder);
+        let link = home.join(".claude/skills").join(folder);
         let left = || [&shared, &link].map(|path| std::fs::symlink_metadata(path).is_ok());
         let last_event = || {
             let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
