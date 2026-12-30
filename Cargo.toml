@@ -57,19 +57,14 @@ items_after_statements = "allow"
 # incremental debug builds.
 [profile.dev.package."*"]
 opt-level = 2
-debug = false
 
-# Full debug info made each test binary hundreds of MB and the shared target/
-# grew past 140 GB across worktrees. Line tables still give file:line in
-# panics and backtraces.
+# No debug info in dev builds, which test builds inherit. On macOS any debug
+# info keeps each .o file beside the linked binary, and a debug setting that
+# differs from the test profile compiles skill-studio-core once for each.
+# Panics still print file:line, which comes from the panic location. For
+# file:line in a whole backtrace, set CARGO_PROFILE_DEV_DEBUG=line-tables-only
+# for one run.
 [profile.dev]
-debug = "line-tables-only"
-
-# On macOS, any debug info keeps every codegen unit's .o file beside each
-# linked binary; with ~60 test binaries per worktree that was 56 GB of the
-# shared target/. Assertion failures still print file:line, which comes from
-# the panic location, not debug info.
-[profile.test]
 debug = false
 
 # The release workflow uploads a .dSYM per target next to each DMG. Cargo's
