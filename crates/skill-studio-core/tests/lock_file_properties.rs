@@ -173,26 +173,30 @@ proptest! {
             0o600
         );
     }
-}
 
-/// `npx skills` takes no lock of ours, so it can write the lock file right
-/// after an undo read it. Fails if the undo then writes its older copy over
-/// that change, or leaves a file of its own beside the lock.
-#[test]
-fn a_lock_file_that_another_tool_changed_after_the_read_is_not_written_over() {
-    let home = setup(&serde_json::json!({ "version": 3, "skills": {} }));
-    let theirs = cli_bytes(&serde_json::json!({
-        "version": 3,
-        "skills": { "theirs": { "source": "a/b" } },
-    }));
-    let fs = FailingFs::wrap(Arc::new(RealFs::new()));
-    fs.change_after_read(home.lock.clone(), theirs.clone());
+    /// `npx skills` takes no lock of ours, so it can write the lock file right
+    /// after an undo read it. Whatever the two wrote, its change is still
+    /// there afterwards, and the undo leaves no file of its own beside the lock.
+    #[test]
+    fn a_lock_file_that_another_tool_changed_after_the_read_is_not_written_over(
+        doc in document(),
+        theirs in document(),
+        name in "[a-d]{1,2}",
+        entry in row(),
+    ) {
+        let theirs = cli_bytes(&theirs);
+        prop_assume!(theirs != cli_bytes(&doc));
+        let home = setup(&doc);
+        let fs = FailingFs::wrap(Arc::new(RealFs::new()));
+        fs.change_after_read(home.lock.clone(), theirs.clone());
 
-    let entry = serde_json::json!({ "source": "c/d" });
-    let result = restore_lock_entry(&home.guard, &fs, &home.scope, &home.lock, "ours", &entry);
+        let result = restore_lock_entry(&home.guard, &fs, &home.scope, &home.lock, &name, &entry);
 
-    assert!(result.is_err(), "the write was not refused");
-    assert_eq!(std::fs::read(&home.lock).unwrap(), theirs);
-    let beside = std::fs::read_dir(home.lock.parent().unwrap()).unwrap();
-    assert_eq!(beside.count(), 1, "a file was left beside the lock");
+        // A row that was already there needs no write, so nothing is refused.
+        let writes = doc["skills"].get(&name).is_none();
+        prop_assert_eq!(result.is_err(), writes, "the write was not refused");
+        prop_assert_eq!(std::fs::read(&home.lock).unwrap(), theirs);
+        let beside = std::fs::read_dir(home.lock.parent().unwrap()).unwrap();
+        prop_assert_eq!(beside.count(), 1, "a file was left beside the lock");
+    }
 }
