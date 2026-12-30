@@ -6,6 +6,7 @@ use std::path::Path;
 
 use skill_studio_core::agent::skill_detail::{CopyKind, CopyState, SkillAnswer, SkillCopy};
 use skill_studio_core::agent::skill_facts::{SkillStatus, UsageState};
+use skill_studio_core::dto::AgentSetting;
 use skill_studio_core::identity::EventId;
 use skill_studio_core::ops::UndoEffect;
 use skill_studio_core::ops_invocation::InvocationMode;
@@ -13,6 +14,7 @@ use skill_studio_core::scope::ScopePathDisplay;
 use skill_studio_host::agent_reads::ShownSkill;
 
 use crate::lists_text::{change_words, mode_words, uses_by_agent};
+use crate::receipts_text::exceptions_text;
 use crate::text::{
     agent_name, also_undoes, command, counted, fold_home, grouped, joined, more, shell_word, table,
     undo_command, View,
@@ -51,7 +53,8 @@ pub(super) fn show_text(
         row("Review date", date.clone());
     }
     let _ = write!(out, "\n{}", table(view.style, &about));
-    out.push_str(&copies(&skill.copies, view));
+    out.push_str(&copies(skill, view));
+    out.push_str(&exceptions_text(&skill.exceptions, &skill.name, view));
     out.push_str(&problems(skill, view));
     out.push_str(&changes(skill, effects, view));
     let _ = write!(out, "\n{}", next(shown, view));
@@ -97,7 +100,8 @@ fn health_words(skill: &SkillAnswer, view: &View<'_>) -> String {
     }
 }
 
-fn copies(copies: &[SkillCopy], view: &View<'_>) -> String {
+fn copies(skill: &SkillAnswer, view: &View<'_>) -> String {
+    let copies = &skill.copies;
     let shown = copies.len().min(view.rows());
     let mut rows = vec![["Folder", "Copy", "Read by", "Invocation"].map(str::to_owned)];
     rows.extend(copies[..shown].iter().map(|copy| {
@@ -136,7 +140,13 @@ fn copies(copies: &[SkillCopy], view: &View<'_>) -> String {
     }
     let mut out = format!("\n{table}{}", more(view.style, shown, copies.len()));
     let mut files = BTreeSet::new();
-    for by in copies.iter().flat_map(|copy| &copy.off_by) {
+    // An exception names its file, and the project too.
+    let is_said = |by: &AgentSetting| {
+        let mut exceptions = skill.exceptions.iter();
+        exceptions.any(|said| said.agent == by.agent && said.file.as_ref() == Some(&by.file))
+    };
+    let off_by = copies.iter().flat_map(|copy| &copy.off_by);
+    for by in off_by.filter(|by| !is_said(by)) {
         let file = view.home.display_path(&by.file);
         let line = format!(
             "{file} turns it off for {}.\n",

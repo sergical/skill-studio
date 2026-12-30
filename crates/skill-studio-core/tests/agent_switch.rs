@@ -1185,6 +1185,88 @@ fn a_projects_settings_decide_what_loads_there() {
     }
 }
 
+/// Where the scan says an agent has the global `skill` otherwise: `place: on
+/// by file`, or `place: not known by file`.
+fn differences_of(rt: &Runtime, home: &Path, skill: &str) -> Vec<String> {
+    let inventory = ops::scan(rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.iter();
+    let skill = skills.find(|found| found.name.0 == skill).unwrap();
+    (skill.exceptions.iter())
+        .map(|by| {
+            assert_eq!((by.on.is_none(), by.own_copy), (by.unread, false), "{by:?}");
+            let place = match &by.project {
+                Some(project) => project.strip_prefix(home.join("work")).unwrap().display(),
+                None => Path::new("everywhere").display(),
+            };
+            let own = by.own_agents.iter().map(|own| format!(" for {own}"));
+            let state = by
+                .on
+                .map_or("not known", |on| if on { "on" } else { "off" });
+            let file = by.file.as_ref().unwrap().strip_prefix(home).unwrap();
+            let own: String = own.collect();
+            format!("{place}: {state}{own} by {}", file.display())
+        })
+        .collect()
+}
+
+/// Flow: a person has `alpha` for every project, and some repositories have
+/// settings of their own about it.
+/// Expectation: the scan names each repository where an agent has it
+/// otherwise and the file that says so, names one with a file that cannot be
+/// read only as not known, and says nothing of those that agree.
+/// A failure means the app shows a skill as on, or off, in a repository where
+/// the agent does the opposite.
+#[test]
+fn a_global_skill_names_each_repo_that_has_it_otherwise() {
+    let (user, one, two) = (
+        ".claude/settings.json",
+        "work/one/.claude/settings.json",
+        "work/two/.claude/settings.json",
+    );
+    let (one_local, open) = ("work/one/.claude/settings.local.json", OPENCODE_DIR);
+    let open = format!("{open}/opencode.json");
+    let denies = r#"{"permission":{"skill":{"alpha":"deny"}}}"#;
+    let plan_denies = r#"{"agent":{"plan":{"permission":{"skill":{"alpha":"deny"}}}}}"#;
+    let pi_off = r#"{"skills":["!alpha"]}"#;
+    let cut = &CLAUDE_OFF[..20];
+    let gamma = "---\nname: gamma\ndescription: a skill\n---\nBody.\n";
+    let gamma_off = r#"{"skillOverrides":{"gamma":"off"}}"#;
+    // The settings, what the scan says.
+    type Case<'a> = (&'a [(&'a str, &'a str)], &'a [&'a str]);
+    #[rustfmt::skip]
+    let cases: [Case<'_>; 10] = [
+        (&[(one, CLAUDE_OFF), (two, CLAUDE_ON)], &["one: off by work/one/.claude/settings.json"]),
+        (&[(user, CLAUDE_OFF), (one_local, CLAUDE_ON), (two, CLAUDE_OFF)], &["one: on by work/one/.claude/settings.local.json"]),
+        // Another file of the repository says off.
+        (&[(one, cut), (one_local, CLAUDE_OFF), (two, CLAUDE_OFF)],
+            &["two: off by work/two/.claude/settings.json", "one: not known by work/one/.claude/settings.json"]),
+        // Both are folders of one repository, and share its local file.
+        (&[("work/.git/HEAD", "ref: refs/heads/main\n"), ("work/.claude/settings.local.json", cut)],
+            &["one: not known by work/.claude/settings.local.json", "two: not known by work/.claude/settings.local.json"]),
+        // The user's own file does not hide what a repository says.
+        (&[(user, cut), (one, CLAUDE_OFF)],
+            &["one: off by work/one/.claude/settings.json", "everywhere: not known by .claude/settings.json"]),
+        (&[(&open, denies), ("work/one/opencode.json", OPENCODE_ALLOWS), ("work/two/opencode.json", denies)],
+            &["one: on by work/one/opencode.json"]),
+        (&[("work/one/opencode.json", plan_denies)], &["one: off for plan by work/one/opencode.json"]),
+        // A repository's list in pi is about its own copies.
+        (&[("work/one/.pi/settings.json", pi_off), ("work/two/.pi/settings.json", &pi_off[..9])], &[]),
+        // Claude Code has no global copy of a skill that only Codex, or one repository, has.
+        (&[(".codex/skills/gamma/SKILL.md", gamma), (one, gamma_off)], &[]),
+        (&[("work/one/.claude/skills/gamma/SKILL.md", gamma), (one, gamma_off)], &[]),
+    ];
+    for (files, expected) in cases {
+        let (home, _, rt) = home_with_projects("agent_settings_global", false);
+        for (file, text) in files {
+            write_in(&home, file, text);
+        }
+        let has_gamma = files.iter().any(|(file, _)| file.contains("gamma"));
+        let skill = if has_gamma { "gamma" } else { "alpha" };
+        assert_eq!(differences_of(&rt, &home, skill), expected, "{files:?}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
 /// Flow: a person turns `alpha` off and on everywhere, while one
 /// project's settings say otherwise.
 /// Expectation: each answer, also "already off", the check before and the
@@ -1293,6 +1375,14 @@ fn the_scan_names_a_settings_file_it_cannot_read() {
         let name = file.display().to_string();
         let said = inventory.observations.iter().map(|each| &each.message);
         assert_eq!(said.filter(|message| message.contains(&name)).count(), 1);
+        let mut skills = inventory.skills.iter();
+        let alpha = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+        let said = alpha.exceptions[1].sentence("alpha", "Claude Code");
+        let two = home.join("work/two").display().to_string();
+        assert!(
+            said.contains(&name) && said.contains("does not know whether") && said.contains(&two),
+            "{said}"
+        );
         let mut copies = inventory.skills.iter().flat_map(|skill| &skill.deployments);
         let own = home.join(".claude/skills/alpha");
         let global = AgentOffRequest {

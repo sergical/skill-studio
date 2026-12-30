@@ -1287,6 +1287,11 @@ export interface InstalledSkill {
    */
   deployments: Deployment[];
   /**
+   * Where an agent has the global copy otherwise than everywhere else, or
+   * where that is not known. See `InstalledSkillDto::exceptions`.
+   */
+  exceptions?: SkillException[];
+  /**
    * True when the skill directory ships behavior specs/evals
    * (a spec.md file or an evals/ directory), the getsentry/skillet pattern.
    */
@@ -1583,6 +1588,47 @@ export interface ParkedOrigin {
    * The project directory, for a project copy.
    */
   project_path?: string | null;
+}
+/**
+ * Where an agent's settings have a skill otherwise than a change of it says,
+ * or, in a scan, otherwise than everywhere else.
+ */
+export interface SkillException {
+  /**
+   * The agent.
+   */
+  agent: string;
+  /**
+   * The project it is about; none for everywhere, or for the home.
+   */
+  project?: string | null;
+  /**
+   * Whether it is about the home folder and every project in it.
+   */
+  in_home?: boolean;
+  /**
+   * Which of the agent's own agents it is about, such as `plan` of
+   * `OpenCode`; empty for all of them.
+   */
+  own_agents?: string[];
+  /**
+   * Whether it loads the skill there; with `own_copy`, only that no setting
+   * turns that copy off. None with `unread`: it is not known.
+   */
+  on?: boolean | null;
+  /**
+   * It is about the project's own copy, which a change of the global one
+   * leaves as it is. Whether the agent loads that copy is not known.
+   */
+  own_copy?: boolean;
+  /**
+   * The settings file that decides; none when no rule does.
+   */
+  file?: string | null;
+  /**
+   * The file could not be read, so a rule in it is not counted.
+   */
+  unread?: boolean;
 }
 /**
  * Fork provenance shown on a forked skill's detail header - see
@@ -3386,48 +3432,6 @@ export interface AgentOffOutcome {
    * Where the agent's settings have the skill otherwise after this.
    */
   exceptions?: SkillException[];
-}
-/**
- * Where an agent's settings have a skill otherwise than a change of it says.
- */
-export interface SkillException {
-  /**
-   * Kebab-case harness identifier, for example `claude-code` or `opencode`.
-   *
-   * Legacy spellings are normalized at input boundaries.
-   */
-  agent: string;
-  /**
-   * The project it is about; none for everywhere, or for the home.
-   */
-  project?: string | null;
-  /**
-   * Whether it is about the home folder and every project in it.
-   */
-  in_home?: boolean;
-  /**
-   * Which of the agent's own agents it is about, such as `plan` of
-   * `OpenCode`; empty for all of them.
-   */
-  own_agents?: string[];
-  /**
-   * Whether it loads the skill there; with `own_copy`, only that no setting
-   * turns that copy off.
-   */
-  on: boolean;
-  /**
-   * It is about the project's own copy, which a change of the global one
-   * leaves as it is. Whether the agent loads that copy is not known.
-   */
-  own_copy?: boolean;
-  /**
-   * The settings file that decides; none when no rule does.
-   */
-  file?: string | null;
-  /**
-   * The file could not be read, so a rule in it is not counted.
-   */
-  unread?: boolean;
 }
 /**
  * Result of `turn_off_check`: what to show before the user confirms.

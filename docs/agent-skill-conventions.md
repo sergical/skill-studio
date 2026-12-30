@@ -220,7 +220,11 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   does any setting about one of OpenCode's agents, even a color: it can turn on
   again an agent that the user's file disables. A model at the top level does
   not count.
-  The scan does not yet say what a project's settings do to a global copy.
+  For a global copy, `exceptions` of the skill in the scan names each project
+  where an agent has it otherwise than everywhere else, and the file. A project
+  with a file that cannot be read is only named as not known. pi has none: a
+  project's list there is about the project's own copies
+  (`AgentSettings::differences`).
 - **A settings file that cannot be read** makes the scan partial, and the scan
   names it. So does the answer to a change for that agent. Every agent reads
   past a byte-order mark, and so does Skill Studio.

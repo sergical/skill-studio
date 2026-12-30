@@ -448,8 +448,17 @@ pub struct AgentSettings {
     home: PhysicalRoot,
     projects: Vec<PhysicalRoot>,
     files: Vec<SettingsFile>,
-    /// Each file that is there and cannot be read, its agent, and why.
-    pub(crate) unread: Vec<(&'static str, PathBuf, String)>,
+    /// Each file that is there and cannot be read.
+    pub(crate) unread: Vec<UnreadFile>,
+}
+
+/// A settings file that is there and cannot be read.
+pub(crate) struct UnreadFile {
+    agent: &'static str,
+    pub(crate) path: PathBuf,
+    pub(crate) why: String,
+    /// Folders of one repository can share it.
+    places: Vec<Place>,
 }
 
 struct SettingsFile {
@@ -457,6 +466,15 @@ struct SettingsFile {
     path: PathBuf,
     place: Place,
     rules: AgentRules,
+}
+
+/// The files one agent reads, for each place where they are not the same.
+pub(crate) struct AgentPlaces<'a> {
+    everywhere: Vec<&'a SettingsFile>,
+    home: Vec<&'a SettingsFile>,
+    /// Only the projects with a file of their own, and whether each is in the
+    /// home.
+    projects: Vec<(&'a PhysicalRoot, bool, Vec<&'a SettingsFile>)>,
 }
 
 /// Where a settings file counts.
@@ -480,6 +498,12 @@ impl Place {
             }
             Self::Project(project) => place == Some(project),
         }
+    }
+
+    /// Whether a file of `agent` here can be about `copy`. The user's list in
+    /// pi is about global copies, a project's about its own.
+    fn is_about(&self, agent: &str, copy: &SkillCopy<'_>) -> bool {
+        agent != AgentId::PI || matches!(self, Self::Project(_)) == copy.project.is_some()
     }
 }
 
@@ -610,8 +634,18 @@ impl AgentSettings {
                     place,
                     rules,
                 }),
-                Err(_) if self.unread.iter().any(|(_, known, _)| *known == path) => {}
-                Err(why) => self.unread.push((agent, path, why)),
+                Err(why) => {
+                    let mut known = self.unread.iter_mut();
+                    match known.find(|file| file.path == path) {
+                        Some(file) => file.places.push(place),
+                        None => self.unread.push(UnreadFile {
+                            agent,
+                            path,
+                            why,
+                            places: vec![place],
+                        }),
+                    }
+                }
             }
         }
     }
@@ -627,30 +661,51 @@ impl AgentSettings {
             .unwrap_or(path)
     }
 
-    /// What `agent` does with `copy` when it runs in the real folder `place`,
-    /// or, without one, by the rules that count everywhere.
-    fn decides(
-        &self,
+    /// The files `agent` reads when it runs in the real folder `place`, or,
+    /// without one, those that count everywhere.
+    fn files_in(&self, agent: &str, place: Option<&Path>) -> Vec<&SettingsFile> {
+        let files = self.files.iter().filter(|file| file.agent == agent);
+        files.filter(|file| file.place.holds(place)).collect()
+    }
+
+    /// What `agent` reads everywhere, in the home, and in the projects.
+    pub(crate) fn places(&self, agent: &AgentId) -> AgentPlaces<'_> {
+        let files_in = |place| self.files_in(agent.as_str(), place);
+        let real_home = self.home.canonical.as_path();
+        let is_in_home = |project: &PhysicalRoot| project.canonical.starts_with(real_home);
+        // With no project outside the home, what counts there is everywhere.
+        let is_all = self.projects.iter().all(is_in_home);
+        let everywhere = files_in(is_all.then_some(real_home));
+        let home = files_in(Some(real_home));
+        let projects = self.projects.iter().filter_map(|project| {
+            let in_home = is_in_home(project);
+            let outer = if in_home { &home } else { &everywhere };
+            let files = files_in(Some(&project.canonical));
+            let mut pairs = files.iter().zip(outer);
+            let is_same =
+                files.len() == outer.len() && pairs.all(|(file, by)| std::ptr::eq(*file, *by));
+            (!is_same).then_some((project, in_home, files))
+        });
+        let projects = projects.collect();
+        AgentPlaces {
+            everywhere,
+            home,
+            projects,
+        }
+    }
+
+    /// What `agent` does with `copy` by the `files` it reads.
+    fn decides<'a>(
         fs: &dyn ScopeFs,
         agent: &str,
         copy: &SkillCopy<'_>,
-        place: Option<&Path>,
-    ) -> Decision<'_> {
-        let files = self
-            .files
-            .iter()
-            .filter(|file| file.agent == agent)
-            .filter(|file| file.place.holds(place));
+        files: &[&'a SettingsFile],
+    ) -> Decision<'a> {
+        let files = files.iter().copied();
         if agent != AgentId::OPEN_CODE {
-            // The user's list in pi is about global copies, a project's about
-            // its own.
-            let is_about = |file: &SettingsFile| {
-                agent != AgentId::PI
-                    || matches!(file.place, Place::Project(_)) == copy.project.is_some()
-            };
             let general = files
                 .rev()
-                .filter(|file| is_about(file))
+                .filter(|file| file.place.is_about(agent, copy))
                 .find_map(|file| Some((file.rules.says(fs, agent, copy)?, file.path.as_path())));
             return Decision {
                 general,
@@ -679,7 +734,7 @@ impl AgentSettings {
         agent: &str,
         copy: &SkillCopy<'_>,
     ) -> Option<Decided<'_>> {
-        self.decides(fs, agent, copy, None).general
+        Self::decides(fs, agent, copy, &self.files_in(agent, None)).general
     }
 
     /// The setting of `agent` that turns `copy` off where the copy is, for
@@ -697,7 +752,8 @@ impl AgentSettings {
                 .map_or(project, |root| &root.canonical),
             None => &self.home.canonical,
         };
-        let here = self.decides(fs, agent.as_str(), copy, Some(place));
+        let files = self.files_in(agent.as_str(), Some(place));
+        let here = Self::decides(fs, agent.as_str(), copy, &files);
         let (_, first) = here.agents.first()?;
         let all = here.agents.iter().all(|(_, by)| is_off(*by));
         let (_, file) = here.general.filter(|(off, _)| *off).or(*first)?;
@@ -724,7 +780,8 @@ impl AgentSettings {
     ) -> Vec<(PathBuf, Vec<String>)> {
         let mut rules: Vec<(PathBuf, Vec<String>)> = Vec::new();
         for place in [&self.home].into_iter().chain(&self.projects) {
-            let here = self.decides(fs, agent.as_str(), copy, Some(&place.canonical));
+            let files = self.files_in(agent.as_str(), Some(&place.canonical));
+            let here = Self::decides(fs, agent.as_str(), copy, &files);
             for (name, by) in here.agents {
                 if is_off(by) != on {
                     return Vec::new();
@@ -755,7 +812,69 @@ impl AgentSettings {
         copy: &SkillCopy<'_>,
         on: bool,
     ) -> Vec<SkillException> {
-        let decides = |place| self.decides(fs, agent.as_str(), copy, place);
+        let mut found = Self::decided_otherwise(&self.places(agent), fs, agent, copy, Some(on));
+        let unread = self
+            .unread
+            .iter()
+            .filter(|file| file.agent == agent.as_str());
+        found.extend(unread.map(|file| SkillException::unread(agent, None, &file.path)));
+        found
+    }
+
+    /// Where `agent` has the global `copy` otherwise than everywhere else: in
+    /// the home, then in each project. A project with a file that could not be
+    /// read is only named as that, whatever its other files say.
+    pub(crate) fn differences(
+        &self,
+        places: &AgentPlaces<'_>,
+        fs: &dyn ScopeFs,
+        agent: &AgentId,
+        copy: &SkillCopy<'_>,
+    ) -> Vec<SkillException> {
+        let home = Some(self.home.canonical.as_path());
+        let mut found = Self::decided_otherwise(places, fs, agent, copy, None);
+        let unread = self
+            .unread
+            .iter()
+            .filter(|file| file.agent == agent.as_str());
+        for file in unread {
+            let places = file.places.iter();
+            let places: Vec<_> = places
+                .filter(|place| place.is_about(agent.as_str(), copy))
+                .collect();
+            if places.iter().any(|place| place.holds(home)) {
+                found.push(SkillException::unread(agent, None, &file.path));
+                continue;
+            }
+            for project in &self.projects {
+                let mut places = places.iter();
+                if places.any(|place| place.holds(Some(&project.canonical))) {
+                    let project = Some(project.lexical.as_path());
+                    found.retain(|by| by.unread || by.project.as_deref() != project);
+                    found.push(SkillException::unread(agent, project, &file.path));
+                }
+            }
+        }
+        found
+    }
+
+    /// What the settings of `agent` that could be read say about the global
+    /// `copy` otherwise than `on`, or off; without `on`, otherwise than what
+    /// they say everywhere.
+    fn decided_otherwise(
+        places: &AgentPlaces<'_>,
+        fs: &dyn ScopeFs,
+        agent: &AgentId,
+        copy: &SkillCopy<'_>,
+        on: Option<bool>,
+    ) -> Vec<SkillException> {
+        if on.is_none()
+            && places.projects.is_empty()
+            && places.home.len() == places.everywhere.len()
+        {
+            return Vec::new();
+        }
+        let decides = |files: &[_]| Self::decides(fs, agent.as_str(), copy, files);
         let mut found = Vec::new();
         // `outer` holds where `here` says nothing of its own. About an agent
         // that is only here it says what it says about all.
@@ -773,8 +892,9 @@ impl AgentSettings {
                     };
                     own.or_else(all).map(|(_, by)| *by)
                 });
-                let is_known = said.map_or(off != on, |said| {
-                    is_off(said) == off && (said == *by || off != on)
+                let is_asked = on.is_some_and(|on| off != on);
+                let is_known = said.map_or(is_asked, |said| {
+                    is_off(said) == off && (said == *by || is_asked || on.is_none())
                 });
                 if is_known {
                     continue;
@@ -785,7 +905,7 @@ impl AgentSettings {
                 }
             }
             found.extend(groups.into_iter().map(|(by, names)| SkillException {
-                on: !is_off(by),
+                on: Some(!is_off(by)),
                 file: by.map(|(_, file)| file.to_path_buf()),
                 own_agents: if names.len() == here.agents.len() {
                     Vec::new()
@@ -800,46 +920,29 @@ impl AgentSettings {
             project: None,
             in_home: false,
             own_agents: Vec::new(),
-            on,
+            on: None,
             own_copy: false,
             file: None,
             unread: false,
         };
-        let real_home = self.home.canonical.as_path();
-        // With no project outside the home, what counts there is everywhere.
-        let mut projects = self.projects.iter();
-        let is_all = projects.all(|project| project.canonical.starts_with(real_home));
-        let everywhere = decides(is_all.then_some(real_home));
-        add(&everywhere, None, base.clone());
-        let home = decides(Some(real_home));
+        let everywhere = decides(&places.everywhere);
+        if on.is_some() {
+            add(&everywhere, None, base.clone());
+        }
+        let home = decides(&places.home);
         let in_home = SkillException {
             in_home: true,
             ..base.clone()
         };
         add(&home, Some(&everywhere), in_home);
-        for project in &self.projects {
-            let place = project.canonical.as_path();
-            let (outer, outer_place) = if place.starts_with(real_home) {
-                (&home, Some(real_home))
-            } else {
-                (&everywhere, None)
+        for (project, in_home, files) in &places.projects {
+            let outer = if *in_home { &home } else { &everywhere };
+            let in_project = SkillException {
+                project: Some(project.lexical.clone()),
+                ..base.clone()
             };
-            let mut files = self.files.iter();
-            if files.any(|file| file.place.holds(Some(place)) != file.place.holds(outer_place)) {
-                let in_project = SkillException {
-                    project: Some(project.lexical.clone()),
-                    ..base.clone()
-                };
-                add(&decides(Some(place)), Some(outer), in_project);
-            }
+            add(&decides(files), Some(outer), in_project);
         }
-        let unread = self.unread.iter();
-        let unread = unread.filter(|(id, ..)| *id == agent.as_str());
-        found.extend(unread.map(|(_, file, _)| SkillException {
-            unread: true,
-            file: Some(file.clone()),
-            ..base.clone()
-        }));
         found
     }
 }

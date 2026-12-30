@@ -1103,7 +1103,8 @@ fn scan_inventory(
     let claude_skills_dir = rt.scope.global_root_path(Path::new(".claude/skills"));
     // Claude Code reads the shared folder through its own links, whose
     // copies carry its setting as `disabled_by`.
-    let readers: Vec<&HarnessFacts> = [
+    let settings = &disable_sources.settings;
+    let readers: Vec<(&HarnessFacts, crate::harness_switch::AgentPlaces<'_>)> = [
         AgentId::CLAUDE_CODE,
         AgentId::OPEN_CODE,
         AgentId::CODEX,
@@ -1112,13 +1113,14 @@ fn scan_inventory(
     ]
     .into_iter()
     .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
+    .map(|facts| (facts, settings.places(&facts.id)))
     .collect();
-    for (_, file, why) in &disable_sources.settings.unread {
+    for file in &settings.unread {
         completeness = Completeness::Partial;
-        unread_roots.push(file.clone());
+        unread_roots.push(file.path.clone());
         observations.push(Observation {
             root: None,
-            message: format!("{UNREAD_SETTINGS}{}: {why}.", file.display()),
+            message: format!("{UNREAD_SETTINGS}{}: {}.", file.path.display(), file.why),
         });
     }
     for skill in skills.values_mut() {
@@ -1126,12 +1128,20 @@ fn scan_inventory(
         // Its own folder got `disabled_by`; a folder it also reads, such
         // as the shared one or Claude Code's, gets it as a disabled reader.
         let mut hidden = Vec::new();
-        for facts in &readers {
+        for (facts, places) in &readers {
+            let global = skill.deployments.iter().find(|copy| {
+                copy.root.scope == RootScope::Global
+                    && crate::harness::root_visible_to(&copy.root.kind, facts)
+            });
+            if let Some(global) = global {
+                let copy = skill_copy(&skill.deployments, global, facts);
+                let found = settings.differences(places, fs, &facts.id, &copy);
+                skill.exceptions.extend(found);
+            }
             for (index, deployment) in skill.deployments.iter().enumerate() {
                 let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
                 if crate::harness::deployment_visible_to(deployment, facts) {
                     let copy = skill_copy(&skill.deployments, deployment, facts);
-                    let settings = &disable_sources.settings;
                     let by = settings.turned_off(fs, &facts.id, &copy);
                     hidden.extend(by.map(|by| (index, !own, by)));
                 }
@@ -2416,6 +2426,7 @@ fn insert_deployment(
             name: SkillName(name.to_string()),
             description: None,
             deployments: Vec::new(),
+            exceptions: Vec::new(),
         });
     if skill.description.is_none() {
         skill.description = description;
@@ -10652,6 +10663,7 @@ mod tests {
             source: "manual".into(),
             name: SkillName("write-tests".to_string()),
             description: None,
+            exceptions: Vec::new(),
             deployments: vec![
                 minimal_deployment(SourceKind::SkillsSh, None),
                 minimal_deployment(SourceKind::Dotagents, None),
@@ -10675,6 +10687,7 @@ mod tests {
             source: "manual".into(),
             name: SkillName("pdf".to_string()),
             description: None,
+            exceptions: Vec::new(),
             deployments: vec![
                 minimal_deployment(SourceKind::Plugin, None),
                 DeploymentDto {
@@ -10710,6 +10723,7 @@ mod tests {
             source: "manual".into(),
             name: SkillName("write-tests".to_string()),
             description: None,
+            exceptions: Vec::new(),
             deployments: vec![
                 DeploymentDto {
                     id: canonical_id.clone(),
@@ -10757,6 +10771,7 @@ mod tests {
             source: "manual".into(),
             name: SkillName("write-tests".to_string()),
             description: None,
+            exceptions: Vec::new(),
             deployments: vec![
                 DeploymentDto {
                     id: canonical_id.clone(),
@@ -10804,6 +10819,7 @@ mod tests {
             source: "manual".into(),
             name: SkillName("write-tests".to_string()),
             description: None,
+            exceptions: Vec::new(),
             deployments: vec![
                 DeploymentDto {
                     id: canonical_id.clone(),
@@ -10851,6 +10867,7 @@ mod tests {
             source: "manual".into(),
             name: SkillName("write-tests".to_string()),
             description: None,
+            exceptions: Vec::new(),
             deployments: vec![
                 DeploymentDto {
                     id: canonical_id.clone(),

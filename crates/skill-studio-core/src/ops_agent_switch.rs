@@ -117,7 +117,7 @@ fn exceptions_with(
                 project: copy.project.clone(),
                 in_home: false,
                 own_agents: Vec::new(),
-                on: true,
+                on: Some(true),
                 own_copy: true,
                 file: None,
                 unread: false,
@@ -785,7 +785,7 @@ pub(crate) fn reverse(
         on: exceptions
             .iter()
             .find(|by| by.is_everywhere())
-            .map_or(to, |by| by.on),
+            .map_or(to, |by| by.on == Some(true)),
         open_sessions,
         exceptions,
     };

@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { openApp, openSidebarPage, openSkillPage, shipInPlugins, toasts } from "./app-harness";
+import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
+import {
+  addExceptions,
+  openApp,
+  openSidebarPage,
+  openSkillPage,
+  shipInPlugins,
+  toasts,
+} from "./app-harness";
 
 // Global Universal folder, a Claude Code link to it, and Codex and OpenCode copies of their own.
 const SKILL = "test-flake-hunt";
@@ -244,4 +252,43 @@ test("a skill only in Claude Code's folder goes off and on for Grok Build Termin
 
   await grok.click();
   await expect(grok).toBeChecked();
+});
+
+test("A skill for every project names the repo where an agent has it off or on again and the settings file, and a repo whose settings cannot be read as not known", async ({
+  page,
+}) => {
+  const lines = page.getByRole("list", { name: "Different in a project" }).getByRole("listitem");
+  await expect(lines).toHaveCount(0);
+
+  await page.getByRole("switch", { name: "Global · OpenCode copy" }).click();
+  await page.getByRole("button", { name: "Turn off for OpenCode" }).click();
+  await expect(page.getByRole("switch", { name: "Global · OpenCode copy" })).not.toBeChecked();
+  const broken = HARNESS_PROJECT.replace("agent-studio", "acme-dashboard");
+  await addExceptions(page, SKILL, [
+    {
+      agent: "claude-code",
+      project: HARNESS_PROJECT,
+      on: false,
+      file: `${HARNESS_PROJECT}/.claude/settings.local.json`,
+    },
+    {
+      agent: "opencode",
+      project: HARNESS_PROJECT,
+      on: true,
+      file: `${HARNESS_PROJECT}/opencode.json`,
+    },
+    {
+      agent: "claude-code",
+      project: broken,
+      file: `${broken}/.claude/settings.json`,
+      unread: true,
+    },
+  ]);
+
+  await expect(lines).toHaveCount(3);
+  await expect(lines.nth(0)).toContainText("Claude Code does not load it in agent-studio");
+  await expect(lines.nth(0)).toContainText("agent-studio/.claude/settings.local.json");
+  await expect(lines.nth(1)).toContainText("OpenCode still loads it in agent-studio");
+  await expect(lines.nth(2)).toContainText("does not know whether Claude Code loads it");
+  await expect(page.getByRole("switch", { name: "Global · Claude Code" })).toBeChecked();
 });

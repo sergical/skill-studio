@@ -25,7 +25,7 @@
         "type": "object"
       },
       "SkillException": {
-        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "description": "Where an agent's settings have a skill otherwise than a change of it says,\nor, in a scan, otherwise than everywhere else.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
@@ -44,8 +44,11 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
-            "type": "boolean"
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off. None with `unread`: it is not known.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "own_agents": {
             "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
@@ -73,8 +76,7 @@
           }
         },
         "required": [
-          "agent",
-          "on"
+          "agent"
         ],
         "type": "object"
       },
@@ -231,7 +233,7 @@
         ]
       },
       "SkillException": {
-        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "description": "Where an agent's settings have a skill otherwise than a change of it says,\nor, in a scan, otherwise than everywhere else.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
@@ -250,8 +252,11 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
-            "type": "boolean"
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off. None with `unread`: it is not known.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "own_agents": {
             "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
@@ -279,8 +284,7 @@
           }
         },
         "required": [
-          "agent",
-          "on"
+          "agent"
         ],
         "type": "object"
       },
@@ -484,7 +488,7 @@
         ]
       },
       "SkillException": {
-        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "description": "Where an agent's settings have a skill otherwise than a change of it says,\nor, in a scan, otherwise than everywhere else.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
@@ -503,8 +507,11 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
-            "type": "boolean"
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off. None with `unread`: it is not known.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "own_agents": {
             "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
@@ -532,8 +539,7 @@
           }
         },
         "required": [
-          "agent",
-          "on"
+          "agent"
         ],
         "type": "object"
       },
@@ -1668,6 +1674,13 @@
             ],
             "x-untrusted": true
           },
+          "exceptions": {
+            "description": "Where an agent has the global copy otherwise than everywhere else, or\nwhere that is not known.",
+            "items": {
+              "$ref": "#/$defs/SkillException"
+            },
+            "type": "array"
+          },
           "name": {
             "$ref": "#/$defs/SkillName",
             "description": "Name."
@@ -2258,6 +2271,62 @@
             "type": "string"
           }
         ]
+      },
+      "SkillException": {
+        "description": "Where an agent's settings have a skill otherwise than a change of it says,\nor, in a scan, otherwise than everywhere else.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent."
+          },
+          "file": {
+            "description": "The settings file that decides; none when no rule does.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off. None with `unread`: it is not known.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "own_agents": {
+            "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "The project it is about; none for everywhere, or for the home.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "type": "object"
       },
       "SkillFrontmatter": {
         "description": "`SKILL.md` frontmatter, per the agentskills.io spec. Unknown keys are\nignored by default serde behavior, so agent-specific extensions in a\nskill's frontmatter don't break parsing.",
@@ -4703,6 +4772,13 @@
             ],
             "x-untrusted": true
           },
+          "exceptions": {
+            "description": "Where an agent has the global copy otherwise than everywhere else, or\nwhere that is not known.",
+            "items": {
+              "$ref": "#/$defs/SkillException"
+            },
+            "type": "array"
+          },
           "name": {
             "$ref": "#/$defs/SkillName",
             "description": "Name."
@@ -5010,6 +5086,62 @@
             "type": "string"
           }
         ]
+      },
+      "SkillException": {
+        "description": "Where an agent's settings have a skill otherwise than a change of it says,\nor, in a scan, otherwise than everywhere else.",
+        "properties": {
+          "agent": {
+            "$ref": "#/$defs/AgentIdentity",
+            "description": "The agent."
+          },
+          "file": {
+            "description": "The settings file that decides; none when no rule does.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "in_home": {
+            "description": "Whether it is about the home folder and every project in it.",
+            "type": "boolean"
+          },
+          "on": {
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off. None with `unread`: it is not known.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "own_agents": {
+            "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "x-untrusted": true
+          },
+          "own_copy": {
+            "description": "It is about the project's own copy, which a change of the global one\nleaves as it is. Whether the agent loads that copy is not known.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "The project it is about; none for everywhere, or for the home.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
+          "unread": {
+            "description": "The file could not be read, so a rule in it is not counted.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "type": "object"
       },
       "SkillFrontmatter": {
         "description": "`SKILL.md` frontmatter, per the agentskills.io spec. Unknown keys are\nignored by default serde behavior, so agent-specific extensions in a\nskill's frontmatter don't break parsing.",
@@ -8486,7 +8618,7 @@
         ]
       },
       "SkillException": {
-        "description": "Where an agent's settings have a skill otherwise than a change of it says.",
+        "description": "Where an agent's settings have a skill otherwise than a change of it says,\nor, in a scan, otherwise than everywhere else.",
         "properties": {
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
@@ -8505,8 +8637,11 @@
             "type": "boolean"
           },
           "on": {
-            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off.",
-            "type": "boolean"
+            "description": "Whether it loads the skill there; with `own_copy`, only that no setting\nturns that copy off. None with `unread`: it is not known.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "own_agents": {
             "description": "Which of the agent's own agents it is about, such as `plan` of\n`OpenCode`; empty for all of them.",
@@ -8534,8 +8669,7 @@
           }
         },
         "required": [
-          "agent",
-          "on"
+          "agent"
         ],
         "type": "object"
       }
