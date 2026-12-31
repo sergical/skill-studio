@@ -1212,57 +1212,74 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     let name = "older-update";
     let history =
         EventStore::open(&skill_studio_host::default_data_root(&home).join("history")).unwrap();
-    let update = allocate_id();
-    write_manual_universal_skill(&home, name);
-    mark_skills_sh(&home, name);
-    let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
-    let file = folder.join("SKILL.md");
-    let original = std::fs::read(&file).unwrap();
-    let pre = fingerprint_path(&folder);
-    history
-        .backup_paths(&update, std::slice::from_ref(&folder))
-        .unwrap();
     let lock = home.join(".agents/.skill-lock.json");
-    let read_lock =
-        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&lock).unwrap()).unwrap();
-    let before = read_lock();
-    let mut after = before.clone();
-    after["skills"][name]["skillFolderHash"] = "updated".into();
-    std::fs::write(&lock, after.to_string()).unwrap();
-    std::fs::write(&file, "Updated skill").unwrap();
-    history
-        .record(
-            &update,
-            &EventDraft {
-                kind: "update".into(),
-                skill: name.into(),
-                harness: None,
-                scope: Some("global".into()),
-                project_path: None,
-                payload: serde_json::json!({
-                    "method": "skills_sh", "destination": folder,
-                    "source": before["skills"][name]["source"],
-                }),
-                inverse: Some(serde_json::json!({
-                    "op": "restore_backup", "path": folder,
-                    "pre_fingerprint": pre, "post_fingerprint": fingerprint_path(&folder),
-                    "lock_row_undo": {
-                        "path": lock, "skill": name, "version": 3,
-                        "previous": before["skills"][name], "expected": after["skills"][name],
-                    },
-                })),
-                backup_dir: Some(format!("backups/{update}")),
-                restorable: true,
-            },
-        )
-        .unwrap();
-    history.finish(&update, EventStatus::Done).unwrap();
-    let undone = restore(&update);
-    assert_eq!(std::fs::read(&file).unwrap(), original);
-    assert_eq!(read_lock()["skills"][name], before["skills"][name]);
-    restore(&undone);
-    assert_eq!(std::fs::read(&file).unwrap(), b"Updated skill");
-    assert_eq!(read_lock()["skills"][name], after["skills"][name]);
+    let read_lock_at = |lock: &Path| {
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(lock).unwrap()).unwrap()
+    };
+    let read_lock = || read_lock_at(&lock);
+    let older_update = |project: Option<&Path>| {
+        let base = project.unwrap_or(&home);
+        let update = allocate_id();
+        write_manual_universal_skill(base, name);
+        let folder = base.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+        let file = folder.join("SKILL.md");
+        let original = std::fs::read(&file).unwrap();
+        let pre = fingerprint_path(&folder);
+        history
+            .backup_paths(&update, std::slice::from_ref(&folder))
+            .unwrap();
+        let (scope, lock, version, hash) = if project.is_some() {
+            let lock = base.join("skills-lock.json");
+            let row = serde_json::json!({
+                "source": "owner/pack", "sourceType": "github", "computedHash": "old",
+            });
+            let doc = serde_json::json!({"version": 1, "skills": {name: row}});
+            std::fs::write(&lock, doc.to_string()).unwrap();
+            ("project", lock, 1, "computedHash")
+        } else {
+            mark_skills_sh(&home, name);
+            ("global", lock.clone(), 3, "skillFolderHash")
+        };
+        let before = read_lock_at(&lock);
+        let mut after = before.clone();
+        after["skills"][name][hash] = "updated".into();
+        std::fs::write(&lock, after.to_string()).unwrap();
+        std::fs::write(&file, "Updated skill").unwrap();
+        history
+            .record(
+                &update,
+                &EventDraft {
+                    kind: "update".into(),
+                    skill: name.into(),
+                    harness: None,
+                    scope: Some(scope.into()),
+                    project_path: project.map(|p| p.to_string_lossy().into_owned()),
+                    payload: serde_json::json!({
+                        "method": "skills_sh", "destination": folder,
+                        "source": before["skills"][name]["source"],
+                    }),
+                    inverse: Some(serde_json::json!({
+                        "op": "restore_backup", "path": folder,
+                        "pre_fingerprint": pre, "post_fingerprint": fingerprint_path(&folder),
+                        "lock_row_undo": {
+                            "path": lock, "skill": name, "version": version,
+                            "previous": before["skills"][name], "expected": after["skills"][name],
+                        },
+                    })),
+                    backup_dir: Some(format!("backups/{update}")),
+                    restorable: true,
+                },
+            )
+            .unwrap();
+        history.finish(&update, EventStatus::Done).unwrap();
+        let undone = restore(&update);
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        assert_eq!(read_lock_at(&lock)["skills"][name], before["skills"][name]);
+        restore(&undone);
+        assert_eq!(std::fs::read(&file).unwrap(), b"Updated skill");
+        assert_eq!(read_lock_at(&lock)["skills"][name], after["skills"][name]);
+    };
+    older_update(None);
 
     // The v0.5.4–0.5.6 split updater saved one registration per changed copy.
     let name = "older-split-update";
@@ -1378,7 +1395,11 @@ fn activity_retries_an_older_change_and_can_redo_it() {
                     "op": "restore_backup", "path": folder,
                     "pre_fingerprint": "absent", "post_fingerprint": fingerprint_path(&folder),
                     "remove_copies": [{"path": link, "fingerprint": fingerprint_path(&link)}],
-                    "registry_undo": [], "installer_origin": {
+                    "registry_undo": [
+                        {"root": home, "key": "preferred_method", "id": null, "previous": null},
+                        {"root": home, "key": "preferred_harnesses", "id": null, "previous": null},
+                    ],
+                    "installer_origin": {
                         "source": installed["source"], "url": installed["sourceUrl"],
                         "path": null, "ref": null,
                     },
@@ -1530,6 +1551,7 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     assert_eq!(std::fs::read(&header).unwrap(), before);
     restore(&undo);
     assert_eq!(std::fs::read(&header).unwrap(), edited);
+    older_update(Some(&project));
     let parked = skill_studio_core::ops::park(
         &project_rt,
         &ctx(),
