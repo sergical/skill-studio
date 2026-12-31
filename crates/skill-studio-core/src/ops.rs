@@ -6246,7 +6246,8 @@ fn list_events_body(
                 continue;
             };
             // The step Undo takes, so that both give one answer. Unchecked when it cannot be read.
-            let Ok(cut_off) = inverse_of_a_cut_off_change(fs, store.as_ref(), row, recorded) else {
+            let Ok(cut_off) = inverse_of_a_cut_off_change(&mut live, store.as_ref(), row, recorded)
+            else {
                 continue;
             };
             let inverse = cut_off.as_ref().unwrap_or(recorded);
@@ -7039,13 +7040,28 @@ fn completed_restore_receipt(
     }))
 }
 
-/// The inverse of a change that was cut off, with what its paths are expected to hold now, for
-/// Undo and for the history list. Such a change never recorded what it left behind. What still
-/// matches its backup is as it was before, so there is no edit for Undo to lose or for the list
-/// to report. `None` when `inverse` stands as recorded: the change was not cut off, or what it
-/// saved has changed since.
+/// Extra files and folders Undo replaces from the backup. A saved Dotagents entry
+/// and a copy in `write_back` each have their own check and restore plan.
+fn restores_extra_path(
+    path: &Path,
+    inverse: &serde_json::Value,
+    write_back: &[PathBuf],
+    dotagents_paths: &[PathBuf],
+) -> bool {
+    inverse["path"].as_str().map(Path::new) != Some(path)
+        && !write_back.iter().any(|p| p == path)
+        && !dotagents_paths.iter().any(|p| p == path)
+        && inverse["restore_paths"]
+            .as_array()
+            .is_none_or(|paths| paths.contains(&serde_json::json!(path)))
+}
+
+/// What Undo and history can expect after an interruption. Judge each saved path and
+/// row on its own. A missing skill folder says nothing about an agent's copy beside it.
+/// Anything still matching its backup is safe to restore. For the rest, keep the
+/// recorded expectation, or expect an empty path if the operation never recorded one.
 fn inverse_of_a_cut_off_change(
-    fs: &dyn ScopeFs,
+    live: &mut LivePaths,
     store: &dyn crate::ports::HistoryStore,
     target: &crate::events::EventRecord,
     inverse: &serde_json::Value,
@@ -7058,62 +7074,72 @@ fn inverse_of_a_cut_off_change(
         return Ok(None);
     }
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove);
-    // A remove only deletes, and an update of split copies lists the copies it replaces, so
-    // each path is judged alone. Undo of any other change rewrites all that it saved, so
-    // all of it must be as it was.
-    let judged_by_path = stopped_remove || target.payload["split_copies"] == true;
     let mut recovered = inverse.clone();
-    let mut untouched = true;
     if let Some(backup) = &target.backup_dir {
         let manifest = store.read_manifest(backup)?;
+        let write_back = crate::events::parse_restore_write_back(inverse);
+        let dotagents = crate::dotagents_saved_entries::saved_entry_paths(inverse);
+        let mut secondary = inverse["secondary_post"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         for entry in &manifest.entries {
-            let live = crate::events::fingerprint_path(fs, &entry.original)?;
-            untouched &= live == entry.fingerprint;
-            // A remove that was cut off had only deleted, so a missing path is its work.
-            if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
-                continue;
-            }
-            let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
-            if recovered["path"] == serde_json::json!(entry.original) {
-                recovered["post_fingerprint"] = serde_json::json!(fingerprint);
-            }
-            if let Some(rows) = recovered["secondary_post"].as_array_mut() {
-                for row in rows {
-                    if row["path"] == serde_json::json!(entry.original) {
-                        row["fingerprint"] = serde_json::json!(fingerprint);
-                    }
+            let path = &entry.original;
+            let now = live.hex(path)?;
+            let before = entry
+                .fingerprint
+                .as_ref()
+                .map_or("absent", Fingerprint::bare_hex);
+            let safe = now == before || (stopped_remove && now == "absent");
+            if recovered["path"] == serde_json::json!(path) {
+                if safe {
+                    recovered["post_fingerprint"] = serde_json::json!(now);
                 }
+            } else if let Some(row) = secondary
+                .iter_mut()
+                .find(|row| row["path"] == serde_json::json!(path))
+            {
+                if safe {
+                    row["fingerprint"] = serde_json::json!(now);
+                }
+            } else if entry.fingerprint.is_some()
+                && restores_extra_path(path, inverse, &write_back, &dotagents)
+            {
+                // An update records the agent copies it replaced only when it finishes.
+                // A different copy could be the user's edit. Let changed_since ask first.
+                secondary.push(serde_json::json!({
+                    "path": path, "fingerprint": if safe { now } else { "absent" }
+                }));
             }
+        }
+        if !secondary.is_empty() {
+            recovered["secondary_post"] = secondary.into();
         }
     }
     if let Some(edits) = recovered["registry_undo"].as_array_mut() {
         for edit in edits {
             let document = ops_install::read_registry_document(
-                fs,
+                live.fs,
                 Path::new(edit["root"].as_str().unwrap_or_default()),
             )?;
             let live = &document[edit["key"].as_str().unwrap_or_default()]
                 [edit["id"].as_str().unwrap_or_default()];
             if live == &edit["previous"] {
                 edit["expected"] = live.clone();
-            } else {
-                untouched = false;
             }
         }
     }
     let edit = &mut recovered["lock_row_undo"];
     if !edit.is_null() {
-        let live = crate::lock_file::read_lock_entry_value(
-            fs,
+        let row = live.lock_row(
             Path::new(edit["path"].as_str().unwrap_or_default()),
             edit["skill"].as_str().unwrap_or_default(),
         )?;
-        if live.as_ref() == Some(&edit["previous"]) {
+        if row == Some(&edit["previous"]) {
             edit["expected"] = edit["previous"].clone();
         }
-        untouched &= live.unwrap_or_default() == edit["previous"];
     }
-    Ok((judged_by_path || untouched).then_some(recovered))
+    Ok(Some(recovered))
 }
 
 fn restore_event_body(
@@ -7225,9 +7251,14 @@ fn restore_event_body(
     let unrecovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
-    let recovered_inverse =
-        inverse_of_a_cut_off_change(fs, session.store.as_ref(), &target, &unrecovered_inverse)?
-            .unwrap_or(unrecovered_inverse);
+    let mut live = LivePaths::new(rt);
+    let recovered_inverse = inverse_of_a_cut_off_change(
+        &mut live,
+        session.store.as_ref(),
+        &target,
+        &unrecovered_inverse,
+    )?
+    .unwrap_or(unrecovered_inverse);
     let inverse = &recovered_inverse;
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
     let (path, pre, post) =
@@ -7296,7 +7327,6 @@ fn restore_event_body(
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
     // A review date has no files: `prepare` compared the date.
-    let mut live = LivePaths::new(rt);
     if review.is_none() && !req.force {
         if let Some(conflict) = changed_since(&mut live, inverse)? {
             return Err(conflict);
@@ -7426,14 +7456,7 @@ fn restore_event_body(
         (&original_manifest, target.backup_dir.as_deref())
     {
         for other in &original_manifest.entries {
-            if other.original == path
-                || write_back.contains(&other.original)
-                || inverse
-                    .get("restore_paths")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|paths| !paths.contains(&serde_json::json!(other.original)))
-                || dotagents_paths.contains(&other.original)
-            {
+            if !restores_extra_path(&other.original, inverse, &write_back, &dotagents_paths) {
                 continue;
             }
             if other.fingerprint.is_none() {
