@@ -1387,6 +1387,17 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     apply(&undo);
     assert!(!link.is_symlink() && !folder.exists());
     assert_eq!(std::fs::read_to_string(extra).unwrap(), "keep me");
+
+    // An older desktop saved the broken link itself, without a backup folder.
+    let name = "removed-broken-link";
+    let link = home.join(CLAUDE_ROOT_RELATIVE).join(name);
+    let target = format!("../../.agents/skills/{name}");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let removed = repair_remove_link(&previous, &link, name, "claude-code").unwrap();
+    let undo = restore(&removed);
+    assert_eq!(std::fs::read_link(&link).unwrap(), Path::new(&target));
+    restore(&undo);
+    assert!(!link.is_symlink());
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

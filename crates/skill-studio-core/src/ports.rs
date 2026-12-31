@@ -2091,6 +2091,8 @@ pub struct MutationSession {
     /// `fresh` may be wrong about other skills. [`BatchSession`] then scans
     /// before each item that is left.
     pub(crate) changed_other_skills: bool,
+    // Only the active history owns link preferences after a folder switch.
+    previous_history: bool,
     _folder_guard: Box<dyn Send>,
 }
 
@@ -2315,7 +2317,7 @@ impl MutationSession {
             rt.ports.sink.as_ref(),
         )?;
         if matches!(step, BeginStep::PreviousHistory) {
-            return Ok(Self::from_hold(hold, None));
+            return Ok(Self::from_hold(hold, None, true));
         }
         let (converted, _left) = crate::ops_materialize::recover_interrupted_conversions(
             rt,
@@ -2376,10 +2378,10 @@ impl MutationSession {
         } else {
             None
         };
-        Ok(Self::from_hold(hold, fresh))
+        Ok(Self::from_hold(hold, fresh, false))
     }
 
-    fn from_hold(hold: WriteHold, fresh: Option<Inventory>) -> Self {
+    fn from_hold(hold: WriteHold, fresh: Option<Inventory>, previous_history: bool) -> Self {
         let fresh = fresh.unwrap_or_else(|| Inventory {
             lock_only: Vec::new(),
             skills: Vec::new(),
@@ -2394,6 +2396,7 @@ impl MutationSession {
             store: hold.store,
             fresh,
             changed_other_skills: false,
+            previous_history,
             _folder_guard: hold.folder_guard,
         }
     }
@@ -2432,11 +2435,14 @@ impl MutationSession {
         }
     }
 
-    /// Brings each converted agent folder in step with its shared folder
+    /// In the active history, brings converted agent folders in step with the shared folder
     /// (the write may have added or removed a shared skill), then releases
     /// the lease and reports `Committed`. A folder the pass cannot update
     /// does not fail the write: the answer carries a warning that names it.
     pub fn finish(mut self, rt: &Runtime, ctx: &OpContext) {
+        if self.previous_history {
+            return self.commit(rt, ctx);
+        }
         let (relinked, left) =
             crate::ops_materialize::reconcile_converted_roots(rt, &self.guard, self.store.as_mut());
         note_reconcile_folder_warnings(rt, ctx, left);
@@ -2449,7 +2455,7 @@ impl MutationSession {
         self.commit(rt, ctx);
     }
 
-    pub(crate) fn commit(self, rt: &Runtime, ctx: &OpContext) {
+    fn commit(self, rt: &Runtime, ctx: &OpContext) {
         drop(self.store);
         drop(self.guard);
         rt.ports.sink.notify(CoreNotice::OpState {

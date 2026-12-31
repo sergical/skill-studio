@@ -256,6 +256,13 @@ the original pair of file hashes. A first save records that the file was
 absent. Undo removes it only if unchanged and Redo recreates it privately.
 A later save to either Claude limit counts as a change to their shared file.
 
+A broken link repair saves the literal link and both fingerprints.
+Activity can reverse removal or repointing in either direction when the
+agent folder and both targets belong to known global skill folders.
+The old target must still be missing and a replacement must still hold
+the same named skill. A converted folder can also have a separate set
+of active link choices, so its older repairs stay read-only.
+
 An ordinary global Park or Unpark records the opposite move in the same
 history. It moves the live copy with its edits. The original folder,
 parked slot, origin note and agent links must agree with the move.
