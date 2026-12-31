@@ -84,7 +84,7 @@ impl SwitchCopy {
         if let Some(project) = self
             .project
             .as_deref()
-            .filter(|_| agent.as_str() != AgentId::CODEX)
+            .filter(|project| harness_switch::project_file(agent, project).is_some())
         {
             return AgentSettings::with_project(fs, &rt.scope, agent, project, text)
                 .turned_off(fs, agent, &self.named())
@@ -109,7 +109,7 @@ fn exceptions_with(
 ) -> Vec<SkillException> {
     let fs = rt.ports.fs.as_ref();
     let settings = match copies.first().and_then(|copy| copy.project.as_deref()) {
-        Some(project) if agent.as_str() != AgentId::CODEX => {
+        Some(project) if harness_switch::project_file(agent, project).is_some() => {
             AgentSettings::with_project(fs, &rt.scope, agent, project, text)
         }
         _ => AgentSettings::with_own(fs, &rt.scope, agent, text, true),

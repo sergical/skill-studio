@@ -410,7 +410,7 @@ enum Command {
         /// Agent id, for example claude-code.
         #[arg(long)]
         agent: String,
-        /// Confirm changing a repo setting tracked by Git.
+        /// Confirm a repo change when Git tracks the setting or cannot tell.
         #[arg(long)]
         confirm: bool,
         #[arg(long)]

@@ -347,7 +347,7 @@ pub fn copies_to_switch<'a>(
             let mut settings = SwitchPlan::new(off);
             // A refused setting leaves the plan as it was; the change says why.
             let _ = settings.add(rt, &switch);
-            // Another agent's folder is the one place `agent` cannot change alone.
+            // A copy in another agent's folder cannot be parked for this agent alone.
             let can_change_alone = |copy: &DeploymentDto| {
                 turn_off_way(agent, copy) != TurnOffWay::Park
                     || copy.harness.as_ref() == Some(agent)

@@ -2567,7 +2567,7 @@
         },
         "confirm_shared": {
           "default": false,
-          "description": "Confirm sharing a tracked repo setting with everyone using this agent.",
+          "description": "Confirm a repo change when Git tracks the setting or cannot tell.",
           "type": "boolean"
         },
         "detail": {
@@ -2617,7 +2617,7 @@
         },
         "confirm_shared": {
           "default": false,
-          "description": "Confirm sharing a tracked repo setting with everyone using this agent.",
+          "description": "Confirm a repo change when Git tracks the setting or cannot tell.",
           "type": "boolean"
         },
         "detail": {
