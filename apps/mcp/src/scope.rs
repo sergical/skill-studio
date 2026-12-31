@@ -87,6 +87,12 @@ pub(crate) fn usage_counts_root() -> Option<PathBuf> {
     is_default_home().then(data_root)
 }
 
+/// A macOS GUI client can start the server without the shell's folder
+/// variables. An explicit data home, even an empty one, is authoritative.
+pub(crate) fn needs_login_shell() -> bool {
+    cfg!(target_os = "macos") && is_default_home() && std::env::var_os("XDG_DATA_HOME").is_none()
+}
+
 fn is_default_home() -> bool {
     std::env::var_os("SKILL_STUDIO_FIXTURE").is_none()
         && std::env::var_os("SKILL_STUDIO_HOME").is_none()

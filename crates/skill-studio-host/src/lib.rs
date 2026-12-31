@@ -116,7 +116,7 @@ pub use skill_uses::{
 };
 pub use status_report::{status_report, StatusReport};
 pub use tools::{
-    data_root, default_data_root, fill_folder_variables_from_login_shell,
+    data_root, default_data_root, fill_folder_variables_from_login_shell, load_login_shell_folders,
     set_folder_variables_for_child, terminal_editor_command, LoginShellToolLookup, PathToolLookup,
 };
 pub use usage_report::{

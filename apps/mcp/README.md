@@ -257,6 +257,13 @@ bracketing around the call, not a step counter.
 
 ## Environment variables
 
+A macOS client opened from the Dock can start the server without the variables
+your shell exports. With the default home and no `XDG_DATA_HOME`, the first tool
+call asks your login shell for [folder settings](../../docs/agent-skill-conventions.md#agent-home-overrides).
+The server starts it once in your home directory and keeps the answer until
+restart. Connecting and listing tools skip this step. To skip it for tool calls
+too, set `XDG_DATA_HOME` in the client. An empty value selects the default.
+
 | Variable                     | Effect                                                                                                                                                                                                                                     |
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `SKILL_STUDIO_FIXTURE`       | Read-only fixture. Looks for existing leases under `<dir>/.skill-studio/leases`. Takes precedence over `SKILL_STUDIO_HOME`.                                                                                                                |

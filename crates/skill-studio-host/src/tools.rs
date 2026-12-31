@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -248,8 +249,21 @@ struct ShellEnvironment {
     editor: Option<String>,
     folder_variables: Vec<(&'static str, PathBuf)>,
 }
-fn probe_shell_environment(shell: &str, timeout: Duration) -> ShellEnvironment {
-    let output = run_with_timeout(login_shell_path_probe(shell), MARKER_END, timeout);
+fn probe_shell_environment(server_home: Option<&Path>) -> ShellEnvironment {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
+    let mut command = login_shell_path_probe(&shell);
+    if let Some(home) = server_home {
+        command.current_dir(home);
+        // Interactive zsh can take the MCP client's foreground terminal via
+        // /dev/tty even with piped stdio. Start the probe in its own session.
+        // SAFETY: the child only calls async-signal-safe setsid and converts
+        // its errno to an OS error without allocating or taking locks.
+        #[allow(unsafe_code)]
+        unsafe {
+            command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+        }
+    }
+    let output = run_with_timeout(command, MARKER_END, SHELL_PROBE_TIMEOUT);
     ShellEnvironment {
         path_dirs: output
             .as_deref()
@@ -263,37 +277,37 @@ fn probe_shell_environment(shell: &str, timeout: Duration) -> ShellEnvironment {
             .unwrap_or_default(),
     }
 }
-fn cached_shell_environment<'a>(
-    cache: &'a OnceLock<ShellEnvironment>,
-    shell: &str,
-    timeout: Duration,
-) -> &'a ShellEnvironment {
-    cache.get_or_init(|| probe_shell_environment(shell, timeout))
-}
+
+static ENVIRONMENT: OnceLock<ShellEnvironment> = OnceLock::new();
+
 fn shell_environment() -> &'static ShellEnvironment {
-    static ENVIRONMENT: OnceLock<ShellEnvironment> = OnceLock::new();
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
-    cached_shell_environment(&ENVIRONMENT, &shell, SHELL_PROBE_TIMEOUT)
+    ENVIRONMENT.get_or_init(|| probe_shell_environment(None))
 }
+
 /// The editor and PATH come from the same login shell, once per app launch.
 pub fn terminal_editor_command() -> Option<String> {
     shell_environment().editor.clone()
 }
 
-/// Set by the desktop app, which macOS starts without the shell's variables.
+/// Opt in only for processes that can start without the shell’s variables.
 static FOLDER_VARIABLES_FROM_LOGIN_SHELL: AtomicBool = AtomicBool::new(false);
 
 /// From now on a folder variable that this process lacks is read from the
 /// login shell: the same answer that gives `PATH`, so no second shell starts.
-/// For the desktop app only. The CLI and the MCP server are started by a
-/// shell and never call this.
-///
-/// The shell starts now, on its own thread: the app needs [`data_root`] to
+/// The desktop app starts the shell on its own thread: the app needs [`data_root`] to
 /// open its history before the window loads, and should wait for the shell
 /// as little as it can.
 pub fn fill_folder_variables_from_login_shell() {
     FOLDER_VARIABLES_FROM_LOGIN_SHELL.store(true, Ordering::Relaxed);
     std::thread::spawn(shell_environment);
+}
+
+/// The same lookup for a server started by a GUI client. Run profile hooks
+/// in the home directory, away from the client's current project. Wait for
+/// the result before resolving any folders for the first tool call.
+pub fn load_login_shell_folders(home: &Path) {
+    ENVIRONMENT.get_or_init(|| probe_shell_environment(Some(home)));
+    FOLDER_VARIABLES_FROM_LOGIN_SHELL.store(true, Ordering::Relaxed);
 }
 
 fn login_shell_folder_variables() -> &'static [(&'static str, PathBuf)] {
@@ -452,7 +466,7 @@ fn cached_login_shell_path() -> Vec<PathBuf> {
 /// `ToolLookup` that resolves against the user's login-shell `PATH`
 /// instead of the process's own (minimal, under `launchd`) `PATH`. Intended
 /// for the desktop app; the CLI and MCP server keep using
-/// [`PathToolLookup`], whose process `PATH` already comes from a shell.
+/// [`PathToolLookup`], which uses the inherited `PATH`.
 ///
 /// [`LoginShellToolLookup::new`] reads a process-wide environment cache: the shell spawns at most once per launch no matter how many
 /// `Runtime`s (and so `LoginShellToolLookup` instances) the app builds.
