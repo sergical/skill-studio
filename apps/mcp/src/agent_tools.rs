@@ -28,6 +28,7 @@ use skill_studio_core::agent::agent_writes::{AgentWriteRequest, SetModeRequest};
 use skill_studio_core::agent::check_updates::{CheckUpdatesAnswer, CheckUpdatesRequest};
 use skill_studio_core::agent::extras_list::{ExtrasAnswer, ExtrasListRequest};
 use skill_studio_core::agent::history::{HistoryAnswer, HistoryRequest};
+use skill_studio_core::agent::install_skills::InstallSkillsRequest;
 use skill_studio_core::agent::overview::{OverviewAnswer, OverviewRequest};
 use skill_studio_core::agent::packs::{PacksAnswer, PacksRequest};
 use skill_studio_core::agent::skill_detail::{SkillAnswer, SkillRequest};
@@ -95,15 +96,42 @@ fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Valu
     Arc::new(schema)
 }
 
-/// Remove tries each group even if a previous group failed. It never
-/// reports an already-removed copy as unchanged.
-fn remove_schema() -> Arc<serde_json::Map<String, serde_json::Value>> {
+/// The DTOs also document the Rust implementation. Keep the choices and
+/// file constraints, without sending the implementation notes to the model.
+fn install_input_schema() -> Arc<JsonObject> {
+    let mut schema = input_schema::<InstallSkillsRequest>();
+    if let Some(defs) = Arc::make_mut(&mut schema)
+        .get_mut("$defs")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        for name in [
+            "InstallMethod",
+            "InstallLinkMode",
+            "SkillDestination",
+            "InstallFile",
+        ] {
+            if let Some(def) = defs
+                .get_mut(name)
+                .and_then(serde_json::Value::as_object_mut)
+            {
+                def.remove("description");
+            }
+        }
+    }
+    schema
+}
+
+/// Install and remove continue after a failed group. Only install
+/// reports already-present skills as unchanged.
+fn batch_schema(keep_unchanged: bool) -> Arc<JsonObject> {
     let mut schema = write_schema(&["where", "warnings"]);
     if let Some(fields) = Arc::make_mut(&mut schema)
         .get_mut("properties")
         .and_then(serde_json::Value::as_object_mut)
     {
-        fields.remove("unchanged");
+        if !keep_unchanged {
+            fields.remove("unchanged");
+        }
         fields.remove("not_tried");
         if let Some(failed) = fields.get_mut("failed") {
             failed["description"] =
@@ -616,7 +644,7 @@ impl SkillStudioServer {
         description = "Remove shared copies. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<RemoveSkillsRequest>(),
-        output_schema = remove_schema()
+        output_schema = batch_schema(false)
     )]
     async fn remove(
         &self,
@@ -774,6 +802,56 @@ impl SkillStudioServer {
                 &req,
                 None,
                 skill_studio_core::agent::skill_writes::split,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Install skills",
+        description = "Give skill and source (default skills_sh), method copy with skill and files, or pack with optional skills. Up to 100 new skills. Packs always add a shared copy. Use dry_run to check paths and readers first. One undo handle. Repeat project_path for Undo and Redo.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        input_schema = install_input_schema(),
+        output_schema = batch_schema(true)
+    )]
+    async fn install(
+        &self,
+        Parameters(req): Parameters<InstallSkillsRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            let operation = if req.pack.is_some() {
+                Operation::PackAdd
+            } else {
+                Operation::Install
+            };
+            run_agent_write(
+                "install",
+                operation,
+                req.detail,
+                req.project_path.as_deref(),
+                |rt, ctx| {
+                    let remote =
+                        super::pack_remote(rt, req.pack.is_some() && req.skills.is_empty());
+                    let mut rt = rt.clone();
+                    if req.dry_run {
+                        let leases = Arc::new(DryRunLeases::new(scope::resolve().1));
+                        if req.pack.is_some() {
+                            // The pack planner only reads the inventory and source.
+                            rt.ports.leases = leases;
+                        } else {
+                            let umask = skill_studio_host::process_umask()
+                                .map_err(|error| CoreError::io(std::env::temp_dir(), error))?;
+                            rt = skill_studio_core::dry_run::DryRun::runtime(&rt, leases, umask).0;
+                        }
+                    }
+                    skill_studio_core::agent::install_skills::install(
+                        &rt,
+                        ctx,
+                        &req,
+                        remote.as_ref().map(|r| r as _),
+                    )
+                },
             )
         })
         .await

@@ -93,6 +93,8 @@ pub const DEV_TOOLS: &[&str] = &[
     "install_preferences",
     "review_set",
     "review_clear",
+    "add",
+    "pack_add",
 ];
 
 fn dev_tools_enabled() -> bool {

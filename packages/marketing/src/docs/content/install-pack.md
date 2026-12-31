@@ -22,6 +22,8 @@ The install summary counts installed, skipped and failed skills.
 
 ## MCP
 
-Call `pack_add` with `source`, `ref_pin` and `harnesses`. Set `dry_run` to true for the preview, then false to install. Omit `skills` to list and install the missing skills in the repo, or pass the names you want. Use `pack_list` to check the result.
+Preview with `install {"pack":"owner/repo","agents":["claude-code"],"dry_run":true}`. The pack always creates a shared copy. Check which other agents can read it before installing. Pass `ref_pin` to choose a revision or `skills` to choose names. Omit `skills` for all missing skills.
+
+Repeat the call without `dry_run` to install. Pass its `undo` value to `undo` as `handle` to reverse the whole install. If you supplied `project_path`, include it again for Undo and Redo.
 
 Each installed skill returns its own undo event ID. Restore it from **Activity**, use CLI `restore --event-id`, or call `restore_event`. If the preview can't read the repo, check the ref and Git credentials. If install fails, check the step's error and [installation requirements](/docs/requirements/).

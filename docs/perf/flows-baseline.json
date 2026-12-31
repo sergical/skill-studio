@@ -156,6 +156,18 @@
     "mcp.undo.npx_calls": 0,
     "mcp.undo.journal_events": 1,
     "mcp.undo.answer_bytes": 789,
-    "mcp.undo.model_bytes": 205
+    "mcp.undo.model_bytes": 205,
+    "mcp.pack_preview.npx_calls": 0,
+    "mcp.pack_preview.journal_events": 0,
+    "mcp.pack_preview.answer_bytes": 2353,
+    "mcp.pack_preview.model_bytes": 945,
+    "mcp.pack_install.npx_calls": 1,
+    "mcp.pack_install.journal_events": 8,
+    "mcp.pack_install.answer_bytes": 1361,
+    "mcp.pack_install.model_bytes": 486,
+    "mcp.pack_update.npx_calls": 1,
+    "mcp.pack_update.journal_events": 8,
+    "mcp.pack_update.answer_bytes": 1703,
+    "mcp.pack_update.model_bytes": 640
   }
 }

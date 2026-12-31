@@ -41,6 +41,7 @@ pub mod check_updates;
 pub mod copy_ref;
 pub mod extras_list;
 pub mod history;
+pub mod install_skills;
 pub mod overview;
 pub mod packs;
 pub mod skill_detail;

@@ -396,7 +396,7 @@ fn plan_for_owners(
 /// dangling link is judged by its stored target, since the shared folder
 /// may not exist before the first install. Fails when `dir` is a link to
 /// any other folder (see the module doc).
-fn folder_reaches_shared(
+pub(crate) fn folder_reaches_shared(
     fs: &dyn ScopeFs,
     harness: &AgentId,
     dir: &Path,
