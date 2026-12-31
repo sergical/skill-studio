@@ -57,7 +57,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   publishes 17 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
   the schema 1 envelope.
-- **CLI:** `extras`, `outdated`, `pack list` and `pack show` print schema 2
+- **CLI:** `status`, `show`, `extras`, `outdated`, `pack list` and `pack show` print schema 2
   with `--json`. Other commands keep their existing output.
 
 ## Who it is for

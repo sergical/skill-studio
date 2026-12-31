@@ -154,11 +154,10 @@ when an agent runs the CLI and gets that line. Other values of
 ## Output
 
 `--json` prints one JSON document with a trailing newline. Most commands
-print a `ResultEnvelope`. `extras`, `outdated`, `pack list` and `pack show` print the
-[compact answer](#compact-answers) of the matching MCP tool, and the envelope
-with `--json=full`. Without
-`--json`, it prints text for a person or an agent and uses the same exit
-status. `diagnose`, `conflicts`, `outdated` and `links` follow the rules in
+print a `ResultEnvelope`. The commands under [Compact answers](#compact-answers)
+print the answer of the matching MCP tool, and the envelope with
+`--json=full`. Without `--json`, it prints text for a person or an agent and
+uses the same exit status. `diagnose`, `conflicts`, `outdated` and `links` follow the rules in
 [CLI output](../../docs/cli-output.md): the counts first, then ten rows, then
 the command that prints the rest. `--json` never prompts and never colors.
 
@@ -166,6 +165,8 @@ the command that prints the rest. `--json` never prompts and never colors.
 
 | Command                  | MCP tool                    | `--detail full` adds                            |
 | ------------------------ | --------------------------- | ----------------------------------------------- |
+| `status`                 | `overview`                  | every place, copy and dependent of a candidate  |
+| `show`                   | `skill`                     | each copy's full ID and path                    |
 | `extras`                 | `extras`                    | each row's `file`                               |
 | `pack list`, `pack show` | `packs`                     | each pack's copies, readers and install command |
 | the same with `--remote` | `check_updates` with `pack` | each copy's result                              |
@@ -177,9 +178,12 @@ scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
 `--cursor <page.next>`. `--limit`, `--fields` and `--count-by` work as below.
 
 An answer that could not read everything, or that met a change still running
-after a 2 second wait, has `partial: true` and `notes`, and exits 4. So does `pack list|show --remote`
-when `packs_unknown` says that a source could not be asked. An error
-prints `error.code` and `error.message`.
+after a 2 second wait, has `partial: true` and `notes`, and exits 4.
+`pack list|show --remote` also exits 4 when `packs_unknown` says that a source
+could not be asked. An error prints `error.code` and `error.message`.
+
+A `call` or `fix` names the MCP tool and arguments that act on the answer. The
+table gives the CLI command of a read. A write such as `park` has the same name.
 
 Scripts that read `data`, `page.next_cursor`, `errors` or `timings` should use
 `--json=full`. It keeps the original fields, paging and filters. Start a new
@@ -187,8 +191,12 @@ page sequence when you switch formats.
 
 `outdated --json` gives the counts, the skills and packs with an update, and
 the skills missing from disk. It asks each pack's source too, which the text
-output and `--json=full` leave to `pack list --remote`. With `--skill` it gives one verdict per named skill, and `--count-by currency
---limit 0` counts the verdicts of all skills.
+output and `--json=full` leave to `pack list --remote`. With `--skill` it gives
+one verdict per named skill, and `--count-by currency --limit 0` counts the
+verdicts of all skills.
+
+`status --json` counts a skill whose script hides the code it runs under
+`warnings`. The text and `--json=full` also name it.
 
 ### Bounded answers
 

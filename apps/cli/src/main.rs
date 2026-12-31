@@ -160,8 +160,11 @@ enum Command {
     Status {
         #[command(flatten)]
         scope: ScopeArgs,
-        #[arg(long)]
-        json: bool,
+        /// With compact --json: continue a cut list from page.next.
+        #[arg(long, requires = "json")]
+        cursor: Option<String>,
+        #[command(flatten)]
+        format: FormatArgs,
     },
     /// Prepare a Claude Code comparison of a skill, and keep its scores.
     ///
@@ -179,9 +182,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        view: ViewArgs,
-        #[arg(long)]
-        json: bool,
+        answer: AnswerArgs,
     },
     /// Show or set who picks a skill: you (manual) or also the agent (auto).
     Invocation {
@@ -1172,6 +1173,13 @@ struct PackArgs {
 struct AnswerArgs {
     #[command(flatten)]
     view: ViewArgs,
+    #[command(flatten)]
+    format: FormatArgs,
+}
+
+/// Detail and format of a read that also has a compact MCP answer.
+#[derive(clap::Args)]
+struct FormatArgs {
     /// With compact --json: full adds paths, versions and reasons, up to 32 KB instead of 4 KB.
     #[arg(long, requires = "json", value_parser = parse_wire_name::<AnswerDetail>)]
     detail: Option<AnswerDetail>,
@@ -1181,13 +1189,20 @@ struct AnswerArgs {
 }
 
 impl AnswerArgs {
+    /// Paging for text or the envelope, and whether to print the envelope.
+    fn envelope(self, compact_only: Option<&str>) -> (ViewRequest, bool) {
+        (self.view.into(), self.format.envelope(compact_only))
+    }
+}
+
+impl FormatArgs {
     fn is_compact(&self) -> bool {
         matches!(self.json, Some(JsonFormat::Compact))
     }
 
-    /// Paging for text or the envelope, and whether to print the envelope.
-    /// Refuses `--detail` and, when it is set, `compact_only`.
-    fn envelope(self, compact_only: Option<&str>) -> (ViewRequest, bool) {
+    /// Whether to print the envelope instead of text. Refuses `--detail`
+    /// and, when it is set, `compact_only`.
+    fn envelope(self, compact_only: Option<&str>) -> bool {
         if let Some(flag) = compact_only.or(self.detail.map(|_| "--detail")) {
             Cli::command()
                 .error(
@@ -1196,13 +1211,13 @@ impl AnswerArgs {
                 )
                 .exit();
         }
-        (self.view.into(), self.json.is_some())
+        self.json.is_some()
     }
 }
 
 /// Which rows to print. JSON lists keep rows until the answer is 32 KB and
 /// `page.next_cursor` gets the rest; text lists stop after 10 rows.
-#[derive(clap::Args)]
+#[derive(clap::Args, Default)]
 struct ViewArgs {
     /// Print at most N rows of each list; 0 prints only the totals.
     #[arg(long, value_name = "N")]
@@ -1365,13 +1380,16 @@ fn command_uses_isolated_home(matches: &clap::ArgMatches) -> bool {
 fn dispatch(cli: Cli) -> ExitCode {
     let time = cli.time;
     match cli.command {
-        Command::Status { scope, json } => run_status(&scope, json, time),
+        Command::Status {
+            scope,
+            cursor,
+            format,
+        } => run_status(&scope, cursor, format, time),
         Command::Show {
             skill,
             scope,
-            view,
-            json,
-        } => run_show(&scope, &skill, &view.into(), json, time),
+            answer,
+        } => run_show(&scope, &skill, answer, time),
         Command::Scan {
             source,
             root,
@@ -1612,10 +1630,10 @@ fn dispatch(cli: Cli) -> ExitCode {
             agent,
             answer,
         } => {
-            if answer.is_compact() {
+            if answer.format.is_compact() {
                 let request = ExtrasListRequest {
                     agent,
-                    detail: answer.detail.unwrap_or_default(),
+                    detail: answer.format.detail.unwrap_or_default(),
                     ..Default::default()
                 };
                 CompactRead::local(&scope, Operation::Extras, answer, time).run(
@@ -2178,14 +2196,34 @@ fn missing_names(
     out
 }
 
-fn run_status(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
+fn run_status(
+    scope: &ScopeArgs,
+    cursor: Option<String>,
+    format: FormatArgs,
+    time: bool,
+) -> ExitCode {
+    let cache = scope.desktop_usage_cache();
+    if format.is_compact() {
+        let detail = format.detail.unwrap_or_default();
+        let view = ViewArgs {
+            cursor,
+            ..ViewArgs::default()
+        };
+        let answer = AnswerArgs { view, format };
+        return CompactRead::local(scope, Operation::Status, answer, time).run(
+            &("overview", &detail),
+            |rt, ctx| {
+                skill_studio_host::agent_reads::overview_answer(rt, ctx, detail, cache.as_deref())
+            },
+        );
+    }
+    let json = format.envelope(cursor.map(|_| "--cursor"));
     let rt = match build_runtime::<skill_studio_host::StatusReport>(scope, Operation::Status, json)
     {
         Ok(rt) => rt,
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let cache = scope.desktop_usage_cache();
     let result =
         skill_studio_host::status_report(&rt, &ctx, scope.project_paths(), cache.as_deref());
     let envelope = ResultEnvelope::from_result(Operation::Status, &rt.scope, &ctx, result);
@@ -2197,13 +2235,19 @@ fn run_status(scope: &ScopeArgs, json: bool, time: bool) -> ExitCode {
     })
 }
 
-fn run_show(
-    scope: &ScopeArgs,
-    skill: &str,
-    view: &ViewRequest,
-    json: bool,
-    time: bool,
-) -> ExitCode {
+fn run_show(scope: &ScopeArgs, skill: &str, answer: AnswerArgs, time: bool) -> ExitCode {
+    let cache = scope.desktop_usage_cache();
+    if answer.format.is_compact() {
+        let detail = answer.format.detail.unwrap_or_default();
+        return CompactRead {
+            history: true,
+            ..CompactRead::local(scope, Operation::Show, answer, time)
+        }
+        .run(&("skill", (skill, detail)), |rt, ctx| {
+            skill_studio_host::agent_reads::skill_answer(rt, ctx, skill, detail, cache.as_deref())
+        });
+    }
+    let (view, json) = answer.envelope(None);
     let rt = match build_runtime_history_read::<skill_studio_host::agent_reads::ShownSkill>(
         scope,
         Operation::Show,
@@ -2213,10 +2257,9 @@ fn run_show(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let cache = scope.desktop_usage_cache();
     let result = skill_studio_host::agent_reads::show_skill(&rt, &ctx, skill, cache.as_deref());
     let envelope = ResultEnvelope::from_result(Operation::Show, &rt.scope, &ctx, result);
-    finish_view(&envelope, view, &skill, json, time, |envelope| {
+    finish_view(&envelope, &view, &skill, json, time, |envelope| {
         output::print_data(envelope, view.limit, |answer, view| {
             let undo = answer
                 .skill
@@ -3494,7 +3537,7 @@ fn run_outdated(
     time: bool,
 ) -> ExitCode {
     let skills: Vec<_> = skills.into_iter().map(SkillName).collect();
-    if answer.is_compact() {
+    if answer.format.is_compact() {
         // One verdict per named skill, or per skill when `--fields` asks for
         // it. Otherwise only the skills and packs that need something.
         let fields = &answer.view.fields;
@@ -3503,7 +3546,7 @@ fn run_outdated(
         let request = CheckUpdatesRequest {
             skills: each.then_some(skills),
             count_by: by_currency.then_some(SkillCount::Currency),
-            detail: answer.detail.unwrap_or_default(),
+            detail: answer.format.detail.unwrap_or_default(),
             ..Default::default()
         };
         return CompactRead {
@@ -4322,7 +4365,7 @@ impl<'a> CompactRead<'a> {
         let mut answer = agent_answer(
             result,
             &self.answer.view.into(),
-            self.answer.detail.unwrap_or_default(),
+            self.answer.format.detail.unwrap_or_default(),
             query,
             &meta,
         );
@@ -4577,7 +4620,7 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     } else {
         Operation::PackList
     };
-    if args.answer.is_compact() {
+    if args.answer.format.is_compact() {
         return run_packs_json(source, args, operation, time);
     }
     let (view, json) = args.answer.envelope(None);
@@ -4645,7 +4688,7 @@ fn run_packs_json(
     time: bool,
 ) -> ExitCode {
     use skill_studio_host::agent_report_reads::packs_answer;
-    let detail = args.answer.detail.unwrap_or_default();
+    let detail = args.answer.format.detail.unwrap_or_default();
     let project_path = args.project_path.clone();
     let read = CompactRead {
         project: args.project_path.as_deref(),
