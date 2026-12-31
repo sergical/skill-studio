@@ -3,8 +3,8 @@
 
 Usage: tools/merge-times.py [--weeks 5]     (needs `gh` with read access)
 
-Counts every pull request merged to main except Dependabot's, straight from
-GitHub, so no week depends on a saved result. A week is the 7 days up to now.
+Counts every pull request merged to main except Dependabot's, which nobody
+asked for, straight from GitHub, so no week depends on a saved result. A week is the 7 days up to now.
 Work time runs from the author date of the first commit to the merge; open
 time from opening the pull request to the merge. The time from the owner's
 request to the first commit is not here: only the owner's machines know it.
@@ -23,7 +23,7 @@ QUERY = """query($search: String!, $endCursor: String) {
   search(query: $search, type: ISSUE, first: 50, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      number title url createdAt mergedAt author { login }
+      number title url createdAt mergedAt
       commits(first: 1) { nodes { commit { authoredDate } } } } } } }"""
 
 

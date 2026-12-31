@@ -207,7 +207,7 @@ jobs:
             --flows-before before-flows/flows.json --ui-before before-ui/ui.json \
             --flows-before-run "${flows_run:-}" --ui-before-run "${ui_run:-}" --out report.md
           printf '\n' >> report.md
-          python3 tools/merge-times.py >> report.md
+          python3 tools/merge-times.py >> report.md || printf '## Time to merge\n\nNot measured: the GitHub search failed.\n\n' >> report.md
           echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           issue=$(gh issue list --label cost-report --state open --limit 1 --json number --jq '.[0].number // empty')
