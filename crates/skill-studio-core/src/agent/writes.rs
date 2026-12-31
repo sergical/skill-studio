@@ -105,7 +105,7 @@ pub struct UndoRequest {
     pub dry_run: bool,
 }
 
-/// The answer of every schema 2 write.
+/// The answer of an undoable schema 2 write.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteAnswer {
     /// Changes in order.

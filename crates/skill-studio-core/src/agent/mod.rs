@@ -28,17 +28,19 @@
 //! - [`usage_compare`]: `usage` with `compare`, each skill by agent with
 //!   advice.
 //! - [`writes`]: the writes that apply at once (`park`, `unpark`) and
-//!   `undo`, with the answer and the undo handle every write shares.
+//!   `undo`, with the answer and handle shared by undoable writes.
 //! - [`agent_writes`]: the writes for one agent (`turn_off`, `turn_on`)
 //!   and `set_mode`, over the same answer.
 //! - [`skill_writes`]: the writes on a whole skill (`fix`, `split`,
 //!   `set_review`), over the same answer.
 //! - [`update_skills`]: `update`, over the same answer.
+//! - [`export_pack`]: a new standalone folder with no history event.
 
 pub mod agent_answer;
 pub mod agent_writes;
 pub mod check_updates;
 pub mod copy_ref;
+pub mod export_pack;
 pub mod extras_list;
 pub mod history;
 pub mod install_skills;

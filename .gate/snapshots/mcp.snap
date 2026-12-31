@@ -251,6 +251,64 @@
   },
   {
     "inputSchema": {
+      "properties": {
+        "detail": {
+          "default": "default",
+          "description": "Full detail includes the file list even after writing.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "dir": {
+          "description": "Absolute folder to create the pack in. It must not exist yet, or be\nan empty folder.",
+          "type": "string"
+        },
+        "dry_run": {
+          "default": false,
+          "description": "Return the plan and write nothing.",
+          "type": "boolean"
+        },
+        "project_path": {
+          "description": "Take each skill's copy from this project, as the other pack ops\ntake `project_path`. Absent: the home.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skills": {
+          "description": "Installed skills to put in the pack.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "description": "Where the pack will live, as `owner/repo` or a git URL, for the\nREADME's install lines. Absent: the lines say `<owner>/<repo>`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "dir",
+        "skills"
+      ],
+      "type": "object"
+    },
+    "name": "export_pack"
+  },
+  {
+    "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -1216,48 +1274,6 @@
       "type": "object"
     },
     "name": "overview"
-  },
-  {
-    "inputSchema": {
-      "properties": {
-        "dir": {
-          "description": "Absolute folder to create the pack in. It must not exist yet, or be\nan empty folder.",
-          "type": "string"
-        },
-        "dry_run": {
-          "default": false,
-          "description": "Return the plan and write nothing.",
-          "type": "boolean"
-        },
-        "project_path": {
-          "description": "Take each skill's copy from this project, as the other pack ops\ntake `project_path`. Absent: the home.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "skills": {
-          "description": "Installed skills to put in the pack.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "source": {
-          "description": "Where the pack will live, as `owner/repo` or a git URL, for the\nREADME's install lines. Absent: the lines say `<owner>/<repo>`.",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "dir",
-        "skills"
-      ],
-      "type": "object"
-    },
-    "name": "pack_export"
   },
   {
     "inputSchema": {

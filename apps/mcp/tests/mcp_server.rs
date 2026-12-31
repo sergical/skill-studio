@@ -1295,11 +1295,11 @@ const WRITE_TOOLS: &[&str] = &[
     "remove_pack",
     "pack_switch_source",
     "pack_restore",
-    "pack_export",
+    "export_pack",
     "recovery_drop",
 ];
 
-/// Flow: list tools by default and opt in to the older review, install and removal writes.
+/// Flow: list tools by default and opt in to the older review and pack writes.
 /// Expectation: exactly the read and write tools above; each read tool has
 /// `readOnlyHint: true`; each write tool has `readOnlyHint: false` and a
 /// description that says how to undo it; only `remove`, `remove_pack`, `pack_remove`,
@@ -1320,7 +1320,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     expected.sort_unstable();
     assert_eq!(listed, expected, "dev tools leaked or a tool went missing");
 
-    // The older review, install and removal tools still need write hints and Undo instructions.
+    // The older tools still need write hints and Undo instructions.
     let (dev, _) = connect(&[
         ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
         ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
@@ -1334,6 +1334,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         "add",
         "pack_add",
         "pack_remove",
+        "pack_export",
     ]
     .map(|name| {
         dev_tools

@@ -1721,6 +1721,43 @@ fn exercise(flow: &str, surface: Surface) {
         Fixture::md("gamma", "Original")
     );
     match flow {
+        "Export a pack" => {
+            let assets = f.path("gamma").parent().unwrap().join("assets");
+            std::fs::create_dir(&assets).unwrap();
+            std::fs::write(assets.join("icon.png"), [0, 255, 1]).unwrap();
+            let dir = f.home.path().join("export");
+            let export = |preview| {
+                let mut args = vec!["pack", "export", dir.to_str().unwrap(), "--skill", "gamma"];
+                if preview {
+                    args.push("--dry-run");
+                }
+                f.write(
+                    &args,
+                    "export_pack",
+                    "pack_export",
+                    &json!({"dir":dir, "skills":["gamma"], "dry_run":preview}),
+                )
+            };
+            let preview = export(true);
+            assert!(!dir.exists());
+            let files = match surface {
+                Surface::Cli => &preview["data"]["files"],
+                Surface::Mcp => &preview["files"],
+            };
+            assert!(files
+                .as_array()
+                .unwrap()
+                .contains(&json!("skills/gamma/assets/icon.png")));
+            export(false);
+            assert!(dir.join("README.md").is_file());
+            for file in ["SKILL.md", "assets/icon.png"] {
+                let original = f.path("gamma").parent().unwrap().join(file);
+                assert_eq!(
+                    std::fs::read(dir.join("skills/gamma").join(file)).unwrap(),
+                    std::fs::read(original).unwrap()
+                );
+            }
+        }
         "Library table" => {
             let result = f.call(&["library"], "library", "library", &json!({}));
             assert_eq!(result["data"]["count"], 1);
@@ -2773,6 +2810,7 @@ executable_coverage! {
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
     "Restore npm pack skills" => (cli_restores_npm_pack_and_undo_keeps_the_dependency, mcp_restores_npm_pack_and_undo_keeps_the_dependency),
     "Remove a pack" => (cli_removes_pack_and_preserves_edits, mcp_removes_pack_and_preserves_edits),
+    "Export a pack" => (cli_exports_skill_files_to_a_new_pack, mcp_exports_skill_files_to_a_new_pack),
     "Install a pack" => (cli_installs_and_undoes_a_pack, mcp_installs_and_undoes_a_pack),
     "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),

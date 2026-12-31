@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Use MCP `export_pack` to preview or copy selected skills into a new or empty folder. It keeps the same arguments as `pack_export` and adds `detail: "full"` for a longer file list. To reverse an export, check for later edits and remove only the exported files. The old call remains available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `remove_pack` takes `pack` in place of the old `pack_remove` call's `source`. Preview the files with `dry_run: true`. One `undo` handle restores up to 100 removed skill copies per call. For the old call, start the server with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `install` replaces `add` and `pack_add`. Preview one skill or a pack with `dry_run: true` to see the folders and agents that will read them. One `undo` handle reverses the whole install. The old calls remain available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `remove` now takes copy refs from `skill` in `skills` instead of a single `deployment_id`. To remove by name, include `where`. Preview affected files with `dry_run: true` and pass the result of a real removal to `undo` as `{"handle":"<undo>"}`.

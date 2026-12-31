@@ -26,6 +26,7 @@ use skill_studio_core::agent::agent_answer::{
 };
 use skill_studio_core::agent::agent_writes::{AgentWriteRequest, SetModeRequest};
 use skill_studio_core::agent::check_updates::{CheckUpdatesAnswer, CheckUpdatesRequest};
+use skill_studio_core::agent::export_pack::{export_pack, ExportPackAnswer, ExportPackRequest};
 use skill_studio_core::agent::extras_list::{ExtrasAnswer, ExtrasListRequest};
 use skill_studio_core::agent::history::{HistoryAnswer, HistoryRequest};
 use skill_studio_core::agent::install_skills::InstallSkillsRequest;
@@ -67,22 +68,28 @@ fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::
     Arc::new(agent_output_schema::<T>())
 }
 
-/// The write answer's schema naming only what one tool answers: `left` and
-/// `warnings` when `fields` lists them, and in each `changed` row the skill
-/// and the `fields` the tool fills. The schema allows other properties, so it still
-/// matches every answer.
-fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Value>> {
-    let mut schema = agent_output_schema::<WriteAnswer>();
-    // Each tool already describes the write. Omit the shared Rust type header.
+/// Writes never page. Each tool already describes the write.
+fn write_output_schema<T: AnswerPayload>() -> JsonObject {
+    let mut schema = agent_output_schema::<T>();
     schema.remove("title");
     schema.remove("description");
     if let Some(properties) = schema
         .get_mut("properties")
         .and_then(serde_json::Value::as_object_mut)
     {
-        // Writes never page; the fields of some writes only where `fields` lists them.
+        properties.remove("page");
+    }
+    schema
+}
+
+/// The shared write answer's schema with only the fields this tool fills.
+fn write_schema(fields: &[&str]) -> Arc<JsonObject> {
+    let mut schema = write_output_schema::<WriteAnswer>();
+    if let Some(properties) = schema
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
         properties.retain(|name, _| match name.as_str() {
-            "page" => false,
             "left" | "open_sessions" | "warnings" | "skipped" | "skipped_total" | "up_to_date" => {
                 fields.contains(&name.as_str())
             }
@@ -830,6 +837,42 @@ impl SkillStudioServer {
                 &req,
                 None,
                 skill_studio_core::agent::skill_writes::split,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Export a pack",
+        description = "Copy installed skills and a README to a new or empty folder. Preview files with dry_run. Never overwrites or publishes. No Undo handle. To reverse, remove only the exported files.",
+        annotations(read_only_hint = false, destructive_hint = false, idempotent_hint = true, open_world_hint = false),
+        input_schema = input_schema::<ExportPackRequest>(),
+        output_schema = Arc::new(write_output_schema::<ExportPackAnswer>())
+    )]
+    async fn export_pack(
+        &self,
+        Parameters(req): Parameters<ExportPackRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_agent_call(
+                "export_pack",
+                Operation::PackExport,
+                Access::Write(req.pack.project_path.as_deref()),
+                &ViewRequest::default(),
+                req.detail,
+                &(),
+                call_cancel(&context),
+                |rt, ctx| {
+                    if !req.pack.dry_run {
+                        return export_pack(rt, ctx, &req);
+                    }
+                    // The exporter already plans without writing. Its scan
+                    // also needs a lease that creates no lock files.
+                    let mut preview = rt.clone();
+                    preview.ports.leases = Arc::new(DryRunLeases::new(scope::resolve().1));
+                    export_pack(&preview, ctx, &req)
+                },
             )
         })
         .await
