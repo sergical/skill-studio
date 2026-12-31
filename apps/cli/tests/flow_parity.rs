@@ -1945,11 +1945,12 @@ fn exercise(flow: &str, surface: Surface) {
             }
         }
         // Claude Code uses `gamma`; Codex runs too, but its one-token skill
-        // list cuts every description. `delta` is new and unused.
+        // list leaves out `gamma` and the unused `delta`. `manual` is hidden by policy.
         "Compare agents" => {
             f.install("delta");
+            f.install("manual");
             let home = f.home.path();
-            let policy = home.join(".agents/skills/delta/agents");
+            let policy = home.join(".agents/skills/manual/agents");
             std::fs::create_dir_all(&policy).unwrap();
             std::fs::write(
                 policy.join("openai.yaml"),
@@ -2000,10 +2001,15 @@ fn exercise(flow: &str, surface: Surface) {
             );
             assert_eq!(
                 row("delta")["agents"]["codex"]["listed_as"],
-                "hidden",
+                "left_out",
                 "{answer}"
             );
             assert_eq!(row("delta")["advice"], "not_enough_evidence", "{answer}");
+            assert_eq!(
+                row("manual")["agents"]["codex"]["listed_as"],
+                "hidden",
+                "{answer}"
+            );
             let ignored = f.raw(
                 &[
                     "usage",
