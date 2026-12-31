@@ -1,4 +1,4 @@
-//! Saved Dotagents entry policy for Remove and Restore.
+//! Change and restore only the dotagents entries owned by one skill.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,11 @@ enum EntryPostState {
     Unrecorded,
     Recorded(SlotBytes),
     Updated(String),
+    Added {
+        header: String,
+        row: String,
+        remove: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -235,6 +240,7 @@ fn slot(text: &str, path: &Path, kind: EntryKind, skill: &str) -> Result<Range<u
 pub(crate) struct Replacement {
     pub path: PathBuf,
     before: crate::fsops::ReadStamp,
+    remove: Option<crate::identity::Fingerprint>,
     bytes: Vec<u8>,
 }
 
@@ -246,6 +252,7 @@ impl Replacement {
         Self {
             path: path.to_owned(),
             before: crate::fsops::ReadStamp::Present(Sha256::digest(text.as_bytes()).into()),
+            remove: None,
             bytes: merged.into_bytes(),
         }
     }
@@ -255,6 +262,23 @@ impl Replacement {
         crate::ports::confine_write_through(&rt.scope, fs, &self.path)?;
         let parent = self.path.parent().ok_or_else(|| conflict(&self.path))?;
         let name = self.path.file_name().ok_or_else(|| conflict(&self.path))?;
+        if let Some(expected) = &self.remove {
+            let root = crate::fsops::Root::open(fs, parent.to_owned())
+                .map_err(|_| conflict(&self.path))?;
+            let aside = crate::fsops::retained_file_path(parent, &crate::fsops::unique_suffix());
+            crate::fsops::remove_backed_up_file(
+                &root,
+                Path::new(name),
+                &aside,
+                Some(expected),
+                |_| Ok(()),
+            )
+            .map_err(|e| CoreError::new(ErrorCode::DriftConflict, e.to_string()).at(&self.path))?;
+            return root
+                .writer()
+                .fsops_remove_file(&aside)
+                .map_err(|e| CoreError::io(&aside, e));
+        }
         crate::fsops::Root::open(fs, parent.to_owned())
             .and_then(|root| {
                 crate::fsops::write_file_unjournaled(
@@ -569,6 +593,70 @@ fn prepare(
         }
         let headers = parse_headers(&text, &entry.path, entry.kind, &entry.skill)?;
         let range = owned_range(&headers, text.len(), &entry.path)?;
+        if let EntryPostState::Added {
+            header,
+            row,
+            remove,
+        } = &mut entry.expected
+        {
+            // A crash may leave the folder published but only some rows
+            // written. Never take another skill or a later edit back with it.
+            let merged = if *remove {
+                let Some(range) = range else {
+                    continue;
+                };
+                let start = headers
+                    .iter()
+                    .find(|h| h.owned)
+                    .ok_or_else(|| conflict(&entry.path))?
+                    .raw_start;
+                if text[start..range.end].trim_end() != row.trim_end() {
+                    return Err(conflict(&entry.path));
+                }
+                let mut merged = text.clone();
+                let len = if text[start..].starts_with(row.as_str()) {
+                    row.len()
+                } else {
+                    row.trim_end().len()
+                };
+                merged.replace_range(start..start + len, "");
+                if merged == *header && entry.previous_file_absent {
+                    merged.clear();
+                } else if header == "\n" && start == merged.len() && merged.ends_with('\n') {
+                    merged.pop();
+                }
+                merged
+            } else {
+                if range.is_some() {
+                    return Err(conflict(&entry.path));
+                }
+                let mut merged = text.clone();
+                if current_absent {
+                    merged.push_str(header);
+                }
+                if !merged.is_empty() && !merged.ends_with('\n') {
+                    merged.push('\n');
+                }
+                merged.push_str(row);
+                merged
+            };
+            parse_headers(&merged, &entry.path, entry.kind, &entry.skill)?;
+            if merged.is_empty() && entry.previous_file_absent {
+                let mut write = Replacement::new(&entry.path, &text, 0..text.len(), "");
+                write.remove = Some(crate::events::regular_file_fingerprint(text.as_bytes()));
+                replacements.push(write);
+                files.push((entry.path.clone(), None));
+            } else {
+                let mut write = Replacement::new(&entry.path, &text, 0..text.len(), &merged);
+                if current_absent {
+                    write.before = crate::fsops::ReadStamp::Absent;
+                }
+                files.push((entry.path.clone(), Some(write.bytes.clone())));
+                replacements.push(write);
+            }
+            *remove = !*remove;
+            continue;
+        }
         let EntryPostState::Recorded(expected) = &entry.expected else {
             return Err(CoreError::new(ErrorCode::Incomplete, "Dotagents Remove did not record its final ledger state. Undo cannot safely restore the saved entries.").at(&entry.path));
         };
@@ -650,4 +738,172 @@ fn prepare(
         inverse: serde_json::to_value(saved)
             .map_err(|error| invalid(Path::new("agents.toml"), error.to_string()))?,
     })
+}
+
+/// Snapshot the live files before starting dotagents. Only the selected
+/// declaration is input to Add. Keep trust and source resolution settings.
+#[derive(PartialEq)]
+pub(crate) struct AddPlan {
+    files: Vec<AddFile>,
+    pub config: toml::Table,
+}
+
+#[derive(PartialEq)]
+struct AddFile {
+    source: PathBuf,
+    path: PathBuf,
+    kind: EntryKind,
+    before: Option<String>,
+}
+
+impl EntryKind {
+    fn relative(self) -> &'static str {
+        match self {
+            Self::Manifest => "agents.toml",
+            Self::Lock => "agents.lock",
+            Self::Ignore => ".agents/.gitignore",
+        }
+    }
+}
+
+impl AddPlan {
+    pub fn paths(self) -> Vec<PathBuf> {
+        self.files.into_iter().map(|file| file.path).collect()
+    }
+
+    pub fn read(rt: &Runtime, dir: &Path, project: bool, skill: &str) -> Result<Self, CoreError> {
+        let fs = rt.ports.fs.as_ref();
+        let mut files = Vec::new();
+        let mut config = toml::Table::new();
+        for kind in [EntryKind::Manifest, EntryKind::Lock, EntryKind::Ignore] {
+            if !project && kind == EntryKind::Ignore {
+                continue;
+            }
+            let source = dir.join(kind.relative());
+            let path = crate::ports::resolve_config_link(fs, &source)?;
+            crate::ops_install::confine_planned(rt, fs, &path)?;
+            let text = match fs.symlink_metadata(&path) {
+                Ok(facts) if facts.kind == crate::ports::FileKind::File => {
+                    Some(read_text(fs, &path)?)
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                _ => return Err(conflict(&path)),
+            };
+            let value = text.as_deref().unwrap_or_default();
+            parse_headers(value, &path, kind, skill)?;
+            if kind == EntryKind::Manifest {
+                config = toml::from_str(value).map_err(|e| invalid(&path, e.to_string()))?;
+                crate::ops_update::dotagents::strip_unrelated(&mut config);
+                config.entry("version").or_insert(1.into());
+                if let Some(rows) = config.get_mut("skills") {
+                    rows.as_array_mut()
+                        .ok_or_else(|| conflict(&path))?
+                        .retain(|row| row.get("name").and_then(toml::Value::as_str) == Some(skill));
+                    if rows.as_array().is_some_and(Vec::is_empty) {
+                        config.remove("skills");
+                    }
+                }
+            }
+            files.push(AddFile {
+                source,
+                path,
+                kind,
+                before: text,
+            });
+        }
+        Ok(Self { files, config })
+    }
+
+    pub fn publish(
+        &self,
+        rt: &Runtime,
+        dir: &Path,
+        skill: &str,
+    ) -> Result<(SavedEntries, Vec<Replacement>), CoreError> {
+        let fs = rt.ports.fs.as_ref();
+        let mut files = Vec::new();
+        let mut writes = Vec::new();
+        for AddFile {
+            source,
+            path,
+            kind,
+            before,
+        } in &self.files
+        {
+            let output = dir.join(kind.relative());
+            let generated = read_text(fs, &output)?;
+            let headers = parse_headers(&generated, &output, *kind, skill)?;
+            let Some(range) = owned_range(&headers, generated.len(), &output)? else {
+                if *kind == EntryKind::Ignore {
+                    continue;
+                }
+                return Err(invalid(
+                    &output,
+                    format!("dotagents did not record {skill}"),
+                ));
+            };
+            let text = before.as_deref().unwrap_or_default();
+            let live = parse_headers(text, path, *kind, skill)?;
+            let (previous, expected, mut write) = if owned_range(&live, text.len(), path)?.is_some()
+            {
+                // Reinstall of a missing folder. The installer checked the
+                // existing declaration. Only the resolved revision can move.
+                if *kind != EntryKind::Lock {
+                    continue;
+                }
+                let old = slot(text, path, *kind, skill)?;
+                let row = &generated[slot(&generated, &output, *kind, skill)?];
+                if text[old.clone()] == *row {
+                    continue;
+                }
+                (
+                    text[old.clone()].to_owned(),
+                    EntryPostState::Updated(row.to_owned()),
+                    Replacement::new(path, text, old, row),
+                )
+            } else {
+                let header = if before.is_none() && *kind != EntryKind::Ignore {
+                    generated[..headers.first().map_or(0, |h| h.start)].to_owned()
+                } else if !text.is_empty() && !text.ends_with('\n') {
+                    "\n".into()
+                } else {
+                    String::new()
+                };
+                let row = format!("{}\n", generated[range].trim_end());
+                let addition = format!("{header}{row}");
+                let write = Replacement::new(path, text, text.len()..text.len(), &addition);
+                let merged = format!("{text}{addition}");
+                parse_headers(&merged, path, *kind, skill)?;
+                (
+                    String::new(),
+                    EntryPostState::Added {
+                        header,
+                        row,
+                        remove: true,
+                    },
+                    write,
+                )
+            };
+            if before.is_none() {
+                write.before = crate::fsops::ReadStamp::Absent;
+            }
+            writes.push(write);
+            files.push(SavedEntry {
+                path: path.clone(),
+                source: source.clone(),
+                kind: *kind,
+                skill: skill.into(),
+                previous: SlotBytes {
+                    text: previous,
+                    header_offset: None,
+                },
+                shared_prefix: None,
+                previous_file_absent: before.is_none(),
+                expected,
+                preceding: None,
+                following: None,
+            });
+        }
+        Ok((SavedEntries { files }, writes))
+    }
 }

@@ -219,10 +219,9 @@ pub(crate) struct CliTarget<'a> {
     pub(crate) destination: &'a Path,
 }
 
-/// `Dotagents`/`SkillsSh`: runs `req.method`'s argv (see
+/// `SkillsSh`: runs `req.method`'s argv (see
 /// [`cli_args_and_cwd`]) through the process-spawner port and checks the
-/// destination now exists. The CLI writes its own files directly - see
-/// `ops_install`'s module doc for why this op does not stage-and-swap them.
+/// destination now exists. Only skills.sh may run against live folders.
 /// `harnesses` is the plan's served set, not `req.harnesses`: a harness the
 /// plan skipped must not reach the CLI, or the CLI would make its folder.
 pub(crate) fn install_via_cli(
@@ -242,8 +241,7 @@ pub(crate) fn install_via_cli(
 /// [`install_via_cli`] for several skills of one `req.source` in one CLI
 /// call (`--skill a --skill b`), so the source is fetched once (#687). The
 /// outer error is a failed call, which fails every target; each inner
-/// result is one target's own destination check, in `targets` order. Only
-/// `SkillsSh` takes more than one target: dotagents `add` names one skill.
+/// result is one target's own destination check, in `targets` order.
 pub(crate) fn install_via_cli_batch(
     rt: &Runtime,
     ctx: &OpContext,
@@ -254,25 +252,19 @@ pub(crate) fn install_via_cli_batch(
     let Some(source) = req.source.as_deref() else {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
-            "a dotagents/skills.sh install needs a source",
+            "a skills.sh install needs a source",
         ));
     };
-    if cli_package(req.method).is_none() {
+    if req.method != InstallMethod::SkillsSh {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
-            "install_via_cli is never called for Copy",
-        ));
-    }
-    if targets.len() != 1 && req.method != InstallMethod::SkillsSh {
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "only a skills.sh install takes several skills in one call",
+            "Only skills.sh can install directly into a live folder.",
         ));
     }
     let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
         CoreError::new(
             ErrorCode::Unsupported,
-            "this host build has no process spawner; dotagents/skills.sh installs are not available",
+            "this host build has no process spawner; skills.sh installs are not available",
         )
     })?;
     let skills: Vec<SkillName> = targets.iter().map(|t| t.skill.clone()).collect();
@@ -327,14 +319,7 @@ pub(crate) fn install_via_cli_batch(
         ));
     }
     if output.timed_out || output.status != Some(0) {
-        return Err(crate::ops_update::cli_failure(
-            if req.method == InstallMethod::SkillsSh {
-                "skills add"
-            } else {
-                "dotagents add"
-            },
-            &output,
-        ));
+        return Err(crate::ops_update::cli_failure("skills add", &output));
     }
     Ok(targets
         .iter()

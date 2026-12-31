@@ -244,8 +244,20 @@ fn install_one(
     let outcome = if answer.dry_run {
         match ops_install::preview_install(rt, ctx, item)? {
             ControlFlow::Break(outcome) => outcome,
-            ControlFlow::Continue(plan) => {
+            ControlFlow::Continue((plan, records)) => {
                 preview_paths(rt, item, &plan, answer);
+                answer.files.extend(records.into_iter().map(|path| {
+                    FileChange {
+                        change: if rt.ports.fs.symlink_metadata(&path).is_ok() {
+                            "changed"
+                        } else {
+                            "added"
+                        }
+                        .into(),
+                        path: rt.scope.display_path(&path),
+                        to: None,
+                    }
+                }));
                 answer.changed.push(Change {
                     skill,
                     ..Default::default()

@@ -62,16 +62,7 @@ fn seed(
     cwd: &Path,
     lock: &Path,
 ) -> Result<Vec<StageFile>, CoreError> {
-    // Only the installer needs a disposable home. Git and its helpers need
-    // their usual configuration (including home-relative includes).
-    let mut files: Vec<_> = ["git", "gh"].map(|name| StageFile {
-        relative: Path::new(".skill-studio-tools").join(name),
-        bytes: br#"#!/bin/sh
-export HOME="$SKILL_STUDIO_TOOL_HOME" XDG_CONFIG_HOME="$SKILL_STUDIO_TOOL_CONFIG" PATH="$SKILL_STUDIO_TOOL_PATH"
-exec "${0##*/}" "$@"
-"#.to_vec(),
-        mode: Some(0o700),
-    }).into();
+    let mut files = installer_tools();
     if let Some(plan) = &items[0].1.dotagents {
         plan.seed(
             items
@@ -174,35 +165,27 @@ pub(super) fn run(
             ),
             None => update_cli_args_and_cwd(req.method, &skills, &req.scope),
         };
-        let mut spec = owner_tool_process(rt, ctx, args, Some(cwd.clone()));
-        let scope = NormalizedScope::normalize(&RuntimeScope::fixture(home), fs)?;
-        spec.env.retain(|(name, _)| name.starts_with("npm_config_"));
-        spec.env.extend(cli_environment(&scope));
-        let spawner =
-            rt.ports.spawner.as_ref().ok_or_else(|| {
-                CoreError::new(ErrorCode::Unsupported, "this host cannot run skills")
-            })?;
-        let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-        if output.timed_out || output.status != Some(0) {
-            return Err(cli_failure(
-                if req.method == crate::dto::InstallMethod::Dotagents {
-                    "dotagents install"
-                } else if source.is_some() {
-                    "skills add"
-                } else {
-                    "skills update"
-                },
-                &output,
-            ));
-        }
-        ctx.checkpoint()?;
+        run_installer(
+            rt,
+            ctx,
+            home,
+            &cwd,
+            args,
+            if req.method == crate::dto::InstallMethod::Dotagents {
+                "dotagents install"
+            } else if source.is_some() {
+                "skills add"
+            } else {
+                "skills update"
+            },
+        )?;
         // Keep the user's invocation choice before comparing files. An
         // unchanged skill must not advance its dotagents lock or pin.
         Ok(items
             .iter()
             .map(|(req, ready)| {
                 if ready.dotagents.is_some() {
-                    let dir = staged_folder(rt, req, &cwd, &ready.destination)?;
+                    let dir = staged_folder(rt, &req.scope, &cwd, &ready.destination)?;
                     ready.settings.keep(rt, ctx, session, Some(&dir))?;
                 }
                 Ok(())
@@ -246,14 +229,14 @@ pub(super) fn run(
     Ok(results)
 }
 
-fn staged_folder(
+pub(crate) fn staged_folder(
     rt: &Runtime,
-    req: &UpdateRequest,
+    scope: &RootScope,
     cwd: &Path,
     folder: &Path,
 ) -> Result<PathBuf, CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let path = cwd.join(relative(rt, &req.scope, folder)?);
+    let path = cwd.join(relative(rt, scope, folder)?);
     let real = fs
         .canonicalize(&path)
         .map_err(|e| CoreError::io(&path, e))?;
@@ -287,21 +270,12 @@ fn publish(
     let mut same = false;
     let mut replacements = Vec::new();
     for folder in &ready.backup_targets {
-        let real = staged_folder(rt, req, cwd, folder)?;
+        let real = staged_folder(rt, &req.scope, cwd, folder)?;
         if ready.dotagents.is_some() {
             let hash = crate::tree_hash::tree_hash_ignoring_junk(fs, &real)?;
             same = crate::tree_hash::tree_hash_ignoring_junk(fs, folder)? == hash;
         }
-        let files = crate::ops_fork::read_installer_files(fs, &real)?;
-        if !files
-            .iter()
-            .any(|f| f.relative == Path::new("SKILL.md") && f.mode != Some(fsops::LINK_MODE))
-        {
-            return Err(io("the installer left no SKILL.md").at(real));
-        }
-        for file in &files {
-            check_link(file)?;
-        }
+        let files = checked_files(fs, &real)?;
         replacements.push((folder, files));
     }
     let changed = |path: &Path| {
@@ -495,4 +469,58 @@ impl Exchange {
             let _ = fs.fsops_remove_dir(&parent.join(DISPLACED));
         }
     }
+}
+
+pub(crate) fn installer_tools() -> Vec<StageFile> {
+    // Only the installer needs a disposable home. Git and its helpers need
+    // their usual configuration (including home-relative includes).
+    ["git", "gh"].map(|name| StageFile {
+        relative: Path::new(".skill-studio-tools").join(name),
+        bytes: br#"#!/bin/sh
+export HOME="$SKILL_STUDIO_TOOL_HOME" XDG_CONFIG_HOME="$SKILL_STUDIO_TOOL_CONFIG" PATH="$SKILL_STUDIO_TOOL_PATH"
+exec "${0##*/}" "$@"
+"#.to_vec(),
+        mode: Some(0o700),
+    }).into()
+}
+
+pub(crate) fn run_installer(
+    rt: &Runtime,
+    ctx: &OpContext,
+    home: &Path,
+    cwd: &Path,
+    args: Vec<String>,
+    command: &str,
+) -> Result<(), CoreError> {
+    let mut spec = owner_tool_process(rt, ctx, args, Some(cwd.to_owned()));
+    let scope = NormalizedScope::normalize(&RuntimeScope::fixture(home), rt.ports.fs.as_ref())?;
+    spec.env.retain(|(name, _)| name.starts_with("npm_config_"));
+    spec.env.extend(cli_environment(&scope));
+    let spawner = rt
+        .ports
+        .spawner
+        .as_ref()
+        .ok_or_else(|| CoreError::new(ErrorCode::Unsupported, "this host cannot run skills"))?;
+    let output = spawner.run(&spec, ctx.cancel.as_ref())?;
+    if output.timed_out || output.status != Some(0) {
+        return Err(cli_failure(command, &output));
+    }
+    ctx.checkpoint()
+}
+
+pub(crate) fn checked_files(
+    fs: &dyn crate::ports::ScopeFs,
+    real: &Path,
+) -> Result<Vec<StageFile>, CoreError> {
+    let files = crate::ops_fork::read_installer_files(fs, real)?;
+    if !files
+        .iter()
+        .any(|f| f.relative == Path::new("SKILL.md") && f.mode != Some(fsops::LINK_MODE))
+    {
+        return Err(io("the installer left no SKILL.md").at(real));
+    }
+    for file in &files {
+        check_link(file)?;
+    }
+    Ok(files)
 }

@@ -46,9 +46,9 @@
 //! fetches whatever the entry now names. Only the selected shared folder,
 //! lock entry and any updated pin leave the stage.
 
-mod dotagents;
+pub(crate) mod dotagents;
 use dotagents::DotagentsPlan;
-mod staged;
+pub(crate) mod staged;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
