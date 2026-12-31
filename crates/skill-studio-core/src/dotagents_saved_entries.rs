@@ -69,8 +69,9 @@ fn invalid(path: &Path, message: impl Into<String>) -> CoreError {
 fn conflict(path: &Path) -> CoreError {
     CoreError::new(
         ErrorCode::DriftConflict,
-        "The saved Dotagents entry's place changed. Undo cannot restore it without changing another entry.",
-    ).at(path)
+        "The Dotagents entry changed. It cannot be replaced safely.",
+    )
+    .at(path)
 }
 
 fn read_text(fs: &dyn ScopeFs, path: &Path) -> Result<String, CoreError> {

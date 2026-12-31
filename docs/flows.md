@@ -220,7 +220,12 @@ and goes on past one it cannot bring back, and `restore` brings back one.
 For dotagents, Skill Studio runs the installer in a disposable home with
 only the declarations for the requested skills. Each changed skill gets
 its own event. Update publishes its shared folder, lock entry and any
-new commit pin. Other wildcard matches, settings, hooks, MCP commands,
+new commit pin. When the files already match the new source, an update
+can still correct the recorded revision or source without replacing the
+folder. A change elsewhere in the source repository leaves this skill's
+record alone. Named skills still take precedence over wildcard matches,
+even when only the wildcard skills are being updated.
+Other wildcard matches, settings, hooks, MCP commands,
 plugins and subagents stay out of the project. Undo restores only the
 entries that changed and asks before replacing later edits to them.
 

@@ -321,7 +321,7 @@ fn agent_result(result: &InstallHarnessResult, view: &View<'_>) -> String {
 }
 
 pub(super) fn updated(outcome: &UpdateOutcome, view: &View<'_>) -> Receipt {
-    if outcome.tree_hash_before == outcome.tree_hash_after {
+    if outcome.unchanged() {
         let text = format!(
             "{} is already up to date. Its files did not change.\n",
             outcome.skill.0
@@ -347,7 +347,7 @@ pub(super) fn updated_all(outcome: &UpdateAllOutcome) -> Receipt {
         .items
         .iter()
         .filter_map(|item| item.outcome.as_ref())
-        .partition(|done| done.tree_hash_before == done.tree_hash_after);
+        .partition(|done| done.unchanged());
     let names = |items: &[&UpdateOutcome]| -> Vec<String> {
         items.iter().map(|item| item.skill.0.clone()).collect()
     };

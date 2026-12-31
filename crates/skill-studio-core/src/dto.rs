@@ -1799,6 +1799,16 @@ pub struct UpdateOutcome {
     pub tree_hash_before: String,
     /// The tree's git tree SHA after this update.
     pub tree_hash_after: String,
+    /// A source or revision correction is undoable even with identical files.
+    #[serde(skip)]
+    pub ledger_changed: bool,
+}
+
+impl UpdateOutcome {
+    /// True when the update left both the files and dotagents record alone.
+    pub fn unchanged(&self) -> bool {
+        !self.ledger_changed && self.tree_hash_before == self.tree_hash_after
+    }
 }
 
 /// One skill's result inside an `update_all` batch.

@@ -8,13 +8,15 @@ use crate::dto::UpdateRequest;
 use crate::error::{CoreError, ErrorCode};
 use crate::fsops::StageFile;
 use crate::identity::RootScope;
-use crate::ports::Runtime;
+use crate::ports::{OpContext, Runtime};
 
 pub(super) struct DotagentsPlan {
     config: PathBuf,
     options: toml::Table,
     declaration: toml::Value,
+    installed: ledger::DotagentsSkill,
     pub entries: SavedEntries,
+    pub published: bool,
 }
 
 fn invalid(path: &Path, why: impl Into<String>) -> CoreError {
@@ -46,7 +48,8 @@ impl DotagentsPlan {
         for key in ["plugins", "subagents", "hooks", "mcp", "symlinks", "agents"] {
             options.remove(key);
         }
-        let mut matches = rows.as_array().ok_or_else(missing)?.iter().filter(|row| {
+        let rows = rows.as_array().ok_or_else(missing)?;
+        let mut matches = rows.iter().filter(|row| {
             let row_name = row.get("name").and_then(toml::Value::as_str);
             if installed.has_manifest_row {
                 return row_name == Some(name);
@@ -67,6 +70,22 @@ impl DotagentsPlan {
         let mut declaration = matches.next().ok_or_else(missing)?.clone();
         if matches.next().is_some() {
             return Err(missing());
+        }
+        if !installed.has_manifest_row {
+            // Explicit names settle conflicts between wildcard sources even
+            // when the named skills are not being updated.
+            let exclude = declaration
+                .as_table_mut()
+                .ok_or_else(missing)?
+                .entry("exclude")
+                .or_insert_with(|| toml::Value::Array(Vec::new()))
+                .as_array_mut()
+                .ok_or_else(missing)?;
+            for explicit in rows.iter().filter_map(|row| row.get("name")) {
+                if explicit.as_str() != Some("*") && !exclude.contains(explicit) {
+                    exclude.push(explicit.clone());
+                }
+            }
         }
         let source = declaration
             .get("source")
@@ -93,7 +112,9 @@ impl DotagentsPlan {
             config,
             options,
             declaration,
+            installed,
             entries,
+            published: false,
         })
     }
 
@@ -138,11 +159,52 @@ impl DotagentsPlan {
         Ok(())
     }
 
+    // The local edit may already be upstream. Only a change outside this
+    // skill should leave the recorded commit behind. The edit check caches
+    // trees_at for the whole repository at the installed commit.
+    fn needs_record(
+        &self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        next: &ledger::DotagentsSkill,
+        folder: &Path,
+    ) -> Result<bool, CoreError> {
+        let old = &self.installed;
+        if old.source != next.source
+            || old.path != next.path
+            || old.resolved_url != next.resolved_url
+        {
+            return Ok(true);
+        }
+        if old.installed_commit == next.installed_commit {
+            return Ok(false);
+        }
+        let url = old
+            .resolved_url
+            .clone()
+            .or_else(|| crate::ops_fork::scope_git(&old.source).ok());
+        let (Some(remote), Some(url), Some(commit)) = (&rt.fork_remote, url, &old.installed_commit)
+        else {
+            return Ok(false);
+        };
+        let old_tree = remote.trees_at(&url, &[&old.path], commit, ctx.cancel.as_ref())?;
+        let Some(tree) = old_tree.first() else {
+            return Ok(false);
+        };
+        Ok(!crate::invocation_setting::is_source_apart_from_setting(
+            rt.ports.fs.as_ref(),
+            folder,
+            tree,
+        )?)
+    }
+
     pub fn prepare(
         &mut self,
         rt: &Runtime,
+        ctx: &OpContext,
         req: &UpdateRequest,
         cwd: &Path,
+        matching_folder: Option<&Path>,
     ) -> Result<Vec<Replacement>, CoreError> {
         let current = Self::read(rt, req)?;
         if self.config != current.config
@@ -167,7 +229,7 @@ impl DotagentsPlan {
         let output = read_dotagents_ledger(rt.ports.fs.as_ref(), &dir)?
             .into_iter()
             .find(|row| row.name == req.skill.0);
-        let matches = output.is_some_and(|row| {
+        let valid = output.filter(|row| {
             self.declaration["source"].as_str() == Some(&row.source)
                 && (row.has_manifest_row || row.supplied_by_wildcard)
                 && req
@@ -176,7 +238,7 @@ impl DotagentsPlan {
                     .is_none_or(|pin| row.installed_commit.as_ref() == Some(pin))
                 && (row.installed_commit.is_some() || row.resolved_url.is_some())
         });
-        if !matches {
+        let Some(output) = valid else {
             return Err(invalid(
                 &lock,
                 format!(
@@ -184,7 +246,16 @@ impl DotagentsPlan {
                     req.skill.0
                 ),
             ));
+        };
+        let writes = self.entries.publish(rt, &lock)?;
+        if let Some(folder) = matching_folder {
+            if req.ref_pin.is_none()
+                && !writes.is_empty()
+                && !self.needs_record(rt, ctx, &output, folder)?
+            {
+                return Ok(Vec::new());
+            }
         }
-        self.entries.publish(rt, &lock)
+        Ok(writes)
     }
 }

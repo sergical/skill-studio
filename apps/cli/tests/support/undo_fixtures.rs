@@ -97,9 +97,9 @@ pub fn assert_secondary_replacement(home: &Path) {
     assert!(!home.join(".agents/skills/alpha").exists());
 }
 
-/// Before staging, a dotagents update could create another skill and record
-/// "unknown" when it could not read the new folder. New updates never do this.
-pub fn updated_with_unreadable_created_folder(home: &Path) -> EventId {
+/// A pre-staging install could move a person's own copy over a retired
+/// skill and also create a folder it could not fingerprint ("unknown").
+pub fn legacy_dotagents_update(home: &Path) -> (EventId, String, String) {
     use skill_studio_core::events::{fingerprint_path, EventDraft, EventKind, EventStatus};
     use skill_studio_core::ports::{acquire_exclusive, HistoryAccess};
 
@@ -113,16 +113,34 @@ pub fn updated_with_unreadable_created_folder(home: &Path) -> EventId {
         .unwrap();
     let id = rt.ports.ids.next_event_id();
     let target = home.join(".agents/skills/alpha");
+    let moved = home.join(".agents/skills/retired");
+    let config = home.join(".agents/agents.toml");
+    let lock = home.join(".agents/agents.lock");
+    let paths = [target.clone(), config.clone(), lock.clone(), moved.clone()];
+    let manifest_text = |pin: &str| {
+        format!("version = 1\n[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\nref = \"{pin}\"\n")
+    };
+    let lock_text =
+        |pin: &str| format!("[skills.alpha]\nsource = \"o/r\"\nresolved_commit = \"{pin}\"\n");
+    let before = manifest_text(&"a".repeat(40));
+    let locked = lock_text(&"a".repeat(40)) + "[skills.retired]\nsource = \"o/r\"\n";
     write_skill(home, "alpha", "before update");
-    let manifest = store
-        .backup_paths(&guard, &id, std::slice::from_ref(&target))
-        .unwrap();
+    write_skill(home, "retired", "from the old pack");
+    std::fs::write(&config, &before).unwrap();
+    std::fs::write(&lock, &locked).unwrap();
+    let manifest = store.backup_paths(&guard, &id, &paths).unwrap();
     let pre = manifest.entries[0].fingerprint.as_ref().unwrap().bare_hex();
+
+    std::fs::write(&config, manifest_text(&"b".repeat(40))).unwrap();
+    std::fs::write(&lock, lock_text(&"b".repeat(40))).unwrap();
     write_skill(home, "alpha", "after update");
     write_skill(home, "gamma", "created by update");
-    let post = fingerprint_path(rt.ports.fs.as_ref(), &target)
-        .unwrap()
-        .unwrap();
+    write_skill(home, "retired", "my own copy");
+    let post = |path: &Path| {
+        fingerprint_path(rt.ports.fs.as_ref(), path)
+            .unwrap()
+            .unwrap()
+    };
     store.record(&guard, &id, &EventDraft {
         kind: EventKind::Update,
         skill: SkillName("alpha".into()),
@@ -132,15 +150,21 @@ pub fn updated_with_unreadable_created_folder(home: &Path) -> EventId {
         payload: serde_json::json!({"method":"dotagents","destination":target}),
         inverse: Some(serde_json::json!({
             "op":"restore_backup", "path":target,
-            "pre_fingerprint":pre, "post_fingerprint":post.bare_hex(),
+            "pre_fingerprint":pre, "post_fingerprint":post(&target).bare_hex(),
+            "moved_in":[moved], "restore_paths":paths,
+            "secondary_post":[
+                {"path":config,"fingerprint":post(&config).bare_hex()},
+                {"path":lock,"fingerprint":post(&lock).bare_hex()},
+                {"path":moved,"fingerprint":"absent"}
+            ],
             "remove_copies":[{"path":home.join(".agents/skills/gamma"),"fingerprint":"unknown"}]
         })),
         backup_dir: Some(manifest.backup_dir),
     }).unwrap();
     store
-        .finish(&guard, &id, EventStatus::Done, Some(post))
+        .finish(&guard, &id, EventStatus::Done, Some(post(&target)))
         .unwrap();
-    id
+    (id, before, locked)
 }
 
 pub fn parked_after_install(home: &Path, unpark: bool) -> EventId {

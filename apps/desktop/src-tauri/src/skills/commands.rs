@@ -248,6 +248,7 @@ mod tests {
                             deployment_path: PathBuf::from("/home/.agents/skills/updatable"),
                             tree_hash_before: "a".to_string(),
                             tree_hash_after: "b".to_string(),
+                            ledger_changed: false,
                         }),
                     });
                 }

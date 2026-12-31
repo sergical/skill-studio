@@ -1011,6 +1011,7 @@ fn finish_update(
     let fs = rt.ports.fs.as_ref();
     let PreparedUpdate {
         exchanges,
+        dotagents,
         id,
         destination,
         tree_hash_before,
@@ -1021,13 +1022,16 @@ fn finish_update(
         ..
     } = prepared;
     let published = exchanges.len();
+    let ledger_changed = dotagents.is_some_and(|plan| plan.published);
     let failed = match written {
         Ok(()) => None,
         Err(e) => {
             // A failed download or refusal cannot have written a live file.
             // Any edits since the backup are the user's, never ours to undo.
-            let staged_only = req.method != InstallMethod::Copy && published == 0;
-            let replaced = published > 0
+            let staged_only =
+                req.method != InstallMethod::Copy && published == 0 && !ledger_changed;
+            let replaced = ledger_changed
+                || published > 0
                 || !staged_only
                     && e.code != ErrorCode::StaleProposal
                     && backed_up.iter().any(|(path, before)| {
@@ -1141,6 +1145,7 @@ fn finish_update(
         deployment_path: destination,
         tree_hash_before,
         tree_hash_after,
+        ledger_changed,
     })
 }
 

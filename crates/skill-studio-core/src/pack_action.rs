@@ -1524,7 +1524,7 @@ fn update_by_scope(
             |index, result| {
                 let step = &mut steps[indexes[index]];
                 step.state = match result {
-                    Ok(done) if done.tree_hash_before == done.tree_hash_after => {
+                    Ok(done) if done.unchanged() => {
                         if owners[indexes[index]].method != InstallMethod::Dotagents {
                             step.unchanged_by = Some(done.event_id.clone());
                         }

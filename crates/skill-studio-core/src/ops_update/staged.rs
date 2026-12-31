@@ -218,12 +218,12 @@ pub(super) fn run(
                 result?;
                 publish(
                     rt,
+                    ctx,
                     &session.guard,
                     session.store.as_mut(),
                     req,
                     ready,
-                    &cwd,
-                    &staged_lock,
+                    (&cwd, &staged_lock),
                 )
             })
             .collect::<Vec<_>>()
@@ -265,12 +265,12 @@ fn staged_folder(
 
 fn publish(
     rt: &Runtime,
+    ctx: &OpContext,
     guard: &crate::ports::ExclusiveGuard,
     store: &mut dyn crate::ports::HistoryStore,
     req: &UpdateRequest,
     ready: &mut PreparedUpdate,
-    cwd: &Path,
-    lock: &Path,
+    (cwd, lock): (&Path, &Path),
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
     let mut next = None;
@@ -340,16 +340,42 @@ fn publish(
     }
     let mut writes = Vec::new();
     if let Some(plan) = &mut ready.dotagents {
-        writes = plan.prepare(rt, req, cwd)?;
+        writes = plan.prepare(
+            rt,
+            ctx,
+            req,
+            cwd,
+            same.then_some(ready.destination.as_path()),
+        )?;
         if same {
-            check(&ready.destination)?;
-            store.patch_payload(
-                guard,
-                &ready.id,
-                serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
-            )?;
-            return Ok(());
+            if writes.is_empty() {
+                check(&ready.destination)?;
+                store.patch_payload(
+                    guard,
+                    &ready.id,
+                    serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
+                )?;
+                return Ok(());
+            }
+            // Only the recorded revision or source changed. Keep the exact
+            // live folder, including ignored files and local permissions.
+            replacements.clear();
         }
+    }
+    let mut record = |path: &Path| -> Result<(), CoreError> {
+        if let Some(dotagents) = &ready.dotagents {
+            let post = fingerprint_path(fs, path)?;
+            let inverse = serde_json::json!({
+                "dotagents_saved_entries": dotagents.entries,
+                "post_fingerprint": post.as_ref().map(crate::identity::Fingerprint::bare_hex)
+            });
+            store.patch_inverse(guard, &ready.id, inverse)?;
+        }
+        Ok(())
+    };
+    if same {
+        record(&ready.destination)?;
+        check(&ready.destination)?;
     }
     for (folder, files) in replacements {
         crate::ports::confine(&rt.scope, fs, folder)?;
@@ -364,13 +390,7 @@ fn publish(
             &files,
             Path::new(DISPLACED),
             |staged, plan| {
-                if let Some(dotagents) = &ready.dotagents {
-                    let post = fingerprint_path(fs, staged)?;
-                    store.patch_inverse(guard,&ready.id,serde_json::json!({
-                        "dotagents_saved_entries": dotagents.entries,
-                        "post_fingerprint": post.as_ref().map(crate::identity::Fingerprint::bare_hex)
-                    }))?;
-                }
+                record(staged)?;
                 check(folder)?;
                 // The installer's time predates our writes. Date the primary
                 // copy after staging its files, before a user can edit them.
@@ -396,6 +416,9 @@ fn publish(
     }
     for write in writes {
         write.write(rt)?;
+        if let Some(plan) = &mut ready.dotagents {
+            plan.published = true;
+        }
     }
     if let Some(mut row) = ready.lock_undo.clone() {
         // Use the same guarded, single-row merge as Undo, in the other direction.
