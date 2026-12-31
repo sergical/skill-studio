@@ -1313,33 +1313,6 @@
   {
     "inputSchema": {
       "properties": {
-        "dry_run": {
-          "default": false,
-          "description": "Return the plan and change nothing.",
-          "type": "boolean"
-        },
-        "project_path": {
-          "description": "Only this tracked project. Absent: the home and every tracked project.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source": {
-          "description": "Pack source as `pack_list` reports it.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "source"
-      ],
-      "type": "object"
-    },
-    "name": "pack_remove"
-  },
-  {
-    "inputSchema": {
-      "properties": {
         "agents": {
           "default": [],
           "description": "Agent folders to link (`claude-code`, `codex`, ...). Empty selects the shared folder used by Universal agents.",
@@ -1691,6 +1664,50 @@
       "type": "object"
     },
     "name": "remove"
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "default": "default",
+          "description": "`full` shows more paths and skipped skills.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "dry_run": {
+          "default": false,
+          "description": "Preview without writing.",
+          "type": "boolean"
+        },
+        "pack": {
+          "description": "Source from `packs`.",
+          "type": "string"
+        },
+        "project_path": {
+          "description": "Limit to this repo. Repeat for Undo and Redo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "pack"
+      ],
+      "type": "object"
+    },
+    "name": "remove_pack"
   },
   {
     "inputSchema": {

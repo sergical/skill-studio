@@ -72,12 +72,16 @@ impl ProjectNames {
         }
     }
 
-    /// The `where` label of a root.
-    pub fn root_label(&self, root: &RootRef) -> String {
-        let place = match &root.scope {
+    pub(crate) fn scope_label(&self, scope: &RootScope) -> String {
+        match scope {
             RootScope::Global => "global".to_owned(),
             RootScope::Project(project) => format!("project:{}", self.project_label(&project.0)),
-        };
+        }
+    }
+
+    /// The `where` label of a root.
+    pub fn root_label(&self, root: &RootRef) -> String {
+        let place = self.scope_label(&root.scope);
         match &root.kind {
             RootKind::Universal => place,
             RootKind::Harness(agent) | RootKind::Legacy(agent) => format!("{place}/{agent}"),

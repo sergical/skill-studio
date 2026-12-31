@@ -249,10 +249,106 @@ cp "$HOME/owner-lock" skills-lock.json
     );
 }
 
-fn install_pack(f: &Fixture) {
+fn pack_installer_env(home: &std::path::Path, installer: &str) -> [(String, String); 1] {
     use std::os::unix::fs::PermissionsExt;
-    let bin = f.home.path().join("bin");
+    let bin = home.join("bin");
     std::fs::create_dir(&bin).unwrap();
+    for (name, script) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
+        let file = bin.join(name);
+        std::fs::write(&file, script).unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))]
+}
+
+fn remove_pack(f: &Fixture) {
+    let home = f.home.path();
+    let names = ["review", "triage", "draft"];
+    let mut lock = json!({"version":3,"skills":{}});
+    for name in names {
+        let folder = f.path(name).parent().unwrap().to_owned();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(f.path(name), Fixture::md(name, "Original")).unwrap();
+        let hash = skill_studio_core::pack::skills_cli_folder_hash(
+            &skill_studio_host::RealFs::new(),
+            &folder,
+        )
+        .unwrap();
+        lock["skills"][name] = json!({
+            "source":"acme/team","sourceType":"github","sourceUrl":"https://github.com/acme/team",
+            "skillFolderHash":hash,"installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"
+        });
+    }
+    std::fs::write(f.path("draft"), Fixture::md("draft", "My edits")).unwrap();
+    let lock_path = home.join(".agents/.skill-lock.json");
+    std::fs::write(&lock_path, lock.to_string()).unwrap();
+    let kept = json!({"version":3,"skills":{"draft":lock["skills"]["draft"]}});
+    std::fs::write(home.join("kept"), kept.to_string()).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+for name in "$@"; do
+  case "$name" in review|triage|draft) rm -r "$HOME/.agents/skills/$name";; esac
+done
+cp "$HOME/kept" "$HOME/.agents/.skill-lock.json"
+"#;
+    let env = pack_installer_env(home, installer);
+    let remove = |preview| {
+        let mut args = vec!["pack", "remove", "acme/team"];
+        if preview {
+            args.push("--dry-run");
+        }
+        f.raw_with_env(
+            &args,
+            "remove_pack",
+            "pack_remove",
+            &json!({"pack":"acme/team","dry_run":preview}),
+            &env,
+        )
+    };
+    let preview = remove(true);
+    let planned = match f.surface {
+        Surface::Cli => preview["data"]["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["state"]["state"] == "planned")
+            .collect::<Vec<_>>(),
+        Surface::Mcp => preview["changed"].as_array().unwrap().iter().collect(),
+    };
+    assert_eq!(planned.len(), 2, "{preview}");
+    for name in ["review", "triage"] {
+        assert!(planned.iter().any(|row| row["skill"] == name), "{preview}");
+    }
+    assert!(names.iter().all(|name| f.path(name).exists()));
+    let removed = remove(false);
+    assert!(
+        !f.path("review").exists() && !f.path("triage").exists(),
+        "{removed}"
+    );
+    let draft = || std::fs::read_to_string(f.path("draft")).unwrap();
+    assert_eq!(draft(), Fixture::md("draft", "My edits"));
+    match f.surface {
+        Surface::Cli => {
+            f.raw(&["undo"], "undo", "undo", &json!({}));
+        }
+        Surface::Mcp => {
+            f.write(&[], "undo", "undo", &json!({"handle":removed["undo"]}));
+        }
+    }
+    for name in ["review", "triage"] {
+        assert_eq!(
+            std::fs::read_to_string(f.path(name)).unwrap(),
+            Fixture::md(name, "Original")
+        );
+    }
+    assert_eq!(draft(), Fixture::md("draft", "My edits"));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&std::fs::read(lock_path).unwrap()).unwrap(),
+        lock
+    );
+}
+
+fn install_pack(f: &Fixture) {
     let installer = r#"#!/bin/sh
 set -eu
 mkdir -p "$HOME/.agents/skills"
@@ -264,12 +360,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 "#;
-    for (name, script) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
-        let path = bin.join(name);
-        std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let env = pack_installer_env(f.home.path(), installer);
     let names = ["review", "triage"];
     for name in names {
         f.source(name, "Team instructions");
@@ -1615,6 +1706,9 @@ fn exercise(flow: &str, surface: Surface) {
     if flow == "Restore npm pack skills" {
         return restore_npm_pack(&f);
     }
+    if flow == "Remove a pack" {
+        return remove_pack(&f);
+    }
     if flow == "Install a pack" {
         return install_pack(&f);
     }
@@ -2678,6 +2772,7 @@ executable_coverage! {
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
     "Restore npm pack skills" => (cli_restores_npm_pack_and_undo_keeps_the_dependency, mcp_restores_npm_pack_and_undo_keeps_the_dependency),
+    "Remove a pack" => (cli_removes_pack_and_preserves_edits, mcp_removes_pack_and_preserves_edits),
     "Install a pack" => (cli_installs_and_undoes_a_pack, mcp_installs_and_undoes_a_pack),
     "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),

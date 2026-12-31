@@ -10,8 +10,9 @@
 //! (made, moved or swapped in) holds all of its contents in the layer: the
 //! real folder under it is hidden. A move copies the moved folder into
 //! memory, up to [`MAX_COPIED_BYTES`] for the whole run. A removed path
-//! hides what the disk holds there. Every path is resolved one name at a
-//! time, following links in the layer and on disk, so a link on disk that
+//! hides what the disk holds there. While the layer is empty, the initial
+//! inventory scan reads straight from disk. Once the layer has changes,
+//! reads resolve one name at a time in both places, so a link on disk that
 //! points into a moved folder reads what the move left there.
 //!
 //! The layer copies the disk's rules where a write depends on them: a move
@@ -1873,6 +1874,9 @@ impl ScopeFs for DryRunFs {
     }
 
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
+        if self.layer().nodes.is_empty() {
+            return self.disk.canonicalize(path);
+        }
         let resolved = self.resolve(path, true)?;
         match self.existing(&resolved)? {
             // A case-insensitive disk spells the path its own way.
@@ -1903,6 +1907,9 @@ impl ScopeFs for DryRunFs {
     }
 
     fn symlink_metadata(&self, path: &Path) -> io::Result<FileFacts> {
+        if self.layer().nodes.is_empty() {
+            return self.disk.symlink_metadata(path);
+        }
         let resolved = self.resolve(path, false)?;
         match self.existing(&resolved)? {
             Entry::Layer(node) => Ok(layer_facts(&node)),
@@ -1911,6 +1918,9 @@ impl ScopeFs for DryRunFs {
     }
 
     fn read_link(&self, path: &Path) -> io::Result<PathBuf> {
+        if self.layer().nodes.is_empty() {
+            return self.disk.read_link(path);
+        }
         let resolved = self.resolve(path, false)?;
         match self.existing(&resolved)?.link_target() {
             Some(target) => Ok(target.to_path_buf()),
@@ -1919,6 +1929,9 @@ impl ScopeFs for DryRunFs {
     }
 
     fn read_dir(&self, path: &Path) -> io::Result<Vec<DirEntryFacts>> {
+        if self.layer().nodes.is_empty() {
+            return self.disk.read_dir(path);
+        }
         self.children(&self.resolve(path, true)?)
     }
 
@@ -1927,6 +1940,9 @@ impl ScopeFs for DryRunFs {
     }
 
     fn read_capped(&self, path: &Path, max_bytes: u64) -> io::Result<Vec<u8>> {
+        if self.layer().nodes.is_empty() {
+            return self.disk.read_capped(path, max_bytes);
+        }
         let resolved = self.resolve(path, true)?;
         match self.file_bytes(&resolved)? {
             Some(bytes) if bytes.len() as u64 > max_bytes => Err(io::Error::new(
@@ -1939,6 +1955,9 @@ impl ScopeFs for DryRunFs {
     }
 
     fn open_file(&self, path: &Path) -> io::Result<OpenedFile> {
+        if self.layer().nodes.is_empty() {
+            return self.disk.open_file(path);
+        }
         let resolved = self.resolve(path, true)?;
         match self.file_bytes(&resolved)? {
             Some(bytes) => Ok(OpenedFile {
@@ -1950,6 +1969,9 @@ impl ScopeFs for DryRunFs {
     }
 
     fn read_prefix(&self, path: &Path, limit: u64) -> io::Result<(Vec<u8>, bool)> {
+        if self.layer().nodes.is_empty() {
+            return self.disk.read_prefix(path, limit);
+        }
         let resolved = self.resolve(path, true)?;
         match self.file_bytes(&resolved)? {
             Some(bytes) => {

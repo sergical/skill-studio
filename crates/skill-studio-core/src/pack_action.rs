@@ -1100,6 +1100,44 @@ fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep, allowed: b
     };
 }
 
+/// The planned steps and their removal targets, in the same order.
+pub(crate) fn removal_plan(
+    rt: &Runtime,
+    report: &pack::PackReport,
+    inventory: &Inventory,
+) -> Result<(Vec<PackStep>, Vec<DeploymentId>), CoreError> {
+    let mut steps = Vec::new();
+    let mut targets = Vec::new();
+    let mut methods = Vec::new();
+    for pack in &report.packs {
+        for skill in &pack.skills {
+            let target = removable(inventory, skill);
+            let skip = match (pack.kind, &target) {
+                _ if skill.forked => {
+                    Some("a local fork; un-fork it before removing it with the pack".into())
+                }
+                (PackKind::Plugin, _) => Some("a plugin; remove it in the agent".to_string()),
+                (PackKind::Npm, _) => Some(format!(
+                    "comes from the npm package {}; remove the package, then run npx skills sync",
+                    pack.source
+                )),
+                (_, None) => Some("no copy in .agents/skills to remove".to_string()),
+                (_, Some(_)) => edited_reason(skill),
+            };
+            if skip.is_none() {
+                targets.extend(target);
+            }
+            steps.push(step(pack, skill, PackStepAction::Remove, skip));
+            methods.push(match pack.kind {
+                PackKind::Dotagents => InstallMethod::Dotagents,
+                _ => InstallMethod::SkillsSh,
+            });
+        }
+    }
+    require_installers(rt, steps.iter().zip(methods))?;
+    Ok((steps, targets))
+}
+
 /// Removes every skill of one pack through its owner tool. Skips skills with
 /// local edits: the owner tool deletes the folder, so they would be lost.
 pub fn pack_remove(
@@ -1119,39 +1157,12 @@ pub fn pack_remove(
         if report.packs.is_empty() {
             return Err(pack::no_pack(&req.source));
         }
-        let mut steps = Vec::new();
-        let mut targets = Vec::new();
-        let mut methods = Vec::new();
-        for pack in &report.packs {
-            for skill in &pack.skills {
-                let target = removable(&inventory, skill);
-                let skip = match (pack.kind, &target) {
-                    _ if skill.forked => Some("a local fork; un-fork it before removing it with the pack".into()),
-                    (PackKind::Plugin, _) => Some("a plugin; remove it in the agent".to_string()),
-                    (PackKind::Npm, _) => Some(format!(
-                        "comes from the npm package {}; remove the package, then run npx skills sync",
-                        pack.source
-                    )),
-                    (_, None) => Some("no copy in .agents/skills to remove".to_string()),
-                    (_, Some(_)) => edited_reason(skill),
-                };
-                steps.push(step(pack, skill, PackStepAction::Remove, skip));
-                targets.push(target);
-                methods.push(match pack.kind {
-                    PackKind::Dotagents => InstallMethod::Dotagents,
-                    _ => InstallMethod::SkillsSh,
-                });
-            }
-        }
-        require_installers(rt, steps.iter().zip(methods))?;
+        let (mut steps, ids) = removal_plan(rt, &report, &inventory)?;
         if !req.dry_run {
-            // A planned step always has a target; without one it was skipped.
-            let (mut planned, ids): (Vec<&mut PackStep>, Vec<DeploymentId>) = steps
+            let mut planned: Vec<_> = steps
                 .iter_mut()
-                .zip(targets)
-                .filter(|(step, _)| step.state == PackStepState::Planned)
-                .filter_map(|(step, target)| Some((step, target?)))
-                .unzip();
+                .filter(|step| step.state == PackStepState::Planned)
+                .collect();
             match crate::ops::remove_batch(rt, ctx, &ids) {
                 Ok(results) => {
                     for (step, result) in planned.into_iter().zip(results) {

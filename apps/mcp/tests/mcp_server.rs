@@ -1292,17 +1292,17 @@ const WRITE_TOOLS: &[&str] = &[
     "undo",
     "set_review",
     "report_problem",
-    "pack_remove",
+    "remove_pack",
     "pack_switch_source",
     "pack_restore",
     "pack_export",
     "recovery_drop",
 ];
 
-/// Flow: list tools by default and opt in to the older review and install writes.
+/// Flow: list tools by default and opt in to the older review, install and removal writes.
 /// Expectation: exactly the read and write tools above; each read tool has
 /// `readOnlyHint: true`; each write tool has `readOnlyHint: false` and a
-/// description that says how to undo it; only `remove`, `pack_remove`,
+/// description that says how to undo it; only `remove`, `remove_pack`, `pack_remove`,
 /// `recovery_drop`, `unfork` and the schema 2 writes (which move or
 /// replace what is there) are destructive.
 /// A failure here means a client may auto-approve a write, warn on a read,
@@ -1320,7 +1320,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     expected.sort_unstable();
     assert_eq!(listed, expected, "dev tools leaked or a tool went missing");
 
-    // The older review and install tools still need write hints and Undo instructions.
+    // The older review, install and removal tools still need write hints and Undo instructions.
     let (dev, _) = connect(&[
         ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
         ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
@@ -1328,7 +1328,14 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     .await;
     let dev_tools = dev.list_all_tools().await.unwrap();
     dev.cancel().await.ok();
-    let dev_writes = ["review_set", "review_clear", "add", "pack_add"].map(|name| {
+    let dev_writes = [
+        "review_set",
+        "review_clear",
+        "add",
+        "pack_add",
+        "pack_remove",
+    ]
+    .map(|name| {
         dev_tools
             .iter()
             .find(|tool| tool.name == name)
@@ -1387,6 +1394,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
                     name,
                     "remove"
                         | "install"
+                        | "remove_pack"
                         | "pack_remove"
                         | "recovery_drop"
                         | "unfork"

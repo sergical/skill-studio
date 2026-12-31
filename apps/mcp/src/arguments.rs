@@ -1,7 +1,7 @@
 //! One check of a call's arguments for every tool.
 //!
 //! An argument a tool does not take is refused before the tool runs. A tool
-//! that ignored it could do more than the agent asked for: `pack_remove`
+//! that ignored it could do more than the agent asked for: `remove_pack`
 //! with `skills` would remove every skill of the source.
 
 use rmcp::model::{CallToolResult, Tool};

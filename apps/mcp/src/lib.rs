@@ -95,6 +95,7 @@ pub const DEV_TOOLS: &[&str] = &[
     "review_clear",
     "add",
     "pack_add",
+    "pack_remove",
 ];
 
 fn dev_tools_enabled() -> bool {

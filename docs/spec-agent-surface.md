@@ -29,7 +29,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   that meets a running change answers `partial: true` (rule 7), and no read
   changes a file in the home (rule 9).
 - **Writes with the schema 2 answer:** `park`, `unpark`, `turn_off`,
-  `turn_on`, `set_mode`, `fix`, `split`, `install`, `update`, `set_review`, `remove` and `undo`
+  `turn_on`, `set_mode`, `fix`, `split`, `install`, `update`, `set_review`, `remove`, `remove_pack` and `undo`
   (`crates/skill-studio-core/src/agent/writes.rs`, `agent_writes.rs`,
   `skill_writes.rs`, `install_skills.rs` and `update_skills.rs`). `turn_off` replaced `turn_off_check` and
   `turn_off_for_agent`; `fix` replaced `preview_frontmatter_repair`,
@@ -38,6 +38,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   `pack_update`. `update` also answers `up_to_date`, a count, and `skipped`:
   the skills it left alone, grouped by reason. `fix` also answers `left`: what it could not fix and
   why. `install` takes a `skill` or `pack` and replaces `add` and `pack_add`.
+  `remove_pack` replaces `pack_remove` and groups skipped copies by location and reason.
   The other tools take `skills` (names, refs or full ids, up to 100)
   or an undo `handle`. The writes answer
   `changed`, `unchanged`, `failed`, `not_tried` and one `undo` handle for
@@ -50,7 +51,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
 - **Everything else is the schema 1 surface.** With telemetry off, the server
-  publishes 27 schema 1 tools by default (`apps/mcp/README.md`).
+  publishes 26 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
   the schema 1 envelope. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
@@ -88,7 +89,7 @@ change more than the person asked for.
    as they are.
 5. **Writes apply at once, and any write can be previewed with `dry_run`.**
    Built for `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`,
-   `split`, `install`, `update`, `set_review`, `remove` and `undo`; the other writes are planned (slice 4).
+   `split`, `install`, `update`, `set_review`, `remove`, `remove_pack` and `undo`; the other writes are planned (slice 4).
    - A write names its targets, applies in one call and returns its undo
      handle.
    - Every write takes `dry_run: true` (#952). The same write runs against
@@ -118,7 +119,7 @@ change more than the person asked for.
      cut to fit the answer, `files_total` says how many there were.
    - MCP clients may auto-approve tools, and the CLI has no client, so
      Skill Studio never relies on a client prompt for safety.
-6. **Undo is exact.** Built for `park`, `unpark`, `turn_off`, `turn_on`, `set_mode` and `remove`. Every write returns `undo`: one handle that reverses
+6. **Undo is exact.** Built for `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `remove` and `remove_pack`. Every write returns `undo`: one handle that reverses
    everything the call changed, also when a batch finished only part of its
    items (the answer then lists what changed and what did not).
    `undo {handle}` takes it. A tool that cannot be undone says so in its
@@ -260,7 +261,7 @@ tracks a folder, and run dotagents for the skills it manages). `overview` takes 
 | `undo`        | Reverse a change by its undo handle, every change the call made. Its answer's `undo` redoes it.                                                                                                                              | yes                         | yes        | `restore_event`                                                 |
 | `install`     | Install a `skill` or a `pack` for selected `agents`. Preview the source, revision if known, destination folders and their readers with `dry_run`. A pack always writes a shared copy. One `undo` reverses all new installs.  | yes                         | yes        | `add`, `pack_add`                                               |
 | `update`      | Update `skills` by name, one `pack` by its source, or `all` with a newer version. Skips local edits unless `overwrite_edits`, skills from a source reported for malware unless `allow_reported_source`, and plugin skills.   | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
-| `remove_pack` | Planned (slice 4). Remove a pack and its skills. `dry_run` previews it.                                                                                                                                                      | yes                         | yes        | `pack_remove`                                                   |
+| `remove_pack` | Remove a `pack` across home and tracked repos or only in `project_path`. Preview with `dry_run`. Skip edits, forks, plugins and npm packs.                                                                                   | yes                         | yes        | `pack_remove`                                                   |
 | `export_pack` | Planned (slice 4). Write the current skills as a new pack folder. Cannot be undone; refuses a folder that is not empty.                                                                                                      | no (`idempotentHint: true`) | no         | `pack_export`                                                   |
 | `set_review`  | Set a skill's review date, or clear it with `none`.                                                                                                                                                                          | yes                         | no         | `review_set`, `review_clear`                                    |
 
