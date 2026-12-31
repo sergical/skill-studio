@@ -369,13 +369,16 @@ main run with the new fixture establishes the CLI and MCP timing baseline.
   and fails when an `npx` call count, journal event count, answer or model
   size, tool count or connect size is above `docs/perf/flows-baseline.json`. A PR that raises one on purpose runs
   `--update-baseline` and says why. It is a required check.
-- **`ui`** runs `perf:ui` on the dev harness and uploads the result. On a pull
-  request that changes no file the browser loads (only Rust crates or docs;
-  `tools/pr-changes-browser-files.sh` holds the list) it measures nothing, and
-  `compare` judges the CLI and MCP timings only. The `e2e` jobs in `web.yml`
-  skip their tests on the same pull requests. Main runs both in full.
-- **`compare`** (pull requests) prints both runs' timings against the latest
-  main run, then runs the timing gate (`tools/cost-timing-check.py check`).
+- **`ui`** runs `perf:ui` on the dev harness and uploads the result. It runs
+  on main after each merge and for the weekly report, not on pull requests:
+  it was the longest wait on every pull request, and in 300 pull request runs
+  no desktop step went past its limit.
+- **`desktop-timing`** (main) runs the timing gate on that merge's desktop
+  timings. A slowdown fails the Cost run on main; the commit names its pull
+  request. A slowdown that stays becomes the new median after about 3 merges,
+  so act on the first failed run.
+- **`compare`** (pull requests) prints the CLI and MCP timings against the latest
+  main run, then runs the timing gate on them (`tools/cost-timing-check.py check`).
   The gate fails a step only when its median is at least the group's ratio
   times main **and** at least its floor slower, against the median of the
   last 5 main runs. The limits are in

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Prints "true" when a pull request changes a file that the browser tests
-# (web.yml `e2e`) or the desktop timing run (cost.yml `ui`) can load, and
-# "false" when it changes only files they cannot: both run the frontend on the
-# dev harness, which never starts the Rust backend.
+# (web.yml `e2e`) can load, and "false" when it changes only files they
+# cannot: they run the frontend on the dev harness, which never starts the
+# Rust backend.
 #
 #   tools/pr-changes-browser-files.sh           the pull request checked out by CI
 #   tools/pr-changes-browser-files.sh --stdin   paths on standard input, one per line
@@ -34,11 +34,6 @@ fi
 
 while IFS= read -r file; do
   case "$file" in
-    # The limits and baselines that the Cost jobs read.
-    docs/perf/*)
-      echo true
-      exit 0
-      ;;
     crates/* | apps/cli/* | apps/mcp/* | apps/desktop/src-tauri/* | Cargo.toml | Cargo.lock | .cargo/*) ;;
     apps/server/* | packages/marketing/*) ;;
     docs/* | *.md | .agents/* | .gate/* | .githooks/* | scripts/gate/*) ;;
