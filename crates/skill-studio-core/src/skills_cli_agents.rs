@@ -5,7 +5,10 @@
 //! link Skill Studio does not scan.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+
+use sha2::{Digest, Sha512};
 
 use crate::identity::RootScope;
 use crate::ports::{FileKind, ProcessSpec, Runtime};
@@ -46,6 +49,13 @@ pub fn own_skills_cli_dir(data_root: &Path) -> PathBuf {
 /// cache needs the registry, so the first download gets no second try.
 pub(crate) const NPX_REGISTRY_RETRIES: (&str, &str) = ("npm_config_fetch_retries", "0");
 
+/// Makes npm read its cache instead of asking the registry. With the retries off, `npx` still
+/// asks once, and on a network that takes the connection and never answers that one question
+/// waits until the tool's time limit. Set only when [`npx_holds_skills_cli`]: npm then never
+/// asks again about a package it has a listing of, so a newer pin than that listing would fail
+/// with "No matching version".
+const NPX_CACHE_FIRST: (&str, &str) = ("npm_config_prefer_offline", "true");
+
 /// The process that runs an owner tool. `args` start with [`SKILLS_CLI_PACKAGE`] for the skills
 /// CLI, or are dotagents' own `npx` arguments. `npx` costs about half a second before the tool
 /// starts, so the skills CLI runs from Skill Studio's own copy when there is one. The choice is
@@ -57,16 +67,15 @@ pub(crate) fn owner_tool_process(
 ) -> ProcessSpec {
     let mut program = "npx".to_string();
     let mut env = cli_environment(&rt.scope);
-    let own_copy = args
-        .first()
-        .filter(|arg| *arg == SKILLS_CLI_PACKAGE)
-        .and_then(|_| own_skills_cli(rt));
-    if let Some((node, entry)) = own_copy {
+    let skills_cli = args.first().is_some_and(|arg| arg == SKILLS_CLI_PACKAGE);
+    if let Some((node, entry)) = skills_cli.then(|| own_skills_cli(rt)).flatten() {
         program = node.display().to_string();
         args[0] = entry.display().to_string();
     } else {
-        let (name, value) = NPX_REGISTRY_RETRIES;
-        env.push((name.to_string(), value.to_string()));
+        let cache_first = (skills_cli && npx_holds_skills_cli(rt)).then_some(NPX_CACHE_FIRST);
+        for (name, value) in std::iter::once(NPX_REGISTRY_RETRIES).chain(cache_first) {
+            env.push((name.to_string(), value.to_string()));
+        }
     }
     ProcessSpec {
         program,
@@ -75,6 +84,24 @@ pub(crate) fn owner_tool_process(
         env,
         timeout_ms: 120_000,
     }
+}
+
+/// Whether `npx` already installed exactly [`SKILLS_CLI_PACKAGE`], so it can start the tool
+/// without the registry. npm keeps what `npx <package>` installed in its cache, in `_npx/<first
+/// 16 hex digits of the SHA-512 of "<package>">` (`libnpmexec`), so that folder holds no other
+/// version. Should npm name the folder another way, this is false and `npx` asks the registry
+/// as before. Only npm's default cache folder is read; `--home` points npm at it too.
+fn npx_holds_skills_cli(rt: &Runtime) -> bool {
+    let folder =
+        Sha512::digest(SKILLS_CLI_PACKAGE)
+            .iter()
+            .take(8)
+            .fold(String::new(), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
+    let entry = (rt.scope.home.lexical.join(".npm/_npx").join(folder)).join(SKILLS_CLI_ENTRY);
+    (rt.ports.fs.symlink_metadata(&entry)).is_ok_and(|facts| facts.kind == FileKind::File)
 }
 
 /// `node` and the entry file of Skill Studio's own skills CLI. `None` in a dry run, which only
