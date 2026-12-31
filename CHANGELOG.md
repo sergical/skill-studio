@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- MCP `history` can check files before Undo with `check_drift: true`. Full detail shows event IDs, restore status and backup paths. Use `since: "1970-01-01"` for all dates. The older `list_events` call now requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Ask MCP `skills` with `status: "review_due"` for overdue skills, review dates, session counts and gaps in the history. The old `review_due` call is available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Outside comparison mode, MCP `usage` with `detail: "full"` shows how skills were triggered and any gaps in the history. Add `include_zero: true` for skills with zero uses. The older `skill_usage` call now requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Use MCP `packs` to inspect installed packs offline. Add `source` and `detail: "full"` for a pack's install command and copies. To compare a pack with its source, call `check_updates` with `pack` set to the source or `"*"` for all packs. The old `pack_list` and `pack_show` calls are available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.

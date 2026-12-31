@@ -101,6 +101,7 @@ pub const DEV_TOOLS: &[&str] = &[
     "pack_list",
     "pack_show",
     "skill_usage",
+    "list_events",
 ];
 
 fn dev_tools_enabled() -> bool {
@@ -1184,7 +1185,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Undo one change. Give the event_id from the change's result or from list_events.",
+        description = "Undo one change. Use its event_id or the change's undo handle from history.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn restore_event(

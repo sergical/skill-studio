@@ -362,31 +362,45 @@ pub fn history_answer(
         )));
     }
     let _lease = skill_studio_core::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
-    let mut after = cursor.map(|c| EventId(c.to_owned()));
+    let mut page_start = cursor.map(|c| EventId(c.to_owned()));
+    let mut after = page_start.clone();
     let mut events = Vec::new();
     let mut more = false;
-    let batch_rows = HISTORY_PAGE_ROWS + 1;
-    'read: loop {
-        let batch = skill_studio_core::ops::list_events(
+    let limit = request
+        .limit
+        .filter(|n| *n > 0)
+        .unwrap_or(HISTORY_PAGE_ROWS)
+        .min(HISTORY_PAGE_ROWS);
+    let list = |after, rows, check_drift| {
+        skill_studio_core::ops::list_events(
             rt,
             ctx,
             &ListEventsRequest {
                 skill: request.skill.clone().map(SkillName),
-                limit: u32::try_from(batch_rows).unwrap_or(u32::MAX),
-                after: after.clone(),
-                check_drift: false,
+                limit: u32::try_from(rows).unwrap_or(u32::MAX),
+                after,
+                check_drift,
             },
-        )?;
+        )
+    };
+    let batch_rows = if until.is_some() {
+        HISTORY_PAGE_ROWS
+    } else {
+        limit
+    } + 1;
+    'read: loop {
+        let batch = list(after, batch_rows, false)?;
         let full_batch = batch.len() == batch_rows;
+        after = batch.last().map(|event| event.id.clone());
         for event in batch {
-            after = Some(event.id.clone());
             if until.is_some_and(|until| event.ts >= until) {
+                page_start = Some(event.id);
                 continue;
             }
             if event.ts < since {
                 break 'read;
             }
-            if events.len() == HISTORY_PAGE_ROWS {
+            if events.len() == limit {
                 more = true;
                 break 'read;
             }
@@ -397,6 +411,7 @@ pub fn history_answer(
         }
     }
     let names = project_names(rt, events.iter().filter_map(|e| e.project_path.as_deref()));
+    let full = request.detail == AnswerDetail::Full;
     let changes = events
         .into_iter()
         .map(|event| HistoryChange {
@@ -412,7 +427,14 @@ pub fn history_answer(
             status: (event.status != "done").then_some(event.status),
             undo: (event.restore == skill_studio_core::dto::RestoreCapability::Yes)
                 .then(|| event.id.0.clone()),
-            id: event.id.0,
+            // Unchecked is the longest drift value. Reserve its bytes before checking files.
+            drift: request.check_drift.then_some(event.drift),
+            id: full.then(|| event.id.clone()),
+            cursor: event.id.0,
+            restore: full.then_some(event.restore),
+            scope: event.scope.filter(|_| full),
+            project_path: event.project_path.filter(|_| full),
+            backup_dir: event.backup_dir.filter(|_| full),
         })
         .collect();
     let mut notes = Vec::new();
@@ -438,15 +460,18 @@ pub fn history_answer(
             Vec::new()
         }
     };
-    Ok(build_history(
-        since,
-        until,
-        changes,
-        more,
-        interrupted,
-        request,
-        notes,
-    ))
+    let mut answer = build_history(since, until, changes, more, interrupted, request, notes);
+    // File checks can be expensive. Restrict them to the rows on this page
+    // after applying both dates, the row limit and the byte budget.
+    if request.check_drift && !answer.changes.is_empty() {
+        let checked = list(page_start, answer.changes.len(), true)?;
+        for (change, event) in answer.changes.iter_mut().zip(checked) {
+            if change.cursor == event.id.0 {
+                change.drift = Some(event.drift);
+            }
+        }
+    }
+    Ok(answer)
 }
 
 /// The `packs` answer from local files.
