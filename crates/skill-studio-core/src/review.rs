@@ -55,7 +55,7 @@ impl RegistryDocument for ReviewStore {
         self.write_version = version;
     }
 }
-fn review_path(rt: &Runtime) -> std::path::PathBuf {
+pub(crate) fn review_path(rt: &Runtime) -> std::path::PathBuf {
     rt.scope.home.canonical.join(".agents/review-dates.json")
 }
 
@@ -131,8 +131,17 @@ impl ReviewEdit {
             })
     }
 
-    fn matches(&self, store: &ReviewStore, skill: &SkillName) -> bool {
+    fn matches(&self, store: &ReviewStore, skill: &SkillName, retry: Option<&str>) -> bool {
         store.dates.get(&skill.0).copied() == self.expected
+            || retry.is_some_and(|id| self.restored_by(store, skill, id))
+    }
+
+    fn restored_by(&self, store: &ReviewStore, skill: &SkillName, attempt: &str) -> bool {
+        store.dates.get(&skill.0).copied() == self.restore
+            && store
+                .restored_by
+                .get(&skill.0)
+                .is_some_and(|id| id.0 == attempt)
     }
 }
 
@@ -143,6 +152,7 @@ pub(crate) fn date_matches(
     inverse: &serde_json::Value,
     path: &std::path::Path,
     dates: &mut Option<ReviewStore>,
+    retry: Option<&str>,
 ) -> Result<Option<bool>, CoreError> {
     let Some(edit) = ReviewEdit::from_inverse(rt, row, inverse, path)? else {
         return Ok(None);
@@ -151,7 +161,7 @@ pub(crate) fn date_matches(
         Some(store) => store,
         None => dates.insert(load(rt)?),
     };
-    Ok(Some(edit.matches(current, &row.skill)))
+    Ok(Some(edit.matches(current, &row.skill, retry)))
 }
 
 impl ReviewUndo {
@@ -161,12 +171,13 @@ impl ReviewUndo {
         inverse: &serde_json::Value,
         path: &std::path::Path,
         force: bool,
+        retry: Option<&str>,
     ) -> Result<Option<Self>, CoreError> {
         let Some(edit) = ReviewEdit::from_inverse(rt, target, inverse, path)? else {
             return Ok(None);
         };
         let current = load(rt)?;
-        if !force && !edit.matches(&current, &target.skill) {
+        if !force && !edit.matches(&current, &target.skill, retry) {
             return Err(CoreError::restore_conflict(format!(
                 "The review date for {} changed since this event",
                 target.skill
@@ -177,12 +188,7 @@ impl ReviewUndo {
     }
 
     pub(crate) fn restored_by(&self, skill: &SkillName, attempt: &str) -> bool {
-        self.current.dates.get(&skill.0).copied() == self.edit.restore
-            && self
-                .current
-                .restored_by
-                .get(&skill.0)
-                .is_some_and(|id| id.0 == attempt)
+        self.edit.restored_by(&self.current, skill, attempt)
     }
 
     pub(crate) fn mirror(&self, skill: &SkillName) -> serde_json::Value {

@@ -1092,6 +1092,8 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
 #[cfg(target_os = "macos")]
 #[test]
 fn activity_retries_an_older_change_and_can_redo_it() {
+    use skill_studio_core::review::{review, review_dates, ReviewRequest};
+
     if let Ok(id) = std::env::var("TEST_PREVIOUS_CHANGE") {
         let home = std::env::current_dir().unwrap();
         assert_eq!(dirs::home_dir().unwrap(), home);
@@ -1128,13 +1130,16 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         assert!(status.success());
         previous.get(id).unwrap().unwrap().reverted_by.unwrap()
     };
+    // Replay a crash after the write but before the final status update.
+    let interrupt = |first: &str| {
+        previous
+            .conn
+            .execute("UPDATE events SET status='pending' WHERE id=?1", [first])
+            .unwrap();
+    };
     let first = restore(&id);
     assert_eq!(std::fs::read(&file).unwrap(), original);
-    // Replay a crash after the exchange but before the final status write.
-    previous
-        .conn
-        .execute("UPDATE events SET status='pending' WHERE id=?1", [&first])
-        .unwrap();
+    interrupt(&first);
     let retry = restore(&id);
     assert_eq!(std::fs::read(&file).unwrap(), original);
     assert_eq!(
@@ -1186,10 +1191,7 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         )
         .unwrap();
     let first = restore(&removal);
-    previous
-        .conn
-        .execute("UPDATE events SET status='pending' WHERE id=?1", [&first])
-        .unwrap();
+    interrupt(&first);
     let retry = restore(&removal);
     assert_eq!(std::fs::read_link(&link).unwrap(), folder);
     assert!(folder.join("SKILL.md").exists() && lock_has_skill(&home, name));
@@ -1252,6 +1254,35 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     restore(&undone);
     assert_eq!(std::fs::read(&file).unwrap(), b"Updated skill");
     assert_eq!(read_lock()["skills"][name], after["skills"][name]);
+
+    // Restoring the file from before the first date would lose the second.
+    let set_date = |skill: &str, date: &str| {
+        write_manual_universal_skill(&home, skill);
+        review(
+            &rt,
+            &ctx(),
+            &ReviewRequest {
+                skill: skill.into(),
+                date: Some(date.into()),
+            },
+        )
+        .unwrap()
+        .event_id
+        .unwrap()
+        .0
+    };
+    let change = set_date("alpha", "2031-04-01");
+    set_date("beta", "2031-05-01");
+    let dates = || review_dates(&rt, &ctx()).unwrap();
+    let both = dates();
+    let first = restore(&change);
+    let remaining = dates();
+    assert!(!remaining.contains_key("alpha"));
+    assert_eq!(remaining["beta"], both["beta"]);
+    interrupt(&first);
+    let retry = restore(&change);
+    restore(&retry);
+    assert_eq!(dates(), both);
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

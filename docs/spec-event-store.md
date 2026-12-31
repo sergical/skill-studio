@@ -239,7 +239,12 @@ as well as the database's own history folder.
 
 For the previous default history, Activity can undo and redo a completed
 single-file frontmatter repair. Each reversal must name the same skill and
-file as the original repair. Activity can also undo and redo a global removal or update
+file as the original repair. For review dates, Undo and Redo check the saved
+value for that skill and change only its entry in the current dates file.
+An empty date is an explicit value. A retry after the write must match both
+the restored date and the attempt ID saved with it.
+
+Activity can also undo and redo a global removal or update
 with known skill folders and a saved skills.sh lock entry or Skill Studio
 copy record. An update needs both versions of the entry, the Universal
 folder and every agent copy it replaced. A folder that became a link stays
