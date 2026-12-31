@@ -601,7 +601,7 @@ def main():
     snap = sub.add_parser('snapshots')
     snap.add_argument('--update', action='store_true')
     snap.add_argument('--prepare', action='store_true')
-    from proof import arguments, start, review
+    from proof import arguments, docs_only, start, review
     arguments(sub)
     metric = sub.add_parser('metrics')
     metric.add_argument('--since', required=True)
@@ -626,6 +626,8 @@ def main():
         start(args, cfg)
     elif args.command == 'review-status':
         review(args, cfg)
+    elif args.command == 'docs-only':
+        docs_only(cfg)
     elif args.command == 'metrics':
         from metrics import metrics
         metrics(args, cfg)

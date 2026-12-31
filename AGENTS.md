@@ -314,6 +314,12 @@ Before you write code for an issue:
    passing `gate/review`, re-verify `scripts/gate/gate risk --json` on the
    current head and ensure auto-merge is disabled if an unasked `stop` rule
    matched.
+   A PR that changes only prose for people (Markdown under `docs/`, a
+   `README.md`, `CHANGELOG.md`) gets no review: run
+   `scripts/gate/gate docs-only` after each push. It refuses any other file,
+   also Markdown that agents act on (`AGENTS.md`, `CLAUDE.md`,
+   `CONTRIBUTING.md`, skill files, prompts, the gate README), which gets a
+   review like code.
 5. Watch the PR via `babysit-pr` (`watch_pull_request`). GitHub merges `--auto`
    PRs when required checks pass; if handing off unmerged, always call
    `unwatch_pull_request` once real CI is green.
@@ -331,8 +337,8 @@ Before you write code for an issue:
    - An outside package, GitHub Action or package source we do not use yet.
 
    These merge after the review and green checks: updates to packages we use,
-   a package that a lockfile already holds, other workflow and script edits,
-   and docs.
+   a package that a lockfile already holds, and other workflow and script
+   edits. Docs merge after green checks, with the review step 4 gives them.
 
    Ask the owner about these too, which no file rule can see:
    - What users see: a new or changed screen, wording, the homepage, a video.
@@ -359,9 +365,13 @@ Before you write code for an issue:
      "the review passed", not "`gate/review` is green".
    - Say what a file, tool, package or advisory ID is where you first name it.
 
-7. Review rounds follow the `diff-review` skill: stop when a round has no
-   `blocker` or `should` findings, else after 3 rounds, or 5 for security,
-   access, money, data loss or concurrency. Findings still open then go in your
+7. Brief the reviewer as the `diff-review` skill says, but stop sooner than it
+   does: when a round has no `blocker` or `should` findings, else after 2
+   rounds. A change to Undo, to security or privacy, or to code that writes or
+   deletes users' files gets 3. Round 2 checks only the fixes. In 64 rounds on
+   28 PRs, round 3 and later found mostly rare cases and bugs in the fix before.
+   Do not fix a rare case a review finds: put them all in one follow-up issue
+   and link it in the PR. Findings still open after the last round go in your
    `Needed from you and why` section. A change past about 500 lines, or a fix
    that needs a fix, gets a design note first (see "Before you implement an
    issue").

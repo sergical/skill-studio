@@ -2,7 +2,8 @@
 import json
 from pathlib import Path
 import re
-from gate import gh, git, state_path
+import subprocess
+from gate import gh, git, matches, state_path
 
 # "Weaken" means that a break which a check, a test or a merge rule stops today
 # could merge after this PR. The README has the cases that are a "no".
@@ -59,7 +60,28 @@ def review(args, cfg):
     print(json.dumps(record, indent=2))
 
 
+# Prose for people. Other Markdown (AGENTS.md, CLAUDE.md, CONTRIBUTING.md,
+# skill files, prompts, the gate README) is text agents act on, and gets a
+# review like code.
+PROSE = ['docs/*.md', 'README.md', '*/README.md', 'CHANGELOG.md']
+NOT_PROSE = ['.agents/*', '*/.agents/*', '.claude/*', '*/.claude/*', '.github/*', 'scripts/gate/*',
+             *(p + name for name in ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'SKILL.md'] for p in ['', '*/'])]
+
+
+def docs_only(cfg):
+    """Passes gate/review without a reviewer when the PR changes only prose."""
+    sha = git('rev-parse', 'HEAD')
+    changed = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', '-z', git('merge-base', cfg['base'], sha), sha], text=True)
+    files = [f for f in changed.split('\0') if f]
+    needs_review = [f for f in files if not matches(f, PROSE) or matches(f, NOT_PROSE)]
+    if not files or needs_review:
+        raise ValueError('Not a docs-only PR, get a review: ' + (', '.join(needs_review[:5]) or 'no changed files'))
+    gh(f"repos/{cfg['repository']}/statuses/{sha}", 'POST', {'state': 'success', 'context': 'gate/review', 'description': f'docs only, no review: {len(files)} Markdown file(s)'})
+    print(f'gate/review passes without a review: {len(files)} Markdown file(s) under docs/, README or CHANGELOG')
+
+
 def arguments(sub):
+    sub.add_parser('docs-only')
     parser = sub.add_parser('start')
     parser.add_argument('intent', nargs='?')
     parser.add_argument('--issue')
