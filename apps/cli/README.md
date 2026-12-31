@@ -122,8 +122,9 @@ when an agent runs the CLI and gets that line. Other values of
 
 ## Output
 
-`--json` prints the `ResultEnvelope` as one compact JSON document with a
-trailing newline, and exits with `envelope.exit_status()`. Without
+`--json` prints one JSON document with a trailing newline. Most commands
+print a `ResultEnvelope`. [Extras](#extras) prints the compact MCP answer
+by default. Use `extras --json=full` for the original envelope. Without
 `--json`, it prints text for a person or an agent and uses the same exit
 status. `diagnose`, `conflicts`, `outdated` and `links` follow the rules in
 [CLI output](../../docs/cli-output.md): the counts first, then ten rows, then
@@ -132,7 +133,7 @@ the command that prints the rest. `--json` never prompts and never colors.
 ### Bounded answers
 
 `scan`, `diagnose`, `library`, `usage`, `outdated`, `invocation`,
-`conflicts`, `doctor`, `extras`, `links`, `listing`, `sessions`,
+`conflicts`, `doctor`, `extras --json=full`, `links`, `listing`, `sessions`,
 `recovery list` and `pack list|show` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
 space that is left. Without view flags, the
 lists keep the rows that fit in a 32 KB answer, `page` included, main list
@@ -192,10 +193,9 @@ gives `invalid_request` and exit 2. `timings` is in the envelope only with
 `library --mode <agent>=<manual|auto>` (repeatable; MCP `modes`) keeps the
 rows that each named agent reads in that mode.
 
-An error — including a scope that fails to normalize, such as
+In envelope mode an error — including a scope that fails to normalize, such as
 `--fixture /nonexistent` — still prints a full envelope with
-`status: "error"` and `data: null` in JSON mode; the CLI never panics
-bare. Every invocation carries a fresh ULID `correlation_id`. An error in
+`status: "error"` and `data: null` in JSON mode. Every invocation carries a fresh ULID `correlation_id`. An error in
 human-readable output prints that ID on stderr. Pass it to
 `skill-studio report-problem <correlation-id>` to save a local report; add
 `--operation` and `--error-code` from that result when you have them.
@@ -221,15 +221,36 @@ A batch with a failed skill exits 4 if the update ran successfully for at least 
 See [result status](../../crates/skill-studio-core/src/ops.rs) and
 [error codes](../../crates/skill-studio-core/src/error.rs) for the full rules.
 
-List hook events and counts, MCP server names, and instruction file paths:
+### Extras
+
+List hook events, MCP servers and instruction files by agent and project.
 
 ```sh
 skill-studio extras --project /path/to/repo --json
+skill-studio extras --json --agent codex --detail full
+skill-studio extras --json=full --fields harness,path
 ```
+
+`extras --json` returns the MCP answer with per-agent counts in `agents`,
+rows in `extras` and schema, correlation ID and scope in `meta`. The rows use
+`agent`, `where`, `kind`, `name` and optional `handlers`. Add `--detail full`
+for each row’s `file` and a 32 KB page instead of 4 KB. Use `--agent` to
+filter, `--fields` to select keys or `--count-by agent --limit 0` for totals.
+Repeat the scope and filters with `--cursor <page.next>` to continue.
+Unreadable files in the selected results give a partial answer and exit 4.
+Like MCP, compact JSON also reports a partial answer if a change is still
+running after the read waits. Check `partial` and `notes` before using the
+results. Errors carry `error.code` and `error.message`.
+
+Scripts that read `data.entries`, `page.next_cursor`, `errors` or `timings`
+should use `extras --json=full`. It keeps the original fields, paging and
+filters. Start a new page sequence when switching formats.
 
 This reads declarations only. It does not show config values or instruction
 contents. Unreadable files have an `unreadable` row. Agent trust and enable
 settings can prevent a declaration from loading.
+
+### Listing
 
 Show which skills each agent lists for the model with a description, with a
 name only, or not at all, and what changes at a 2% Claude Code budget:

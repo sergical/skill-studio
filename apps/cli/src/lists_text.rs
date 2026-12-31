@@ -1085,7 +1085,10 @@ pub(super) fn extras_text(report: &ExtrasReport, view: &View<'_>) -> String {
     let _ = writeln!(
         out,
         "\nEvery file: {}",
-        command(&format!("extras --json --limit {}", report.entries.len()))
+        command(&format!(
+            "extras --json=full --limit {}",
+            report.entries.len()
+        ))
     );
     out
 }
