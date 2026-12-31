@@ -40,3 +40,24 @@ fn invocation_set_refuses_external_sidecar_instead_of_writing_outside_scope() {
         MD
     );
 }
+
+// `ln -s ~/dotfiles/agents ~/.agents`: every write to Skill Studio's own files
+// there failed with "File exists".
+#[test]
+fn a_linked_agents_folder_takes_a_change_and_its_undo() {
+    let home = tempfile::tempdir().unwrap();
+    let real = home.path().join("dotfiles/agents");
+    let file = real.join("skills/gamma/SKILL.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, MD).unwrap();
+    let link = home.path().join(".agents");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let changed = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    assert_eq!(changed["status"], "ok", "{changed}");
+    assert_ne!(std::fs::read_to_string(&file).unwrap(), MD);
+    let undone = headless::cli(home.path(), &["undo"]);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), MD);
+    assert_eq!(std::fs::read_link(&link).unwrap(), real);
+}

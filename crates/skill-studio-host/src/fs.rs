@@ -369,7 +369,16 @@ impl ScopeFs for RealFs {
     }
 
     fn create_dir_all(&self, _guard: &ExclusiveGuard, path: &ScopedPath) -> io::Result<()> {
-        open_root(path)?.create_dir_all(dot_if_empty(path.in_root()))
+        match open_root(path)?.create_dir_all(dot_if_empty(path.in_root())) {
+            // The scoped handle will not follow an absolute link, such as
+            // `~/.agents` into a dotfiles folder. A folder is already there.
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists && path.as_path().is_dir() =>
+            {
+                Ok(())
+            }
+            result => result,
+        }
     }
 
     fn symlink(
