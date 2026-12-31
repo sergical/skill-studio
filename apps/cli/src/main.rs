@@ -715,6 +715,9 @@ enum Command {
         /// Show local PR creation attempts and the skills used before each one.
         #[arg(long)]
         actions: bool,
+        /// With --actions, include only calls made in the last N days (1 to 30).
+        #[arg(long, requires = "actions", value_parser = clap::value_parser!(u32).range(1..=i64::from(skill_studio_core::skill_uses::HISTORY_DAYS)))]
+        days: Option<u32>,
         #[arg(long)]
         json: bool,
     },
@@ -1590,13 +1593,14 @@ fn dispatch(cli: Cli) -> ExitCode {
             for_project,
             sessions,
             actions,
+            days,
             json,
         } => {
             let request = skill_studio_core::skill_sessions::SkillSessionsRequest {
                 project_path: for_project.map(|p| std::fs::canonicalize(&p).unwrap_or(p)),
                 sessions,
             };
-            run_skill_sessions(&scope, &request, &view.into(), actions, json, time)
+            run_skill_sessions(&scope, &request, &view.into(), actions, days, json, time)
         }
         Command::Listing {
             scope,
@@ -4145,6 +4149,7 @@ fn run_skill_sessions(
     request: &skill_studio_core::skill_sessions::SkillSessionsRequest,
     view: &ViewRequest,
     actions: bool,
+    days: Option<u32>,
     json: bool,
     time: bool,
 ) -> ExitCode {
@@ -4158,13 +4163,13 @@ fn run_skill_sessions(
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     if actions {
-        let result = skill_studio_core::skill_sessions::actions::report(&rt, &ctx, request);
+        let result = skill_studio_core::skill_sessions::actions::report(&rt, &ctx, request, days);
         let envelope =
             ResultEnvelope::from_result(Operation::SkillSessions, &rt.scope, &ctx, result);
         return finish_view(
             &envelope,
             view,
-            &(request, "actions"),
+            &(request, "actions", days),
             json,
             time,
             |envelope| {

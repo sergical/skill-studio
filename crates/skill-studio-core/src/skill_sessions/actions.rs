@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
+use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
@@ -46,12 +47,24 @@ pub struct Attempt {
 }
 
 #[derive(Debug, Default, Serialize)]
+/// Coverage of an optional rolling window, independent of file selection.
+pub struct Window {
+    /// Number of 24-hour periods ending now.
+    pub days: u32,
+    /// Distinct attempts excluded because the call time was missing or invalid.
+    pub undated: usize,
+}
+
+#[derive(Debug, Default, Serialize)]
 /// Local PR attempts and the files covered by this read.
 pub struct Report {
     /// Forms of local evidence recognized.
     pub coverage: &'static str,
     /// File modification window in days.
     pub history_days: u32,
+    /// Present only when filtering by call time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window: Option<Window>,
     /// Maximum sessions selected per agent.
     pub limit_per_agent: usize,
     /// Selected sessions, including those with no attempts.
@@ -80,6 +93,7 @@ pub fn report(
     rt: &Runtime,
     ctx: &OpContext,
     req: &SkillSessionsRequest,
+    days: Option<u32>,
 ) -> Result<Report, CoreError> {
     rt.run(Operation::SkillSessions, ctx, || {
         let scopes = listing_scopes(
@@ -94,7 +108,8 @@ pub fn report(
             _ => None,
         };
         let _guard = rt.ports.history.guard_read_data_folder()?;
-        let since = history_start(rt.ports.clock.now());
+        let now = rt.ports.clock.now();
+        let since = history_start(now);
         let limit = req
             .sessions
             .unwrap_or(DEFAULT_SESSIONS)
@@ -103,16 +118,19 @@ pub fn report(
             coverage:
                 "Reads GitHub CLI and T3 calls. Complex scripts and shell chains can be missed.",
             history_days: HISTORY_DAYS,
+            window: days.map(|days| Window { days, undated: 0 }),
             limit_per_agent: limit,
             ..Report::default()
         };
         report.add(
             AgentId::CLAUDE_CODE,
             read_claude_sessions(rt, ctx, project, since, limit, true)?,
+            now,
         );
         report.add(
             AgentId::CODEX,
             read_codex_sessions(rt, ctx, project, since, limit, true)?,
+            now,
         );
         for attempt in &report.attempts {
             match attempt.status {
@@ -131,11 +149,12 @@ pub fn report(
 }
 
 impl Report {
-    fn add(&mut self, agent: &'static str, sessions: Vec<ParsedSession>) {
+    fn add(&mut self, agent: &'static str, sessions: Vec<ParsedSession>, now: DateTime<Utc>) {
         self.sessions_read.insert(agent.into(), sessions.len());
         // Forked files can repeat calls. Deduplicate only within the selected
         // sessions, preferring a copy that also has a conclusive result.
         let mut seen = BTreeMap::<String, usize>::new();
+        let mut unique = Vec::<(Attempt, Option<DateTime<Utc>>)>::new();
         for (index, session) in sessions.into_iter().enumerate() {
             let Some(calls) = session.actions else {
                 continue;
@@ -156,19 +175,42 @@ impl Report {
                     }
                 }
                 if let Some(&i) = seen.get(&call.id) {
-                    if self.attempts[i].status == Status::Unknown {
-                        self.attempts[i].status = call.status;
+                    let (attempt, at) = &mut unique[i];
+                    // A later copy must not bring an old call into the window.
+                    *at = match (*at, call.at) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                    if attempt.status == Status::Unknown {
+                        attempt.status = call.status;
                     }
                     continue;
                 }
-                seen.insert(call.id, self.attempts.len());
-                self.attempts.push(Attempt {
-                    harness: agent.into(),
-                    session: index + 1,
-                    status: call.status,
-                    skills_before: skills.clone(),
-                });
+                seen.insert(call.id, unique.len());
+                unique.push((
+                    Attempt {
+                        harness: agent.into(),
+                        session: index + 1,
+                        status: call.status,
+                        skills_before: skills.clone(),
+                    },
+                    call.at,
+                ));
             }
+        }
+        // A fork may supply a missing call time or result. Filter only after
+        // merging copies, without dropping skills loaded before the window.
+        for (attempt, at) in unique {
+            if let Some(window) = &mut self.window {
+                let Some(at) = at else {
+                    window.undated += 1;
+                    continue;
+                };
+                if at < now - Duration::days(i64::from(window.days)) || at > now {
+                    continue;
+                }
+            }
+            self.attempts.push(attempt);
         }
     }
 }
@@ -183,6 +225,7 @@ enum Tool {
 struct Call {
     id: String,
     tool: Tool,
+    at: Option<DateTime<Utc>>,
     prefix: usize,
     status: Status,
 }
@@ -205,7 +248,7 @@ impl Calls {
         }
     }
 
-    fn start(&mut self, id: &Value, tool: Tool, prefix: usize) {
+    fn start(&mut self, id: &Value, tool: Tool, prefix: usize, timestamp: &Value) {
         let Some(id) = id.as_str().filter(|s| !s.is_empty()) else {
             return;
         };
@@ -213,25 +256,26 @@ impl Calls {
         self.ordered.push(Call {
             id: id.to_owned(),
             tool,
+            at: timestamp.as_str().and_then(|s| s.parse().ok()),
             prefix,
             status: Status::Unknown,
         });
     }
 
-    pub(crate) fn claude_call(&mut self, block: &Value, prefix: usize) {
+    pub(crate) fn claude_call(&mut self, block: &Value, prefix: usize, timestamp: &Value) {
         let id = &block["id"];
         match block["name"].as_str() {
             Some("Bash") if block["input"]["command"].as_str().is_some_and(gh_create) => {
-                self.start(id, Tool::Gh, prefix);
+                self.start(id, Tool::Gh, prefix, timestamp);
             }
             Some("mcp__t3_code__pull_request_create" | "mcp__t3-code__pull_request_create") => {
-                self.start(id, Tool::T3, prefix);
+                self.start(id, Tool::T3, prefix, timestamp);
             }
             _ => {}
         }
     }
 
-    pub(super) fn codex(&mut self, p: &Value, prefix: usize) {
+    pub(super) fn codex(&mut self, p: &Value, prefix: usize, timestamp: &Value) {
         let id = &p["call_id"];
         match p["type"].as_str() {
             Some("function_call_output" | "custom_tool_call_output") => {
@@ -248,21 +292,21 @@ impl Calls {
                         .as_deref()
                         .is_some_and(gh_create)
                     {
-                        self.start(id, Tool::Gh, prefix);
+                        self.start(id, Tool::Gh, prefix, timestamp);
                     }
                 }
                 Some("mcp__t3_code__pull_request_create" | "mcp__t3-code__pull_request_create") => {
-                    self.start(id, Tool::T3, prefix);
+                    self.start(id, Tool::T3, prefix, timestamp);
                 }
                 Some("pull_request_create") if p["namespace"] == "mcp__t3_code" => {
-                    self.start(id, Tool::T3, prefix);
+                    self.start(id, Tool::T3, prefix, timestamp);
                 }
                 _ => {}
             },
             Some("custom_tool_call") if p["name"] == "exec" => {
                 let input = p["input"].as_str().unwrap_or_default().trim();
                 if let Some(tool) = script_tool(input) {
-                    self.start(id, tool, prefix);
+                    self.start(id, tool, prefix, timestamp);
                 }
             }
             _ => {}

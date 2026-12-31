@@ -221,15 +221,16 @@ fn codex_session_comparison_reads_only_rollouts_in_this_homes_session_folders() 
 fn session_actions_keep_private_transcript_and_pr_details_out_of_the_answer() {
     let dir = tempfile::tempdir().unwrap();
     let home = dir.path();
+    let recent = chrono::Utc::now().to_rfc3339();
     write(
         home,
         ".claude/projects/-work/private.jsonl",
-        r#"{"type":"user","message":{"content":"private prompt"}}
-{"type":"assistant","timestamp":"2026-12-01T10:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"review"}},{"type":"tool_use","name":"Bash","id":"private-call","input":{"command":"cd /work && gh pr create --title private-title --head private-branch 2>&1"}}]}}
+        &r#"{"type":"user","message":{"content":"private prompt"}}
+{"type":"assistant","timestamp":"RECENT","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"review"}},{"type":"tool_use","name":"Bash","id":"private-call","input":{"command":"cd /work && gh pr create --title private-title --head private-branch 2>&1"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private-call","content":"Warning: 1 uncommitted change\nhttps://github.com/private/repo/pull/88\nhint: For updates, use this instead of polling:\n    gh event listen --resource https://github.com/private/repo/pull/88 --event private-event\n  - It prints the first event."}]}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__t3-code__pull_request_create","id":"private-existing","input":{"title":"private-title"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private-existing","content":[{"type":"text","text":"{\"created\":false,\"url\":\"https://github.com/private/repo/pull/88\"}"}]}]}}
-"#,
+"#.replace("RECENT", &recent),
     );
     write(
         home,
@@ -243,8 +244,11 @@ fn session_actions_keep_private_transcript_and_pr_details_out_of_the_answer() {
     assert_eq!(answer["data"]["failed"], 1, "{answer}");
     assert_eq!(answer["data"]["attempts"][0]["skills_before"][0], "review");
     assert_eq!(answer["data"]["confirmed_by_skill"]["review"], 1);
-    let data = answer["data"].to_string();
-    for detail in ["private", "gh pr create", "github.com"] {
+    let week = headless::cli(home, &["sessions", "--actions", "--days", "7"]);
+    assert_eq!(week["data"]["confirmed_by_skill"]["review"], 1);
+    assert_eq!(week["data"]["window"]["undated"], 2);
+    let data = format!("{} {}", answer["data"], week["data"]);
+    for detail in ["private", "gh pr create", "github.com", &recent[..19]] {
         assert!(!data.contains(detail), "{data}");
     }
 }

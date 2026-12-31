@@ -708,7 +708,7 @@ impl CodexSessionParser {
         let payload = &row["payload"];
         if row["type"] == "response_item" {
             if let Some(calls) = &mut session.actions {
-                calls.codex(payload, prefix);
+                calls.codex(payload, prefix, &row["timestamp"]);
             }
         }
         match str_at(&row, &["type"]) {
