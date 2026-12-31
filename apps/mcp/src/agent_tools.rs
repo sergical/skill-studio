@@ -468,7 +468,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "List skills",
-        description = "List and filter skills. With status: review_due, get overdue dates, distinct sessions and history gaps. Sort by uses or name. Writes nothing.",
+        description = "List skills by name or description, agent, source, mode, unused days or status (broken, duplicate, parked and more). With status: review_due, get overdue dates, distinct sessions and history gaps. Sort by uses or name. Writes nothing.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<SkillsAnswer>()
     )]
