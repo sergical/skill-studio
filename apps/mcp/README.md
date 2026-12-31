@@ -135,7 +135,7 @@ tools keep the schema 1 envelope until later slices replace them.
   `window.undated` counts excluded attempts. Omit `days` to include every
   attempt in those files. You can filter by an in-scope `project`.
   Page `attempts` with `page.next` and the two skill maps with `page.also`.
-  See [local evidence and limits](../cli/README.md#L257-L309).
+  See [local evidence and limits](../cli/README.md#local-pull-requests-and-pushes).
 - `history`: changes between `since` and `until` (default 7 days), newest
   first, with undo handles and interrupted changes. `page.next` is the last
   change shown; the next page holds the older ones, so a new change never
