@@ -175,6 +175,21 @@ fn leads_to(fs: &dyn crate::ports::ScopeFs, link: &Path, text: &Path, place: &Pa
             && real_parent(&named).is_some_and(|real| real_parent(place) == Some(real)))
 }
 
+// Where a change was made: the global folders, or a project this app still
+// knows. A project it does not know has no folders to check the record against.
+pub(crate) fn recorded_scope(rt: &Runtime, row: &EventRecord) -> Option<RootScope> {
+    match (row.scope.as_deref(), &row.project_path) {
+        (Some("global"), None) => Some(RootScope::Global),
+        (Some("project"), Some(path)) => rt
+            .scope
+            .projects
+            .iter()
+            .any(|project| project.lexical == *path)
+            .then(|| RootScope::Project(crate::identity::ProjectRef(path.clone()))),
+        _ => None,
+    }
+}
+
 // Some records name the folder a skill is really in. It still belongs to
 // `root` when that global folder was already a link to it.
 pub(crate) fn in_original_root(
@@ -208,20 +223,25 @@ fn same_place(rt: &Runtime, one: &Path, other: &Path) -> bool {
 fn split_copy_matches(
     rt: &Runtime,
     skill: &SkillName,
+    scope: &RootScope,
     path: &Path,
     id: &str,
     copy: &serde_json::Value,
 ) -> bool {
+    let project = match scope {
+        RootScope::Global => serde_json::Value::Null,
+        RootScope::Project(project) => serde_json::json!(project.0),
+    };
     let Some(slot) = copy["slot"].as_str() else {
         return false;
     };
     let Ok(agent) = crate::identity::AgentId::parse(slot) else {
         return false;
     };
-    crate::ops_split::split_target_root(rt, &RootScope::Global, &agent)
+    crate::ops_split::split_target_root(rt, scope, &agent)
         .is_some_and(|root| root.join(&skill.0) == path)
         && crate::ops_install::copy_deployment_id(
-            &RootScope::Global,
+            scope,
             skill,
             path,
             SkillDestination::PerHarness,
@@ -230,8 +250,8 @@ fn split_copy_matches(
         && copy["deployment_id"] == id
         && copy["path"] == serde_json::json!(path)
         && copy["name"] == skill.0
-        && copy["scope"] == "global"
-        && copy["project_path"].is_null()
+        && copy["scope"] == super::scope_label(scope)
+        && copy["project_path"] == project
         && matches!(
             copy["destination"].as_str(),
             Some("per_harness" | "per-harness")
@@ -244,6 +264,7 @@ fn split_copy_matches(
 fn registered_split(
     rt: &Runtime,
     origin: &EventRecord,
+    scope: &RootScope,
     paths: &[PathBuf],
     content: &str,
     since: DateTime<Utc>,
@@ -265,7 +286,14 @@ fn registered_split(
     let Ok(registry) = crate::ops_install::read_registry_document(fs, home) else {
         return false;
     };
-    let Ok(lock) = crate::lock_file::read_lock_entry_value(fs, &lock_path, &origin.skill.0) else {
+    // Split ties only global copies to the source in the lock file.
+    let lock = match scope {
+        RootScope::Global => {
+            crate::lock_file::read_lock_entry_value(fs, &lock_path, &origin.skill.0)
+        }
+        RootScope::Project(_) => Ok(None),
+    };
+    let Ok(lock) = lock else {
         return false;
     };
     let source = match &lock {
@@ -282,7 +310,7 @@ fn registered_split(
     copies.iter().zip(paths).all(|(copy, path)| {
         let slot = super::harness_slot(&copy.harness);
         let id = crate::ops_install::copy_deployment_id(
-            &RootScope::Global,
+            scope,
             &origin.skill,
             path,
             SkillDestination::PerHarness,
@@ -293,7 +321,7 @@ fn registered_split(
         };
         copy.path == *path
             && original_parent(rt, path, since)
-            && split_copy_matches(rt, &origin.skill, path, &id, entry)
+            && split_copy_matches(rt, &origin.skill, scope, path, &id, entry)
             && entry["content_hash"] == content
             && entry["split_source"] == *source
     })
@@ -341,15 +369,19 @@ pub(super) fn split_restore(
         return None;
     };
     let before = Fingerprint::parse(&hash).ok()?;
-    let home = &rt.scope.home.lexical;
+    let scope = recorded_scope(rt, origin)?;
+    let base = match &scope {
+        RootScope::Global => &rt.scope.home.lexical,
+        RootScope::Project(project) => &project.0,
+    };
     if [origin, row].iter().any(|event| {
-        event.scope.as_deref() != Some("global")
-            || event.project_path.is_some()
+        event.scope != origin.scope
+            || event.project_path != origin.project_path
             || event.harness.is_some()
             || !event.payload["agent_off"].is_null()
-    }) || shared != home.join(UNIVERSAL_ROOT_RELATIVE).join(&row.skill.0)
+    }) || shared != base.join(UNIVERSAL_ROOT_RELATIVE).join(&row.skill.0)
         || origin.payload["from"] != saved["path"]
-        || !original_global_copy(rt, origin, &shared)
+        || !original_copy(rt, origin, &shared)
         || !original_parent(rt, &shared, row.ts)
     {
         return None;
@@ -414,7 +446,7 @@ pub(super) fn split_restore(
     };
     let ctx = OpContext::uncancellable(crate::identity::CorrelationId(row.id.0.clone()));
     let content = super::skill_content_hash(fs, &ctx, &backup.join(&sample.relative)).ok()?;
-    if !registered_split(rt, origin, &paths, &content, row.ts) {
+    if !registered_split(rt, origin, &scope, &paths, &content, row.ts) {
         return None;
     }
 
@@ -434,8 +466,8 @@ pub(super) fn split_restore(
         let parent = link.parent()?;
         if !original_parent(rt, link, row.ts)
             || link.file_name() != shared.file_name()
-            || !roots.iter().any(|(scope, kind, root)| {
-                *scope == RootScope::Global
+            || !roots.iter().any(|(owner, kind, root)| {
+                *owner == scope
                     && root == parent
                     && matches!(kind, RootKind::Harness(_) | RootKind::Legacy(_))
             })
@@ -549,7 +581,7 @@ fn split_update_matches(
         let Some(id) = edit["id"].as_str() else {
             return false;
         };
-        if !split_copy_matches(rt, &origin.skill, path, id, copy)
+        if !split_copy_matches(rt, &origin.skill, &RootScope::Global, path, id, copy)
             || edit["root"] != serde_json::json!(home)
             || edit["key"] != "copies"
             || copy["split_source"] != source
@@ -816,21 +848,23 @@ fn folder_inverse(
     }
 }
 
-fn original_global_copy(rt: &Runtime, origin: &EventRecord, dir: &Path) -> bool {
+fn original_copy(rt: &Runtime, origin: &EventRecord, dir: &Path) -> bool {
     // Earlier releases stored the scope only in the deployment ID.
-    if !matches!(origin.scope.as_deref(), None | Some("global"))
-        || origin.project_path.is_some()
-        || super::plugin_owns_path(rt, dir)
-    {
+    let unnamed = origin.scope.is_none() && origin.project_path.is_none();
+    let Some(owner) = unnamed
+        .then_some(RootScope::Global)
+        .or_else(|| recorded_scope(rt, origin))
+        .filter(|_| !super::plugin_owns_path(rt, dir))
+    else {
         return false;
-    }
+    };
     super::skills_folders(rt)
         .into_iter()
         .any(|(scope, kind, root)| {
             let Some(name) = dir.file_name() else {
                 return false;
             };
-            if scope != RootScope::Global || !in_original_root(rt, dir, &root, origin.ts) {
+            if scope != owner || !in_original_root(rt, dir, &root, origin.ts) {
                 return false;
             }
             let destination = match kind {
@@ -872,7 +906,7 @@ fn invocation_files(
     } else {
         None
     };
-    let Some(dir) = dir.filter(|dir| original_global_copy(rt, origin, dir)) else {
+    let Some(dir) = dir.filter(|dir| original_copy(rt, origin, dir)) else {
         return false;
     };
     if !rt
@@ -916,7 +950,7 @@ fn file_inverse(
         return Ok(false);
     };
     if row.scope != origin.scope
-        || row.project_path.is_some()
+        || row.project_path != origin.project_path
         || saved["path"] != inverse["path"]
         || inverse["op"] != "restore_backup"
         || !inverse["pre_fingerprint"].is_string()
@@ -1276,7 +1310,7 @@ fn link_repair_matches(
     }
 }
 
-// A move has no backup. Bind both ends to the same global copy and slot.
+// A move has no backup. Bind both ends to the same copy and slot.
 // The opposite move keeps any edits inside that folder.
 fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
     let parked = row.kind() == Some(EventKind::Park);
@@ -1294,9 +1328,10 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         fs.symlink_metadata(path)
             .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     };
-    if row.scope.as_deref() != Some("global")
-        || row.project_path.is_some()
-        || row.backup_dir.is_some()
+    let Some(owner) = recorded_scope(rt, row) else {
+        return false;
+    };
+    if row.backup_dir.is_some()
         || row.payload.get("dotagents").is_some()
         || row.inverse.is_some()
         || active.file_name().and_then(|n| n.to_str()) != Some(name)
@@ -1313,7 +1348,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
 
     let roots = super::skills_folders(rt);
     let Some((scope, kind, _)) = roots.iter().find(|(scope, kind, root)| {
-        *scope == RootScope::Global
+        *scope == owner
             && active.parent() == Some(root)
             && crate::park_layout::slot_for(kind).is_some()
     }) else {
@@ -1324,7 +1359,14 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         kind: kind.clone(),
     };
     let root = rt.scope.home.lexical.join(super::PARKED_ROOT_RELATIVE);
-    let Some(dir) = crate::park_layout::parked_slot_dir(&root, &origin, None) else {
+    let key = match &owner {
+        RootScope::Global => None,
+        RootScope::Project(project) => fs
+            .canonicalize(&project.0)
+            .ok()
+            .map(|path| crate::park_layout::project_key(&path)),
+    };
+    let Some(dir) = crate::park_layout::parked_slot_dir(&root, &origin, key.as_deref()) else {
         return false;
     };
     let marker = dir.join(crate::park_layout::COPY_ORIGIN_DIR).join(name);
@@ -1341,7 +1383,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
             || row.payload["link_targets"]
                 .as_object()
                 .is_none_or(|targets| targets.len() != links.len())
-            || !original_global_copy(rt, row, active)
+            || !original_copy(rt, row, active)
             || !fs
                 .symlink_metadata(&marker)
                 .is_ok_and(|f| f.kind == FileKind::File)
@@ -1364,8 +1406,9 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         }
     } else if !vacant(&marker)
         || row.payload["deployment_id"]
+            // Every parked copy lives under the home folder, a project's too.
             != crate::ops_install::copy_deployment_id(
-                scope,
+                &RootScope::Global,
                 &row.skill,
                 slot,
                 SkillDestination::Universal,
@@ -1385,7 +1428,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
             || !original_parent(rt, path, row.ts)
             || !roots
                 .iter()
-                .any(|(scope, _, root)| *scope == RootScope::Global && root.join(name) == path)
+                .any(|(scope, _, root)| *scope == owner && root.join(name) == path)
         {
             return false;
         }
@@ -1411,7 +1454,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
     parked
         || !roots.iter().any(|(scope, _, root)| {
             let path = root.join(name);
-            *scope == RootScope::Global
+            *scope == owner
                 && !recorded.contains(path.as_path())
                 && fs
                     .symlink_metadata(&path)
@@ -1871,7 +1914,7 @@ fn newer_change(
                 && newer.payload["to"] == row.payload["from"]
                 && newer.payload["links"] == row.payload["links"]
                 && newer.scope == row.scope
-                && newer.project_path.is_none()
+                && newer.project_path == row.project_path
                 && newer.backup_dir.is_none()
                 && newer.payload.get("dotagents").is_none()
                 && newer
