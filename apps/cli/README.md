@@ -255,11 +255,12 @@ count of zero means the listing was empty. OpenCode reports the latest saved
 guidance for the session’s agent. pi reports the skills section on the saved branch.
 
 Run `skill-studio sessions --actions` to see which skills were used before
-each local pull request attempt. Session 1 is the newest file for that agent.
+each local pull request or Git push attempt. Session 1 is the newest file for
+that agent.
 The report covers Claude Code and Codex files modified in the last 30 days,
 including older calls in those files. It shows how many sessions it read
 per agent and the `--sessions` cap. Copies of a call with the same tool ID
-count once per agent in the selected files. Skills appear once in order of
+count once per agent and action in the selected files. Skills appear once in order of
 first use. A skill used after the call cannot count toward it.
 
 To see which skills ran before PRs were created in the last week, run
@@ -270,12 +271,31 @@ JSON shows the requested `window.days` and the number of distinct attempts
 excluded for missing or invalid call times in `window.undated`. Without
 `--days`, the report includes undated attempts too.
 
-The first table shows how often each skill ran before a confirmed creation.
+The PR table shows how often each skill ran before a confirmed creation.
 For example, `3 of 5` means the skill ran before three of the five confirmed
 PRs, even if it ran repeatedly. Both agents contribute to the same exact
 skill name. The JSON field `confirmed_by_skill` gives these counts across
 all selected sessions before paging. `confirmed` gives the total, including
 PRs with no recorded skill use.
+
+For pushes in the same week, run `skill-studio sessions --actions --days 7 --json`.
+Look at `pushes.confirmed` and `pushes.confirmed_by_skill`. A skill can precede
+2 of 3 pushes and 1 of 1 PRs. The top-level counts still cover only PRs.
+Each row in `attempts` has an `action` of `push` or `pr_create`.
+A direct `git push origin HEAD && gh pr create` can supply both rows in order.
+If creation fails after Git reports an update, the push still counts.
+Longer chains that include a commit can supply a push without adding a PR
+attempt. A failed chain can stop before Git reaches the push.
+The undated count covers both kinds of attempt.
+
+A confirmed push needs a Git destination and evidence of an updated,
+created or deleted remote branch or tag. Several updates in one push count
+once. Dry runs are skipped. An up-to-date result is `unchanged`, a reported
+error is `failed` and a quiet success without evidence is `unknown`. Only
+confirmed pushes count toward skill totals. The reader recognizes a push
+after `git add` and `git commit` joined by `&&`, and `git push 2>&1 | tail -5`
+when the output still shows the destination and update. It can miss aliases,
+other pipelines, more complex commands and localized output.
 
 A direct `gh pr create` call needs a GitHub pull request URL on its
 own line. Warnings and the GitHub CLI hint can accompany it. T3 Code’s

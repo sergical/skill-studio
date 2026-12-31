@@ -803,9 +803,11 @@ fn session_text(row: &HarnessListing, place: &str, view: &View<'_>) -> String {
 }
 
 pub(super) fn actions_text(report: &actions::Report, view: &View<'_>) -> String {
+    let prs = &report.prs;
+    let pushes = &report.pushes.counts;
     let mut out = format!(
-        "Pull requests: {} confirmed, {} failed, {} unknown.\nLocal sessions modified in the last {} days, up to {} per agent.\n",
-        report.confirmed, report.failed, report.unknown, report.history_days, report.limit_per_agent
+        "Pull requests: {} confirmed, {} failed, {} unknown.\nGit pushes: {} confirmed, {} unchanged, {} failed, {} unknown.\nLocal sessions modified in the last {} days, up to {} per agent.\n",
+        prs.confirmed, prs.failed, prs.unknown, pushes.confirmed, report.pushes.unchanged, pushes.failed, pushes.unknown, report.history_days, report.limit_per_agent
     );
     if let Some(window) = &report.window {
         let _ = writeln!(
@@ -824,29 +826,39 @@ pub(super) fn actions_text(report: &actions::Report, view: &View<'_>) -> String 
             counted(*count, "session")
         );
     }
-    let mut skills: Vec<_> = report.confirmed_by_skill.iter().collect();
-    skills.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-    let shown = skills.len().min(view.rows());
-    if shown > 0 {
-        let mut rows = vec![["Skill", "Used before confirmed PRs"].map(str::to_owned)];
-        for (name, count) in &skills[..shown] {
-            rows.push([(*name).clone(), format!("{count} of {}", report.confirmed)]);
+    for (counts, heading) in [
+        (prs, "Used before confirmed PRs"),
+        (pushes, "Used before confirmed pushes"),
+    ] {
+        let mut skills: Vec<_> = counts.confirmed_by_skill.iter().collect();
+        skills.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        let shown = skills.len().min(view.rows());
+        if shown > 0 {
+            let mut rows = vec![["Skill", heading].map(str::to_owned)];
+            for (name, count) in &skills[..shown] {
+                rows.push([(*name).clone(), format!("{count} of {}", counts.confirmed)]);
+            }
+            let _ = write!(
+                out,
+                "\n{}{}",
+                table(view.style, &rows),
+                more(view.style, shown, skills.len())
+            );
         }
-        let _ = write!(
-            out,
-            "\n{}{}",
-            table(view.style, &rows),
-            more(view.style, shown, skills.len())
-        );
     }
     let total = report.attempts.len();
     let shown = total.min(view.rows());
     if shown > 0 {
         let mut rows =
-            vec![["Session", "PR creation", "Skills used before the call"].map(str::to_owned)];
+            vec![["Session", "Action", "Result", "Skills used before the call"].map(str::to_owned)];
         for a in &report.attempts[..shown] {
             rows.push([
                 format!("{} {}", agent_name(a.harness.as_str()), a.session),
+                match a.action {
+                    actions::Action::PrCreate => "Create PR",
+                    actions::Action::Push => "Git push",
+                }
+                .into(),
                 format!("{:?}", a.status),
                 if a.skills_before.is_empty() {
                     "None recorded".into()

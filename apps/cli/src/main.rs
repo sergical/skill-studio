@@ -712,7 +712,7 @@ enum Command {
         /// Newest sessions to read per agent (default 100, at most 500).
         #[arg(long)]
         sessions: Option<usize>,
-        /// Show local PR creation attempts and the skills used before each one.
+        /// Show local PR and Git push attempts and the skills used before each one.
         #[arg(long)]
         actions: bool,
         /// With --actions, include only calls made in the last N days (1 to 30).
