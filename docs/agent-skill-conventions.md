@@ -552,8 +552,14 @@ back the local edits. The owner needs access to its source to reinstall.
 A dotagents fork keeps the installer declaration in `origin_source` and the
 verified Git address in `repo`. An old short name alone cannot establish the
 host after detaching. Pull, Un-fork and Undo Fork leave that copy alone.
-Undo of a Pull can still recover the local backup. Changing the default host
-cannot redirect a reinstall.
+Undo Un-fork also stops before detaching an installed copy whose host the
+saved fork cannot confirm. Changing the default cannot redirect a reinstall.
+
+Undo Pull can still recover the local backup. To recover edits from an older
+Un-fork, run `skill-studio events --skill NAME --json` in the same scope.
+Find the install event by its time and ID. If the backup is still available,
+open its `backup_dir` under `scope.history_root`. Copy the edited files to
+a separate folder before comparing them with the installed skill.
 
 Pull compares the saved upstream folder, the local copy and the latest version
 at the fork's declared Git ref. A ref that is a full commit ID never moves, so a

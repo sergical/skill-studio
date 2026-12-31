@@ -863,19 +863,18 @@ impl ForkRecord {
             .find(|e| e.name == name);
         let lock = lock_file::read_lock_file(fs, &lock_file::global_lock_file_path(&rt.scope))?;
         let skills_row = lock.skills.get(name);
-        let selected = match self.origin_tool {
-            OriginTool::Dotagents => dotagents.as_ref().is_some_and(|e| {
+        let selected = match (self.origin_tool, &dotagents) {
+            (OriginTool::Dotagents, Some(e)) => {
                 // Older forks can spell the same GitHub address with a .git suffix.
-                let repository = self
-                    .git_url()
-                    .ok()
-                    .and_then(|url| crate::pack::dotagents::verified(&self.origin_source, &url));
+                let url = self.git_url()?;
+                let repository = crate::pack::dotagents::verified(&self.origin_source, &url);
                 e.source == self.origin_source
                     && e.can_detach
                     && repository.is_some()
                     && e.repository == repository
-            }),
-            OriginTool::SkillsSh => skills_row.is_some_and(|e| {
+            }
+            (OriginTool::Dotagents, None) => false,
+            (OriginTool::SkillsSh, _) => skills_row.is_some_and(|e| {
                 e.source == self.origin_source || e.source_url == self.origin_source
             }),
         };
