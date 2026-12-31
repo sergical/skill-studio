@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "9ed0a20e88301a2ed710ea64ae95e756f19bd1d9",
+  "accepted_on_top_of": "22ac40cc595e592c1b0512858f1f6962b86a31fc",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -40,7 +40,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "ea8b417b69826a57f666fedb90a686a9abdf54b07dfa92a879d3305ba0462a58"
+      "sha256": "7aea143325012d9990a1ccbdf895d6b466ca803b87ee3bd391205dce4b0dae10"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -168,7 +168,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "folder_inverse",
       "mirrors": ["CoreChecks"],
-      "sha256": "994d978b833bd0933374106a3be6912bdf7e5d08fcaadc5d234319dd50988789"
+      "sha256": "00e755f12caab322a4291fb3b53809e1c3d8b22a200780481ef6499f7861f9d2"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
@@ -186,7 +186,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "previous_history_refusal",
       "mirrors": ["CoreChecks"],
-      "sha256": "7e27c23ca6695d1c131701e57540747a7bd77b83c9ff0fcd5556066cb8e7956b"
+      "sha256": "9e9d3ed0ae891dc2068d7a0274dec9cf1215013048e9dab10967aa8860061009"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",

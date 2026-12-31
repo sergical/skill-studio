@@ -101,9 +101,7 @@ fn folder_inverse(
         Some(EventKind::Update) if pre.is_some() && post.is_some() => ("destination", "method"),
         _ => return false,
     };
-    if origin.status != EventStatus::Done
-        || origin.skill != row.skill
-        || origin.scope.as_deref() != Some("global")
+    if origin.scope.as_deref() != Some("global")
         || origin.project_path.is_some()
         || row.scope.as_deref() != Some("global")
         || row.project_path.is_some()
@@ -284,6 +282,7 @@ fn folder_inverse(
 pub struct PreviousHistory {
     active: Vec<(EventRecord, Vec<SkillName>)>,
     previous: Vec<(EventRecord, Vec<SkillName>)>,
+    review_dates: Option<crate::review::ReviewStore>,
 }
 
 /// Activity and the writer ask the same question, independent of the page
@@ -302,16 +301,77 @@ pub fn previous_history_refusal(
     let Some(inverse) = &row.inverse else {
         return Ok(Some(READ_ONLY));
     };
+    let unfinished = |attempt: &EventRecord| {
+        attempt.kind() == Some(EventKind::Restore)
+            && attempt.status != EventStatus::Done
+            && attempt.payload["target_event"] == row.id.0
+    };
+    match row.restore_capability() {
+        RestoreCapability::Yes => {}
+        RestoreCapability::Reverted { by }
+            if row.restorable
+                && !row.changed_nothing()
+                && previous.get(&by)?.as_ref().is_none_or(unfinished) => {}
+        RestoreCapability::Reverted { .. } => return Ok(Some("Already undone.")),
+        RestoreCapability::BackupExpired { .. } => {
+            return Ok(Some(crate::backup_retention::BACKUP_EXPIRED_REASON))
+        }
+        _ => return Ok(Some(READ_ONLY)),
+    }
     let Some(origin) = super::restore_chain_origin(previous, row)? else {
         return Ok(Some(READ_ONLY));
     };
-    if origin.kind() == Some(EventKind::RepairSkillFrontmatter) {
-        if origin.status != EventStatus::Done
-            || origin.skill != row.skill
-            || origin
-                .inverse
-                .as_ref()
-                .is_none_or(|saved| saved["path"] != inverse["path"])
+    if origin.status != EventStatus::Done || origin.skill != row.skill {
+        return Ok(Some(READ_ONLY));
+    }
+    if origin.kind() == Some(EventKind::ReviewDateChange) {
+        // A clear saved an explicit null. Never infer a clear from missing data.
+        let (Some(before), Some(after)) =
+            (origin.payload.get("before"), origin.payload.get("after"))
+        else {
+            return Ok(Some(READ_ONLY));
+        };
+        let edit = &inverse["review_date"];
+        let pair = (edit.get("restore"), edit.get("expected"));
+        let reverse = row.kind() == Some(EventKind::Restore) && pair == (Some(after), Some(before));
+        let path = crate::review::review_path(rt);
+        if before == after
+            || (!reverse && pair != (Some(before), Some(after)))
+            || inverse["path"].as_str().map(Path::new) != Some(&path)
+            || !original_parent(rt, &path)
+            || !rt
+                .ports
+                .fs
+                .symlink_metadata(&path)
+                .is_ok_and(|f| f.kind == FileKind::File)
+            || !inverse.as_object().is_some_and(|obj| {
+                obj.keys().all(|key| {
+                    matches!(
+                        key.as_str(),
+                        "op" | "path" | "pre_fingerprint" | "post_fingerprint" | "review_date"
+                    )
+                })
+            })
+        {
+            return Ok(Some(READ_ONLY));
+        }
+        match crate::review::date_matches(
+            rt,
+            row,
+            inverse,
+            &path,
+            &mut history.review_dates,
+            row.payload["restore_retry"].as_str(),
+        ) {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => return Ok(Some("This skill’s review date has changed.")),
+            _ => return Ok(Some(READ_ONLY)),
+        }
+    } else if origin.kind() == Some(EventKind::RepairSkillFrontmatter) {
+        if origin
+            .inverse
+            .as_ref()
+            .is_none_or(|saved| saved["path"] != inverse["path"])
             || !matches!(
                 parse_restore_backup_inverse(inverse),
                 Some((_, Some(_), Some(_)))
@@ -339,23 +399,6 @@ pub fn previous_history_refusal(
         } else {
             READ_ONLY
         }));
-    }
-    let unfinished = |attempt: &EventRecord| {
-        attempt.kind() == Some(EventKind::Restore)
-            && attempt.status != EventStatus::Done
-            && attempt.payload["target_event"] == row.id.0
-    };
-    match row.restore_capability() {
-        RestoreCapability::Yes => {}
-        RestoreCapability::Reverted { by }
-            if row.restorable
-                && !row.changed_nothing()
-                && previous.get(&by)?.as_ref().is_none_or(unfinished) => {}
-        RestoreCapability::Reverted { .. } => return Ok(Some("Already undone.")),
-        RestoreCapability::BackupExpired { .. } => {
-            return Ok(Some(crate::backup_retention::BACKUP_EXPIRED_REASON))
-        }
-        _ => return Ok(Some(READ_ONLY)),
     }
     let Some(current) = current else {
         return Ok(Some("Could not check the current history."));

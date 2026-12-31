@@ -6400,9 +6400,14 @@ fn list_events_body(
             ) else {
                 continue;
             };
-            if let Some(matches) =
-                crate::review::date_matches(rt, row, inverse, Path::new(path), &mut review_dates)?
-            {
+            if let Some(matches) = crate::review::date_matches(
+                rt,
+                row,
+                inverse,
+                Path::new(path),
+                &mut review_dates,
+                None,
+            )? {
                 dto.drift = if matches {
                     DriftState::Clean
                 } else {
@@ -7496,15 +7501,18 @@ fn restore_event_body(
         &unrecovered_inverse,
     )?
     .unwrap_or(unrecovered_inverse);
-    // Reversing an Undo uses that Undo's backup, but the original change
-    // determines whether to verify one file exchange or a set of folders.
+    // Each reversal uses its own backup and the original change's checks.
     let origin = restore_chain_origin(&*session.store, &target)?;
     let repair = origin
         .as_ref()
         .is_some_and(|row| row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter));
     let published_retry = current.is_some()
         && previous_history::published_retry(session.store.as_ref(), &target, repair)?;
-    let older_folder = current.is_some() && !repair;
+    let older_folder = current.is_some()
+        && matches!(
+            origin.as_ref().and_then(crate::events::EventRecord::kind),
+            Some(crate::events::EventKind::Remove | crate::events::EventKind::Update)
+        );
     if older_folder {
         previous_history::verify_folders(rt, session.store.as_ref(), &target, published_retry)?;
         if published_retry {
@@ -7516,7 +7524,7 @@ fn restore_event_body(
                 false,
             )?;
         }
-    } else if published_retry {
+    } else if repair && published_retry {
         recovered_inverse["post_fingerprint"] = recovered_inverse["pre_fingerprint"].clone();
     }
     let intact_folder = stopped_remove || (older_folder && published_retry);
@@ -7586,7 +7594,11 @@ fn restore_event_body(
             open_repair_root(fs, &rt.scope, &root, &bound)
         })
         .transpose()?;
-    let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
+    let date_retry = target.payload["restore_retry"]
+        .as_str()
+        .filter(|_| published_retry);
+    let review =
+        crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force, date_retry)?;
     // A review date has no files: `prepare` compared the date.
     if review.is_none() && !req.force {
         if let Some(conflict) = changed_since(&mut live, inverse)? {
@@ -7728,14 +7740,14 @@ fn restore_event_body(
         ));
     }
     if current.is_some()
-        && repair
+        && (repair || review.is_some())
         && original_manifest
             .as_ref()
-            .is_none_or(|m| m.entries.len() != 1)
+            .is_none_or(|m| !matches!(m.entries.as_slice(), [entry] if entry.original == path))
     {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
-            "The repair backup must contain only one file.",
+            "The backup must contain only the file named by this change.",
         ));
     }
     if let (Some(original_manifest), Some(backup_dir)) =
