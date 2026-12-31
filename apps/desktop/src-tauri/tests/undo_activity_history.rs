@@ -1263,6 +1263,57 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     assert_eq!(std::fs::read(&file).unwrap(), b"Updated skill");
     assert_eq!(read_lock()["skills"][name], after["skills"][name]);
 
+    // The v0.5.4–0.5.6 split updater saved one registration per changed copy.
+    let name = "older-split-update";
+    write_manual_universal_skill(&home, name);
+    mark_skills_sh(&home, name);
+    let old_root = skill_studio_host::default_data_root(&home);
+    let split_rt = build_runtime_for_projects_at(&home, &old_root, vec![], &[]).unwrap();
+    ops::split(
+        &split_rt,
+        &ctx(),
+        &skill_studio_core::dto::SplitRequest {
+            deployment_id: resolve_universal_deployment_id(&split_rt, name),
+            harnesses: ["claude-code", "codex"]
+                .map(|id| skill_studio_core::identity::AgentId::parse(id).unwrap())
+                .into(),
+        },
+    )
+    .unwrap();
+    let original =
+        std::fs::read(home.join(CLAUDE_ROOT_RELATIVE).join(name).join("SKILL.md")).unwrap();
+    let copies = ops::update_split_copies(
+        &split_rt,
+        &ctx(),
+        &skill_studio_core::SplitCopiesUpdate {
+            skill: SkillName(name.into()),
+            scope: RootScope::Global,
+            files: vec![InstallFile {
+                relative_path: "SKILL.md".into(),
+                contents: b"New version".to_vec(),
+                mode: None,
+            }],
+            lock_folder_hash: Some("new-tree".into()),
+        },
+    )
+    .unwrap()
+    .updated;
+    assert_eq!(copies.len(), 2);
+    let update = activity(&previous, &home, &old_root, Some(name)).remove(0);
+    let undone = restore(&update.id);
+    for copy in &copies {
+        assert_eq!(std::fs::read(copy.join("SKILL.md")).unwrap(), original);
+    }
+    assert_eq!(read_lock()["skills"][name]["skillFolderHash"], "deadbeef");
+    restore(&undone);
+    for copy in copies {
+        assert_eq!(
+            std::fs::read(copy.join("SKILL.md")).unwrap(),
+            b"New version"
+        );
+    }
+    assert_eq!(read_lock()["skills"][name]["skillFolderHash"], "new-tree");
+
     // A v0.5.6 pack Add stored a link fingerprint alongside the new folder.
     // Retrying after both went away must keep the link text for Redo.
     let name = "older-pack-add";
