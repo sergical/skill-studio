@@ -1,0 +1,1217 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta
+      name="description"
+      content="SERG.TECH builds Skill Studio, a free Mac app, CLI and MCP server that tidies agent skills."
+    />
+    <link rel="icon" type="image/png" sizes="32x32" href="../favicon.png" />
+    <title>SERG.TECH: company deck</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      :root {
+        --background: oklch(0.11 0 0);
+        --surface: oklch(0.15 0 0);
+        --raised: oklch(0.19 0 0);
+        --border: oklch(0.24 0 0);
+        --text: oklch(0.97 0 0);
+        --muted: oklch(0.72 0 0);
+        --faint: oklch(0.62 0 0);
+        --success: oklch(0.75 0.17 150);
+        --warning: oklch(0.8 0.15 80);
+        --danger: oklch(0.72 0.18 25);
+        --violet: oklch(0.62 0.2 293);
+        --sans:
+          -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
+        --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+      }
+
+      html {
+        background: var(--background);
+        color-scheme: dark;
+        scroll-snap-type: y mandatory;
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+      }
+
+      body {
+        margin: 0;
+        background: var(--background);
+        color: var(--text);
+        font-family: var(--sans);
+        font-synthesis: none;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      /* One slide fills the window. The stage inside keeps 16:9, and every size on it is a share
+         of the stage width, so a slide looks the same on a laptop, a projector and a PDF page. */
+      .slide {
+        align-items: center;
+        display: flex;
+        height: 100vh;
+        height: 100dvh;
+        justify-content: center;
+        overflow: hidden;
+        position: relative;
+        scroll-snap-align: start;
+        scroll-snap-stop: always;
+      }
+
+      .stage {
+        aspect-ratio: 16 / 9;
+        container-type: size;
+        position: relative;
+        width: min(100vw, 177.78vh);
+        width: min(100vw, 177.78dvh);
+      }
+
+      .frame {
+        display: flex;
+        flex-direction: column;
+        inset: 0;
+        padding: 5.2cqw 6.6cqw 4.4cqw;
+        position: absolute;
+      }
+
+      /* The dotted field and the violet glow from the homepage's share card. */
+      .dots {
+        background-image: radial-gradient(circle, oklch(1 0 0 / 0.13) 0.09cqw, transparent 0.1cqw);
+        background-size: 1.05cqw 1.05cqw;
+        inset: 0;
+        -webkit-mask-image: radial-gradient(
+          ellipse 62% 70% at var(--dots-x, 78%) var(--dots-y, 42%),
+          #000 0%,
+          transparent 72%
+        );
+        mask-image: radial-gradient(
+          ellipse 62% 70% at var(--dots-x, 78%) var(--dots-y, 42%),
+          #000 0%,
+          transparent 72%
+        );
+        pointer-events: none;
+        position: absolute;
+      }
+
+      .glow {
+        background: radial-gradient(
+          circle,
+          oklch(0.5 0.22 293 / 0.42) 0%,
+          oklch(0.4 0.2 293 / 0.14) 38%,
+          transparent 68%
+        );
+        border-radius: 50%;
+        pointer-events: none;
+        position: absolute;
+      }
+
+      .top {
+        align-items: center;
+        color: var(--muted);
+        display: flex;
+        font-size: 1.15cqw;
+        justify-content: space-between;
+        letter-spacing: 0.01em;
+      }
+
+      .mark {
+        color: var(--text);
+        font-family: var(--mono);
+        font-size: 1.15cqw;
+        font-weight: 600;
+        letter-spacing: 0.08em;
+      }
+
+      .count {
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .body {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        justify-content: center;
+        min-height: 0;
+        position: relative;
+      }
+
+      .eyebrow {
+        color: var(--muted);
+        font-family: var(--mono);
+        font-size: 1.15cqw;
+        letter-spacing: 0.06em;
+        margin: 0 0 1.7cqw;
+        text-transform: uppercase;
+      }
+
+      h1,
+      h2 {
+        font-weight: 700;
+        letter-spacing: -0.035em;
+        margin: 0;
+        text-wrap: balance;
+      }
+
+      h1 {
+        font-size: 7.6cqw;
+        line-height: 0.98;
+      }
+
+      h2 {
+        font-size: 4.7cqw;
+        line-height: 1.04;
+      }
+
+      .lede {
+        color: var(--muted);
+        font-size: 1.85cqw;
+        line-height: 1.45;
+        margin: 2.2cqw 0 0;
+        max-width: 46cqw;
+        text-wrap: pretty;
+      }
+
+      .lede strong {
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      .foot {
+        align-items: center;
+        color: var(--faint);
+        display: flex;
+        font-size: 1.05cqw;
+        gap: 1.4cqw;
+        justify-content: space-between;
+      }
+
+      .foot a,
+      .links a {
+        color: inherit;
+        text-decoration: none;
+      }
+
+      .foot a:hover,
+      .links a:hover {
+        color: var(--text);
+      }
+
+      .split {
+        align-items: center;
+        display: grid;
+        gap: 5cqw;
+        grid-template-columns: 1.05fr 1fr;
+      }
+
+      .chip {
+        align-items: center;
+        background: oklch(0.14 0 0 / 0.9);
+        border: 0.08cqw solid var(--border);
+        border-radius: 99cqw;
+        color: var(--text);
+        display: inline-flex;
+        font-family: var(--mono);
+        font-size: 1.15cqw;
+        gap: 0.7cqw;
+        line-height: 1;
+        padding: 0.75cqw 1.25cqw;
+        white-space: nowrap;
+      }
+
+      .chip::before {
+        background: var(--dot, var(--faint));
+        border-radius: 50%;
+        content: "";
+        height: 0.55cqw;
+        width: 0.55cqw;
+      }
+
+      .chip small {
+        color: var(--faint);
+        font-size: 0.95cqw;
+      }
+
+      .ok {
+        --dot: var(--success);
+      }
+      .warn {
+        --dot: var(--warning);
+      }
+      .bad {
+        --dot: var(--danger);
+      }
+
+      /* Slide 1 */
+      .hero-logo {
+        filter: drop-shadow(0 1.6cqw 3cqw oklch(0.3 0.2 293 / 0.55));
+        height: auto;
+        position: absolute;
+        right: 9cqw;
+        top: 50%;
+        transform: translateY(-54%) rotate(6deg);
+        width: 23cqw;
+      }
+
+      .facts {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.9cqw;
+        margin-top: 3.2cqw;
+      }
+
+      /* Slide 2 */
+      .pile {
+        height: 30cqw;
+        position: relative;
+      }
+
+      .pile .chip {
+        left: var(--x);
+        opacity: var(--o, 1);
+        position: absolute;
+        top: var(--y);
+        transform: rotate(var(--r));
+      }
+
+      .big {
+        font-size: 9.4cqw;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        letter-spacing: -0.05em;
+        line-height: 0.9;
+      }
+
+      .big.dim {
+        color: var(--faint);
+      }
+
+      .tally {
+        display: flex;
+        gap: 4.4cqw;
+      }
+
+      .tally p {
+        margin: 0;
+      }
+
+      .tally b {
+        display: block;
+      }
+
+      .tally span {
+        color: var(--muted);
+        display: block;
+        font-size: 1.25cqw;
+        margin-top: 1.2cqw;
+      }
+
+      /* Slide 3 */
+      .surfaces {
+        display: grid;
+        gap: 1.2cqw;
+      }
+
+      .card {
+        background: var(--surface);
+        border: 0.08cqw solid var(--border);
+        border-radius: 1.2cqw;
+        padding: 1.7cqw 1.9cqw;
+      }
+
+      .card h3 {
+        font-size: 1.55cqw;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        margin: 0 0 0.5cqw;
+      }
+
+      .card p {
+        color: var(--muted);
+        font-size: 1.25cqw;
+        line-height: 1.45;
+        margin: 0;
+      }
+
+      .command {
+        background: oklch(0.08 0 0);
+        border: 0.08cqw solid var(--border);
+        border-radius: 0.9cqw;
+        color: var(--text);
+        font-family: var(--mono);
+        font-size: 1.3cqw;
+        margin-top: 2.6cqw;
+        padding: 1.15cqw 1.5cqw;
+        width: fit-content;
+      }
+
+      .command::before {
+        color: var(--faint);
+        content: "❯ ";
+      }
+
+      .agents {
+        color: var(--faint);
+        font-family: var(--mono);
+        font-size: 1.05cqw;
+        margin-top: 1.6cqw;
+      }
+
+      /* Slide 4 */
+      .numbers {
+        border-top: 0.08cqw solid var(--border);
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        margin-top: 4.4cqw;
+      }
+
+      .number {
+        border-left: 0.08cqw solid var(--border);
+        padding: 2.4cqw 2cqw 0;
+      }
+
+      .number:first-child {
+        border-left: 0;
+        padding-left: 0;
+      }
+
+      .number b {
+        display: block;
+        font-size: 5.2cqw;
+        font-variant-numeric: tabular-nums;
+        font-weight: 700;
+        letter-spacing: -0.045em;
+        line-height: 1;
+      }
+
+      .number p {
+        color: var(--muted);
+        font-size: 1.25cqw;
+        line-height: 1.4;
+        margin: 1.1cqw 0 0;
+      }
+
+      .number small {
+        color: var(--faint);
+        display: block;
+        font-family: var(--mono);
+        font-size: 0.95cqw;
+        margin-top: 0.7cqw;
+      }
+
+      /* Slide 5 */
+      .lanes {
+        display: grid;
+        gap: 1.1cqw;
+      }
+
+      .lane {
+        align-items: center;
+        background: var(--surface);
+        border: 0.08cqw solid var(--border);
+        border-radius: 1.2cqw;
+        display: grid;
+        gap: 1.6cqw;
+        grid-template-columns: 11cqw 1fr;
+        padding: 1.5cqw 1.8cqw;
+      }
+
+      .lane h3 {
+        font-size: 1.4cqw;
+        font-weight: 600;
+        margin: 0;
+      }
+
+      .lane h3 small {
+        color: var(--faint);
+        display: block;
+        font-family: var(--mono);
+        font-size: 0.95cqw;
+        font-weight: 400;
+        margin-top: 0.4cqw;
+      }
+
+      .jobs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6cqw;
+      }
+
+      .jobs .chip {
+        font-size: 0.98cqw;
+        padding: 0.6cqw 0.95cqw;
+      }
+
+      /* Slide 6 */
+      .plan {
+        counter-reset: plan;
+        display: grid;
+        gap: 1.2cqw;
+        grid-template-columns: repeat(3, 1fr);
+        margin-top: 4cqw;
+      }
+
+      .plan .card {
+        counter-increment: plan;
+        padding: 2.1cqw 2.1cqw 2.3cqw;
+      }
+
+      .plan .card::before {
+        color: var(--faint);
+        content: "0" counter(plan);
+        display: block;
+        font-family: var(--mono);
+        font-size: 1.05cqw;
+        margin-bottom: 2.6cqw;
+      }
+
+      .plan .card h3 {
+        font-size: 1.9cqw;
+        letter-spacing: -0.02em;
+        margin-bottom: 0.8cqw;
+      }
+
+      .plan .card p {
+        font-size: 1.3cqw;
+      }
+
+      .note {
+        color: var(--faint);
+        font-size: 1.15cqw;
+        margin: 2.2cqw 0 0;
+      }
+
+      /* Slide 7 */
+      .end {
+        align-items: center;
+        text-align: center;
+      }
+
+      .end img {
+        filter: drop-shadow(0 1.2cqw 2.4cqw oklch(0.3 0.2 293 / 0.55));
+        height: auto;
+        margin-bottom: 2.6cqw;
+        width: 11cqw;
+      }
+
+      .links {
+        color: var(--muted);
+        display: flex;
+        flex-wrap: wrap;
+        font-family: var(--mono);
+        font-size: 1.3cqw;
+        gap: 1cqw 2.6cqw;
+        justify-content: center;
+        margin-top: 3.2cqw;
+      }
+
+      /* Dots on the right edge: where you are, and a way to jump. */
+      .rail {
+        display: flex;
+        flex-direction: column;
+        position: fixed;
+        right: 0;
+        top: 50%;
+        transform: translateY(-50%);
+        z-index: 2;
+      }
+
+      /* The link is the 44 by 24 px target. The dot is drawn inside it. */
+      .rail a {
+        display: grid;
+        height: 24px;
+        place-items: center;
+        width: 44px;
+      }
+
+      .rail a::before {
+        background: oklch(1 0 0 / 0.22);
+        border-radius: 50%;
+        content: "";
+        height: 7px;
+        width: 7px;
+      }
+
+      .rail a[aria-current="true"]::before {
+        background: var(--text);
+        transform: scale(1.35);
+      }
+
+      .rail a:focus-visible {
+        outline-offset: -4px;
+      }
+
+      a:focus-visible {
+        border-radius: 4px;
+        outline: 2px solid var(--text);
+        outline-offset: 3px;
+      }
+
+      /* A phone held upright has no room for a 16:9 stage, so the slides become a page to scroll. */
+      @media (max-width: 760px) and (orientation: portrait) {
+        html {
+          scroll-snap-type: none;
+        }
+
+        .slide {
+          border-bottom: 1px solid var(--border);
+          display: block;
+          height: auto;
+          min-height: 0;
+        }
+
+        .stage {
+          aspect-ratio: auto;
+          container-type: inline-size;
+          width: 100%;
+        }
+
+        .frame {
+          gap: 28px;
+          padding: 28px 22px 32px;
+          position: static;
+        }
+
+        .top,
+        .mark,
+        .eyebrow,
+        .chip,
+        .card p,
+        .number p,
+        .lane h3,
+        .agents,
+        .note,
+        .plan .card p {
+          font-size: 14px;
+        }
+
+        .foot,
+        .chip small,
+        .number small,
+        .lane h3 small,
+        .jobs .chip,
+        .plan .card::before {
+          font-size: 12px;
+        }
+
+        .eyebrow {
+          margin-bottom: 14px;
+        }
+
+        h1 {
+          font-size: 52px;
+        }
+
+        h2 {
+          font-size: 34px;
+        }
+
+        .lede {
+          font-size: 17px;
+          margin-top: 16px;
+          max-width: none;
+        }
+
+        .split,
+        .plan,
+        .numbers {
+          gap: 24px;
+          grid-template-columns: 1fr;
+        }
+
+        .numbers,
+        .plan {
+          margin-top: 28px;
+        }
+
+        .numbers {
+          border-top: 0;
+          gap: 0;
+        }
+
+        .number,
+        .number:first-child {
+          border-left: 0;
+          border-top: 1px solid var(--border);
+          padding: 18px 0;
+        }
+
+        .number b,
+        .big {
+          font-size: 56px;
+        }
+
+        .tally {
+          gap: 28px;
+        }
+
+        .tally span {
+          font-size: 14px;
+          margin-top: 8px;
+        }
+
+        .number p {
+          margin-top: 8px;
+        }
+
+        .number small {
+          margin-top: 6px;
+        }
+
+        .chip {
+          border-width: 1px;
+          gap: 8px;
+          padding: 8px 12px;
+        }
+
+        .chip::before {
+          height: 6px;
+          width: 6px;
+        }
+
+        .jobs .chip {
+          padding: 6px 10px;
+        }
+
+        .facts,
+        .jobs {
+          gap: 8px;
+        }
+
+        .facts {
+          margin-top: 24px;
+        }
+
+        .hero-logo {
+          display: block;
+          margin: 0 0 20px;
+          position: static;
+          transform: rotate(6deg);
+          width: 120px;
+        }
+
+        .pile {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 10px 8px;
+          height: auto;
+        }
+
+        .pile .chip {
+          position: static;
+          transform: rotate(calc(var(--r) * 0.25));
+        }
+
+        .card,
+        .lane {
+          border-radius: 14px;
+          border-width: 1px;
+          padding: 16px 18px;
+        }
+
+        .card h3,
+        .plan .card h3 {
+          font-size: 17px;
+          margin-bottom: 6px;
+        }
+
+        .surfaces,
+        .lanes {
+          gap: 10px;
+        }
+
+        .lane {
+          gap: 12px;
+          grid-template-columns: 1fr;
+        }
+
+        .lane h3 small {
+          display: inline;
+          margin-left: 6px;
+        }
+
+        .command {
+          border-radius: 10px;
+          border-width: 1px;
+          font-size: 13px;
+          margin-top: 20px;
+          max-width: 100%;
+          overflow-x: auto;
+          padding: 12px 14px;
+          white-space: nowrap;
+        }
+
+        .agents {
+          line-height: 1.5;
+          margin-top: 14px;
+        }
+
+        .plan .card::before {
+          margin-bottom: 14px;
+        }
+
+        .note {
+          margin-top: 18px;
+        }
+
+        .end img {
+          margin-bottom: 20px;
+          width: 96px;
+        }
+
+        .links {
+          font-size: 14px;
+          gap: 12px 20px;
+          margin-top: 24px;
+        }
+
+        .foot {
+          flex-wrap: wrap;
+          gap: 6px 14px;
+        }
+
+        .dots {
+          background-image: radial-gradient(circle, oklch(1 0 0 / 0.13) 1px, transparent 1.2px);
+          background-size: 11px 11px;
+        }
+
+        .rail,
+        .glow {
+          display: none;
+        }
+
+        .links a,
+        .foot a {
+          padding: 12px 0;
+        }
+
+        .foot a {
+          margin: -12px 0;
+        }
+      }
+
+      @media (prefers-reduced-motion: no-preference) {
+        html {
+          scroll-behavior: smooth;
+        }
+
+        .rail a::before {
+          transition:
+            background 160ms ease,
+            transform 160ms ease;
+        }
+      }
+
+      /* Print or "Save as PDF" gives one slide per landscape page. */
+      @page {
+        margin: 0;
+        size: 1600px 900px;
+      }
+
+      @media print {
+        html {
+          scroll-snap-type: none;
+        }
+
+        body {
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+        }
+
+        .slide {
+          break-after: page;
+          height: 900px;
+        }
+
+        .stage {
+          width: 1600px;
+        }
+
+        .rail {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <section class="slide" id="s1" aria-label="SERG.TECH">
+        <div class="stage">
+          <div class="dots" style="--dots-x: 76%; --dots-y: 48%"></div>
+          <div class="glow" style="right: 2cqw; top: 6cqw; width: 44cqw; height: 44cqw"></div>
+          <div class="frame">
+            <div class="top">
+              <span class="mark">SERG.TECH</span>
+              <span class="count">01 / 07</span>
+            </div>
+            <div class="body">
+              <img
+                class="hero-logo"
+                src="../skill-studio-logo-512.webp"
+                alt="Skill Studio logo"
+                width="512"
+                height="512"
+              />
+              <p class="eyebrow">Company deck · December 2026</p>
+              <h1>Tools for people<br />who work with<br />coding agents.</h1>
+              <p class="lede">
+                SERG.TECH is Sergiy Dybskiy's software business. Its main product is
+                <strong>Skill Studio</strong>.
+              </p>
+              <div class="facts">
+                <span class="chip ok">Bootstrapped</span>
+                <span class="chip ok">Registered in Ontario, 2023</span>
+                <span class="chip ok">Free and open source</span>
+              </div>
+            </div>
+            <div class="foot">
+              <span>Sergiy Dybskiy · s@serg.tech</span>
+              <a href="https://useskillstudio.com">useskillstudio.com</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" id="s2" aria-label="The problem">
+        <div class="stage">
+          <div class="dots" style="--dots-x: 24%; --dots-y: 55%"></div>
+          <div class="frame">
+            <div class="top">
+              <span class="mark">SERG.TECH</span>
+              <span class="count">02 / 07</span>
+            </div>
+            <div class="body">
+              <div class="split">
+                <div class="pile" aria-hidden="true">
+                  <span class="chip bad" style="--x: 1cqw; --y: 1.5cqw; --r: -11deg"
+                    >release-notes <small>broken link</small></span
+                  >
+                  <span class="chip" style="--x: 19cqw; --y: 0.5cqw; --r: 7deg; --o: 0.75"
+                    >seo-audit <small>unused</small></span
+                  >
+                  <span class="chip warn" style="--x: 7cqw; --y: 6cqw; --r: 5deg"
+                    >figma-handoff <small>update</small></span
+                  >
+                  <span class="chip" style="--x: 24cqw; --y: 6.5cqw; --r: -8deg; --o: 0.7"
+                    >docx <small>unused</small></span
+                  >
+                  <span class="chip" style="--x: 0cqw; --y: 10.5cqw; --r: -4deg; --o: 0.8"
+                    >terraform <small>unused</small></span
+                  >
+                  <span class="chip ok" style="--x: 14cqw; --y: 11cqw; --r: 9deg"
+                    >prepare-videos</span
+                  >
+                  <span class="chip" style="--x: 27cqw; --y: 12cqw; --r: -13deg; --o: 0.6"
+                    >i18n <small>unused</small></span
+                  >
+                  <span class="chip bad" style="--x: 4cqw; --y: 15.5cqw; --r: 8deg"
+                    >api-docs <small>no description</small></span
+                  >
+                  <span class="chip" style="--x: 19cqw; --y: 16.5cqw; --r: -6deg; --o: 0.75"
+                    >storybook <small>2 copies</small></span
+                  >
+                  <span class="chip" style="--x: 0.5cqw; --y: 20.5cqw; --r: -9deg; --o: 0.65"
+                    >excel-reports <small>unused</small></span
+                  >
+                  <span class="chip warn" style="--x: 13cqw; --y: 21.5cqw; --r: 4deg"
+                    >deploy-preview <small>2 copies</small></span
+                  >
+                  <span class="chip" style="--x: 27cqw; --y: 21cqw; --r: 12deg; --o: 0.6"
+                    >k8s-debug <small>unused</small></span
+                  >
+                  <span class="chip" style="--x: 6cqw; --y: 25.5cqw; --r: 6deg; --o: 0.7"
+                    >canvas-design <small>unused</small></span
+                  >
+                  <span class="chip ok" style="--x: 21cqw; --y: 26cqw; --r: -5deg">commit</span>
+                </div>
+                <div>
+                  <p class="eyebrow">The problem</p>
+                  <div class="tally">
+                    <p><b class="big">559</b><span>skills on my Mac</span></p>
+                    <p><b class="big dim">166</b><span>used by an agent in 30 days</span></p>
+                  </div>
+                  <p class="lede" style="margin-top: 2.6cqw">
+                    <strong>Agents collect skills and nobody cleans them up.</strong>
+                    Some are broken, some are copies, and every one takes room in the agent's list.
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div class="foot">
+              <span>Counted with Skill Studio on December 1, 2026</span>
+              <a href="https://useskillstudio.com">useskillstudio.com</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" id="s3" aria-label="The product">
+        <div class="stage">
+          <div class="frame">
+            <div class="top">
+              <span class="mark">SERG.TECH</span>
+              <span class="count">03 / 07</span>
+            </div>
+            <div class="body">
+              <div class="split">
+                <div>
+                  <p class="eyebrow">The product</p>
+                  <h2>Skill Studio fixes your skill issues.</h2>
+                  <p class="lede">
+                    It finds broken, duplicate and unused skills across your agents, then fixes or
+                    parks them, <strong>with Undo.</strong>
+                  </p>
+                  <div class="command">npx skill-studio@latest diagnose</div>
+                  <p class="agents">Claude Code · Codex · Cursor · OpenCode · pi · Grok Build</p>
+                </div>
+                <div class="surfaces">
+                  <div class="card">
+                    <h3>Mac app</h3>
+                    <p>See every skill, where it lives and when an agent last used it.</p>
+                  </div>
+                  <div class="card">
+                    <h3>CLI</h3>
+                    <p>The same checks in a terminal or a script, with JSON output.</p>
+                  </div>
+                  <div class="card">
+                    <h3>MCP server</h3>
+                    <p>Lets the agent tidy its own skills, on your machine.</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="foot">
+              <span>MIT license · macOS 13 or newer</span>
+              <a href="https://github.com/sergical/skill-studio"
+                >github.com/sergical/skill-studio</a
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" id="s4" aria-label="Where it is today">
+        <div class="stage">
+          <div class="frame">
+            <div class="top">
+              <span class="mark">SERG.TECH</span>
+              <span class="count">04 / 07</span>
+            </div>
+            <div class="body">
+              <p class="eyebrow">Where it is today</p>
+              <h2>Early, shipping every week,<br />and people are using it.</h2>
+              <div class="numbers">
+                <div class="number">
+                  <b>2,247</b>
+                  <p>npm downloads in 30 days</p>
+                  <small>Nov 30 to Dec 29, 2026</small>
+                </div>
+                <div class="number">
+                  <b>1,262</b>
+                  <p>downloads of the Mac app</p>
+                  <small>GitHub releases, all time</small>
+                </div>
+                <div class="number">
+                  <b>18</b>
+                  <p>versions published to npm</p>
+                  <small>since Sep 30, 2026</small>
+                </div>
+                <div class="number">
+                  <b>$0</b>
+                  <p>raised, and free to use</p>
+                  <small>bootstrapped</small>
+                </div>
+              </div>
+            </div>
+            <div class="foot">
+              <span>First commit January 2026 · first public build September 2026</span>
+              <a href="https://www.npmjs.com/package/skill-studio"
+                >npmjs.com/package/skill-studio</a
+              >
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" id="s5" aria-label="How it is built">
+        <div class="stage">
+          <div class="dots" style="--dots-x: 80%; --dots-y: 50%"></div>
+          <div class="frame">
+            <div class="top">
+              <span class="mark">SERG.TECH</span>
+              <span class="count">05 / 07</span>
+            </div>
+            <div class="body">
+              <div class="split">
+                <div>
+                  <p class="eyebrow">How it is built</p>
+                  <h2>Built by many agents at once.</h2>
+                  <p class="lede">
+                    Coding agents write, test and review the code in parallel.
+                    <strong>Today they all share three machines</strong>, so one heavy job slows the
+                    rest, and Mac builds can only run on my laptops.
+                  </p>
+                </div>
+                <div class="lanes" aria-label="The three machines today, as an illustration">
+                  <div class="lane">
+                    <h3>Laptop 1<small>Mac</small></h3>
+                    <div class="jobs">
+                      <span class="chip warn">agent</span><span class="chip warn">agent</span
+                      ><span class="chip warn">agent</span><span class="chip bad">Mac build</span
+                      ><span class="chip bad">Rust tests</span>
+                    </div>
+                  </div>
+                  <div class="lane">
+                    <h3>Laptop 2<small>Mac</small></h3>
+                    <div class="jobs">
+                      <span class="chip warn">agent</span><span class="chip warn">agent</span
+                      ><span class="chip bad">Mac build</span
+                      ><span class="chip warn">browser tests</span>
+                    </div>
+                  </div>
+                  <div class="lane">
+                    <h3>Cloud server<small>Linux · 16 vCPU</small></h3>
+                    <div class="jobs">
+                      <span class="chip warn">Rust tests</span
+                      ><span class="chip warn">Rust tests</span><span class="chip">waiting</span
+                      ><span class="chip">waiting</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="foot">
+              <span>Illustration of a busy hour · the Rust suite has about 2,400 tests</span>
+              <a href="https://useskillstudio.com">useskillstudio.com</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" id="s6" aria-label="What Daytona is for">
+        <div class="stage">
+          <div class="frame">
+            <div class="top">
+              <span class="mark">SERG.TECH</span>
+              <span class="count">06 / 07</span>
+            </div>
+            <div class="body">
+              <p class="eyebrow">What Daytona is for</p>
+              <h2>A clean machine for every agent.</h2>
+              <div class="plan">
+                <div class="card">
+                  <h3>A sandbox per agent</h3>
+                  <p>
+                    Each agent builds and tests in its own Linux sandbox, so no job slows another.
+                  </p>
+                </div>
+                <div class="card">
+                  <h3>Macs on demand</h3>
+                  <p>
+                    The Mac app's builds and tests run on a rented Mac and leave the laptops free.
+                  </p>
+                </div>
+                <div class="card">
+                  <h3>Pay for use</h3>
+                  <p>Sandboxes are billed by the second and stop when the job ends.</p>
+                </div>
+              </div>
+              <p class="note">
+                Fully managed, CPU only. This is the plan: none of it runs on Daytona yet.
+              </p>
+            </div>
+            <div class="foot">
+              <span>Daytona Startup Grid application</span>
+              <a href="https://useskillstudio.com">useskillstudio.com</a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="slide" id="s7" aria-label="Contact">
+        <div class="stage">
+          <div class="dots" style="--dots-x: 50%; --dots-y: 40%"></div>
+          <div class="glow" style="left: 33cqw; top: 2cqw; width: 34cqw; height: 34cqw"></div>
+          <div class="frame">
+            <div class="top">
+              <span class="mark">SERG.TECH</span>
+              <span class="count">07 / 07</span>
+            </div>
+            <div class="body end">
+              <img src="../skill-studio-logo-512.webp" alt="" width="512" height="512" />
+              <h1>Thank you.</h1>
+              <div class="links">
+                <a href="mailto:s@serg.tech">s@serg.tech</a>
+                <a href="https://useskillstudio.com">useskillstudio.com</a>
+                <a href="https://github.com/sergical/skill-studio"
+                  >github.com/sergical/skill-studio</a
+                >
+              </div>
+            </div>
+            <div class="foot">
+              <span>Sergiy Dybskiy · Ontario, Canada</span>
+              <span>SERG.TECH</span>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <nav class="rail" aria-label="Slides">
+      <a href="#s1" aria-label="Slide 1"></a>
+      <a href="#s2" aria-label="Slide 2"></a>
+      <a href="#s3" aria-label="Slide 3"></a>
+      <a href="#s4" aria-label="Slide 4"></a>
+      <a href="#s5" aria-label="Slide 5"></a>
+      <a href="#s6" aria-label="Slide 6"></a>
+      <a href="#s7" aria-label="Slide 7"></a>
+    </nav>
+
+    <script>
+      const slides = [...document.querySelectorAll(".slide")];
+      const dots = [...document.querySelectorAll(".rail a")];
+      let current = 0;
+
+      const watcher = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            current = slides.indexOf(entry.target);
+            dots.forEach((dot, index) =>
+              dot.setAttribute("aria-current", String(index === current)),
+            );
+          }
+        },
+        { threshold: 0.6 },
+      );
+      slides.forEach((slide) => watcher.observe(slide));
+
+      const steps = {
+        ArrowRight: 1,
+        ArrowDown: 1,
+        PageDown: 1,
+        " ": 1,
+        ArrowLeft: -1,
+        ArrowUp: -1,
+        PageUp: -1,
+      };
+      addEventListener("keydown", (event) => {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        const step = event.key === " " && event.shiftKey ? -1 : steps[event.key];
+        if (!step) return;
+        const next = slides[current + step];
+        if (!next) return;
+        event.preventDefault();
+        next.scrollIntoView();
+      });
+    </script>
+  </body>
+</html>
