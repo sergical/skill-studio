@@ -248,7 +248,9 @@ fn a_distribute_from_shared_row_from_a_pre_release_build_lists_without_undo() {
         .unwrap();
     store.finish(&id, EventStatus::Done).unwrap();
 
-    let rows = activity_at(&home, &data_root, &app_data, 10, Some("alpha")).unwrap();
+    let rows = activity_at(&home, &data_root, &app_data, 10, Some("alpha"))
+        .unwrap()
+        .events;
     assert_eq!(rows.len(), 1);
     assert!(!rows[0].restorable);
     assert!(restore_event_with_runtime(&store, &home, &data_root, &id, false).is_err());

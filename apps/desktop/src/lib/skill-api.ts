@@ -976,7 +976,14 @@ export async function uninstallPlugin(pluginId: string, harness: string): Promis
  * Lists events newest-first, for the Activity view's History section.
  * Defaults to the last 200 events across every skill.
  */
-export async function listSkillEvents(limit?: number, skill?: string): Promise<SkillEvent[]> {
+export async function listSkillEvents(
+  limit?: number,
+  skill?: string,
+): Promise<{
+  events: SkillEvent[];
+  older_folder: string | null;
+  older_unreadable: boolean;
+}> {
   return callCommand("list_skill_events", { limit, skill });
 }
 
@@ -1208,14 +1215,6 @@ export function onUpdateStatus(cb: (status: UpdateStatus) => void): Promise<() =
  */
 export async function dataFolderStatus(): Promise<string | null> {
   return callCommand("data_folder_status");
-}
-
-/**
- * The history folder the app wrote before it shared one history with the `skill-studio` command,
- * when it holds changes Activity no longer lists. `null` for nearly everyone.
- */
-export async function olderHistoryFolder(): Promise<string | null> {
-  return callCommand("older_history_folder");
 }
 
 /**

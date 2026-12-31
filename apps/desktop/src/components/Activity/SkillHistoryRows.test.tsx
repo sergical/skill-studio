@@ -30,7 +30,7 @@ afterEach(() => {
 it("Reveal in Finder on an Activity row opens that event's backup folder", async () => {
   const revealed: unknown[] = [];
   mockIPC((command, args) => {
-    if (command === "list_skill_events") return [event("install")];
+    if (command === "list_skill_events") return { events: [event("install")] };
     if (command === "open_skill_path") {
       revealed.push(args);
       return;
@@ -45,7 +45,8 @@ it("Reveal in Finder on an Activity row opens that event's backup folder", async
 });
 it("a failed Park row explains unavailable restore without promising Unpark or gives an action for a move that failed", async () => {
   mockIPC((command) => {
-    if (command === "list_skill_events") return [{ ...event("park"), status: "failed" }];
+    if (command === "list_skill_events")
+      return { events: [{ ...event("park"), status: "failed" }] };
     if (command === "open_skill_path") return;
     throw new Error(`Unexpected ${command}`);
   });
