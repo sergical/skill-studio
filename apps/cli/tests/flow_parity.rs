@@ -1187,10 +1187,23 @@ echo "{\"version\":1,\"skills\":{$(cat "$HOME"/lock-* | paste -sd, -)}}" > skill
     let allowed = add("second", listed, true);
     assert_eq!(allowed["data"]["kind"], "installed", "{allowed}");
     assert!(project.join(".agents/skills/second/SKILL.md").exists());
+    assert_eq!(std::fs::read_to_string(&calls).unwrap(), "add\nadd\n");
+
+    // An update fetches from the same source, so it stops the same way.
+    let mcp_project = ("SKILL_STUDIO_PROJECT".into(), project.display().to_string());
+    let args = ["update", "second", "--project-path"];
+    let args = [&args[..], &[project.to_str().unwrap()]].concat();
+    let input = json!({"skills":["second"]});
+    let env = [env[0].clone(), mcp_project.clone()];
+    let stopped = f.raw_with_env(&args, "update", "pack_update", &input, &env);
+    let code = match f.surface {
+        Surface::Cli => &stopped["errors"][0]["code"],
+        Surface::Mcp => &stopped["error"]["code"],
+    };
+    assert_eq!(code, "reported_source", "{stopped}");
     assert_eq!(std::fs::read_to_string(calls).unwrap(), "add\nadd\n");
 
     let args = ["diagnose", "--project", project.to_str().unwrap()];
-    let mcp_project = ("SKILL_STUDIO_PROJECT".into(), project.display().to_string());
     let found = f.raw_with_env(&args, "diagnose", "diagnose", &json!({}), &[mcp_project]);
     let warned: Vec<_> = found["data"]["issues"]
         .as_array()

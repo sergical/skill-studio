@@ -560,9 +560,11 @@ enum Command {
     /// Update skills from where they came from.
     ///
     /// Works for skills that skills.sh or dotagents installed. Skills with
-    /// local edits are skipped. dotagents updates all its skills at once, so
-    /// name all of them or use --all, and one with local edits holds back the
-    /// others. To get your files back, run the undo command that this prints.
+    /// local edits are skipped. A skill from a source on the list of sources
+    /// reported for malware is not updated. dotagents updates all its skills
+    /// at once, so name all of them or use --all, and one with local edits or
+    /// from such a source holds back the others. To get your files back, run
+    /// the undo command that this prints.
     Update {
         /// Skills to update.
         #[arg(value_name = "SKILL")]
@@ -585,6 +587,10 @@ enum Command {
         /// Also update skills with local edits. `undo` puts the edits back.
         #[arg(long, conflicts_with = "method")]
         overwrite_edits: bool,
+        /// Also update skills from a source that is on the list of sources
+        /// reported for malware.
+        #[arg(long)]
+        allow_reported_source: bool,
         /// How the skill was installed. Skill Studio finds this itself. Kept
         /// for old scripts, which name the skill with --skill.
         #[arg(long, hide = true, conflicts_with = "names", value_parser = ["copy", "dotagents", "skills-sh"])]
@@ -1050,6 +1056,10 @@ enum PackCommand {
         /// Also update skills with local edits. `undo` puts the edits back.
         #[arg(long)]
         overwrite_edits: bool,
+        /// Also update skills from a source that is on the list of sources
+        /// reported for malware.
+        #[arg(long)]
+        allow_reported_source: bool,
         #[command(flatten)]
         args: PackWriteArgs,
     },
@@ -1674,6 +1684,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             source_dir,
             dry_run,
             overwrite_edits,
+            allow_reported_source,
             method,
             source,
             ref_pin,
@@ -1691,6 +1702,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                         source_dir,
                         source,
                         ref_pin,
+                        allow_reported_source,
                         json,
                     },
                     time,
@@ -1700,6 +1712,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                         source: None,
                         all,
                         overwrite_edits,
+                        allow_reported_source,
                         args: PackWriteArgs {
                             scope,
                             project_path,
@@ -2444,17 +2457,23 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
     };
     let result = ops::install(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Install, &rt.scope, &ctx, result);
+    let exit = finish_change(&rt, &ctx, &envelope, json, time, receipts_text::installed);
+    say_how_to_allow(json, &envelope.errors);
+    exit
+}
+
+/// After a `reported_source` error, the command that installs or updates
+/// anyway.
+fn say_how_to_allow(json: bool, errors: &[skill_studio_core::error::ErrorEntry]) {
     let reported = |error: &skill_studio_core::error::ErrorEntry| {
         error.code == skill_studio_core::ErrorCode::ReportedSource
     };
-    let exit = finish_change(&rt, &ctx, &envelope, json, time, receipts_text::installed);
-    if !json && envelope.errors.iter().any(reported) {
+    if !json && errors.iter().any(reported) {
         eprintln!(
             "If you are sure it is safe: {}",
             text::rerun_with("--allow-reported-source")
         );
     }
-    exit
 }
 
 fn run_fix(scope: &ScopeArgs, skill: &str, json: bool, time: bool) -> ExitCode {
@@ -2636,6 +2655,7 @@ struct UpdateArgs<'a> {
     source_dir: Option<PathBuf>,
     source: Option<String>,
     ref_pin: Option<String>,
+    allow_reported_source: bool,
     json: bool,
 }
 
@@ -2648,6 +2668,7 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
         source_dir,
         source,
         ref_pin,
+        allow_reported_source,
         json,
     } = args;
     let operation = if skills.len() > 1 {
@@ -2697,14 +2718,17 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
             source: source.clone(),
             ref_pin: ref_pin.clone(),
             expected_folders: None,
+            allow_reported_source,
         })
         .collect();
     if requests.len() == 1 {
         let result = ops::update(&rt, &ctx, &requests[0]);
         let envelope = ResultEnvelope::from_result(Operation::Update, &rt.scope, &ctx, result);
-        return finish_change(&rt, &ctx, &envelope, json, time, |done, view| {
+        let exit = finish_change(&rt, &ctx, &envelope, json, time, |done, view| {
             receipts_text::updated(done, view)
         });
+        say_how_to_allow(json, &envelope.errors);
+        return exit;
     }
     let outcome = ops::update_all(&rt, &ctx, &requests, |_, _| {});
     let envelope = ResultEnvelope::from_result(Operation::UpdateAll, &rt.scope, &ctx, outcome);
@@ -4279,6 +4303,7 @@ fn run_pack_action(action: PackCommand, only: Vec<String>, time: bool) -> ExitCo
         Err(code) => return code,
     };
     let (dry_run, json) = (args.dry_run, args.json);
+    let can_allow = matches!(action, PackCommand::Update { .. });
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result = match action {
         PackCommand::Restore { agents, .. } => agents
@@ -4338,6 +4363,7 @@ fn run_pack_action(action: PackCommand, only: Vec<String>, time: bool) -> ExitCo
             source,
             all,
             overwrite_edits,
+            allow_reported_source,
             ..
         } => ops::pack_update(
             &rt,
@@ -4349,6 +4375,7 @@ fn run_pack_action(action: PackCommand, only: Vec<String>, time: bool) -> ExitCo
                 project_path,
                 dry_run,
                 overwrite_edits,
+                allow_reported_source,
             },
         ),
         PackCommand::Remove { source, .. } => ops::pack_remove(
@@ -4378,14 +4405,18 @@ fn run_pack_action(action: PackCommand, only: Vec<String>, time: bool) -> ExitCo
         }
     };
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-    finish_change(
+    let exit = finish_change(
         &rt,
         &ctx,
         &envelope,
         json,
         time,
         receipts_text::pack_changed,
-    )
+    );
+    if can_allow {
+        say_how_to_allow(json, &envelope.errors);
+    }
+    exit
 }
 
 fn run_pack_export(

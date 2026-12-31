@@ -734,6 +734,7 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
         source: None,
         ref_pin: None,
         expected_folders: None,
+        allow_reported_source: false,
     };
     let requests = [
         request("foo", InstallMethod::Dotagents, RootScope::Global),
@@ -836,6 +837,7 @@ fn an_edit_saved_while_the_app_checks_is_never_approved_unseen() {
         source: None,
         ref_pin: None,
         expected_folders: None,
+        allow_reported_source: false,
     });
     for after in 0.. {
         installed_from_pack(&home, "alpha", &installed);

@@ -4761,6 +4761,7 @@ pub enum UpdatedElsewhere {
 /// not count: it is not the one that has the update.
 fn updated_elsewhere(
     rt: &Runtime,
+    inventory: &Inventory,
     targets: &[crate::skill_update_check::OutdatedTarget],
     found: &BTreeMap<String, (usize, crate::skill_update_check::OutdatedRecord)>,
 ) -> BTreeMap<String, UpdatedElsewhere> {
@@ -4788,7 +4789,9 @@ fn updated_elsewhere(
             .map_or(RootScope::Global, |project| {
                 RootScope::Project(crate::identity::ProjectRef(project))
             });
-        let why = crate::pack_action::cannot_update_reason(rt, method, name, &scope);
+        let why = crate::reported_sources::update_skipped(rt, inventory, method, name, &scope)
+            .map(|(_, why)| why)
+            .or_else(|| crate::pack_action::cannot_update_reason(rt, method, name, &scope));
         elsewhere.extend(why.map(|why| (name.clone(), UpdatedElsewhere::Skipped(why))));
     }
     elsewhere
@@ -4823,6 +4826,7 @@ fn updated_together(
                 source: None,
                 ref_pin: None,
                 expected_folders: None,
+                allow_reported_source: false,
             };
             let folders = crate::ops_update::update_replaced_folders(rt, &request);
             together
@@ -4869,7 +4873,7 @@ fn outdated_body(
         plugin_lookup,
     );
     ctx.checkpoint()?;
-    let updated_elsewhere = updated_elsewhere(rt, &targets, &found);
+    let updated_elsewhere = updated_elsewhere(rt, &inventory, &targets, &found);
     let mut result: BTreeMap<_, _> = found
         .into_iter()
         .map(|(name, (_, record))| (name, record))

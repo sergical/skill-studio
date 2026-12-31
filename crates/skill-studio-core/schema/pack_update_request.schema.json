@@ -42,6 +42,11 @@
       "description": "Also update skills with local edits, which the new files replace.\nUndo puts the edits back.",
       "type": "boolean",
       "default": false
+    },
+    "allow_reported_source": {
+      "description": "Also update skills from a source reported for malware. Set only after\nthe person saw the `reported_source` error and asked to update anyway.",
+      "type": "boolean",
+      "default": false
     }
   }
 }

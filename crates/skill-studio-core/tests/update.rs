@@ -254,6 +254,7 @@ fn cli_request(skill: &str, method: InstallMethod) -> UpdateRequest {
         source: Some(skill.to_string()),
         ref_pin: None,
         expected_folders: None,
+        allow_reported_source: false,
     }
 }
 
@@ -273,6 +274,7 @@ fn copy_request(skill: &str, revision: &str) -> UpdateRequest {
         source: None,
         ref_pin: None,
         expected_folders: None,
+        allow_reported_source: false,
     }
 }
 
@@ -1767,6 +1769,7 @@ fn confirmed_request(rt: &Runtime, skill: &str, method: InstallMethod) -> Update
         .collect();
     UpdateRequest {
         expected_folders: Some(seen),
+        allow_reported_source: false,
         ..request
     }
 }

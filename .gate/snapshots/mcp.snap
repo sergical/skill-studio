@@ -2765,6 +2765,11 @@
           "description": "Update every skill that has a newer version instead.",
           "type": "boolean"
         },
+        "allow_reported_source": {
+          "default": false,
+          "description": "Also update skills from a source reported for malware. Set only after\nthe person saw the `reported_source` error and asked to update anyway.",
+          "type": "boolean"
+        },
         "detail": {
           "default": "default",
           "description": "`full` names every skipped skill, and raises the answer's size limit\nfrom 4 KB to 32 KB.",

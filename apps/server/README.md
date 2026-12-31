@@ -72,7 +72,9 @@ An install that names a listed source installs nothing and says why, until the
 person allows it (`add --allow-reported-source`, or `allow_reported_source` on
 the MCP `add` tool). That check uses no network, so a new entry reaches them
 with the next release. A skill that is already installed from a listed source
-gets a warning (`diagnose` in the CLI and MCP, Warnings in the app).
+gets a warning (`diagnose` in the CLI and MCP, Warnings in the app), and an
+update leaves it as it is: `update <name>` gives the same error, `update --all`
+skips it and says why, and the same flag and field allow it.
 `reported-source.example` is always listed there: it
 shows the warning without naming a real account.
 

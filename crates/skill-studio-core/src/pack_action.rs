@@ -73,6 +73,10 @@ pub struct PackUpdateRequest {
     /// Undo puts the edits back.
     #[serde(default)]
     pub overwrite_edits: bool,
+    /// Also update skills from a source reported for malware. Set only after
+    /// the person saw the `reported_source` error and asked to update anyway.
+    #[serde(default)]
+    pub allow_reported_source: bool,
 }
 
 /// Input for `pack_remove`.
@@ -352,10 +356,18 @@ fn pack_update_with_limit(
         let only_newer = req.all && !req.overwrite_edits;
         let sources = rt.pack_remote.as_deref().map(|remote| {
             if only_newer {
-                pack::Sources::Updates(remote)
+                pack::Sources::Updates(remote, req.allow_reported_source)
             } else {
                 let skills = &req.skills;
-                pack::Sources::MovedPins(remote, pack::Asked { source, skills })
+                let listed = req.allow_reported_source;
+                pack::Sources::MovedPins(
+                    remote,
+                    pack::Asked {
+                        source,
+                        skills,
+                        listed,
+                    },
+                )
             }
         });
         let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
@@ -421,9 +433,23 @@ fn pack_update_with_limit(
                     )),
                     PackKind::Plugin | PackKind::Npm => None,
                 };
-                let unnamed = replaced
-                    .as_ref()
-                    .and_then(|folders| folders.changes_unnamed(&req.skills));
+                let (name, scope) = (&skill.name, &skill.scope);
+                let listed = (!req.allow_reported_source)
+                    .then(|| {
+                        crate::reported_sources::update_skipped(rt, &inventory, method, name, scope)
+                    })
+                    .flatten();
+                if let (Some((own, _)), false) = (&listed, req.all) {
+                    let mut refused = crate::reported_sources::update_refused(*own);
+                    if let Some(path) = &skill.path {
+                        refused = refused.at(path);
+                    }
+                    return Err(refused);
+                }
+                let unnamed = listed.map(|(_, why)| why.to_string()).or_else(|| {
+                    let folders = replaced.as_ref()?;
+                    folders.changes_unnamed(&req.skills)
+                });
                 if let (None, Some(folders), false, InstallMethod::Dotagents) =
                     (&unnamed, &replaced, req.overwrite_edits, method)
                 {
@@ -494,7 +520,7 @@ fn pack_update_with_limit(
             steps.iter().zip(owners.iter().map(|owner| owner.method)),
         )?;
         if !req.dry_run {
-            update_by_scope(rt, ctx, &mut steps, &owners);
+            update_by_scope(rt, ctx, &mut steps, &owners, req.allow_reported_source);
             for step in &mut forks {
                 pull_fork_step(rt, ctx, step);
             }
@@ -726,6 +752,7 @@ impl ReplacedFolders {
             source: None,
             ref_pin: None,
             expected_folders: None,
+            allow_reported_source: false,
         };
         Self::of_request(rt, &request, hashes)
     }
@@ -1196,6 +1223,7 @@ pub fn pack_switch_source(
     req: &PackSwitchSourceRequest,
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackSwitchSource, ctx, || {
+        crate::reported_sources::refuse_reported(Some(&req.to), false)?;
         let base = req.to.split_once('#').map_or(req.to.as_str(), |(base, _)| base);
         if git_url(base).is_none() {
             return Err(CoreError::new(
@@ -1316,6 +1344,7 @@ pub fn pack_switch_source(
                     source: Some(step.source.clone()),
                     ref_pin: None,
                     expected_folders: None,
+                    allow_reported_source: false,
                 };
                 crate::ops_update::update_from_source(rt, ctx, &request, &req.to)
                     .map(|outcome| outcome.event_id)
@@ -1555,7 +1584,13 @@ pub(crate) const FORK_UP_TO_DATE: &str = "the fork already has the latest upstre
 pub(crate) const FORK_NEEDS_RESOLVING: &str =
     "upstream changed the same lines as your edits, so your copy stays as it was";
 
-fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners: &[StepOwner]) {
+fn update_by_scope(
+    rt: &Runtime,
+    ctx: &OpContext,
+    steps: &mut [PackStep],
+    owners: &[StepOwner],
+    allow_reported_source: bool,
+) {
     let mut by_scope: BTreeMap<RootScope, Vec<usize>> = BTreeMap::new();
     for (index, step) in steps.iter().enumerate() {
         if step.state == PackStepState::Planned {
@@ -1573,6 +1608,7 @@ fn update_by_scope(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], owners
                 source: Some(steps[i].source.clone()),
                 ref_pin: owners[i].pin.clone(),
                 expected_folders: Some(owners[i].expected.clone()),
+                allow_reported_source,
             })
             .collect();
         let batch = crate::ops_update::update_all_with_request_index(

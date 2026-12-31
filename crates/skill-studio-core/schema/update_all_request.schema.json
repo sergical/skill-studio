@@ -66,6 +66,11 @@
             "$ref": "#/$defs/ExpectedFolder"
           },
           "default": null
+        },
+        "allow_reported_source": {
+          "description": "Updates a skill from a source reported for malware. Set only after the\nperson saw the `reported_source` error and asked to update anyway.",
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [

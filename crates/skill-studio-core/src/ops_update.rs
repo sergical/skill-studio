@@ -1449,6 +1449,15 @@ fn prepare_update(
         .at(&destination));
     }
     let tree_hash_before = crate::tree_hash::tree_hash(fs, &destination)?;
+    // `pack_switch_source` checks the new source it gives.
+    if from_source.is_none() && !req.allow_reported_source {
+        let (skill, scope) = (&req.skill.0, &req.scope);
+        let listed =
+            crate::reported_sources::update_skipped(rt, &session.fresh, req.method, skill, scope);
+        if let Some((own, _)) = listed {
+            return Err(crate::reported_sources::update_refused(own).at(&destination));
+        }
+    }
 
     // U5: both checks run before `backup_paths`, so a missing source or a
     // spawner-less host build leaves no journal row.

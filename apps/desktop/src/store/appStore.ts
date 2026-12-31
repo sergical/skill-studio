@@ -153,6 +153,7 @@ async function packActionCall(
         all: intent.source === null,
         skills: [],
         overwrite_edits: false,
+        allow_reported_source: false,
         project_path: null,
         dry_run: dryRun,
       });

@@ -128,6 +128,7 @@ pub fn updated_with_unreadable_created_folder(home: &Path) -> EventId {
             source: Some("o/r".into()),
             ref_pin: Some("bbb".into()),
             expected_folders: None,
+            allow_reported_source: false,
         },
     )
     .unwrap()
@@ -401,6 +402,7 @@ pub fn recorded_update(home: &Path) -> (EventId, serde_json::Value) {
             source: Some("skill-studio-trace/fixture".into()),
             ref_pin: None,
             expected_folders: None,
+            allow_reported_source: false,
         },
     )
     .unwrap();

@@ -526,8 +526,10 @@ pub(crate) const CLONE_POOL_SIZE: usize = 8;
 pub(crate) enum Sources<'a> {
     /// Each pack's source, and where a copied pack first came from.
     All(&'a dyn PackRemote),
-    /// Only the packs that `npx skills` or dotagents can update.
-    Updates(&'a dyn PackRemote),
+    /// Only the packs that `npx skills` or dotagents can update. `true`
+    /// also reads a source reported for malware, which an update otherwise
+    /// installs nothing from.
+    Updates(&'a dyn PackRemote, bool),
     /// Only the packs whose commit pin an update of `Asked` moves
     /// ([`crate::dotagents_ledger::update_moves_pin`]).
     MovedPins(&'a dyn PackRemote, Asked<'a>),
@@ -539,6 +541,8 @@ pub(crate) enum Sources<'a> {
 pub(crate) struct Asked<'a> {
     pub source: Option<&'a str>,
     pub skills: &'a [String],
+    /// Also read a source reported for malware.
+    pub listed: bool,
 }
 
 impl Asked<'_> {
@@ -1372,13 +1376,18 @@ fn pack(
     // An update moves these skills' pin to the default branch's newest
     // commit, so that branch is what the pack is compared with.
     let pin_moves = !entries.is_empty() && entries.iter().all(|e| e.pin_moves);
+    let reported = crate::reported_sources::reported(&key.source);
     let (remote, original_remote) = match sources {
         Some(Sources::All(remote)) => (Some(remote), Some(remote)),
-        Some(Sources::Updates(remote)) if updatable => (Some(remote), None),
-        Some(Sources::MovedPins(remote, asked)) if pin_moves && asked.has(&key, &entries) => {
+        Some(Sources::Updates(remote, listed)) if updatable && (listed || !reported) => {
             (Some(remote), None)
         }
-        Some(Sources::Updates(_) | Sources::MovedPins(..)) | None => (None, None),
+        Some(Sources::MovedPins(remote, asked))
+            if pin_moves && asked.has(&key, &entries) && (asked.listed || !reported) =>
+        {
+            (Some(remote), None)
+        }
+        Some(Sources::Updates(..) | Sources::MovedPins(..)) | None => (None, None),
     };
     let git_url = entries.iter().find_map(|e| e.git_url.clone());
     let original_source = original_source(records, &entries);

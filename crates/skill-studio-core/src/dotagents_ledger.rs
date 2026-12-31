@@ -376,6 +376,20 @@ pub fn dotagents_dir(home: &Path, project: Option<&Path>) -> PathBuf {
     }
 }
 
+/// Every source one `dotagents install` in `agents_dir` fetches, with the
+/// skill it is for: each `[[skills]]` row of `agents.toml` (`*` for a
+/// wildcard row), also one added since the last install, and each skill of
+/// `agents.lock`. A file that cannot be read gives no sources.
+pub(crate) fn install_sources(fs: &dyn ScopeFs, agents_dir: &Path) -> Vec<(String, String)> {
+    let manifest = read_toml::<AgentsManifest>(fs, &agents_dir.join("agents.toml"));
+    let lock = read_toml::<AgentsLock>(fs, &agents_dir.join("agents.lock"));
+    let declared = manifest.ok().flatten().unwrap_or_default().skills;
+    let locked = lock.ok().flatten().unwrap_or_default().skills;
+    let declared = declared.into_iter().map(|row| (row.name, row.source));
+    let locked = locked.into_iter().map(|(name, skill)| (name, skill.source));
+    declared.chain(locked).collect()
+}
+
 /// Read `agents.lock` and `agents.toml` from `agents_dir` (normally
 /// `~/.agents`) through `fs` and join them by skill name. Either file
 /// missing yields an empty `Vec`, not an error - most machines have no
