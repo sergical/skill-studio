@@ -38,7 +38,7 @@ fn parse_skill_block(text: &str) -> Option<&str> {
 /// already-parsed `arguments`: `cmd`/`command`, either a plain string, or (for
 /// the 3+ item `["bash", "-c"|"-lc", "<command>", ...]` shape) the third
 /// item; any other array is joined with spaces.
-fn command_from_function_call_args(args: &serde_json::Value) -> Option<String> {
+pub(crate) fn command_from_function_call_args(args: &serde_json::Value) -> Option<String> {
     let value = args.get("cmd").or_else(|| args.get("command"))?;
     if let Some(command) = value.as_str() {
         return Some(command.to_string());
@@ -267,7 +267,7 @@ type JsChars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 /// and `/* */` comments are skipped. A quoted literal ends at a raw newline
 /// (invalid JS, so a quote was misread) and is dropped; an unterminated
 /// template ends the scan.
-fn exec_input_literals(input: &str) -> Vec<String> {
+pub(crate) fn exec_input_literals(input: &str) -> Vec<String> {
     let mut out = Vec::new();
     read_js_code(&mut input.chars().peekable(), &mut out, 0);
     out

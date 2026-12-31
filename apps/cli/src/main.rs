@@ -706,6 +706,9 @@ enum Command {
         /// Newest sessions to read per agent (default 100, at most 500).
         #[arg(long)]
         sessions: Option<usize>,
+        /// Show local PR creation attempts and the skills used before each one.
+        #[arg(long)]
+        actions: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1571,13 +1574,14 @@ fn dispatch(cli: Cli) -> ExitCode {
             view,
             for_project,
             sessions,
+            actions,
             json,
         } => {
             let request = skill_studio_core::skill_sessions::SkillSessionsRequest {
                 project_path: for_project.map(|p| std::fs::canonicalize(&p).unwrap_or(p)),
                 sessions,
             };
-            run_skill_sessions(&scope, &request, &view.into(), json, time)
+            run_skill_sessions(&scope, &request, &view.into(), actions, json, time)
         }
         Command::Listing {
             scope,
@@ -4125,6 +4129,7 @@ fn run_skill_sessions(
     scope: &ScopeArgs,
     request: &skill_studio_core::skill_sessions::SkillSessionsRequest,
     view: &ViewRequest,
+    actions: bool,
     json: bool,
     time: bool,
 ) -> ExitCode {
@@ -4137,6 +4142,21 @@ fn run_skill_sessions(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    if actions {
+        let result = skill_studio_core::skill_sessions::actions::report(&rt, &ctx, request);
+        let envelope =
+            ResultEnvelope::from_result(Operation::SkillSessions, &rt.scope, &ctx, result);
+        return finish_view(
+            &envelope,
+            view,
+            &(request, "actions"),
+            json,
+            time,
+            |envelope| {
+                output::print_data(envelope, view.limit, lists_text::actions_text);
+            },
+        );
+    }
     let result = skill_studio_core::skill_sessions::skill_sessions(&rt, &ctx, request);
     let envelope = ResultEnvelope::from_result(Operation::SkillSessions, &rt.scope, &ctx, result);
     finish_view(&envelope, view, request, json, time, |envelope| {

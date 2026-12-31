@@ -8,6 +8,7 @@
 //! attachment; Codex records it in the `<skills_instructions>` developer
 //! message. `OpenCode` and pi contribute the latest saved guidance on their sessions. See
 //! docs/agent-skill-conventions.md "Skill sessions".
+pub mod actions;
 mod pi_sessions;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -362,37 +363,38 @@ pub fn skill_sessions_filtered(
             let corpus = corpus(rt, &inputs.inventory, facts, &scope, row)?;
             let transcripts_started = clock.monotonic();
             use crate::harness::{registered_harness, SessionListingReader};
-            let (records, sessions) = match registered_harness(facts.id.as_str())
-                .map(|row| row.session_reader)
-            {
-                Some(SessionListingReader::Claude) => {
-                    let sessions = read_claude_sessions(rt, ctx, session_project, since, limit)?;
-                    steps.push(step(clock, "claude_transcripts", transcripts_started));
-                    (SessionRecords::ListingAndUses, sessions)
-                }
-                Some(SessionListingReader::Codex) => {
-                    let sessions = read_codex_sessions(rt, ctx, session_project, since, limit)?;
-                    steps.push(step(clock, "codex_transcripts", transcripts_started));
-                    (SessionRecords::ListingAndUses, sessions)
-                }
-                Some(SessionListingReader::Pi) => (
-                    SessionRecords::SavedGuidance,
-                    pi_sessions::read_pi_sessions(rt, ctx, session_project, since, limit)?,
-                ),
-                Some(SessionListingReader::OpenCode) => {
-                    let sessions = rt.ports.fs.opencode_guidance(
-                        &rt.scope.home.lexical,
-                        rt.scope.raw.opencode_databases.as_deref(),
-                        session_project,
-                        since,
-                        limit,
-                    );
-                    (SessionRecords::SavedGuidance, sessions)
-                }
-                Some(SessionListingReader::UsesOnly) | None => {
-                    (SessionRecords::UsesOnly, Vec::new())
-                }
-            };
+            let (records, sessions) =
+                match registered_harness(facts.id.as_str()).map(|row| row.session_reader) {
+                    Some(SessionListingReader::Claude) => {
+                        let sessions =
+                            read_claude_sessions(rt, ctx, session_project, since, limit, false)?;
+                        steps.push(step(clock, "claude_transcripts", transcripts_started));
+                        (SessionRecords::ListingAndUses, sessions)
+                    }
+                    Some(SessionListingReader::Codex) => {
+                        let sessions =
+                            read_codex_sessions(rt, ctx, session_project, since, limit, false)?;
+                        steps.push(step(clock, "codex_transcripts", transcripts_started));
+                        (SessionRecords::ListingAndUses, sessions)
+                    }
+                    Some(SessionListingReader::Pi) => (
+                        SessionRecords::SavedGuidance,
+                        pi_sessions::read_pi_sessions(rt, ctx, session_project, since, limit)?,
+                    ),
+                    Some(SessionListingReader::OpenCode) => {
+                        let sessions = rt.ports.fs.opencode_guidance(
+                            &rt.scope.home.lexical,
+                            rt.scope.raw.opencode_databases.as_deref(),
+                            session_project,
+                            since,
+                            limit,
+                        );
+                        (SessionRecords::SavedGuidance, sessions)
+                    }
+                    Some(SessionListingReader::UsesOnly) | None => {
+                        (SessionRecords::UsesOnly, Vec::new())
+                    }
+                };
             let built = build_agent(
                 &facts.id,
                 &facts.display_name,
@@ -462,6 +464,8 @@ pub struct ParsedSession {
     pub prompt: Option<String>,
     /// Listing entries in order; `None` when the session recorded none.
     pub listing: Option<Vec<(String, RecordedEntry)>>,
+    /// In-memory call matching, only for the local action report.
+    pub actions: Option<actions::Calls>,
     /// Skill uses.
     pub uses: Vec<SkillInvocation>,
 }
@@ -503,17 +507,9 @@ impl ClaudeSessionParser {
     }
 
     fn line_bytes(&mut self, line: &[u8]) {
-        use crate::skill_uses::claude_code::{
-            COMMAND_MARKER, LOCAL_COMMAND_MARKER, SKILL_MD_MARKER, SKILL_TOOL_MARKER,
-        };
-        let possible_use = [
-            SKILL_TOOL_MARKER,
-            COMMAND_MARKER,
-            SKILL_MD_MARKER,
-            LOCAL_COMMAND_MARKER,
-        ]
-        .iter()
-        .any(|marker| contains_marker(line, marker));
+        let possible_use = crate::skill_uses::claude_code::markers(self.session.actions.is_some())
+            .iter()
+            .any(|marker| contains_marker(line, marker));
         let session = &mut self.session;
         let wanted = (session.at.is_none() && contains_marker(line, "\"timestamp\""))
             || contains_marker(line, "\"skill_listing\"")
@@ -529,6 +525,7 @@ impl ClaudeSessionParser {
                 &mut session.uses,
                 &mut 0,
                 &mut self.commands,
+                session.actions.as_mut(),
             );
         }
         if !wanted {
@@ -601,6 +598,9 @@ impl ClaudeSessionParser {
 
     /// The parsed session.
     pub fn finish(mut self) -> ParsedSession {
+        if let Some(calls) = &mut self.session.actions {
+            calls.filter_uses(|n| self.commands.retained(n));
+        }
         self.commands.finish(&mut self.session.uses);
         self.session.listing = self.recorded.then_some(self.listing);
         self.session
@@ -680,7 +680,13 @@ impl CodexSessionParser {
         .iter()
         .any(|marker| contains_marker(line, marker));
         let session = &mut self.session;
-        let wanted = (session.id.is_none() && contains_marker(line, "\"session_meta\""))
+        let prefix = session.uses.len();
+        let wanted = session.actions.as_ref().is_some_and(|calls| {
+            contains_marker(line, "\"call_id\"")
+                && (calls.waiting()
+                    || contains_marker(line, "pull_request_create")
+                    || contains_marker(line, "gh"))
+        }) || (session.id.is_none() && contains_marker(line, "\"session_meta\""))
             || (session.model.is_none() && contains_marker(line, "\"turn_context\""))
             || (session.listing.is_none() && contains_marker(line, "<skills_instructions>"))
             || (session.prompt.is_none() && contains_marker(line, "\"user_message\""));
@@ -700,6 +706,11 @@ impl CodexSessionParser {
             return;
         };
         let payload = &row["payload"];
+        if row["type"] == "response_item" {
+            if let Some(calls) = &mut session.actions {
+                calls.codex(payload, prefix);
+            }
+        }
         match str_at(&row, &["type"]) {
             Some("session_meta") => {
                 session.id = str_at(payload, &["id"]).map(str::to_string);
@@ -843,6 +854,7 @@ fn read_claude_sessions(
     project: Option<&Path>,
     since: DateTime<Utc>,
     limit: usize,
+    actions: bool,
 ) -> Result<Vec<ParsedSession>, CoreError> {
     let projects = rt.scope.global_root_path(Path::new(".claude/projects"));
     let dirs = match project {
@@ -864,6 +876,7 @@ fn read_claude_sessions(
         ctx.cancel.as_ref(),
         |path| {
             let mut parser = ClaudeSessionParser::default();
+            parser.session.actions = actions.then(actions::Calls::default);
             read_lines(rt, &path, |line| parser.line_bytes(line)).then(|| {
                 let mut session = parser.finish();
                 session.transcript = path;
@@ -928,6 +941,7 @@ fn read_codex_sessions(
     project: Option<&Path>,
     since: DateTime<Utc>,
     limit: usize,
+    actions: bool,
 ) -> Result<Vec<ParsedSession>, CoreError> {
     let files = codex_rollouts(rt);
     let project = project.map(|p| p.to_string_lossy().into_owned());
@@ -940,6 +954,7 @@ fn read_codex_sessions(
         }
         ctx.checkpoint()?;
         let mut parser = CodexSessionParser::default();
+        parser.session.actions = actions.then(actions::Calls::default);
         if !read_lines(rt, &path, |line| parser.line_bytes(line)) {
             continue;
         }

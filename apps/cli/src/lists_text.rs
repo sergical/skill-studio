@@ -23,7 +23,7 @@ use skill_studio_core::ops_invocation::{
 };
 use skill_studio_core::pack::PackReport;
 use skill_studio_core::scope::ScopePathDisplay;
-use skill_studio_core::skill_sessions::{SkillSessionFlag, SkillSessionsReport};
+use skill_studio_core::skill_sessions::{actions, SkillSessionFlag, SkillSessionsReport};
 use skill_studio_core::usage_window::UsageWindow;
 use skill_studio_host::{SkillUsageRow, UsageReport};
 
@@ -800,6 +800,46 @@ fn session_text(row: &HarnessListing, place: &str, view: &View<'_>) -> String {
         table(view.style, &cells),
         more(view.style, shown, differ.len())
     )
+}
+
+pub(super) fn actions_text(report: &actions::Report, view: &View<'_>) -> String {
+    let mut out = format!(
+        "Pull requests: {} confirmed, {} failed, {} unknown.\nLocal sessions modified in the last {} days, up to {} per agent.\n",
+        report.confirmed, report.failed, report.unknown, report.history_days, report.limit_per_agent
+    );
+    let _ = writeln!(out, "{}", report.coverage);
+    for (agent, count) in &report.sessions_read {
+        let _ = writeln!(
+            out,
+            "  {}: {} read",
+            agent_name(agent.as_str()),
+            counted(*count, "session")
+        );
+    }
+    let total = report.attempts.len();
+    let shown = total.min(view.rows());
+    if shown > 0 {
+        let mut rows =
+            vec![["Session", "PR creation", "Skills used before the call"].map(str::to_owned)];
+        for a in &report.attempts[..shown] {
+            rows.push([
+                format!("{} {}", agent_name(a.harness.as_str()), a.session),
+                format!("{:?}", a.status),
+                if a.skills_before.is_empty() {
+                    "None recorded".into()
+                } else {
+                    a.skills_before.join(", ")
+                },
+            ]);
+        }
+        let _ = write!(
+            out,
+            "\n{}{}",
+            table(view.style, &rows),
+            more(view.style, shown, total)
+        );
+    }
+    out
 }
 
 /// `sessions`: what each agent's recent sessions say, then the skills to act

@@ -491,7 +491,7 @@ fn redirects_into_skill_md(command: &str) -> bool {
 
 /// Splits a shell command at each `;`, `&`, `|` and newline outside quotes.
 /// A quote with no partner, such as an apostrophe in a comment, quotes nothing.
-fn shell_segments(command: &str) -> Vec<&str> {
+pub(crate) fn shell_segments(command: &str) -> Vec<&str> {
     let mut segments = Vec::new();
     let (mut start, mut at) = (0, 0);
     while let Some(found) = command[at..].find(['\n', ';', '&', '|', '\'', '"', '\\']) {
