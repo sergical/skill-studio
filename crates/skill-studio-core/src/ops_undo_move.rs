@@ -400,14 +400,16 @@ fn move_back_in(
     session: Option<&mut MutationSession>,
 ) -> Result<MoveBack, CoreError> {
     if is_switch(row) {
-        return Ok(match crate::ops_agent_switch::reverse(rt, ctx, row)? {
-            Some((event, path, switched)) => MoveBack::Switched {
-                event,
-                path,
-                switched: Some(switched),
+        return Ok(
+            match crate::ops_agent_switch::reverse(rt, ctx, row, session)? {
+                Some((event, path, switched)) => MoveBack::Switched {
+                    event,
+                    path,
+                    switched: Some(switched),
+                },
+                None => MoveBack::AlreadyBack,
             },
-            None => MoveBack::AlreadyBack,
-        });
+        );
     }
     let parked = row.kind() == Some(EventKind::Park);
     let to = path_of(row, "to").ok_or_else(|| {

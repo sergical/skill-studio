@@ -1398,6 +1398,51 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     assert_eq!(std::fs::read_link(&link).unwrap(), Path::new(&target));
     restore(&undo);
     assert!(!link.is_symlink());
+
+    // Released switches saved the previous choice. The model and the other
+    // skill were edited later, after the settings journal expired.
+    let name = "older-switch";
+    parkable_skill(&home, name);
+    let off = allocate_id();
+    history
+        .record(
+            &off,
+            &EventDraft {
+                kind: "agent_switch_off".into(),
+                skill: name.into(),
+                harness: Some("claude-code".into()),
+                scope: Some("global".into()),
+                project_path: None,
+                payload: serde_json::json!({
+                    "file": settings,
+                    "skill_md": home.join(UNIVERSAL_ROOT_RELATIVE).join(name).join("SKILL.md"),
+                    "before": "name-only",
+                }),
+                inverse: None,
+                backup_dir: None,
+                restorable: true,
+            },
+        )
+        .unwrap();
+    history.finish(&off, EventStatus::Done).unwrap();
+    let choices = |value: &str| {
+        serde_json::json!({
+            "model": "opus", "skillOverrides": {"other": "off", (name): value}
+        })
+    };
+    std::fs::write(&settings, choices("off").to_string()).unwrap();
+    let read =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&settings).unwrap()).unwrap();
+    apply(&off);
+    assert_eq!(read(), choices("name-only"));
+    let events = activity(
+        &previous,
+        &home,
+        &skill_studio_host::default_data_root(&home),
+        Some(name),
+    );
+    apply(&events[0].id);
+    assert_eq!(read(), choices("off"));
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the
