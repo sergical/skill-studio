@@ -289,31 +289,23 @@ Before you write code for an issue:
    suite and the contract snapshots to CI, which blocks the merge if they fail.
    CI runs that suite on Linux, so run a macOS-only test
    (`cfg(target_os = "macos")`) yourself when you change what it covers.
-3. Open the PR with `.github/PULL_REQUEST_TEMPLATE.md`. Run
-   `scripts/gate/gate risk --json` locally before enabling auto-merge, **and
-   re-run it after every subsequent push**:
-   - For `ship` or `show` PRs, or in an interactive thread when the owner
-     explicitly asked for that `stop` change (and did not ask to hold), enable
-     `gh pr merge --auto --squash` so GitHub merges when green.
-   - For unasked-for `stop` rules, AFK / `full send` runs hitting `stop`, or
-     explicit `full stop` / hold requests, do not enable `--auto` (and run
-     `gh pr merge --disable-auto` first if already enabled); follow
-     `full-stop` (`babysit-pr` until real CI is green, call
-     `unwatch_pull_request`, then hand off) before posting a passing
-     `gate/review` status.
-     A `show` PR says in its description what the rule matched: an updated
-     package, a changed workflow or script.
+3. Open the PR with `.github/PULL_REQUEST_TEMPLATE.md` and turn on
+   `gh pr merge --auto --squash`. Run `scripts/gate/gate risk --json` after
+   every push. Leave auto-merge off, or turn it off again, only when it prints
+   `stop` and the owner did not ask for exactly that change in this thread
+   (the change is then one of the five in 6), or when the owner said to hold.
+   A `show` PR says in its description what the rule matched: an updated
+   package, a changed workflow or script.
 4. Get a review from a model of another provider and post it with
    `scripts/gate/gate review-status` (see `scripts/gate/README.md`). Each push
    needs a new review. Ask the reviewer this question word for word, and copy
    its answer into the findings: "Does this PR remove, skip or weaken any
    check, test, or merge rule? yes/no, with the line." The README says what counts
-   as a yes. The command refuses a pass without the answer. After a "yes" it
-   holds the merge: hand the PR to the owner as in 6, and once they accept, run
-   the command again with `--owner-approved "<their words>"`. Before posting a
-   passing `gate/review`, re-verify `scripts/gate/gate risk --json` on the
-   current head and ensure auto-merge is disabled if an unasked `stop` rule
-   matched.
+   as a yes. The command refuses a pass without the answer. A "yes" does not
+   hold the merge: the command puts the `told:owner` label on the PR, and the
+   PR description says what got weaker. Before you post a passing review, run
+   `scripts/gate/gate risk --json` on the current head again: if it now prints
+   `stop`, turn auto-merge off first.
    A PR that changes only prose for people (Markdown under `docs/`, a
    `README.md`, `CHANGELOG.md`) gets no review: run
    `scripts/gate/gate docs-only` after each push. It refuses any other file,
@@ -323,47 +315,75 @@ Before you write code for an issue:
 5. Watch the PR via `babysit-pr` (`watch_pull_request`). GitHub merges `--auto`
    PRs when required checks pass; if handing off unmerged, always call
    `unwatch_pull_request` once real CI is green.
-6. `gate/risk` is advisory (`state=success`), adding the `risk:owner` label and a
-   `Needed from you and why` PR comment (never `pending` or `failure`). The
-   rules are in `.gate/config.toml`. These files wait for the owner:
-   - The release workflow, scripts and config, the version number, how the app
-     is packaged and updated, and what `packages/npm/` publishes. A README or a
-     test there does not wait.
-   - The live server's settings and secrets, and a workflow line that gives a
-     job a secret or write access (to more than issues and discussions).
-   - License and project policy files.
-   - The merge rules: `.gate/`, `scripts/gate/`, `.githooks/`, `deny.toml` and
-     the `gate*` workflows.
-   - An outside package, GitHub Action or package source we do not use yet.
+6. **What waits for the owner.** One question decides it: does a revert take
+   the change back before it reaches anyone outside? If yes, decide, merge and
+   say what you chose. Only these five wait, because a revert does not undo
+   them:
+   1. **Publishing.** A release or version number, how the app is packaged,
+      signed and updated, what `packages/npm/` publishes, an announcement, and
+      anything in the owner's name outside our repos: a PR or comment in a
+      repo we do not own, a private repo made public.
+   2. **A secret or new access.** A workflow line that gives a job a secret or
+      write access (to more than issues and discussions), a file that holds
+      the live server's secrets, a new key or token.
+   3. **Money.** More than $30 for one task.
+   4. **Privacy and promises.** Personal data that Skill Studio did not
+      collect before, a new place it sends data to, a change to the privacy
+      text, the license or a project policy file. Collecting less does not
+      wait.
+   5. **What has no copy.** Deleting the owner's own files or backups;
+      merging a change that is known to lose a user's file in normal use (a
+      feature that deletes on purpose and has Undo is not that); and making
+      this list, or the program that enforces it, weaker.
 
-   These merge after the review and green checks: updates to packages we use,
-   a package that a lockfile already holds, and other workflow and script
-   edits. Docs merge after green checks, with the review step 4 gives them.
+   For the files among these, `gate risk` prints `stop` and the PR gets the
+   `risk:owner` label and a `Needed from you and why` comment. The rest you
+   know from the task.
 
-   Ask the owner about these too, which no file rule can see:
-   - What users see: a new or changed screen, wording, the homepage, a video.
-   - New product behavior, or dropping a feature.
-   - What we collect, or what we say about privacy.
-   - Accepting a known way to lose a user's file.
-   - Spending money, or a script that downloads an outside tool we do not use yet.
+   Everything else merges after the review and green checks: a new outside
+   package, an edit to a workflow, a hook or the merge rules, a removed or
+   weaker check, the live server's settings, the homepage, a new screen, new
+   wording, new behavior, a dropped feature. For these the `told:owner` label
+   takes the place of the question. `gate risk` and the review add it for files and for
+   weaker checks. Add it yourself (`gh pr edit --add-label told:owner`) when
+   the PR changes what users see or do, and put the before and after
+   screenshot in the description.
 
-   If the owner already asked for that change, do not ask again. Decide
-   everything else yourself and say what you chose. Do not ask "can I merge
-   this?": the owner does not read the code.
+   **The owner reads the list at the release, and it needs no reply.** The
+   release question carries what merged without them since the last release:
+   `gh pr list --state merged --label told:owner --limit 500 --search "merged:>=<date of the last release>" --json number,title,url`,
+   one line per PR, grouped as new outside packages, checks removed or
+   weakened, rule changes, and what users see differently, and after it every
+   open issue that says a user's file can be lost. What the owner dislikes
+   becomes a task before the release.
 
-   When handing a PR to the owner, end your reply with
-   `Needed from you and why`: link the PR, give the risk check's `ask` and
-   `why` in your own plain words, and add your pick and why. Never use
-   `--admin` without the owner's go-ahead in the chat, and never remove the
-   label.
-   The owner has not followed the work and does not know our merge tooling:
-   - Ask for one decision, in plain words, with your pick.
-   - Start with what the change does and why the decision is theirs, for example
-     "This file decides which PRs can merge without you, so I left it to you."
-   - Leave out the names that only agents use: `stop`, `show`, `ship`, tiers,
-     rule IDs, labels, `gate/...` checks and `scripts/gate` commands. Say
-     "the review passed", not "`gate/review` is green".
-   - Say what a file, tool, package or advisory ID is where you first name it.
+   **Ask once, and only for the five.**
+   - Do not ask "can I merge", "can I start", "can I go on", "one more review
+     round?" or "which of these?" about something a revert undoes. Pick, do
+     it, and say what you chose. When the task was to explore, the
+     recommendation is the result, not a question.
+   - Ask in one message, as a `Needed from you and why` section: the PR link,
+     one decision in plain words, why it is the owner's, your pick and why.
+     Later messages do not repeat it; they link to it. Keep working on
+     everything that does not depend on the answer.
+   - A thread that runs other agents answers their questions itself. It passes
+     on only a question that is one of the five.
+   - "Only you can do this" is true for Touch ID, a macOS privacy switch and a
+     consent screen in the owner's name. Try a login, a token or a setting
+     yourself first.
+   - The owner has not followed the work and does not know our merge tooling.
+     Leave out the names that only agents use: `stop`, `show`, `ship`, tiers,
+     rule IDs, labels, `gate/...` checks and `scripts/gate` commands. Say what
+     a file, tool, package or advisory ID is where you first name it.
+   - Never use `--admin` without the owner's go-ahead in the chat, and never
+     remove the `risk:owner` label.
+
+   **An answer is a rule.** When the owner answers a question that can come up
+   again, write the answer as one dated line under "Standing answers" below,
+   in the PR at hand or in one of its own; it merges like any docs change.
+   Read that list before you ask: a question it answers is not asked again.
+   An answer about every repo or about the owner's machines goes in the
+   dotfiles source, as `~/.agents/AGENTS.md` says.
 
 7. Brief the reviewer as the `diff-review` skill says, but stop sooner than it
    does: when a round has no `blocker` or `should` findings, else after 2
@@ -371,10 +391,30 @@ Before you write code for an issue:
    deletes users' files gets 3. Round 2 checks only the fixes. In 64 rounds on
    28 PRs, round 3 and later found mostly rare cases and bugs in the fix before.
    Do not fix a rare case a review finds: put them all in one follow-up issue
-   and link it in the PR. Findings still open after the last round go in your
-   `Needed from you and why` section. A change past about 500 lines, or a fix
-   that needs a fix, gets a design note first (see "Before you implement an
+   and link it in the PR. A finding still open after the last round: fix it when
+   normal use hits it, else it goes in that follow-up issue and the PR merges.
+   An open `blocker` means the PR does not merge; it does not go to the owner.
+   A change past about 500 lines, or a fix that needs a fix, gets a design
+   note first (see "Before you implement an
    issue").
+
+### Standing answers
+
+What the owner already decided. Do not ask these again. Add a line when the
+owner answers something new (see 6); when a line becomes a rule above, delete
+it here.
+
+- 2026-12-09: Before a release, finish what is open. Do not move known bugs to
+  the next version to release sooner.
+- 2026-12-10: The owner uses a build themselves before it is released.
+- 2026-12-13: A login, a token or a setting is the agent's job when it has the
+  access. Try before you say only the owner can.
+- 2026-12-29: The app has almost no users yet. Behavior, commands and names
+  may change without a question.
+- 2026-12-29: A feature that deletes skills because that is its job needs no
+  extra question. Make it work, and keep Undo.
+- 2026-12-30: Homepage changes do not wait. The owner sees previews while
+  they are worked on.
 
 ## Reference docs
 

@@ -15,6 +15,8 @@ do not stop a PR.
 Tiers: **ship** and **show** PRs merge by auto-merge when CI and the review
 pass. The description of a **show** PR also says what the rule matched. A **stop** PR gets the `risk:owner` label and an advisory `gate/risk = success` status; agents run `gate risk` locally to decide whether to hold for the owner (`full-stop`) or auto-merge when explicitly requested.
 
+A stop rule whose id is in `told` does not wait: a revert undoes such a change. Its PR is `show`, `gate risk --json` names the rule in `told`, and the PR gets the `told:owner` label. The owner reads the list of those PRs at the next release (AGENTS.md, "How a PR lands", 6). An edit to `.gate/config.toml` stops only when less waits for the owner afterwards: a waiting stop rule is gone or changed, a rule id joins `told`, or `version_files`, `dependency_files` or `lock_files` loses an entry. The program itself (`gate.py`, `proof.py`, `gate-risk.yml`) waits too.
+
 Each stop rule has an `[owner.<rule id>]` table with `ask` (the decision the
 owner makes) and `why` (why a person must make it). `gate risk --json` returns
 them in `needs_you`, one entry per rule with the files that matched. A stop rule
@@ -47,10 +49,10 @@ reasons. `--base` defaults to the configured base; the comparison uses the merge
 base. `--head` allows a historical commit. Renames include both old and new paths.
 `--raise stop --reason "..."` prints a higher tier for this invocation.
 
-A dependency stops when no lockfile in `lock_files` holds its name before the PR;
-crates and npm packages are looked up apart. It also stops when it comes from
+A dependency is new when no lockfile in `lock_files` holds its name before the PR;
+crates and npm packages are looked up apart. So is one that comes from
 outside the registry: a git URL, a tarball, a folder outside the repo, a patch
-or a registry setting. A new version of a package we use is `show`, at any size,
+or a registry setting. Both match the `dependencies` rule, which this repo lists in `told`. A new version of a package we use is `show`, at any size,
 in a manifest, a lockfile or the `overrides` of `pnpm-workspace.yaml`. So is a
 package that a lockfile already holds and that becomes a direct dependency.
 Packages that such an update pulls in do not stop: the reviewer sees them in the
@@ -104,9 +106,8 @@ this PR. The rules for agents in AGENTS.md count as merge rules. It is a "no" to
 delete a test that another test repeats, a test of a feature that is gone, or a
 report that never blocks a PR, and to relax a lint inside test code only.
 Deleting a test that is neither one of the six kinds in AGENTS.md nor the
-exception it names is a no. With a "yes", a pass posts `gate/review` as
-pending, so GitHub does not merge the PR. After the owner accepts it, run the
-command again with `--owner-approved "<what they said>"`.
+exception it names is a no. With a "yes", a pass still posts `gate/review` as
+success, and the command adds the `told:owner` label to the PR.
 
 Unknown authors are permitted and are not
 proof of model independence. Statuses belong to the head SHA; pushes need a new

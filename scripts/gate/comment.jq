@@ -11,4 +11,4 @@ $marker + "\n## Needed from you and why\n\n"
       + (if .rule == "manual" then ""
          else "\n**Change:** \(.files | names)" end)]
    | join("\n\n"))
-+ "\n\nTell the agent yes or no. After a yes, it merges the PR. If you do not want to be asked about changes like this one, tell it that too."
++ "\n\nTell the agent yes or no. After a yes, it merges the PR. If you do not want to be asked about changes like this one, tell it that too: it writes your answer down, and no agent asks again."
