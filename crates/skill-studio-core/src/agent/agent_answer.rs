@@ -395,7 +395,11 @@ fn with_untrusted_first(untrusted: Vec<String>, body: Value) -> Value {
 /// (`uint32`) and the `x-untrusted` marks are dropped, so a client that
 /// checks answers against it accepts every answer.
 pub fn agent_output_schema<T: AnswerPayload>() -> Map<String, Value> {
-    let mut schema = schemars::schema_for!(T).to_value();
+    let mut schema = schemars::generate::SchemaSettings::default()
+        .for_serialize()
+        .into_generator()
+        .into_root_schema_for::<T>()
+        .to_value();
     strip_for_output(&mut schema);
     let Value::Object(mut root) = schema else {
         return Map::new();
@@ -438,12 +442,42 @@ pub fn agent_output_schema<T: AnswerPayload>() -> Map<String, Value> {
     root
 }
 
+/// Undo the two wrappers schemars adds for `Option<T>` when the field
+/// skips `None`. Keep the field's own description beside the type or ref.
+fn omit_null(field: &mut Value) {
+    let Value::Object(field) = field else { return };
+    if let Some(Value::Array(types)) = field.get("type") {
+        if types.len() == 2 && types[1] == "null" {
+            field.insert("type".into(), types[0].clone());
+        }
+    }
+    if let Some(Value::Array(branches)) = field.get("anyOf") {
+        if branches.len() == 2 && branches[0]["$ref"].is_string() && branches[1]["type"] == "null" {
+            field.insert("$ref".into(), branches[0]["$ref"].clone());
+            field.remove("anyOf");
+        }
+    }
+}
+
 /// Strips one schema node; `properties` and `$defs` are maps of schemas,
 /// so their own keys are field names and stay.
 fn strip_for_output(value: &mut Value) {
     match value {
         Value::Object(map) => {
-            map.remove("required");
+            // In the serialization schema, a field that emits an explicit
+            // null is required. Only omitted fields skip None. Map values
+            // (e.g. a copy's mode by agent) and list items can still be null.
+            let required = map.remove("required").unwrap_or_default();
+            if let Some(Value::Object(fields)) = map.get_mut("properties") {
+                for (name, field) in fields {
+                    if !required
+                        .as_array()
+                        .is_some_and(|keys| keys.iter().any(|key| key == name))
+                    {
+                        omit_null(field);
+                    }
+                }
+            }
             map.remove("x-untrusted");
             if map
                 .get("format")
