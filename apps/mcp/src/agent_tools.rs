@@ -565,7 +565,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Skill usage",
-        description = "Count each installed skill once per local session in the window (default 30 days). Group or filter by skill, agent or project, most used first. Full detail by skill adds triggers. Use include_zero for all counts. sessions: true adds sessions started in the window (OpenCode: last updated), with loads even outside it and possible misses. compare: true gives advice from each agent's uses and listings.",
+        description = "Count each installed skill once per local session in the window (default 30 days). Group or filter by skill, agent or project, most used first. Outside comparisons, full detail adds gaps and per-skill triggers. Use include_zero for all counts. sessions: true adds sessions started in the window (OpenCode: last updated), with loads even outside it and possible misses. compare: true gives advice from each agent's uses and listings.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<UsageAnswer>()
     )]

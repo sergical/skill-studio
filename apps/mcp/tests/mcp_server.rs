@@ -1379,6 +1379,10 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             assert_eq!(description.lines().count(), 2);
         } else if name == "skill_usage" {
             assert_eq!(description.lines().last(), Some(library_rule));
+            // The default snapshot no longer sees this developer-only tool.
+            let expected: serde_json::Value =
+                serde_json::from_str(include_str!("skill_usage.input.json")).unwrap();
+            assert_eq!(serde_json::json!(tool.input_schema), expected);
         } else if name == "scan" {
             assert!(!description.contains("Call this first"));
         }

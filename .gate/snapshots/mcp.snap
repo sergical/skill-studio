@@ -2726,7 +2726,7 @@
         },
         "detail": {
           "default": "default",
-          "description": "`full` adds history gaps and per-skill triggers, up to 32 KB.",
+          "description": "`full` allows 32 KB. Outside `compare`, it adds history gaps and per-skill triggers.",
           "oneOf": [
             {
               "const": "default",

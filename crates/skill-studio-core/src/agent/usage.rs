@@ -66,7 +66,7 @@ pub struct UsageRequest {
     pub cursor: Option<String>,
     /// Row fields to keep; empty keeps every field.
     pub fields: Vec<String>,
-    /// `full` adds history gaps and per-skill triggers, up to 32 KB.
+    /// `full` allows 32 KB. Outside `compare`, it adds history gaps and per-skill triggers.
     pub detail: AnswerDetail,
 }
 

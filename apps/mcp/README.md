@@ -120,10 +120,10 @@ tools keep the schema 1 envelope until later slices replace them.
 - `usage` counts uses by `skill`, `agent` or `project` in the last 30 days
   or a shorter window. For the old `skill_usage` report, pass `detail: "full"`.
   Use `agent` for `harness` and `limit` for the most used skills first.
-  Full skill rows include nonzero `triggers`. Add `include_zero: true` to see
+  Outside comparison mode, full detail lists skipped files or roots in
+  `observations` and nonzero `triggers` on skill rows. Add `include_zero: true` to see
   skills with zero uses. Only `unused: true` confirms non-use.
-  `last_used` looks back 30 days even for shorter windows. Full detail
-  lists skipped files or roots in `observations`. Pass `sessions: true` to
+  `last_used` looks back 30 days even for shorter windows. Pass `sessions: true` to
   include recent sessions. Use `compare: true` for advice based on how
   each agent uses and lists each skill.
 - `history`: changes between `since` and `until` (default 7 days), newest
