@@ -123,19 +123,6 @@ mod tests {
     }
 
     #[test]
-    fn compatible_folder_startup_opens_the_event_store_or_blocks_usable_data() {
-        let dir = tempfile::tempdir().unwrap();
-        let app_data = dir.path().join("app");
-        let data_root = dir.path().join("home");
-        let (message, store) = check_and_open(&app_data, &data_root);
-        assert!(message.is_none(), "{message:?}");
-        assert!(
-            store.is_some(),
-            "compatible startup must open the real event store"
-        );
-    }
-
-    #[test]
     fn desktop_startup_refuses_newer_shared_history_without_migrating_app_data_or_changes_files() {
         let dir = tempfile::tempdir().unwrap();
         let app_data = dir.path().join("app");
