@@ -20,6 +20,7 @@ pub mod gh_cli;
 pub mod github_lookup;
 pub mod github_skill_listing;
 pub mod harness_first_run;
+pub(crate) mod previous_links;
 pub mod served_skills;
 pub mod skill_add_operation;
 pub mod skill_assembly;

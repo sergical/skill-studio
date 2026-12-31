@@ -117,6 +117,11 @@ CREATE TABLE IF NOT EXISTS expired_backups (
     target TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS imported_link_roots (
+    source    TEXT NOT NULL,
+    root_path TEXT NOT NULL,
+    PRIMARY KEY (source, root_path)
+);
 CREATE TABLE IF NOT EXISTS materialized_roots (
     root_path   TEXT PRIMARY KEY,
     harness     TEXT NOT NULL,

@@ -259,3 +259,101 @@ fn a_distribute_from_shared_row_from_a_pre_release_build_lists_without_undo() {
     assert!(store.get(&id).unwrap().unwrap().reverted_by.is_none());
     let _ = std::fs::remove_dir_all(&home);
 }
+
+/// The login shell answer is cached for the process, so each launch needs
+/// a new process with its own HOME. Start with both databases populated.
+#[cfg(target_os = "macos")]
+#[test]
+fn split_folders_keep_their_switches_when_the_mac_history_folder_changes() {
+    use skill_studio_core::ports::{acquire_exclusive, HistoryAccess};
+    use skill_studio_core::testing::golden::ctx;
+    use skill_studio_lib::skills::core_runtime::build_runtime_for_projects_at;
+    use skill_studio_lib::skills::test_support::record_legacy_conversion_and_turn_off;
+    use std::os::unix::fs::symlink;
+
+    if let Ok(step) = std::env::var("TEST_SPLIT_LAUNCH") {
+        let home = std::env::current_dir().unwrap();
+        assert_eq!(dirs::home_dir().unwrap(), home);
+        skill_studio_host::fill_folder_variables_from_login_shell();
+        let data = skill_studio_host::data_root(&home);
+        assert_eq!(data, home.join("new/skill-studio"));
+        let _store = skill_studio_lib::open_event_store_at(&home.join("app"), &data).unwrap();
+        let rt = build_runtime_for_projects_at(&home, &data, vec![], &[]).unwrap();
+        skill_studio_core::ops_materialize::reconcile(&rt, &ctx()).unwrap();
+        let root = home.join(".claude/skills");
+        let guard = acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).unwrap();
+        let mut active = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadWrite)
+            .unwrap()
+            .unwrap();
+        match step.as_str() {
+            "enable" => active
+                .set_converted_skill_off(&guard, &root, "alpha", false)
+                .unwrap(),
+            "remove" => active.unregister_converted_root(&guard, &root).unwrap(),
+            _ => {}
+        }
+        return;
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap();
+    let shared = home.join(".agents/skills");
+    let claude = home.join(".claude/skills");
+    let codex = home.join(".codex/skills");
+    let add = |name: &str| {
+        let dir = shared.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: d\n---\n"),
+        )
+        .unwrap();
+    };
+    add("alpha");
+    let previous = history_db_path(&skill_studio_host::default_data_root(&home));
+    let old = EventStore::open_with_db(&home.join("app"), &previous).unwrap();
+    for (root, agent) in [(&claude, "claude-code"), (&codex, "codex")] {
+        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+        symlink(&shared, root).unwrap();
+        record_legacy_conversion_and_turn_off(&old, root, "alpha", agent).unwrap();
+    }
+    drop(old);
+    let before = std::fs::read(&previous).unwrap();
+    let current = history_db_path(&home.join("new/skill-studio"));
+    let active = EventStore::open_with_db(&home.join("app"), &current).unwrap();
+    active
+        .register_materialized_root(&codex, "codex", &shared, "newer")
+        .unwrap();
+    drop(active);
+    std::fs::write(home.join(".zshenv"), "export XDG_DATA_HOME=$HOME/new\n").unwrap();
+    symlink(shared.join("alpha"), claude.join("alpha")).unwrap();
+    add("beta");
+    let launch = |step: &str| {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("HOME", &home)
+            .env("SHELL", "/bin/zsh")
+            .env("PATH", "/usr/bin:/bin")
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .env("TEST_SPLIT_LAUNCH", step)
+            .current_dir(&home)
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    launch("enable");
+    assert!(!claude.join("alpha").is_symlink());
+    assert!(claude.join("beta").is_symlink());
+    assert!(codex.join("alpha").is_symlink());
+    launch("remove");
+    assert!(claude.join("alpha").is_symlink());
+    add("gamma");
+    launch("restart");
+    assert!(!claude.join("gamma").is_symlink());
+    assert!(codex.join("gamma").is_symlink());
+    assert_eq!(std::fs::read(previous).unwrap(), before);
+}
