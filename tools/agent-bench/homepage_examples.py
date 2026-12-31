@@ -58,7 +58,7 @@ def budget_example(home, cli):
     samples = {}
     for percent in (1, 2):
         raw = subprocess.check_output([cli, "listing", "--home", home, "--claude-context", "1000000",
-                                       "--claude-fraction", str(percent / 100), "--json"],
+                                       "--claude-fraction", str(percent / 100), "--limit", "10000", "--json"],
                                       env=answer_contracts.environment(home), cwd=home)
         listing = next(r for r in json.loads(raw)["data"]["listings"] if r["harness"] == "claude-code")
         states = Counter(e["state"] for e in listing["entries"])

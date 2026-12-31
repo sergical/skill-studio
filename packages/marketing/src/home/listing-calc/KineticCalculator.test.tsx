@@ -39,16 +39,9 @@ it("matches the release listing for the calculator’s example skills", () => {
       sample.states.described,
     );
   }
-  expect(estimateCodex(window, skills).full).toBe(skills);
+  expect(estimateCodex(window, skills).leftOut).toBe(0);
   for (const [cap, sample] of Object.entries(codex.caps)) {
-    const result = estimateCodex(window, skills, Number(cap));
     const states: Record<string, number> = sample.states;
-    expect(result.shortened).toBe(states.truncated ?? 0);
-    expect(result.leftOut).toBe(states.omitted ?? 0);
-    const chars = Object.entries(sample.shown_chars).reduce(
-      (sum, [n, count]) => sum + Number(n) * count,
-      0,
-    );
-    expect(result.kept).toBe(Math.round(chars / skills));
+    expect(estimateCodex(window, skills, Number(cap)).leftOut).toBe(states.omitted ?? 0);
   }
 });

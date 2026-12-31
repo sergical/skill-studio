@@ -7,7 +7,8 @@ import { CopyButton } from "../CopyButton";
 import { siteTokens, siteType } from "../../SiteTheme.stylex";
 import {
   CONTEXT_WINDOWS,
-  ESTIMATE_NOTE,
+  CLAUDE_NOTE,
+  CODEX_NOTE,
   MAX_PROJECT_SKILLS,
   MAX_SKILLS,
   claudeFollowUp,
@@ -104,9 +105,7 @@ export function KineticCalculator() {
   const stateAt = (index: number): DotState => {
     if (index >= calc.total) return "off";
     if (isClaude) return index < calc.claude.described ? "described" : "nameOnly";
-    if (index < calc.codex.full) return "described";
-    if (calc.codex.shortened > 0) return "nameOnly";
-    return index < calc.total - calc.codex.leftOut ? "nameOnly" : "leftOut";
+    return index < kept ? "described" : "leftOut";
   };
 
   const windowLabel = CONTEXT_WINDOWS[calc.windowIndex].label;
@@ -117,7 +116,9 @@ export function KineticCalculator() {
         <div>
           <h2 {...stylex.props(homeSectionStyles.title)}>How many skills fit?</h2>
           <p {...stylex.props(homeSectionStyles.intro)}>
-            Descriptions help your agent pick the right skill.
+            {isClaude
+              ? "Descriptions help your agent pick the right skill."
+              : "Codex picks a skill by its name and path."}
           </p>
         </div>
         <div {...stylex.props(styles.panel)}>
@@ -152,8 +153,8 @@ export function KineticCalculator() {
             <br />
             {isClaude
               ? "keep their description"
-              : calc.codex.full === calc.total
-                ? "fit in full"
+              : calc.codex.leftOut === 0
+                ? "fit in the list"
                 : "stay in the list"}
           </span>
           <span {...stylex.props(styles.budgetTag)}>
@@ -175,20 +176,12 @@ export function KineticCalculator() {
           <ul {...stylex.props(styles.legend)}>
             <li {...stylex.props(styles.legendItem)}>
               <span {...stylex.props(styles.key, styles.described)} />
-              {isClaude ? "Described" : "Full"}
+              {isClaude ? "Described" : "Name and path"}
             </li>
             <li {...stylex.props(styles.legendItem)}>
-              <span {...stylex.props(styles.key, styles.nameOnly)} />
-              {isClaude || (calc.codex.leftOut > 0 && !calc.codex.shortened)
-                ? "Name only"
-                : "Shortened"}
+              <span {...stylex.props(styles.key, isClaude ? styles.nameOnly : styles.leftOut)} />
+              {isClaude ? "Name only" : "Left out"}
             </li>
-            {!isClaude && (
-              <li {...stylex.props(styles.legendItem)}>
-                <span {...stylex.props(styles.key, styles.leftOut)} />
-                Left out
-              </li>
-            )}
             {calc.withProject && (
               <li {...stylex.props(styles.legendItem)}>
                 <span {...stylex.props(styles.key, styles.described, styles.dotProject)} />
@@ -204,7 +197,7 @@ export function KineticCalculator() {
               calc.claude.nameOnly > 0 &&
               claudeFollowUp(calc.claude, calc.contextWindow.tokens)}
           </p>
-          <p {...stylex.props(styles.note)}>{ESTIMATE_NOTE}</p>
+          <p {...stylex.props(styles.note)}>{isClaude ? CLAUDE_NOTE : CODEX_NOTE}</p>
         </div>
         <div {...stylex.props(styles.ctaBar)}>
           <span>Measure your real list</span>
