@@ -51,7 +51,7 @@ pub fn skill_roots(home: &Path, project_paths: &[PathBuf]) -> Vec<SkillRoot> {
     roots.push(SkillRoot {
         label: AgentId::OpenCode.display_name().to_string(),
         project_path: None,
-        path: home.join(".config/opencode/skill"),
+        path: skill_studio_host::agent_path(home, ".config/opencode/skill"),
     });
     roots.push(SkillRoot {
         label: "shared".to_string(),

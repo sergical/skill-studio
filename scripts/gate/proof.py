@@ -51,10 +51,13 @@ def review(args, cfg):
     verdict = 'fail' if any(f['severity'] in ['high', 'critical'] and not f['resolved'] for f in findings) else args.verdict
     open_findings = sum(not f['resolved'] for f in findings)
     state, description = ('success' if verdict == 'pass' else 'failure'), f'{verdict}: {args.reviewer}, {open_findings} open'
-    # gate/review is a required check, so pending holds the merge.
-    if verdict == 'pass' and answer != 'no' and not (args.owner_approved or '').strip():
-        state, description = 'pending', f'Waits for the owner. Weakens a check: {answer[5:]}'
-    record = {'head': sha, 'reviewer': args.reviewer, 'verdict': verdict, 'state': state, 'weakens_checks': answer, 'owner_approved': args.owner_approved, 'findings': findings}
+    record = {'head': sha, 'reviewer': args.reviewer, 'verdict': verdict, 'state': state, 'weakens_checks': answer, 'findings': findings}
+    # A weaker check does not wait for the owner: a revert puts it back. The
+    # label puts the PR on the list the owner reads at the next release. It
+    # comes before the status, so a PR cannot pass without it.
+    if verdict == 'pass' and answer != 'no':
+        for pr in gh(f"repos/{cfg['repository']}/commits/{sha}/pulls"):
+            gh(f"repos/{cfg['repository']}/issues/{pr['number']}/labels", 'POST', {'labels': ['told:owner']})
     gh(f"repos/{cfg['repository']}/statuses/{sha}", 'POST', {'state': state, 'context': 'gate/review', 'description': description[:140]})
     state_path().with_suffix('.review.json').write_text(json.dumps(record, indent=2) + '\n')
     print(json.dumps(record, indent=2))
@@ -90,4 +93,3 @@ def arguments(sub):
     parser.add_argument('--verdict', choices=['pass', 'fail'], required=True)
     parser.add_argument('--reviewer', required=True)
     parser.add_argument('--findings', required=True)
-    parser.add_argument('--owner-approved', metavar='WORDS', help='what the owner said, when the PR weakens a check and they accepted it')

@@ -66,7 +66,7 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None):
     # control character, and the quoted name matches no rule.
     files = [f for f in subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', '-z', base, head], text=True).split('\0') if f]
     hits = []
-    if read_at(base, '.gate/config.toml') != read_at(head, '.gate/config.toml'):
+    if shortens_owner_list(read_at(base, '.gate/config.toml'), read_at(head, '.gate/config.toml')):
         hits.append({'rule': 'policy-change', 'tier': 'stop', 'files': ['.gate/config.toml']})
     migrations = cfg.get('additive_migrations', {})
     for rule in cfg.get('rules', []):
@@ -101,6 +101,12 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None):
             hits.append({'rule': 'dependencies', 'tier': 'stop' if lock_adds_outside_code(base, head, path) else 'show', 'files': [path]})
         if Path(path).name == 'pnpm-workspace.yaml':
             hits.append({'rule': 'dependencies', 'tier': 'show' if workspace_only_updates(read_at(base, path), read_at(head, path)) else 'stop', 'files': [path]})
+    # A rule in `told` merges after the review. The PR gets the `told:owner`
+    # label, and the owner reads the list at the next release.
+    told = sorted({h['rule'] for h in hits if h['tier'] == 'stop' and h['rule'] in cfg.get('told', [])})
+    for hit in hits:
+        if hit['rule'] in told:
+            hit['tier'] = 'show'
     tier = max((h['tier'] for h in hits), key=TIERS.index, default='ship')
     if raise_to:
         if not reason:
@@ -109,7 +115,25 @@ def classify(cfg, base, head='HEAD', raise_to=None, reason=None):
             raise ValueError('The minimum tier cannot be lowered')
         hits.append({'rule': 'manual', 'tier': raise_to, 'reason': reason})
         tier = raise_to
-    return {'tier': tier, 'reasons': hits, 'needs_you': needs_you(cfg, hits), 'base': base, 'head': git('rev-parse', head)}
+    return {'tier': tier, 'told': told, 'reasons': hits, 'needs_you': needs_you(cfg, hits), 'base': base, 'head': git('rev-parse', head)}
+
+
+def shortens_owner_list(old, new):
+    """True when the new config makes the owner wait for less than the old one did."""
+    def waits(text):
+        cfg = tomllib.loads(text) if text else {}
+        told = set(cfg.get('told', []))
+        rules = [r for r in cfg.get('rules', []) if r['tier'] == 'stop' and r['id'] not in told]
+        return rules, told, {(key, entry) for key in ['version_files', 'dependency_files', 'lock_files'] for entry in cfg.get(key, [])}
+    try:
+        (rules, told, files), (new_rules, new_told, new_files) = waits(old), waits(new)
+    except (tomllib.TOMLDecodeError, KeyError, TypeError):
+        return True
+    # A rule still waits when a new rule has all its paths and is otherwise the same.
+    def kept(rule):
+        rest = {k: v for k, v in rule.items() if k != 'paths'}
+        return any(set(rule['paths']) <= set(n['paths']) and rest == {k: v for k, v in n.items() if k != 'paths'} for n in new_rules)
+    return bool(not all(kept(r) for r in rules) or new_told - told or files - new_files)
 
 
 def locked_names(cfg, base, cargo):

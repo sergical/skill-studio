@@ -13,7 +13,7 @@ class ProofTests(GitRepoFixture, unittest.TestCase):
         path = Path('findings.json')
         sha = self.git('rev-parse', 'HEAD')
         path.write_text(json.dumps({'head': sha, 'weakens_checks': 'no', 'findings': [{'severity': 'high', 'resolved': False}]}))
-        args = argparse.Namespace(findings=str(path), verdict='pass', reviewer='review-model', owner_approved=None)
+        args = argparse.Namespace(findings=str(path), verdict='pass', reviewer='review-model')
         proof.state_path().write_text(json.dumps({'author_model': 'author-model'}))
         with patch.object(proof, 'gh') as api:
             proof.review(args, {'repository': 'example/repo'})
@@ -44,20 +44,18 @@ class ProofTests(GitRepoFixture, unittest.TestCase):
             api.assert_not_called()
             self.git('reset', '-q', '--hard', 'HEAD~2')
 
-    def test_a_passing_review_says_if_a_check_gets_weaker_and_yes_waits_for_the_owner(self):
+    def test_a_passing_review_says_if_a_check_gets_weaker_and_yes_labels_the_pr_for_the_owner(self):
         path, sha = Path('findings.json'), self.git('rev-parse', 'HEAD')
 
-        def post(answer, owner=None):
+        def post(answer):
             path.write_text(json.dumps({'head': sha, 'findings': [], **answer}))
-            args = argparse.Namespace(findings=str(path), verdict='pass', reviewer='review-model', owner_approved=owner)
-            with patch.object(proof, 'gh') as api:
+            args = argparse.Namespace(findings=str(path), verdict='pass', reviewer='review-model')
+            with patch.object(proof, 'gh', return_value=[{'number': 7}]) as api:
                 proof.review(args, {'repository': 'example/repo'})
-            return api.call_args.args[2]['state']
+            return api.call_args_list[-1].args[2]['state'], [c.args[0] for c in api.call_args_list[:-1]]
         for answer in [{}, {'weakens_checks': 'yes'}, {'weakens_checks': 'maybe'}, {'weakens_checks': 'yes: removes tests'}, {'weakens_checks': 'yes: web.yml:12-14'}]:
             with self.assertRaisesRegex(ValueError, 'remove, skip or weaken'):
                 post(answer)
         weaker = {'weakens_checks': 'yes: .github/workflows/web.yml:12 stops running the browser tests'}
-        self.assertEqual(post({'weakens_checks': 'no'}), 'success')
-        self.assertEqual(post(weaker), 'pending')
-        self.assertEqual(post(weaker, owner=' '), 'pending')
-        self.assertEqual(post(weaker, owner='yes, drop them'), 'success')
+        self.assertEqual(post({'weakens_checks': 'no'}), ('success', []))
+        self.assertEqual(post(weaker), ('success', [f'repos/example/repo/commits/{sha}/pulls', 'repos/example/repo/issues/7/labels']))

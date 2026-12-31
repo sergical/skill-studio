@@ -28,16 +28,11 @@ use crate::fs::RealFs;
 use crate::opencode_db::{open_opencode_database, opencode_data_dir, opencode_databases};
 
 /// Codex's own directory: `$CODEX_HOME` when set to a non-empty value, else
-/// `<home>/.codex`. This is the one place that resolves `CODEX_HOME` - the
-/// core crate never does (`docs/agent-skill-conventions.md`, "Resolved by
-/// the docs on 2026-09-16": "`CODEX_HOME` overrides `~/.codex` for config,
-/// sessions, and the `SQLite` state; every Codex path in the app must honour
-/// it").
+/// `<home>/.codex` (`docs/agent-skill-conventions.md`, "`CODEX_HOME`
+/// overrides `~/.codex` for config, sessions, and the `SQLite` state; every
+/// Codex path in the app must honour it"). [`agent_home`] answers.
 pub fn codex_home(home: &Path) -> PathBuf {
-    match crate::opencode_db::agent_env_var("CODEX_HOME") {
-        Some(value) if !value.is_empty() => without_parent_steps(value.into()),
-        _ => home.join(".codex"),
-    }
+    agent_home(home, ".codex")
 }
 
 /// `path` with each `..` resolved: the scope drops an agent folder spelled
@@ -63,22 +58,50 @@ fn parent_steps_folded(path: &Path) -> PathBuf {
     })
 }
 
+/// `OpenCode`'s config folder by its default path under the home.
+const OPENCODE_CONFIG_ROOT: &str = ".config/opencode";
+
+/// The agent folders an environment variable can move, by their default path
+/// under the home.
+const MOVABLE_AGENT_HOMES: [&str; 5] = [
+    ".claude",
+    ".pi/agent",
+    ".grok",
+    ".codex",
+    OPENCODE_CONFIG_ROOT,
+];
+
+/// Where an environment variable moved the folder whose default place is
+/// `<home>/<relative>`; `None` when nothing moves it. The one place that
+/// answers this: the scan and the installers get it through
+/// [`resolve_agent_homes`], and the desktop's watch through [`agent_path`],
+/// so they cannot name different folders. A fixture, or a home other than
+/// `$HOME` (a `--home` folder, a test's home), ignores the variables.
 fn agent_home_override(home: &Path, relative: &str) -> Option<PathBuf> {
     if std::env::var_os("SKILL_STUDIO_FIXTURE").is_some()
         || std::env::var_os("HOME").as_deref().map(Path::new) != Some(home)
     {
         return None;
     }
-    let variable = match relative {
-        ".claude" => "CLAUDE_CONFIG_DIR",
-        ".pi/agent" => "PI_CODING_AGENT_DIR",
-        ".grok" => "GROK_HOME",
-        skill_studio_core::pack::SKILLS_CLI_STATE_ROOT => "XDG_STATE_HOME",
-        skill_studio_core::scope::COPILOT_HOME_ROOT => "COPILOT_HOME",
+    let moved = |variable: &str| {
+        let folder = crate::opencode_db::agent_env_var(variable).filter(|v| !v.is_empty())?;
+        Some(PathBuf::from(folder))
+    };
+    let path = match relative {
+        ".claude" => moved("CLAUDE_CONFIG_DIR")?,
+        ".pi/agent" => moved("PI_CODING_AGENT_DIR")?,
+        ".grok" => moved("GROK_HOME")?,
+        ".codex" => moved("CODEX_HOME")?,
+        // `Flag.OPENCODE_CONFIG_DIR ?? Path.config` in `OpenCode`'s
+        // `packages/core/src/global.ts`; see [`opencode_config_dir`].
+        OPENCODE_CONFIG_ROOT => match moved("OPENCODE_CONFIG_DIR") {
+            Some(folder) => folder,
+            None => moved("XDG_CONFIG_HOME")?.join("opencode"),
+        },
+        skill_studio_core::pack::SKILLS_CLI_STATE_ROOT => moved("XDG_STATE_HOME")?,
+        skill_studio_core::scope::COPILOT_HOME_ROOT => moved("COPILOT_HOME")?,
         _ => return None,
     };
-    let path =
-        PathBuf::from(crate::opencode_db::agent_env_var(variable).filter(|v| !v.is_empty())?);
     if relative == skill_studio_core::pack::SKILLS_CLI_STATE_ROOT {
         return Some(parent_steps_folded(&path.join("skills")));
     }
@@ -109,13 +132,15 @@ pub fn agent_home(home: &Path, relative: &str) -> PathBuf {
     agent_home_override(home, relative).unwrap_or_else(|| home.join(relative))
 }
 
-/// Resolve a global agent path, including Claude's separate global MCP file.
+/// Where `<home>/<relative>` is on this machine: under the folder a variable
+/// moved when `relative` lies in an agent's folder, including Claude's
+/// separate global MCP file.
 pub fn agent_path(home: &Path, relative: &str) -> PathBuf {
     if relative == ".claude.json" {
         return agent_home_override(home, ".claude")
             .map_or_else(|| home.join(relative), |root| root.join(relative));
     }
-    for prefix in [".claude", ".pi/agent", ".grok"] {
+    for prefix in MOVABLE_AGENT_HOMES {
         if let Ok(rest) = Path::new(relative).strip_prefix(prefix) {
             return agent_home(home, prefix).join(rest);
         }
@@ -123,7 +148,9 @@ pub fn agent_path(home: &Path, relative: &str) -> PathBuf {
     home.join(relative)
 }
 
-/// Bind live agent roots once before the core normalizes the scope.
+/// Bind every agent root of a live scope once, before the core normalizes
+/// it. Each adapter builds its live scope through here, so the CLI, the MCP
+/// server and the app read and write the same folders.
 pub fn resolve_agent_homes(
     mut scope: skill_studio_core::RuntimeScope,
 ) -> skill_studio_core::RuntimeScope {
@@ -136,6 +163,8 @@ pub fn resolve_agent_homes(
         {
             scope.opencode_databases = Some(opencode_databases(&scope.home_root));
         }
+        scope.codex_home = Some(codex_home(&scope.home_root));
+        scope.opencode_config_root = Some(opencode_config_dir(&scope.home_root));
         for relative in [
             ".claude",
             ".pi/agent",
@@ -470,40 +499,24 @@ fn cursor_workspace_folder(path: &Path) -> Option<PathBuf> {
     url::Url::parse(folder).ok()?.to_file_path().ok()
 }
 
-/// `OpenCode`'s config directory (holds `opencode.json`/`opencode.jsonc`) for
-/// the real user home: `OPENCODE_CONFIG_DIR` overrides it outright;
-/// otherwise `$XDG_CONFIG_HOME/opencode`, or `<home>/.config/opencode` when
+/// `OpenCode`'s config directory (holds `opencode.json`/`opencode.jsonc`):
+/// `OPENCODE_CONFIG_DIR` overrides it outright; otherwise
+/// `$XDG_CONFIG_HOME/opencode`, or `<home>/.config/opencode` when
 /// `XDG_CONFIG_HOME` is unset. Matches `packages/core/src/global.ts`
 /// (`anomalyco/opencode`, commit `83452558f70207ddaeaffce68b36ebac77019fae`
 /// on `dev`): `Flag.OPENCODE_CONFIG_DIR ?? Path.config`, where `Path.config`
 /// joins the `xdg-basedir` package's `xdgConfig` (falls back to `~/.config`)
-/// with `"opencode"`.
-///
-/// Use this only when `home` is the real user home. A fixture or explicit
-/// `--home` scope must use [`opencode_config_dir_under`] instead, or a
-/// harness scan silently reads/writes the real user's `OpenCode` config when
-/// `XDG_CONFIG_HOME`/`OPENCODE_CONFIG_DIR` happen to be set.
+/// with `"opencode"`. [`agent_home`] answers, so a fixture or a `--home` that
+/// is not the person's own home stays under the given root.
 pub fn opencode_config_dir(home: &Path) -> PathBuf {
-    if let Some(dir) = crate::opencode_db::agent_env_var("OPENCODE_CONFIG_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
-    }
-    match crate::opencode_db::agent_env_var("XDG_CONFIG_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("opencode"),
-        _ => home.join(".config").join("opencode"),
-    }
+    agent_home(home, OPENCODE_CONFIG_ROOT)
 }
 
 /// `OpenCode`'s config directory under an arbitrary `root`, ignoring
 /// `XDG_CONFIG_HOME`/`OPENCODE_CONFIG_DIR` entirely: always `<root>/.config/opencode`.
-///
-/// Use this for fixture scopes and any explicit `--home`/`--fixture`
-/// constructor, where the resolved path must stay under the given root no
-/// matter what the ambient environment has set. Use [`opencode_config_dir`]
-/// only for the real user home.
+/// For a scope built for an explicit `--home` or a fixture.
 pub fn opencode_config_dir_under(root: &Path) -> PathBuf {
-    root.join(".config").join("opencode")
+    root.join(OPENCODE_CONFIG_ROOT)
 }
 
 /// Project rows read per database, and legacy project files read in total.
