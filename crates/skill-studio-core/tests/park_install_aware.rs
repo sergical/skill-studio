@@ -879,6 +879,7 @@ fn app_update_skips_a_parked_skills_cli_skill() {
             source: None,
             ref_pin: None,
             expected_folders: None,
+            allow_reported_source: false,
         },
     )
     .unwrap_err();

@@ -218,6 +218,7 @@ mod tests {
                     source: None,
                     ref_pin: None,
                     expected_folders: None,
+                    allow_reported_source: false,
                 },
                 (
                     name,
@@ -1450,6 +1451,7 @@ pub(super) fn build_update_request(
                 source: Some(entry.source.clone()),
                 ref_pin,
                 expected_folders: None,
+                allow_reported_source: false,
             })
         }
         super::skill_ownership::LifecycleOwnerKind::SkillsSh => Ok(UpdateRequest {
@@ -1460,6 +1462,7 @@ pub(super) fn build_update_request(
             source: None,
             ref_pin: None,
             expected_folders: None,
+            allow_reported_source: false,
         }),
         super::skill_ownership::LifecycleOwnerKind::Fork => Err(ErrorEntry::new(
             ErrorCode::Unsupported,

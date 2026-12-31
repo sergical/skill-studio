@@ -36,6 +36,10 @@ pub struct UpdateSkillsRequest {
     /// `undo` puts the edits back.
     #[serde(default)]
     pub overwrite_edits: bool,
+    /// Also update skills from a source reported for malware. Set only after
+    /// the person saw the `reported_source` error and asked to update anyway.
+    #[serde(default)]
+    pub allow_reported_source: bool,
     /// `full` names every skipped skill, and raises the answer's size limit
     /// from 4 KB to 32 KB.
     #[serde(default)]
@@ -66,6 +70,7 @@ pub fn update(
             project_path: None,
             dry_run: req.dry_run,
             overwrite_edits: req.overwrite_edits,
+            allow_reported_source: req.allow_reported_source,
         },
     )?;
     let projects: Vec<_> = report

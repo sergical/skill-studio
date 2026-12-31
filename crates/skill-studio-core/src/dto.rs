@@ -1741,6 +1741,10 @@ pub struct UpdateRequest {
     /// compared.
     #[serde(default)]
     pub expected_folders: Option<Vec<ExpectedFolder>>,
+    /// Updates a skill from a source reported for malware. Set only after the
+    /// person saw the `reported_source` error and asked to update anyway.
+    #[serde(default)]
+    pub allow_reported_source: bool,
 }
 
 /// One folder an update replaces, with the tree hash it had when the caller

@@ -2567,6 +2567,11 @@ export interface PackUpdateRequest {
    * Undo puts the edits back.
    */
   overwrite_edits: boolean;
+  /**
+   * Also update skills from a source reported for malware. Set only after
+   * the person saw the `reported_source` error and asked to update anyway.
+   */
+  allow_reported_source: boolean;
 }
 /**
  * Input for `pack_remove`.

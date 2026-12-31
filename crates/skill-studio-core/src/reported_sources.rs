@@ -1,5 +1,5 @@
-//! The sources reported for malware, and the check that stops an install
-//! from one of them.
+//! The sources reported for malware, and the checks that stop an install or
+//! an update from one of them.
 //!
 //! The list is the file the catalog proxy reads
 //! (`apps/server/src/blocked-sources.json`), built into this crate. The check
@@ -9,7 +9,9 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
+use crate::dto::Inventory;
 use crate::error::{CoreError, ErrorCode};
+use crate::identity::RootScope;
 
 /// Always on the list and nobody's: `.example` cannot be registered
 /// (RFC 2606). It shows the warning without naming a real account.
@@ -85,6 +87,38 @@ pub fn refuse_reported(source: Option<&str>, allowed: bool) -> Result<(), CoreEr
         ErrorCode::ReportedSource,
         "This source is on the list of sources reported for malware, so nothing was installed.",
     ))
+}
+
+/// Why an update leaves a skill as it is. A skipped step and `outdated` say
+/// it after the skill's name.
+pub const UPDATE_SKIPPED: &str = "from a source on the list of sources reported for malware";
+
+/// Whether an update of `skill` in `scope` would fetch from a source on the
+/// list: the scan marked a copy of it there, the mark its warning shows.
+pub(crate) fn marked(inventory: &Inventory, skill: &str, scope: &RootScope) -> bool {
+    let copies = inventory
+        .skills
+        .iter()
+        .filter(|found| found.name.0 == skill)
+        .flat_map(|found| &found.deployments);
+    copies
+        .filter(|copy| copy.root.scope == *scope)
+        .any(|copy| copy.reported_source)
+}
+
+/// The answer of an update that the list stopped: of the skill itself
+/// (`own`), or of a dotagents skill whose install also refreshes one from a
+/// source on the list. Like [`refuse_reported`], it names neither the source
+/// nor the skill.
+pub(crate) fn update_refused(own: bool) -> CoreError {
+    CoreError::new(
+        ErrorCode::ReportedSource,
+        if own {
+            "This skill's source is on the list of sources reported for malware, so nothing was updated."
+        } else {
+            "dotagents updates all its skills at once, and one of them is from a source on the list of sources reported for malware, so nothing was updated."
+        },
+    )
 }
 
 #[cfg(test)]

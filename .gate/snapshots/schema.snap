@@ -7394,6 +7394,11 @@
         "description": "Update every installed pack.",
         "type": "boolean"
       },
+      "allow_reported_source": {
+        "default": false,
+        "description": "Also update skills from a source reported for malware. Set only after\nthe person saw the `reported_source` error and asked to update anyway.",
+        "type": "boolean"
+      },
       "dry_run": {
         "default": false,
         "description": "Return the plan and change nothing.",
@@ -10677,6 +10682,11 @@
       "UpdateRequest": {
         "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
         "properties": {
+          "allow_reported_source": {
+            "default": false,
+            "description": "Updates a skill from a source reported for malware. Set only after the\nperson saw the `reported_source` error and asked to update anyway.",
+            "type": "boolean"
+          },
           "expected_folders": {
             "default": null,
             "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
@@ -10920,6 +10930,11 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "description": "Request to refresh one already-installed skill in place, via\n`ops::update`. Reuses [`InstallMethod`]: `Copy` re-stages fresh `files`\nand swaps them in, quarantining the previous tree; `Dotagents`/`SkillsSh`\nre-run the same CLI `install` shelled out to, in place over the existing\ndestination.",
     "properties": {
+      "allow_reported_source": {
+        "default": false,
+        "description": "Updates a skill from a source reported for malware. Set only after the\nperson saw the `reported_source` error and asked to update anyway.",
+        "type": "boolean"
+      },
       "expected_folders": {
         "default": null,
         "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",

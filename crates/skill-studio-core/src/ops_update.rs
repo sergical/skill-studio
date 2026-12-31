@@ -1379,6 +1379,14 @@ fn prepare_update(
         .at(&destination));
     }
     let tree_hash_before = crate::tree_hash::tree_hash(fs, &destination)?;
+    // The scan under this lease marked the copy when its recorded source is on
+    // the list. `pack_switch_source` checks the new source it gives.
+    if from_source.is_none()
+        && !req.allow_reported_source
+        && crate::reported_sources::marked(&session.fresh, &req.skill.0, &req.scope)
+    {
+        return Err(crate::reported_sources::update_refused(true).at(&destination));
+    }
 
     // U5: both checks run before `backup_paths`, so a missing source or a
     // spawner-less host build leaves no journal row.
@@ -1396,6 +1404,17 @@ fn prepare_update(
         InstallMethod::Dotagents => Some(plan_dotagents_update(rt, fs, req)?),
         InstallMethod::Copy | InstallMethod::SkillsSh => None,
     };
+    if let (Some(plan), false) = (&dotagents, req.allow_reported_source) {
+        // One `dotagents install` also fetches every other declared skill.
+        let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &plan.dir);
+        let listed = ledger.into_iter().flatten().find(|entry| {
+            entry.name != req.skill.0 && crate::reported_sources::reported(&entry.source)
+        });
+        if let Some(entry) = listed {
+            let folder = universal_root.join(entry.name);
+            return Err(crate::reported_sources::update_refused(false).at(&folder));
+        }
+    }
     if let Some(plan) = &dotagents {
         on_stage(UpdateStage::DotagentsPlanned(plan));
     }

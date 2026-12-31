@@ -184,8 +184,11 @@ names only).
   their source's latest with the tool that installed them, up to 100 at once.
   `up_to_date` counts the skills with nothing newer, and `skipped` groups the
   ones it left alone by reason. It skips skills with local edits unless
-  `overwrite_edits` is true. `openWorldHint: true`: it asks the sources and
-  runs `npx`.
+  `overwrite_edits` is true. It leaves a skill from a source on the list of
+  sources reported for malware as it is unless `allow_reported_source` is
+  true: named in `skills` or `pack`, the call answers `reported_source`; with
+  `all`, the skill is in `skipped`. `openWorldHint: true`: it asks the sources
+  and runs `npx`.
 - `set_review {skills, date}` sets a review date (`YYYY-MM-DD`), or clears
   it with `none`. `review_set` and `review_clear` remain.
 
