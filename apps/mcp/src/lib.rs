@@ -1221,7 +1221,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Show which installed skills read, run or mention other skills, with the line behind each link and whether it works for every agent that loads the skill. Call it before you remove, park or turn off a skill, and tell the user which skills would stop working. `missing_only` lists only links an agent cannot reach. Writes nothing.",
+        description = "Check skill links per agent and project with source lines. Use missing_only for broken dependencies. Before removing, parking or turning off a skill, check here and tell the user what could break.",
         annotations(read_only_hint = true)
     )]
     async fn skill_links(

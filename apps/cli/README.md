@@ -11,6 +11,10 @@ core, so the CLI, the desktop app, and the MCP server agree.
 `skill-studio --help` lists the commands by what they are for.
 Run `skill-studio <command> --help` for each command's flags.
 
+- `show blue` lists skills known to need or run blue under “Needed by”
+  (`dependents` in JSON). “Mentioned by” (`mentioned_by`) now contains
+  only other references. Check `links blue` for source lines and which
+  agents can follow each link before removing a copy.
 - `park` and `unpark` take up to 100 skill names in one call; `remove`
   takes one. When a name matches more than one copy, the command lists each
   copy's path and id and exits 2; run it again with `--id`. `scan` prints the

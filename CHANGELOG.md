@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- MCP `skill` and CLI `show` separate skills that need or run the named skill (`dependents`) from other mentions (`mentioned_by`), even when its folder is missing and only the installation record remains. Read both fields for all known incoming links.
 - MCP `skill_lists` with full detail names hidden skills, explains why they are hidden and flags conflicting invocation settings. Both CLI and MCP usage comparisons distinguish hidden skills from those left out for lack of space.
 - MCP `history` can check files before Undo with `check_drift: true`. Full detail shows event IDs, restore status and backup paths. Use `since: "1970-01-01"` for all dates. The older `list_events` call now requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Ask MCP `skills` with `status: "review_due"` for overdue skills, review dates, session counts and gaps in the history. The old `review_due` call is available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.

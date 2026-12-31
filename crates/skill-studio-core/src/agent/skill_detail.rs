@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::copy_ref::{copy_ref, looks_like_copy_ref, resolve_copy};
 use crate::agent::skill_facts::{
-    one_skill_facts, skill_mentions, AgentReadInputs, SkillProblem, SkillStatus, UsageState,
+    one_skill_facts, skill_dependents, skill_mentions, AgentReadInputs, SkillProblem, SkillStatus,
+    UsageState,
 };
 use crate::agent::skills_list::skill_source;
 use crate::agent::where_label::ProjectNames;
@@ -91,7 +92,11 @@ pub struct SkillAnswer {
     /// Skills it links to.
     #[schemars(extend("x-untrusted" = true))]
     pub mentions: Vec<String>,
-    /// Skills that link to it.
+    /// Known callers that need or run this skill, by name across all copies.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub dependents: Vec<String>,
+    /// Other skills that only mention or list it.
     #[schemars(extend("x-untrusted" = true))]
     pub mentioned_by: Vec<String>,
     /// The saved review date, YYYY-MM-DD.
@@ -113,6 +118,7 @@ impl AnswerPayload for SkillAnswer {
         ViewList::new("/copies", &["/ref"]),
         ViewList::new("/exceptions", &["/agent", "/project"]),
         ViewList::new("/problems", &["/code", "/copy", "/message"]),
+        ViewList::new("/dependents", &[]),
         ViewList::new("/mentions", &[]),
         ViewList::new("/mentioned_by", &[]),
         ViewList::new("/changes", &["/at", "/kind"]),
@@ -258,20 +264,23 @@ pub fn build_skill_detail(
             edited_since: event.drift == DriftState::Drifted,
         })
         .collect();
-    let Some(skill) = find_skill(inputs, input)? else {
-        let entry = inputs
-            .inventory
-            .lock_only
-            .iter()
-            .find(|e| e.name.0 == input.trim());
-        let row = inputs
-            .library
-            .rows
-            .iter()
-            .find(|row| row.name == input.trim());
+    let skill = find_skill(inputs, input)?;
+    let name = skill.map_or(input.trim(), |s| s.name.0.as_str());
+    let (mentions, mentioned_by) = skill_mentions(inputs.links, name);
+    let dependents = skill_dependents(inputs.links, name);
+    let mentioned_by = mentioned_by
+        .into_iter()
+        .filter(|source| dependents.binary_search(source).is_err())
+        .map(str::to_owned)
+        .collect();
+    let dependents = dependents.into_iter().map(str::to_owned).collect();
+    let mentions = mentions.into_iter().map(str::to_owned).collect();
+    let Some(skill) = skill else {
+        let entry = inputs.inventory.lock_only.iter().find(|e| e.name.0 == name);
+        let row = inputs.library.rows.iter().find(|row| row.name == name);
         let uses = row.map_or(0, |row| row.uses);
         return Ok(SkillAnswer {
-            name: input.trim().to_owned(),
+            name: name.to_owned(),
             description: None,
             source: entry.map(|e| e.source.clone()),
             status: vec![SkillStatus::Missing, SkillStatus::Warning],
@@ -286,8 +295,9 @@ pub fn build_skill_detail(
             copies: Vec::new(),
             exceptions: Vec::new(),
             problems: Vec::new(),
-            mentions: Vec::new(),
-            mentioned_by: Vec::new(),
+            mentions,
+            dependents,
+            mentioned_by,
             review_date: records.review_date.map(|d| d.to_string()),
             changes,
             partial,
@@ -296,7 +306,6 @@ pub fn build_skill_detail(
     };
     let facts = one_skill_facts(inputs, skill);
     let names = ProjectNames::for_inventory(inputs.inventory);
-    let (mentions, mentioned_by) = skill_mentions(inputs.links, &skill.name.0);
     let full = detail == AnswerDetail::Full;
     let copies = skill
         .deployments
@@ -340,8 +349,9 @@ pub fn build_skill_detail(
         copies,
         exceptions: skill.exceptions.clone(),
         problems: facts.problems.clone(),
-        mentions: mentions.into_iter().map(str::to_owned).collect(),
-        mentioned_by: mentioned_by.into_iter().map(str::to_owned).collect(),
+        mentions,
+        dependents,
+        mentioned_by,
         review_date: records.review_date.map(|d| d.to_string()),
         changes,
         partial,

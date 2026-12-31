@@ -46,6 +46,9 @@ pub(super) fn show_text(
     if !skill.mentions.is_empty() {
         row("Mentions", names(&skill.mentions, view));
     }
+    if !skill.dependents.is_empty() {
+        row("Needed by", names(&skill.dependents, view));
+    }
     if !skill.mentioned_by.is_empty() {
         row("Mentioned by", names(&skill.mentioned_by, view));
     }
@@ -291,8 +294,9 @@ fn next(shown: &ShownSkill, view: &View<'_>) -> String {
         (1, _) => row("Turn it off for all agents", "park"),
         _ => row("IDs of its copies, for park --id", "scan --skill"),
     }
-    if !skill.mentions.is_empty() || !skill.mentioned_by.is_empty() {
-        row("Lines that link it to other skills", "links");
+    if !skill.mentions.is_empty() || !skill.mentioned_by.is_empty() || !skill.dependents.is_empty()
+    {
+        row("Check links and source lines by agent", "links");
     }
     if !skill.changes.is_empty() {
         row("Every change", "events --skill");

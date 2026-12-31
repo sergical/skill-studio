@@ -1931,6 +1931,17 @@ fn exercise(flow: &str, surface: Surface) {
 
         "Missing locked skills" => {
             std::fs::write(
+                f.path("gamma"),
+                Fixture::md("gamma", "Read `../missing/SKILL.md` first."),
+            )
+            .unwrap();
+            f.install("optional");
+            std::fs::write(
+                f.path("optional"),
+                Fixture::md("optional", "See also /missing."),
+            )
+            .unwrap();
+            std::fs::write(
                 f.home.path().join(".agents/.skill-lock.json"),
                 br#"{"version":3,"skills":{"missing":{"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"hash","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#,
             )
@@ -1958,6 +1969,18 @@ fn exercise(flow: &str, surface: Surface) {
             );
             assert_eq!(library["data"]["count"], 0, "{library}");
             assert_eq!(library["data"]["missing_on_disk"], 1, "{library}");
+            let shown = f.raw(
+                &["show", "missing"],
+                "skill",
+                "show",
+                &json!({"name":"missing"}),
+            );
+            let skill = match f.surface {
+                Surface::Cli => &shown["data"],
+                Surface::Mcp => &shown,
+            };
+            assert_eq!(skill["dependents"], json!(["gamma"]), "{shown}");
+            assert_eq!(skill["mentioned_by"], json!(["optional"]), "{shown}");
         }
 
         "Usage history" => {
