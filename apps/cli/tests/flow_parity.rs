@@ -954,6 +954,13 @@ esac
         std::fs::write(&git, "#!/bin/sh\ntouch \"$HOME/git-started\"\nexit 1\n").unwrap();
         std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
         let listed = skill_studio_core::reported_sources::EXAMPLE_REPORTED_SOURCE;
+        let backups = || {
+            std::fs::read_dir(home.join(".skill-studio/history/backups"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let original_backups = backups();
         for pinned in [false, true] {
             let mut inverse: Value = serde_json::from_str(&saved).unwrap();
             let record = &mut inverse["fork_owner"]["record"];
@@ -970,8 +977,25 @@ esac
             assert_eq!(refused["errors"][0]["code"], "reported_source", "{refused}");
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
         }
-        std::fs::remove_file(git).unwrap();
+        assert_eq!(backups(), original_backups);
         set_inverse(&saved);
+
+        // Simulate an editor save during the Git comparison, before reinstall.
+        std::fs::write(
+            &git,
+            format!("#!/bin/sh\necho saved >> \"$HOME/.agents/skills/editable/SKILL.md\"\necho '{} HEAD'\n", sha.trim()),
+        )
+        .unwrap();
+        let refused = restore();
+        assert_eq!(refused["errors"][0]["code"], "drift_conflict", "{refused}");
+        assert!(!home.join("reinstalled").exists());
+        assert_eq!(
+            std::fs::read_to_string(f.path("editable")).unwrap(),
+            format!("{edits}saved\n")
+        );
+        assert_eq!(backups(), original_backups);
+        std::fs::remove_file(git).unwrap();
+        std::fs::write(f.path("editable"), &edits).unwrap();
     }
     let restored = restore();
     assert_eq!(restored["status"], "ok", "{restored}");

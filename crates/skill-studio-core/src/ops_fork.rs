@@ -1024,6 +1024,8 @@ impl ForkOwnerUndo {
         rt: &Runtime,
         ctx: &OpContext,
         skill: &SkillName,
+        live: &mut ops::LivePaths<'_>,
+        targets: &[PathBuf],
     ) -> Result<Option<String>, CoreError> {
         self.record
             .needs_owner_change(rt, &skill.0, self.restore_managed, &self.links)?;
@@ -1037,6 +1039,10 @@ impl ForkOwnerUndo {
         let reference = record.declared_ref.as_deref().unwrap_or("HEAD");
         if reference != record.base_commit {
             crate::reported_sources::refuse_reported(Some(&record.repo), false)?;
+            // A save during the Git wait must survive even a forced Restore.
+            for path in targets {
+                live.hex(path)?;
+            }
             // The ref may have moved because a sibling skill changed.
             let spawner = rt
                 .ports
@@ -1094,6 +1100,15 @@ impl ForkOwnerUndo {
                 if current.as_ref() != Some(&base) {
                     pinned = Some(record.base_commit.clone());
                     record.declared_ref.clone_from(&pinned);
+                }
+            }
+            let mut current = ops::LivePaths::new(rt);
+            for path in targets {
+                if current.hex(path)? != live.hex(path)? {
+                    return Err(CoreError::restore_conflict(
+                        "The skill file changed during Undo. Review the latest edit before retrying.",
+                    )
+                    .at(path));
                 }
             }
         }
