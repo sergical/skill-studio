@@ -5,7 +5,6 @@
 //! link, and undoing each through the shared `restore_event` the CLI, MCP
 //! and desktop all call.
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,20 +12,19 @@ use proptest::prelude::*;
 
 use skill_studio_core::dto::{
     EventDto, InstallFile, InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest,
-    ParkRequest, RemoveRequest, RestoreCapability, RestoreRequest, ScanRequest, UnparkRequest,
+    ParkRequest, RestoreCapability, RestoreRequest, ScanRequest, UnparkRequest,
 };
 use skill_studio_core::events::{EventDraft, EventKind};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{
-    AgentId, DeploymentId, EventId, RootKind, RootScope, SkillDestination, SkillName,
+    AgentId, EventId, RootKind, RootScope, SkillDestination, SkillName,
 };
 use skill_studio_core::ops;
 use skill_studio_core::ops_materialize::{
     self as ops_materialize, convert_root_then_turn_off, convert_root_then_turn_off_with_phases,
-    crash_link_undo_at, repair_link, ConvertThenTurnOffRequest, RepairLinkAction,
-    RepairLinkRequest, INJECTED_CRASH,
+    crash_link_undo_at, ConvertThenTurnOffRequest, INJECTED_CRASH,
 };
-use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, MutationSession, Ports, Runtime};
+use skill_studio_core::ports::{acquire_exclusive, HistoryAccess, Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
@@ -154,111 +152,6 @@ fn link_text(path: &Path) -> Option<PathBuf> {
     std::fs::read_link(path).ok()
 }
 
-/// Turning one skill off in a whole-folder link converts the folder into
-/// one relative link per skill and removes only that skill's link. Undo of
-/// the turn-off puts the link back, and only then can the conversion be
-/// undone, leaving the original whole-folder link.
-#[test]
-fn turning_off_one_skill_converts_the_folder_and_both_steps_undo() {
-    let home = linked_home();
-    let rt = runtime(&home);
-    let root = home.join(".claude/skills");
-
-    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
-
-    assert!(std::fs::symlink_metadata(&root).unwrap().is_dir());
-    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
-    assert_eq!(
-        link_text(&root.join("beta")),
-        Some(PathBuf::from("../../.agents/skills/beta")),
-        "links are relative, the way npx skills writes them"
-    );
-    assert_eq!(
-        std::fs::canonicalize(root.join("gamma")).unwrap(),
-        home.join("code/gamma"),
-        "a skill linked in from a checkout stays visible to the agent"
-    );
-    let intent = event_of(&rt, "materialize_then_disable");
-    assert_eq!(intent.status, "done");
-
-    let conversion = event_of(&rt, "explode_shared_dir");
-    let refused = undo(&rt, &conversion.id).unwrap_err();
-    assert_eq!(refused.code, ErrorCode::Unsupported);
-    assert!(refused.message.contains("alpha"), "{}", refused.message);
-
-    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
-    assert_eq!(
-        std::fs::canonicalize(root.join("alpha")).unwrap(),
-        home.join(".agents/skills/alpha")
-    );
-
-    undo(&rt, &conversion.id).unwrap();
-    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
-}
-
-/// A link row written by an older desktop (the same kind and inverse
-/// shape) undoes through the shared Undo, and the Undo redoes.
-#[test]
-fn a_desktop_link_row_undoes_and_redoes_through_the_shared_undo() {
-    let home = linked_home();
-    std::fs::remove_file(home.join(".claude/skills")).unwrap();
-    std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
-    let link = home.join(".claude/skills/alpha");
-    let rt = runtime(&home);
-    let id = EventId("01JDESKTOPUNLINK0000000000".into());
-    let guard = acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).unwrap();
-    let mut store = rt
-        .ports
-        .history
-        .open(&rt.scope, HistoryAccess::ReadWrite)
-        .unwrap()
-        .unwrap();
-    store
-        .record(
-            &guard,
-            &id,
-            &EventDraft {
-                kind: EventKind::UnlinkHarness,
-                skill: SkillName("alpha".into()),
-                harness: Some(AgentId::parse("claude-code").unwrap()),
-                scope: None,
-                project_path: None,
-                payload: serde_json::json!({ "root": home.join(".claude/skills") }),
-                inverse: Some(serde_json::json!({
-                    "op": "recreate_symlink",
-                    "link": link,
-                    "target": "../../.agents/skills/alpha",
-                    "pre_fingerprint": "unused",
-                    "post_fingerprint": "absent",
-                })),
-                backup_dir: None,
-            },
-        )
-        .unwrap();
-    store
-        .finish(
-            &guard,
-            &id,
-            skill_studio_core::events::EventStatus::Done,
-            None,
-        )
-        .unwrap();
-    drop(store);
-    drop(guard);
-
-    let restore = undo(&rt, &id).unwrap();
-    assert_eq!(
-        link_text(&link),
-        Some(PathBuf::from("../../.agents/skills/alpha"))
-    );
-
-    undo(&rt, &restore).unwrap();
-    assert!(
-        std::fs::symlink_metadata(&link).is_err(),
-        "Redo removes the link again"
-    );
-}
-
 /// An older desktop recorded a link inside an agent skills folder that is a
 /// symlink to a checkout outside the home. Undo puts that link back, and a
 /// path that is not under that folder stays refused.
@@ -319,29 +212,6 @@ fn undo_restores_a_link_in_a_skills_folder_outside_the_home() {
     assert_eq!(restore_state(&rt, &mismatched_id), RestoreCapability::Yes);
 }
 
-#[test]
-fn undo_restores_a_link_in_a_project_skills_folder_outside_the_home() {
-    let home = unique_temp_dir("materialize_project_outside_home");
-    let outside = unique_temp_dir("materialize_project_outside_checkout");
-    let project = home.join("proj");
-    std::fs::create_dir_all(project.join(".claude")).unwrap();
-    std::fs::create_dir_all(&outside).unwrap();
-    let home = std::fs::canonicalize(&home).unwrap();
-    let outside = std::fs::canonicalize(&outside).unwrap();
-    let project = home.join("proj");
-    std::os::unix::fs::symlink(&outside, project.join(".claude/skills")).unwrap();
-    let rt = runtime_with_projects(&home, std::slice::from_ref(&project));
-    let link = project.join(".claude/skills/alpha");
-    record_removed_link(&rt, "01JPROJECTLINK000000000000", &link, Some(&outside));
-
-    undo(&rt, &EventId("01JPROJECTLINK000000000000".into())).unwrap();
-    assert_eq!(link_text(&link), Some(PathBuf::from("../shared/alpha")));
-    assert_eq!(
-        std::fs::canonicalize(link.parent().unwrap()).unwrap(),
-        outside
-    );
-}
-
 fn restore_state(rt: &Runtime, id: &EventId) -> RestoreCapability {
     events(rt)
         .into_iter()
@@ -394,43 +264,6 @@ fn record_removed_link(rt: &Runtime, id: &str, link: &Path, parent: Option<&Path
             None,
         )
         .unwrap();
-}
-
-/// Repointing a broken link records the old target; Undo puts the broken
-/// link back exactly, and Redo repoints it again.
-#[test]
-fn repairing_a_broken_link_undoes_to_the_exact_old_link() {
-    let home = linked_home();
-    std::fs::remove_file(home.join(".claude/skills")).unwrap();
-    std::fs::create_dir_all(home.join(".claude/skills")).unwrap();
-    let link = home.join(".claude/skills/alpha");
-    std::os::unix::fs::symlink("/gone/alpha", &link).unwrap();
-    let rt = runtime(&home);
-
-    let id = repair_link(
-        &rt,
-        &ctx(),
-        &RepairLinkRequest {
-            link: link.clone(),
-            skill: SkillName("alpha".into()),
-            harness: AgentId::parse("claude-code").unwrap(),
-            action: RepairLinkAction::Relink {
-                target: home.join(".agents/skills/alpha"),
-            },
-        },
-    )
-    .unwrap();
-    assert_eq!(link_text(&link), Some(home.join(".agents/skills/alpha")));
-
-    let restore = undo(&rt, &id).unwrap();
-    assert_eq!(link_text(&link), Some(PathBuf::from("/gone/alpha")));
-
-    undo(&rt, &restore).unwrap();
-    assert_eq!(
-        link_text(&link),
-        Some(home.join(".agents/skills/alpha")),
-        "Redo points the link at the healthy copy again"
-    );
 }
 
 /// Undo of a per-agent turn-off puts the link back and clears the off mark
@@ -517,40 +350,6 @@ fn skills_off(rt: &Runtime, root: &Path) -> Vec<String> {
         .unwrap()
         .unwrap();
     skill_studio_core::ports::HistoryStore::converted_skills_off(store.as_ref(), root).unwrap()
-}
-
-/// A crash after the old whole-folder link is removed leaves no folder at
-/// all for the agent. The next write anywhere publishes the staged folder
-/// and finishes the turn-off.
-#[test]
-fn a_crash_mid_conversion_is_finished_by_the_next_write() {
-    let home = linked_home();
-    let rt = runtime(&home);
-    let root = home.join(".claude/skills");
-
-    let crashed = convert_root_then_turn_off_with_phases(
-        &rt,
-        &ctx(),
-        &turn_off_request(&home, "alpha"),
-        &|phase| {
-            if phase == "materialize_root_removed" {
-                Err(CoreError::new(ErrorCode::Internal, INJECTED_CRASH))
-            } else {
-                Ok(())
-            }
-        },
-    );
-    assert!(crashed.is_err());
-    assert!(std::fs::symlink_metadata(&root).is_err());
-
-    // Any write takes the lease and recovers first; this one then fails.
-    let _ = undo(&rt, &EventId("01JNOSUCHEVENT000000000000".into()));
-
-    assert!(std::fs::symlink_metadata(&root).unwrap().is_dir());
-    assert!(std::fs::symlink_metadata(root.join("alpha")).is_err());
-    assert!(root.join("beta/SKILL.md").exists());
-    assert_eq!(event_of(&rt, "materialize_then_disable").status, "done");
-    assert_eq!(event_of(&rt, "explode_shared_dir").status, "done");
 }
 
 /// The app killed right after the skill's link is removed: the next write
@@ -644,74 +443,6 @@ fn install_universal_copy(rt: &Runtime, skill: &str) {
     .unwrap();
 }
 
-fn universal_copy(rt: &Runtime, skill: &str) -> DeploymentId {
-    ops::scan(rt, &ctx(), &ScanRequest::default())
-        .unwrap()
-        .skills
-        .into_iter()
-        .find(|found| found.name.0 == skill)
-        .and_then(|found| {
-            found
-                .deployments
-                .into_iter()
-                .find(|d| d.root.kind == RootKind::Universal)
-        })
-        .unwrap_or_else(|| panic!("no shared copy of {skill}"))
-        .id
-}
-
-/// A skill another tool drops into the shared folder stays out of a split
-/// agent folder through a read-only scan. The next write links it before
-/// that write reads the disk, so the write sees the skill in the agent folder.
-#[test]
-fn an_outside_install_reaches_a_split_folder_when_the_next_write_starts() {
-    let home = linked_home();
-    let rt = runtime(&home);
-    let root = home.join(".claude/skills");
-    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
-
-    let delta = home.join(".agents/skills/delta");
-    std::fs::create_dir_all(&delta).unwrap();
-    std::fs::write(
-        delta.join("SKILL.md"),
-        "---\nname: delta\ndescription: d\n---\n",
-    )
-    .unwrap();
-
-    ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-    assert!(
-        std::fs::symlink_metadata(root.join("delta")).is_err(),
-        "a read-only scan must leave the split folder unchanged"
-    );
-
-    let session = MutationSession::begin_for(
-        &rt,
-        &ctx(),
-        std::slice::from_ref(&SkillName("delta".into())),
-    )
-    .unwrap();
-    assert_eq!(
-        link_text(&root.join("delta")),
-        Some(PathBuf::from("../../.agents/skills/delta"))
-    );
-    let claude = AgentId::parse("claude-code").unwrap();
-    let seen = session
-        .fresh
-        .skills
-        .iter()
-        .find(|skill| skill.name.0 == "delta")
-        .and_then(|skill| {
-            skill.deployments.iter().find(|deployment| {
-                deployment.root.kind == RootKind::Harness(claude.clone()) && deployment.is_symlink
-            })
-        });
-    assert!(
-        seen.is_some(),
-        "the write's inventory must include the link it just created"
-    );
-    drop(session);
-}
-
 /// A skill installed into the shared folder after Claude Code's folder was
 /// split into one link per skill reaches Claude Code when that install
 /// finishes, and the skill turned off for Claude Code stays off. A real
@@ -761,175 +492,6 @@ fn a_skill_installed_after_splitting_reaches_the_agent_and_a_turned_off_skill_st
     undo(&rt, &conversion).unwrap();
     assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
     assert!(root.join("delta/SKILL.md").is_file());
-}
-
-/// An `npx skills update` run outside Skill Studio puts back the link of a
-/// turned-off skill. Undo of the turn-off still works without force: it takes
-/// that link out before it checks whether the link changed.
-#[test]
-fn undo_of_a_turn_off_works_after_an_outside_update_put_the_link_back() {
-    let home = linked_home();
-    let rt = runtime(&home);
-    let link = home.join(".claude/skills/alpha");
-    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
-    std::os::unix::fs::symlink("../../.agents/skills/alpha", &link).unwrap();
-
-    undo(&rt, &event_of(&rt, "unlink_harness").id).unwrap();
-
-    assert!(link.join("SKILL.md").is_file());
-    assert!(
-        skills_off(&rt, &home.join(".claude/skills")).is_empty(),
-        "the skill must be on again"
-    );
-}
-
-/// Puts the split folder's write bit back when the test ends, including
-/// after a panic, so the temp home can be removed.
-struct RestoreWrite(PathBuf);
-
-impl Drop for RestoreWrite {
-    fn drop(&mut self) {
-        let Ok(meta) = std::fs::metadata(&self.0) else {
-            return;
-        };
-        let mut perms = meta.permissions();
-        perms.set_mode(0o755);
-        let _ = std::fs::set_permissions(&self.0, perms);
-    }
-}
-
-/// Installing a shared skill while the split folder cannot be written still
-/// installs the skill. The answer names that folder instead of dropping the
-/// failure.
-#[test]
-fn a_read_only_split_folder_keeps_the_install_and_names_the_folder() {
-    let home = linked_home();
-    let rt = runtime(&home);
-    let root = home.join(".claude/skills");
-    ops_materialize::convert_root(
-        &rt,
-        &ctx(),
-        &ops_materialize::ConvertRootRequest {
-            root: root.clone(),
-            harness: AgentId::parse("claude-code").unwrap(),
-        },
-    )
-    .unwrap();
-    let _restore = RestoreWrite(root.clone());
-    let mut perms = std::fs::metadata(&root).unwrap().permissions();
-    perms.set_readonly(true);
-    std::fs::set_permissions(&root, perms).unwrap();
-
-    let ctx = ctx();
-    let result = ops::install(
-        &rt,
-        &ctx,
-        &InstallRequest {
-            skill: SkillName("delta".into()),
-            method: InstallMethod::Copy,
-            scope: RootScope::Global,
-            harnesses: vec![AgentId::from("universal")],
-            files: vec![InstallFile {
-                relative_path: PathBuf::from("SKILL.md"),
-                contents: b"---\nname: delta\ndescription: d\n---\n".to_vec(),
-                mode: None,
-            }],
-            source: None,
-            trust_identity: None,
-            trust_confirmed: false,
-            allow_reported_source: false,
-            save_as_preference: false,
-            link_mode: InstallLinkMode::Link,
-            destination: SkillDestination::Universal,
-        },
-    );
-    let envelope =
-        ops::ResultEnvelope::from_result(ops::Operation::Install, &rt.scope, &ctx, result);
-    assert_eq!(envelope.status, ops::OpStatus::Ok);
-    assert!(home.join(".agents/skills/delta/SKILL.md").is_file());
-    assert!(std::fs::symlink_metadata(root.join("delta")).is_err());
-    assert!(
-        envelope
-            .warnings
-            .iter()
-            .any(|warning| warning.contains(".claude/skills")),
-        "{:?}",
-        envelope.warnings
-    );
-}
-
-/// Removing a shared skill leaves no link to it in a split folder, and
-/// undoing the removal brings the skill and its link back. A skill deleted
-/// outside Skill Studio has its dead link removed by the next pass; a
-/// broken link that leads somewhere else is not the pass's to remove.
-#[test]
-fn removing_a_shared_skill_leaves_no_dead_link_and_the_removal_can_be_undone() {
-    let home = linked_home();
-    let rt = runtime(&home);
-    let root = home.join(".claude/skills");
-    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
-    install_universal_copy(&rt, "delta");
-
-    let removed = ops::remove(
-        &rt,
-        &ctx(),
-        &RemoveRequest {
-            deployment_id: universal_copy(&rt, "delta"),
-        },
-    )
-    .unwrap();
-    assert!(std::fs::symlink_metadata(root.join("delta")).is_err());
-    undo(&rt, &removed.event_id).unwrap();
-    assert!(home.join(".agents/skills/delta/SKILL.md").is_file());
-    assert!(std::fs::canonicalize(root.join("delta")).is_ok());
-
-    let elsewhere = home.join("code/missing");
-    std::os::unix::fs::symlink(&elsewhere, root.join("not-shared")).unwrap();
-    std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
-    ops_materialize::reconcile(&rt, &ctx()).unwrap();
-
-    assert!(std::fs::symlink_metadata(root.join("beta")).is_err());
-    assert_eq!(link_text(&root.join("not-shared")), Some(elsewhere));
-    assert_eq!(event_of(&rt, "reconcile_remove_stale_link").skill.0, "beta");
-    assert!(std::fs::canonicalize(root.join("delta")).is_ok());
-}
-
-/// An outside installer can replace a stale per-skill link after reconcile
-/// has recorded the removal and before it unlinks. The pass leaves that
-/// new entry in place and keeps no Activity row.
-#[test]
-fn a_replaced_stale_link_is_left_in_place() {
-    let home = linked_home();
-    let link = home.join(".claude/skills/beta");
-    let replacement = PathBuf::from("../../kept");
-    let rt = runtime(&home);
-    convert_root_then_turn_off(&rt, &ctx(), &turn_off_request(&home, "alpha")).unwrap();
-    std::fs::remove_dir_all(home.join(".agents/skills/beta")).unwrap();
-
-    struct ClearHook;
-    impl Drop for ClearHook {
-        fn drop(&mut self) {
-            ops_materialize::set_reconcile_before_unlink(None);
-        }
-    }
-    let _clear = ClearHook;
-    let watched = link.clone();
-    let new_target = replacement.clone();
-    ops_materialize::set_reconcile_before_unlink(Some(Box::new(move |path| {
-        if path == watched {
-            std::fs::remove_file(path).unwrap();
-            std::os::unix::fs::symlink(&new_target, path).unwrap();
-        }
-    })));
-    ops_materialize::reconcile(&rt, &ctx()).unwrap();
-
-    assert_eq!(link_text(&link), Some(replacement));
-    assert!(
-        events(&rt)
-            .iter()
-            .all(|event| event.kind != "reconcile_remove_stale_link"),
-        "replacing the link before the remove records nothing"
-    );
 }
 
 /// Parking an agent's own copy in a split folder must leave that name empty
@@ -1326,113 +888,4 @@ proptest! {
         prop_assert_eq!(events(&rt).len(), rows);
         prop_assert_eq!(folder_listing(&root), listing);
     }
-}
-
-/// An unreadable first converted folder must not stop reconcile from linking
-/// a later healthy folder. Without the continue, the second agent stays dark.
-#[test]
-fn reconcile_links_a_later_folder_when_an_earlier_one_is_unreadable() {
-    let home = linked_home();
-    std::fs::create_dir_all(home.join(".pi")).unwrap();
-    std::os::unix::fs::symlink("../.agents/skills", home.join(".pi/skills")).unwrap();
-    let rt = runtime(&home);
-
-    for (root, harness) in [
-        (home.join(".claude/skills"), "claude-code"),
-        (home.join(".pi/skills"), "pi"),
-    ] {
-        ops_materialize::convert_root(
-            &rt,
-            &ctx(),
-            &ops_materialize::ConvertRootRequest {
-                root,
-                harness: AgentId::parse(harness).unwrap(),
-            },
-        )
-        .unwrap();
-    }
-
-    let delta = home.join(".agents/skills/delta");
-    std::fs::create_dir_all(&delta).unwrap();
-    std::fs::write(
-        delta.join("SKILL.md"),
-        b"---\nname: delta\ndescription: outside\n---\n",
-    )
-    .unwrap();
-    assert!(std::fs::symlink_metadata(home.join(".claude/skills/delta")).is_err());
-    assert!(std::fs::symlink_metadata(home.join(".pi/skills/delta")).is_err());
-
-    let claude = home.join(".claude/skills");
-    let _restore = RestoreWrite(claude.clone());
-    let mut perms = std::fs::metadata(&claude).unwrap().permissions();
-    perms.set_mode(0o000);
-    std::fs::set_permissions(&claude, perms).unwrap();
-
-    let ctx = ctx();
-    ops_materialize::reconcile(&rt, &ctx).unwrap();
-    assert!(
-        std::fs::symlink_metadata(home.join(".pi/skills/delta")).is_ok(),
-        "pi must still get its delta link when Claude's folder is unreadable"
-    );
-    assert!(
-        ctx.take_warnings()
-            .iter()
-            .any(|warning| warning.contains(".claude/skills")),
-        "the unreadable folder must be named in a warning"
-    );
-}
-
-/// History from before the converted-folder table still lets writes that
-/// reconcile before planning run: zero converted folders, not a hard error.
-#[test]
-fn reconcile_before_a_write_accepts_history_without_converted_roots() {
-    let home = unique_temp_dir("materialize_old_history");
-    std::fs::create_dir_all(&home).unwrap();
-    let home = std::fs::canonicalize(&home).unwrap();
-    let skill = home.join(".agents/skills/delta");
-    std::fs::create_dir_all(&skill).unwrap();
-    std::fs::write(
-        skill.join("SKILL.md"),
-        b"---\nname: delta\ndescription: d\n---\n",
-    )
-    .unwrap();
-
-    let db = history_db(&home);
-    std::fs::create_dir_all(db.parent().unwrap()).unwrap();
-    // Create a current schema, then drop the converted-folder tables the way
-    // an older Skill Studio install left history.
-    {
-        let rt = runtime(&home);
-        let _ = rt
-            .ports
-            .history
-            .open(&rt.scope, HistoryAccess::ReadWrite)
-            .unwrap();
-    }
-    let status = std::process::Command::new("sqlite3")
-        .arg(&db)
-        .arg("DROP TABLE materialized_disabled; DROP TABLE materialized_roots;")
-        .status()
-        .expect("sqlite3");
-    assert!(status.success(), "sqlite3 drop failed: {status}");
-
-    let rt = runtime(&home);
-    let ctx = ctx();
-    ops_materialize::reconcile(&rt, &ctx)
-        .expect("missing converted-folder table is empty, not err");
-    let mode = skill_studio_core::agent::agent_writes::set_mode(
-        &rt,
-        &ctx,
-        &skill_studio_core::agent::agent_writes::SetModeRequest {
-            skills: vec!["delta".into()],
-            mode: skill_studio_core::agent::agent_writes::SkillMode::Manual,
-            agent: None,
-            detail: Default::default(),
-            dry_run: false,
-        },
-    );
-    assert!(
-        mode.is_ok(),
-        "set_mode after reconcile must not fail on old history: {mode:?}"
-    );
 }

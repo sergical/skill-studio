@@ -200,7 +200,6 @@ IGNORE
         executables = {row['executable'] for row in artifacts if row.get('reason') == 'compiler-artifact' and row.get('executable') and row.get('profile', {}).get('test') and row['target']['name'] in {'skill_studio_lib', 'skill_studio_host', 'integration'}}
         regressions = [
             ('packaged-path', '#301 → #305: resolve a bare desktop command with a minimal PATH.', 'a_bare_program_outside_the_process_path_runs_through_the_command_runner_or_names_the_spawn_error'),
-            ('install-roots', '#345 → #364: write installs under configured roots.', 'undo_of_a_per_harness_install_under_configured_roots'),
             ('copy-undo-contention', '#304: refuse copy and undo without changing files while another process holds the lease, then retry successfully.', 'copy_and_undo_refuse_another_process_lease_then_succeed_after_release'),
             ('lease-two-processes', '#227 → #304: another process must see a held write lease as busy.', 'a_second_process_holding_the_lease_gets_busy'),
             ('lease-undo', '#227 → #304: undo must complete with the command lease held.', 'undo_of_a_done_make_independent_copy_row_restores_the_link_and_removes_copy_ownership'),

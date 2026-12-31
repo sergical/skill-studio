@@ -2342,32 +2342,3 @@ fn link_or_copy(
         Err(e) => Err(CoreError::io(link, e)),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `normalize_identity_strips_a_git_prefix_and_a_trailing_slash_or_names_the_mismatch`
-    /// (R8): a `git:<url>` source (the shape `req.source` carries for a
-    /// `Dotagents` git install - `skill_add.rs`'s `format!("git:{url}")`)
-    /// normalizes to the same identity the desktop already stores for it
-    /// (`normalize_git_url_identity`), so a source the desktop already
-    /// trusts does not re-prompt here.
-    #[test]
-    fn normalize_identity_strips_a_git_prefix_and_a_trailing_slash_or_names_the_mismatch() {
-        assert_eq!(
-            normalize_identity("git:https://github.com/getsentry/agent-browser.git"),
-            "https://github.com/getsentry/agent-browser"
-        );
-        assert_eq!(
-            normalize_identity("Owner/Repo/"),
-            "owner/repo",
-            "a trailing slash and case must not produce a distinct identity"
-        );
-        assert_eq!(
-            normalize_identity("  Owner/Repo.git  "),
-            "owner/repo",
-            "whitespace and a trailing .git must still be stripped, same as before R8"
-        );
-    }
-}

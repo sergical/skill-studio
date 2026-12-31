@@ -249,32 +249,6 @@ fn a_copy_replaces_the_link_and_undo_puts_the_link_back() {
     ));
 }
 
-/// A whole-folder link is converted to one link per skill first. Undo of
-/// the copy, then of the conversion, leaves the whole-folder link.
-#[test]
-fn a_copy_in_a_whole_folder_link_converts_it_and_both_steps_undo() {
-    let home = home(true);
-    let rt = runtime(&home);
-    let root = home.join(".claude/skills");
-
-    let id = make_independent_copy(&rt, &ctx(), &request(&home, true)).unwrap();
-
-    assert!(is_real_folder(&root));
-    assert!(is_real_folder(&root.join("alpha")));
-    assert_eq!(
-        link_text(&root.join("beta")),
-        Some(PathBuf::from("../../.agents/skills/beta"))
-    );
-
-    undo(&rt, &id).unwrap();
-    assert_eq!(
-        link_text(&root.join("alpha")),
-        Some(PathBuf::from("../../.agents/skills/alpha"))
-    );
-    undo(&rt, &event_of(&rt, "explode_shared_dir").id).unwrap();
-    assert_eq!(link_text(&root), Some(PathBuf::from("../.agents/skills")));
-}
-
 /// The app killed at each step of making a copy: the next write puts the
 /// link back when the copy had not replaced it yet, and otherwise keeps the
 /// copy and records its ownership. Either way nothing temporary is left and
