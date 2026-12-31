@@ -57,7 +57,7 @@ pub enum ErrorCode {
     /// was installed.
     ReportedSource,
     /// `npx` could not download the tool it was asked to run, because npm
-    /// could not connect to its registry. Nothing ran.
+    /// could not connect to its registry. The tool did not start.
     RegistryUnreachable,
 }
 

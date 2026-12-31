@@ -298,7 +298,7 @@
           "const": "reported_source"
         },
         {
-          "description": "`npx` could not download the tool it was asked to run, because npm\ncould not connect to its registry. Nothing ran.",
+          "description": "`npx` could not download the tool it was asked to run, because npm\ncould not connect to its registry. The tool did not start.",
           "type": "string",
           "const": "registry_unreachable"
         }

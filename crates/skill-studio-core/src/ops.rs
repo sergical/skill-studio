@@ -9014,7 +9014,9 @@ pub fn unlist_parked_dotagents(
                     files_error.message
                 );
             }
-            return Err(CoreError::new(e.code, message).at(&deployment.path));
+            let mut failure = CoreError::new(e.code, message).at(&deployment.path);
+            failure.detail = e.detail;
+            return Err(failure);
         }
         session.finish(rt, ctx);
         Ok(TakenOutOfDotagents)
@@ -9268,7 +9270,9 @@ pub(crate) fn park_found_copy(
                         files_error.message
                     );
                 }
-                return Err(CoreError::new(e.code, message).at(&deployment.path));
+                let mut failure = CoreError::new(e.code, message).at(&deployment.path);
+                failure.detail = e.detail;
+                return Err(failure);
             }
             // What the files hold now: turn-on restores the backed-up originals
             // wholesale when nothing else changed them since.

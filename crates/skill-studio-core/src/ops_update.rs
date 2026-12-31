@@ -529,7 +529,8 @@ const NPM_NO_CONNECTION: [&str; 5] = [
 
 /// npm's own lines when `npx` could not download a tool because it could not
 /// connect to its registry: `npm error code <one of NPM_NO_CONNECTION>` and
-/// the line with `request to <url> failed, reason: <reason>`, then the host's
+/// the line with `request to <url> failed, reason: <reason>` (the reason is
+/// empty when a host name with two addresses refused both), then the host's
 /// `Ran:` line. `None` for any other output, text in another language
 /// included. Older npm, 10.2 for one, starts these lines with `npm ERR!`.
 fn registry_unreachable(lines: &[&str]) -> Option<String> {
@@ -544,7 +545,7 @@ fn registry_unreachable(lines: &[&str]) -> Option<String> {
     })?;
     let request = lines.iter().find(|line| {
         said(line)
-            .is_some_and(|said| said.contains("request to ") && said.contains(" failed, reason: "))
+            .is_some_and(|said| said.contains("request to ") && said.contains(" failed, reason:"))
     })?;
     let ran = lines.last().filter(|line| line.starts_with("Ran: "));
     let kept: Vec<&str> = [Some(code), Some(request), ran]
