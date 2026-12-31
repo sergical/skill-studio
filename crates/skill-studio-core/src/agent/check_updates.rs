@@ -32,7 +32,7 @@ pub enum SkillCount {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CheckUpdatesRequest {
-    /// Check only these skill names. [] lists every skill's status.
+    /// Skill names, [] for all. Use detail: "full" for long lists. Each page rechecks sources.
     pub skills: Option<Vec<SkillName>>,
     /// Only skills from this owner/repo, plugin@marketplace or manual.
     pub source: Option<String>,

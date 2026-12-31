@@ -116,7 +116,7 @@
           "description": "Only global library skills."
         },
         "skills": {
-          "description": "Check only these skill names. [] lists every skill's status.",
+          "description": "Skill names, [] for all. Use detail: \"full\" for long lists. Each page rechecks sources.",
           "items": {
             "type": "string",
             "x-untrusted": true
