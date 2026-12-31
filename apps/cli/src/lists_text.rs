@@ -1099,6 +1099,10 @@ pub(super) fn events_text(
                 && (event.drift == DriftState::Drifted) == drifted
                 // Undo never deletes an edited independent copy, forced or not.
                 && !(drifted && event.kind == "make_independent_copy")
+                && !(drifted
+                    && effects
+                        .get(&event.id)
+                        .is_some_and(|effect| effect.refused_when_forced))
         })
     };
     out.push('\n');

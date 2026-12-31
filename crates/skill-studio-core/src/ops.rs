@@ -6752,6 +6752,8 @@ pub struct UndoEffect {
     pub projects: BTreeSet<PathBuf>,
     /// The skill folder, for a change of one copy of a skill.
     pub copy: Option<PathBuf>,
+    /// Undo refuses also when forced: a saved Dotagents entry is not where the change left it.
+    pub refused_when_forced: bool,
 }
 
 /// What Undo of each of `events` changes, or changed when it is undone.
@@ -6796,6 +6798,12 @@ pub fn undo_effects<'a>(
                 Some(folder.to_path_buf())
             })
             .flatten(),
+            refused_when_forced: row.inverse.as_ref().is_some_and(|inverse| {
+                let fs = rt.ports.fs.as_ref();
+                let entry =
+                    crate::dotagents_saved_entries::saved_entries_changed(fs, &rt.scope, inverse);
+                matches!(entry, Ok(Some(_)))
+            }),
         };
         if let Some(batch) = &effect.batch {
             if !batches.contains_key(batch) {
