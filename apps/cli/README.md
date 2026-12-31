@@ -123,18 +123,40 @@ when an agent runs the CLI and gets that line. Other values of
 ## Output
 
 `--json` prints one JSON document with a trailing newline. Most commands
-print a `ResultEnvelope`. [Extras](#extras) prints the compact MCP answer
-by default. Use `extras --json=full` for the original envelope. Without
+print a `ResultEnvelope`. `extras`, `pack list` and `pack show` print the
+[compact answer](#compact-answers) of the matching MCP tool, and the envelope
+with `--json=full`. Without
 `--json`, it prints text for a person or an agent and uses the same exit
 status. `diagnose`, `conflicts`, `outdated` and `links` follow the rules in
 [CLI output](../../docs/cli-output.md): the counts first, then ten rows, then
 the command that prints the rest. `--json` never prompts and never colors.
 
+### Compact answers
+
+| Command                  | MCP tool | `--detail full` adds                            |
+| ------------------------ | -------- | ----------------------------------------------- |
+| `extras`                 | `extras` | each row's `file`                               |
+| `pack list`, `pack show` | `packs`  | each pack's copies, readers and install command |
+
+The answer has the fields of the MCP tool, with its schema, correlation ID and
+scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
+`--detail full`. To continue a cut list, repeat the scope and filters with
+`--cursor <page.next>`. `--limit`, `--fields` and `--count-by` work as below.
+
+An answer that could not read everything, or that met a change still running
+after a 2 second wait, has `partial: true` and `notes`, and exits 4. An error
+prints `error.code` and `error.message`.
+
+Scripts that read `data`, `page.next_cursor`, `errors` or `timings` should use
+`--json=full`. It keeps the original fields, paging and filters. Start a new
+page sequence when you switch formats. `pack list --remote` and
+`pack show --remote` ask each source and always print the envelope.
+
 ### Bounded answers
 
 `scan`, `diagnose`, `library`, `usage`, `outdated`, `invocation`,
 `conflicts`, `doctor`, `extras --json=full`, `links`, `listing`, `sessions`,
-`recovery list` and `pack list|show` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
+`recovery list` and `pack list|show --json=full` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
 space that is left. Without view flags, the
 lists keep the rows that fit in a 32 KB answer, `page` included, main list
 first. When a list loses rows, the envelope gets a top-level `page`:
@@ -231,20 +253,10 @@ skill-studio extras --json --agent codex --detail full
 skill-studio extras --json=full --fields harness,path
 ```
 
-`extras --json` returns the MCP answer with per-agent counts in `agents`,
-rows in `extras` and schema, correlation ID and scope in `meta`. The rows use
-`agent`, `where`, `kind`, `name` and optional `handlers`. Add `--detail full`
-for each row’s `file` and a 32 KB page instead of 4 KB. Use `--agent` to
-filter, `--fields` to select keys or `--count-by agent --limit 0` for totals.
-Repeat the scope and filters with `--cursor <page.next>` to continue.
-Unreadable files in the selected results give a partial answer and exit 4.
-Like MCP, compact JSON also reports a partial answer if a change is still
-running after the read waits. Check `partial` and `notes` before using the
-results. Errors carry `error.code` and `error.message`.
-
-Scripts that read `data.entries`, `page.next_cursor`, `errors` or `timings`
-should use `extras --json=full`. It keeps the original fields, paging and
-filters. Start a new page sequence when switching formats.
+The [compact answer](#compact-answers) has per-agent counts in `agents` and
+rows with `agent`, `where`, `kind`, `name` and optional `handlers` in `extras`.
+Use `--agent` to filter or `--count-by agent --limit 0` for totals. Unreadable
+files in the selected results give a partial answer.
 
 This reads declarations only. It does not show config values or instruction
 contents. Unreadable files have an `unreadable` row. Agent trust and enable

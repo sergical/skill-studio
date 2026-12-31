@@ -186,17 +186,18 @@ impl Fixture {
             args.push("--remote");
             ("check_updates", json!({"pack":source,"detail":"full"}))
         } else {
+            args.extend(["--detail", "full"]);
             ("packs", json!({"source":source,"detail":"full"}))
         };
         let shown = self.raw_with_env(&args, tool, "pack_show", &input, env);
         let report = match self.surface {
-            Surface::Cli => {
+            Surface::Cli if remote => {
                 assert_eq!(shown["operation"], "pack_show", "{shown}");
                 assert_eq!(shown["status"], "ok", "{shown}");
                 assert_eq!(shown["errors"], json!([]), "{shown}");
                 &shown["data"]
             }
-            Surface::Mcp => {
+            _ => {
                 assert!(shown.get("error").is_none(), "{shown}");
                 &shown
             }
@@ -1037,17 +1038,13 @@ esac
                 .success());
         }
         if flow == "Update a pack with a local fork" {
-            let (copies, install) = match f.surface {
-                Surface::Cli => ("skills", "install_command"),
-                Surface::Mcp => ("copies", "install"),
-            };
             std::fs::write(f.path("editable"), &original).unwrap();
             let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
-            assert_eq!(pack[copies][0]["edited"], false, "{pack}");
+            assert_eq!(pack["copies"][0]["edited"], false, "{pack}");
             std::fs::write(f.path("editable"), &edits).unwrap();
             let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
-            assert_eq!(pack[copies][0]["forked"], true, "{pack}");
-            assert!(pack[install].is_null(), "{pack}");
+            assert_eq!(pack["copies"][0]["forked"], true, "{pack}");
+            assert!(pack["install"].is_null(), "{pack}");
             let args = ["pack", "update", source];
             let plan = f.raw_with_env(
                 &["pack", "update", "--all", "--dry-run"],
@@ -1844,22 +1841,9 @@ fn share_installed_pack(f: &Fixture) {
         false,
         &[("PATH".into(), "/usr/bin:/bin".into())],
     );
-    let (install, pin) = match f.surface {
-        Surface::Cli => ("install_command", "ref_pin"),
-        Surface::Mcp => ("install", "pin"),
-    };
-    assert!(pack.get(install).is_none(), "{pack}");
-    assert_eq!(pack[pin], "team-v1", "{pack}");
-    let skills = pack["skills"].as_array().unwrap();
-    for name in ["review", "triage"] {
-        assert!(
-            skills.iter().any(|skill| match f.surface {
-                Surface::Cli => skill["name"] == name,
-                Surface::Mcp => skill == name,
-            }),
-            "{pack}"
-        );
-    }
+    assert!(pack.get("install").is_none(), "{pack}");
+    assert_eq!(pack["pin"], "team-v1", "{pack}");
+    assert_eq!(pack["skills"], json!(["review", "triage"]), "{pack}");
     assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
 }
 
