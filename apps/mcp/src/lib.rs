@@ -282,7 +282,9 @@ pub fn run_stdio() -> anyhow::Result<Stopped> {
             result = handler.serve(stdio()) => result?,
             stopped = &mut shutdown => return Ok(stopped),
         };
-        std::thread::spawn(keep_own_skills_cli);
+        if !scope::needs_login_shell() {
+            std::thread::spawn(keep_own_skills_cli);
+        }
         let stop = service.cancellation_token();
         let waiting = service.waiting();
         tokio::pin!(waiting);
@@ -305,6 +307,31 @@ pub fn run_stdio() -> anyhow::Result<Stopped> {
     // The client may keep stdin open after the transport stops.
     runtime.shutdown_background();
     result
+}
+
+/// Connecting and listing tools should never run a shell profile. When
+/// the first call needs it, wait off the async workers and share the result
+/// with concurrent calls and the background installer.
+async fn prepare_folders() -> Result<(), rmcp::ErrorData> {
+    static READY: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
+    if scope::needs_login_shell() {
+        READY
+            .get_or_try_init(|| async {
+                tokio::task::spawn_blocking(|| {
+                    if let Some(home) = dirs::home_dir() {
+                        skill_studio_host::load_login_shell_folders(&home);
+                    }
+                })
+                .await
+                .map_err(|_| {
+                    rmcp::ErrorData::internal_error("Could not resolve skill folders", None)
+                })?;
+                std::thread::spawn(keep_own_skills_cli);
+                Ok::<_, rmcp::ErrorData>(())
+            })
+            .await?;
+    }
+    Ok(())
 }
 
 /// Gives later installs, updates and removals a skills CLI that starts without
@@ -1661,6 +1688,7 @@ impl ServerHandler for SkillStudioServer {
             context.extensions.insert(cancel);
         }
         let timing = skill_studio_host::telemetry::Invocation::start();
+        prepare_folders().await?;
         if let Some(root) = scope::usage_counts_root() {
             if let Some(client) = context.peer.peer_info() {
                 skill_studio_host::telemetry::set_mcp_client(&client.client_info.name);
