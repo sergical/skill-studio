@@ -164,6 +164,7 @@ function App() {
     return (
       <SkillPage
         skill={skill}
+        projects={snapshot?.projects}
         upstreamAhead={snapshot?.update_check.upstream_ahead}
         history={snapshot}
         deploymentPath={view.deploymentPath}

@@ -1234,6 +1234,9 @@ pub enum TurnOffWay {
 pub struct AgentOffRequest {
     /// A live copy the agent reads, at global or project scope.
     pub deployment_id: DeploymentId,
+    /// Restrict a global skill's switch to this project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_path: Option<PathBuf>,
     /// The agent that loses the skill.
     pub agent: AgentId,
 }

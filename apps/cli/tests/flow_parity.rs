@@ -2085,13 +2085,14 @@ esac
             }
             // A tracked repo setting needs the person's agreement in both directions.
             let original = Fixture::md("blue", "Blue");
-            for (agent, folder, settings, key, disabled) in [
+            for (agent, folder, settings, key, disabled, global) in [
                 (
                     "pi",
                     ".pi/skills",
                     ".pi/settings.json",
                     "/skills/0",
                     "!blue",
+                    false,
                 ),
                 (
                     "claude-code",
@@ -2099,6 +2100,7 @@ esac
                     ".claude/settings.local.json",
                     "/skillOverrides/blue",
                     "off",
+                    false,
                 ),
                 (
                     "opencode",
@@ -2106,15 +2108,39 @@ esac
                     "opencode.json",
                     "/permission/skill/blue",
                     "deny",
+                    false,
+                ),
+                (
+                    "claude-code",
+                    ".claude/skills",
+                    ".claude/settings.local.json",
+                    "/skillOverrides/blue",
+                    "off",
+                    true,
+                ),
+                (
+                    "opencode",
+                    ".config/opencode/skills",
+                    "opencode.json",
+                    "/permission/skill/blue",
+                    "deny",
+                    true,
                 ),
             ] {
-                let project = f.home.path().join(agent);
+                let project = f.home.path().join(format!("{agent}-{global}"));
                 let path = project.to_str().unwrap();
                 let env = [("SKILL_STUDIO_PROJECT".into(), path.into())];
-                let md = project.join(folder).join("blue/SKILL.md");
+                let md = if global {
+                    f.home.path()
+                } else {
+                    project.as_path()
+                }
+                .join(folder)
+                .join("blue/SKILL.md");
                 let file = project.join(settings);
                 std::fs::create_dir_all(md.parent().unwrap()).unwrap();
                 std::fs::write(&md, &original).unwrap();
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(&file, b"{  }\n").unwrap();
                 for args in [vec!["init", "-q"], vec!["add", "-f", settings]] {
                     assert!(std::process::Command::new("git")
@@ -2129,17 +2155,27 @@ esac
                     ("turn-on", "turn_on", false),
                 ] {
                     let change = |confirm| {
-                        let mut args = vec![verb, "blue", "--agent", agent, "--project", path];
+                        let mut args = vec![
+                            verb,
+                            "blue",
+                            "--agent",
+                            agent,
+                            if global {
+                                "--project-path"
+                            } else {
+                                "--project"
+                            },
+                            path,
+                        ];
+                        let mut params =
+                            json!({"skills":["blue"],"agent":agent,"confirm_shared":confirm});
+                        if global {
+                            params["project_path"] = json!(path);
+                        }
                         if confirm {
                             args.push("--confirm");
                         }
-                        f.raw_with_env(
-                            &args,
-                            tool,
-                            verb,
-                            &json!({"skills":["blue"],"agent":agent,"confirm_shared":confirm}),
-                            &env,
-                        )
+                        f.raw_with_env(&args, tool, verb, &params, &env)
                     };
                     let before = std::fs::read(&file).unwrap();
                     let refused = change(false);
@@ -2170,6 +2206,9 @@ esac
                         let again = change(true);
                         assert_eq!(std::fs::read(&file).unwrap(), after, "{again}");
                     }
+                }
+                if global {
+                    std::fs::remove_file(&md).unwrap();
                 }
             }
         }

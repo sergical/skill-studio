@@ -10,12 +10,17 @@ import type { AgentId, AgentOffCheck, LifecycleTarget } from "@skill-studio/lib"
 import { turnOffCheck, turnOffForAgent } from "../lib/skill-api";
 
 /** `check` is `null` until the backend answers. A failed check reads as a refusal with no way out, so nothing is written blind. */
-export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId, turnOn: boolean) {
+export function useSkillTurnOff(
+  target: LifecycleTarget,
+  agent: AgentId,
+  turnOn: boolean,
+  projectPath?: string,
+) {
   const [check, setCheck] = useState<AgentOffCheck | null>(null);
 
   useEffect(() => {
     let ignore = false;
-    turnOffCheck(target, agent, turnOn).then(
+    turnOffCheck(target, agent, turnOn, projectPath).then(
       (answer) => {
         if (!ignore) setCheck(answer);
       },
@@ -34,9 +39,9 @@ export function useSkillTurnOff(target: LifecycleTarget, agent: AgentId, turnOn:
     return () => {
       ignore = true;
     };
-  }, [target, agent, turnOn]);
+  }, [target, agent, turnOn, projectPath]);
 
-  const turnOff = () => turnOffForAgent(target, agent);
+  const turnOff = () => turnOffForAgent(target, agent, projectPath);
 
   return { check, turnOff };
 }

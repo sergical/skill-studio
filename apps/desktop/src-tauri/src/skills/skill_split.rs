@@ -103,6 +103,7 @@ pub async fn split_skill_targets(
 fn agent_off_request(
     target: &LifecycleTarget,
     agent: &str,
+    project_path: Option<PathBuf>,
 ) -> Result<AgentOffRequest, CommandError> {
     let raw = target.deployment_id.as_deref().ok_or_else(|| {
         CommandError::with_code(
@@ -111,6 +112,7 @@ fn agent_off_request(
         )
     })?;
     Ok(AgentOffRequest {
+        project_path,
         deployment_id: DeploymentId::parse(raw)?,
         agent: AgentId::parse_harness(agent)?,
     })
@@ -123,13 +125,17 @@ pub async fn turn_off_for_agent(
     trace: crate::timing_log::IpcTrace,
     target: LifecycleTarget,
     agent: String,
+    project_path: Option<PathBuf>,
     app: tauri::AppHandle,
 ) -> Result<AgentOffOutcome, String> {
     let state_app = app.clone();
     crate::timing_log::time_core_command_blocking(&app, trace, "turn_off_for_agent", move || {
-        let request = agent_off_request(&target, &agent)?;
+        let request = agent_off_request(&target, &agent, project_path)?;
         let names = skill_names_for_deployments([&request.deployment_id]);
-        let rt = super::core_runtime::build_runtime_write()?;
+        let rt = request.project_path.as_deref().map_or_else(
+            super::core_runtime::build_runtime_write,
+            super::core_runtime::build_runtime_write_in_project,
+        )?;
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
         let result = skill_studio_core::ops_agent_off::turn_off_for_agent(&rt, &ctx, &request);
         let outcome = super::core_runtime::finish_core_command(
@@ -150,13 +156,17 @@ pub async fn turn_on_for_agent(
     trace: crate::timing_log::IpcTrace,
     target: LifecycleTarget,
     agent: String,
+    project_path: Option<PathBuf>,
     app: tauri::AppHandle,
 ) -> Result<AgentOnOutcome, String> {
     let state_app = app.clone();
     crate::timing_log::time_core_command_blocking(&app, trace, "turn_on_for_agent", move || {
-        let request = agent_off_request(&target, &agent)?;
+        let request = agent_off_request(&target, &agent, project_path)?;
         let names = skill_names_for_deployments([&request.deployment_id]);
-        let rt = super::core_runtime::build_runtime_write()?;
+        let rt = request.project_path.as_deref().map_or_else(
+            super::core_runtime::build_runtime_write,
+            super::core_runtime::build_runtime_write_in_project,
+        )?;
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
         let result = skill_studio_core::ops_agent_off::turn_on_for_agent(&rt, &ctx, &request);
         let outcome =
@@ -174,12 +184,16 @@ pub async fn turn_off_check(
     trace: crate::timing_log::IpcTrace,
     target: LifecycleTarget,
     agent: String,
+    project_path: Option<PathBuf>,
     turn_on: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<AgentOffCheck, String> {
     crate::timing_log::time_core_command_blocking(&app, trace, "turn_off_check", move || {
-        let request = agent_off_request(&target, &agent)?;
-        let rt = super::core_runtime::build_runtime_write()?;
+        let request = agent_off_request(&target, &agent, project_path)?;
+        let rt = request.project_path.as_deref().map_or_else(
+            super::core_runtime::build_runtime_write,
+            super::core_runtime::build_runtime_write_in_project,
+        )?;
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
         skill_studio_core::ops_agent_off::switch_check(
             &rt,

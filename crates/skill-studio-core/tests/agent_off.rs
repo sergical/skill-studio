@@ -97,6 +97,7 @@ fn shared_deployment(rt: &Runtime) -> DeploymentDto {
 
 fn request(deployment_id: DeploymentId, agent: &str) -> AgentOffRequest {
     AgentOffRequest {
+        project_path: None,
         deployment_id,
         agent: AgentId::parse(agent).unwrap(),
     }

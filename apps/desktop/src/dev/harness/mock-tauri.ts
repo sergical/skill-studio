@@ -781,6 +781,11 @@ export function installMockTauri(
     return agent ? openSessionsAfter("folder", agent) : undefined;
   }
 
+  function switchCopy(id: string | null | undefined, project: string | null | undefined) {
+    const { item, copy } = findCopy(id ?? "");
+    return { item, copy: project ? { ...copy, project_path: project } : copy };
+  }
+
   /** The agent's switch for `copy`, or nothing: only Codex can address a plugin skill. */
   function agentSwitch(copy: Deployment, agent: AgentId) {
     if (copy.plugin && agentIdFromDeploymentLabel(copy.agent) !== agent) return undefined;
@@ -808,9 +813,17 @@ export function installMockTauri(
   ) {
     const found = agentSwitch(copy, agent);
     if (!found) throw new Error(`harness: ${agent} has no switch`);
-    const next: InstalledSkill = {
-      ...item,
-      deployments: item.deployments.map((d) => {
+    const project = copy.scope === "global" ? copy.project_path : null;
+    const next: InstalledSkill = { ...item };
+    if (project) {
+      const rest = (item.exceptions ?? []).filter(
+        (e) => e.agent !== agent || e.project !== project,
+      );
+      const globalOff = copy.disabled || copy.disabled_readers?.includes(agent) === true;
+      next.exceptions =
+        off === globalOff ? rest : [...rest, { agent, project, file: found.file, on: !off }];
+    } else {
+      next.deployments = item.deployments.map((d) => {
         const covered = copy.plugin
           ? d.id === copy.id
           : !d.plugin && d.project_path === copy.project_path && readsCopy(item, d, agent);
@@ -833,8 +846,8 @@ export function installMockTauri(
           disabled_readers: off ? [...others, agent] : others,
           agent_settings: config,
         };
-      }),
-    };
+      });
+    }
     await updateSkill(item.name, () => next);
     const event = recordEvent(off ? "agent_switch_off" : "agent_switch_on", item.name, true, agent);
     if (copy.plugin) switchedPlugins.set(event.id, copy.plugin.name);
@@ -1969,7 +1982,10 @@ export function installMockTauri(
         case "turn_off_check": {
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
-          const { item, copy: shared } = findCopy(deployment_id ?? "");
+          const { item, copy: shared } = switchCopy(
+            deployment_id,
+            z.string().nullish().parse(payload.projectPath),
+          );
           const own = agentSwitch(shared, agent);
           if (own && readsCopy(item, shared, agent)) {
             return {
@@ -1998,7 +2014,10 @@ export function installMockTauri(
           // shows and undoes; the park adds a row of its own.
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
-          const { item, copy: shared } = findCopy(deployment_id ?? "");
+          const { item, copy: shared } = switchCopy(
+            deployment_id,
+            z.string().nullish().parse(payload.projectPath),
+          );
           if (agentSwitch(shared, agent) && readsCopy(item, shared, agent)) {
             const { event, file } = await setAgentSwitch(item, shared, agent, true);
             return {
@@ -2066,7 +2085,10 @@ export function installMockTauri(
         case "turn_on_for_agent": {
           const { deployment_id } = lifecycleTarget.parse(payload.target);
           const agent = agentIdSchema.parse(payload.agent);
-          const { item, copy } = findCopy(deployment_id ?? "");
+          const { item, copy } = switchCopy(
+            deployment_id,
+            z.string().nullish().parse(payload.projectPath),
+          );
           const { event, file } = await setAgentSwitch(item, copy, agent, false);
           return {
             event_id: event.id,

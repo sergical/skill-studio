@@ -406,6 +406,13 @@
       "deployment_id": {
         "$ref": "#/$defs/DeploymentId",
         "description": "A live copy the agent reads, at global or project scope."
+      },
+      "project_path": {
+        "description": "Restrict a global skill's switch to this project.",
+        "type": [
+          "string",
+          "null"
+        ]
       }
     },
     "required": [

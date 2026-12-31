@@ -18,7 +18,7 @@ import { ParkCopyDialog } from "./ParkCopyDialog";
 import { TooltipControl } from "../ui/TooltipControl";
 import { RemoveDeploymentsDialog } from "./RemoveDeploymentsDialog";
 import type { RemovalPage } from "../SkillList/skill-removal";
-import { SkillLocationExceptions } from "./SkillLocationExceptions";
+import { HomeProjectSwitches, SkillLocationExceptions } from "./SkillLocationExceptions";
 import { SkillInvocationFooter } from "./SkillInvocationFooter";
 import { SkillLocationScope } from "./SkillLocationScope";
 import { SplitSkillDialog } from "./SplitSkillDialog";
@@ -36,6 +36,7 @@ import { scopeMarker, scopePresence } from "../../lib/skill-scope-model";
 import type { InstalledSkill } from "@skill-studio/lib";
 
 interface SkillLocationsCardProps {
+  projects?: string[];
   skill: InstalledSkill;
   /** Opens `SkillCompareDialog` - shown as a "Compare copies" title link only when a copy has drifted. */
   onCompareCopies?: () => void;
@@ -67,7 +68,12 @@ function PendingSpinner() {
  * its own rollup dot until opened, plus the Invocation footer. A dotagents/skills.sh-managed
  * skill's shared file forks first, same rule as the SKILL.md editor, so an invocation change sticks.
  */
-export function SkillLocationsCard({ skill, onCompareCopies, page }: SkillLocationsCardProps) {
+export function SkillLocationsCard({
+  skill,
+  projects = [],
+  onCompareCopies,
+  page,
+}: SkillLocationsCardProps) {
   const root = useRef<HTMLDivElement>(null);
   const focused = useRef<{ element: Element; key: string } | null>(null);
   useLayoutEffect(() => {
@@ -158,7 +164,15 @@ export function SkillLocationsCard({ skill, onCompareCopies, page }: SkillLocati
                     onAction={actions.run}
                   />
                   {group.isGlobal && (
-                    <SkillLocationExceptions exceptions={skill.exceptions ?? []} />
+                    <>
+                      <SkillLocationExceptions exceptions={skill.exceptions ?? []} />
+                      <HomeProjectSwitches
+                        group={group}
+                        projects={projects}
+                        exceptions={skill.exceptions ?? []}
+                        onAction={actions.run}
+                      />
+                    </>
                   )}
                 </div>
               );

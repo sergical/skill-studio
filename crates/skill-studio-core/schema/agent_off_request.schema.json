@@ -8,6 +8,13 @@
       "description": "A live copy the agent reads, at global or project scope.",
       "$ref": "#/$defs/DeploymentId"
     },
+    "project_path": {
+      "description": "Restrict a global skill's switch to this project.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "agent": {
       "description": "The agent that loses the skill.",
       "$ref": "#/$defs/AgentIdentity"

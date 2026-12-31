@@ -386,6 +386,9 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: TargetArgs,
+        #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
+        #[arg(long, value_parser = scope::project_folder())]
+        project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
         #[arg(long)]
         agent: String,
@@ -407,6 +410,9 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: TargetArgs,
+        #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
+        #[arg(long, value_parser = scope::project_folder())]
+        project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
         #[arg(long)]
         agent: String,
@@ -1630,6 +1636,7 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::TurnOff {
             scope,
             target,
+            project_path,
             agent,
             check,
             confirm,
@@ -1642,15 +1649,32 @@ fn dispatch(cli: Cli) -> ExitCode {
             } else {
                 TurnOffMode::Unconfirmed
             };
-            run_turn_off(&scope, &target, &agent, mode, json, time)
+            run_turn_off(
+                &scope,
+                &target,
+                project_path.as_deref(),
+                &agent,
+                mode,
+                json,
+                time,
+            )
         }
         Command::TurnOn {
             scope,
             target,
+            project_path,
             agent,
             json,
             confirm,
-        } => run_turn_on(&scope, &target, &agent, confirm, json, time),
+        } => run_turn_on(
+            &scope,
+            &target,
+            project_path.as_deref(),
+            &agent,
+            confirm,
+            json,
+            time,
+        ),
         Command::Remove {
             scope,
             target,
@@ -2909,6 +2933,7 @@ fn latest_undo_request(
 #[derive(Clone, Copy)]
 enum TargetKind<'a> {
     Park,
+    HomeInProject(&'a AgentId),
     TurnOff(&'a AgentId),
     TurnOn(&'a AgentId),
     Unpark,
@@ -2924,6 +2949,14 @@ impl TargetKind<'_> {
         use skill_studio_core::identity::RootKind;
         use skill_studio_core::ops_agent_off::copies_to_switch;
         match self {
+            TargetKind::HomeInProject(agent) => copies_to_switch(rt, skill, agent, true)
+                .into_iter()
+                .filter(|d| {
+                    d.root.scope == skill_studio_core::identity::RootScope::Global
+                        && d.plugin.is_none()
+                })
+                .take(1)
+                .collect(),
             TargetKind::Park => skill.park_candidates(true),
             TargetKind::TurnOff(agent) => copies_to_switch(rt, skill, agent, true),
             TargetKind::TurnOn(agent) => copies_to_switch(rt, skill, agent, false),
@@ -2943,6 +2976,7 @@ impl TargetKind<'_> {
     fn past_tense(self) -> &'static str {
         match self {
             TargetKind::Park => "parked",
+            TargetKind::HomeInProject(_) => "switched in this repo",
             TargetKind::TurnOff(_) => "turned off",
             TargetKind::TurnOn(_) => "turned on",
             TargetKind::Unpark => "unparked",
@@ -2979,6 +3013,9 @@ fn resolve_target(
             rt, ctx, name,
         ));
     };
+    if let TargetKind::HomeInProject(agent) = kind {
+        skill_studio_core::ops_agent_off::check_home_agent(rt, agent)?;
+    }
     let matches = kind.candidates(rt, skill);
     if matches.is_empty() && matches!(kind, TargetKind::Park | TargetKind::TurnOff(_)) {
         if let Some(plugin) = skill.deployments.iter().find(|d| d.plugin.is_some()) {
@@ -3902,6 +3939,7 @@ enum TurnOffMode {
 fn run_turn_off(
     scope: &ScopeArgs,
     target: &TargetArgs,
+    project: Option<&std::path::Path>,
     agent: &str,
     mode: TurnOffMode,
     json: bool,
@@ -3910,14 +3948,16 @@ fn run_turn_off(
     use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
-    let in_project = !scope.project_paths().is_empty();
+    let in_project = project.is_none() && !scope.project_paths().is_empty();
     // Check needs SQLite history for pending converted-folder links, but
     // must stay fixture-safe (unlike build_runtime_write). Confirm still
     // uses the write runtime.
     let rt = if mode == TurnOffMode::Check {
-        build_runtime_history_read::<AgentOffCheck>(scope, operation, json)
+        build_runtime_with_project_and_history::<AgentOffCheck>(
+            scope, operation, json, project, true,
+        )
     } else {
-        build_runtime_write::<AgentOffOutcome>(scope, operation, json)
+        build_runtime_write_with_project::<AgentOffOutcome>(scope, operation, json, project)
     };
     let mut rt = match rt {
         Ok(rt) => rt,
@@ -3931,7 +3971,17 @@ fn run_turn_off(
     let request = || -> Result<AgentOffRequest, skill_studio_core::CoreError> {
         let agent = AgentId::parse_harness(agent)?;
         Ok(AgentOffRequest {
-            deployment_id: resolve_target(&rt, &ctx, target, TargetKind::TurnOff(&agent))?,
+            project_path: project.map(std::path::Path::to_path_buf),
+            deployment_id: resolve_target(
+                &rt,
+                &ctx,
+                target,
+                if project.is_some() {
+                    TargetKind::HomeInProject(&agent)
+                } else {
+                    TargetKind::TurnOff(&agent)
+                },
+            )?,
             agent,
         })
     };
@@ -3951,7 +4001,11 @@ fn run_turn_off(
                     (Some(skill), None) => text::shell_word(skill),
                     (None, None) => String::new(),
                 };
-                let run = format!("turn-off {picked} --agent {}", text::shell_word(agent));
+                let mut run = format!("turn-off {picked} --agent {}", text::shell_word(agent));
+                if let Some(path) = project {
+                    run.push_str(" --project-path ");
+                    run.push_str(&text::shell_word(&path.to_string_lossy()));
+                }
                 receipts_text::turn_off_check(check, name, &copy, agent, &run, in_project, view)
             });
         });
@@ -3972,6 +4026,7 @@ fn run_turn_off(
 fn run_turn_on(
     scope: &ScopeArgs,
     target: &TargetArgs,
+    project: Option<&std::path::Path>,
     agent: &str,
     confirm: bool,
     json: bool,
@@ -3980,17 +4035,28 @@ fn run_turn_on(
     use skill_studio_core::dto::{AgentOffRequest, AgentOnOutcome};
     let operation = Operation::TurnOnForAgent;
     let mut copy = String::new();
-    let rt = match build_runtime_write::<AgentOnOutcome>(scope, operation, json) {
-        Ok(rt) => rt,
-        Err(code) => return code,
-    };
+    let rt =
+        match build_runtime_write_with_project::<AgentOnOutcome>(scope, operation, json, project) {
+            Ok(rt) => rt,
+            Err(code) => return code,
+        };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let result =
         skill_studio_core::ops_agent_off::turn_on_for_agent_with_request(&rt, &ctx, || {
             let agent = AgentId::parse_harness(agent)?;
-            let id = resolve_target(&rt, &ctx, target, TargetKind::TurnOn(&agent))?;
+            let id = resolve_target(
+                &rt,
+                &ctx,
+                target,
+                if project.is_some() {
+                    TargetKind::HomeInProject(&agent)
+                } else {
+                    TargetKind::TurnOn(&agent)
+                },
+            )?;
             id.as_str().clone_into(&mut copy);
             let req = AgentOffRequest {
+                project_path: project.map(std::path::Path::to_path_buf),
                 deployment_id: id,
                 agent,
             };
@@ -4001,7 +4067,7 @@ fn run_turn_on(
         });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
     finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {
-        let in_project = !scope.project_paths().is_empty();
+        let in_project = project.is_none() && !scope.project_paths().is_empty();
         receipts_text::turned_on(outcome, &copy, in_project, view)
     })
 }

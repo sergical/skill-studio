@@ -119,6 +119,7 @@ fn request(agent: &str) -> AgentWriteRequest {
         skills: vec!["alpha".into()],
         agent: agent.into(),
         detail: Default::default(),
+        project_path: None,
         confirm_shared: false,
         dry_run: false,
     }
@@ -666,6 +667,7 @@ fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
     let mut copies = alpha.deployments.iter();
     let own = copies.find(|copy| copy.path.starts_with(home.join(".claude")));
     let global = AgentOffRequest {
+        project_path: None,
         deployment_id: own.unwrap().id.clone(),
         agent: AgentId::from(agent),
     };

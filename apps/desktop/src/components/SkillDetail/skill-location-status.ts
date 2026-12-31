@@ -83,6 +83,7 @@ export type LocationAction =
   | { kind: "split"; target: LifecycleTarget; projectPath: string | null; readers: AgentId[] }
   | {
       kind: "turn-off-agent";
+      homeProject?: string;
       /** The shared folder's lifecycle target - what the backend splits. */
       target: LifecycleTarget;
       agent: AgentId;
@@ -94,6 +95,7 @@ export type LocationAction =
     }
   | {
       kind: "turn-on-agent";
+      homeProject?: string;
       projectPath: string | null;
       target: LifecycleTarget;
       agent: AgentId;

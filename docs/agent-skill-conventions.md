@@ -269,9 +269,14 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   outside it, so it is named too. A change is refused only when it would hold
   nowhere, and the message names each file and agent to edit. They say
   what the settings do after the change, not what the change meant to do.
-- **Global copies only.** A name also hides a project's skill of the same name
+- **Global settings.** A name also hides a project's skill of the same name
   in Claude Code, Codex, OpenCode and Grok Build. pi's own file leaves project
   copies alone.
+- **Global skill in one project.** In Locations, choose a project under
+  Global. The CLI takes `--project-path` on `turn-off` and `turn-on` and MCP
+  takes `project_path`. The setting applies to a name in that repo, so this
+  works for Claude Code and OpenCode. If the agent has a copy in the repo,
+  use its switch instead. The same Git warning applies in both cases.
 - **Project copies.** Codex can hide one copy by its canonical SKILL.md path
   (`path = "…/SKILL.md"`), so one project's copy has its own switch. Earlier
   versions wrote such rows for global copies too; they still count as off, and

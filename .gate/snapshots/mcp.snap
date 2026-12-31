@@ -2525,12 +2525,12 @@
       "additionalProperties": false,
       "properties": {
         "agent": {
-          "description": "The one agent, such as `codex` or `claude-code`. Other agents keep\nthe skill as it is.",
+          "description": "One agent, such as `codex` or `claude-code`.",
           "type": "string"
         },
         "confirm_shared": {
           "default": false,
-          "description": "Confirm a repo change when Git tracks the setting or cannot tell.",
+          "description": "Confirm a tracked or possibly shared repo setting.",
           "type": "boolean"
         },
         "detail": {
@@ -2553,6 +2553,13 @@
           "default": false,
           "description": "Change nothing, not even history; answer what the call would do.",
           "type": "boolean"
+        },
+        "project_path": {
+          "description": "Absolute repo path (claude-code or opencode).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "skills": {
           "description": "Skill names, or copy refs from `skill`, up to 100. Every one is\nchecked before anything changes.",
@@ -2575,12 +2582,12 @@
       "additionalProperties": false,
       "properties": {
         "agent": {
-          "description": "The one agent, such as `codex` or `claude-code`. Other agents keep\nthe skill as it is.",
+          "description": "One agent, such as `codex` or `claude-code`.",
           "type": "string"
         },
         "confirm_shared": {
           "default": false,
-          "description": "Confirm a repo change when Git tracks the setting or cannot tell.",
+          "description": "Confirm a tracked or possibly shared repo setting.",
           "type": "boolean"
         },
         "detail": {
@@ -2603,6 +2610,13 @@
           "default": false,
           "description": "Change nothing, not even history; answer what the call would do.",
           "type": "boolean"
+        },
+        "project_path": {
+          "description": "Absolute repo path (claude-code or opencode).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "skills": {
           "description": "Skill names, or copy refs from `skill`, up to 100. Every one is\nchecked before anything changes.",
