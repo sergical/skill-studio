@@ -102,6 +102,11 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
           { text: issue.problems[0]?.message ?? "", mono: true },
         ],
       };
+    case "reported-source":
+      return {
+        text: "Source reported for malware",
+        more: [{ text: "Do not use it until you have checked what it does" }],
+      };
     case "lock-only":
       return {
         text:
