@@ -4,6 +4,8 @@
 //! [`OpContext`]. Adapters wrap the result in a [`ResultEnvelope`] with
 //! [`ResultEnvelope::from_result`]; the exit status is derived, never chosen.
 
+mod previous_repair;
+pub use previous_repair::{previous_repair_refusal, restore_previous_repair};
 mod watched_roots;
 pub use watched_roots::WatchedRoots;
 
@@ -6843,7 +6845,7 @@ fn restore_one(
     if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request, None)? {
         return Ok(outcome);
     }
-    restore_event_body(rt, ctx, request)
+    restore_event_body(rt, ctx, request, None)
 }
 
 /// After a failed move, close the session before trying another row:
@@ -7393,6 +7395,7 @@ fn restore_event_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &RestoreRequest,
+    current: Option<&Runtime>,
 ) -> Result<RestoreOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
@@ -7405,7 +7408,12 @@ fn restore_event_body(
         }
     }
 
-    let mut session = crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?;
+    let mut session = if let Some(active) = current {
+        previous_repair::check_previous(active, hold.store.as_ref(), &req.event_id)?;
+        crate::ports::MutationSession::begin_previous_repair(rt, ctx, hold)?
+    } else {
+        crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?
+    };
     ctx.checkpoint()?;
     // Recovery can release an unfinished claim or retention can expire its backup.
     let target = session
@@ -7509,13 +7517,18 @@ fn restore_event_body(
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
     let mut live = LivePaths::new(rt);
-    let recovered_inverse = inverse_of_a_cut_off_change(
+    let mut recovered_inverse = inverse_of_a_cut_off_change(
         &mut live,
         session.store.as_ref(),
         &target,
         &unrecovered_inverse,
     )?
     .unwrap_or(unrecovered_inverse);
+    let published_retry =
+        current.is_some() && previous_repair::published_retry(session.store.as_ref(), &target)?;
+    if published_retry {
+        recovered_inverse["post_fingerprint"] = recovered_inverse["pre_fingerprint"].clone();
+    }
     let inverse = &recovered_inverse;
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
     let (path, pre, post) =
@@ -7560,6 +7573,12 @@ fn restore_event_body(
     } else {
         (None, false)
     };
+    if current.is_some() && repair_file.is_none() {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "The original skill file could not be verified.",
+        ));
+    }
     let repair_error = |error: fsops::FsOpsError| match error {
         fsops::FsOpsError::StaleRead { .. } | fsops::FsOpsError::RootMoved { .. } => {
             CoreError::restore_conflict(
@@ -7586,6 +7605,13 @@ fn restore_event_body(
     // A review date has no files: `prepare` compared the date.
     if review.is_none() && !req.force {
         if let Some(conflict) = changed_since(&mut live, inverse)? {
+            if current.is_some() {
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "This file changed after the repair. Restore left it as it is.",
+                )
+                .at(&path));
+            }
             return Err(conflict);
         }
     }
@@ -7705,6 +7731,15 @@ fn restore_event_body(
             entry,
         )?)
     };
+    if current.is_some()
+        && !matches!(&original_content, Some(BackupContent::File(bytes))
+        if Some(crate::events::regular_file_fingerprint(bytes).bare_hex()) == pre.as_deref())
+    {
+        return Err(CoreError::new(
+            ErrorCode::Io,
+            "The backup does not match the original skill file.",
+        ));
+    }
     if let (Some(original_manifest), Some(backup_dir)) =
         (&original_manifest, target.backup_dir.as_deref())
     {
@@ -7797,7 +7832,7 @@ fn restore_event_body(
     // that file already contains the bytes the earlier Undo tried to publish.
     let repair_already_restored = repair_write.is_none()
         || restore_pre_fingerprint.as_ref().map(Fingerprint::bare_hex) == pre.as_deref();
-    let retry = if req.force && repair_already_restored {
+    let retry = if (req.force || published_retry) && repair_already_restored {
         target
             .payload
             .get("restore_retry")
@@ -8487,7 +8522,11 @@ fn restore_event_body(
         restored_fingerprint,
     )?;
 
-    session.finish(rt, ctx);
+    if current.is_some() {
+        session.commit(rt, ctx);
+    } else {
+        session.finish(rt, ctx);
+    }
     let restore_step = crate::timing::step(clock, "restore_write", step_start);
     ctx.record_timing(crate::timing::op_timing(
         clock,

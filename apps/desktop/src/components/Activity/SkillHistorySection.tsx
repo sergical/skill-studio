@@ -342,9 +342,8 @@ function OlderHistoryNote({ folder, unreadable }: OlderHistoryNoteProps) {
   return (
     <div className="mb-3 flex items-center gap-3 text-small text-text-secondary">
       <p className="m-0 min-w-0 flex-1 text-wrap-pretty">
-        {unreadable ? "Couldn’t read older changes from " : "Changes saved in "}
-        <span className="font-mono">{homeRelativePath(folder)}</span>
-        {unreadable ? "." : " are read-only."}
+        {unreadable ? "Couldn’t read older changes from " : "Older changes are saved in "}
+        <span className="font-mono">{homeRelativePath(folder)}</span>.
       </p>
       {!unreadable && (
         <Button variant="ghost" size="xs" className="-mr-2" onClick={dismiss}>

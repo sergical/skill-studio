@@ -2065,6 +2065,8 @@ impl WriteHold {
 /// caller reads the disk.
 #[derive(Clone, Copy)]
 enum BeginStep<'a> {
+    /// Only recover claims and pending rows in the inactive log.
+    PreviousRepair,
     /// Nothing more: `finish` runs the one converted-folder pass.
     RecoverOnly,
     /// Brings converted agent folders in step with the shared folder.
@@ -2283,6 +2285,16 @@ impl MutationSession {
         Self::begin_inner(rt, ctx, BeginStep::ReconcileLinks, hold)
     }
 
+    /// A repair only exchanges one file. Do not run retention or link
+    /// maintenance from an inactive store.
+    pub(crate) fn begin_previous_repair(
+        rt: &Runtime,
+        ctx: &OpContext,
+        hold: WriteHold,
+    ) -> Result<Self, CoreError> {
+        Self::begin_inner(rt, ctx, BeginStep::PreviousRepair, hold)
+    }
+
     /// Takes the lease and recovers like [`Self::begin`] but scans nothing.
     /// For a write that checks its own paths on disk; `fresh` is empty and
     /// marked partial, so nothing can resolve a target against it.
@@ -2303,6 +2315,9 @@ impl MutationSession {
             &rt.scope,
             rt.ports.sink.as_ref(),
         )?;
+        if matches!(step, BeginStep::PreviousRepair) {
+            return Ok(Self::from_hold(hold, None));
+        }
         let (converted, _left) = crate::ops_materialize::recover_interrupted_conversions(
             rt,
             &hold.guard,
@@ -2350,7 +2365,7 @@ impl MutationSession {
             // Scan under the exclusive lease already held: `crate::ops::scan`
             // would try to acquire a second (shared) lease over the same keys,
             // and an advisory file lock does not nest within one process.
-            crate::ops::scan_inner(
+            Some(crate::ops::scan_inner(
                 rt,
                 ctx,
                 &crate::dto::ScanRequest {
@@ -2358,25 +2373,30 @@ impl MutationSession {
                     timings: false,
                     ..Default::default()
                 },
-            )?
+            )?)
         } else {
-            Inventory {
-                lock_only: Vec::new(),
-                skills: Vec::new(),
-                projects: Vec::new(),
-                completeness: crate::dto::Completeness::Partial,
-                observations: Vec::new(),
-                unread_roots: Vec::new(),
-                timings: Vec::new(),
-            }
+            None
         };
-        Ok(MutationSession {
+        Ok(Self::from_hold(hold, fresh))
+    }
+
+    fn from_hold(hold: WriteHold, fresh: Option<Inventory>) -> Self {
+        let fresh = fresh.unwrap_or_else(|| Inventory {
+            lock_only: Vec::new(),
+            skills: Vec::new(),
+            projects: Vec::new(),
+            completeness: crate::dto::Completeness::Partial,
+            observations: Vec::new(),
+            unread_roots: Vec::new(),
+            timings: Vec::new(),
+        });
+        MutationSession {
             guard: hold.guard,
             store: hold.store,
             fresh,
             changed_other_skills: false,
             _folder_guard: hold.folder_guard,
-        })
+        }
     }
 
     /// [`Self::begin_for`] for the skill a deployment id names; a full scan
@@ -2427,6 +2447,10 @@ impl MutationSession {
                 projects: Vec::new(),
             });
         }
+        self.commit(rt, ctx);
+    }
+
+    pub(crate) fn commit(self, rt: &Runtime, ctx: &OpContext) {
         drop(self.store);
         drop(self.guard);
         rt.ports.sink.notify(CoreNotice::OpState {

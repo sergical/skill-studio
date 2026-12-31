@@ -157,7 +157,7 @@ pub struct ActivityPage {
 
 /// Only the desktop launch that learned its data folder from the login
 /// shell has a second location. Explicit roots and fixture homes stay isolated.
-fn previous_folder(home: &Path, data_root: &Path) -> Option<PathBuf> {
+fn previous_root(home: &Path, data_root: &Path) -> Option<PathBuf> {
     let previous = skill_studio_host::default_data_root(home);
     (cfg!(target_os = "macos")
         && previous != data_root
@@ -165,10 +165,10 @@ fn previous_folder(home: &Path, data_root: &Path) -> Option<PathBuf> {
         && std::env::var_os("SKILL_STUDIO_FIXTURE").is_none()
         && dirs::home_dir().as_deref() == Some(home)
         && skill_studio_host::data_root(home) == data_root)
-        .then(|| previous.join("history"))
+        .then_some(previous)
 }
 
-/// Activity rows newest first. Only the active database participates in Undo.
+/// Activity rows newest first. Each backup stays with the history that recorded it.
 pub fn activity_at(
     home: &Path,
     data_root: &Path,
@@ -213,7 +213,7 @@ pub fn activity_at(
             )
         }));
     }
-    let mut older_folder = previous_folder(home, data_root);
+    let mut older_folder = previous_root(home, data_root).map(|root| root.join("history"));
     let mut older_unreadable = false;
     if let Some(folder) = &older_folder {
         let previous = skill_studio_host::SqliteHistoryOpener::new(folder.join("events.sqlite3"));
@@ -222,10 +222,26 @@ pub fn activity_at(
             store.as_ref().map(|_| active.as_path()),
             filter.skill.as_ref(),
             filter.limit,
+            |previous, row| {
+                let reason = skill_studio_core::ops::previous_repair_refusal(
+                    previous,
+                    store.as_deref(),
+                    &row,
+                )?;
+                let ts = row.ts;
+                let mut event = event_summary(row);
+                event.restore_unavailable_reason = reason.map(str::to_owned);
+                event.restorable = reason.is_none();
+                if event.restorable {
+                    // An unfinished claim is released by the next Undo.
+                    event.reverted_by = None;
+                }
+                Ok((ts, event))
+            },
         ) {
             Ok(rows) if rows.is_empty() => older_folder = None,
             Ok(rows) => {
-                events.extend(rows.into_iter().map(|row| (row.ts, read_only_event(row))));
+                events.extend(rows);
                 // Stable sort preserves each store's rowid order and puts active rows first on ties.
                 events.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
                 events.truncate(limit);
@@ -316,14 +332,6 @@ fn project_event(
     event
 }
 
-/// Display only. Never resolve an older backup against today's roots.
-fn read_only_event(row: EventRecord) -> SkillEventDto {
-    SkillEventDto {
-        restore_unavailable_reason: Some("Changes in the older folder are read-only.".into()),
-        ..event_summary(row)
-    }
-}
-
 fn event_summary(row: EventRecord) -> SkillEventDto {
     SkillEventDto {
         drift: None,
@@ -387,6 +395,44 @@ fn app_data_after_recovery(state: &EventStoreState) -> Result<PathBuf, String> {
     Ok(store.app_data.clone())
 }
 
+/// Only the automatically discovered default can be a second owner.
+/// A current event never depends on reading the previous folder.
+fn previous_owner(
+    active: &Runtime,
+    home: &Path,
+    data_root: &Path,
+    id: &EventId,
+) -> Result<Option<(Runtime, PathBuf)>, crate::timing_log::CommandError> {
+    let Some(root) = previous_root(home, data_root) else {
+        return Ok(None);
+    };
+    let Some(store) = active
+        .ports
+        .history
+        .open(&active.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(None);
+    };
+    if store.get(id)?.is_some() {
+        return Ok(None);
+    }
+    let previous = super::core_runtime::build_runtime_write_at(home, &root)?;
+    let Some(history) = previous
+        .ports
+        .history
+        .open(&previous.scope, HistoryAccess::ReadIfExists)?
+    else {
+        return Ok(None);
+    };
+    let Some(row) = history.get(id)? else {
+        return Ok(None);
+    };
+    if row.kind() != Some(skill_studio_core::events::EventKind::RepairSkillFrontmatter) {
+        return Err("This older change is read-only.".into());
+    }
+    Ok(Some((previous, root)))
+}
+
 /// Undoes one event through the core's `restore_event`, which takes its own
 /// write lease: callers must not hold one. Takes `home`,
 /// `data_root` and `app_data` explicitly so tests can point it at a
@@ -403,6 +449,18 @@ fn core_restore_event_at(
         data_root,
         app_data,
     );
+    if let Some((previous, root)) =
+        previous_owner(&rt, home, data_root, &EventId(event_id.to_owned()))?
+    {
+        let _folders = skill_studio_host::lock_data_folders(&[
+            &data_root.join("history"),
+            &root.join("history"),
+        ])?;
+        let previous = with_desktop_backups(previous, &root, app_data);
+        return core_restore_in(&previous, event_id, force, |old, ctx, request| {
+            skill_studio_core::ops::restore_previous_repair(old, &rt, ctx, &request)
+        });
+    }
     core_restore_in(&rt, event_id, force, |rt, ctx, request| {
         skill_studio_core::ops::restore_event(rt, ctx, &request)
     })

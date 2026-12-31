@@ -1099,6 +1099,60 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// The Mac app gets its new history folder from a login shell. Run it in
+/// a fresh process so neither HOME nor the cached shell answer can escape.
+#[cfg(target_os = "macos")]
+#[test]
+fn activity_can_retry_an_older_repair_after_the_file_was_put_back() {
+    if let Ok(id) = std::env::var("TEST_PREVIOUS_REPAIR") {
+        let home = std::env::current_dir().unwrap();
+        assert_eq!(dirs::home_dir().unwrap(), home);
+        skill_studio_host::fill_folder_variables_from_login_shell();
+        let root = skill_studio_host::data_root(&home);
+        assert_eq!(root, home.join("new/skill-studio"));
+        let current = desktop_store(&home, &root);
+        let rows = || activity(&current, &home, &root, None);
+        assert!(rows().iter().any(|row| row.id == id && row.restorable));
+        restore_event_with_runtime(&current, &home, &root, &id, false).unwrap();
+        assert!(!rows().iter().any(|row| row.id == id && row.restorable));
+        assert!(current.get(&id).unwrap().is_none());
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().canonicalize().unwrap();
+    std::fs::write(home.join(".zshenv"), "export XDG_DATA_HOME=$HOME/new\n").unwrap();
+    let previous = desktop_store(&home, &skill_studio_host::default_data_root(&home));
+    let (id, file, original) = write_desktop_frontmatter_repair(&home, &previous);
+    let restore = || {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("SHELL", "/bin/zsh")
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .env("TEST_PREVIOUS_REPAIR", &id)
+            .current_dir(&home)
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read(&file).unwrap(), original);
+        previous.get(&id).unwrap().unwrap().reverted_by.unwrap()
+    };
+    let first = restore();
+    // Replay a crash after the exchange but before the final status write.
+    previous
+        .conn
+        .execute("UPDATE events SET status='pending' WHERE id=?1", [&first])
+        .unwrap();
+    let retry = restore();
+    assert_eq!(
+        previous.get(&retry).unwrap().unwrap().backup_dir,
+        Some(format!("backups/{first}"))
+    );
+}
+
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the
 /// one repair `propose_colon_scalar_repair` (and so `ops::fix_skill`) applies.
 fn write_malformed_frontmatter_skill(home: &Path, skill: &str) {

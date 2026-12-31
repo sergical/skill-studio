@@ -360,14 +360,15 @@ impl SqliteHistoryOpener {
     }
 
     /// Desktop Activity only. The previous default database has the shared
-    /// schema, unlike the original desktop database. Keep it out of every
-    /// lookup used by Undo, including lookups for newer moves.
-    pub fn previous_activity(
+    /// schema, unlike the original desktop database. Project each row with
+    /// its own store, without changing the active store's lookups.
+    pub fn previous_activity<T>(
         &self,
         current: Option<&Path>,
         skill: Option<&SkillName>,
         limit: u32,
-    ) -> Result<Vec<EventRecord>, CoreError> {
+        project: impl Fn(&dyn HistoryStore, EventRecord) -> Result<T, CoreError>,
+    ) -> Result<Vec<T>, CoreError> {
         use std::os::unix::fs::MetadataExt as _;
 
         let previous = match fs::metadata(&self.db_path) {
@@ -404,7 +405,8 @@ impl SqliteHistoryOpener {
             stmt.query_map([limit], row_from)
         }
         .map_err(sql_err)?;
-        rows.collect::<Result<_, _>>().map_err(sql_err)
+        rows.map(|row| project(&store, row.map_err(sql_err)?))
+            .collect()
     }
 
     /// Runs retention under the caller's existing write lease. This lets
