@@ -436,3 +436,5 @@ margin.
   With nothing risen, the pick is the larger of the biggest MCP answer in
   model bytes and the tool definitions plus instructions read at connect.
   `tools/cost-earlier-results.sh` finds the earlier run's results.
+  `tools/merge-times.py` adds how long pull requests took to merge in each of
+  the last 5 weeks, read from GitHub, for every pull request but Dependabot's.

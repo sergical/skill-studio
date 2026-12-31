@@ -187,6 +187,7 @@ jobs:
       contents: read
       actions: read
       issues: write
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,6 +206,8 @@ jobs:
           python3 tools/cost-report.py --flows now/cost-flows/flows.json --ui now/cost-ui/ui.json \
             --flows-before before-flows/flows.json --ui-before before-ui/ui.json \
             --flows-before-run "${flows_run:-}" --ui-before-run "${ui_run:-}" --out report.md
+          printf '\n' >> report.md
+          python3 tools/merge-times.py >> report.md
           echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> report.md
           cat report.md >> "$GITHUB_STEP_SUMMARY"
           issue=$(gh issue list --label cost-report --state open --limit 1 --json number --jq '.[0].number // empty')
