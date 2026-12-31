@@ -347,15 +347,13 @@ pub fn copies_to_switch<'a>(
             let mut settings = SwitchPlan::new(off);
             // A refused setting leaves the plan as it was; the change says why.
             let _ = settings.add(rt, &switch);
-            // A copy in another agent's folder cannot be parked for this agent alone.
-            let can_change_alone = |copy: &DeploymentDto| {
-                turn_off_way(agent, copy) != TurnOffWay::Park
-                    || copy.harness.as_ref() == Some(agent)
-            };
+            // A repo copy is a separate choice only if it has a switch of
+            // its own or the global setting does not cover it.
+            let repo_switch = crate::harness_switch::has_setting_for(agent, false, false);
             copies.retain(|copy| {
                 copy.id == named.id
                     || !is_global(copy)
-                        && (can_change_alone(copy) || settings.hides(rt, skill, copy, facts) != off)
+                        && (repo_switch || settings.hides(rt, skill, copy, facts) != off)
             });
         }
     }

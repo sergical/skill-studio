@@ -2083,7 +2083,7 @@ esac
                 std::fs::create_dir_all(md.parent().unwrap()).unwrap();
                 std::fs::write(&md, &original).unwrap();
                 std::fs::write(&file, b"{  }\n").unwrap();
-                for args in [vec!["init", "-q"], vec!["add", settings]] {
+                for args in [vec!["init", "-q"], vec!["add", "-f", settings]] {
                     assert!(std::process::Command::new("git")
                         .current_dir(&project)
                         .args(args)
