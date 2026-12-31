@@ -263,6 +263,14 @@ The old target must still be missing and a replacement must still hold
 the same named skill. A converted folder can also have a separate set
 of active link choices, so its older repairs stay read-only.
 
+An older change to one agent link in a converted global folder needs
+the original conversion and its imported settings. Both histories must
+agree on the choice and the saved link must name the same shared skill.
+Undo changes the link, saves the active choice, then saves the older
+choice and the finished Undo together. If the app quits between steps,
+refresh follows the active choice. Retry can finish the matching attempt
+when its link is already in place. A later user change still blocks Undo.
+
 An ordinary global Park or Unpark records the opposite move in the same
 history. It moves the live copy with its edits. The original folder,
 parked slot, origin note and agent links must agree with the move.

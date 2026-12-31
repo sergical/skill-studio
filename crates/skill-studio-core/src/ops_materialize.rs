@@ -397,7 +397,7 @@ pub fn conversion_undo_refusal(
 }
 
 /// Skills with an active parked copy whose origin marker names `root`.
-fn parked_skills_from_root(
+pub(crate) fn parked_skills_from_root(
     fs: &dyn ScopeFs,
     scope: &NormalizedScope,
     root: &Path,
@@ -450,6 +450,19 @@ pub(crate) fn is_link_inverse(inverse: &Value) -> bool {
     )
 }
 
+pub(crate) enum LinkUndo {
+    Change,
+    Finish(EventId),
+}
+
+/// Only the active history maintains imported links. Its lease is held
+/// across both the filesystem change and the original history's commit.
+pub(crate) struct ImportedLink<'a> {
+    pub guard: &'a ExclusiveGuard,
+    pub store: Box<dyn HistoryStore>,
+    pub undo: LinkUndo,
+}
+
 /// Undoes a link change for `restore_event`: recreates the removed link or
 /// removes the created one, and records the `restore` row before it writes.
 pub(crate) fn restore_link_event(
@@ -458,6 +471,7 @@ pub(crate) fn restore_link_event(
     target: &EventRecord,
     inverse: &Value,
     force: bool,
+    imported: Option<ImportedLink<'_>>,
 ) -> Result<RestoreOutcome, CoreError> {
     undo_link(
         rt,
@@ -466,6 +480,7 @@ pub(crate) fn restore_link_event(
         target,
         inverse,
         force,
+        imported,
     )
 }
 
@@ -1191,7 +1206,7 @@ pub(crate) fn undo_unchanged_conversion(
     if !unchanged {
         return Ok(false);
     }
-    undo_link(rt, guard, store, &event, &inverse, false)?;
+    undo_link(rt, guard, store, &event, &inverse, false, None)?;
     Ok(true)
 }
 
@@ -1202,6 +1217,7 @@ fn undo_link(
     target: &EventRecord,
     inverse: &Value,
     force: bool,
+    mut imported: Option<ImportedLink<'_>>,
 ) -> Result<RestoreOutcome, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let link = inverse["link"]
@@ -1227,7 +1243,15 @@ fn undo_link(
         }
     }
     let live = fingerprint(fs, &link)?;
-    if let Some(expected) = inverse["post_fingerprint"].as_str() {
+    let published = match imported.as_ref().map(|link| &link.undo) {
+        Some(LinkUndo::Finish(id)) => Some(id),
+        _ => None,
+    };
+    if published.is_some() {
+        if inverse["pre_fingerprint"] != live {
+            return Err(CoreError::restore_conflict("The restored agent link changed.").at(&link));
+        }
+    } else if let Some(expected) = inverse["post_fingerprint"].as_str() {
         if live != expected && !force && !(conversion && mirrors_shared_folder(fs, &link, target)?)
         {
             return Err(CoreError::restore_conflict(
@@ -1282,21 +1306,26 @@ fn undo_link(
     // Bind before the restore row. A refusal must leave the original change
     // undoable; claiming first shows it as reverted until the next write.
     let (handle, entry) = bind_link(fs, rt, &link, inverse)?;
-    let restore_id = rt.ports.ids.next_event_id();
-    store.record(
-        guard,
-        &restore_id,
-        &EventDraft {
-            kind: EventKind::Restore,
-            skill: target.skill.clone(),
-            harness: target.harness.clone(),
-            scope: target.scope.clone(),
-            project_path: target.project_path.clone(),
-            payload: json!({ "target_event": target.id.0 }),
-            inverse: mirror.clone(),
-            backup_dir: None,
-        },
-    )?;
+    let restore_id = if let Some(id) = published {
+        id.clone()
+    } else {
+        let restore_id = rt.ports.ids.next_event_id();
+        store.record(
+            guard,
+            &restore_id,
+            &EventDraft {
+                kind: EventKind::Restore,
+                skill: target.skill.clone(),
+                harness: target.harness.clone(),
+                scope: target.scope.clone(),
+                project_path: target.project_path.clone(),
+                payload: json!({ "target_event": target.id.0 }),
+                inverse: mirror.clone(),
+                backup_dir: None,
+            },
+        )?;
+        restore_id
+    };
     if !store.claim_revert(guard, &target.id, &restore_id)? {
         store.finish(guard, &restore_id, EventStatus::Failed, None)?;
         return Err(CoreError::new(
@@ -1305,6 +1334,9 @@ fn undo_link(
         ));
     }
     let written = (|| {
+        if published.is_some() {
+            return Ok(());
+        }
         // Recording the claim takes time. The link we are about to remove
         // must still be the one we saved for Redo.
         if let Some(seen) = &displaced {
@@ -1335,8 +1367,11 @@ fn undo_link(
         store.finish(guard, &restore_id, EventStatus::Failed, None)?;
         return Err(error);
     }
-    if mirror.is_some() {
+    if mirror.is_some() || published.is_some() {
         let post = fingerprint(fs, &link)?;
+        if imported.is_some() && inverse["pre_fingerprint"] != post {
+            return Err(CoreError::restore_conflict("The restored agent link changed.").at(&link));
+        }
         store.patch_inverse(guard, &restore_id, json!({ "post_fingerprint": post }))?;
     }
     let skill_mark = if conversion {
@@ -1350,9 +1385,14 @@ fn undo_link(
         }
     };
     if let Some((root, name)) = skill_mark {
-        // One commit with the restore row. A crash before it leaves the skill
-        // marked off, so reconcile removes the link and Undo can be retried.
-        // A crash after it has cleared the mark, so reconcile keeps the link.
+        // The active choice must land first. If the app quits before the
+        // old choice and receipt commit together, the pending mirror and
+        // the actual link let a retry finish without replacing the link.
+        if let Some(active) = imported.as_mut() {
+            active
+                .store
+                .set_converted_skill_off(active.guard, &root, &name, !recreate)?;
+        }
         store.finish_setting_converted_skill_off(
             guard,
             &restore_id,
