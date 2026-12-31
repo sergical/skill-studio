@@ -1333,34 +1333,41 @@ fn local_edits(
     }
 }
 
-/// Whether the source has other files for `entry` now than when it was
-/// installed. dotagents records no hash, so the installed folder answers.
-/// One that differs from the source only in the manual or automatic setting
-/// does not: that is a person's choice or the author's change, and the source
-/// at the installed commit tells which. A fork holds edits, so only its commit
-/// can answer.
+/// dotagents records a commit, not a folder hash. A matching Git tree
+/// (including file modes) saves a fetch when other parts of the repo change.
+/// A mismatch could be a local edit, so compare the two source trees.
+/// Without a readable base, only a non-fork can fall back to local content.
 fn differs_from(
     rt: &Runtime,
     entry: &Entry,
     url: &str,
+    latest: &str,
     now: &RemoteSkill,
     cancel: &dyn CancelToken,
 ) -> Option<bool> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
-    let path = entry.path.as_deref()?;
-    let commit = entry.installed_commit.as_deref();
-    if !entry.forked {
-        if skills_cli_folder_hash(&fs, path).ok()? == now.folder_hash {
-            return Some(false);
-        }
-        let only_setting = crate::invocation_setting::is_source_apart_from_setting;
-        if commit.is_none() || !only_setting(&fs, path, &now.folder_hash).ok()? {
-            return Some(true);
+    if let (Some(commit), Some(remote)) = (&entry.installed_commit, &rt.fork_remote) {
+        let changed = crate::skill_update_check::source_changed(commit, latest, || {
+            if !entry.forked
+                && entry.path.as_deref().is_some_and(|path| {
+                    crate::tree_hash::tree_hash(&fs, path).is_ok_and(|hash| hash == now.tree_hash)
+                })
+            {
+                return Ok(true);
+            }
+            remote
+                .trees_at(url, &[&now.dir], commit, cancel)
+                .map(|then| then.first() == Some(&now.tree_hash))
+        });
+        if let Ok(changed) = changed {
+            return Some(changed);
         }
     }
-    let remote = rt.fork_remote.as_ref()?;
-    let then = remote.trees_at(url, &[&now.dir], commit?, cancel).ok()?;
-    Some(then.first() != Some(&now.tree_hash))
+    if entry.forked {
+        return None;
+    }
+    let installed = skills_cli_folder_hash(&fs, entry.path.as_deref()?).ok()?;
+    Some(installed != now.folder_hash)
 }
 
 fn pack(
@@ -1438,8 +1445,14 @@ fn pack(
                 Some(match recorded.map(str::len) {
                     Some(40) => recorded != Some(upstream.tree_hash.as_str()),
                     Some(_) => recorded != Some(upstream.folder_hash.as_str()),
-                    None if entry.installed_commit.as_ref() == Some(&up.commit) => false,
-                    None => differs_from(rt, &entry, git_url.as_deref()?, upstream, cancel)?,
+                    None => differs_from(
+                        rt,
+                        &entry,
+                        git_url.as_deref()?,
+                        &up.commit,
+                        upstream,
+                        cancel,
+                    )?,
                 })
             },
         );

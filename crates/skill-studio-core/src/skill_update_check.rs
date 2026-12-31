@@ -650,31 +650,38 @@ impl RepositoryCheck {
         contains: impl FnOnce(&str) -> Result<bool, String>,
     ) -> Result<Option<OutdatedRecord>, String> {
         let repo = normalize_repo_key(repo);
-        let Some(latest) = self.commits.get(
+        let Some(mut latest) = self.commits.get(
             (repo.clone(), path.to_owned(), at.map(str::to_owned)),
             fetch,
         )?
         else {
             return Ok(None);
         };
-        if let Some(pin) = installed.filter(|pin| *pin != latest.sha) {
-            let current = self
-                .contains
-                .get((repo, pin.to_owned(), latest.sha.clone()), || {
-                    contains(&latest.sha)
-                })?;
-            if current {
-                return Ok(Some(compare_revision(
-                    installed,
-                    CommitInfo {
-                        sha: pin.to_owned(),
-                        committed_at: None,
-                    },
-                )));
+        if let Some(pin) = installed {
+            let changed = source_changed(pin, &latest.sha, || {
+                self.contains
+                    .get((repo, pin.to_owned(), latest.sha.clone()), || {
+                        contains(&latest.sha)
+                    })
+            })?;
+            if !changed && pin != latest.sha {
+                pin.clone_into(&mut latest.sha);
+                latest.committed_at = None;
             }
         }
         Ok(Some(compare_revision(installed, latest)))
     }
+}
+
+/// A different repository commit is an update only when the installed
+/// revision lacks the upstream skill. GitHub can answer from the history of
+/// the skill's path. A Git checkout can compare the two folder trees directly.
+pub(crate) fn source_changed<E>(
+    installed: &str,
+    latest: &str,
+    already_includes_skill: impl FnOnce() -> Result<bool, E>,
+) -> Result<bool, E> {
+    Ok(installed != latest && !already_includes_skill()?)
 }
 
 fn compare_revision(installed: Option<&str>, latest: CommitInfo) -> OutdatedRecord {
