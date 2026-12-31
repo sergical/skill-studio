@@ -125,7 +125,7 @@ pub(crate) fn prefer_cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &mut 
     {
         return;
     }
-    if let Some(dir) = cached_dotagents(rt, ctx, spec) {
+    if let Some(source) = installed_dotagents(rt, ctx, spec) {
         // Use npm's installed bin, in the original working directory. Even an
         // offline package lookup could reinstall from an older cached listing.
         spec.args.splice(
@@ -133,14 +133,22 @@ pub(crate) fn prefer_cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &mut 
             [
                 "--offline".into(),
                 "--no".into(),
-                format!("--prefix={}", dir.display()),
+                match source {
+                    DotagentsBin::Global => "--".into(),
+                    DotagentsBin::Cached(dir) => format!("--prefix={}", dir.display()),
+                },
                 "dotagents".into(),
             ],
         );
     }
 }
 
-fn cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Option<PathBuf> {
+enum DotagentsBin {
+    Global,
+    Cached(PathBuf),
+}
+
+fn cached_dotagents(rt: &Runtime) -> Option<(PathBuf, semver::Version)> {
     let fs = rt.ports.fs.as_ref();
     let relative = npx_dir(DOTAGENTS);
     let dir = rt.scope.home.lexical.join(&relative);
@@ -167,6 +175,12 @@ fn cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Option
         return None;
     }
     let installed = semver::Version::parse(manifest["version"].as_str()?).ok()?;
+    Some((dir, installed))
+}
+
+fn installed_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Option<DotagentsBin> {
+    let (dir, installed) = cached_dotagents(rt)?;
+    let fs = rt.ports.fs.as_ref();
     let spawner = rt.ports.spawner.as_ref()?;
     let npm = |args: &[&str]| {
         spawner
@@ -182,12 +196,54 @@ fn cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Option
             )
             .ok()
     };
-    // A previous default cache must not override a different configured one.
-    let cache = npm(&["config", "get", "cache", "--workspaces=false"])?;
-    if cache.status != Some(0)
-        || Path::new(cache.stdout.trim()) != rt.scope.home.lexical.join(".npm")
+    // A bare package name lets npx use the project dependency first, even
+    // for a global skill when the caller is inside a project. Keep that
+    // command intact. Ask npm for its root only if a parent has the package.
+    let cwd = fs
+        .canonicalize(spec.cwd.as_deref().unwrap_or(Path::new(".")))
+        .ok()?;
+    let local = "node_modules/@sentry/dotagents/package.json";
+    if fs.symlink_metadata(&cwd.join(local)).is_ok() {
+        return None;
+    }
+    if fs.ancestor_holds(&cwd, local).ok()? {
+        let root = npm(&["root", "--workspaces=false"])?;
+        if root.status != Some(0)
+            || fs
+                .symlink_metadata(&Path::new(root.stdout.trim()).join(DOTAGENTS))
+                .is_ok()
+        {
+            return None;
+        }
+    }
+
+    // Read the active cache and global prefix together, under npx's config.
+    let config = npm(&["config", "get", "cache", "prefix", "--workspaces=false"])?;
+    let setting = |key: &str| {
+        config
+            .stdout
+            .lines()
+            .find_map(|line| line.strip_prefix(key))
+    };
+    if config.status != Some(0)
+        || Path::new(setting("cache=")?) != rt.scope.home.lexical.join(".npm")
     {
         return None;
+    }
+    // npm looks up the scoped name online before trying the global bin.
+    // Request that bin offline only if it belongs to the scoped package
+    // and no unrelated local command could shadow it.
+    let prefix = Path::new(setting("prefix=")?);
+    let global = fs.canonicalize(&prefix.join("bin/dotagents"));
+    let package = fs.canonicalize(&prefix.join("lib/node_modules").join(DOTAGENTS));
+    if matches!((global, package), (Ok(bin), Ok(pkg)) if bin.starts_with(&pkg)) {
+        if fs
+            .ancestor_holds(&cwd, "node_modules/.bin/dotagents")
+            .ok()?
+        {
+            return None;
+        }
+        return Some(DotagentsBin::Global);
     }
     let latest = npm(&[
         "view",
@@ -198,11 +254,16 @@ fn cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Option
         "--workspaces=false",
     ])?;
     if latest.timed_out {
-        return Some(dir);
+        return Some(DotagentsBin::Cached(dir));
     }
     let reply: serde_json::Value = serde_json::from_str(&latest.stdout).ok()?;
     if latest.status == Some(0) {
-        let available = semver::Version::parse(reply.as_str()?).ok()?;
+        // npm 11 returns a string, npm 12 a one-element array.
+        let version = match reply.as_array().map(Vec::as_slice) {
+            Some([only]) => only,
+            _ => &reply,
+        };
+        let available = semver::Version::parse(version.as_str()?).ok()?;
         if available.cmp_precedence(&installed).is_gt() {
             return None;
         }
@@ -213,7 +274,7 @@ fn cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Option
             return None;
         }
     }
-    Some(dir)
+    Some(DotagentsBin::Cached(dir))
 }
 
 /// `node` and the entry file of Skill Studio's own skills CLI. `None` in a dry run, which only
