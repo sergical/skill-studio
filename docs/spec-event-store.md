@@ -79,6 +79,11 @@ CREATE TABLE expired_backups (
   target     TEXT NOT NULL
 );
 
+-- Previous history locations whose link choices have been applied.
+CREATE TABLE link_settings_imports (
+  source TEXT PRIMARY KEY
+);
+
 -- Desired state for harness roots Skill Studio has converted to
 -- per-skill links (see Materialize). Source of truth for reconciliation;
 -- the filesystem is a projection of it.
@@ -303,6 +308,15 @@ Case B — harness symlinks its whole skills dir at `~/.agents/skills`
   whole folder — Skill Studio will convert it to per-skill links first").
 
 ### Reconciliation
+
+When the Mac app first learns a different data folder from the login shell,
+it copies the previous default history's split folders and their off lists
+before the first refresh. Only an agent folder and its matching shared folder
+in the current scope qualify. A folder already in the active database keeps
+all its settings. The same transaction records the source in
+`link_settings_imports`, so a later enable or removal survives a restart.
+Only the active history maintains links. The earlier events and backups stay
+in place, and the new folder records have no local conversion event.
 
 The filesystem under a materialized root is a projection of
 `materialized_roots` + `materialized_disabled` + the shared root's

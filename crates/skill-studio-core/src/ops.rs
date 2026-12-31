@@ -2810,9 +2810,9 @@ pub(crate) fn harness_own_skill_roots(rt: &Runtime, scope: &RootScope) -> Vec<Pa
 
 /// Every skills folder an agent reads, with its scope and kind: the shared
 /// folder and each agent's own and legacy folder, globally and in each
-/// scanned project (the folders [`scan_targets`] walks, without the parked
+/// scanned project (the folders a scan walks, without the parked
 /// slots).
-pub(crate) fn skills_folders(rt: &Runtime) -> Vec<(RootScope, RootKind, PathBuf)> {
+pub fn skills_folders(rt: &Runtime) -> Vec<(RootScope, RootKind, PathBuf)> {
     catalog_skill_targets(rt)
         .into_iter()
         .map(|target| (target.scope, target.kind, target.path))
