@@ -281,12 +281,21 @@ impl InstallPaths {
     /// Ignore Finder and Python caches only inside installed plugin bundles.
     pub(crate) fn hash(&self, fs: &dyn ScopeFs, path: &Path) -> Option<String> {
         if self.generated.contains_key(path) {
-            let bundle = path.parent().is_some_and(|p| p.ends_with("plugins"));
-            let fingerprint = crate::events::fingerprint_path_with(fs, path, bundle).ok()??;
-            return Some(fingerprint.bare_hex().to_owned());
+            let hashes = crate::events::fingerprint_path_with(fs, path, is_bundle(path)).ok()??;
+            return Some(
+                hashes
+                    .installed
+                    .unwrap_or(hashes.exact)
+                    .bare_hex()
+                    .to_owned(),
+            );
         }
         crate::tree_hash::tree_hash_ignoring_junk(fs, path).ok()
     }
+}
+
+fn is_bundle(path: &Path) -> bool {
+    path.parent().is_some_and(|p| p.ends_with("plugins"))
 }
 
 /// dotagents 3.5.0 replaces declared bundles and removes dropped ones from
@@ -613,7 +622,7 @@ fn record_dotagents_side_effects(
     fs: &dyn ScopeFs,
     id: &crate::identity::EventId,
     universal_root: &Path,
-    secondary_post: &[AfterWrite],
+    (secondary_post, plugin_hashes): (&[AfterWrite], BTreeMap<PathBuf, String>),
     is_new: impl Fn(&Path) -> bool,
     changed: impl Fn(&PathBuf, &Option<crate::identity::Fingerprint>) -> bool,
 ) -> Result<(), CoreError> {
@@ -637,6 +646,9 @@ fn record_dotagents_side_effects(
         crate::events::with_secondary_post(serde_json::json!({}), secondary_post),
         &created,
     );
+    if !plugin_hashes.is_empty() {
+        patch["plugin_hashes"] = serde_json::json!(plugin_hashes);
+    }
     if !also_changed.is_empty() {
         patch[crate::events::ALSO_CHANGED] = also_changed.into();
     }
@@ -1947,6 +1959,7 @@ fn finish_update(
     if let Some(plan) = &dotagents {
         // A path that now leads into the shared folder is no copy any more.
         let kept = |path: &&PathBuf| !moved_from.contains(path);
+        let mut plugin_hashes = BTreeMap::new();
         let secondary_post: Vec<AfterWrite> = backup_targets[1..]
             .iter()
             .filter(kept)
@@ -1961,6 +1974,15 @@ fn finish_update(
                     // dotagents only deletes a skill that `agents.toml` no
                     // longer has, so a change to it is the person's.
                     Ok(backed_up.get(path).cloned().flatten())
+                } else if others.generated.contains_key(path) && is_bundle(path) {
+                    crate::events::fingerprint_path_with(fs, path, true).map(|item| {
+                        item.map(|hashes| {
+                            if let Some(hash) = hashes.installed {
+                                plugin_hashes.insert(path.clone(), hash.bare_hex().to_owned());
+                            }
+                            hashes.exact
+                        })
+                    })
                 } else {
                     fingerprint_path(fs, path)
                 };
@@ -1974,7 +1996,7 @@ fn finish_update(
             fs,
             &id,
             &universal_root,
-            &secondary_post,
+            (&secondary_post, plugin_hashes),
             |folder| {
                 let was_there = |name: &String| folder.ends_with(name);
                 !folders_before.iter().any(was_there) && !moved_in.iter().any(|new| new == folder)

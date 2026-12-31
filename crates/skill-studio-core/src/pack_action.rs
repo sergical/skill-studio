@@ -832,7 +832,10 @@ impl ReplacedFolders {
         let listed = |name: &str| name_all || name != skill;
         let skills = self.shared_skills().map(|(name, _)| name);
         let generated: BTreeSet<_> = self.generated.values().map(String::as_str).collect();
-        for sibling in skills.filter(|name| listed(name)).chain(generated) {
+        for sibling in skills
+            .filter(|name| listed(name))
+            .chain(generated.iter().copied())
+        {
             match of(sibling) {
                 Some(Edits::Found) => found.push(sibling),
                 Some(Edits::NotChecked(why)) => {
@@ -856,9 +859,15 @@ impl ReplacedFolders {
             names.sort_unstable();
             Some(names.join(", "))
         };
+        // An outside install can refresh a local plugin without changing the lock.
+        let changes = if found.iter().any(|name| generated.contains(name)) {
+            "changes"
+        } else {
+            "the local edits"
+        };
         if let Some(names) = list(found) {
             losses.reasons.push(format!(
-                "dotagents updates all its skills at once, and that would overwrite the local edits in {names}"
+                "dotagents updates all its skills at once, and that would overwrite {changes} in {names}"
             ));
             losses.found = true;
         }
@@ -990,11 +999,19 @@ fn last_install(rt: &Runtime, root: &Path) -> Result<BTreeMap<PathBuf, String>, 
                     .and_then(|p| Path::new(p).parent())
                     == Some(root)
             {
-                return Ok(row
-                    .inverse
-                    .iter()
-                    .flat_map(parse_restore_secondary_post)
-                    .collect());
+                let Some(inverse) = &row.inverse else {
+                    return Ok(BTreeMap::new());
+                };
+                let mut hashes: BTreeMap<_, _> =
+                    parse_restore_secondary_post(inverse).into_iter().collect();
+                if let Some(plugins) = inverse["plugin_hashes"].as_object() {
+                    for (path, hash) in plugins {
+                        if let Some(hash) = hash.as_str() {
+                            hashes.insert(PathBuf::from(path), hash.to_owned());
+                        }
+                    }
+                }
+                return Ok(hashes);
             }
         }
         if rows.len() < filter.limit as usize {
