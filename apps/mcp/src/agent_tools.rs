@@ -37,7 +37,7 @@ use skill_studio_core::agent::skill_lists::{SkillListsAnswer, SkillListsRequest}
 use skill_studio_core::agent::skill_writes::{FixRequest, SetReviewRequest, SplitSkillsRequest};
 use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::update_skills::UpdateSkillsRequest;
-use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
+use skill_studio_core::agent::usage::{UsageActions, UsageAnswer, UsageRequest};
 use skill_studio_core::agent::writes::{
     RemovePackRequest, RemoveSkillsRequest, SkillsWriteRequest, UndoRequest, WriteAnswer,
     WriteOptions,
@@ -68,24 +68,45 @@ fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::
     Arc::new(agent_output_schema::<T>())
 }
 
-/// The server inlines the shared pack types once per use. Keep their field
-/// types and state names without repeating the CLI's explanations.
-fn pack_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
-    fn omit_docs(value: &mut serde_json::Value) {
-        match value {
-            serde_json::Value::Object(fields) => {
-                if fields
-                    .get("description")
-                    .is_some_and(serde_json::Value::is_string)
-                {
-                    fields.remove("description");
-                }
-                fields.values_mut().for_each(omit_docs);
+/// Keep shared types and state names without repeating the CLI's explanations.
+fn omit_docs(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if fields
+                .get("description")
+                .is_some_and(serde_json::Value::is_string)
+            {
+                fields.remove("description");
             }
-            serde_json::Value::Array(items) => items.iter_mut().for_each(omit_docs),
-            _ => {}
+            fields.values_mut().for_each(omit_docs);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(omit_docs),
+        _ => {}
+    }
+}
+
+/// Keep the existing usage fields at the top level. The action report
+/// shares `window.days` and adds the number of undated attempts.
+fn usage_output_schema() -> Arc<JsonObject> {
+    use serde_json::Value;
+    let mut schema = super::inline_schema_refs(&agent_output_schema::<UsageAnswer>());
+    let mut actions = super::inline_schema_refs(&agent_output_schema::<UsageActions>());
+    if let (Some(Value::Object(fields)), Some(Value::Object(extra))) =
+        (schema.get_mut("properties"), actions.remove("properties"))
+    {
+        for (key, mut field) in extra {
+            omit_docs(&mut field);
+            if key == "window" {
+                fields["window"]["properties"]["undated"] = field["properties"]["undated"].take();
+            } else {
+                fields.entry(key).or_insert(field);
+            }
         }
     }
+    Arc::new(schema)
+}
+
+fn pack_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
     let mut schema = agent_output_schema::<T>();
     if let Some(defs) = schema.get_mut("$defs") {
         for name in ["PackKind", "RemoteState", "PackOriginal"] {
@@ -565,17 +586,29 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Skill usage",
-        description = "Count each installed skill once per local session in the window (default 30 days). Group or filter by skill, agent or project, most used first. Outside comparisons, full detail adds gaps and per-skill triggers. Use include_zero for all counts. sessions: true adds sessions started in the window (OpenCode: last updated), with loads even outside it and possible misses. compare: true gives advice from each agent's uses and listings.",
+        description = "Count each installed skill once per local session (default 30 days). Group or filter by skill, agent or project, most used first. Full detail adds gaps and triggers to regular counts. sessions: true adds sessions started in the window (OpenCode: last updated), including earlier loads and possible misses. compare: true gives advice from uses and listings. actions: true instead shows skills loaded before local PRs and pushes, counted separately by call time.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = output_schema::<UsageAnswer>()
+        output_schema = usage_output_schema()
     )]
     async fn usage(
         &self,
         Parameters(req): Parameters<UsageRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let cache = scope::desktop_usage_cache();
         with_tool_progress(&context, || {
+            if req.actions {
+                return run_agent_read(
+                    "usage",
+                    Operation::SkillSessions,
+                    false,
+                    &req.view(),
+                    req.detail,
+                    &req.cursor_seed(),
+                    Arc::new(NeverCancel),
+                    |rt, ctx| skill_studio_host::agent_report_reads::usage_actions(rt, ctx, &req),
+                );
+            }
+            let cache = scope::desktop_usage_cache();
             run_agent_read(
                 "usage",
                 Operation::SkillUsage,

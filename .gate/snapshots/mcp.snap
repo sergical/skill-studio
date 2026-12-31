@@ -2671,6 +2671,10 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "actions": {
+          "description": "Local PR attempts and skills loaded before them, with separate push counts.\nAccepts days, an in-scope project, paging and detail. Sessions are numbered newest first.",
+          "type": "boolean"
+        },
         "agent": {
           "anyOf": [
             {
@@ -2716,7 +2720,7 @@
           ]
         },
         "days": {
-          "description": "Days back from now, 1 to 30. Default 30.",
+          "description": "Days back from now, 1 to 30. Default 30 for usage. Omit for all calls in selected files with actions.",
           "format": "uint32",
           "minimum": 0,
           "type": [
@@ -2726,7 +2730,7 @@
         },
         "detail": {
           "default": "default",
-          "description": "`full` allows 32 KB. Outside `compare`, it adds history gaps and per-skill triggers.",
+          "description": "`full` allows 32 KB and adds history gaps and triggers to regular usage counts.",
           "oneOf": [
             {
               "const": "default",

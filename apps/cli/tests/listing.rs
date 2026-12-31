@@ -251,7 +251,13 @@ fn session_actions_keep_private_transcript_and_pr_details_out_of_the_answer() {
     assert_eq!(week["data"]["window"]["undated"], 2);
     assert_eq!(week["data"]["pushes"]["confirmed_by_skill"]["review"], 1);
     assert_eq!(week["data"]["attempts"][1]["action"], "push");
-    let data = format!("{} {}", answer["data"], week["data"]);
+    let rpc = headless::mcp(home, "usage", &serde_json::json!({"actions":true,"days":7}));
+    let actions = &rpc["result"]["structuredContent"];
+    assert_eq!(actions["confirmed_by_skill"]["review"], 1);
+    assert_eq!(actions["pushes"]["confirmed_by_skill"]["review"], 1);
+    assert_eq!(actions["window"]["undated"], 2);
+    let text = &rpc["result"]["content"];
+    let data = format!("{} {} {actions} {text}", answer["data"], week["data"]);
     for detail in [
         "private",
         "gh pr create",

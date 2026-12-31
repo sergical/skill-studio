@@ -221,6 +221,10 @@ List hook events and counts, MCP server names, and instruction file paths:
 skill-studio extras --project /path/to/repo --json
 ```
 
+This reads declarations only. It does not show config values or instruction
+contents. Unreadable files have an `unreadable` row. Agent trust and enable
+settings can prevent a declaration from loading.
+
 Show which skills each agent lists for the model with a description, with a
 name only, or not at all, and what changes at a 2% Claude Code budget:
 
@@ -253,6 +257,8 @@ agent's reach. `--sessions N` reads up to 500 sessions per agent;
 `listing_recorded` tells you whether the client saved a listing. A recorded
 count of zero means the listing was empty. OpenCode reports the latest saved
 guidance for the session’s agent. pi reports the skills section on the saved branch.
+
+## Local pull requests and pushes
 
 Run `skill-studio sessions --actions` to see which skills were used before
 each local pull request or Git push attempt. Session 1 is the newest file for
@@ -307,7 +313,3 @@ direct T3 tools and simple Codex scripts that await a single T3 or
 `exec_command` call. It skips browser and dry runs. More complex shell
 chains and scripts can be missed. The report uses only local evidence.
 It does not check GitHub or show prompts, commands or URLs.
-
-This reads declarations only. It does not show config values or instruction
-contents. Unreadable files have an `unreadable` row. Agent trust and enable
-settings can prevent a declaration from loading.
