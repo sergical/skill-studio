@@ -332,10 +332,7 @@ fn references(text: &str) -> BTreeSet<&str> {
             .unwrap_or_default()
             .trim_start_matches("${CLAUDE_SKILL_DIR}/")
             .trim_start_matches("./");
-        if !path.contains(':')
-            && !path.starts_with('/')
-            && (path.contains('/') || Path::new(path).extension().is_some())
-        {
+        if !path.is_empty() && !path.contains(':') && !path.starts_with('/') {
             paths.insert(path);
         }
     }
@@ -349,15 +346,19 @@ fn standard_folder(path: &str) -> bool {
 }
 
 fn allowed_resource(path: &str) -> bool {
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let source_file = matches!(
+        extension.as_str(),
+        "md" | "sh" | "py" | "js" | "ts" | "mjs" | "rb" | "css" | "scss" | "tsx" | "jsx"
+    );
     (!path.contains('/') || standard_folder(path))
         && path.split('/').all(|name| {
             let lower = name.to_ascii_lowercase();
             let stem = lower.split('.').next().unwrap_or_default();
-            let extension = lower.rsplit_once('.').map(|(_, ext)| ext);
-            let source_file = matches!(
-                extension,
-                Some("md" | "sh" | "py" | "js" | "ts" | "mjs" | "rb")
-            );
             !name.is_empty()
                 && !name.starts_with('.')
                 && !name.contains(char::is_control)
@@ -378,7 +379,10 @@ fn allowed_resource(path: &str) -> bool {
                         "credential" | "credentials" | "secret" | "secrets" | "token" | "password"
                     )
                 })
-                && !matches!(extension, Some("pem" | "key" | "p12" | "pfx"))
+                && !matches!(
+                    lower.rsplit('.').next(),
+                    Some("pem" | "key" | "p12" | "pfx")
+                )
         })
 }
 
