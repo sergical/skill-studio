@@ -2663,14 +2663,14 @@ pub(crate) fn apply_skill_snapshot_overlays(
                 continue;
             }
             let reason = if adapter.reported_source {
-                Some(UPDATE_SKIPPED)
+                Some((true, UPDATE_SKIPPED))
             } else {
                 match adapter.owner_kind {
                     LifecycleOwnerKind::Fork => skill
                         .fork
                         .as_ref()
                         .filter(|fork| reported_upstream(&fork.origin_source, Some(&fork.repo)))
-                        .map(|_| UPDATE_SKIPPED),
+                        .map(|_| (true, UPDATE_SKIPPED)),
                     LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::WildcardDotagents => {
                         let project = adapter.project_path.as_deref().map(Path::new);
                         let listed = listed_by_project
@@ -2678,16 +2678,19 @@ pub(crate) fn apply_skill_snapshot_overlays(
                             .or_insert_with(|| {
                                 dotagents_listed(&skill_studio_host::RealFs, home, project)
                             });
-                        dotagents_reason(listed, &skill.name).map(|(_, why)| why)
+                        dotagents_reason(listed, &skill.name)
                     }
                     _ => None,
                 }
             };
             skill.update_owner_ids.push(owner_id.to_string());
             skill.update_owners.push(super::skill_dto::OwnerUpdateInfo {
-                reported_source: reason.map(|why| match why {
-                    UPDATE_SKIPPED => format!("This update would fetch code {why}."),
-                    _ => format!("{why}."),
+                reported_source: reason.map(|(own, why)| {
+                    if own {
+                        format!("This update would fetch code {why}.")
+                    } else {
+                        format!("{why}.")
+                    }
                 }),
                 owner_id: owner_id.to_string(),
                 latest_commit: state.latest_commit.clone(),

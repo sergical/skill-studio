@@ -1729,11 +1729,11 @@ pub async fn update_skill(
             })?;
             return update_split_copies_command(
                 &app,
-                &refresh_state,
                 &snapshot,
                 &rt,
                 &ctx,
-                (&skill, &deployment),
+                &skill.name,
+                deployment.owner_id.as_deref(),
                 allow_reported_source.unwrap_or_default(),
             );
         }
@@ -1774,11 +1774,11 @@ pub async fn update_skill(
 /// offering the update.
 fn update_split_copies_command(
     app: &tauri::AppHandle,
-    refresh_state: &SkillRefreshState,
     snapshot: &skill_refresh::SkillSnapshot,
     rt: &skill_studio_core::ports::Runtime,
     ctx: &skill_studio_core::ports::OpContext,
-    (skill, deployment): (&InstalledSkill, &super::skill_dto::Deployment),
+    name: &str,
+    owner_id: Option<&str>,
     allowed: bool,
 ) -> Result<serde_json::Value, crate::timing_log::CommandError> {
     let (fetch, lookup) = super::skill_install::resolve_fetch_and_lookup(app)?;
@@ -1787,19 +1787,19 @@ fn update_split_copies_command(
     let outcome = super::skill_split_update::update_split_skill(
         rt,
         ctx,
-        &skill.name,
+        name,
         allowed,
         fetch.as_ref(),
         lookup.as_ref(),
         &super::github_lookup::GhTreeLookup { gh_bin },
     )?;
-    let result = super::skill_split_update::split_update_result(&skill.name, &outcome);
+    let result = super::skill_split_update::split_update_result(name, &outcome);
     if result.is_ok() {
         clear_outdated_state_and_emit(
             app,
-            refresh_state,
-            &skill.name,
-            deployment.owner_id.as_deref(),
+            &app.state::<SkillRefreshState>(),
+            name,
+            owner_id,
             &skill_refresh::snapshot_owner_ids(&snapshot.skills),
         );
     }
