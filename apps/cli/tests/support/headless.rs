@@ -39,8 +39,10 @@ pub fn cli_request(
     if scoped {
         command.arg("--home").arg(home);
     }
+    if !args.contains(&"--json=full") {
+        command.arg("--json");
+    }
     command
-        .arg("--json")
         .env("HOME", home)
         .env("SKILL_STUDIO_TELEMETRY", "0")
         .envs(env.iter().map(|(key, value)| (key, value)))

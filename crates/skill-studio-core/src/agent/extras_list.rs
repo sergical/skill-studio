@@ -196,10 +196,14 @@ pub fn build_extras(
                 .then(|| display(&entry.path)),
         });
     }
-    ExtrasAnswer {
+    let mut answer = ExtrasAnswer {
         agents,
         extras,
         partial: false,
         notes: Vec::new(),
+    };
+    if answer.agents.values().any(|counts| counts.unreadable > 0) {
+        answer.mark_partial("Some configuration files could not be read.".to_owned());
     }
+    answer
 }

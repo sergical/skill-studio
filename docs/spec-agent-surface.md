@@ -56,9 +56,8 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
 - **Everything else is the schema 1 surface.** With telemetry off, the server
   publishes 18 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
-  the schema 1 envelope. CLI `extras` keeps schema 1 until slice 6.
-- **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
-  planned (slice 6).
+  the schema 1 envelope.
+- **CLI:** `extras --json` uses schema 2. Other commands keep their existing output.
 
 ## Who it is for
 
@@ -310,10 +309,10 @@ Code and Codex plugins.
 
 ## CLI
 
-Planned (slice 6).
-
-`--json` prints the same answer object as the tool's `structuredContent`,
-with `_meta` under a `meta` key. `--json=full` prints the schema 1 envelope.
+[`extras --json`](../apps/cli/README.md#extras) prints the tool’s
+`structuredContent` with `_meta` under `meta`. `--detail full` adds file paths.
+`extras --json=full` prints the original envelope. Other jobs will move
+to compact answers one at a time.
 
 ## Measured by
 

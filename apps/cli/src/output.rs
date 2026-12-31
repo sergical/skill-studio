@@ -108,7 +108,7 @@ pub fn print_json<T: Serialize + Outcome>(
     match skill_studio_core::view::render(envelope, view, request, time) {
         Ok(rendered) => {
             // Not `println!`: JSON keeps every character of a name.
-            write_to(Stream::Stdout, &format!("{}\n", rendered.json));
+            write_json(&rendered.json);
             rendered.exit_status
         }
         Err(err) => {
@@ -116,6 +116,10 @@ pub fn print_json<T: Serialize + Outcome>(
             std::process::exit(70);
         }
     }
+}
+
+pub(super) fn write_json(json: &serde_json::Value) {
+    write_to(Stream::Stdout, &format!("{json}\n"));
 }
 
 pub(super) fn print_errors(envelope: &ResultEnvelope<impl Serialize>) {

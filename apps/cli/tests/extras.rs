@@ -65,15 +65,39 @@ fn extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity
     write(home.path(), "project/opencode.json", "{SECRET_BROKEN");
     let cli = headless::cli(
         home.path(),
-        &["extras", "--project", project.to_str().unwrap()],
+        &[
+            "extras",
+            "--json=full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
     );
     let env = vec![(
         "SKILL_STUDIO_PROJECT".to_string(),
         project.to_str().unwrap().to_string(),
     )];
     let mcp = headless::mcp_with_env(home.path(), "extras", &json!({"detail": "full"}), &env);
+    let mut compact = headless::cli(
+        home.path(),
+        &[
+            "extras",
+            "--project",
+            project.to_str().unwrap(),
+            "--detail",
+            "full",
+        ],
+    );
+    let compact_text = compact.to_string();
+    let meta = compact.as_object_mut().unwrap().remove("meta").unwrap();
+    assert_eq!(meta["skill-studio/schema"], 2);
+    assert_eq!(
+        meta["skill-studio/scope"],
+        mcp["result"]["_meta"]["skill-studio/scope"]
+    );
+    assert_eq!(compact["partial"], true, "one settings file is broken");
     let mcp_text = serde_json::to_string(&mcp).unwrap();
     let mcp = &mcp["result"]["structuredContent"];
+    assert_eq!(&compact, mcp);
     assert_eq!(cli["operation"], "extras");
     assert_eq!(cli["status"], "partial", "one settings file is broken");
     assert!(
@@ -131,7 +155,7 @@ fn extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity
         "SECRET_BROKEN",
     ] {
         assert!(
-            !text.contains(secret) && !mcp_text.contains(secret),
+            !text.contains(secret) && !compact_text.contains(secret) && !mcp_text.contains(secret),
             "output exposed a config value"
         );
     }
@@ -212,7 +236,12 @@ fn extras_reports_each_bad_file_as_unreadable_instead_of_exposing_parser_errors(
     }
     let cli = headless::cli(
         home.path(),
-        &["extras", "--project", project.to_str().unwrap()],
+        &[
+            "extras",
+            "--json=full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
     );
     assert_eq!(cli["operation"], "extras");
     let rows = cli["data"]["entries"].as_array().unwrap();
@@ -243,7 +272,12 @@ fn extras_lists_opencode_hidden_project_servers_instead_of_missing_the_config() 
     }
     let report = headless::cli(
         home.path(),
-        &["extras", "--project", project.to_str().unwrap()],
+        &[
+            "extras",
+            "--json=full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
     );
     let rows = report["data"]["entries"].as_array().unwrap();
     for file in ["opencode.json", "opencode.jsonc"] {
@@ -275,7 +309,7 @@ fn extras_lists_opencode_v1_and_v2_servers_from_one_file_instead_of_dropping_v1_
             }
         }}"#,
     );
-    let report = headless::cli(home.path(), &["extras"]);
+    let report = headless::cli(home.path(), &["extras", "--json=full"]);
     let mut names: Vec<&str> = report["data"]["entries"]
         .as_array()
         .unwrap()
@@ -299,7 +333,12 @@ fn extras_lists_grok_claude_rules_at_both_scopes_instead_of_missing_compatible_n
     let project = home.path().join("project");
     let report = headless::cli(
         home.path(),
-        &["extras", "--project", project.to_str().unwrap()],
+        &[
+            "extras",
+            "--json=full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
     );
     let rows = report["data"]["entries"].as_array().unwrap();
     for (dir, scope) in [(".grok", "global"), ("project", "project")] {
@@ -328,7 +367,12 @@ fn extras_lists_claude_local_hooks_only_in_project_scope_instead_of_global_scope
     let project = home.path().join("project");
     let report = headless::cli(
         home.path(),
-        &["extras", "--project", project.to_str().unwrap()],
+        &[
+            "extras",
+            "--json=full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
     );
     let rows = report["data"]["entries"].as_array().unwrap();
     assert!(rows
@@ -373,7 +417,7 @@ fn extras_uses_scanner_config_roots_instead_of_default_codex_and_opencode_paths(
             home.path().join("xdg").to_str().unwrap().into(),
         ),
     ];
-    let report = headless::cli_request(home.path(), &["extras"], &env, false);
+    let report = headless::cli_request(home.path(), &["extras", "--json=full"], &env, false);
     let rows = report["data"]["entries"].as_array().unwrap();
     for (harness, name, path) in [
         ("codex", "custom-codex", "custom-codex/config.toml"),
@@ -405,7 +449,12 @@ fn extras_lists_opencode_v2_server_names_instead_of_the_servers_key() {
     );
     let report = headless::cli(
         home.path(),
-        &["extras", "--project", project.to_str().unwrap()],
+        &[
+            "extras",
+            "--json=full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
     );
     let rows: Vec<_> = report["data"]["entries"]
         .as_array()

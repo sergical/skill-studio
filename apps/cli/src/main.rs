@@ -57,6 +57,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
+use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
+use skill_studio_core::agent::extras_list::ExtrasListRequest;
+use skill_studio_core::agent::{AnswerDetail, AnswerMeta, AnswerPayload};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, CopyStatus, HarnessesRequest, InstallFile, InstallLinkMode, InstallMethod,
@@ -109,6 +112,12 @@ impl From<AddMethod> for InstallMethod {
             AddMethod::SkillsSh => InstallMethod::SkillsSh,
         }
     }
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum JsonFormat {
+    Compact,
+    Full,
 }
 
 #[derive(Parser)]
@@ -660,13 +669,21 @@ enum Command {
     /// List your hooks, MCP servers and instruction files.
     ///
     /// Writes nothing.
+    #[command(mut_arg("cursor", |arg| arg.help("Continue from page.next (page.next_cursor with --json=full). Repeat the same scope and filters.")))]
     Extras {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
         view: ViewArgs,
-        #[arg(long)]
-        json: bool,
+        /// Show declarations for one agent (compact JSON only).
+        #[arg(long, requires = "json")]
+        agent: Option<String>,
+        /// Use full to include file paths and raise the compact answer limit to 32 KB.
+        #[arg(long, requires = "json", value_parser = parse_wire_name::<AnswerDetail>)]
+        detail: Option<AnswerDetail>,
+        /// Print the MCP answer with meta. Use --json=full for the original envelope.
+        #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "FORMAT")]
+        json: Option<JsonFormat>,
     },
     /// Show how much of each skill an agent sees: description, name or nothing.
     ///
@@ -1565,7 +1582,34 @@ fn dispatch(cli: Cli) -> ExitCode {
             json,
         } => run_diagnose_conflict(&scope, skill.as_deref(), &view.into(), json, time),
         Command::ServedSkills { server, url, json } => output::served_skills(&server, &url, json),
-        Command::Extras { scope, view, json } => run_extras(&scope, &view.into(), json, time),
+        Command::Extras {
+            scope,
+            view,
+            agent,
+            detail,
+            json,
+        } => {
+            if matches!(json, Some(JsonFormat::Compact)) {
+                let request = ExtrasListRequest {
+                    agent,
+                    detail: detail.unwrap_or_default(),
+                    limit: view.limit,
+                    cursor: view.cursor,
+                    fields: view.fields,
+                };
+                run_extras_json(&scope, &request, view.count_by, time)
+            } else {
+                if agent.is_some() || detail.is_some() {
+                    Cli::command()
+                        .error(
+                            clap::error::ErrorKind::ArgumentConflict,
+                            "--agent and --detail require compact --json",
+                        )
+                        .exit();
+                }
+                run_extras(&scope, &view.into(), json.is_some(), time)
+            }
+        }
         Command::Links {
             skill,
             agent,
@@ -1944,8 +1988,18 @@ fn build_runtime_with_project_and_history<T: ops::Outcome + serde::Serialize>(
     sqlite_history: bool,
 ) -> Result<Runtime, ExitCode> {
     let (runtime_scope, lease_root) = scope.resolve_with_extra_project(extra_project);
+    read_runtime(scope, &runtime_scope, lease_root, sqlite_history)
+        .map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
+}
+
+fn read_runtime(
+    scope: &ScopeArgs,
+    runtime_scope: &skill_studio_core::RuntimeScope,
+    lease_root: PathBuf,
+    sqlite_history: bool,
+) -> Result<Runtime, skill_studio_core::CoreError> {
     let catalog = Arc::new(HarnessCatalog::builtin());
-    let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
+    let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, runtime_scope);
     if sqlite_history {
         let db_path = runtime_scope.history_root.join("events.sqlite3");
         ports.history = Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path));
@@ -1959,9 +2013,7 @@ fn build_runtime_with_project_and_history<T: ops::Outcome + serde::Serialize>(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope.process_spawner(&runtime_scope.home_root)));
-    Runtime::new(&runtime_scope, ports)
-        .map(skill_studio_host::with_remotes)
-        .map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
+    Runtime::new(runtime_scope, ports).map(skill_studio_host::with_remotes)
 }
 
 /// Reports a rejected scope through the same output and telemetry path as a finished operation.
@@ -4089,6 +4141,86 @@ fn run_turn_on(
         let in_project = project.is_none() && !scope.project_paths().is_empty();
         receipts_text::turned_on(outcome, &copy, in_project, project, view)
     })
+}
+
+fn run_extras_json(
+    scope: &ScopeArgs,
+    request: &ExtrasListRequest,
+    count_by: Option<String>,
+    time: bool,
+) -> ExitCode {
+    use skill_studio_core::ErrorCode;
+    use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
+
+    let (raw, lease_root) = scope.resolve_with_extra_project(None);
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let (scope, result) = match read_runtime(scope, &raw, lease_root.clone(), false) {
+        Ok(mut rt) => {
+            // As in MCP, only open existing locks and flag a read through a busy writer.
+            let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
+            rt.ports.leases = leases.clone();
+            let result = skill_studio_host::agent_report_reads::extras_answer(&rt, &ctx, request)
+                .map(|mut answer| {
+                    if leases.met_busy() {
+                        answer.mark_partial(BUSY_READ_NOTE.to_owned());
+                    }
+                    answer
+                })
+                .map_err(|error| fold_error_path(error, &rt.scope));
+            (AnswerScope::of(&rt.scope.effective()), result)
+        }
+        Err(error) => {
+            let error = fold_error_path(error, &raw);
+            (
+                AnswerScope {
+                    id: skill_studio_core::ScopeId::for_canonical_home(&raw.home_root),
+                    kind: raw.kind,
+                    home: raw.home_root,
+                },
+                Err(error),
+            )
+        }
+    };
+    let timing = ctx.take_timing();
+    if let Err(error) = &result {
+        if timing.is_none() {
+            skill_studio_host::telemetry::record_early_refusal(
+                skill_studio_host::telemetry::Surface::Cli,
+                Operation::Extras,
+                &ctx.correlation_id,
+                error.code,
+            );
+        }
+    }
+    let read_error = result.as_ref().err().map(|error| error.code);
+    let partial = result.as_ref().is_ok_and(|answer| answer.partial);
+    let meta = AnswerMeta {
+        correlation_id: ctx.correlation_id.0.clone(),
+        scope,
+    };
+    let mut view = request.view();
+    view.count_by = count_by;
+    let mut answer = agent_answer(
+        result,
+        &view,
+        request.detail,
+        &("extras", request.cursor_seed()),
+        &meta,
+    );
+    // A bad view (e.g. a stale cursor) overrides even a partial read.
+    let status = if answer.is_error {
+        read_error
+            .unwrap_or(ErrorCode::InvalidRequest)
+            .exit_status()
+    } else if partial {
+        ErrorCode::Incomplete.exit_status()
+    } else {
+        0
+    };
+    answer.structured["meta"] = answer.meta;
+    output::write_json(&answer.structured);
+    print_timing(time, timing.as_ref());
+    exit_code(status)
 }
 
 fn run_extras(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> ExitCode {
