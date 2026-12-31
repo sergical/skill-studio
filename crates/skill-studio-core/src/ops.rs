@@ -7198,8 +7198,13 @@ fn inverse_of_a_cut_off_change(
             )?;
             let live = &document[edit["key"].as_str().unwrap_or_default()]
                 [edit["id"].as_str().unwrap_or_default()];
-            if live == &edit["previous"] {
-                edit["expected"] = live.clone();
+            // Before the copy update records its new hash, a different
+            // row can belong to a later retry, even with identical files.
+            let unrecorded_copy = target.kind() == Some(crate::events::EventKind::Update)
+                && edit["key"] == "copies"
+                && edit.get("expected").is_none();
+            if live == &edit["previous"] || unrecorded_copy {
+                edit["expected"] = edit["previous"].clone();
             }
         }
     }
