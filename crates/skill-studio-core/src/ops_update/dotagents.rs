@@ -96,6 +96,13 @@ impl DotagentsPlan {
                 format!("{name} is a local folder with no upstream to update"),
             ));
         }
+        if !(installed.is_site() && installed.source == source) {
+            let url = installed
+                .git_url()
+                .ok_or_else(|| invalid(&config, ledger::UNVERIFIED))?;
+            crate::reported_sources::refuse_reported(Some(url), req.allow_reported_source)?;
+            ledger::check_installer(source, url, &options)?;
+        }
         if let Some(pin) = &req.ref_pin {
             if !installed.update_moves_pin() || !crate::ops_fork::is_full_commit(pin) {
                 return Err(invalid(
@@ -159,15 +166,12 @@ impl DotagentsPlan {
         if old.installed_commit == next.installed_commit {
             return Ok(false);
         }
-        let url = old
-            .resolved_url
-            .clone()
-            .or_else(|| crate::ops_fork::scope_git(&old.source).ok());
+        let url = old.git_url();
         let (Some(remote), Some(url), Some(commit)) = (&rt.fork_remote, url, &old.installed_commit)
         else {
             return Ok(false);
         };
-        let old_tree = remote.trees_at(&url, &[&old.path], commit, ctx.cancel.as_ref())?;
+        let old_tree = remote.trees_at(url, &[&old.path], commit, ctx.cancel.as_ref())?;
         let Some(tree) = old_tree.first() else {
             return Ok(false);
         };
@@ -190,6 +194,7 @@ impl DotagentsPlan {
         if self.config != current.config
             || self.options != current.options
             || self.declaration != current.declaration
+            || self.installed.resolved_url != current.installed.resolved_url
         {
             return Err(CoreError::new(
                 ErrorCode::StaleProposal,
@@ -216,7 +221,10 @@ impl DotagentsPlan {
                     .ref_pin
                     .as_ref()
                     .is_none_or(|pin| row.installed_commit.as_ref() == Some(pin))
-                && (row.installed_commit.is_some() || row.resolved_url.is_some())
+                && match &self.installed.repository {
+                    Some(repo) => row.repository.as_ref() == Some(repo),
+                    None => row.is_site() && row.resolved_url == self.installed.resolved_url,
+                }
         });
         let Some(output) = valid else {
             return Err(invalid(

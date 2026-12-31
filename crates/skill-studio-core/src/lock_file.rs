@@ -55,6 +55,17 @@ pub struct InstalledSkillEntry {
     pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
+impl InstalledSkillEntry {
+    /// A GitLab lock can have exactly the same short name as a GitHub one.
+    pub fn github_repo(&self) -> Option<String> {
+        if self.source_type != "github" {
+            return None;
+        }
+        let repo = crate::pack::dotagents::verified(&self.source, &self.source_url)?;
+        crate::dotagents_ledger::github_slug(&repo)
+    }
+}
+
 /// The lock file's top-level shape.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillLockFile {

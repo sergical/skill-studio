@@ -20,7 +20,7 @@ use crate::NoGhLookup;
 
 /// The version of the saved file. A file of another version used other rules
 /// for what counts as an update, and is not read.
-pub const UPDATE_CHECK_VERSION: u32 = 3;
+pub const UPDATE_CHECK_VERSION: u32 = 4;
 
 /// A saved answer is used for this long: how often the desktop app checks.
 const MAX_AGE: Duration = Duration::hours(6);

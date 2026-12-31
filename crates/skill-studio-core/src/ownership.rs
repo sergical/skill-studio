@@ -176,6 +176,10 @@ pub(crate) struct CopyRecord {
 /// matching deployment.
 #[derive(Debug, Clone, Deserialize, Default)]
 pub(crate) struct ForkRecord {
+    #[serde(default)]
+    pub origin_tool: Option<crate::ops_fork::OriginTool>,
+    #[serde(default)]
+    pub origin_source: String,
     /// Empty only for a legacy (pre registry-version-2) record, which must
     /// be matched by `skill_dir` alone.
     #[serde(default)]

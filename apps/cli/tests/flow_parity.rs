@@ -712,7 +712,7 @@ case " $* " in *" install "*) ;; *) exit 1 ;; esac
 ref=$(sed -n 's/^ref = "\(.*\)"$/\1/p' agents.toml)
 mkdir -p skills/deploy
 git -C "$(dirname "$0")/../upstream" show "$ref:skills/deploy/SKILL.md" > skills/deploy/SKILL.md
-printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_commit = "%s"\nresolved_path = "skills/deploy"\n' "$ref" > agents.lock
+printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_url = "https://github.com/fixture/pack.git"\nresolved_commit = "%s"\nresolved_path = "skills/deploy"\n' "$ref" > agents.lock
 "#;
     for (name, content) in [("npx", install), ("node", "#!/bin/sh\necho v22.20.0\n")] {
         let path = bin.join(name);
@@ -801,17 +801,18 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
         .output()
         .unwrap();
     let sha = String::from_utf8(commit.stdout).unwrap();
+    // The short source is identical on both hosts. Only the installed host
+    // has the upstream guide the Pull flow expects to merge.
+    let gitlab = flow == "Pull fork upstream";
+    let host = if gitlab { "gitlab.com" } else { "github.com" };
+    let url = format!("https://{host}/{source}.git");
     let declaration = if flow == "Fork a wildcard skill" {
         "*"
     } else {
         "editable"
     };
-    // Start Pull with an explicit host so Fork can save the origin.
-    let declared = if matches!(
-        flow,
-        "Pull fork upstream" | "Update a pack with a local fork"
-    ) {
-        "https://github.com/fixture/pack.git"
+    let declared = if flow == "Update a pack with a local fork" {
+        url.as_str()
     } else {
         source
     };
@@ -823,7 +824,10 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
         // A fork cut from a pinned commit still takes later updates.
         manifest += &["ref = \"", sha.trim(), "\"\n"].concat();
     }
-    let lock = format!("[skills.editable]\nsource = \"{declared}\"\nresolved_url = \"https://github.com/fixture/pack.git\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
+    if gitlab {
+        manifest.insert_str(0, "defaultRepositorySource = \"gitlab\"\n");
+    }
+    let lock = format!("[skills.editable]\nsource = \"{declared}\"\nresolved_url = \"{url}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     if !retry_add {
         std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
         std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
@@ -836,7 +840,7 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     std::fs::write(
         &git_config,
         format!(
-            "[url \"file://{}\"]\n    insteadOf = https://github.com/fixture/pack.git\n",
+            "[url \"file://{}\"]\n    insteadOf = {url}\n[url \"file:///nonexistent/\"]\n    insteadOf = https://github.com/\n",
             upstream.display()
         ),
     )
@@ -851,7 +855,7 @@ for arg in "$@"; do
 done
 case " $* " in
   *" remove "*)
-    if grep -F 'name = "*"' agents.toml >/dev/null; then echo 'exclude = ["editable"]' >> agents.toml; else : > agents.toml; fi
+    if grep -F 'name = "*"' agents.toml >/dev/null; then echo 'exclude = ["editable"]' >> agents.toml; else sed -i.bak '/^\[\[skills\]\]/,$d' agents.toml; fi
     : > agents.lock
     rm -r skills/editable
     ;;
@@ -906,6 +910,8 @@ esac
         &env,
     );
     assert_eq!(fork["status"], "ok", "{fork}");
+    assert_eq!(fork["data"]["fork"]["repo"], url);
+    assert_eq!(fork["data"]["fork"]["origin_source"], declared);
     assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
     assert!(!std::fs::read_to_string(agents.join("agents.lock"))
         .unwrap()
@@ -1113,7 +1119,7 @@ esac
         std::fs::write(&registry_file, &before_pull[0]).unwrap();
         std::fs::write(base.join("SKILL.md"), &before_pull[1]).unwrap();
         std::fs::remove_file(base.join("guide.md")).unwrap();
-        let pack = f.show_pack_as(source, "github.com/fixture/pack", true, &env);
+        let pack = f.show_pack_as(source, &format!("{host}/{source}"), true, &env);
         assert_eq!(pack["skills"][0]["behind"], false, "{pack}");
         let elsewhere = pull();
         assert_eq!(

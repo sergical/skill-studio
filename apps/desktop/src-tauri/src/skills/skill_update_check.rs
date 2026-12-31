@@ -30,7 +30,6 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::skill_dto::InstallScope;
 use super::skill_ownership::{load_ownership_ledgers, owner_id_for};
 use super::skill_refresh;
-use skill_studio_core::dotagents_ledger;
 
 /// How often the background loop re-checks for updates.
 pub const UPDATE_CHECK_INTERVAL: Duration = Duration::from_hours(6);
@@ -96,9 +95,7 @@ impl Default for UpdateCheckStore {
     }
 }
 
-/// Version 3: a dotagents copy is compared on its wildcard's `ref`, and a
-/// pin that already contains the newest commit is current. Owner results
-/// saved by version 2 used the old rule and are dropped on read.
+/// Version 4 drops checks that could have used a different Git host.
 fn update_store_version() -> u32 {
     skill_studio_host::UPDATE_CHECK_VERSION
 }
@@ -168,8 +165,9 @@ pub fn read_update_check_store_at(path: &Path) -> UpdateCheckStore {
     };
     match serde_json::from_str::<UpdateCheckStore>(&content) {
         Ok(mut store) => {
-            if store.version == 2 {
+            if store.version < update_store_version() {
                 store.owners.clear();
+                store.upstream_ahead.clear();
             }
             store.version = store.version.max(update_store_version());
             store
@@ -840,7 +838,7 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
             if global_fork && fork_names.contains(&skill.name) {
                 return None;
             }
-            skill.github_repo.clone().map(|repo| ForkCandidate {
+            skill.github_repo().map(|repo| ForkCandidate {
                 owner_id: owner_id(&skill.name),
                 repo,
             })
@@ -850,7 +848,7 @@ fn build_sources(home: &Path, project_paths: &[PathBuf]) -> Sources {
             if dotagents_names.contains(name) || entry.source_type != "github" {
                 continue;
             }
-            let Some(repo) = dotagents_ledger::github_repo_from_source(&entry.source) else {
+            let Some(repo) = entry.github_repo() else {
                 continue;
             };
             if ledger.ledger_error.is_some() || registry_shadow_unknown {
@@ -1510,7 +1508,7 @@ mod tests {
             .join("\n[skills.");
         let _ = write!(
             body,
-            "\n[skills.{name}]\nsource = \"{repo}\"\nresolved_path = \"{path}\"\nresolved_commit = \"{commit}\"\n"
+            "\n[skills.{name}]\nsource = \"{repo}\"\nresolved_url = \"https://github.com/{repo}.git\"\nresolved_path = \"{path}\"\nresolved_commit = \"{commit}\"\n"
         );
         fs::write(lock, body).unwrap();
     }
@@ -1635,7 +1633,7 @@ mod tests {
             .is_none());
         let persisted: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
-        assert_eq!(persisted["version"], 3);
+        assert_eq!(persisted["version"], 4);
         assert!(persisted.get("skills").is_none());
     }
 

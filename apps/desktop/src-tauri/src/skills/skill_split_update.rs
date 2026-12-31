@@ -43,7 +43,8 @@ fn source_from_lock(
         )
         .into());
     }
-    let repo = skill_studio_core::dotagents_ledger::github_repo_from_source(&entry.source)
+    let repo = entry
+        .github_repo()
         .ok_or_else(|| format!("Could not determine {name}'s GitHub repo from its source"))?;
     let skill_path = entry.skill_path.clone().unwrap_or_default();
     let path = skill_path

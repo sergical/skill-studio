@@ -298,7 +298,7 @@ fn write_dotagents_lock(dir: &std::path::Path, doc: &toml::Table, commit: &str) 
         let name = row["name"].as_str().unwrap();
         writeln!(
             lock,
-            "[skills.{name}]\nsource = \"o/r\"\nresolved_commit = \"{commit}\""
+            "[skills.{name}]\nsource = \"o/r\"\nresolved_url = \"https://github.com/o/r.git\"\nresolved_commit = \"{commit}\""
         )
         .unwrap();
     }

@@ -338,6 +338,8 @@ pub(crate) fn currency_per_target(
                 let folder = home.join(".agents/skills").join(&target.name);
                 if let Some(note) = crate::fork_note::read_note(fs, &folder) {
                     let row = registry.forks.entry(target.name.clone()).or_default();
+                    row.origin_tool = Some(note.origin_tool);
+                    row.origin_source = note.origin_source;
                     row.repo = note.repo;
                     row.path = note.path;
                     row.declared_ref = note.declared_ref;
@@ -729,7 +731,7 @@ fn skills_sh_currency(
         }
         return OutdatedRecord::bare(Currency::Unknown);
     };
-    let Some(repo) = dotagents_ledger::github_repo_from_source(&entry.source) else {
+    let Some(repo) = entry.github_repo() else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
     let repo = normalize_repo_key(&repo);
@@ -743,6 +745,13 @@ fn skills_sh_currency(
     })
 }
 
+fn no_github_check(installed: Option<String>) -> OutdatedRecord {
+    OutdatedRecord::unknown_with_error(
+        installed,
+        "Update checks need a verified GitHub repository.".into(),
+    )
+}
+
 fn dotagents_currency(
     name: &str,
     ledger: &[DotagentsSkill],
@@ -754,11 +763,14 @@ fn dotagents_currency(
     if entry.is_local_path() {
         return OutdatedRecord::bare(Currency::NotTracked);
     }
-    let (Some(repo), Some(installed)) = (&entry.github_repo, &entry.installed_commit) else {
+    let Some(repo) = entry.github_repo() else {
+        return no_github_check(entry.installed_commit.clone());
+    };
+    let Some(installed) = &entry.installed_commit else {
         return OutdatedRecord::bare(Currency::Unknown);
     };
     let at = entry.followed_ref();
-    commit_lookup(repo, &entry.path, at, installed).unwrap_or_else(|message| {
+    commit_lookup(&repo, &entry.path, at, installed).unwrap_or_else(|message| {
         OutdatedRecord::unknown_with_error(Some(installed.clone()), message)
     })
 }
@@ -785,8 +797,15 @@ fn fork_currency(
     if record.repo.is_empty() || record.path.is_empty() || record.base_commit.is_empty() {
         return OutdatedRecord::bare(Currency::NotTracked);
     }
+    let repo = crate::ops_fork::fork_url(record.origin_tool, &record.origin_source, &record.repo)
+        .ok()
+        .and_then(|url| crate::pack::dotagents::verified(&record.origin_source, &url))
+        .and_then(|repo| dotagents_ledger::github_slug(&repo));
+    let Some(repo) = repo else {
+        return no_github_check(Some(record.base_commit.clone()));
+    };
     commit_lookup(
-        &record.repo,
+        &repo,
         &record.path,
         crate::ops_fork::followed_ref(record.declared_ref.as_deref()),
         &record.base_commit,
