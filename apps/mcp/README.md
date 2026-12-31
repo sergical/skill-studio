@@ -10,15 +10,14 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 48 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 46 tools
 published by default and their input schemas:
 
 ```text
 check_updates  diagnose  diagnose_conflict  doctor
 export_pack  extras  fix  fork  history  install  invocation
 invocation_mismatches  library  list_events  listing
-outdated  overview  pack_list
-pack_restore  pack_show  pack_switch_source
+outdated  overview  pack_restore  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  remove_pack  report_problem  restore_event
 review_due  scan  set_mode
@@ -39,7 +38,8 @@ agent writes; the privacy page lists what is scrubbed.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
-`review_set`, `review_clear`, `add`, `pack_add`, `pack_remove` and `pack_export` tools.
+`review_set`, `review_clear`, `add`, `pack_add`, `pack_remove`, `pack_export`,
+`pack_list` and `pack_show` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -124,10 +124,18 @@ tools keep the schema 1 envelope until later slices replace them.
   first, with undo handles and interrupted changes. `page.next` is the last
   change shown; the next page holds the older ones, so a new change never
   stales the cursor.
-- `packs`: installed packs and their skills, from local files.
-- `check_updates`: skills with a newer version at their source, and git
-  packs whose source changed installed skills (`openWorldHint: true`;
-  GitHub skill sources need `gh`, packs need `git`).
+- `packs` reads local files only. Pass `{"source":"owner/repo","detail":"full"}`
+  for the install command, the readers and path of each copy and any update
+  commands. A name in `missing` has a lock entry without a folder in at
+  least one place.
+- `check_updates` lists skill and pack updates. GitHub skills need `gh` and
+  packs need `git`. Pass `{"pack":"owner/repo","detail":"full"}` to check
+  only that pack, including new upstream skills, separate subagents, each
+  copy's update status and any differences from the original after a move.
+  Use `{"pack":"*"}` for all packs. Both local and remote pack reads accept
+  `project_path` to limit results to one project. When a pack is too large
+  for one answer, `page.also` gives each unfinished list its own `next`.
+  Pass that cursor with the same filters and detail to continue the list.
 
 Each answer is `structuredContent` with `untrusted` first (only the paths
 that hold a value in this answer), then the result's fields; `page` only

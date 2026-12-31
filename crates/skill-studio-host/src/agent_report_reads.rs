@@ -29,6 +29,7 @@ use skill_studio_core::agent::{AnswerPayload, ProjectNames};
 use skill_studio_core::dto::{Completeness, ListEventsRequest, ScanRequest};
 use skill_studio_core::identity::{EventId, SkillName};
 use skill_studio_core::listing_visibility::ListingRequest;
+use skill_studio_core::pack::{PackListRequest, PackReport, PackShowRequest};
 use skill_studio_core::ports::{CancelToken, OpContext, Runtime};
 use skill_studio_core::{CoreError, ErrorCode};
 
@@ -403,28 +404,30 @@ pub fn packs_answer(
     let report = skill_studio_core::pack::pack_list_with_commands(
         rt,
         ctx,
-        &skill_studio_core::pack::PackListRequest {
-            project_path: None,
+        &PackListRequest {
+            project_path: request.project_path.clone(),
             remote: false,
         },
         None,
         request.detail == skill_studio_core::agent::AnswerDetail::Full,
     )?;
-    let projects: Vec<PathBuf> = report
-        .packs
-        .iter()
-        .flat_map(|pack| &pack.scopes)
-        .filter_map(|scope| match scope {
-            skill_studio_core::identity::RootScope::Project(project) => Some(project.0.clone()),
-            skill_studio_core::identity::RootScope::Global => None,
-        })
-        .collect();
-    let names = project_names(rt, projects.iter().map(PathBuf::as_path));
-    let mut answer = build_packs(&report, request, &names);
+    let names = pack_projects(rt, &report);
+    let mut answer = build_packs(&report, request, &names, &rt.scope);
     if report.completeness == Completeness::Partial {
         answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
     }
     Ok(answer)
+}
+
+fn pack_projects(rt: &Runtime, report: &PackReport) -> ProjectNames {
+    project_names(
+        rt,
+        report
+            .packs
+            .iter()
+            .flat_map(|pack| &pack.scopes)
+            .filter_map(|s| s.project()),
+    )
 }
 
 /// Stops the pack check when the request is cancelled, or when the skill
@@ -449,6 +452,42 @@ pub fn check_updates_answer(
     request: &CheckUpdatesRequest,
     packs: Option<&dyn skill_studio_core::pack::PackRemote>,
 ) -> Result<CheckUpdatesAnswer, CoreError> {
+    if let Some(source) = &request.pack {
+        // Select before fetching. A check for one pack must not contact
+        // other packs or run the separate skill update check.
+        let project_path = request.project_path.clone();
+        let report = if source == "*" {
+            skill_studio_core::ops::pack_list(
+                rt,
+                ctx,
+                &PackListRequest {
+                    project_path,
+                    remote: true,
+                },
+                packs,
+            )?
+        } else {
+            skill_studio_core::ops::pack_show(
+                rt,
+                ctx,
+                &PackShowRequest {
+                    source: source.clone(),
+                    project_path,
+                    remote: true,
+                },
+                packs,
+            )?
+        };
+        let mut answer = CheckUpdatesAnswer::default();
+        if report.completeness == Completeness::Partial {
+            answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
+        }
+        add_pack_updates(&mut answer, &report, request, &pack_projects(rt, &report));
+        return Ok(answer);
+    }
+    if request.project_path.is_some() {
+        return Err(invalid("project_path needs a pack source or pack: \"*\""));
+    }
     let cancel = Arc::new(PackCheckCancel {
         request: ctx.cancel.clone(),
         skills_failed: AtomicBool::new(false),
@@ -458,7 +497,7 @@ pub fn check_updates_answer(
     let (skills, packs) = std::thread::scope(|scope| {
         let packs = packs.map(|remote| {
             let check = || {
-                let list = skill_studio_core::pack::PackListRequest {
+                let list = PackListRequest {
                     project_path: None,
                     remote: true,
                 };
@@ -489,7 +528,7 @@ pub fn check_updates_answer(
             if report.completeness == Completeness::Partial {
                 answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
             }
-            add_pack_updates(&mut answer, &report, request.detail);
+            add_pack_updates(&mut answer, &report, request, &pack_projects(rt, &report));
         }
         Some(Err(error)) => {
             answer.mark_partial(format!("Packs could not be checked: {}", error.text()));

@@ -6,11 +6,11 @@ Copy the command for a teammate to install the same selected skills at the same 
 
 ## How to get to it (user POV)
 
-Open Packs, point at a row or focus its actions, and choose **Copy install command**. From the CLI run `skill-studio pack show SOURCE`. The MCP tool is `pack_show`.
+Open Packs, point at a row or focus its actions, and choose **Copy install command**. From the CLI run `skill-studio pack show SOURCE`. Use MCP `packs` with `source` and `detail: "full"`.
 
 ## Driving it with control-skill-studio
 
-Install two skills from the fixture and run `cli -- pack show "$url"` and `mcp pack_show '{"source":"…"}'`. Compare the install lines and replay the command in an empty teammate project. Check the project lock for the two names, source and ref. A pack installed from a tag must share that tag.
+Install two skills from the fixture and run `cli -- pack show "$url"` and `mcp packs '{"source":"…","detail":"full"}'`. Compare the install lines and replay the command in an empty teammate project. Check the project lock for the two names, source and ref. A pack installed from a tag must share that tag.
 
 ## Gotchas
 

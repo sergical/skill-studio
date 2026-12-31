@@ -54,7 +54,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
 - **Everything else is the schema 1 surface.** With telemetry off, the server
-  publishes 25 schema 1 tools by default (`apps/mcp/README.md`).
+  publishes 23 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
   the schema 1 envelope. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
@@ -209,7 +209,9 @@ bytes, and what a short list leaves goes to the lists after it.
 the next page holds the older changes, so a change made between two pages
 neither stales the cursor nor repeats a row. A
 write's answer is never cut below its outcome, `undo` and `changed` counts.
-A row that alone is over the limit is shortened to its name and status, and
+A pack that cannot fit on one page keeps its install command or update
+count while its lists continue with the cursors in `page.also`. A row
+that still exceeds the limit is shortened to its identity and status, and
 `notes` names `detail: "full"` and asking for one field alone. A long text or
 list asked for alone pages with its own cursor.
 
@@ -248,8 +250,8 @@ tracks a folder, and run dotagents for the skills it manages). `overview` takes 
 | `extras`        | Hook events, MCP servers and instruction files each agent loads besides skills: counts per agent, and one row per declaration with its `where`. Names only. Filter: `agent`.                                                                                                                                                                                                                                                                                                                                                                                                    | `extras`                                                                   |
 | `usage`         | Uses in a window (default the last 30 days) by `skill`, `agent` or `project`, most used first; filters `agent`, `project`, `skill`. Skills with no use are a count. `sessions: true` adds the sessions in the window with the skills each used and may have missed. `compare: true` gives, per skill, each agent's uses, how its list shows it, and advice.                                                                                                                                                                                                                     | `skill_usage`, `skill_sessions`                                            |
 | `history`       | Changes between `since` and `until` (default: the last 7 days), newest first: skill, agent, `where`, status when unfinished, and the undo handle (today the `restore_event` id; undoing a park or unpark moves the copy back). Plus interrupted changes that block writes. Filter: `skill`.                                                                                                                                                                                                                                                                                     | `list_events`, `recovery_list`                                             |
-| `packs`         | Installed packs: source, kind, pin, places, skills, and the skills edited or forked locally. Local only. Filter: `source`.                                                                                                                                                                                                                                                                                                                                                                                                                                                      | `pack_list`, `pack_show`                                                   |
-| `check_updates` | Skills and git packs with a newer version at their source (a pack lists how many installed skills are behind), locked skills missing from disk, and how many could not be checked (`detail: "full"` says why). `openWorldHint: true`.                                                                                                                                                                                                                                                                                                                                           | `outdated`, `pack_list remote`                                             |
+| `packs`         | Installed packs: source, kind, pin, places, skills, and the skills edited or forked locally. Local only. Filter by `source` or `project_path`. Full detail adds copies, readers and commands.                                                                                                                                                                                                                                                                                                                                                                                   | `pack_list`, `pack_show`                                                   |
+| `check_updates` | Skills and git packs with a newer version at their source (a pack lists how many installed skills are behind), locked skills missing from disk, and how many could not be checked (`detail: "full"` says why). `openWorldHint: true`. With `pack`, check just that source or `"*"` for all packs, optionally within `project_path`. Include upstream-only skills, subagents and differences from the original.                                                                                                                                                                  | `outdated`, `pack_list remote`, `pack_show remote`                         |
 
 **Writes** (`readOnlyHint: false`):
 
