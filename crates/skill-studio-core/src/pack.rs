@@ -1354,7 +1354,7 @@ fn matches_recorded(rt: &Runtime, entry: &Entry, recorded: &str) -> bool {
     };
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let hash = match recorded.len() {
-        40 => crate::tree_hash::tree_hash(&fs, path),
+        40 => crate::tree_hash::tree_hash_ignoring_junk(&fs, path),
         64 => skills_cli_folder_hash(&fs, path),
         _ => return false,
     };
@@ -1364,8 +1364,8 @@ fn matches_recorded(rt: &Runtime, entry: &Entry, recorded: &str) -> bool {
 /// dotagents records a commit, not a folder hash. A matching Git tree
 /// (including file modes) saves a fetch when other parts of the repo change.
 /// A mismatch could be a local edit, so compare the two source trees.
-/// Returns whether upstream changed and whether the local copy matches
-/// the old tree. A fallback comparison cannot establish the latter.
+/// Return the old tree ID alongside the verdict when we have it. A
+/// fallback comparison with local content cannot establish the old ID.
 fn differs_from(
     rt: &Runtime,
     entry: &Entry,
@@ -1373,35 +1373,34 @@ fn differs_from(
     latest: &str,
     now: &RemoteSkill,
     cancel: &dyn CancelToken,
-) -> Option<(bool, bool)> {
+) -> Option<(bool, Option<String>)> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     if let (Some(commit), Some(remote)) = (&entry.installed_commit, &rt.fork_remote) {
-        let mut matches_base = false;
+        let mut base = None;
         let changed = crate::skill_update_check::source_changed(commit, latest, || {
-            let local = entry
-                .path
-                .as_deref()
-                .filter(|_| !entry.forked)
-                .and_then(|path| crate::tree_hash::tree_hash(&fs, path).ok());
-            if local.as_ref() == Some(&now.tree_hash) {
+            if !entry.forked
+                && entry.path.as_deref().is_some_and(|path| {
+                    crate::tree_hash::tree_hash(&fs, path).is_ok_and(|hash| hash == now.tree_hash)
+                })
+            {
                 return Ok(true);
             }
             remote
                 .trees_at(url, &[&now.dir], commit, cancel)
                 .map(|then| {
-                    matches_base = local.is_some() && local.as_ref() == then.first();
-                    then.first() == Some(&now.tree_hash)
+                    base = then.into_iter().next();
+                    base.as_ref() == Some(&now.tree_hash)
                 })
         });
         if let Ok(changed) = changed {
-            return Some((changed, matches_base));
+            return Some((changed, base));
         }
     }
     if entry.forked {
         return None;
     }
     let installed = skills_cli_folder_hash(&fs, entry.path.as_deref()?).ok()?;
-    Some((installed != now.folder_hash, false))
+    Some((installed != now.folder_hash, None))
 }
 
 fn pack(
@@ -1480,28 +1479,29 @@ fn pack(
                 let changed_mode = !entry.forked
                     && !entry.source_changed
                     && matches!((entry.manual, upstream.manual), (Some(a), Some(b)) if a != b);
-                let (behind, matches_base) = if let Some(hash) = recorded {
-                    let current = if hash.len() == 40 {
-                        &upstream.tree_hash
-                    } else {
-                        &upstream.folder_hash
-                    };
-                    let behind = hash != current;
-                    (
-                        behind,
-                        behind && changed_mode && matches_recorded(rt, &entry, hash),
-                    )
-                } else {
-                    differs_from(
-                        rt,
-                        &entry,
-                        git_url.as_deref()?,
-                        &up.commit,
-                        upstream,
-                        cancel,
-                    )?
+                let mut old_tree = None;
+                let behind = match recorded.map(str::len) {
+                    Some(40) => recorded != Some(upstream.tree_hash.as_str()),
+                    Some(_) => recorded != Some(upstream.folder_hash.as_str()),
+                    None => {
+                        let (changed, base) = differs_from(
+                            rt,
+                            &entry,
+                            git_url.as_deref()?,
+                            &up.commit,
+                            upstream,
+                            cancel,
+                        )?;
+                        old_tree = base;
+                        changed
+                    }
                 };
-                if behind && matches_base && changed_mode {
+                if behind
+                    && changed_mode
+                    && recorded
+                        .or(old_tree.as_deref())
+                        .is_some_and(|base| matches_recorded(rt, &entry, base))
+                {
                     invocation_change = Some(
                         if upstream.manual == Some(true) {
                             "SKILL.md changes from automatic to manual."
