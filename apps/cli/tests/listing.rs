@@ -242,6 +242,7 @@ fn session_actions_keep_private_transcript_and_pr_details_out_of_the_answer() {
     assert_eq!(answer["data"]["confirmed"], 2, "{answer}");
     assert_eq!(answer["data"]["failed"], 1, "{answer}");
     assert_eq!(answer["data"]["attempts"][0]["skills_before"][0], "review");
+    assert_eq!(answer["data"]["confirmed_by_skill"]["review"], 1);
     let data = answer["data"].to_string();
     for detail in ["private", "gh pr create", "github.com"] {
         assert!(!data.contains(detail), "{data}");
