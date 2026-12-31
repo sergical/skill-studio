@@ -537,7 +537,8 @@ fn compared_skill(
             (Some(ListedAs::Shortened), ..) => "part of the description".to_owned(),
             (Some(ListedAs::Full), ..) => "the full description".to_owned(),
             (Some(ListedAs::NameOnly), ..) => "only the name".to_owned(),
-            (Some(ListedAs::LeftOut), ..) => "nothing".to_owned(),
+            (Some(ListedAs::LeftOut), ..) => "over budget".to_owned(),
+            (Some(ListedAs::Hidden), ..) => "hidden".to_owned(),
             (None, ..) => "not known".to_owned(),
         };
         [

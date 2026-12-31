@@ -1949,6 +1949,13 @@ fn exercise(flow: &str, surface: Surface) {
         "Compare agents" => {
             f.install("delta");
             let home = f.home.path();
+            let policy = home.join(".agents/skills/delta/agents");
+            std::fs::create_dir_all(&policy).unwrap();
+            std::fs::write(
+                policy.join("openai.yaml"),
+                "policy:\n  allow_implicit_invocation: false\n",
+            )
+            .unwrap();
             let at = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
             for root in [".claude/projects/work", ".codex/sessions"] {
                 std::fs::create_dir_all(home.join(root)).unwrap();
@@ -1987,6 +1994,15 @@ fn exercise(flow: &str, surface: Surface) {
             assert_eq!(gamma["advice_agent"], "codex", "{answer}");
             assert_eq!(gamma["agents"]["claude-code"]["chose"], 1, "{answer}");
             assert_eq!(gamma["agents"]["codex"]["uses"], 0, "{answer}");
+            assert_eq!(
+                gamma["agents"]["codex"]["listed_as"], "left_out",
+                "{answer}"
+            );
+            assert_eq!(
+                row("delta")["agents"]["codex"]["listed_as"],
+                "hidden",
+                "{answer}"
+            );
             assert_eq!(row("delta")["advice"], "not_enough_evidence", "{answer}");
             let ignored = f.raw(
                 &[

@@ -8,6 +8,7 @@
 //! session starts from.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -29,8 +30,7 @@ pub struct SkillListsRequest {
     pub cursor: Option<String>,
     /// Row fields to keep; empty keeps every field.
     pub fields: Vec<String>,
-    /// `full` also lists the skills shown in full and raises the size
-    /// limit from 4 KB to 32 KB.
+    /// `full` lists every skill, including hidden ones, up to 32 KB per page.
     pub detail: AnswerDetail,
 }
 
@@ -65,6 +65,8 @@ impl SkillListsRequest {
 pub enum ListedAs {
     /// Name and whole description.
     Full,
+    /// Excluded independently of the listing budget.
+    Hidden,
     /// Name and a shortened description.
     Shortened,
     /// Name only.
@@ -74,14 +76,18 @@ pub enum ListedAs {
 }
 
 impl ListedAs {
-    pub(crate) fn of(state: ListingState) -> Option<Self> {
+    pub(crate) fn of(state: ListingState) -> Self {
         match state {
-            ListingState::Described => Some(Self::Full),
-            ListingState::Truncated => Some(Self::Shortened),
-            ListingState::NameOnly => Some(Self::NameOnly),
-            ListingState::Omitted => Some(Self::LeftOut),
-            ListingState::Hidden => None,
+            ListingState::Described => Self::Full,
+            ListingState::Truncated => Self::Shortened,
+            ListingState::NameOnly => Self::NameOnly,
+            ListingState::Omitted => Self::LeftOut,
+            ListingState::Hidden => Self::Hidden,
         }
+    }
+
+    pub(crate) fn cut(self) -> bool {
+        matches!(self, Self::Shortened | Self::NameOnly | Self::LeftOut)
     }
 }
 
@@ -90,8 +96,7 @@ impl ListedAs {
 pub struct SkillListsAnswer {
     /// One row per agent: its budget and how many skills each way.
     pub agents: Vec<AgentSkillList>,
-    /// Skills an agent's list cuts (with `detail: "full"`, every listed
-    /// skill), by agent, then the worst cut first.
+    /// Budget cuts first per agent. Full detail also includes hidden and uncut skills.
     pub skills: Vec<ListedSkill>,
     /// Some of the disk or history could not be read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -103,7 +108,8 @@ pub struct SkillListsAnswer {
 }
 
 impl AnswerPayload for SkillListsAnswer {
-    const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/agent", "/name"])];
+    const LISTS: &'static [ViewList<'static>] =
+        &[ViewList::new("/skills", &["/agent", "/name", "/path"])];
 
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
@@ -156,8 +162,19 @@ pub struct ListedSkill {
     /// Skill name.
     #[schemars(extend("x-untrusted" = true))]
     pub name: String,
+    /// Folder for a repeated name in full detail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub path: Option<PathBuf>,
     /// How the list shows it.
     pub listed_as: ListedAs,
+    /// Why this skill is hidden.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub hidden_reason: Option<String>,
+    /// Manual-only in Claude Code but automatic in Codex.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invocation_mismatch: bool,
 }
 
 /// Skills one agent's list cuts, for `overview`.
@@ -188,6 +205,7 @@ pub fn build_skill_lists(
 ) -> SkillListsAnswer {
     let mut agents = Vec::new();
     let mut skills = Vec::new();
+    let full = request.detail == AnswerDetail::Full;
     for listing in report.listings.iter().filter(|l| {
         l.scope == RootScope::Global && request.agent.as_ref().is_none_or(|a| *a == l.harness)
     }) {
@@ -203,38 +221,45 @@ pub fn build_skill_lists(
             name_only: 0,
             left_out: 0,
             hidden: 0,
-            summary: (request.detail == AnswerDetail::Full)
+            summary: full
                 .then(|| listing.thresholds.as_ref().map(|t| t.summary.clone()))
                 .flatten(),
         };
+        let mut copies = BTreeMap::new();
+        if full {
+            for entry in &listing.entries {
+                *copies.entry(&entry.name).or_insert(0) += 1;
+            }
+        }
         let mut listed: Vec<ListedSkill> = Vec::new();
         for entry in &listing.entries {
-            let Some(listed_as) = ListedAs::of(entry.state) else {
-                row.hidden += 1;
-                continue;
-            };
+            let listed_as = ListedAs::of(entry.state);
             match listed_as {
                 ListedAs::Full => row.full += 1,
+                ListedAs::Hidden => row.hidden += 1,
                 ListedAs::Shortened => row.shortened += 1,
                 ListedAs::NameOnly => row.name_only += 1,
                 ListedAs::LeftOut => row.left_out += 1,
             }
-            if listed_as != ListedAs::Full || request.detail == AnswerDetail::Full {
+            if listed_as.cut() || full {
                 listed.push(ListedSkill {
                     agent: agent.clone(),
                     name: entry.name.clone(),
+                    path: entry
+                        .path
+                        .as_ref()
+                        .filter(|_| copies.get(&entry.name).is_some_and(|n| *n > 1))
+                        .cloned(),
                     listed_as,
+                    hidden_reason: entry.hidden_reason.clone(),
+                    invocation_mismatch: full && entry.invocation_mismatch.is_some(),
                 });
             }
         }
         listed.sort_by(|a, b| b.listed_as.cmp(&a.listed_as).then(a.name.cmp(&b.name)));
         skills.extend(listed);
         // How each estimate was made; long, so only on request.
-        for note in listing
-            .notes
-            .iter()
-            .filter(|_| request.detail == AnswerDetail::Full)
-        {
+        for note in listing.notes.iter().filter(|_| full) {
             if !notes.contains(note) {
                 notes.push(note.clone());
             }

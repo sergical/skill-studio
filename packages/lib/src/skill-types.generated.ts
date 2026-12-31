@@ -21,7 +21,7 @@ export type ListingState = "described" | "truncated" | "name_only" | "omitted" |
 /**
  * How an agent's list shows one skill.
  */
-export type ListedAs = "full" | "shortened" | "name_only" | "left_out";
+export type ListedAs = "full" | "hidden" | "shortened" | "name_only" | "left_out";
 /**
  * A finding about one skill across sessions.
  */
