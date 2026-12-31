@@ -96,15 +96,6 @@ fn is_zero(n: &u32) -> bool {
     *n == 0
 }
 
-impl AgentCompare {
-    fn cut(&self) -> bool {
-        matches!(
-            self.listed_as,
-            Some(ListedAs::Shortened | ListedAs::NameOnly | ListedAs::LeftOut)
-        )
-    }
-}
-
 /// What the host reads beside [`AgentReadInputs`].
 #[derive(Clone, Copy)]
 pub struct CompareEvidence<'a> {
@@ -239,7 +230,7 @@ fn agent_compare(
             .unwrap_or(0),
         asked: triggers.map_or(0, |t| t.user),
         chose: triggers.map_or(0, |t| t.agent),
-        listed_as: entry.and_then(|e| ListedAs::of(e.state)),
+        listed_as: entry.map(|e| ListedAs::of(e.state)),
         shown_chars: cut.map(|e| e.shown_description_chars),
         full_chars: cut.map(|e| e.full_description_chars),
     }
@@ -279,9 +270,8 @@ fn cut_by<'a>(listing: Option<&'a ListingReport>, facts: &SkillFacts<'_>) -> Opt
         .iter()
         .map(|row| row.harness.as_str())
         .find(|agent| {
-            listing_entry(listing, facts, agent).is_some_and(|entry| {
-                !matches!(ListedAs::of(entry.state), None | Some(ListedAs::Full))
-            })
+            listing_entry(listing, facts, agent)
+                .is_some_and(|entry| ListedAs::of(entry.state).cut())
         })
 }
 
@@ -320,7 +310,7 @@ fn advise(
     let ignored_cut = compare
         .agents
         .iter()
-        .find(|(_, a)| a.uses == 0 && a.cut())
+        .find(|(_, a)| a.uses == 0 && a.listed_as.is_some_and(ListedAs::cut))
         .map(|(agent, a)| (agent.clone(), a.clone()));
 
     let (advice, agent, why) = if facts.usage == UsageState::NoHistory {

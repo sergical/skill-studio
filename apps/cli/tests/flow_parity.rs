@@ -1945,10 +1945,18 @@ fn exercise(flow: &str, surface: Surface) {
             }
         }
         // Claude Code uses `gamma`; Codex runs too, but its one-token skill
-        // list cuts every description. `delta` is new and unused.
+        // list leaves out `gamma` and the unused `delta`. `manual` is hidden by policy.
         "Compare agents" => {
             f.install("delta");
+            f.install("manual");
             let home = f.home.path();
+            let policy = home.join(".agents/skills/manual/agents");
+            std::fs::create_dir_all(&policy).unwrap();
+            std::fs::write(
+                policy.join("openai.yaml"),
+                "policy:\n  allow_implicit_invocation: false\n",
+            )
+            .unwrap();
             let at = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
             for root in [".claude/projects/work", ".codex/sessions"] {
                 std::fs::create_dir_all(home.join(root)).unwrap();
@@ -1987,7 +1995,21 @@ fn exercise(flow: &str, surface: Surface) {
             assert_eq!(gamma["advice_agent"], "codex", "{answer}");
             assert_eq!(gamma["agents"]["claude-code"]["chose"], 1, "{answer}");
             assert_eq!(gamma["agents"]["codex"]["uses"], 0, "{answer}");
+            assert_eq!(
+                gamma["agents"]["codex"]["listed_as"], "left_out",
+                "{answer}"
+            );
+            assert_eq!(
+                row("delta")["agents"]["codex"]["listed_as"],
+                "left_out",
+                "{answer}"
+            );
             assert_eq!(row("delta")["advice"], "not_enough_evidence", "{answer}");
+            assert_eq!(
+                row("manual")["agents"]["codex"]["listed_as"],
+                "hidden",
+                "{answer}"
+            );
             let ignored = f.raw(
                 &[
                     "usage",

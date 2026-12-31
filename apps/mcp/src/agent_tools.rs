@@ -542,7 +542,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Agent skill lists",
-        description = "What each agent's skill list holds: the budget, how many skills it lists in full, shortened, by name only or leaves out, and which skills it cuts. Estimated from skill folders on this computer and recorded sessions. Writes nothing.",
+        description = "Home skill lists by agent. See budgets, counts and cuts. Full detail includes hidden reasons and invocation mismatches. Local estimates from folders and saved sessions.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<SkillListsAnswer>()
     )]

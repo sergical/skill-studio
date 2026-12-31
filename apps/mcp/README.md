@@ -119,9 +119,15 @@ tools keep the schema 1 envelope until later slices replace them.
   and keeps the session total across agents. If history was skipped, check
   `partial` and page through `observations` for the paths and reasons.
 - `skill`: one skill by name or by a copy's `ref`.
-- `skill_lists`: each agent's home skill list: budget, counts in full,
-  shortened, by name only and left out, and the skills it cuts. `overview`
-  counts the cuts per agent under `skill_lists`.
+- `skill_lists` summarizes each agent's home budget and names the skills
+  it shortens, lists by name only or leaves out. With `detail: "full"`,
+  `listed_as: "hidden"` and `hidden_reason` explain exclusions such as
+  manual-only skills. `left_out` means the budget ran out. Only budget cuts
+  count in `overview`. Full detail includes the folder `path` for repeated
+  names. An `invocation_mismatch` flag means Codex can choose a skill
+  that Claude Code keeps manual-only.
+  Use `listing` for project scope, budget predictions, settings, exact
+  description previews or a comparison with a saved Claude Code or Codex session.
 - `extras`: hook events, MCP server names and instruction files per agent
   and place. Names only, never config values or file contents.
 - `usage` counts uses by `skill`, `agent` or `project` in the last 30 days

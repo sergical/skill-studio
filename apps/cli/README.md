@@ -30,7 +30,9 @@ Run `skill-studio <command> --help` for each command's flags.
   history, the skill stays in the report under “Usage unknown.”
 - `usage --compare` shows each skill agent by agent: uses, whether you asked
   or the agent chose it, how much of its description the agent sees, and
-  whether to keep it. `--harness claude-code --not-used-by codex` keeps the
+  whether to keep it. A hidden skill can be manual-only or turned off. An
+  over-budget skill did not fit in the agent's list.
+  `--harness claude-code --not-used-by codex` keeps the
   skills Claude Code uses and Codex does not.
 - `mcp` serves the Skill Studio MCP server over stdio.
 
