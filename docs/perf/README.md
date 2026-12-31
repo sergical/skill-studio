@@ -141,6 +141,23 @@ medians, 90 projects, before and after one write session per call (#1006):
 the preview 13.0 s and 0.5 s, MCP `park` 2.8 s and 0.9 s, MCP `unpark` 3.3 s
 and 1.2 s. Release builds: 4.7 s and 0.2 s, 2.5 s and 0.8 s, 2.5 s and 1.1 s.
 
+`--desktop` in place of `--cli` times the app's bulk Park and bulk Turn on:
+what the `park_skills` and `unpark_skills` commands run for those skills,
+called by the desktop crate's `perf_snapshot` example in a process of its
+own. The time includes the runtime each command builds and leaves out the
+list refresh that follows in the app. The example writes only to the home
+that both `HOME` and `SKILL_STUDIO_FIXTURE` name; the runner sets them.
+
+```bash
+cargo build --workspace --all-features --example perf_snapshot
+python3 tools/perf-park.py --desktop change=target/debug/examples/perf_snapshot \
+  --size 10 --out target/perf-park
+```
+
+Same server and date, release builds, before and after the app shares that
+session: bulk Park of 100 skills 3.3 s and 0.7 s, bulk Turn on 3.7 s and
+1.0 s; of 10 skills 0.28 s and 0.13 s, 0.29 s and 0.11 s.
+
 ## Cleanup flows
 
 `tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:
