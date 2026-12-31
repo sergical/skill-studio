@@ -68,6 +68,35 @@ fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::
     Arc::new(agent_output_schema::<T>())
 }
 
+/// The server inlines the shared pack types once per use. Keep their field
+/// types and state names without repeating the CLI's explanations.
+fn pack_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
+    fn omit_docs(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(fields) => {
+                if fields
+                    .get("description")
+                    .is_some_and(serde_json::Value::is_string)
+                {
+                    fields.remove("description");
+                }
+                fields.values_mut().for_each(omit_docs);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(omit_docs),
+            _ => {}
+        }
+    }
+    let mut schema = agent_output_schema::<T>();
+    if let Some(defs) = schema.get_mut("$defs") {
+        for name in ["PackKind", "RemoteState", "PackOriginal"] {
+            if let Some(def) = defs.get_mut(name) {
+                omit_docs(def);
+            }
+        }
+    }
+    Arc::new(schema)
+}
+
 /// Writes never page. Each tool already describes the write.
 fn write_output_schema<T: AnswerPayload>() -> JsonObject {
     let mut schema = agent_output_schema::<T>();
@@ -181,7 +210,10 @@ fn run_agent_read<T: AnswerPayload>(
     run_agent_call(
         tool,
         operation,
-        Access::Read { with_history },
+        Access::Read {
+            with_history,
+            project: None,
+        },
         view,
         detail,
         query_seed,
@@ -193,7 +225,10 @@ fn run_agent_read<T: AnswerPayload>(
 /// Whether a call reads (through a running change) or writes.
 #[derive(Clone, Copy)]
 enum Access<'a> {
-    Read { with_history: bool },
+    Read {
+        with_history: bool,
+        project: Option<&'a std::path::Path>,
+    },
     Write(Option<&'a std::path::Path>),
 }
 
@@ -238,15 +273,16 @@ fn run_agent_call<T: AnswerPayload>(
 ) -> CallToolResult {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
     let (mut runtime_scope, lease_root) = scope::resolve();
-    let with_history = match access {
-        Access::Read { with_history } => with_history,
-        Access::Write(project) => {
-            if let Some(path) = project {
-                scope::add_project(&mut runtime_scope, path);
-            }
-            true
-        }
+    let (with_history, project) = match access {
+        Access::Read {
+            with_history,
+            project,
+        } => (with_history, project),
+        Access::Write(project) => (true, project),
     };
+    if let Some(path) = project {
+        scope::add_project(&mut runtime_scope, path);
+    }
     let answer = match build_runtime(operation, with_history, &runtime_scope, lease_root.clone()) {
         Ok(mut rt) => {
             let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
@@ -591,9 +627,9 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Installed packs",
-        description = "Installed packs (one source that ships skills: a git repo, npm package or plugin) with their pin, places and skills, and the skills changed or forked locally. Reads local files only; check_updates asks the sources. Writes nothing.",
+        description = "Installed packs, pins, places, skills, edits and forks. Full detail adds copies, readers and install commands. Local only. Use check_updates with pack for upstream.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = output_schema::<PacksAnswer>()
+        output_schema = pack_output_schema::<PacksAnswer>()
     )]
     async fn packs(
         &self,
@@ -601,10 +637,13 @@ impl SkillStudioServer {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            run_agent_read(
+            run_agent_call(
                 "packs",
                 Operation::PackList,
-                false,
+                Access::Read {
+                    with_history: false,
+                    project: req.project_path.as_deref(),
+                },
                 &req.view(),
                 req.detail,
                 &req.cursor_seed(),
@@ -617,9 +656,9 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Check for updates",
-        description = "List updates and missing installs. Git packs also report changes to automatic invocation. GitHub skills need gh, packs need git, and local Claude plugins work offline. Read only.",
+        description = "Updates and missing installs. GitHub skills use gh, packs use git. With pack, compare only those packs, including new skills, separate subagents and fork differences. Full detail adds each copy.",
         annotations(read_only_hint = true, open_world_hint = true),
-        output_schema = output_schema::<CheckUpdatesAnswer>()
+        output_schema = pack_output_schema::<CheckUpdatesAnswer>()
     )]
     async fn check_updates(
         &self,
@@ -628,10 +667,17 @@ impl SkillStudioServer {
     ) -> CallToolResult {
         let cancel = call_cancel(&context);
         with_tool_progress(&context, || {
-            run_agent_read(
+            run_agent_call(
                 "check_updates",
-                Operation::Outdated,
-                true,
+                match req.pack.as_deref() {
+                    None => Operation::Outdated,
+                    Some("*") => Operation::PackList,
+                    Some(_) => Operation::PackShow,
+                },
+                Access::Read {
+                    with_history: req.pack.is_none(),
+                    project: req.project_path.as_deref(),
+                },
                 &req.view(),
                 req.detail,
                 &req.cursor_seed(),

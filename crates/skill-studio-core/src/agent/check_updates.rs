@@ -6,12 +6,15 @@
 //! and how many could not be checked and why.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
-use crate::pack::{PackReport, RemoteState};
+use crate::agent::ProjectNames;
+use crate::pack::{PackKind, PackReport, RemoteState};
+use crate::pack_original::PackOriginal;
 use crate::skill_update_check::{Currency, OutdatedRecord};
 use crate::view::{ViewList, ViewRequest};
 
@@ -19,6 +22,10 @@ use crate::view::{ViewList, ViewRequest};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CheckUpdatesRequest {
+    /// Check only this pack source, or "*" for all packs.
+    pub pack: Option<String>,
+    /// With pack, only this project.
+    pub project_path: Option<PathBuf>,
     /// Rows to return; `0` returns only the counts.
     pub limit: Option<usize>,
     /// Continue the rows with the `next` of their `page`.
@@ -53,9 +60,8 @@ impl CheckUpdatesRequest {
     }
 }
 
-/// The `check_updates` answer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct CheckUpdatesAnswer {
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+struct SkillChecks {
     /// Skills with a source to check.
     pub checked: usize,
     /// Skills without a checkable source.
@@ -64,7 +70,17 @@ pub struct CheckUpdatesAnswer {
     pub unknown: usize,
     /// Skills with a newer version at their source.
     pub updates: Vec<UpdateRow>,
-    /// Git packs whose source has newer versions of installed skills.
+}
+
+/// The `check_updates` answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CheckUpdatesAnswer {
+    #[serde(flatten)]
+    skills: Option<SkillChecks>,
+    /// Number of matching packs in a pack-only check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    /// Packs with updates, or every match when asked for a pack.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub packs: Vec<PackUpdateRow>,
     /// Git packs whose source did not answer; `detail: "full"` lists why.
@@ -87,13 +103,23 @@ pub struct CheckUpdatesAnswer {
     pub notes: Vec<String>,
 }
 
+const PACKS: ViewList<'static> = ViewList::new("/packs", &["/source", "/kind", "/pin"]);
+
 impl AnswerPayload for CheckUpdatesAnswer {
     const LISTS: &'static [ViewList<'static>] = &[
         ViewList::new("/updates", &["/name"]),
-        ViewList::new("/packs", &["/source"]),
+        PACKS,
         ViewList::new("/missing", &[]),
         ViewList::new("/not_checked", &["/name"]),
     ];
+
+    fn lists(&self) -> &'static [ViewList<'static>] {
+        if self.skills.is_some() {
+            Self::LISTS
+        } else {
+            &[PACKS]
+        }
+    }
 
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
@@ -133,6 +159,40 @@ pub struct PackUpdateRow {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub invocation_changes: Vec<String>,
+    #[serde(flatten)]
+    comparison: Option<PackComparison>,
+}
+
+/// A targeted pack check includes current and unavailable sources too.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+struct PackComparison {
+    kind: PackKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pin: Option<String>,
+    #[schemars(extend("x-untrusted" = true))]
+    remote: RemoteState,
+    #[schemars(extend("x-untrusted" = true))]
+    new_upstream: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    subagents_not_installed: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    original: Option<PackOriginal>,
+    /// Full detail, one result per copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    skills: Vec<PackVersion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+struct PackVersion {
+    name: String,
+    r#where: String,
+    behind: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    invocation_change: Option<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -158,33 +218,23 @@ pub fn build_check_updates(
     detail: AnswerDetail,
 ) -> CheckUpdatesAnswer {
     let full = detail == AnswerDetail::Full;
-    let mut answer = CheckUpdatesAnswer {
-        checked: 0,
-        not_tracked: 0,
-        unknown: 0,
-        updates: Vec::new(),
-        packs: Vec::new(),
-        packs_unknown: 0,
-        missing: Vec::new(),
-        not_checked: Vec::new(),
-        partial: false,
-        notes: Vec::new(),
-    };
+    let mut answer = CheckUpdatesAnswer::default();
+    let mut skills = SkillChecks::default();
     for (name, record) in records {
         match record.currency {
-            Currency::UpToDate => answer.checked += 1,
+            Currency::UpToDate => skills.checked += 1,
             Currency::UpdateAvailable => {
-                answer.checked += 1;
-                answer.updates.push(UpdateRow {
+                skills.checked += 1;
+                skills.updates.push(UpdateRow {
                     name: name.clone(),
                     latest_at: record.latest_commit_at.clone(),
                     installed: full.then(|| record.installed_commit.clone()).flatten(),
                     latest: full.then(|| record.latest_commit.clone()).flatten(),
                 });
             }
-            Currency::NotTracked => answer.not_tracked += 1,
+            Currency::NotTracked => skills.not_tracked += 1,
             Currency::Unknown => {
-                answer.unknown += 1;
+                skills.unknown += 1;
                 if full {
                     answer.not_checked.push(NotChecked {
                         name: name.clone(),
@@ -195,52 +245,70 @@ pub fn build_check_updates(
             Currency::MissingOnDisk => answer.missing.push(name.clone()),
         }
     }
+    answer.skills = Some(skills);
     answer
 }
 
-/// Adds the git packs whose source changed installed skills, from a
-/// remote `pack_list`. Skills the source has that the install lacks are no
-/// update: `pack_list` cannot tell one added upstream from one the person
-/// left out when installing.
+/// The overview shows only updates to installed skills. A pack check
+/// includes unchanged packs and skills left out during installation.
 pub fn add_pack_updates(
     answer: &mut CheckUpdatesAnswer,
     report: &PackReport,
-    detail: AnswerDetail,
+    request: &CheckUpdatesRequest,
+    names: &ProjectNames,
 ) {
+    let full = request.detail == AnswerDetail::Full;
+    let targeted = request.pack.is_some();
+    answer.count = targeted.then_some(report.packs.len());
     for pack in &report.packs {
-        match &pack.remote {
-            RemoteState::Checked { .. } => {
-                if pack.behind_count > 0 {
-                    answer.packs.push(PackUpdateRow {
-                        source: pack.source.clone(),
-                        behind: pack.behind_count,
-                        invocation_changes: pack
-                            .skills
-                            .iter()
-                            .filter_map(|skill| {
-                                let change = skill.invocation_change.as_ref()?;
-                                let place = match &skill.scope {
-                                    crate::identity::RootScope::Global => "global".to_owned(),
-                                    crate::identity::RootScope::Project(p) => {
-                                        format!("project:{}", p.0.file_name()?.to_string_lossy())
-                                    }
-                                };
-                                Some(format!("{:.64} ({place}): {change}", skill.name))
-                            })
-                            .collect(),
-                    });
-                }
+        if let RemoteState::Failed { reason } = &pack.remote {
+            answer.packs_unknown += 1;
+            if full && !targeted {
+                answer.not_checked.push(NotChecked {
+                    name: pack.source.clone(),
+                    why: Some(reason.clone()),
+                });
             }
-            RemoteState::Failed { reason } => {
-                answer.packs_unknown += 1;
-                if detail == AnswerDetail::Full {
-                    answer.not_checked.push(NotChecked {
-                        name: pack.source.clone(),
-                        why: Some(reason.clone()),
-                    });
-                }
-            }
-            RemoteState::NotChecked | RemoteState::NoGitSource | RemoteState::PinnedToCommit => {}
         }
+        if !targeted
+            && (!matches!(pack.remote, RemoteState::Checked { .. }) || pack.behind_count == 0)
+        {
+            continue;
+        }
+        let comparison = targeted.then(|| PackComparison {
+            kind: pack.kind,
+            pin: pack.ref_pin.clone(),
+            remote: pack.remote.clone(),
+            new_upstream: pack.new_upstream.clone(),
+            subagents_not_installed: pack.subagents_not_installed.clone(),
+            original: pack.original.clone(),
+            skills: if full {
+                pack.skills
+                    .iter()
+                    .map(|skill| PackVersion {
+                        name: skill.name.clone(),
+                        r#where: names.scope_label(&skill.scope),
+                        behind: skill.behind,
+                        invocation_change: skill.invocation_change.clone(),
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
+        });
+        answer.packs.push(PackUpdateRow {
+            source: pack.source.clone(),
+            behind: pack.behind_count,
+            invocation_changes: pack
+                .skills
+                .iter()
+                .filter_map(|skill| {
+                    let change = skill.invocation_change.as_ref()?;
+                    let place = names.scope_label(&skill.scope);
+                    Some(format!("{:.64} ({place}): {change}", skill.name))
+                })
+                .collect(),
+            comparison,
+        });
     }
 }

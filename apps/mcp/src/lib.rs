@@ -97,6 +97,8 @@ pub const DEV_TOOLS: &[&str] = &[
     "pack_add",
     "pack_remove",
     "pack_export",
+    "pack_list",
+    "pack_show",
 ];
 
 fn dev_tools_enabled() -> bool {
@@ -949,7 +951,7 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Move the skills of one skills.sh pack (source as pack_list reports it) to another git source, usually your GitHub fork of the pack: each skill is installed from `to` over its copy, and the old source stays recorded as the pack's original, so pack_show of `to` with remote lists the skills that differ and the skills only the original has. Name skills to move only some. Skips skills with local edits. Set dry_run to get the plan only. Undo one skill with restore_event and its event_id.",
+        description = "Move a skills.sh pack (source from packs) to another git source, usually your fork. Each skill is installed from `to` over its copy. check_updates with pack set to `to` shows differences from the original. Name skills to move only some. Skips local edits. Preview with dry_run. Undo one skill with restore_event and its event_id.",
         annotations(read_only_hint = false, destructive_hint = false)
     )]
     async fn pack_switch_source(

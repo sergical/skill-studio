@@ -2605,7 +2605,7 @@ export interface PackRemoveRequest {
  */
 export interface PackSwitchSourceRequest {
   /**
-   * Pack source as `pack_list` reports it.
+   * Source shown in the installed pack list.
    */
   source: string;
   /**

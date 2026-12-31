@@ -48,4 +48,4 @@ Call `fork`, `pull_upstream` or `unfork` with `{"skill":"fixture-greeting"}`. Wh
 
 The CLI's `pack switch-source` and MCP's `pack_switch_source` move a skills.sh pack to an existing Git source, such as a fork you already host. This is available in the CLI and MCP. It installs from the new source and remembers the original for comparison.
 
-Use the source shown by `pack list` or `pack_list` and the new Git URL as the destination. Preview with `--dry-run` or `dry_run: true`, then apply and verify the source in the pack list. Restore each changed skill with the event ID if you need to switch it back. Local edits are skipped.
+Use the source shown by `pack list` or `packs` and the new Git URL as the destination. Preview with `--dry-run` or `dry_run: true`, then apply and verify the source in the pack list. Restore each changed skill with the event ID if you need to switch it back. Local edits are skipped.

@@ -1269,8 +1269,6 @@ const READ_TOOLS: &[&str] = &[
     "review_due",
     "library",
     "invocation_mismatches",
-    "pack_list",
-    "pack_show",
     "recovery_list",
 ];
 const WRITE_TOOLS: &[&str] = &[
@@ -1299,7 +1297,9 @@ const WRITE_TOOLS: &[&str] = &[
     "recovery_drop",
 ];
 
-/// Flow: list tools by default and opt in to the older review and pack writes.
+const DEV_READS: &[&str] = &["pack_list", "pack_show"];
+
+/// Flow: list tools by default and opt in to the older review and pack tools.
 /// Expectation: exactly the read and write tools above; each read tool has
 /// `readOnlyHint: true`; each write tool has `readOnlyHint: false` and a
 /// description that says how to undo it; only `remove`, `remove_pack`, `pack_remove`,
@@ -1320,7 +1320,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     expected.sort_unstable();
     assert_eq!(listed, expected, "dev tools leaked or a tool went missing");
 
-    // The older tools still need write hints and Undo instructions.
+    // Keep checking the older tools' hints after moving them out of default discovery.
     let (dev, _) = connect(&[
         ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
         ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
@@ -1328,7 +1328,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     .await;
     let dev_tools = dev.list_all_tools().await.unwrap();
     dev.cancel().await.ok();
-    let dev_writes = [
+    let legacy = [
         "review_set",
         "review_clear",
         "add",
@@ -1336,6 +1336,8 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         "pack_remove",
         "pack_export",
     ]
+    .into_iter()
+    .chain(DEV_READS.iter().copied())
     .map(|name| {
         dev_tools
             .iter()
@@ -1353,7 +1355,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         .lines()
         .last()
         .unwrap();
-    for tool in tools.iter().chain(dev_writes) {
+    for tool in tools.iter().chain(legacy) {
         let name = tool.name.as_ref();
         let annotations = tool
             .annotations
@@ -1381,7 +1383,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         } else if name == "scan" {
             assert!(!description.contains("Call this first"));
         }
-        if READ_TOOLS.contains(&name) {
+        if READ_TOOLS.contains(&name) || DEV_READS.contains(&name) {
             assert_eq!(annotations.read_only_hint, Some(true), "{name}");
         } else {
             assert_eq!(annotations.read_only_hint, Some(false), "{name}");
@@ -2135,7 +2137,12 @@ async fn schema_2_reads_answer_lists_extras_usage_history_packs_and_updates() {
 async fn every_read_only_tool_leaves_the_home_unchanged() {
     let (_home_dir, home) = live_home();
     record_claude_skill_use(&home, "gamma");
-    let (client, _) = connect(&[("SKILL_STUDIO_HOME", home.to_str().unwrap()), ("PATH", "")]).await;
+    let (client, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("PATH", ""),
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
+    ])
+    .await;
     let read = |name: String, args: serde_json::Value| {
         let client = &client;
         async move {
@@ -2198,7 +2205,9 @@ async fn every_read_only_tool_leaves_the_home_unchanged() {
         })
         .map(|tool| tool.name.to_string())
         .collect();
-    assert!(read_only.len() >= READ_TOOLS.len(), "{read_only:?}");
+    for name in READ_TOOLS.iter().chain(DEV_READS) {
+        assert!(read_only.iter().any(|tool| tool == name), "{read_only:?}");
+    }
     let before = complete_folder_tree(&home);
     for name in &read_only {
         let args = match name.as_str() {

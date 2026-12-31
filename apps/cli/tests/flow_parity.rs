@@ -105,6 +105,31 @@ impl Fixture {
         self.write(&["add", source.to_str().unwrap(), "--method", "copy", "--name", name], "install", "install",
             &json!({"skill":name,"method":"copy","files":[{"relative_path":"SKILL.md","contents":Self::md(name,"Original").as_bytes()}]}))
     }
+    fn show_pack(&self, source: &str, remote: bool, env: &[(String, String)]) -> Value {
+        let mut args = vec!["pack", "show", source];
+        let (tool, input) = if remote {
+            args.push("--remote");
+            ("check_updates", json!({"pack":source,"detail":"full"}))
+        } else {
+            ("packs", json!({"source":source,"detail":"full"}))
+        };
+        let shown = self.raw_with_env(&args, tool, "pack_show", &input, env);
+        let report = match self.surface {
+            Surface::Cli => {
+                assert_eq!(shown["operation"], "pack_show", "{shown}");
+                assert_eq!(shown["status"], "ok", "{shown}");
+                assert_eq!(shown["errors"], json!([]), "{shown}");
+                &shown["data"]
+            }
+            Surface::Mcp => {
+                assert!(shown.get("error").is_none(), "{shown}");
+                &shown
+            }
+        };
+        let pack = &report["packs"][0];
+        assert_eq!(pack["source"], source, "{shown}");
+        pack.clone()
+    }
     fn path(&self, name: &str) -> PathBuf {
         self.home
             .path()
@@ -858,25 +883,18 @@ esac
                 .unwrap()
                 .success());
         }
-        let show_pack = || {
-            f.raw_with_env(
-                &["pack", "show", source, "--remote"],
-                "pack_show",
-                "pack_show",
-                &json!({"source":source,"remote":true}),
-                &env,
-            )
-        };
         if flow == "Update a pack with a local fork" {
+            let (copies, install) = match f.surface {
+                Surface::Cli => ("skills", "install_command"),
+                Surface::Mcp => ("copies", "install"),
+            };
             std::fs::write(f.path("editable"), &original).unwrap();
-            let shown = show_pack();
-            let skill = &shown["data"]["packs"][0]["skills"][0];
-            assert_eq!(skill["edited"], false, "{shown}");
+            let pack = f.show_pack(source, false, &env);
+            assert_eq!(pack[copies][0]["edited"], false, "{pack}");
             std::fs::write(f.path("editable"), &edits).unwrap();
-            let shown = show_pack();
-            let pack = &shown["data"]["packs"][0];
-            assert_eq!(pack["skills"][0]["forked"], true, "{shown}");
-            assert!(pack["install_command"].is_null(), "{shown}");
+            let pack = f.show_pack(source, false, &env);
+            assert_eq!(pack[copies][0]["forked"], true, "{pack}");
+            assert!(pack[install].is_null(), "{pack}");
             let args = ["pack", "update", source];
             let plan = f.raw_with_env(
                 &["pack", "update", "--all", "--dry-run"],
@@ -992,9 +1010,8 @@ esac
         std::fs::write(&registry_file, &before_pull[0]).unwrap();
         std::fs::write(base.join("SKILL.md"), &before_pull[1]).unwrap();
         std::fs::remove_file(base.join("guide.md")).unwrap();
-        let shown = show_pack();
-        let skill = &shown["data"]["packs"][0]["skills"][0];
-        assert_eq!(skill["behind"], false, "{shown}");
+        let pack = f.show_pack(source, true, &env);
+        assert_eq!(pack["skills"][0]["behind"], false, "{pack}");
         let elsewhere = pull();
         assert_eq!(
             elsewhere["data"]["from_commit"],
@@ -1357,16 +1374,9 @@ fn follow_a_repo(f: &Fixture) {
     git(&["add", "."]);
     git(&["commit", "-qm", "Move the skill to the root"]);
     assert_eq!(follow("fixture/pack")["status"], "ok");
-    let packs = f.raw_with_env(
-        &["pack", "show", "fixture/pack", "--remote"],
-        "pack_show",
-        "pack_show",
-        &json!({"source":"fixture/pack","remote":true}),
-        &env,
-    );
-    let pack = &packs["data"]["packs"][0];
-    assert_eq!(pack["skills"][0]["behind"], false, "{packs}");
-    assert_eq!(pack["new_upstream"], json!([]), "{packs}");
+    let pack = f.show_pack("fixture/pack", true, &env);
+    assert_eq!(pack["skills"][0]["behind"], false, "{pack}");
+    assert_eq!(pack["new_upstream"], json!([]), "{pack}");
 }
 
 #[test]
@@ -1662,16 +1672,18 @@ fn share_installed_pack(f: &Fixture) {
     let manifest = agents.join("agents.toml");
     let config = "[[plugins]]\nname = \"toolkit\"\nsource = \"acme/tools\"\nref = \"team-v1\"\n";
     std::fs::write(&manifest, config).unwrap();
-    let shown = f.call(
-        &["pack", "show", "acme/tools"],
-        "pack_show",
-        "pack_show",
-        &json!({"source":"acme/tools"}),
+    let pack = f.show_pack(
+        "acme/tools",
+        false,
+        &[("PATH".into(), "/usr/bin:/bin".into())],
     );
+    let install = match f.surface {
+        Surface::Cli => "install_command",
+        Surface::Mcp => "install",
+    };
     assert_eq!(
-        shown["data"]["packs"][0]["install_command"],
-        "npx @sentry/dotagents --project add acme/tools toolkit --ref team-v1",
-        "{shown}"
+        pack[install], "npx @sentry/dotagents --project add acme/tools toolkit --ref team-v1",
+        "{pack}"
     );
     assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
 }

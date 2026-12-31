@@ -121,7 +121,7 @@ pub struct PackRemoveRequest {
 /// Input for `pack_switch_source`.
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 pub struct PackSwitchSourceRequest {
-    /// Pack source as `pack_list` reports it.
+    /// Source shown in the installed pack list.
     pub source: String,
     /// Git source to install the skills from instead, usually your fork of
     /// the pack: `owner/repo` or a git URL, with `#ref` to pin a branch or tag.

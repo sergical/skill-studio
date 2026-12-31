@@ -63,6 +63,11 @@ pub trait AnswerPayload: Serialize + JsonSchema + 'static {
     /// list first, with the fields that identify a row for the cursor.
     const LISTS: &'static [ViewList<'static>] = &[];
 
+    /// A filtered answer can have a different primary list.
+    fn lists(&self) -> &'static [ViewList<'static>] {
+        Self::LISTS
+    }
+
     /// Keep suggested calls in step with the candidates visible on this page.
     fn finish_page(_body: &mut Value) {}
 
@@ -268,7 +273,7 @@ fn fit_payload<T: AnswerPayload>(
         .map_or(0, |text| text.len())
         + r#""untrusted":,"#.len();
     let budget = detail.budget_bytes().saturating_sub(reserve);
-    let page = fit_agent_payload(&mut body, T::LISTS, view, query_seed, budget)?;
+    let page = fit_agent_payload(&mut body, payload.lists(), view, query_seed, budget)?;
     if let (Some(page), Value::Object(map)) = (
         page.filter(|page| page["returned"] != page["total"] || page.get("also").is_some()),
         &mut body,
@@ -291,7 +296,7 @@ fn fit_payload<T: AnswerPayload>(
                 "The description exceeds the page budget. Request full detail to read more.",
             );
         }
-        if body.to_string().len() > budget && shorten_oversized_rows(&mut body, T::LISTS) {
+        if body.to_string().len() > budget && shorten_oversized_rows(&mut body, payload.lists()) {
             add_note(&mut body, SHORTENED_ROW_NOTE);
             T::finish_page(&mut body);
         }

@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "source": {
-      "description": "Pack source as `pack_list` reports it.",
+      "description": "Source shown in the installed pack list.",
       "type": "string"
     },
     "to": {

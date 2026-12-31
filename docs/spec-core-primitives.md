@@ -434,20 +434,22 @@ in the row only gets longer. A row that still does not fit returns
 Tools usually use the serde name of the core operation. These tools use
 different names or expose a separate action for one operation:
 
-| MCP tool                | Core operation              |
-| ----------------------- | --------------------------- |
-| `export_pack`           | `pack_export`               |
-| `install`               | `install`, `pack_add`       |
-| `fix`                   | `fix_skill`, once per skill |
-| `invocation_mismatches` | `invocation`                |
-| `remove_pack`           | `pack_remove`               |
-| `set_review`            | `review`                    |
-| `turn_off`              | `turn_off_for_agent`        |
+| MCP tool                | Core operation                       |
+| ----------------------- | ------------------------------------ |
+| `export_pack`           | `pack_export`                        |
+| `packs`                 | `pack_list`                          |
+| `check_updates`         | `outdated`, `pack_list`, `pack_show` |
+| `install`               | `install`, `pack_add`                |
+| `fix`                   | `fix_skill`, once per skill          |
+| `invocation_mismatches` | `invocation`                         |
+| `remove_pack`           | `pack_remove`                        |
+| `set_review`            | `review`                             |
+| `turn_off`              | `turn_off_for_agent`                 |
 
 `set_review` takes a date to set it or `"none"` to clear it. The older
 `review_set` and `review_clear` tools call the same `review` operation and
 require `SKILL_STUDIO_MCP_DEV_TOOLS=1`. The older `add`, `pack_add`,
-`pack_remove` and `pack_export` calls also require that setting.
+`pack_remove`, `pack_export`, `pack_list` and `pack_show` calls also require that setting.
 
 These MCP tool names were removed: `turn_off_check`, `turn_off_for_agent`,
 `preview_frontmatter_repair` and `apply_frontmatter_repair`. `turn_off` and
