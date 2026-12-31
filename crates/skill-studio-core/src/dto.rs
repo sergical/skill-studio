@@ -1470,8 +1470,8 @@ pub struct AgentOffCheck {
     /// The agent's settings file the turn-off would edit.
     #[schemars(extend("x-untrusted" = true))]
     pub settings_file: Option<PathBuf>,
-    /// The shared folder's `park_check` answer: git tracks it, so the move
-    /// shows as deleted files. `None` when git could not be asked.
+    /// Whether Git tracks the repo setting or folder this changes.
+    /// `None` for a personal setting or when Git could not be asked.
     pub git_tracked: Option<bool>,
     /// The project the copy belongs to, when it is a project copy.
     #[schemars(extend("x-untrusted" = true))]

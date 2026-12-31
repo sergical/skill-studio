@@ -112,7 +112,7 @@
         "type": "array"
       },
       "git_tracked": {
-        "description": "The shared folder's `park_check` answer: git tracks it, so the move\nshows as deleted files. `None` when git could not be asked.",
+        "description": "Whether Git tracks the repo setting or folder this changes.\n`None` for a personal setting or when Git could not be asked.",
         "type": [
           "boolean",
           "null"

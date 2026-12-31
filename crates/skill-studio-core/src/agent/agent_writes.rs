@@ -40,6 +40,9 @@ pub struct AgentWriteRequest {
     /// The one agent, such as `codex` or `claude-code`. Other agents keep
     /// the skill as it is.
     pub agent: String,
+    /// Confirm sharing a tracked repo setting with everyone using this agent.
+    #[serde(default)]
+    pub confirm_shared: bool,
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
     #[serde(default)]
     pub detail: AnswerDetail,
@@ -1180,6 +1183,39 @@ pub(crate) fn apply(
     answer.finish(rt, ctx, &ids, detail)
 }
 
+/// Check the whole request before the first step. A name must not silently
+/// change a second project or the user's global settings too.
+fn check_projects(
+    rt: &Runtime,
+    ctx: &OpContext,
+    targets: &Targets,
+    agent: &AgentId,
+    req: &AgentWriteRequest,
+) -> Result<(), CoreError> {
+    for (name, only) in &targets.items {
+        let skill = skill_in(&targets.inventory, name)?;
+        let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref());
+        for copy in copies
+            .iter()
+            .filter(|copy| copy.root.scope != RootScope::Global)
+        {
+            crate::ops_agent_off::check_project_agent(rt, copy, agent)?;
+            if copies
+                .iter()
+                .any(|other| other.root.scope != copy.root.scope)
+            {
+                return Err(CoreError::new(ErrorCode::InvalidRequest, format!("{name} is in more than one place. Pass the copy ref from skill for the repo you want.")));
+            }
+            if !req.confirm_shared {
+                if let Some(switch) = Switch::find(rt, skill, copy, agent) {
+                    switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Turns each skill off for one agent. Other agents keep reading it.
 pub fn turn_off(
     rt: &Runtime,
@@ -1188,6 +1224,7 @@ pub fn turn_off(
 ) -> Result<WriteAnswer, CoreError> {
     let (agent, facts) = agent_facts(rt, &req.agent)?;
     let targets = resolve_targets(rt, ctx, &req.skills)?;
+    check_projects(rt, ctx, &targets, &agent, req)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
     let plans = targets
         .items
@@ -1206,6 +1243,7 @@ pub fn turn_on(
 ) -> Result<WriteAnswer, CoreError> {
     let (agent, facts) = agent_facts(rt, &req.agent)?;
     let targets = resolve_targets(rt, ctx, &req.skills)?;
+    check_projects(rt, ctx, &targets, &agent, req)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
     let plans = targets
         .items

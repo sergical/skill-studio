@@ -1,4 +1,4 @@
-"""Random add, update, park, remove and undo through the built CLI and the real
+"""Random add, update, park, repo switch, remove and undo through the built CLI and the real
 `npx skills`, in a throwaway home, checking two rules after every command:
 
 1. A folder the user made is never changed without asking.
@@ -8,7 +8,7 @@
     python3 tools/random-ops.py --cli target/debug/skill-studio
 
 It only runs the CLI and reads files, so it works on any build that keeps the
-commands `add`, `update`, `park`, `remove` and `undo`. Each seed is one sequence in
+commands `add`, `update`, `park`, `turn-off`, `turn-on`, `remove` and `undo`. Each seed is one sequence in
 its own home. A failure prints the seed and every command of the sequence;
 `--seed N` runs that sequence again. Without `--seed`, the fixed seeds run
 first and random ones follow until `--seconds` is used up.
@@ -274,6 +274,10 @@ class Sequence:
         kinds = {"folder": 2, "add": 4}
         if self.tracked():
             kinds.update(update=3, remove=3, park=2)
+        project_skills = [name for scope, agent, name in self.installed()
+                          if (scope, agent) == ("project", "universal")]
+        if project_skills:
+            kinds["switch"] = 3
         kind = self.random.choices(list(kinds), list(kinds.values()))[0]
         if kind == "folder":
             self.user_makes_a_folder()
@@ -284,6 +288,12 @@ class Sequence:
             if self.random.random() < 0.3:
                 args += ["--project-path", str(self.project)]
             self.change(*args)
+        elif kind == "switch":
+            name = self.random.choice(project_skills)
+            config = self.project / ".pi/settings.json"
+            settings = json.loads(config.read_text()) if config.exists() else {}
+            off = f"!{name}" in settings.get("skills", [])
+            self.change("turn-on" if off else "turn-off", name, "--agent", "pi")
         elif kind == "update":
             self.pack.bump()
             self.note(f"upstream publishes revision {self.pack.revision}")

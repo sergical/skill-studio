@@ -163,7 +163,7 @@ export function SkillLocationRow({
             title={`Off in ${row.harnessLabel}'s settings. Turn on to use it there again.`}
             action={turnOn}
             onAction={onAction}
-            changesAtOnce
+            changesAtOnce={!turnOn.projectPath || turnOn.agent === "codex"}
           />
         ) : turnOff ? (
           <RowActionSwitch

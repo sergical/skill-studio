@@ -15,20 +15,22 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@skill-studio/ui";
+import { homeRelativePath } from "@skill-studio/lib";
 import { useSkillTurnOff } from "../../hooks/useSkillTurnOff";
 import { useAppStore } from "../../store/appStore";
 import { gitWarningText } from "./skill-location-helpers";
 import {
   exceptionsText,
   turnedOffToast,
+  turnedOnToast,
   turnOffConfirmText,
   turnOffView,
 } from "./skill-agent-off-model";
-import type { TurnOffAction } from "./skill-agent-off-model";
+import type { TurnOffAction, TurnOnAction } from "./skill-agent-off-model";
 
 interface TurnOffForAgentDialogProps {
   skillName: string;
-  request: TurnOffAction;
+  request: TurnOffAction | TurnOnAction;
   onClose: () => void;
   onTurnedOff: () => void;
   /** Parks the shared copy for every agent: the existing Park action, with its own check and confirm. */
@@ -45,19 +47,25 @@ export function TurnOffForAgentDialog({
   const addToast = useAppStore((state) => state.addToast);
   const [isRunning, setIsRunning] = useState(false);
   const { agent, agentLabel, target } = request;
-  const { check, turnOff } = useSkillTurnOff(target, agent);
+  const on = request.kind === "turn-on-agent";
+  const verb = on ? "Turn on" : "Turn off";
+  const { check, turnOff } = useSkillTurnOff(target, agent, on);
+  const turnOn = useAppStore((state) => state.turnOnForAgent);
 
-  const handleTurnOff = () => {
+  const handleConfirm = () => {
     setIsRunning(true);
-    turnOff()
-      .then((outcome) => {
-        addToast(turnedOffToast(skillName, request, outcome));
+    const change = on
+      ? turnOn(target, agent).then((outcome) => turnedOnToast(skillName, request, outcome))
+      : turnOff().then((outcome) => turnedOffToast(skillName, request, outcome));
+    change
+      .then((toast) => {
+        addToast(toast);
         onTurnedOff();
       })
       .catch((err) => {
         addToast({
           type: "error",
-          title: `Couldn't turn off for ${agentLabel}`,
+          title: `Couldn't turn ${on ? "on" : "off"} for ${agentLabel}`,
           message: err instanceof Error ? err.message : String(err),
         });
       })
@@ -66,23 +74,29 @@ export function TurnOffForAgentDialog({
 
   const view = check ? turnOffView(check) : null;
   const way = check?.way ?? "setting";
-  // Git only matters for a project copy: the move shows as deleted files in its repository.
   const except = exceptionsText(agentLabel, check?.exceptions);
-  const gitWarning = check?.project ? gitWarningText(check.git_tracked, "parking") : null;
+  const gitWarning = check?.settings_file
+    ? check.git_tracked &&
+      `Git tracks this file. Sharing the change affects everyone using ${agentLabel} in this repo.`
+    : check?.project && gitWarningText(check.git_tracked, "parking");
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            Turn off {skillName} for {agentLabel}?
+            {verb} {skillName} for {agentLabel}?
           </DialogTitle>
           <DialogDescription>
             {view === null
               ? "Checking…"
               : view.kind === "refused"
                 ? view.reason
-                : turnOffConfirmText(skillName, request, way)}
+                : check?.settings_file && check.project
+                  ? `${verb} in this repo only. The skill stays in place. Skill Studio edits ${homeRelativePath(check.settings_file.replace(check.project + "/", ""))}.`
+                  : on
+                    ? "Other agents keep their settings."
+                    : turnOffConfirmText(skillName, request, way)}
           </DialogDescription>
           {view?.kind === "confirm" && except && (
             <p className="m-0 text-small text-text-secondary">{except}</p>
@@ -96,12 +110,13 @@ export function TurnOffForAgentDialog({
             Cancel
           </Button>
           {view?.kind === "refused" ? (
+            !on &&
             view.offEverywhere && (
               <Button onClick={() => onOffEverywhere(request)}>Off everywhere</Button>
             )
           ) : (
-            <Button onClick={handleTurnOff} busy={isRunning} disabled={view === null}>
-              Turn off for {agentLabel}
+            <Button onClick={handleConfirm} busy={isRunning} disabled={view === null}>
+              {verb} for {agentLabel}
             </Button>
           )}
         </DialogFooter>

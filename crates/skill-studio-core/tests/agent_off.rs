@@ -7,7 +7,6 @@
 //! renames folders and removes links that the in-memory `FixtureFs` cannot
 //! stand in for.
 
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -17,9 +16,7 @@ use skill_studio_core::dto::{
     UnparkRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{
-    sha256_hex, AgentId, DeploymentId, LifecycleOwnerKind, RootKind,
-};
+use skill_studio_core::identity::{AgentId, DeploymentId, LifecycleOwnerKind, RootKind};
 use skill_studio_core::ops;
 use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent};
 use skill_studio_core::ports::{Ports, Runtime};
@@ -76,9 +73,6 @@ fn global_home(home: &Path) {
     );
 }
 
-/// `gamma` in a project's shared folder, linked from Claude Code and pi. pi
-/// has no setting that hides one project's copy, so turning it off there
-/// still splits the folder and parks pi's copy.
 fn project_in(home: &Path) -> PathBuf {
     let project = home.join("work/app");
     shared_skill(
@@ -86,16 +80,6 @@ fn project_in(home: &Path) -> PathBuf {
         &[project.join(".claude/skills"), project.join(".pi/skills")],
     );
     project
-}
-
-/// Where a parked pi copy from `project` goes.
-fn parked_pi_slot(home: &Path, project: &Path) -> PathBuf {
-    let project = std::fs::canonicalize(project).unwrap();
-    let digest = sha256_hex(project.to_string_lossy().as_bytes());
-    let hex = &digest[..12];
-    home.join(".agents/skills-parked/projects")
-        .join(format!("app-{hex}"))
-        .join("pi")
 }
 
 fn shared_deployment(rt: &Runtime) -> DeploymentDto {
@@ -128,26 +112,6 @@ fn kinds(rt: &Runtime) -> Vec<String> {
 
 fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
-}
-
-/// Every file under `dir`, relative path to bytes.
-fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<PathBuf, Vec<u8>>) {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                walk(root, &path, out);
-            } else {
-                out.insert(
-                    path.strip_prefix(root).unwrap().to_path_buf(),
-                    std::fs::read(&path).unwrap(),
-                );
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(dir, dir, &mut out);
-    out
 }
 
 /// Flow: `OpenCode` denies `gamma` in its config. MCP auto-split must not
@@ -199,7 +163,7 @@ fn mcp_split_skips_an_agent_that_denies_the_skill() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: turn `gamma` off for pi, edit the Claude Code copy, then undo.
+/// Flow: split `gamma`, edit the Claude Code copy, then undo.
 /// Expect a refusal without `force` and the edit untouched. Catches an undo
 /// that deletes work the user did after the change.
 #[test]
@@ -208,7 +172,15 @@ fn undo_refuses_when_a_copy_changed_since_and_force_restores() {
     let project = project_in(&home);
     let rt = runtime(&home, std::slice::from_ref(&project));
     let id = shared_deployment(&rt).id;
-    let outcome = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap();
+    let outcome = skill_studio_core::ops_split::split(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::SplitRequest {
+            deployment_id: id,
+            harnesses: vec![AgentId::from("claude-code"), AgentId::from("pi")],
+        },
+    )
+    .unwrap();
     let edited = project.join(".claude/skills/gamma/SKILL.md");
     std::fs::write(&edited, b"edited\n").unwrap();
     let restore = |force| RestoreRequest {
@@ -455,148 +427,4 @@ fn cursor_is_refused_because_it_also_reads_the_codex_and_claude_folders() {
     assert!(refusal.reason.contains("Claude Code"), "{}", refusal.reason);
     assert!(refusal.reason.contains("for every agent"));
     std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: Codex's own settings already turn `gamma` off (by path), then turn it
-/// off for pi. The split would give Codex a copy at a new path, which the
-/// settings no longer cover. Expect a refusal naming Codex with "Off
-/// everywhere", nothing written. Catches a turn-off for one agent that
-/// switches the skill back on for another.
-#[test]
-fn a_reader_with_the_skill_off_in_its_own_settings_blocks_the_split() {
-    let home = unique_temp_dir("agent_off_config_off");
-    let project = project_in(&home);
-    std::fs::create_dir_all(home.join(".codex")).unwrap();
-    std::fs::write(
-        home.join(".codex/config.toml"),
-        format!(
-            "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
-            project.join(".agents/skills/gamma/SKILL.md").display()
-        ),
-    )
-    .unwrap();
-    let rt = runtime(&home, std::slice::from_ref(&project));
-
-    let refusal = refused(&rt, &home, &project, "pi");
-
-    assert!(refusal.off_everywhere);
-    assert!(refusal.reason.contains("Codex"), "{}", refusal.reason);
-    assert!(
-        refusal.reason.contains("own settings"),
-        "{}",
-        refusal.reason
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: a parked copy of `gamma` from Codex already sits in the slot. Turn
-/// `gamma` off for pi. Expect a refusal that says so and nothing written.
-/// Catches a turn-off that splits first and fails at the park step.
-#[test]
-fn a_parked_copy_already_in_the_slot_is_refused_before_any_write() {
-    let home = unique_temp_dir("agent_off_slot_taken");
-    let project = project_in(&home);
-    let taken = parked_pi_slot(&home, &project).join("gamma");
-    std::fs::create_dir_all(&taken).unwrap();
-    std::fs::write(taken.join("SKILL.md"), SKILL_MD).unwrap();
-    let rt = runtime(&home, std::slice::from_ref(&project));
-    let id = shared_deployment(&rt).id;
-
-    let error = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap_err();
-
-    assert!(
-        error.message.contains("already exists"),
-        "{}",
-        error.message
-    );
-    assert!(is_link(&project.join(".claude/skills/gamma")));
-    assert!(std::fs::symlink_metadata(project.join(".codex/skills/gamma")).is_err());
-    assert_eq!(std::fs::read(taken.join("SKILL.md")).unwrap(), SKILL_MD);
-    std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
-fn linked_agent_folders_refuse_preview_and_apply_without_losing_the_shared_skill() {
-    for root_exists in [true, false] {
-        let home = unique_temp_dir("agent_off_linked_roots");
-        let project = project_in(&home);
-        let pi = project.join(".pi/skills");
-        if root_exists {
-            std::fs::create_dir_all(&pi).unwrap();
-        }
-        std::fs::create_dir_all(project.join(".cursor")).unwrap();
-        std::os::unix::fs::symlink(&pi, project.join(".cursor/skills")).unwrap();
-        let before = tree(&project.join(".agents/skills/gamma"));
-        let rt = runtime(&home, std::slice::from_ref(&project));
-        let req = request(shared_deployment(&rt).id, "pi");
-        let preview = turn_off_check(&rt, &ctx(), &req).unwrap();
-        let result = turn_off_for_agent(&rt, &ctx(), &req);
-        assert!(
-            project.join(".agents/skills/gamma/SKILL.md").exists(),
-            "shared skill lost: {result:?}"
-        );
-        assert_eq!(tree(&project.join(".agents/skills/gamma")), before);
-        let refused = preview
-            .refusal
-            .expect("linked roots must be refused in preview");
-        for label in ["pi", "Cursor"] {
-            assert!(refused.reason.contains(label), "{}", refused.reason);
-        }
-        assert_eq!(
-            result.unwrap_err().code,
-            skill_studio_core::ErrorCode::Unsupported
-        );
-        assert!(!parked_pi_slot(&home, &project).join("gamma").exists());
-        assert_eq!(
-            std::fs::read_link(project.join(".cursor/skills")).unwrap(),
-            pi
-        );
-    }
-}
-
-struct ChangeSettingsAtLease {
-    inner: FileLease,
-    home: PathBuf,
-    project: PathBuf,
-    changed: std::sync::atomic::AtomicBool,
-}
-
-impl skill_studio_core::ports::LeaseProvider for ChangeSettingsAtLease {
-    fn acquire(
-        &self,
-        keys: &[skill_studio_core::ports::LeaseKey],
-        mode: skill_studio_core::ports::LeaseMode,
-        wait: std::time::Duration,
-    ) -> Result<Box<dyn skill_studio_core::ports::LeaseHandle>, skill_studio_core::CoreError> {
-        if mode == skill_studio_core::ports::LeaseMode::Exclusive
-            && !self.changed.swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
-            std::fs::write(self.home.join(".codex/config.toml"), format!("[[skills.config]]\npath = \"{}/.agents/skills/gamma/SKILL.md\"\nenabled = false\n", self.project.display())).unwrap();
-        }
-        skill_studio_core::ports::LeaseProvider::acquire(&self.inner, keys, mode, wait)
-    }
-}
-
-#[test]
-fn turning_off_pi_rechecks_settings_under_the_lease_or_reenables_codex() {
-    let home = unique_temp_dir("agent_off_settings_at_lease");
-    let project = project_in(&home);
-    std::fs::create_dir_all(home.join(".codex")).unwrap();
-    let mut rt = runtime(&home, std::slice::from_ref(&project));
-    let id = shared_deployment(&rt).id;
-    rt.ports.leases = Arc::new(ChangeSettingsAtLease {
-        inner: FileLease::new(home.join(".leases")),
-        home: home.clone(),
-        project: project.clone(),
-        changed: std::sync::atomic::AtomicBool::new(false),
-    });
-    let error = turn_off_for_agent(&rt, &ctx(), &request(id, "pi")).unwrap_err();
-    assert!(
-        error.message.contains("Codex") && error.message.contains("own settings"),
-        "{}",
-        error.message
-    );
-    assert!(project.join(".agents/skills/gamma/SKILL.md").exists());
-    assert!(!project.join(".codex/skills/gamma").exists());
-    std::fs::remove_dir_all(home).ok();
 }

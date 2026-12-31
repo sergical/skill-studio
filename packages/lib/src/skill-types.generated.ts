@@ -3466,8 +3466,8 @@ export interface AgentOffCheck {
    */
   settings_file: string | null;
   /**
-   * The shared folder's `park_check` answer: git tracks it, so the move
-   * shows as deleted files. `None` when git could not be asked.
+   * Whether Git tracks the repo setting or folder this changes.
+   * `None` for a personal setting or when Git could not be asked.
    */
   git_tracked: boolean | null;
   /**

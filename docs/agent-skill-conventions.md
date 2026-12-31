@@ -187,8 +187,8 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   first that Grok reads goes by it; each other goes by its folder name
   (measured with Grok 1.0.122). Those copies get both entries.
 - **A project's own settings.** Three agents also read a settings file in the
-  project, for that project alone. Skill Studio reads these and does not write
-  them (`harness_switch::AGENT_SETTINGS_FILES`):
+  project, for that project alone. Skill Studio follows the agent’s read order
+  (`harness_switch::AGENT_SETTINGS_FILES`):
 
   | Agent       | Files in the project, each overrules the ones before it                                                | What they decide there                     |
   | ----------- | ------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
@@ -275,8 +275,11 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
 - **Project copies.** Codex can hide one copy by its canonical SKILL.md path
   (`path = "…/SKILL.md"`), so one project's copy has its own switch. Earlier
   versions wrote such rows for global copies too; they still count as off, and
-  turning the skill on removes them. For the other agents, turning off a
-  project's copy splits the project's shared folder and parks the agent's copy.
+  turning the skill on removes them. Claude Code uses the personal override
+  `.claude/settings.local.json`. OpenCode uses `opencode.json` and pi uses
+  `.pi/settings.json`. When Git tracks the setting, the skill page warns before
+  either change, the CLI requires `--confirm` and MCP requires `confirm_shared: true`.
+  Agents without a repo switch leave the skill in place and explain why.
 - **Plugin skills.** Only Codex can hide one skill of a plugin, as
   `name = "plugin:skill"` (`plugin:` plus the header name, or the folder
   without one). Measured with Codex 0.180.0: a `path` row works too, but it
@@ -635,7 +638,7 @@ lock (`ExclusiveGuard`). These are the only such writes:
 | Set `skillFolderHash` after a skills.sh update                                                        | `.skill-lock.json`                                                                                                                                                                                                                                                                                                                                                                                                                    | `lock_file.rs`, `set_skill_folder_hash_with_undo`                             |
 | Undo of a dotagents or skills.sh Remove or Update, or of a skills.sh add, and redo of a Remove or add | Remove: the saved entry in `.skill-lock.json` (global) or the project's `skills-lock.json`, or the saved `agents.toml` and `agents.lock` sections, keeping other edits. Update: the saved entry in the same lock file, or the whole saved `agents.toml` and `agents.lock`. Redo of a skills.sh Remove takes the lock entry out again. Add: the lock entry goes back to what it was before the add, and redo puts the add's entry back | `ops.rs` (`restore_event_body`), `lock_file.rs`, `dotagents_saved_entries.rs` |
 | Save a skill listing budget (Agents › What it sees)                                                   | Claude Code `settings.json`, Codex `config.toml`                                                                                                                                                                                                                                                                                                                                                                                      | `listing_setting_edit.rs`                                                     |
-| Turn a skill off or on for one agent                                                                  | Claude Code and pi `settings.json`, Codex and Grok Build `config.toml`, OpenCode `opencode.json`                                                                                                                                                                                                                                                                                                                                      | `ops_agent_switch.rs`                                                         |
+| Turn a skill off or on for one agent                                                                  | Claude Code `settings.json` or project `settings.local.json`, pi `settings.json`, Codex and Grok Build `config.toml`, OpenCode `opencode.json`                                                                                                                                                                                                                                                                                        | `ops_agent_switch.rs`                                                         |
 
 Turning a parked dotagents skill back on keeps no backup to restore; its backup is for
 recovery by hand. Undo of a dotagents park or turn-on runs the opposite move

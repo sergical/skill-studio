@@ -2050,6 +2050,53 @@ esac
                     assert!(f.path("gamma").exists());
                 }
             }
+            // A tracked repo setting needs the person's agreement in both directions.
+            let project = f.home.path().join("work");
+            let md = project.join(".pi/skills/blue/SKILL.md");
+            let file = project.join(".pi/settings.json");
+            let original = Fixture::md("blue", "Blue");
+            std::fs::create_dir_all(md.parent().unwrap()).unwrap();
+            std::fs::write(&md, &original).unwrap();
+            std::fs::write(&file, b"{  }\n").unwrap();
+            for args in [vec!["init", "-q"], vec!["add", ".pi/settings.json"]] {
+                assert!(std::process::Command::new("git")
+                    .current_dir(&project)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success());
+            }
+            let path = project.to_str().unwrap();
+            for (verb, tool, off) in [
+                ("turn-off", "turn_off", true),
+                ("turn-on", "turn_on", false),
+            ] {
+                let change = |confirm| {
+                    let mut args = vec![verb, "blue", "--agent", "pi", "--project", path];
+                    if confirm {
+                        args.push("--confirm");
+                    }
+                    f.raw_with_env(
+                        &args,
+                        tool,
+                        verb,
+                        &json!({"skills":["blue"],"agent":"pi","confirm_shared":confirm}),
+                        &[("SKILL_STUDIO_PROJECT".into(), path.into())],
+                    )
+                };
+                let before = std::fs::read(&file).unwrap();
+                let refused = change(false);
+                assert!(
+                    refused["status"] == "error" || refused["error"].is_object(),
+                    "{refused}"
+                );
+                assert_eq!(std::fs::read(&file).unwrap(), before);
+                let answer = change(true);
+                let settings: Value =
+                    serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+                assert_eq!(settings["skills"][0] == "!blue", off, "{answer}");
+                assert_eq!(std::fs::read_to_string(&md).unwrap(), original);
+            }
         }
         "Split" => {
             let id = f.deployment("universal");

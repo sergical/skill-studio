@@ -10402,7 +10402,7 @@ fn git_tracking_warning(tracked: Option<bool>) -> Option<String> {
 /// A batch checks many folders with one parent, so the tools check runs once
 /// per request, and once git says a parent is not in a repository, its other
 /// folders are not asked about again.
-fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<bool> {
+pub(crate) fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<bool> {
     let Some(spawner) = rt.ports.spawner.as_ref() else {
         return Some(false);
     };

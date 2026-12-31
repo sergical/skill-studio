@@ -379,9 +379,8 @@ enum Command {
     #[allow(clippy::doc_markdown)] // Backticks would show in --help.
     /// Turn a skill off for one agent.
     ///
-    /// Every agent but Cursor has a setting that hides a global skill, and Codex one for a
-    /// project skill. Otherwise this parks the agent's own copy, or splits a shared skill into
-    /// copies and parks one, which needs --confirm and stops source updates for the copies.
+    /// Repo skills stay in place. Claude Code, OpenCode and pi use repo settings.
+    /// Codex uses the skill's path. A global skill can also be parked or split.
     TurnOff {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -393,7 +392,7 @@ enum Command {
         /// Show what would change, without changing it.
         #[arg(long, conflicts_with = "confirm")]
         check: bool,
-        /// Confirm a split and park after reviewing --check.
+        /// Confirm a shared settings change or a split after reviewing --check.
         #[arg(long)]
         confirm: bool,
         #[arg(long)]
@@ -411,6 +410,9 @@ enum Command {
         /// Agent id, for example claude-code.
         #[arg(long)]
         agent: String,
+        /// Confirm changing a repo setting tracked by Git.
+        #[arg(long)]
+        confirm: bool,
         #[arg(long)]
         json: bool,
     },
@@ -1647,7 +1649,8 @@ fn dispatch(cli: Cli) -> ExitCode {
             target,
             agent,
             json,
-        } => run_turn_on(&scope, &target, &agent, json, time),
+            confirm,
+        } => run_turn_on(&scope, &target, &agent, confirm, json, time),
         Command::Remove {
             scope,
             target,
@@ -3904,7 +3907,7 @@ fn run_turn_off(
     json: bool,
     time: bool,
 ) -> ExitCode {
-    use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest, TurnOffWay};
+    use skill_studio_core::dto::{AgentOffCheck, AgentOffOutcome, AgentOffRequest};
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
     let in_project = !scope.project_paths().is_empty();
@@ -3955,12 +3958,8 @@ fn run_turn_off(
     }
     let result = ops_agent_off::turn_off_for_agent_with_request(&rt, &ctx, || {
         let req = request()?;
-        // Only a split needs a confirm.
-        if mode == TurnOffMode::Unconfirmed
-            && ops_agent_off::way_for(&rt, &ctx, &req)? == TurnOffWay::Split
-        {
-            return Err(skill_studio_core::CoreError::new(skill_studio_core::ErrorCode::InvalidRequest,
-                "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));
+        if mode == TurnOffMode::Unconfirmed {
+            ops_agent_off::require_confirmation(&rt, &ctx, &req, true)?;
         }
         Ok(req)
     });
@@ -3974,6 +3973,7 @@ fn run_turn_on(
     scope: &ScopeArgs,
     target: &TargetArgs,
     agent: &str,
+    confirm: bool,
     json: bool,
     time: bool,
 ) -> ExitCode {
@@ -3990,10 +3990,14 @@ fn run_turn_on(
             let agent = AgentId::parse_harness(agent)?;
             let id = resolve_target(&rt, &ctx, target, TargetKind::TurnOn(&agent))?;
             id.as_str().clone_into(&mut copy);
-            Ok(AgentOffRequest {
+            let req = AgentOffRequest {
                 deployment_id: id,
                 agent,
-            })
+            };
+            if !confirm {
+                skill_studio_core::ops_agent_off::require_confirmation(&rt, &ctx, &req, false)?;
+            }
+            Ok(req)
         });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
     finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {

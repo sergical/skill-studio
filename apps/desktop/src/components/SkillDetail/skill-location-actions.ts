@@ -24,7 +24,7 @@ import {
 } from "../../lib/skill-lifecycle-target";
 import { useAppStore } from "../../store/appStore";
 import { parkedCopyToast, turnedOnToast, unparkedCopyToast } from "./skill-agent-off-model";
-import type { TurnOffAction } from "./skill-agent-off-model";
+import type { TurnOffAction, TurnOnAction } from "./skill-agent-off-model";
 import { hasUpstreamOwner } from "./skill-location-status";
 import type { InvocationFile, LocationAction } from "./skill-location-status";
 import type { LeftBehindChoice } from "./LeftBehindDialog";
@@ -60,7 +60,7 @@ interface UseLocationActionsResult {
   splitRequest: SplitLocationRequest | null;
   closeSplitRequest: () => void;
   /** Set while a "Turn off for <Agent>" action is pending its confirm. */
-  turnOffRequest: TurnOffAction | null;
+  turnOffRequest: TurnOffAction | TurnOnAction | null;
   closeTurnOffRequest: (turnedOff?: boolean) => void;
 }
 
@@ -120,7 +120,7 @@ export function useLocationActions(
   const [pluginUninstallRequest, setPluginUninstallRequest] = useState<Deployment | null>(null);
   const [splitRequest, setSplitRequest] = useState<SplitLocationRequest | null>(null);
   const [turnOffRequest, setTurnOffRequest] = useState<{
-    action: TurnOffAction;
+    action: TurnOffAction | TurnOnAction;
     settle: (turnedOff: boolean) => void;
   } | null>(null);
 
@@ -283,6 +283,9 @@ export function useLocationActions(
       case "turn-off-agent":
         return new Promise((settle) => setTurnOffRequest({ action, settle }));
       case "turn-on-agent":
+        if (action.projectPath && action.agent !== "codex") {
+          return new Promise((settle) => setTurnOffRequest({ action, settle }));
+        }
         return runWithErrorToast(
           `Couldn't turn on for ${action.agentLabel}`,
           () => turnOnForAgent(action.target, action.agent),

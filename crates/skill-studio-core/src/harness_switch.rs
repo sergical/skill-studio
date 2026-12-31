@@ -146,7 +146,8 @@ pub fn folders_with_settings(
         // Many folders can share one file above them.
         let mut known = HashMap::new();
         let own_file = home.join(own_file);
-        for (place, path, own_agent) in files_read(fs, agent, &own_file, &home, &places, look) {
+        for (place, path, own_agent) in files_read(fs, agent, &own_file, &home, &places, None, look)
+        {
             // The home's own files count everywhere.
             if place.holds(Some(&home)) {
                 continue;
@@ -177,6 +178,7 @@ fn files_read(
     own_file: &Path,
     home: &Path,
     projects: &[&Path],
+    edit: Option<&Path>,
     look: Look<'_>,
 ) -> Vec<FileRead> {
     let mut agents = AGENT_SETTINGS_FILES.iter();
@@ -184,7 +186,7 @@ fn files_read(
     let in_project = in_project.map_or(&[][..], |(_, _, files)| *files);
     if agent == AgentId::OPEN_CODE {
         let places = projects.iter().copied().chain([home]);
-        return opencode_files(fs, own_file, in_project, places, look);
+        return opencode_files(fs, own_file, in_project, places, edit, look);
     }
     let mut files = vec![(Place::Everywhere, own_file.to_path_buf(), None)];
     for project in projects {
@@ -201,11 +203,28 @@ fn files_read(
     files
 }
 
+/// Prefer Claude Code's personal override. `OpenCode` and pi have no local-only file.
+pub(crate) fn project_file(agent: &AgentId, project: &Path) -> Option<PathBuf> {
+    let (_, _, files) = AGENT_SETTINGS_FILES
+        .iter()
+        .find(|(id, ..)| *id == agent.as_str())?;
+    let file = if agent.as_str() == AgentId::CLAUDE_CODE {
+        files.last()?
+    } else {
+        files.first()?
+    };
+    Some(project.join(file))
+}
+
 /// Whether `agent` turns a copy off in its own settings: a global one by
 /// name; Codex a project's copy too, by path, and a plugin's, as
 /// `plugin:name`.
 pub(crate) fn has_setting_for(agent: &AgentId, global: bool, from_plugin: bool) -> bool {
-    settings_file(agent).is_some() && (global && !from_plugin || agent.as_str() == AgentId::CODEX)
+    agent.as_str() == AgentId::CODEX
+        || !from_plugin
+            && AGENT_SETTINGS_FILES
+                .iter()
+                .any(|(id, _, files)| *id == agent.as_str() && (global || !files.is_empty()))
 }
 
 /// What an agent's setting can name a copy by.
@@ -627,6 +646,7 @@ fn opencode_files<'a>(
     own_file: &Path,
     in_folder: &[&str],
     places: impl Iterator<Item = &'a Path>,
+    edit: Option<&Path>,
     look: Look<'_>,
 ) -> Vec<FileRead> {
     // In the order of a sorted path, a folder comes before those in it.
@@ -647,7 +667,7 @@ fn opencode_files<'a>(
             let path = folder.join(file);
             look(&path);
             let real = fs.canonicalize(&path);
-            if real.is_ok_and(|real| !users.contains(&real)) {
+            if Some(path.as_path()) == edit || real.is_ok_and(|real| !users.contains(&real)) {
                 files.push((Place::Below(folder.to_path_buf()), path, None));
             }
         }
@@ -687,7 +707,30 @@ impl AgentSettings {
         in_projects: bool,
     ) -> Self {
         let mut all = Self::of(scope, in_projects);
-        all.add(fs, scope, agent.as_str(), Some(own), &mut |_| {});
+        let file = scope.global_root_path(Path::new(settings_file(agent).unwrap_or_default()));
+        all.add(fs, scope, agent.as_str(), Some((&file, own)), &mut |_| {});
+        all
+    }
+
+    /// Preview a project edit in the same order as a scan, including later overrides.
+    pub(crate) fn with_project(
+        fs: &dyn ScopeFs,
+        scope: &NormalizedScope,
+        agent: &AgentId,
+        project: &Path,
+        text: &[u8],
+    ) -> Self {
+        let mut all = Self::of(scope, true);
+        all.projects.retain(|root| root.lexical == project);
+        let path = all.projects.first().map_or(project, |root| &root.canonical);
+        let file = project_file(agent, path);
+        all.add(
+            fs,
+            scope,
+            agent.as_str(),
+            file.as_deref().map(|path| (path, text)),
+            &mut |_| {},
+        );
         all
     }
 
@@ -706,7 +749,7 @@ impl AgentSettings {
         fs: &dyn ScopeFs,
         scope: &NormalizedScope,
         agent: &str,
-        own: Option<&[u8]>,
+        own: Option<(&Path, &[u8])>,
         look: Look<'_>,
     ) {
         let mut agents = AGENT_SETTINGS_FILES.iter();
@@ -716,17 +759,26 @@ impl AgentSettings {
         let own_file = scope.global_root_path(Path::new(file));
         let projects = self.projects.iter().map(|root| root.canonical.as_path());
         let projects: Vec<_> = projects.collect();
-        let files = files_read(fs, agent, &own_file, &self.home.canonical, &projects, look);
+        let edit = own.map(|(path, _)| path);
+        let files = files_read(
+            fs,
+            agent,
+            &own_file,
+            &self.home.canonical,
+            &projects,
+            edit,
+            look,
+        );
         // A link can lead to the own file by another path.
-        let real_own = own.and_then(|_| fs.canonicalize(&own_file).ok());
+        let real_own = edit.and_then(|path| fs.canonicalize(path).ok());
         let is_own = |path: &Path| {
-            path == own_file || real_own.is_some() && fs.canonicalize(path).ok() == real_own
+            Some(path) == edit || real_own.is_some() && fs.canonicalize(path).ok() == real_own
         };
         let home = &scope.home.lexical;
         for (place, path, own_agent) in files {
             let own_agent = own_agent.as_deref();
             let rules = match own.filter(|_| is_own(&path)) {
-                Some(own) => Ok(AgentRules::parse(home, agent, own, own_agent)),
+                Some((_, own)) => Ok(AgentRules::parse(home, agent, own, own_agent)),
                 None => AgentRules::read(fs, home, agent, &path, own_agent),
             };
             let path = self.as_given(path);
@@ -854,6 +906,13 @@ impl AgentSettings {
         Self::decides(fs, agent, copy, &self.files_in(agent, None)).general
     }
 
+    fn project_path<'a>(&'a self, project: &'a Path) -> &'a Path {
+        self.projects
+            .iter()
+            .find(|root| root.lexical == project)
+            .map_or(project, |root| &root.canonical)
+    }
+
     /// The setting of `agent` that turns `copy` off where the copy is, for
     /// every agent of its own.
     pub fn turned_off(
@@ -862,13 +921,9 @@ impl AgentSettings {
         agent: &AgentId,
         copy: &SkillCopy<'_>,
     ) -> Option<AgentSetting> {
-        let mut projects = self.projects.iter();
-        let place = match copy.project {
-            Some(project) => projects
-                .find(|root| root.lexical == project)
-                .map_or(project, |root| &root.canonical),
-            None => &self.home.canonical,
-        };
+        let place = copy
+            .project
+            .map_or(self.home.canonical.as_path(), |p| self.project_path(p));
         let files = self.files_in(agent.as_str(), Some(place));
         let here = Self::decides(fs, agent.as_str(), copy, &files);
         let (_, first) = here.agents.first()?;
@@ -971,6 +1026,19 @@ impl AgentSettings {
             }));
         };
         let base = SkillException::of(agent);
+        if let Some(project) = copy.project {
+            let place = self.project_path(project);
+            let files = self.files_in(agent.as_str(), Some(place));
+            add(
+                &decides(&files),
+                None,
+                SkillException {
+                    project: Some(project.to_owned()),
+                    ..base
+                },
+            );
+            return found;
+        }
         let everywhere = decides(&places.everywhere);
         add(&everywhere, None, base.clone());
         let home = decides(&places.home);

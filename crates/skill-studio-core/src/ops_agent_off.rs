@@ -142,16 +142,25 @@ pub fn turn_off_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
     })
 }
 
-/// The [`turn_off_way`] for the copy `req` names, without the checks. Fails
-/// for a plugin's copy that has none.
-pub fn way_for(
+/// Before an unconfirmed CLI write, flag a tracked setting or a split.
+pub fn require_confirmation(
     rt: &Runtime,
     ctx: &OpContext,
     req: &AgentOffRequest,
-) -> Result<TurnOffWay, CoreError> {
+    off: bool,
+) -> Result<(), CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
-    refuse_plugin_copy(rt, &inventory, req, true)?;
-    way_in(rt, &inventory, req)
+    if let Some(switch) = switch_in(rt, &inventory, req)? {
+        return switch.require_confirmation(rt, ctx, "--confirm");
+    }
+    if off {
+        refuse_plugin_copy(rt, &inventory, req, true)?;
+        if way_in(rt, &inventory, req)? == TurnOffWay::Split {
+            return Err(CoreError::new(ErrorCode::InvalidRequest,
+                "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));
+        }
+    }
+    Ok(())
 }
 
 fn way_in(
@@ -175,11 +184,21 @@ pub fn turn_off_check(
     ctx: &OpContext,
     req: &AgentOffRequest,
 ) -> Result<AgentOffCheck, CoreError> {
+    switch_check(rt, ctx, req, true)
+}
+
+/// Preview either direction of a repo switch for the skill page.
+pub fn switch_check(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &AgentOffRequest,
+    off: bool,
+) -> Result<AgentOffCheck, CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req)? {
-        let checked = match already_off(rt, &switch) {
+        let checked = match off.then(|| already_off(rt, &switch)).flatten() {
             Some(why) => Err(why),
-            None => switch.check_off(rt).map_err(|error| error.message),
+            None => switch.check(rt, off).map_err(|error| error.message),
         };
         let (exceptions, why) = match checked {
             Ok(exceptions) => (exceptions, None),
@@ -190,8 +209,8 @@ pub fn turn_off_check(
             refusal: why.map(|why| refusal(why, false)),
             way: TurnOffWay::Setting,
             settings_file: Some(switch.file(rt)),
-            git_tracked: None,
-            project: None,
+            git_tracked: switch.tracked(rt, ctx),
+            project: switch.project,
         });
     }
     // Preview only: fold pending reconcile Adds/Removes into the reader
@@ -395,11 +414,42 @@ fn switch_in(
     req: &AgentOffRequest,
 ) -> Result<Option<Switch>, CoreError> {
     let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
-    Ok(skill
-        .deployments
-        .iter()
-        .find(|d| d.id == req.deployment_id)
-        .and_then(|copy| Switch::find(rt, skill, copy, &req.agent)))
+    let copy = skill.deployments.iter().find(|d| d.id == req.deployment_id);
+    if let Some(copy) = copy {
+        check_project_agent(rt, copy, &req.agent)?;
+        let switch = Switch::find(rt, skill, copy, &req.agent);
+        if switch.is_none()
+            && copy.root.scope != RootScope::Global
+            && copy.root.kind != RootKind::Parked
+        {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!("{} does not read this copy.", harness_label(rt, &req.agent)),
+            ));
+        }
+        return Ok(switch);
+    }
+    Ok(None)
+}
+
+pub(crate) fn check_project_agent(
+    rt: &Runtime,
+    copy: &DeploymentDto,
+    agent: &AgentId,
+) -> Result<(), CoreError> {
+    if copy.root.scope != RootScope::Global
+        && copy.root.kind != RootKind::Parked
+        && !crate::harness_switch::has_setting_for(agent, false, false)
+    {
+        return Err(CoreError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "{} has no setting to turn one skill off or on in just this repo.",
+                harness_label(rt, agent)
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// Fails with what to do instead when the copy `req` names came with a plugin
