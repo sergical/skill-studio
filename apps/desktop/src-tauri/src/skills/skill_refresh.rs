@@ -2478,18 +2478,12 @@ pub(super) fn snapshot_owner_ids(skills: &[InstalledSkill]) -> Vec<String> {
         .collect()
 }
 
-/// `OpenCode`'s config directory, resolved the same way for every reader
-/// and writer in the desktop app - the deny overlay, `detect_config_kind`,
-/// the core-scan arm, and the disable command's write - so fixture runs
-/// (`SKILL_STUDIO_FIXTURE` set) never leak a read or write to the real
-/// user's `~/.config/opencode` just because one call site forgot the
-/// fixture check. Mirrors `core_scan_installed_skills`'s own branch below.
+/// `OpenCode`'s config directory, for every reader and writer in the desktop
+/// app: the deny overlay, `detect_config_kind`, the core-scan arm, and the
+/// disable command's write. The host answers, and keeps a fixture run
+/// (`SKILL_STUDIO_FIXTURE` set) under the fixture's own home.
 pub(crate) fn opencode_config_root(home: &Path) -> PathBuf {
-    if std::env::var_os("SKILL_STUDIO_FIXTURE").is_some() {
-        skill_studio_host::opencode_config_dir_under(home)
-    } else {
-        skill_studio_host::opencode_config_dir(home)
-    }
+    skill_studio_host::opencode_config_dir(home)
 }
 
 /// Whether a fork took a newer upstream after an update check ran.
@@ -2894,11 +2888,10 @@ fn core_scan_with_watcher(
     let mut scope = if std::env::var_os("SKILL_STUDIO_FIXTURE").is_some() {
         skill_studio_core::scope::RuntimeScope::fixture(home)
     } else {
-        let codex_home = skill_studio_host::codex_home(home);
-        skill_studio_host::resolve_agent_homes(
-            skill_studio_core::scope::RuntimeScope::live(home, history_root)
-                .with_codex_home(codex_home),
-        )
+        skill_studio_host::resolve_agent_homes(skill_studio_core::scope::RuntimeScope::live(
+            home,
+            history_root,
+        ))
     };
     scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
         paths: project_paths.to_vec(),
@@ -3517,7 +3510,7 @@ fn has_skill_dir_component(path: &Path) -> bool {
 fn plugin_cache_containing(path: &Path, home: &Path) -> Option<PathBuf> {
     [
         skill_studio_host::agent_path(home, ".claude/plugins/cache"),
-        home.join(".codex/plugins/cache"),
+        skill_studio_host::agent_path(home, ".codex/plugins/cache"),
     ]
     .into_iter()
     .find(|cache| path.starts_with(cache))
@@ -3669,7 +3662,7 @@ pub fn desired_watch_paths(home: &Path, projects: &[PathBuf]) -> Vec<WatchPath> 
 
     for cache_dir in [
         skill_studio_host::agent_path(home, ".claude/plugins/cache"),
-        home.join(".codex/plugins/cache"),
+        skill_studio_host::agent_path(home, ".codex/plugins/cache"),
     ] {
         if let Some(parent) = cache_dir.parent() {
             add(&mut merged, parent.to_path_buf(), false);
@@ -3686,7 +3679,11 @@ pub fn desired_watch_paths(home: &Path, projects: &[PathBuf]) -> Vec<WatchPath> 
             add(&mut merged, folder.to_path_buf(), false);
         }
     }
-    add(&mut merged, home.join(".codex"), false);
+    add(
+        &mut merged,
+        skill_studio_host::agent_path(home, ".codex"),
+        false,
+    );
     for watch in skill_studio_host::skill_use_watch_paths(home) {
         // A dir that doesn't exist yet at startup is skipped by
         // `reconcile_watchers`, so its parent is watched too (non-recursive)
