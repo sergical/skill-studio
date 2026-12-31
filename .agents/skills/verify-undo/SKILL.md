@@ -103,9 +103,9 @@ touched. The covered functions, and the model actions that mirror each:
 | `crates/skill-studio-core/src/listing_setting_edit.rs` | `restore`, `remove_file`                                                                                                                                                             | `CoreWritesAtOnce` replaces or removes a verified settings file. A changed file takes `CoreWriteFails`.                    |
 | `crates/skill-studio-core/src/ops/previous_history.rs` | `newer_change`                                                                                                                                                                       | `CoreChecks` can refuse a stale action. The model does not simulate the two histories.                                     |
 | `crates/skill-studio-core/src/ops/previous_history.rs` | `restore_previous_history`, `previous_history_refusal`, `begin_recovery`, `published_retry`, `verify_folders`, `guarded_inverse`, `original_parent`, `folder_inverse`, `owns_backup` | `YouAskCoreToUndo` assumes one writer. `CoreChecks` covers a retry after the exchange. The model tracks one history.       |
-| `crates/skill-studio-core/src/ops/previous_history.rs` | `link_repair_matches`, `original_agent_link`, `copy_retry`                                                                                                                           | `CoreChecks` verifies the agent folder, link and interrupted copy Undo, if any.                                            |
+| `crates/skill-studio-core/src/ops/previous_history.rs` | `link_repair_matches`, `original_agent_link`, `restore_retry`, `converted_link`                                                                                                      | `CoreChecks` verifies the link, both folder records and any interrupted Undo before `CoreResumesLinkUndo`.                 |
 | `crates/skill-studio-core/src/ops_materialize.rs`      | `repair_inverse`                                                                                                                                                                     | `CoreChecks` compares the saved change with either direction of the repair.                                                |
-| `crates/skill-studio-core/src/ops_materialize.rs`      | `undo_link`                                                                                                                                                                          | the core steps for a link change: record, claim, write, then release and fail, or finish                                   |
+| `crates/skill-studio-core/src/ops_materialize.rs`      | `undo_link`, `reconcile_link`                                                                                                                                                        | `CoreSavesLinkChoice` precedes `CoreFinishesDone`. `RefreshFollowsLinkChoice` can reverse a partial write.                 |
 | `crates/skill-studio-core/src/ops_independent_copy.rs` | `previous_copy_matches`, `previous_folder_matches`, `undo_payload`, `undo_paths`                                                                                                     | `CoreChecks` verifies the copy and settings. `CoreRecordsRestoreRow` saves the link and ownership for retries.             |
 | `crates/skill-studio-core/src/ops_independent_copy.rs` | `undo`                                                                                                                                                                               | the core steps for an independent copy: record, claim, write, then release and fail, or finish                             |
 | `crates/skill-studio-core/src/ops.rs` and `events.rs`  | `completed_restore_receipt`, `active_restore_target`                                                                                                                                 | the early lookup for a completed Undo                                                                                      |
@@ -184,7 +184,7 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
 ## Bounds and assumptions
 
 - One change, 3 Undo requests, 2 crashes, and each way of writing the files
-  below. 22,181 states, and all of them are checked. A pass covers these bounds, not every history.
+  below. 26,400 states, and all of them are checked. A pass covers these bounds, not every history.
 - Every run starts clean: the change is not marked undone, no undo of it was
   ever recorded, and its files are as it left them. A mark that an older
   build left behind is outside the model. The known one, from a desktop
@@ -210,6 +210,11 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   more than the code does, never less: a rule that holds in the model holds
   for that code. `partial` stands for every half-written state; the model
   does not tell them apart.
+- For an imported agent link, `partial` means the link changed while
+  the active history still has the old choice. Refresh can reverse that
+  write. A retry checks the link and the interrupted attempt before it
+  resumes. Undo saves the active choice first. The previous history
+  saves its choice and finishes the restore row in one transaction.
 - Undoing a local fork runs the original installer, restores the archived
   folder, and recreates agent links. The check allows the installer to stop
   with the folder or the links only partly restored.

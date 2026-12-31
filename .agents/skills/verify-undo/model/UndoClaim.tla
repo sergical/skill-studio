@@ -53,10 +53,12 @@ Broken(m) == m \in Break
 \*                   journal plan, exchanges the folders, moves the old one
 \*                   to quarantine, and finishes the plan. Recovery reverses
 \*                   a plan that was never finished.
+\*   imported_link: the link changes first. Refresh follows the active
+\*                  choice, which is saved before the old history commits.
 \* Every write may land at once or be caught half way ("partial"). For a
 \* write the code does in one atomic operation the half-way state cannot
 \* happen, so the model allows more than the code does there, never less.
-WriteShapes == {"plain", "journaled_swap", "owner_then_swap"}
+WriteShapes == {"plain", "journaled_swap", "owner_then_swap", "imported_link"}
 
 Attempts == 1..MaxAttempts
 None == 0
@@ -85,7 +87,7 @@ Steps == {
     "rec_release", "rec_flip", "rec_journal", "rec_plan_close",
     "core_read", "core_record", "core_claim", "core_write", "core_policy_ready", "core_write_rest",
     "core_swap", "core_swap_rest", "core_plan_done", "core_finish", "core_repair_receipt", "core_repair_prepared",
-    "core_owner_returned", "core_agent_links", "core_fail_release", "core_fail_finish"
+    "core_owner_returned", "core_agent_links", "core_link_choice", "core_fail_release", "core_fail_finish"
 }
 
 TypeOK ==
@@ -244,12 +246,21 @@ RecoveryEnds ==
 \* match the recorded change or its backup, even between two file writes.
 CoreChecks ==
     /\ pc = "core_read"
-    /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ ~force)
+    /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ (~force \/ shape = "imported_link"))
                 THEN "idle"
                 ELSE IF Broken("core_claim_before_record")
                          THEN "core_claim" ELSE "core_record")
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes,
                    recovered>>
+
+\* A verified interrupted Undo can reuse its restore row if the link
+\* already matches. It still claims the change before saving the choice.
+CoreResumesLinkUndo ==
+    /\ pc = "core_read" /\ shape = "imported_link" /\ files # "changed"
+    /\ revertedBy = None
+    /\ cur' \in {r \in Attempts : row[r] = "interrupted"}
+    /\ GoTo("core_claim")
+    /\ UNCHANGED <<revertedBy, row, files, shape, plan, force, asked, crashes, recovered>>
 
 \* `backup_paths` then `record` (history.rs `record` inserts the row as
 \* pending, with `target_event` in its payload).
@@ -265,10 +276,10 @@ CoreClaims ==
     /\ pc = "core_claim"
     /\ IF revertedBy = None
            THEN /\ revertedBy' = cur
-                /\ GoTo(IF Broken("core_claim_before_record")
-                            THEN "core_record"
-                            ELSE IF Broken("core_finish_before_mutation")
-                                     THEN "core_finish" ELSE "core_write")
+                /\ GoTo(CASE shape = "imported_link" /\ files # "changed" -> "core_link_choice"
+                          [] Broken("core_claim_before_record") -> "core_record"
+                          [] Broken("core_finish_before_mutation") -> "core_finish"
+                          [] OTHER -> "core_write")
                 /\ UNCHANGED row
            ELSE /\ row' = [row EXCEPT ![cur] = IF @ = "none" THEN @ ELSE "failed"]
                 /\ GoTo("idle")
@@ -313,10 +324,29 @@ CorePreparesInvocationParent ==
 \* quarantine that redoes an older removal.
 CoreWritesAtOnce ==
     /\ \/ pc \in {"core_write", "core_policy_ready"} /\ shape = "plain"
+       \/ pc = "core_write" /\ shape = "imported_link"
        \/ pc = "core_swap"
        \/ pc = "core_repair_prepared"
-    /\ files' = IF shape = "owner_then_swap" THEN "partial" ELSE "restored"
-    /\ GoTo(CASE pc = "core_swap" -> "core_plan_done" [] pc = "core_repair_prepared" -> "core_repair_receipt" [] OTHER -> AfterCoreWrite)
+    /\ files' = IF shape \in {"owner_then_swap", "imported_link"} THEN "partial" ELSE "restored"
+    /\ GoTo(CASE shape = "imported_link" -> "core_link_choice"
+              [] pc = "core_swap" -> "core_plan_done"
+              [] pc = "core_repair_prepared" -> "core_repair_receipt"
+              [] OTHER -> AfterCoreWrite)
+    /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
+
+\* undo_link sets the active choice. CoreFinishesDone saves the previous
+\* history's choice and the finished restore row in one transaction.
+CoreSavesLinkChoice ==
+    /\ pc = "core_link_choice"
+    /\ files' = "restored"
+    /\ GoTo(AfterCoreWrite)
+    /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
+
+\* reconcile_link can reverse an interrupted link write until that choice lands.
+RefreshFollowsLinkChoice ==
+    /\ Idle /\ shape = "imported_link" /\ files = "partial"
+    /\ files' = "changed"
+    /\ GoTo("idle")
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
 \* A durable preparation identifies the staged inode before a repair can publish.
@@ -450,6 +480,9 @@ Next ==
     \/ RecoveryClosesPlan
     \/ RecoveryEnds
     \/ CoreChecks
+    \/ CoreResumesLinkUndo
+    \/ CoreSavesLinkChoice
+    \/ RefreshFollowsLinkChoice
     \/ CoreRecordsRestoreRow
     \/ CoreClaims
     \/ CoreOwnerChangesFolder

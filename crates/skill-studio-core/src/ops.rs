@@ -7365,7 +7365,7 @@ fn restore_event_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &RestoreRequest,
-    current: Option<&Runtime>,
+    current: Option<(&Runtime, &ExclusiveGuard)>,
 ) -> Result<RestoreOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
@@ -7378,10 +7378,13 @@ fn restore_event_body(
         }
     }
 
-    let mut session = if let Some(active) = current {
+    let (mut session, imported_link) = if let Some(active) = current {
         previous_history::begin_recovery(rt, ctx, active, hold, &req.event_id)?
     } else {
-        crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?
+        (
+            crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?,
+            None,
+        )
     };
     ctx.checkpoint()?;
     // Recovery can release an unfinished claim or retention can expire its backup.
@@ -7463,6 +7466,7 @@ fn restore_event_body(
             &target,
             &inverse,
             req.force,
+            imported_link,
         )?;
         session.finish(rt, ctx);
         return Ok(outcome);

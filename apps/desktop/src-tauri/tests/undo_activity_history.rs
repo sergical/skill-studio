@@ -1105,7 +1105,7 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         skill_studio_host::fill_folder_variables_from_login_shell();
         let root = skill_studio_host::data_root(&home);
         assert_eq!(root, home.join("new/skill-studio"));
-        let current = desktop_store(&home, &root);
+        let current = open_event_store_at(&home.join("app_data"), &root).unwrap();
         let rows = || activity(&current, &home, &root, None);
         assert!(rows().iter().any(|row| row.id == id && row.restorable));
         restore_event_with_runtime(&current, &home, &root, &id, false).unwrap();
@@ -1464,6 +1464,25 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     restore(&made);
     assert_eq!(std::fs::read_link(link).unwrap(), target);
     assert_eq!(copies(), expected);
+
+    // After the switch the active folder maintains these links. Its
+    // choice must survive the next launch in both directions.
+    let name = "older-turned-off";
+    write_manual_universal_skill(&home, name);
+    let root = home.join(".cursor/skills");
+    std::fs::create_dir_all(root.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink("../.agents/skills", &root).unwrap();
+    let (_, off) = record_legacy_conversion_and_turn_off(&previous, &root, name, "cursor").unwrap();
+    let current = desktop_store(&home, &home.join("new/skill-studio"));
+    let on = restore(&off);
+    assert_eq!(
+        std::fs::read_link(root.join(name)).unwrap(),
+        PathBuf::from(format!("../../.agents/skills/{name}"))
+    );
+    assert!(current.materialized_disabled(&root).unwrap().is_empty());
+    apply(&on);
+    assert!(!root.join(name).is_symlink());
+    assert_eq!(current.materialized_disabled(&root).unwrap(), [name]);
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

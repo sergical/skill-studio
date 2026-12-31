@@ -18,7 +18,9 @@ Undo from Activity, `skill-studio restore` or the MCP tool `restore_event`
 all run the core's Undo, for a change such as an update, a remove, an
 invocation change or a frontmatter repair made in the app. This chart
 is the undo that swaps a whole folder back, as for an update, with the swap
-landing at once. The full check also covers Undo of a local fork, where the installer can change the folder before Skill Studio restores the saved files and agent links. Every rule holds.
+landing at once. The full check also covers Undo of a local fork, where the installer can change the folder before Skill Studio restores the saved files and agent links.
+It also checks an agent link restored from older Mac history. A refresh can
+reverse the link change until the active history saves the choice. Every rule holds.
 
 ```mermaid
 ---

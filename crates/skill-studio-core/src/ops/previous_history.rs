@@ -8,9 +8,10 @@ use crate::events::{
 use crate::identity::{
     EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName, UNIVERSAL_ROOT_RELATIVE,
 };
+use crate::ops_materialize::{ImportedLink, LinkUndo};
 use crate::ports::{
-    acquire_exclusive, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, Runtime,
-    WriteHold,
+    acquire_exclusive, ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession,
+    OpContext, Runtime, WriteHold,
 };
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -489,6 +490,119 @@ fn original_agent_link(
         && !super::plugin_owns_path(rt, link)
 }
 
+// A converted folder has two records after startup import. The active
+// one maintains the links, the old one owns the event and its Redo.
+fn converted_link(
+    rt: &Runtime,
+    previous: &dyn HistoryStore,
+    current: &dyn HistoryStore,
+    origin: &EventRecord,
+    row: &EventRecord,
+    retry: Option<&EventRecord>,
+) -> Result<Option<LinkUndo>, CoreError> {
+    use crate::ops_materialize::{
+        fingerprint, parked_skills_from_root, relative_link_target, repair_inverse,
+    };
+    let (Some(agent), Some(root), Some(saved), Some(inverse)) = (
+        &origin.harness,
+        origin.payload["root"].as_str().map(Path::new),
+        &origin.inverse,
+        &row.inverse,
+    ) else {
+        return Ok(None);
+    };
+    let fs = rt.ports.fs.as_ref();
+    let name = &row.skill.0;
+    let link = root.join(name);
+    let shared = rt.scope.home.lexical.join(UNIVERSAL_ROOT_RELATIVE);
+    let source = shared.join(name);
+    let belongs = |event: &EventRecord| {
+        event.harness == origin.harness
+            && event.skill == origin.skill
+            && event.backup_dir.is_none()
+            && event.scope.is_none()
+            && event.project_path.is_none()
+    };
+    if !belongs(origin)
+        || !belongs(row)
+        || !original_agent_link(rt, &super::skills_folders(rt), row, &link)
+        || fs.canonicalize(root).as_deref().ok() != Some(root)
+        || fs.canonicalize(&source).as_ref().ok() != Some(&source)
+        || !fs
+            .symlink_metadata(&source.join("SKILL.md"))
+            .is_ok_and(|m| m.kind == FileKind::File)
+        || parked_skills_from_root(fs, &rt.scope, root, agent.as_str()).contains(name)
+    {
+        return Ok(None);
+    }
+    let (Some(old), Some(active)) = (
+        previous.converted_root(root)?,
+        current.converted_root(root)?,
+    ) else {
+        return Ok(None);
+    };
+    // Converting the same folder again starts a new set of choices.
+    let Some(id) = old.created_by else {
+        return Ok(None);
+    };
+    let Some(conversion) = previous.get(&EventId(id))? else {
+        return Ok(None);
+    };
+    if conversion.kind() != Some(EventKind::ExplodeSharedDir)
+        || conversion.status != EventStatus::Done
+        || conversion.reverted_by.is_some()
+        || conversion.harness != origin.harness
+        || conversion.ts > origin.ts
+        || conversion.payload["root"] != origin.payload["root"]
+        || conversion.payload["shared_root"] != serde_json::json!(shared)
+        || old.harness != agent.as_str()
+        || active.harness != old.harness
+        || old.shared_root != shared
+        || active.shared_root != shared
+        || active.created_by.is_some()
+    {
+        return Ok(None);
+    }
+    let literal = relative_link_target(fs, root, &source);
+    let unlink = repair_inverse(&link, Some(&literal), None);
+    let relink = repair_inverse(&link, None, Some(&literal));
+    match origin.kind() {
+        Some(EventKind::UnlinkHarness)
+            if saved == &unlink && origin.payload.get("target").is_none() => {}
+        Some(EventKind::RelinkHarness)
+            if saved == &relink && origin.payload["target"] == serde_json::json!(source) => {}
+        _ => return Ok(None),
+    }
+    let off = inverse == &unlink;
+    if (!off && inverse != &relink) || previous.converted_skills_off(root)?.contains(name) != off {
+        return Ok(None);
+    }
+    let live = fingerprint(fs, &link)?;
+    if inverse["post_fingerprint"] == live
+        && current.converted_skills_off(root)?.contains(name) == off
+    {
+        return Ok(Some(LinkUndo::Change));
+    }
+    // A crash can leave the link written and either active choice. Only
+    // the pending mirror of this exact change can finish without writing it.
+    let Some(attempt) = retry else {
+        return Ok(None);
+    };
+    let mut mirror = if off { relink } else { unlink };
+    if attempt
+        .inverse
+        .as_ref()
+        .is_some_and(|edit| edit["post_fingerprint"].is_null())
+    {
+        mirror["post_fingerprint"] = serde_json::Value::Null;
+    }
+    Ok((belongs(attempt)
+        && row.reverted_by.as_ref().is_none_or(|id| id == &attempt.id)
+        && attempt.inverse.as_ref() == Some(&mirror)
+        && inverse["pre_fingerprint"] == live)
+        .then(|| LinkUndo::Finish(attempt.id.clone())))
+}
+
 // Link repairs save the link itself, not a copy of the skill. Never revive a
 // dangling link that would now give an agent access to a different copy.
 fn link_repair_matches(
@@ -797,15 +911,13 @@ pub struct PreviousHistory {
     active: Vec<(EventRecord, Vec<SkillName>)>,
     previous: Vec<(EventRecord, Vec<SkillName>)>,
     review_dates: Option<crate::review::ReviewStore>,
+    link: Option<LinkUndo>,
 }
 
 impl PreviousHistory {
     // newer_change already read through this row. A crash can release
     // the claim before the interrupted Undo has finished.
-    fn copy_retry(&self, row: &EventRecord) -> Option<&EventRecord> {
-        if row.kind() != Some(EventKind::MakeIndependentCopy) {
-            return None;
-        }
+    fn restore_retry(&self, row: &EventRecord) -> Option<&EventRecord> {
         self.previous
             .iter()
             .map(|(event, _)| event)
@@ -831,6 +943,7 @@ pub fn previous_history_refusal(
     current: Option<&dyn HistoryStore>,
     row: &EventRecord,
 ) -> Result<Option<&'static str>, CoreError> {
+    history.link = None;
     if crate::ops_undo_move::is_move(row) {
         if row.status != EventStatus::Done {
             return Ok(Some(READ_ONLY));
@@ -838,7 +951,7 @@ pub fn previous_history_refusal(
         if row.reverted_by.is_some() {
             return Ok(Some("Already undone."));
         }
-        if let Some(reason) = newer_change(history, previous, current, row, None)? {
+        if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
             return Ok(Some(reason));
         }
         if crate::ops_agent_switch::is_switch(row) {
@@ -885,7 +998,7 @@ pub fn previous_history_refusal(
         return Ok(Some(READ_ONLY));
     }
     if row.kind() == Some(EventKind::MakeIndependentCopy) {
-        if let Some(reason) = newer_change(history, previous, current, row, None)? {
+        if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
             return Ok(Some(reason));
         }
         let verified = row.payload["deployment_path"].as_str().is_some_and(|path| {
@@ -897,13 +1010,42 @@ pub fn previous_history_refusal(
                     previous,
                     active,
                     row,
-                    history.copy_retry(row)
+                    history.restore_retry(row)
                 ),
                 Ok(true)
             )
         });
         return Ok((!verified).then_some(
             "The independent copy, shared skill or agent link settings could not be verified.",
+        ));
+    }
+    if matches!(
+        origin.kind(),
+        Some(EventKind::UnlinkHarness | EventKind::RelinkHarness)
+    ) {
+        let Some(active) = current else {
+            return Ok(Some(READ_ONLY));
+        };
+        if let Some(reason) = newer_change(
+            history,
+            previous,
+            current,
+            row,
+            Watch::Link(&inverse["link"]),
+        )? {
+            return Ok(Some(reason));
+        }
+        history.link = converted_link(
+            rt,
+            previous,
+            active,
+            &origin,
+            row,
+            history.restore_retry(row),
+        )
+        .unwrap_or_default();
+        return Ok(history.link.is_none().then_some(
+            "The shared skill, agent link or imported folder settings no longer match this change.",
         ));
     }
     if matches!(
@@ -1006,9 +1148,19 @@ pub fn previous_history_refusal(
             READ_ONLY
         }));
     }
-    let settings =
-        (origin.kind() == Some(EventKind::ListingSettingChange)).then_some(&inverse["path"]);
-    newer_change(history, previous, current, row, settings)
+    let watch = if origin.kind() == Some(EventKind::ListingSettingChange) {
+        Watch::Settings(&inverse["path"])
+    } else {
+        Watch::Skill
+    };
+    newer_change(history, previous, current, row, watch)
+}
+
+#[derive(Clone, Copy)]
+enum Watch<'a> {
+    Skill,
+    Settings(&'a serde_json::Value),
+    Link(&'a serde_json::Value),
 }
 
 fn newer_change(
@@ -1016,7 +1168,7 @@ fn newer_change(
     previous: &dyn HistoryStore,
     current: Option<&dyn HistoryStore>,
     row: &EventRecord,
-    settings: Option<&serde_json::Value>,
+    watch: Watch<'_>,
 ) -> Result<Option<&'static str>, CoreError> {
     let Some(current) = current else {
         return Ok(Some("Could not check the current history."));
@@ -1054,12 +1206,22 @@ fn newer_change(
             }
             // Both Claude settings share one file. A later change to either
             // owns it, even when a later save happens to put back the same bytes.
-            let same_settings = settings.is_some_and(|path| {
-                newer
-                    .inverse
-                    .as_ref()
-                    .is_some_and(|edit| &edit["path"] == path)
-            });
+            let same_settings = matches!(watch, Watch::Settings(path)
+                if newer.inverse.as_ref().is_some_and(|edit| &edit["path"] == path));
+            // Refresh can put the link back after a crash, without
+            // changing the user's choice. Both choices are checked above.
+            if matches!(watch, Watch::Link(link) if newer.payload["link"] == *link)
+                && newer.status == EventStatus::Done
+                && newer.harness == row.harness
+                && newer.skill == row.skill
+                && newer.inverse.is_none()
+                && matches!(
+                    newer.kind(),
+                    Some(EventKind::ReconcileAddLink | EventKind::ReconcileRemoveStaleLink)
+                )
+            {
+                continue;
+            }
             if !same_settings && newer.skill != row.skill && !also.contains(&row.skill) {
                 continue;
             }
@@ -1136,18 +1298,18 @@ pub fn restore_previous_history(
                 "An older change cannot replace a later edit.",
             ));
         }
-        let _active = acquire_exclusive(current.ports.leases.as_ref(), &current.scope)?;
-        restore_event_body(previous, ctx, req, Some(current))
+        let active = acquire_exclusive(current.ports.leases.as_ref(), &current.scope)?;
+        restore_event_body(previous, ctx, req, Some((current, &active)))
     })
 }
 
-pub(super) fn begin_recovery(
+pub(super) fn begin_recovery<'a>(
     rt: &Runtime,
     ctx: &OpContext,
-    current: &Runtime,
+    (current, guard): (&Runtime, &'a ExclusiveGuard),
     hold: WriteHold,
     id: &EventId,
-) -> Result<MutationSession, CoreError> {
+) -> Result<(MutationSession, Option<ImportedLink<'a>>), CoreError> {
     let previous = hold.store.as_ref();
     let active = current
         .ports
@@ -1181,7 +1343,10 @@ pub(super) fn begin_recovery(
     let mut session = MutationSession::begin_previous_history(rt, ctx, hold)?;
     // Normal startup recovers every copy in its store. An inactive
     // history may only finish the specific Undo verified above.
-    if let Some(retry) = history.copy_retry(&row) {
+    if let Some(retry) = history
+        .restore_retry(&row)
+        .filter(|_| row.kind() == Some(EventKind::MakeIndependentCopy))
+    {
         ctx.checkpoint()?;
         if !crate::ops_independent_copy::recover_undo(
             rt,
@@ -1192,7 +1357,19 @@ pub(super) fn begin_recovery(
             return Err(CoreError::new(ErrorCode::DriftConflict, READ_ONLY));
         }
     }
-    Ok(session)
+    let link = if let Some(undo) = history.link {
+        let store = current
+            .ports
+            .history
+            .open(&current.scope, HistoryAccess::ReadWrite)?
+            .ok_or_else(|| {
+                CoreError::new(ErrorCode::Io, "Could not update the current history.")
+            })?;
+        Some(ImportedLink { guard, store, undo })
+    } else {
+        None
+    };
+    Ok((session, link))
 }
 
 /// A retry must belong to this change. Repairs also require proof that
