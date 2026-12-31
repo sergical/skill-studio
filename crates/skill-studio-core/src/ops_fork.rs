@@ -2094,6 +2094,10 @@ fn reinstall_fork(
 ) -> Result<UnforkOutcome, CoreError> {
     let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
     let target = recorded_fork(rt, ctx, &session, req)?;
+    // A linked skill only stops following its upstream. Other forks reinstall from the note.
+    if !target.record.linked {
+        crate::reported_sources::refuse_reported(Some(&target.record.origin_source), false)?;
+    }
     let fs = rt.ports.fs.as_ref();
     let name = &req.skill.0;
     let id = rt.ports.ids.next_event_id();
