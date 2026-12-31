@@ -81,7 +81,12 @@ fn original_parent(rt: &Runtime, path: &Path) -> bool {
 // Each occupied folder needs a corresponding saved owner entry. Remove
 // exchanges a folder and an empty slot. Update exchanges two versions.
 // The same checks apply in either direction, including a released Redo.
-fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool {
+fn folder_inverse(
+    rt: &Runtime,
+    store: &dyn HistoryStore,
+    origin: &EventRecord,
+    row: &EventRecord,
+) -> bool {
     let Some(ref inverse) = guarded_inverse(rt, row) else {
         return false;
     };
@@ -165,11 +170,6 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
         || distinct
             .iter()
             .any(|p| !targets.contains(*p) || !original_parent(rt, p))
-        || (update
-            && distinct.iter().any(|p| {
-                !fs.symlink_metadata(p)
-                    .is_ok_and(|m| m.kind == FileKind::Dir)
-            }))
         || (pre.is_some() && !remove.is_empty())
         || (post.is_some() && !links.is_empty())
         || count("links") != Some(links.len())
@@ -188,6 +188,33 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
         })
     {
         return false;
+    }
+    if update {
+        // An update can turn an agent folder into a link. After Undo the
+        // live folder is back, but the backup for Redo contains that link.
+        if distinct.iter().any(|p| {
+            !fs.symlink_metadata(p)
+                .is_ok_and(|m| m.kind == FileKind::Dir)
+        }) {
+            return false;
+        }
+        if !copies.is_empty() {
+            let Some(manifest) = row
+                .backup_dir
+                .as_deref()
+                .and_then(|dir| store.read_manifest(dir).ok())
+            else {
+                return false;
+            };
+            if manifest.entries.len() != distinct.len()
+                || manifest
+                    .entries
+                    .iter()
+                    .any(|entry| !entry.is_dir || !distinct.contains(&entry.original))
+            {
+                return false;
+            }
+        }
     }
     match origin.payload[owner].as_str() {
         Some("skills_sh") => {
@@ -300,9 +327,9 @@ pub fn previous_history_refusal(
         let Some(origin) = super::restore_chain_origin(previous, row)? else {
             return Ok(Some(READ_ONLY));
         };
-        if !folder_inverse(rt, &origin, row) {
+        if !folder_inverse(rt, previous, &origin, row) {
             return Ok(Some(if origin.kind() == Some(EventKind::Update) {
-                "Activity cannot verify both versions of this older update."
+                "Restoring an older update requires a global skill and a verified backup of each folder."
             } else {
                 READ_ONLY
             }));
