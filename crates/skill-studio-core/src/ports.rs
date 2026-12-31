@@ -2114,8 +2114,12 @@ impl BatchSession {
     /// needs the full scan, as in [`MutationSession::begin_for_deployment`].
     pub(crate) fn new<'a>(ids: impl IntoIterator<Item = &'a DeploymentId>) -> Self {
         let skills: Option<Vec<_>> = ids.into_iter().map(DeploymentId::skill_name).collect();
+        Self::for_skills(skills.unwrap_or_default())
+    }
+
+    pub(crate) fn for_skills(skills: Vec<crate::identity::SkillName>) -> Self {
         Self {
-            skills: skills.unwrap_or_default(),
+            skills,
             changed: std::collections::HashSet::new(),
             scan_each: false,
             session: None,
@@ -2133,7 +2137,16 @@ impl BatchSession {
         ctx: &OpContext,
         id: &DeploymentId,
     ) -> Result<&mut MutationSession, CoreError> {
-        let skill = id.skill_name();
+        self.for_skill(rt, ctx, id.skill_name())
+    }
+
+    /// Undo knows the skill before the scan, but only the scan gives it the copy id.
+    pub(crate) fn for_skill(
+        &mut self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        skill: Option<crate::identity::SkillName>,
+    ) -> Result<&mut MutationSession, CoreError> {
         let changed_before = match &skill {
             Some(name) => !self.changed.insert(name.clone()),
             None => true,
@@ -2167,6 +2180,13 @@ impl BatchSession {
     }
 }
 
+/// A batch item either needs to resolve its skill or already did so by
+/// path under the lease (Undo). Never scan twice for the same item.
+pub(crate) enum SharedSession<'a> {
+    Batch(&'a mut BatchSession),
+    Ready(&'a mut MutationSession),
+}
+
 /// The write session of an operation that can also run as one item of a
 /// batch: its own, or the one its batch holds.
 pub(crate) enum ItemSession<'a> {
@@ -2175,15 +2195,16 @@ pub(crate) enum ItemSession<'a> {
 }
 
 impl<'a> ItemSession<'a> {
-    /// Borrows `batch`'s session, or opens one for `id` alone.
+    /// Uses the session that resolved this copy, or opens one for `id` alone.
     pub(crate) fn begin(
         rt: &Runtime,
         ctx: &OpContext,
         id: &DeploymentId,
-        batch: Option<&'a mut BatchSession>,
+        shared: Option<SharedSession<'a>>,
     ) -> Result<Self, CoreError> {
-        Ok(match batch {
-            Some(batch) => Self::Shared(batch.for_item(rt, ctx, id)?),
+        Ok(match shared {
+            Some(SharedSession::Batch(batch)) => Self::Shared(batch.for_item(rt, ctx, id)?),
+            Some(SharedSession::Ready(session)) => Self::Shared(session),
             None => Self::Own(MutationSession::begin_for_deployment(rt, ctx, id)?),
         })
     }

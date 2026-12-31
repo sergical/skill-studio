@@ -50,7 +50,7 @@ use crate::ownership;
 use crate::ports::{
     acquire_shared, Clock, DirEntryFacts, ExclusiveGuard, FileKind, HistoryAccess, LeaseHandle,
     LeaseKey, LeaseMode, OpContext, PlanStatus, ProcessOutput, ProcessSpawner, ProcessSpec,
-    Runtime, ScopeFs, ScopedPath, ScopedReads,
+    Runtime, ScopeFs, ScopedPath, ScopedReads, SharedSession,
 };
 use crate::scope::{EffectiveScope, NormalizedScope, PhysicalRoot};
 use crate::skill_health::{header_problem_level, ProblemLevel};
@@ -6664,10 +6664,79 @@ fn restore_one(
     ctx: &OpContext,
     request: &RestoreRequest,
 ) -> Result<RestoreOutcome, CoreError> {
-    if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request)? {
+    if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request, None)? {
         return Ok(outcome);
     }
     restore_event_body(rt, ctx, request)
+}
+
+/// After a failed move, close the session before trying another row:
+/// it may need to recover the failed write, even in the same call.
+fn restore_batch_item(
+    rt: &Runtime,
+    ctx: &OpContext,
+    row: &crate::events::EventRecord,
+    force: bool,
+    batch: &mut Option<crate::ports::BatchSession>,
+    committed: bool,
+) -> Result<RestoreOutcome, CoreError> {
+    let request = RestoreRequest {
+        event_id: row.id.clone(),
+        force,
+    };
+    let Some(shared) = batch.as_mut() else {
+        return restore_one(rt, ctx, &request);
+    };
+    let result = shared
+        .for_skill(rt, ctx, Some(row.skill.clone()))
+        .and_then(|session| {
+            crate::ops_undo_move::restore_move(rt, ctx, &request, Some(session))?.ok_or_else(|| {
+                CoreError::new(ErrorCode::NotFound, "The move is no longer in history.")
+            })
+        });
+    if result.is_err() {
+        if let Some(shared) = batch.take() {
+            shared.finish(rt, ctx, committed);
+        }
+    }
+    result
+}
+
+/// A toast names independent events. Only plain moves can skip the
+/// per-event batch lookup. Leave a missing row or a batch (e.g. removal)
+/// to the normal restore path, which reports its own error or expands it.
+pub fn restore_moves_each(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[EventId],
+) -> Option<Vec<Result<RestoreOutcome, CoreError>>> {
+    if ids.len() < 2 {
+        return None;
+    }
+    let rows = {
+        let store = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadIfExists)
+            .ok()??;
+        ids.iter()
+            .map(|id| store.get(id).ok().flatten())
+            .collect::<Option<Vec<_>>>()?
+    };
+    if rows.iter().any(|row| row.batch().is_some()) {
+        return None;
+    }
+    let mut batch = Some(crate::ops_undo_move::move_batch(&rows)?);
+    let mut results = Vec::with_capacity(rows.len());
+    for row in &rows {
+        results.push(rt.run(Operation::RestoreEvent, ctx, || {
+            restore_batch_item(rt, ctx, row, false, &mut batch, !results.is_empty())
+        }));
+    }
+    if let Some(batch) = batch {
+        batch.finish(rt, ctx, results.iter().any(Result::is_ok));
+    }
+    Some(results)
 }
 
 /// Reverses each row, newest first. The answer's receipt is the first row
@@ -6677,23 +6746,21 @@ fn restore_one(
 fn restore_rows(
     rt: &Runtime,
     ctx: &OpContext,
-    rows: &[(EventId, SkillName)],
+    rows: &[crate::events::EventRecord],
     force: bool,
 ) -> Result<RestoreOutcome, CoreError> {
     let mut outcomes = Vec::new();
     let mut not_undone = Vec::new();
     let mut first_error: Option<CoreError> = None;
     let mut stopped = false;
-    for (event_id, skill) in rows {
+    let mut batch = crate::ops_undo_move::move_batch(rows);
+    for row in rows {
+        let skill = &row.skill;
         if stopped {
             not_undone.push(skill.0.clone());
             continue;
         }
-        let request = RestoreRequest {
-            event_id: event_id.clone(),
-            force,
-        };
-        match restore_one(rt, ctx, &request) {
+        match restore_batch_item(rt, ctx, row, force, &mut batch, !outcomes.is_empty()) {
             Ok(outcome) => outcomes.push(outcome),
             Err(error) => {
                 let why = error.message.trim_end_matches('.');
@@ -6702,6 +6769,9 @@ fn restore_rows(
                 first_error.get_or_insert(error);
             }
         }
+    }
+    if let Some(batch) = batch {
+        batch.finish(rt, ctx, !outcomes.is_empty());
     }
     if let Some(mut error) = first_error {
         // An earlier undo may have moved some of them back already.
@@ -6881,7 +6951,7 @@ fn undone_with_batch(
 fn batch_rows(
     rt: &Runtime,
     event_id: &EventId,
-) -> Result<Option<Vec<(EventId, SkillName)>>, CoreError> {
+) -> Result<Option<Vec<crate::events::EventRecord>>, CoreError> {
     let Some(store) = rt
         .ports
         .history
@@ -6896,7 +6966,6 @@ fn batch_rows(
     Ok(Some(
         rows.into_iter()
             .filter(|row| undone_with_batch(rt, store.as_ref(), row))
-            .map(|row| (row.id, row.skill))
             .collect(),
     ))
 }
@@ -8406,10 +8475,10 @@ pub fn park_with_git_warning(
 
 /// One item of a park batch: [`park`], or [`park_with_git_warning`] when
 /// `include_git_warning`, in the session the batch holds.
-fn park_in_batch(
+pub(crate) fn park_in_batch(
     rt: &Runtime,
     ctx: &OpContext,
-    batch: &mut crate::ports::BatchSession,
+    batch: SharedSession<'_>,
     deployment_id: DeploymentId,
     include_git_warning: bool,
 ) -> Result<ParkOutcome, CoreError> {
@@ -8429,7 +8498,7 @@ pub fn park_each(
     ids: &[DeploymentId],
 ) -> Vec<Result<ParkOutcome, CoreError>> {
     run_in_one_session(rt, ctx, ids, false, |batch, id| {
-        park_in_batch(rt, ctx, batch, id, false)
+        park_in_batch(rt, ctx, SharedSession::Batch(batch), id, false)
     })
 }
 
@@ -8440,7 +8509,7 @@ pub fn unpark_each(
     ids: &[DeploymentId],
 ) -> Vec<Result<UnparkOutcome, CoreError>> {
     run_in_one_session(rt, ctx, ids, false, |batch, id| {
-        unpark_in_batch(rt, ctx, batch, id)
+        unpark_in_batch(rt, ctx, SharedSession::Batch(batch), id)
     })
 }
 
@@ -8477,7 +8546,7 @@ pub fn park_batch(
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
     let (items, failure, not_tried) =
         run_batch(rt, ctx, Operation::Park, &req.skills, |batch, id| {
-            park_in_batch(rt, ctx, batch, id, true)
+            park_in_batch(rt, ctx, SharedSession::Batch(batch), id, true)
         })?;
     Ok(crate::dto::BatchParkOutcome {
         items,
@@ -8494,7 +8563,7 @@ pub fn unpark_batch(
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
     let (items, failure, not_tried) =
         run_batch(rt, ctx, Operation::Unpark, &req.skills, |batch, id| {
-            unpark_in_batch(rt, ctx, batch, id)
+            unpark_in_batch(rt, ctx, SharedSession::Batch(batch), id)
         })?;
     Ok(crate::dto::BatchUnparkOutcome {
         items,
@@ -8605,7 +8674,7 @@ pub(crate) fn park_targets(
     targets: &[String],
 ) -> Result<TargetBatch<ParkOutcome>, CoreError> {
     run_target_batch(rt, ctx, Operation::Park, targets, |batch, id| {
-        park_in_batch(rt, ctx, batch, id, true)
+        park_in_batch(rt, ctx, SharedSession::Batch(batch), id, true)
     })
 }
 
@@ -8617,7 +8686,7 @@ pub(crate) fn unpark_targets(
     targets: &[String],
 ) -> Result<TargetBatch<UnparkOutcome>, CoreError> {
     run_target_batch(rt, ctx, Operation::Unpark, targets, |batch, id| {
-        unpark_in_batch(rt, ctx, batch, id)
+        unpark_in_batch(rt, ctx, SharedSession::Batch(batch), id)
     })
 }
 
@@ -9077,7 +9146,7 @@ fn park_body(
     ctx: &OpContext,
     req: &ParkRequest,
     include_git_warning: bool,
-    batch: Option<&mut crate::ports::BatchSession>,
+    batch: Option<SharedSession<'_>>,
 ) -> Result<ParkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
@@ -9543,10 +9612,10 @@ pub fn unpark_with_request<R: std::borrow::Borrow<UnparkRequest>>(
 }
 
 /// One item of an unpark batch: [`unpark`] in the session the batch holds.
-fn unpark_in_batch(
+pub(crate) fn unpark_in_batch(
     rt: &Runtime,
     ctx: &OpContext,
-    batch: &mut crate::ports::BatchSession,
+    batch: SharedSession<'_>,
     deployment_id: DeploymentId,
 ) -> Result<UnparkOutcome, CoreError> {
     rt.run(Operation::Unpark, ctx, || {
@@ -9590,7 +9659,7 @@ fn unpark_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &UnparkRequest,
-    batch: Option<&mut crate::ports::BatchSession>,
+    batch: Option<SharedSession<'_>>,
 ) -> Result<UnparkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();

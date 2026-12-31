@@ -616,10 +616,11 @@ fn reverse_one(
     how: &Reverse,
     force: bool,
     projects: &ProjectNames,
+    batch: Option<&mut crate::ports::BatchSession>,
 ) -> Result<Reversed, CoreError> {
     match how {
         Reverse::Done => Ok(Reversed::Unchanged),
-        Reverse::Move => match ops_undo_move::move_back(rt, ctx, row)? {
+        Reverse::Move => match ops_undo_move::move_back_in_batch(rt, ctx, row, batch)? {
             ops_undo_move::MoveBack::AlreadyBack => Ok(Reversed::Unchanged),
             ops_undo_move::MoveBack::Switched {
                 event, switched, ..
@@ -744,9 +745,10 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     );
     let mut answer = WriteAnswer::default();
     let mut redo = Vec::new();
+    let mut batch = ops_undo_move::move_batch(rows.iter().map(|(row, _)| row));
     let mut remaining = rows.iter().rev();
     while let Some((row, how)) = remaining.next() {
-        match reverse_one(rt, ctx, row, how, req.force, &projects) {
+        match reverse_one(rt, ctx, row, how, req.force, &projects, batch.as_mut()) {
             Ok(Reversed::Changed(change, event, switched)) => {
                 answer.did_change = true;
                 answer.changed.push(*change);
@@ -777,6 +779,9 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
                 break;
             }
         }
+    }
+    if let Some(batch) = batch {
+        batch.finish(rt, ctx, !redo.is_empty());
     }
     let kept = redoable(rt, &redo)?;
     if kept.len() < redo.len() {
