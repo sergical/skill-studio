@@ -34,6 +34,53 @@ enum EntryPostState {
     },
 }
 
+/// The part of a file that a change replaced. The installer also moves blank lines and
+/// headings outside the skill's own entry. While the file is still exactly as the change
+/// left it, Undo puts this part back, and with it the exact file from before.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ReplacedPart {
+    file_after: crate::identity::Fingerprint,
+    start: usize,
+    before: String,
+    after: String,
+}
+
+impl ReplacedPart {
+    fn between(before: &str, after: &str) -> Self {
+        let start: usize = before
+            .chars()
+            .zip(after.chars())
+            .take_while(|(old, new)| old == new)
+            .map(|(ch, _)| ch.len_utf8())
+            .sum();
+        let end: usize = before[start..]
+            .chars()
+            .rev()
+            .zip(after[start..].chars().rev())
+            .take_while(|(old, new)| old == new)
+            .map(|(ch, _)| ch.len_utf8())
+            .sum();
+        Self {
+            file_after: crate::events::regular_file_fingerprint(after.as_bytes()),
+            start,
+            before: before[start..before.len() - end].to_owned(),
+            after: after[start..after.len() - end].to_owned(),
+        }
+    }
+
+    /// The file from before the change, and the same step in the other direction. `None`
+    /// when `text` is not the file that the change left.
+    fn put_back(&self, text: &str) -> Option<(String, Self)> {
+        if crate::events::regular_file_fingerprint(text.as_bytes()) != self.file_after {
+            return None;
+        }
+        let mut restored = text.to_owned();
+        restored.replace_range(self.start..self.start + self.after.len(), &self.before);
+        let reverse = Self::between(text, &restored);
+        Some((restored, reverse))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct SlotBytes {
     text: String,
@@ -52,6 +99,12 @@ struct SavedEntry {
     expected: EntryPostState,
     preceding: Option<String>,
     following: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaced: Option<ReplacedPart>,
+    /// The file before the change, until [`SavedEntries::capture_after`] keeps the part
+    /// that the change replaced.
+    #[serde(skip)]
+    file_before: String,
 }
 
 pub(crate) struct PreparedEntries {
@@ -359,6 +412,8 @@ impl SavedEntries {
                 previous_file_absent: false,
                 preceding: None,
                 following: None,
+                replaced: None,
+                file_before: String::new(),
             });
         }
         Ok(Self { files })
@@ -459,6 +514,8 @@ impl SavedEntries {
                 expected: EntryPostState::Unrecorded,
                 preceding,
                 following,
+                replaced: None,
+                file_before: text,
             });
         }
         Ok(Self { files })
@@ -505,6 +562,7 @@ impl SavedEntries {
                 }
             };
             entry.expected = EntryPostState::Recorded(expected);
+            entry.replaced = Some(ReplacedPart::between(&entry.file_before, &text));
         }
         Ok(())
     }
@@ -730,12 +788,19 @@ fn prepare(
         {
             return Err(conflict(&entry.path));
         }
-        let mut merged = text.clone();
-        let replacement = &entry.previous.text;
-        if !replacement.is_empty() && start > 0 && !merged[..start].ends_with('\n') {
-            return Err(conflict(&entry.path));
-        }
-        merged.replace_range(start..end, replacement);
+        let exact = entry.replaced.take().and_then(|part| part.put_back(&text));
+        let merged = if let Some((restored, reverse)) = exact {
+            entry.replaced = Some(reverse);
+            restored
+        } else {
+            let mut merged = text.clone();
+            let replacement = &entry.previous.text;
+            if !replacement.is_empty() && start > 0 && !merged[..start].ends_with('\n') {
+                return Err(conflict(&entry.path));
+            }
+            merged.replace_range(start..end, replacement);
+            merged
+        };
         parse_headers(&merged, &entry.path, entry.kind, &entry.skill)?;
         let desired = if merged.is_empty() && entry.previous_file_absent {
             None
@@ -917,6 +982,8 @@ impl AddPlan {
                 expected,
                 preceding: None,
                 following: None,
+                replaced: None,
+                file_before: String::new(),
             });
         }
         Ok((SavedEntries { files }, writes))
