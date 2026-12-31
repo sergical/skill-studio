@@ -1,4 +1,4 @@
-//! Undo of verified backups from the Mac app's previous history folder.
+//! Undo of verified changes from the Mac app's previous history folder.
 use super::{restore_event_body, Operation};
 use crate::dto::{RestoreCapability, RestoreOutcome, RestoreRequest};
 use crate::error::{CoreError, ErrorCode};
@@ -471,6 +471,206 @@ fn file_inverse(
     Ok(super::changed_since(&mut live, edit)?.is_none())
 }
 
+// A move has no backup. Bind both ends to the same global copy and slot.
+// The opposite move keeps any edits inside that folder.
+fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
+    let parked = row.kind() == Some(EventKind::Park);
+    let name = &row.skill.0;
+    let (Some(from), Some(to), Some(links)) = (
+        row.payload["from"].as_str().map(Path::new),
+        row.payload["to"].as_str().map(Path::new),
+        row.payload["links"].as_array(),
+    ) else {
+        return false;
+    };
+    let (active, slot) = if parked { (from, to) } else { (to, from) };
+    let fs = rt.ports.fs.as_ref();
+    let vacant = |path: &Path| {
+        fs.symlink_metadata(path)
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    if row.scope.as_deref() != Some("global")
+        || row.project_path.is_some()
+        || row.backup_dir.is_some()
+        || row.payload.get("dotagents").is_some()
+        || row.inverse.is_some()
+        || active.file_name().and_then(|n| n.to_str()) != Some(name)
+        || !original_parent(rt, from)
+        || !original_parent(rt, to)
+        || !vacant(from)
+        || !fs.canonicalize(to).is_ok_and(|path| path == to)
+        || !fs
+            .symlink_metadata(&to.join("SKILL.md"))
+            .is_ok_and(|f| f.kind == FileKind::File)
+        || super::plugin_owns_path(rt, active)
+    {
+        return false;
+    }
+
+    let roots = super::skills_folders(rt);
+    let Some((scope, kind, _)) = roots.iter().find(|(scope, kind, root)| {
+        *scope == RootScope::Global
+            && active.parent() == Some(root)
+            && crate::park_layout::slot_for(kind).is_some()
+    }) else {
+        return false;
+    };
+    let origin = crate::identity::RootRef {
+        scope: scope.clone(),
+        kind: kind.clone(),
+    };
+    let root = rt.scope.home.lexical.join(super::PARKED_ROOT_RELATIVE);
+    let Some(dir) = crate::park_layout::parked_slot_dir(&root, &origin, None) else {
+        return false;
+    };
+    let marker = dir.join(crate::park_layout::COPY_ORIGIN_DIR).join(name);
+    // A legacy flat copy can occupy the slot itself. Undo must leave that
+    // second skill in place even when Park would normally migrate it.
+    if slot != dir.join(name) || !vacant(&dir.join("SKILL.md")) || !original_parent(rt, &marker) {
+        return false;
+    }
+    if parked {
+        if row.payload["origin"] != serde_json::json!(origin)
+            || row.payload["link_targets"]
+                .as_object()
+                .is_none_or(|targets| targets.len() != links.len())
+            || !original_global_copy(rt, row, active)
+            || !fs
+                .symlink_metadata(&marker)
+                .is_ok_and(|f| f.kind == FileKind::File)
+            || !fs.read_capped(&marker, 16 * 1024).is_ok_and(|bytes| {
+                let Ok(text) = std::str::from_utf8(&bytes) else {
+                    return false;
+                };
+                let mut lines = text.lines();
+                let Some(relative) = lines.next() else {
+                    return false;
+                };
+                super::origin_root_relative(rt, &origin, active).as_deref() == Some(relative)
+                    && lines.next().is_some_and(|owner| {
+                        serde_json::from_str::<super::LifecycleOwnerKind>(owner).is_ok()
+                    })
+                    && lines.next().is_none()
+            })
+        {
+            return false;
+        }
+    } else if !vacant(&marker)
+        || row.payload["deployment_id"]
+            != crate::ops_install::copy_deployment_id(
+                scope,
+                &row.skill,
+                slot,
+                SkillDestination::Universal,
+                &super::harness_slot_for_kind(&RootKind::Parked),
+            )
+    {
+        return false;
+    }
+
+    let mut recorded = HashSet::new();
+    for link in links {
+        let Some(path) = link.as_str().map(Path::new) else {
+            return false;
+        };
+        let Some(parent) = path.parent() else {
+            return false;
+        };
+        if path == active
+            || !recorded.insert(path)
+            || !original_parent(rt, path)
+            || !roots
+                .iter()
+                .any(|(scope, _, root)| *scope == RootScope::Global && root.join(name) == path)
+        {
+            return false;
+        }
+        let target = if parked {
+            if !vacant(path) {
+                return false;
+            }
+            row.payload["link_targets"]
+                .get(path.to_string_lossy().as_ref())
+                .and_then(|t| t.as_str())
+                .map(std::path::PathBuf::from)
+        } else {
+            if !fs.canonicalize(path).is_ok_and(|dest| dest == active) {
+                return false;
+            }
+            fs.read_link(path).ok()
+        };
+        if target.is_none_or(|t| crate::fsops::join_lexical(parent, &t) != active) {
+            return false;
+        }
+    }
+    // Parking again must not take down an agent link that appeared later.
+    parked
+        || !roots.iter().any(|(scope, _, root)| {
+            let path = root.join(name);
+            *scope == RootScope::Global
+                && !recorded.contains(path.as_path())
+                && fs
+                    .symlink_metadata(&path)
+                    .is_ok_and(|f| f.kind == FileKind::Symlink)
+                && fs.canonicalize(&path).is_ok_and(|dest| dest == active)
+        })
+}
+
+// Reuse the ordinary writer with the previous lease. Opening a new session
+// here would try to lock the home twice and run maintenance on inactive data.
+pub(super) fn move_back(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &RestoreRequest,
+    row: &EventRecord,
+    mut session: crate::ports::MutationSession,
+) -> Result<RestoreOutcome, CoreError> {
+    let changed = || {
+        CoreError::new(
+            ErrorCode::DriftConflict,
+            "The copy or its links changed. Refresh Activity before restoring this move.",
+        )
+    };
+    session.fresh = super::scan_inner(
+        rt,
+        ctx,
+        &crate::dto::ScanRequest {
+            skills: vec![row.skill.clone()],
+            ..Default::default()
+        },
+    )?;
+    let parked = row.kind() == Some(EventKind::Park);
+    let path = Path::new(row.payload["to"].as_str().ok_or_else(changed)?);
+    let copy = crate::ops_undo_move::find_by_path(&session.fresh, &row.skill, path, parked)
+        .ok_or_else(changed)?;
+    let fs = rt.ports.fs.as_ref();
+    if !move_matches(rt, row) || copy.is_symlink || copy.plugin.is_some() {
+        return Err(changed());
+    }
+    if parked {
+        let source = super::find_active_park_row(session.store.as_ref(), &row.skill, path, fs)?;
+        if source.is_none_or(|source| source.id != row.id) {
+            return Err(changed());
+        }
+    } else {
+        let skill = super::resolve_skill(&session.fresh, &copy.id)?;
+        let links = super::park_links(fs, skill, copy);
+        let recorded = super::park_row_links(&row.payload);
+        if links.len() != recorded.len()
+            || links.iter().any(|path| !recorded.contains(path))
+            || crate::ops_park_dotagents::plan_park(rt, copy, &row.skill)?.is_some()
+            || super::park_destination(rt, copy, &row.skill)?.1
+                != Path::new(row.payload["from"].as_str().ok_or_else(changed)?)
+        {
+            return Err(changed());
+        }
+    }
+    let outcome = crate::ops_undo_move::restore_move(rt, ctx, req, Some(&mut session))?
+        .ok_or_else(changed)?;
+    session.commit(rt, ctx);
+    Ok(outcome)
+}
+
 /// Newest-first pages shared by the rows of one Activity request.
 #[derive(Default)]
 pub struct PreviousHistory {
@@ -489,6 +689,23 @@ pub fn previous_history_refusal(
     current: Option<&dyn HistoryStore>,
     row: &EventRecord,
 ) -> Result<Option<&'static str>, CoreError> {
+    if matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark)) {
+        if row.status != EventStatus::Done {
+            return Ok(Some(READ_ONLY));
+        }
+        if row.reverted_by.is_some() {
+            return Ok(Some("Already undone."));
+        }
+        if let Some(reason) = newer_change(history, previous, current, row, None)? {
+            return Ok(Some(reason));
+        }
+        if crate::ops_undo_move::turn_off_split_id(previous, row)?.is_some() {
+            return Ok(Some(crate::ops_undo_move::TURN_OFF_PARK_UNDO_REASON));
+        }
+        return Ok((!move_matches(rt, row)).then_some(
+            "The original global copy, its parked folder or its agent links could not be verified.",
+        ));
+    }
     if row.status != EventStatus::Done || !owns_backup(previous, row)? {
         return Ok(Some(READ_ONLY));
     }
@@ -607,6 +824,18 @@ pub fn previous_history_refusal(
             READ_ONLY
         }));
     }
+    let settings =
+        (origin.kind() == Some(EventKind::ListingSettingChange)).then_some(&inverse["path"]);
+    newer_change(history, previous, current, row, settings)
+}
+
+fn newer_change(
+    history: &mut PreviousHistory,
+    previous: &dyn HistoryStore,
+    current: Option<&dyn HistoryStore>,
+    row: &EventRecord,
+    settings: Option<&serde_json::Value>,
+) -> Result<Option<&'static str>, CoreError> {
     let Some(current) = current else {
         return Ok(Some("Could not check the current history."));
     };
@@ -643,11 +872,12 @@ pub fn previous_history_refusal(
             }
             // Both Claude settings share one file. A later change to either
             // owns it, even when a later save happens to put back the same bytes.
-            let same_settings = origin.kind() == Some(EventKind::ListingSettingChange)
-                && newer
+            let same_settings = settings.is_some_and(|path| {
+                newer
                     .inverse
                     .as_ref()
-                    .is_some_and(|edit| edit["path"] == inverse["path"]);
+                    .is_some_and(|edit| &edit["path"] == path)
+            });
             if !same_settings && newer.skill != row.skill && !also.contains(&row.skill) {
                 continue;
             }
@@ -660,6 +890,23 @@ pub fn previous_history_refusal(
             }
             if active {
                 return Ok(Some(NEWER));
+            }
+            // The writer records the opposite move before touching the folder.
+            // A retry still has to pass move_matches, including every link.
+            if newer.status != EventStatus::Done
+                && crate::ops_undo_move::opposite_move(row, newer)
+                && newer.payload["to"] == row.payload["from"]
+                && newer.payload["links"] == row.payload["links"]
+                && newer.scope == row.scope
+                && newer.project_path.is_none()
+                && newer.backup_dir.is_none()
+                && newer.payload.get("dotagents").is_none()
+                && newer
+                    .payload
+                    .get(crate::ops_undo_move::PART_OF_TURN_OFF)
+                    .is_none()
+            {
+                continue;
             }
             // A completed change and its exact reversal cancel out. A
             // reversal of the reversal leaves the first change in effect.
@@ -675,7 +922,7 @@ pub fn previous_history_refusal(
                         cancelled.insert(id, newer.id.clone());
                         continue;
                     }
-                    if unfinished(newer) || cancelled.contains_key(&id) {
+                    if id == row.id || cancelled.contains_key(&id) {
                         continue;
                     }
                 }
@@ -688,7 +935,7 @@ pub fn previous_history_refusal(
 
 /// The desktop holds both data folder guards in host order. Take the
 /// active lease first, then the previous lease in the normal Undo body.
-/// Never dispatch a move or accept a forced write across histories.
+/// A move uses that same session for the opposite action. Force is unavailable.
 pub fn restore_previous_history(
     previous: &Runtime,
     current: &Runtime,

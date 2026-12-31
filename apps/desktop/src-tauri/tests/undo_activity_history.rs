@@ -1120,7 +1120,7 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     let previous = desktop_store(&home, &skill_studio_host::default_data_root(&home));
     let (id, file, original) = write_desktop_frontmatter_repair(&home, &previous);
     let repaired = std::fs::read(&file).unwrap();
-    let restore = |id: &str| {
+    let apply = |id: &str| {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .env_clear()
             .env("HOME", &home)
@@ -1133,6 +1133,9 @@ fn activity_retries_an_older_change_and_can_redo_it() {
             .status()
             .unwrap();
         assert!(status.success());
+    };
+    let restore = |id: &str| {
+        apply(id);
         previous.get(id).unwrap().unwrap().reverted_by.unwrap()
     };
     // Replay a crash after the write but before the final status update.
@@ -1356,6 +1359,34 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         settings.metadata().unwrap().permissions().mode() & 0o777,
         0o600
     );
+
+    // A move keeps the live copy, including edits made while it was parked.
+    let name = "older-park";
+    write_manual_universal_skill(&home, name);
+    let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+    let link = home.join(CLAUDE_ROOT_RELATIVE).join(name);
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    let target = format!("../../.agents/skills/{name}");
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let parked = skill_studio_core::ops::park(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::ParkRequest {
+            deployment_id: resolve_universal_deployment_id(&rt, name),
+        },
+    )
+    .unwrap();
+    let extra = parked.parked_path.join("notes");
+    std::fs::write(&extra, "keep me").unwrap();
+    let undo = restore(&parked.event_id.unwrap().0);
+    assert_eq!(std::fs::read_link(&link).unwrap(), Path::new(&target));
+    assert_eq!(
+        std::fs::read_to_string(link.join("notes")).unwrap(),
+        "keep me"
+    );
+    apply(&undo);
+    assert!(!link.is_symlink() && !folder.exists());
+    assert_eq!(std::fs::read_to_string(extra).unwrap(), "keep me");
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

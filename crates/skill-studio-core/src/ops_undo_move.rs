@@ -73,16 +73,23 @@ fn path_of(row: &EventRecord, key: &str) -> Option<PathBuf> {
 /// Whether `newer`, a change recorded after the park or unpark `row`, took
 /// the copy back from where `row` left it.
 fn spends(row: &EventRecord, newer: &EventRecord) -> bool {
-    if is_switch(row) {
-        return newer.status == EventStatus::Done && reverses(row, newer);
+    if newer.status != EventStatus::Done {
+        return false;
     }
+    if is_switch(row) {
+        return reverses(row, newer);
+    }
+    opposite_move(row, newer)
+}
+
+/// Identifies the opposite move even when it stopped before moving the copy.
+pub(crate) fn opposite_move(row: &EventRecord, newer: &EventRecord) -> bool {
     let opposite = match row.kind() {
         Some(EventKind::Park) => EventKind::Unpark,
         Some(EventKind::Unpark) => EventKind::Park,
         _ => return false,
     };
     newer.kind() == Some(opposite)
-        && newer.status == EventStatus::Done
         && newer.skill == row.skill
         && path_of(newer, "from").is_some()
         && path_of(newer, "from") == path_of(row, "to")
@@ -319,7 +326,7 @@ fn scan_skill(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Invent
     )
 }
 
-fn find_by_path<'a>(
+pub(crate) fn find_by_path<'a>(
     inventory: &'a Inventory,
     name: &SkillName,
     path: &Path,
