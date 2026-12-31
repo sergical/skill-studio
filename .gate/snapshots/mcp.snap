@@ -726,7 +726,7 @@
           "type": "array"
         },
         "where": {
-          "description": "For a name with several copies, the exact location from `skill`, e.g. `global` or `project:app`.",
+          "description": "If a name has several copies, the location from `skill`, e.g. `global` or `project:app`.",
           "type": [
             "string",
             "null"

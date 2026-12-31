@@ -56,7 +56,7 @@ pub struct SkillsWriteRequest {
 pub struct RemoveSkillsRequest {
     /// Up to 100 names, or copy refs or full ids from `skill`.
     pub skills: Vec<String>,
-    /// For a name with several copies, the exact location from `skill`, e.g. `global` or `project:app`.
+    /// If a name has several copies, the location from `skill`, e.g. `global` or `project:app`.
     #[serde(default)]
     pub r#where: Option<String>,
     /// `full` raises the answer size limit to 32 KB.
