@@ -355,7 +355,6 @@ impl Exchange {
         let Some(crate::ports::PlanStep::Swap {
             path,
             quarantined: Some(old),
-            created_quarantine_dir,
             ..
         }) = plan.steps.last()
         else {
@@ -380,9 +379,8 @@ impl Exchange {
             && fingerprint_path(fs, old).ok().flatten().as_ref() == Some(saved)
         {
             crate::ops_remove::remove_tree_best_effort(fs, old);
-            if created_quarantine_dir.is_some() {
-                let _ = fs.fsops_remove_dir(&parent.join(DISPLACED));
-            }
+            // A batch shares this directory. Only the last cleanup can remove it.
+            let _ = fs.fsops_remove_dir(&parent.join(DISPLACED));
         }
     }
 }
