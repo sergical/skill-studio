@@ -217,10 +217,14 @@ Undo reverses it only when something changed; a remove that was cut off is
 judged the same way. A skill that is refused or left does not stop the others.
 The events share a batch: `skill-studio undo` brings back every skill of it
 and goes on past one it cannot bring back, and `restore` brings back one.
-One exception:
-`dotagents install` refreshes every declared skill in its scope, so the
-dotagents skills of one scope share one event, and restoring it undoes all of
-them. Update and remove skip plugin and npm packs, and skip local edits to
+For dotagents, Skill Studio runs the installer in a disposable home with
+only the declarations for the requested skills. Each changed skill gets
+its own event. Update publishes its shared folder, lock entry and any
+new commit pin. Other wildcard matches, settings, hooks, MCP commands,
+plugins and subagents stay out of the project. Undo restores only the
+entries that changed and asks before replacing later edits to them.
+
+Update and remove skip plugin and npm packs, and skip local edits to
 installer-managed skills. Update pulls upstream into a detached fork using
 its saved base. A fork whose edits overlap upstream's is skipped and stays as it
 was; the result lists the files to resolve in its draft. The event of a finished
@@ -228,13 +232,10 @@ pull restores the fork to its state before the merge. Remove and Move leave fork
 with no shared copy in `.agents/skills` (turned off for an agent, split, or
 deleted), because `npx skills update` updates only that copy.
 
-An update also skips a skill when it would replace edits in another folder it
-writes: an agent's own copy that differs from the shared copy, or a dotagents
-skill in the same scope that is known to be edited. `npx skills update` writes
-an agent's own copy only when the skill was installed by copy; a copy beside
-an install by link stays as it is and stops no update. dotagents updates every
-skill of a scope at once, so an update by name skips a dotagents skill unless
-all of them are named. An edit saved after the plan stops that skill's update.
+An update also skips a skill when it would replace an agent's own copy
+that differs from the shared copy. `npx skills update` writes an agent's own
+copy only when the skill was installed by copy. A copy beside an install
+by link stays as it is and stops no update. An edit saved after the plan stops that skill's update.
 The app asks instead of skipping: its Update buttons make the same comparison
 (`ops::update_losses`) and name every edit the update would replace
 (`apps/desktop/e2e/update-all.e2e.ts`).
@@ -248,7 +249,7 @@ An update moves a dotagents skill's own commit pin. When the skill's own
 `[[skills]]` row in `agents.toml` has the installed commit as its `ref` (the
 full commit ID that `agents.lock` holds) and still names the installed source,
 the update check compares the skill with the default branch, and an update
-writes that branch's newest commit into `ref` before `dotagents install` runs
+sets that branch's newest commit as `ref` in the disposable manifest
 (`dotagents_ledger::update_moves_pin`, one rule for the app, the CLI and MCP).
 The plan and the result name the old and the new commit, and Undo puts the old
 one back. Everything else is installed as written: a branch or a tag, which is

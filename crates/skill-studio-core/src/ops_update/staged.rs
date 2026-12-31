@@ -72,6 +72,16 @@ exec "${0##*/}" "$@"
 "#.to_vec(),
         mode: Some(0o700),
     }).into();
+    if let Some(plan) = &items[0].1.dotagents {
+        plan.seed(
+            items
+                .iter()
+                .filter_map(|(_, ready)| ready.dotagents.as_ref()),
+            cwd,
+            &mut files,
+        )?;
+        return Ok(files);
+    }
     let mut rows = serde_json::Map::new();
     for (req, ready) in items {
         let row = lock_row(ready)?;
@@ -124,7 +134,7 @@ fn check_link(file: &StageFile) -> Result<(), CoreError> {
 pub(super) fn run(
     rt: &Runtime,
     ctx: &OpContext,
-    session: &MutationSession,
+    session: &mut MutationSession,
     items: &mut [Item<'_>],
     source: Option<&str>,
 ) -> Result<Vec<Result<(), CoreError>>, CoreError> {
@@ -151,7 +161,7 @@ pub(super) fn run(
     let home = &stage.installer_input(&files).map_err(io)?;
     drop(files);
     let cwd = home.join(cwd);
-    let result = (|| {
+    let result: Result<Vec<Result<(), CoreError>>, CoreError> = (|| {
         let skills: Vec<_> = items.iter().map(|(req, _)| req.skill.clone()).collect();
         let (args, _) = match source {
             Some(source) => crate::ops_install_cli::cli_args_and_cwd(
@@ -175,7 +185,9 @@ pub(super) fn run(
         let output = spawner.run(&spec, ctx.cancel.as_ref())?;
         if output.timed_out || output.status != Some(0) {
             return Err(cli_failure(
-                if source.is_some() {
+                if req.method == crate::dto::InstallMethod::Dotagents {
+                    "dotagents install"
+                } else if source.is_some() {
                     "skills add"
                 } else {
                     "skills update"
@@ -184,56 +196,108 @@ pub(super) fn run(
             ));
         }
         ctx.checkpoint()?;
-        let staged_lock = home.join(lock);
+        // Keep the user's invocation choice before comparing files. An
+        // unchanged skill must not advance its dotagents lock or pin.
         Ok(items
-            .iter_mut()
-            .map(|(req, ready)| publish(rt, ctx, session, req, ready, &cwd, &staged_lock))
+            .iter()
+            .map(|(req, ready)| {
+                if ready.dotagents.is_some() {
+                    let dir = staged_folder(rt, req, &cwd, &ready.destination)?;
+                    ready.settings.keep(rt, ctx, session, Some(&dir))?;
+                }
+                Ok(())
+            })
             .collect())
     })();
+    let staged_lock = home.join(lock);
+    let result = result.map(|results| {
+        items
+            .iter_mut()
+            .zip(results)
+            .map(|((req, ready), result)| {
+                result?;
+                publish(
+                    rt,
+                    &session.guard,
+                    session.store.as_mut(),
+                    req,
+                    ready,
+                    &cwd,
+                    &staged_lock,
+                )
+            })
+            .collect::<Vec<_>>()
+    });
     crate::ops_remove::remove_tree_best_effort(root.writer(), home);
     if fs
         .symlink_metadata(home)
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
     {
         plan.finish(PlanStatus::Done)?;
+    } else {
+        drop(plan);
     }
-    result
+    let mut results = result?;
+    for ((_, ready), result) in items.iter().zip(&mut results) {
+        if result.is_ok() && ready.dotagents.is_none() && !ready.exchanges.is_empty() {
+            *result = ready.settings.keep(rt, ctx, session, None);
+        }
+    }
+    Ok(results)
+}
+
+fn staged_folder(
+    rt: &Runtime,
+    req: &UpdateRequest,
+    cwd: &Path,
+    folder: &Path,
+) -> Result<PathBuf, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let path = cwd.join(relative(rt, &req.scope, folder)?);
+    let real = fs
+        .canonicalize(&path)
+        .map_err(|e| CoreError::io(&path, e))?;
+    if !real.starts_with(fs.canonicalize(cwd).map_err(|e| CoreError::io(cwd, e))?) {
+        return Err(io("installer output is outside its temporary folder").at(path));
+    }
+    Ok(real)
 }
 
 fn publish(
     rt: &Runtime,
-    ctx: &OpContext,
-    session: &MutationSession,
+    guard: &crate::ports::ExclusiveGuard,
+    store: &mut dyn crate::ports::HistoryStore,
     req: &UpdateRequest,
     ready: &mut PreparedUpdate,
     cwd: &Path,
     lock: &Path,
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let mut row = lock_row(ready)?.clone();
-    let mut next = read_lock_entry_value(fs, lock, &row.skill)?;
-    if row.previous.is_some() && next.is_none()
-        || next
-            .as_ref()
-            .is_some_and(|v| v.to_string().contains(".skill-studio-stage-"))
-    {
-        return Err(io("the installer did not leave a usable lock entry").at(lock));
+    let mut next = None;
+    if let Some(row) = &ready.lock_undo {
+        next = read_lock_entry_value(fs, lock, &row.skill)?;
+        if row.previous.is_some() && next.is_none()
+            || next
+                .as_ref()
+                .is_some_and(|v| v.to_string().contains(".skill-studio-stage-"))
+        {
+            return Err(io("the installer did not leave a usable lock entry").at(lock));
+        }
     }
+    let mut same = false;
     let mut replacements = Vec::new();
     for folder in &ready.backup_targets {
-        let path = cwd.join(relative(rt, &req.scope, folder)?);
-        let real = fs
-            .canonicalize(&path)
-            .map_err(|e| CoreError::io(&path, e))?;
-        if !real.starts_with(fs.canonicalize(cwd).map_err(|e| CoreError::io(cwd, e))?) {
-            return Err(io("installer output is outside its temporary folder").at(path));
+        let real = staged_folder(rt, req, cwd, folder)?;
+        if ready.dotagents.is_some() {
+            let hash = crate::tree_hash::tree_hash_ignoring_junk(fs, &real)?;
+            same = crate::tree_hash::tree_hash_ignoring_junk(fs, folder)? == hash;
         }
         let files = crate::ops_fork::read_installer_files(fs, &real)?;
         if !files
             .iter()
             .any(|f| f.relative == Path::new("SKILL.md") && f.mode != Some(fsops::LINK_MODE))
         {
-            return Err(io("the installer left no SKILL.md").at(path));
+            return Err(io("the installer left no SKILL.md").at(real));
         }
         for file in &files {
             check_link(file)?;
@@ -257,8 +321,8 @@ fn publish(
         }
         Ok(())
     };
-    let listed = replaced_folders(rt, req, &ready.destination, &ready.others);
-    refuse_changed_folders(rt, req, &listed, &ready.others)?;
+    let listed = replaced_folders(rt, req, &ready.destination);
+    refuse_changed_folders(rt, req, &listed)?;
     if listed != ready.backup_targets || !ready.files_before.are_unchanged(fs) {
         return Err(changed(&ready.destination));
     }
@@ -267,12 +331,25 @@ fn publish(
     for (folder, _) in replacements.iter().skip(1) {
         check(folder)?;
     }
-    let current = LockRowUndo::before_write(fs, &rt.scope, &req.scope, &req.skill.0)?;
-    if current.path != row.path || current.previous != row.previous {
-        return Err(changed(&row.path));
+    if let Some(row) = &mut ready.lock_undo {
+        let current = LockRowUndo::before_write(fs, &rt.scope, &req.scope, &req.skill.0)?;
+        if current.path != row.path || current.previous != row.previous {
+            return Err(changed(&row.path));
+        }
+        row.expected = row.previous.clone();
     }
-    if let Some(lock) = &mut ready.lock_undo {
-        lock.expected = lock.previous.clone();
+    let mut writes = Vec::new();
+    if let Some(plan) = &mut ready.dotagents {
+        writes = plan.prepare(rt, req, cwd)?;
+        if same {
+            check(&ready.destination)?;
+            store.patch_payload(
+                guard,
+                &ready.id,
+                serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY:true}),
+            )?;
+            return Ok(());
+        }
     }
     for (folder, files) in replacements {
         crate::ports::confine(&rt.scope, fs, folder)?;
@@ -281,12 +358,19 @@ fn publish(
         };
         replace_folder(
             rt,
-            &session.guard,
+            guard,
             parent,
             Path::new(name),
             &files,
             Path::new(DISPLACED),
-            |_, plan| {
+            |staged, plan| {
+                if let Some(dotagents) = &ready.dotagents {
+                    let post = fingerprint_path(fs, staged)?;
+                    store.patch_inverse(guard,&ready.id,serde_json::json!({
+                        "dotagents_saved_entries": dotagents.entries,
+                        "post_fingerprint": post.as_ref().map(crate::identity::Fingerprint::bare_hex)
+                    }))?;
+                }
                 check(folder)?;
                 // The installer's time predates our writes. Date the primary
                 // copy after staging its files, before a user can edit them.
@@ -310,23 +394,28 @@ fn publish(
             },
         )?;
     }
-    // Use the same guarded, single-row merge as Undo, in the other direction.
-    row.expected = row.previous;
-    row.previous = next;
-    LockRowUndo::apply(std::slice::from_ref(&row), &session.guard, fs, &rt.scope).map_err(|e| {
-        CoreError::new(
-            ErrorCode::Incomplete,
-            format!(
-                "{} was updated, but its lock entry could not be saved. Undo is available. {e}",
-                req.skill.0
-            ),
-        )
-        .at(&row.path)
-    })?;
-    if let Some(lock) = &mut ready.lock_undo {
-        lock.expected = row.previous;
+    for write in writes {
+        write.write(rt)?;
     }
-    ready.settings.keep(rt, ctx, session)
+    if let Some(mut row) = ready.lock_undo.clone() {
+        // Use the same guarded, single-row merge as Undo, in the other direction.
+        row.expected = row.previous;
+        row.previous = next;
+        LockRowUndo::apply(std::slice::from_ref(&row), guard, fs, &rt.scope).map_err(|e| {
+            CoreError::new(
+                ErrorCode::Incomplete,
+                format!(
+                    "{} was updated, but its lock entry could not be saved. Undo is available. {e}",
+                    req.skill.0
+                ),
+            )
+            .at(&row.path)
+        })?;
+        if let Some(lock) = &mut ready.lock_undo {
+            lock.expected = row.previous;
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct Exchange {

@@ -421,7 +421,8 @@ set -eu
 cd "$HOME/.agents"
 case " $* " in *" install "*) ;; *) exit 1 ;; esac
 ref=$(sed -n 's/^ref = "\(.*\)"$/\1/p' agents.toml)
-git -C "$HOME/upstream" show "$ref:skills/deploy/SKILL.md" > skills/deploy/SKILL.md
+mkdir -p skills/deploy
+git -C "$(dirname "$0")/../upstream" show "$ref:skills/deploy/SKILL.md" > skills/deploy/SKILL.md
 printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_commit = "%s"\nresolved_path = "skills/deploy"\n' "$ref" > agents.lock
 "#;
     for (name, content) in [("npx", install), ("node", "#!/bin/sh\necho v22.20.0\n")] {
@@ -2745,8 +2746,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         assert_eq!(row["latest_commit"], "current");
     }
 
-    // dotagents updates `beside` with `shared`, so the printed command works
-    // only when it names both.
+    // The suggested command should select just the outdated skill.
     for tool in ["node", "npx"] {
         std::fs::write(home.join(tool), "#!/bin/sh\necho v20.0.0\n").unwrap();
         std::fs::set_permissions(home.join(tool), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2765,6 +2765,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
     args.extend(["--dry-run", "--overwrite-edits"]);
     let plan = headless::cli_request(&home, &args, &env, false);
     let steps = plan["data"]["steps"].as_array().unwrap();
+    assert!(steps.iter().all(|step| step["skill"] == "shared"));
     assert!(
         steps
             .iter()

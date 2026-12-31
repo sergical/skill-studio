@@ -30,7 +30,7 @@
 //! `SkillsSh` runs the installer against the backup in a temporary home.
 //! Only the folders the user already had and the installer’s lock row can
 //! reach the live installation, after a second comparison with the backup.
-//! `Dotagents` still installs in place.
+//! `Dotagents` uses the same stage with only the selected declarations.
 //!
 //! Both tools write the source's files whole, so the manual or automatic
 //! setting a person chose is written into the new files right after
@@ -43,25 +43,14 @@
 //! entry's `path`. The skill is already declared as a `[[skills]]` entry in
 //! the scope's `agents.toml`, so an update sets that entry's `ref` (only
 //! when the caller resolved a newer commit) and runs `install`, which
-//! fetches whatever the entry now names. The journal row backs up the
-//! folder, `agents.toml` and `agents.lock` in one call, so undo puts all
-//! three back together. `install` refreshes every declared entry in that
-//! scope; entries without a `ref` float to their latest commit on any
-//! install - that is dotagents' own rule, not something this op adds.
-//!
-//! Because dotagents has no targeted update, the row also backs up every other
-//! skill, plugin and subagent the install can replace or delete
-//! ([`InstallPaths`]), and records each one's post-write fingerprint
-//! (`secondary_post`) so undo refuses over a later edit. A folder the install
-//! creates is recorded for removal, but not one that it moved there from an
-//! agent's own folder. When such a move filled the place of a skill the
-//! install deleted, undo refuses until the person moves theirs (`moved_in`).
-//! Agent settings that dotagents merges hooks or MCP servers into are outside
-//! this list of skill, plugin and subagent installs.
+//! fetches whatever the entry now names. Only the selected shared folder,
+//! lock entry and any updated pin leave the stage.
 
+mod dotagents;
+use dotagents::DotagentsPlan;
 mod staged;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::dto::{InstallMethod, UpdateAllItem, UpdateAllOutcome, UpdateOutcome, UpdateRequest};
@@ -78,7 +67,7 @@ use crate::ports::{
     ExclusiveGuard, FileKind, MutationSession, OpContext, PlanStatus, Runtime, ScopeFs,
 };
 
-/// The `npx` argv `update_via_cli` hands the spawner, and the process cwd to
+/// The `npx` argv the staged installer hands the spawner, and the process cwd to
 /// run it in: skills.sh from `skill_lifecycle.rs`'s `skills_sh_update_args`
 /// (`npx skills update <name> [--global]`), dotagents as `npx -y
 /// @sentry/dotagents [--project] install` - never `add`, see the module doc.
@@ -130,463 +119,6 @@ fn update_cli_args_and_cwd(
 /// there from an agent's own folder.
 const MOVED_IN: &str = "moved_in";
 
-/// What a `Dotagents` update decided before its journal row exists.
-struct DotagentsPlan {
-    /// `agents.toml`, or the file its link resolves to, so undo restores the
-    /// real file and the link survives.
-    config: PathBuf,
-    /// `agents.lock`, or the file its link resolves to.
-    lock: PathBuf,
-    /// The folder holding `agents.toml` and `agents.lock`, before link resolution.
-    dir: PathBuf,
-    /// Named entries and locked wildcard members that the same install refreshes.
-    declared: Vec<String>,
-    /// Shared folders that a park or split deliberately removed.
-    folders_to_keep_absent: Vec<PathBuf>,
-    /// `agents.toml` as read, written back when the install fails.
-    original_config: String,
-    /// `agents.toml` and `agents.lock` as they were when the folders this
-    /// install rewrites were listed.
-    files_when_listed: DotagentsFiles,
-    /// The edited `agents.toml` text to write once the row is recorded;
-    /// `None` when no new ref is pinned.
-    edited_config: Option<String>,
-}
-
-/// Reads the declarations that select `req.skill`. For a named entry,
-/// a request with `ref_pin` sets that entry's `ref`
-/// with `toml_edit`, so comments and formatting survive. Writes nothing:
-/// `update` calls this before `backup_paths`, so a refusal leaves no
-/// journal row.
-fn plan_dotagents_update(
-    rt: &Runtime,
-    fs: &dyn ScopeFs,
-    req: &UpdateRequest,
-) -> Result<DotagentsPlan, CoreError> {
-    let project = match &req.scope {
-        RootScope::Global => None,
-        RootScope::Project(project) => Some(project.0.as_path()),
-    };
-    let dir = crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project);
-    let config = crate::ports::resolve_config_link(fs, &dir.join("agents.toml"))?;
-    let text = match fs.read_capped(&config, crate::dotagents_ledger::DOTAGENTS_FILE_MAX_BYTES) {
-        Ok(bytes) => String::from_utf8(bytes).map_err(|e| {
-            CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!("{} is not valid UTF-8: {e}", config.display()),
-            )
-            .at(&config)
-        })?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                format!(
-                    "{} does not exist; there is nothing to update",
-                    config.display()
-                ),
-            )
-            .at(&config))
-        }
-        Err(e) => return Err(CoreError::io(&config, e)),
-    };
-    let mut doc = text.parse::<toml_edit::DocumentMut>().map_err(|e| {
-        CoreError::new(
-            ErrorCode::InvalidRequest,
-            format!("Invalid TOML: {}", e.message()),
-        )
-        .at(&config)
-    })?;
-    let mut declared: Vec<String> = doc
-        .get("skills")
-        .and_then(toml_edit::Item::as_array_of_tables)
-        .into_iter()
-        .flatten()
-        .filter_map(|row| row.get("name").and_then(toml_edit::Item::as_str))
-        .map(str::to_string)
-        .collect();
-    if declared.iter().any(|name| name == "*") {
-        declared.retain(|name| name != "*");
-        let wildcard_skills = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?
-            .into_iter()
-            .filter(|row| row.supplied_by_wildcard && !row.has_manifest_row);
-        declared.extend(wildcard_skills.map(|row| row.name));
-    }
-    if !declared.contains(&req.skill.0) {
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            format!(
-                "{} has no [[skills]] entry for {}; dotagents install would not update it",
-                config.display(),
-                req.skill.0
-            ),
-        )
-        .at(&config));
-    }
-    let edited_config = if let Some(commit) = &req.ref_pin {
-        let entry = doc
-            .get_mut("skills")
-            .and_then(toml_edit::Item::as_array_of_tables_mut)
-            .and_then(|rows| {
-                rows.iter_mut().find(|row| {
-                    row.get("name").and_then(toml_edit::Item::as_str) == Some(req.skill.0.as_str())
-                })
-            })
-            .ok_or_else(|| {
-                CoreError::new(
-                    ErrorCode::InvalidRequest,
-                    format!(
-                        "A separate pin for {} needs a named dotagents declaration",
-                        req.skill.0
-                    ),
-                )
-                .at(&config)
-            })?;
-        entry["ref"] = toml_edit::value(commit.as_str());
-        Some(doc.to_string())
-    } else {
-        None
-    };
-    Ok(DotagentsPlan {
-        config,
-        lock: crate::ports::resolve_config_link(fs, &dir.join("agents.lock"))?,
-        dir,
-        declared,
-        folders_to_keep_absent: Vec::new(),
-        files_when_listed: read_dotagents_files(rt, &req.scope),
-        original_config: text,
-        edited_config,
-    })
-}
-
-/// Every path besides the updated skill's own folder that one `dotagents
-/// install` of a scope can replace or delete. The backup, the check for a
-/// change since the person confirmed and the check for local edits all read
-/// this one list.
-#[derive(Default)]
-pub(crate) struct InstallPaths {
-    /// Skill folders under the Universal root.
-    skills: Vec<PathBuf>,
-    /// Files and bundles dotagents generates, by path and display name.
-    pub(crate) generated: BTreeMap<PathBuf, String>,
-}
-
-impl InstallPaths {
-    fn all(&self) -> impl Iterator<Item = &PathBuf> {
-        self.skills.iter().chain(self.generated.keys())
-    }
-
-    /// Compare skills with Git and generated files with the last install.
-    /// Ignore Finder and Python caches only inside installed plugin bundles.
-    pub(crate) fn hash(&self, fs: &dyn ScopeFs, path: &Path) -> Option<String> {
-        if self.generated.contains_key(path) {
-            let hashes = crate::events::fingerprint_path_with(fs, path, is_bundle(path)).ok()??;
-            return Some(
-                hashes
-                    .installed
-                    .unwrap_or(hashes.exact)
-                    .bare_hex()
-                    .to_owned(),
-            );
-        }
-        crate::tree_hash::tree_hash_ignoring_junk(fs, path).ok()
-    }
-}
-
-fn is_bundle(path: &Path) -> bool {
-    path.parent().is_some_and(|p| p.ends_with("plugins"))
-}
-
-/// dotagents 3.5.0 replaces declared bundles and removes dropped ones from
-/// the lock. For Grok and subagents it also prunes marked entries on disk,
-/// even after their lock rows are gone. Unmarked files belong to the person.
-fn dotagents_install_paths(
-    fs: &dyn ScopeFs,
-    plan: &DotagentsPlan,
-    universal_root: &Path,
-    destination: &Path,
-) -> Result<InstallPaths, CoreError> {
-    let agents = universal_root.parent().unwrap_or(universal_root);
-    let base = agents.parent().unwrap_or(agents);
-    let manifest: toml::Table = toml::from_str(&plan.original_config)
-        .map_err(|e| CoreError::new(ErrorCode::InvalidRequest, e.message()))?;
-    let lock =
-        crate::dotagents_ledger::read_toml::<toml::Table>(fs, &plan.lock)?.unwrap_or_default();
-    let array = |key: &str| {
-        manifest
-            .get(key)
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-    };
-    let enabled = |id: &str| array("agents").any(|value| value.as_str() == Some(id));
-    let names = |key: &str| {
-        let declared = array(key).filter_map(|row| row.get("name")?.as_str());
-        let locked = lock
-            .get(key)
-            .and_then(toml::Value::as_table)
-            .into_iter()
-            .flat_map(|t| t.keys().map(String::as_str));
-        declared
-            .chain(locked)
-            .filter(|name| is_plain_name(name))
-            .map(str::to_owned)
-            .collect::<BTreeSet<_>>()
-    };
-    let entries = |dir: &Path| match fs.read_dir(dir) {
-        Ok(entries) => Ok(entries),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(e) => Err(CoreError::io(dir, e)),
-    };
-    let absent = |path: &Path| {
-        fs.symlink_metadata(path)
-            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-    };
-    let mut generated = BTreeMap::new();
-    let plugins = names("plugins");
-    for (dir, grok) in [
-        (agents.join("plugins"), false),
-        (base.join(".grok/plugins"), true),
-    ] {
-        let mut bundles = plugins.clone();
-        if grok {
-            bundles.extend(
-                entries(&dir)?
-                    .into_iter()
-                    .filter(|e| e.kind == FileKind::Dir)
-                    .map(|e| e.name),
-            );
-        }
-        for name in bundles {
-            let folder = dir.join(&name);
-            if !absent(&folder.join(".dotagents-managed"))
-                || (absent(&folder) && (!grok || enabled("grok")))
-            {
-                generated.insert(folder, format!("the plugin {name}"));
-            }
-        }
-    }
-    // dotagents prunes a removed plugin's OpenCode data even when OpenCode
-    // is disabled. Active plugins keep their data, regardless of the lock.
-    const DATA_MARKER: &[u8] =
-        b"Generated by dotagents. Plugin runtime data; removed when the plugin is uninstalled.\n";
-    let data = agents.join("plugin-data");
-    for entry in entries(&data)? {
-        if entry.kind != FileKind::Dir
-            || array("plugins")
-                .any(|row| row.get("name").and_then(toml::Value::as_str) == Some(&entry.name))
-        {
-            continue;
-        }
-        let folder = data.join(&entry.name);
-        if fs
-            .read_capped(&folder.join(".dotagents-managed"), DATA_MARKER.len() as u64)
-            .is_ok_and(|bytes| bytes == DATA_MARKER)
-        {
-            generated.insert(folder, format!("the data for plugin {}", entry.name));
-        }
-    }
-    // A marketplace and its ownership marker are written and pruned together.
-    for (id, dir) in [
-        ("codex", agents.join("plugins")),
-        ("claude", plan.dir.join(".claude-plugin")),
-        ("cursor", plan.dir.join(".cursor-plugin")),
-        ("copilot", plan.dir.join(".github/plugin")),
-    ] {
-        let file = dir.join("marketplace.json");
-        let marker = dir.join("marketplace.json.dotagents-managed");
-        if !absent(&marker) || (!plugins.is_empty() && enabled(id) && absent(&file)) {
-            let label = format!("the {id} plugin list");
-            generated.insert(file, label.clone());
-            generated.insert(marker, label);
-        }
-    }
-    let opencode = if plan.dir == base {
-        ".opencode/agents"
-    } else {
-        ".config/opencode/agents"
-    };
-    let subagents = names("subagents");
-    for (id, dir, ext) in [
-        ("", agents.join("agents"), "md"),
-        ("claude", base.join(".claude/agents"), "md"),
-        ("cursor", base.join(".cursor/agents"), "md"),
-        ("opencode", base.join(opencode), "md"),
-        ("codex", base.join(".codex/agents"), "toml"),
-    ] {
-        if !id.is_empty() && !enabled(id) {
-            continue;
-        }
-        let mut files = subagents.clone();
-        let suffix = format!(".{ext}");
-        for entry in entries(&dir)?
-            .into_iter()
-            .filter(|e| e.kind == FileKind::File)
-        {
-            if let Some(name) = entry.name.strip_suffix(&suffix) {
-                files.insert(name.to_owned());
-            }
-        }
-        for name in files {
-            let path = dir.join(format!("{name}{suffix}"));
-            if fs
-                .read_capped(&path, crate::ops::SKILL_MD_MAX_BYTES)
-                .map_or(true, |text| {
-                    String::from_utf8_lossy(&text).lines().take(2).any(|line| {
-                        line.trim_start_matches('\u{feff}')
-                            == "# Generated by dotagents. Edit agents.toml instead."
-                    })
-                })
-            {
-                generated.insert(path, format!("the subagent {name}"));
-            }
-        }
-    }
-    let skills = names("skills")
-        .into_iter()
-        .filter(|name| name != "*")
-        .map(|name| universal_root.join(name))
-        .filter(|folder| folder != destination)
-        .collect();
-    Ok(InstallPaths { skills, generated })
-}
-
-fn is_plain_name(name: &str) -> bool {
-    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\'])
-}
-
-/// A missing folder alone is not evidence of a split. Walk this skill's
-/// history back to the last change to this particular shared path.
-fn shared_folder_was_split(
-    fs: &dyn ScopeFs,
-    session: &MutationSession,
-    skill: SkillName,
-    folder: &Path,
-) -> Result<bool, CoreError> {
-    let mut filter = crate::events::EventFilter {
-        skill: Some(skill),
-        limit: 32,
-        after: None,
-    };
-    // The folder is absent, so compare its parent when the recorded home or
-    // project used another spelling (such as /tmp and /private/tmp on macOS).
-    let canonical_parent = folder.parent().and_then(|p| fs.canonicalize(p).ok());
-    loop {
-        let rows = session.store.list(&filter)?;
-        for row in &rows {
-            if row.status != EventStatus::Done || row.reverted_by.is_some() {
-                continue;
-            }
-            let field = match row.kind() {
-                Some(EventKind::Split | EventKind::Remove) => "from",
-                Some(EventKind::Install | EventKind::Update) => "destination",
-                _ => continue,
-            };
-            let Some(recorded) = row.payload[field].as_str().map(Path::new) else {
-                continue;
-            };
-            let same_folder = recorded == folder
-                || (recorded.file_name() == folder.file_name()
-                    && recorded
-                        .parent()
-                        .and_then(|p| fs.canonicalize(p).ok())
-                        .is_some_and(|parent| Some(&parent) == canonical_parent.as_ref()));
-            if same_folder {
-                return Ok(row.kind() == Some(EventKind::Split));
-            }
-        }
-        if rows.len() < filter.limit as usize {
-            return Ok(false);
-        }
-        filter.after = rows.last().map(|row| row.id.clone());
-    }
-}
-
-/// Removes copies the scope-wide install recreated for parked or split skills.
-fn remove_recreated_shared_folders(
-    rt: &Runtime,
-    session: &MutationSession,
-    folders: &[PathBuf],
-) -> Result<(), CoreError> {
-    for folder in folders {
-        match rt.ports.fs.symlink_metadata(folder) {
-            Ok(_) => {
-                let trash = crate::park_move::move_to_trash(rt, session, folder)?;
-                crate::park_move::remove_trash(rt, session, &trash);
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(CoreError::io(folder, error)),
-        }
-    }
-    Ok(())
-}
-
-/// Names of the skill-shaped entries directly under `universal_root`.
-fn skill_folder_names(fs: &dyn ScopeFs, universal_root: &Path) -> Result<Vec<String>, CoreError> {
-    let entries = match fs.read_dir(universal_root) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-        Err(e) => return Err(CoreError::io(universal_root, e)),
-    };
-    Ok(entries
-        .into_iter()
-        .filter(crate::ports::is_skill_shaped_entry)
-        .map(|entry| entry.name)
-        .collect())
-}
-
-/// A path the update backed up, with its fingerprint after the write.
-type AfterWrite = (
-    PathBuf,
-    Result<Option<crate::identity::Fingerprint>, CoreError>,
-);
-
-/// The skills in the agents' own folders that `dotagents install` may move to
-/// the shared one: it empties such a folder and puts a link in its place.
-/// These are all the folders of dotagents 3.5.0 (`dist/targets/definitions`
-/// and `skill-symlinks.js`). Codex, `OpenCode`, Pi and VS Code have none there.
-fn own_skills_dotagents_may_move(
-    rt: &Runtime,
-    scope: &RootScope,
-    plan: &DotagentsPlan,
-    universal_root: &Path,
-) -> Vec<PathBuf> {
-    let fs = rt.ports.fs.as_ref();
-    let base = ops_install::scope_root(rt, scope);
-    // Claude Code and Cursor.
-    let mut agents = vec![base.join(".claude")];
-    if *scope == RootScope::Global {
-        agents.push(rt.scope.copilot_home());
-        // Antigravity.
-        agents.push(base.join(".gemini/config"));
-    } else {
-        let config = plan.original_config.parse::<toml_edit::DocumentMut>();
-        let config = config.unwrap_or_default();
-        let named = config
-            .get("symlinks")
-            .and_then(|symlinks| symlinks.get("targets")?.as_array());
-        let named = named.into_iter().flatten().filter_map(|name| name.as_str());
-        agents.extend(named.map(|name| base.join(name)));
-    }
-    let mut skills = Vec::new();
-    for folder in agents.iter().map(|agent| agent.join("skills")) {
-        let names = skill_folder_names(fs, &folder).unwrap_or_default();
-        skills.extend(names.iter().map(|name| folder.join(name)));
-    }
-    skills.retain(|skill| is_own_skill(fs, skill, universal_root));
-    skills
-}
-
-/// Whether `skill` is in an agent's folder, and neither it nor that folder is
-/// a link into the shared one.
-fn is_own_skill(fs: &dyn ScopeFs, skill: &Path, universal_root: &Path) -> bool {
-    let shared = fs.canonicalize(universal_root).unwrap_or_default();
-    let outside = |path: &Path| {
-        fs.canonicalize(path)
-            .is_ok_and(|real| !real.starts_with(&shared))
-    };
-    outside(skill) && skill.parent().is_some_and(outside)
-}
-
 /// Refuses an undo, also with force, while a skill that the update moved in
 /// (see [`MOVED_IN`]) is still where undo would put the old one back.
 pub(crate) fn refuse_undo_over_a_moved_in_skill(
@@ -607,50 +139,6 @@ pub(crate) fn refuse_undo_over_a_moved_in_skill(
         }
     }
     Ok(())
-}
-
-/// Patches the update row's inverse with what only the finished install can
-/// say: each secondary path's post-write fingerprint (undo refuses when one
-/// was edited since), and each folder the install created, which undo
-/// removes. `is_new` is false for a folder that was there before, and for one
-/// that dotagents moved there from an agent's own folder: undo must never
-/// delete what the person wrote.
-fn record_dotagents_side_effects(
-    session: &mut MutationSession,
-    fs: &dyn ScopeFs,
-    id: &crate::identity::EventId,
-    universal_root: &Path,
-    (secondary_post, plugin_hashes): (&[AfterWrite], BTreeMap<PathBuf, String>),
-    is_new: impl Fn(&Path) -> bool,
-    changed: impl Fn(&PathBuf, &Option<crate::identity::Fingerprint>) -> bool,
-) -> Result<(), CoreError> {
-    let mut created = Vec::new();
-    for name in skill_folder_names(fs, universal_root).unwrap_or_default() {
-        let folder = universal_root.join(&name);
-        if secondary_post.iter().any(|(path, _)| *path == folder) || !is_new(&folder) {
-            continue;
-        }
-        let fingerprint = fingerprint_path(fs, &folder);
-        created.push((folder, fingerprint));
-    }
-    let rewritten = secondary_post
-        .iter()
-        .filter(|(folder, after)| after.as_ref().map_or(true, |after| changed(folder, after)));
-    let also_changed: Vec<_> = rewritten
-        .chain(&created)
-        .filter_map(|(folder, _)| folder.file_name()?.to_str())
-        .collect();
-    let mut patch = crate::events::with_created_paths(
-        crate::events::with_secondary_post(serde_json::json!({}), secondary_post),
-        &created,
-    );
-    if !plugin_hashes.is_empty() {
-        patch["plugin_hashes"] = serde_json::json!(plugin_hashes);
-    }
-    if !also_changed.is_empty() {
-        patch[crate::events::ALSO_CHANGED] = also_changed.into();
-    }
-    session.store.patch_inverse(&session.guard, id, patch)
 }
 
 /// The `<command> failed: <detail>` error for a non-zero CLI exit: the last
@@ -821,35 +309,6 @@ fn validate_cli_request(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreErr
         req.method,
         crate::install_tools::change_cwd(rt, &req.scope),
     )
-}
-
-/// Updates the dotagents scope in place.
-fn update_via_cli(
-    rt: &Runtime,
-    ctx: &OpContext,
-    req: &UpdateRequest,
-    destination: &Path,
-) -> Result<(), CoreError> {
-    let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
-        CoreError::new(
-            ErrorCode::Unsupported,
-            "this host build has no process spawner; dotagents/skills.sh updates are not available",
-        )
-    })?;
-    let (args, cwd) =
-        update_cli_args_and_cwd(req.method, std::slice::from_ref(&req.skill), &req.scope);
-    let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
-    let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-    if output.timed_out || output.status != Some(0) {
-        return Err(cli_failure("dotagents install", &output));
-    }
-    if rt.ports.fs.symlink_metadata(destination).is_err() {
-        return Err(
-            CoreError::new(ErrorCode::Io, "the CLI removed the expected destination")
-                .at(destination),
-        );
-    }
-    Ok(())
 }
 
 struct UpdatedCopy {
@@ -1060,22 +519,9 @@ fn update_write(
     let id = &prepared.id;
     let destination = prepared.destination.as_path();
     let universal_root = prepared.universal_root.as_path();
-    let dotagents = prepared.dotagents.as_ref();
-    let others = &prepared.others;
-    let settings = &prepared.settings;
     let copy_registry = prepared.copy_registry.take();
-    let fs = rt.ports.fs.as_ref();
-    // The folders are listed and compared once more at the last moment
-    // before they are replaced: the backup took time, and it does not hold
-    // an edit saved since.
-    let refuse_changed = || {
-        refuse_changed_folders(
-            rt,
-            req,
-            &replaced_folders(rt, req, destination, others),
-            others,
-        )
-    };
+    let refuse_changed =
+        || refuse_changed_folders(rt, req, &replaced_folders(rt, req, destination));
     match req.method {
         InstallMethod::Copy => {
             let updated = update_copy(
@@ -1095,61 +541,9 @@ fn update_write(
             })?;
             write_copy_registry(session, id, rt, req, destination, read, updated)
         }
-        InstallMethod::SkillsSh => {
+        InstallMethod::SkillsSh | InstallMethod::Dotagents => {
             refuse_changed()?;
             staged::run(rt, ctx, session, &mut [(req, prepared)], from_source)?.remove(0)
-        }
-        InstallMethod::Dotagents => {
-            refuse_changed()?;
-            if let Some(plan) = dotagents {
-                // The install reads these files again. If they changed, it
-                // rewrites folders that were neither listed nor backed up.
-                if req.expected_folders.is_some()
-                    && read_dotagents_files(rt, &req.scope) != plan.files_when_listed
-                {
-                    return Err(CoreError::new(
-                        ErrorCode::StaleProposal,
-                        format!(
-                            "{} was left as it is: agents.toml or agents.lock changed while the update was being prepared",
-                            req.skill.0
-                        ),
-                    )
-                    .at(&plan.config));
-                }
-                if let Some(text) = &plan.edited_config {
-                    // `plan.config` is already the file a link resolves to,
-                    // so a linked `agents.toml` keeps its link.
-                    let scoped = crate::ports::confine_write_through(&rt.scope, fs, &plan.config)?;
-                    fs.write_atomic(&session.guard, &scoped, text.as_bytes())
-                        .map_err(|e| CoreError::io(&plan.config, e))?;
-                }
-            }
-            let refreshed = update_via_cli(rt, ctx, req, destination);
-            // Install can recreate a folder even when a later dependency fails.
-            let refreshed = if let Some(plan) = dotagents {
-                remove_recreated_shared_folders(rt, session, &plan.folders_to_keep_absent)
-                    .and(refreshed)
-            } else {
-                refreshed
-            };
-            let kept = settings.keep(rt, ctx, session);
-            let refreshed = refreshed.and(kept);
-            if let Err(e) = refreshed {
-                if let Some(plan) = dotagents.filter(|p| p.edited_config.is_some()) {
-                    // Best effort: the original error is the one to report.
-                    let _ = crate::ports::confine_write_through(&rt.scope, fs, &plan.config).map(
-                        |scoped| {
-                            fs.write_atomic(
-                                &session.guard,
-                                &scoped,
-                                plan.original_config.as_bytes(),
-                            )
-                        },
-                    );
-                }
-                return Err(e);
-            }
-            Ok(())
         }
     }
 }
@@ -1162,7 +556,7 @@ pub fn update(
     ctx: &OpContext,
     req: &UpdateRequest,
 ) -> Result<UpdateOutcome, CoreError> {
-    update_then_release(rt, ctx, req, None, &mut |_| {})
+    update_then_release(rt, ctx, req, None, &mut || {})
 }
 
 /// [`update`] for a `SkillsSh` skill, installing it from `from_source`
@@ -1176,63 +570,33 @@ pub(crate) fn update_from_source(
     req: &UpdateRequest,
     from_source: &str,
 ) -> Result<UpdateOutcome, CoreError> {
-    update_then_release(rt, ctx, req, Some(from_source), &mut |_| {})
+    update_then_release(rt, ctx, req, Some(from_source), &mut || {})
 }
 
-/// A point inside [`update_body`] where the lease is held, for
-/// [`update_all`] to see the scope exactly as this update does.
-enum UpdateStage<'a> {
-    /// `agents.toml` was read and checked; nothing is written yet.
-    DotagentsPlanned(&'a DotagentsPlan),
-    /// The write just returned; nothing else has run since.
-    ToolReturned,
-    /// The update succeeded and its row is done; the lease is not released yet.
-    Written,
-}
-
-/// [`update`], calling `on_stage` at each [`UpdateStage`].
 fn update_then_release(
     rt: &Runtime,
     ctx: &OpContext,
     req: &UpdateRequest,
     from_source: Option<&str>,
-    on_stage: &mut dyn FnMut(UpdateStage<'_>),
+    on_written: &mut dyn FnMut(),
 ) -> Result<UpdateOutcome, CoreError> {
     rt.run(Operation::Update, ctx, || {
         refuse_parked(rt, req)?;
-        update_body(rt, ctx, req, from_source, on_stage)
+        update_body(rt, ctx, req, from_source, on_written)
     })
 }
 
-/// Every path an update of `req` replaces, as it is on disk now:
-/// `destination`; for a CLI method, the skill's real folder in an agent's
-/// skills folder of the scope (the CLI rewrites a copy it made there, while
-/// a link there shows `destination`'s own files), in each agent Skill Studio
-/// knows or, for `SkillsSh`, each folder the skills CLI writes; and for
-/// `Dotagents`, `others`, since one `dotagents install` rewrites everything
-/// its scope declares.
-fn replaced_folders(
-    rt: &Runtime,
-    req: &UpdateRequest,
-    destination: &Path,
-    others: &InstallPaths,
-) -> Vec<PathBuf> {
+/// Only skills.sh also updates independent copies.
+fn replaced_folders(rt: &Runtime, req: &UpdateRequest, destination: &Path) -> Vec<PathBuf> {
     let mut folders = vec![destination.to_path_buf()];
-    if req.method != InstallMethod::Copy {
+    if req.method == InstallMethod::SkillsSh {
         let fs = rt.ports.fs.as_ref();
-        let entries: Vec<PathBuf> = if req.method == InstallMethod::SkillsSh {
-            crate::skills_cli_agents::cli_update_targets(
-                fs,
-                &rt.scope,
-                &req.scope,
-                &crate::ops_remove::cli_sanitize_name(&req.skill.0),
-            )
-        } else {
-            crate::ops::harness_own_skill_roots(rt, &req.scope)
-                .into_iter()
-                .map(|dir| dir.join(&req.skill.0))
-                .collect()
-        };
+        let entries = crate::skills_cli_agents::cli_update_targets(
+            fs,
+            &rt.scope,
+            &req.scope,
+            &crate::ops_remove::cli_sanitize_name(&req.skill.0),
+        );
         let shared = fs.canonicalize(destination).ok();
         for entry in entries {
             let is_real_folder = fs
@@ -1245,71 +609,12 @@ fn replaced_folders(
             }
         }
     }
-    for other in others.all() {
-        if !folders.contains(other) {
-            folders.push(other.clone());
-        }
-    }
     folders
 }
 
-/// The folders and files an update of `req` replaces, for a caller that shows them to
-/// the user before the update and sends them back as
-/// [`UpdateRequest::expected_folders`]. Reads only. A `Dotagents` request
-/// whose `agents.toml` cannot be read names its own folders alone; the
-/// update then fails on that file.
+/// The folders the caller shows before confirming the update.
 pub fn update_replaced_folders(rt: &Runtime, req: &UpdateRequest) -> Vec<PathBuf> {
-    replaced_by_update(rt, req).0
-}
-
-/// [`update_replaced_folders`], and which of them one `dotagents install`
-/// writes besides the skill itself.
-pub(crate) fn replaced_by_update(
-    rt: &Runtime,
-    req: &UpdateRequest,
-) -> (Vec<PathBuf>, InstallPaths) {
-    let fs = rt.ports.fs.as_ref();
-    let universal_root = ops_install::scope_root(rt, &req.scope).join(UNIVERSAL_ROOT_RELATIVE);
-    let destination = universal_root.join(&req.skill.0);
-    let others = match req.method {
-        InstallMethod::Dotagents => plan_dotagents_update(rt, fs, req)
-            .and_then(|plan| dotagents_install_paths(fs, &plan, &universal_root, &destination))
-            .unwrap_or_default(),
-        InstallMethod::Copy | InstallMethod::SkillsSh => InstallPaths::default(),
-    };
-    let folders = replaced_folders(rt, req, &destination, &others);
-    (folders, others)
-}
-
-/// The other skills whose shared copies are among `folders`, a result of
-/// [`update_replaced_folders`] in `scope`: one `dotagents install` rewrites
-/// them too. Only skills that an update can name: not one with a `path:`
-/// source or one that is not installed yet.
-pub(crate) fn sibling_names(rt: &Runtime, scope: &RootScope, folders: &[PathBuf]) -> Vec<String> {
-    // The skill's own shared copy is always first.
-    let Some((shared, others)) = folders.split_first() else {
-        return Vec::new();
-    };
-    let mut names: Vec<String> = others
-        .iter()
-        .filter(|folder| folder.parent() == shared.parent())
-        .filter_map(|folder| Some(folder.file_name()?.to_str()?.to_owned()))
-        .collect();
-    if !names.is_empty() {
-        let project = match scope {
-            RootScope::Global => None,
-            RootScope::Project(project) => Some(project.0.as_path()),
-        };
-        let dir = crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project);
-        let ledger = crate::dotagents_ledger::read_dotagents_ledger(rt.ports.fs.as_ref(), &dir)
-            .unwrap_or_default();
-        names.retain(|name| {
-            ledger
-                .iter()
-                .any(|row| row.name == *name && !row.is_local_path())
-        });
-    }
-    names
+    replaced_folders(rt, req, &shared_root(rt, &req.scope).join(&req.skill.0))
 }
 
 /// Refuses when a folder this update replaces is not what the caller saw:
@@ -1322,7 +627,6 @@ fn refuse_changed_folders(
     rt: &Runtime,
     req: &UpdateRequest,
     replaced: &[PathBuf],
-    others: &InstallPaths,
 ) -> Result<(), CoreError> {
     let Some(expected) = &req.expected_folders else {
         return Ok(());
@@ -1330,7 +634,7 @@ fn refuse_changed_folders(
     let fs = rt.ports.fs.as_ref();
     for folder in replaced {
         let seen = expected.iter().find(|seen| seen.path == *folder);
-        let now = others.hash(fs, folder);
+        let now = crate::tree_hash::tree_hash_ignoring_junk(fs, folder).ok();
         let absent = fs
             .symlink_metadata(folder)
             .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
@@ -1363,9 +667,9 @@ fn record_batch_writes(
     if req.expected_folders.is_none() {
         return;
     }
-    let (folders, others) = replaced_by_update(rt, req);
+    let folders = update_replaced_folders(rt, req);
     for folder in folders {
-        if let Some(hash) = others.hash(rt.ports.fs.as_ref(), &folder) {
+        if let Ok(hash) = crate::tree_hash::tree_hash_ignoring_junk(rt.ports.fs.as_ref(), &folder) {
             batch_wrote.insert(folder, hash);
         }
     }
@@ -1479,7 +783,7 @@ fn update_body(
     ctx: &OpContext,
     req: &UpdateRequest,
     from_source: Option<&str>,
-    on_stage: &mut dyn FnMut(UpdateStage<'_>),
+    on_written: &mut dyn FnMut(),
 ) -> Result<UpdateOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
@@ -1491,13 +795,12 @@ fn update_body(
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
 
     let step_start = clock.monotonic();
-    let mut prepared = prepare_update(rt, &mut session, req, from_source, on_stage)?;
+    let mut prepared = prepare_update(rt, &mut session, req, from_source)?;
     let written = update_write(rt, ctx, &mut session, req, from_source, &mut prepared);
     if written.is_ok() {
-        on_stage(UpdateStage::ToolReturned);
+        on_written();
     }
     let outcome = finish_update(rt, &mut session, req, prepared, written)?;
-    on_stage(UpdateStage::Written);
     session.finish(rt, ctx);
     let write_step = crate::timing::step(clock, "write", step_start);
     ctx.record_timing(crate::timing::op_timing(
@@ -1513,7 +816,7 @@ fn update_body(
 /// first write.
 struct PreparedUpdate {
     manifest: crate::events::BackupManifest,
-    /// skills.sh exchanges handed to the journal, in backup order.
+    /// Installer exchanges handed to the journal, in backup order.
     exchanges: Vec<staged::Exchange>,
     id: EventId,
     universal_root: PathBuf,
@@ -1521,13 +824,8 @@ struct PreparedUpdate {
     tree_hash_before: String,
     lock_undo: Option<crate::lock_file::LockRowUndo>,
     backup_targets: Vec<PathBuf>,
-    folders_before: Vec<String>,
-    /// See [`own_skills_dotagents_may_move`].
-    may_move: Vec<PathBuf>,
     copy_registry: Option<CopyRegistryRead>,
     dotagents: Option<DotagentsPlan>,
-    /// What else a `Dotagents` install rewrites.
-    others: InstallPaths,
     /// The manual or automatic setting of each folder it replaces.
     settings: SettingsBeforeUpdate,
     /// The fingerprint of each of `backup_targets` before the write.
@@ -1544,7 +842,6 @@ fn prepare_update(
     session: &mut MutationSession,
     req: &UpdateRequest,
     from_source: Option<&str>,
-    on_stage: &mut dyn FnMut(UpdateStage<'_>),
 ) -> Result<PreparedUpdate, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let universal_root = shared_root(rt, &req.scope);
@@ -1571,8 +868,8 @@ fn prepare_update(
         let (skill, scope) = (&req.skill.0, &req.scope);
         let listed =
             crate::reported_sources::update_skipped(rt, &session.fresh, req.method, skill, scope);
-        if let Some((own, _)) = listed {
-            return Err(crate::reported_sources::update_refused(own).at(&destination));
+        if listed.is_some() {
+            return Err(crate::reported_sources::update_refused().at(&destination));
         }
     }
 
@@ -1586,24 +883,10 @@ fn prepare_update(
         InstallMethod::Copy => Some(read_copy_registry(rt, fs, &req.scope)?),
         InstallMethod::Dotagents | InstallMethod::SkillsSh => None,
     };
-    // Same ordering for `Dotagents`: `agents.toml` is read, checked and
-    // edited in memory here, so a missing entry fails before any row.
-    let mut dotagents = match req.method {
-        InstallMethod::Dotagents => Some(plan_dotagents_update(rt, fs, req)?),
-        InstallMethod::Copy | InstallMethod::SkillsSh => None,
-    };
-    if let Some(plan) = &dotagents {
-        on_stage(UpdateStage::DotagentsPlanned(plan));
-    }
-
+    let dotagents = (req.method == InstallMethod::Dotagents)
+        .then(|| DotagentsPlan::read(rt, req))
+        .transpose()?;
     let id = rt.ports.ids.next_event_id();
-    // The row goes down before the first write, same as install's own F7 -
-    // this time the backup captures the real tree already on disk (never
-    // "absent": `update` refuses above when nothing is there yet), which is
-    // what the crash-window test and `ops::restore_event` undo against. The
-    // destination stays first: its entry is the row's primary path, and
-    // `restore_event` puts every other entry - `Dotagents`' `agents.toml`
-    // and `agents.lock` - back beside it.
     let lock_undo = if req.method == InstallMethod::SkillsSh {
         Some(crate::lock_file::LockRowUndo::before_write(
             fs,
@@ -1614,42 +897,10 @@ fn prepare_update(
     } else {
         None
     };
-    let mut backup_targets = vec![destination.clone()];
-    let mut folders_before = Vec::new();
-    let mut may_move = Vec::new();
-    let mut others = InstallPaths::default();
-    if let Some(plan) = &mut dotagents {
-        backup_targets.push(plan.config.clone());
-        backup_targets.push(plan.lock.clone());
-        others = dotagents_install_paths(fs, plan, &universal_root, &destination)?;
-        for folder in &others.skills {
-            let Some(name) = folder.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            let skill = SkillName(name.to_owned());
-            if has_no_shared_copy(rt, &skill, &req.scope)
-                && (is_parked(rt, &skill, &req.scope)
-                    || shared_folder_was_split(fs, session, skill, folder)?)
-            {
-                plan.folders_to_keep_absent.push(folder.clone());
-            }
-        }
-        backup_targets.extend(others.all().cloned());
-        folders_before = skill_folder_names(fs, &universal_root)?;
-        may_move = own_skills_dotagents_may_move(rt, &req.scope, plan, &universal_root);
-    }
-    let mut replaced = replaced_folders(rt, req, &destination, &others);
-    // Before the backup row, so a refusal writes nothing.
-    refuse_changed_folders(rt, req, &replaced, &others)?;
+    let backup_targets = replaced_folders(rt, req, &destination);
+    refuse_changed_folders(rt, req, &backup_targets)?;
     let lock_row = lock_undo.as_ref().and_then(|lock| lock.previous.as_ref());
-    // Only a skill has a setting to keep.
-    replaced.retain(|path| !others.generated.contains_key(path));
-    let settings = SettingsBeforeUpdate::read(rt, req, lock_row, &replaced);
-    for folder in replaced {
-        if !backup_targets.contains(&folder) {
-            backup_targets.push(folder);
-        }
-    }
+    let settings = SettingsBeforeUpdate::read(rt, req, lock_row, &backup_targets);
     let manifest = session
         .store
         .backup_paths(&session.guard, &id, &backup_targets)?;
@@ -1691,13 +942,7 @@ fn prepare_update(
         backup_dir: Some(manifest.backup_dir.clone()),
     };
     session.store.record(&session.guard, &id, &draft)?;
-    let watched = files_the_tool_may_write(
-        rt,
-        req,
-        &universal_root,
-        &backup_targets,
-        dotagents.as_ref(),
-    );
+    let watched = files_the_tool_may_write(rt, req, &backup_targets);
     let files_before = FilesBefore::read(fs, watched);
 
     Ok(PreparedUpdate {
@@ -1708,11 +953,8 @@ fn prepare_update(
         tree_hash_before,
         lock_undo,
         backup_targets,
-        folders_before,
-        may_move,
         copy_registry,
         dotagents,
-        others,
         settings,
         backed_up: manifest
             .entries
@@ -1729,26 +971,20 @@ fn prepare_update(
 fn files_the_tool_may_write(
     rt: &Runtime,
     req: &UpdateRequest,
-    universal_root: &Path,
     backup_targets: &[PathBuf],
-    dotagents: Option<&DotagentsPlan>,
 ) -> Vec<(PathBuf, Look)> {
     let agent_folders = crate::ops::harness_own_skill_roots(rt, &req.scope).into_iter();
-    let look = |path: &PathBuf| match dotagents {
-        // `dotagents install` writes this file before it writes anything in
-        // an agent's own folders, such as its settings, links and skills. So
-        // a run that did not write it touched none of them.
-        Some(plan) if *path == plan.lock => Look::AnyWrite,
-        // A swap can put the same bytes there, and then the registry changes.
-        None if req.method == InstallMethod::Copy => Look::AnyWrite,
-        _ => Look::Tree,
+    let look = if req.method == InstallMethod::Copy {
+        Look::AnyWrite
+    } else {
+        Look::Tree
     };
     let mut watched: Vec<_> = backup_targets
         .iter()
-        .map(|path| (path.clone(), look(path)))
+        .map(|path| (path.clone(), look))
         .collect();
     match req.method {
-        InstallMethod::Copy => {}
+        InstallMethod::Copy | InstallMethod::Dotagents => {}
         InstallMethod::SkillsSh => {
             let name = crate::ops_remove::cli_sanitize_name(&req.skill.0);
             let fs = rt.ports.fs.as_ref();
@@ -1756,26 +992,6 @@ fn files_the_tool_may_write(
                 crate::skills_cli_agents::cli_update_targets(fs, &rt.scope, &req.scope, &name);
             let known = agent_folders.map(|folder| folder.join(&req.skill.0));
             watched.extend(written.into_iter().chain(known).map(|p| (p, Look::Names)));
-        }
-        InstallMethod::Dotagents => {
-            watched.push((universal_root.to_path_buf(), Look::Names));
-            // A `*` source can bring a skill of any name, so the install can
-            // write over each folder there, also one that it never installed.
-            let others = rt.ports.fs.read_dir(universal_root).unwrap_or_default();
-            let others = others
-                .into_iter()
-                .filter(|entry| entry.kind == FileKind::Dir);
-            watched.extend(
-                others
-                    .map(|entry| universal_root.join(entry.name))
-                    .filter(|folder| !backup_targets.contains(folder))
-                    .map(|folder| (folder, Look::AnyWrite)),
-            );
-            watched.extend(agent_folders.map(|folder| (folder, Look::Names)));
-            // Plugins and subagents, which it writes before `agents.lock`.
-            for name in ["plugins", "agents"] {
-                watched.push((universal_root.with_file_name(name), Look::AnyWrite));
-            }
         }
     }
     watched
@@ -1796,50 +1012,21 @@ fn finish_update(
     let PreparedUpdate {
         exchanges,
         id,
-        universal_root,
         destination,
         tree_hash_before,
         lock_undo,
         backup_targets,
-        folders_before,
-        may_move,
-        dotagents,
-        others,
         backed_up,
         files_before,
         ..
     } = prepared;
     let published = exchanges.len();
-    let mut moved_from = may_move;
-    moved_from.retain(|skill| !is_own_skill(fs, skill, &universal_root));
-    let mut moved_in: Vec<PathBuf> = moved_from
-        .iter()
-        .filter_map(|skill| Some(universal_root.join(skill.file_name()?)))
-        .collect();
-    if let Some(plan) = &dotagents {
-        let locked = crate::dotagents_ledger::read_dotagents_ledger(fs, &plan.dir);
-        let locked = locked.unwrap_or_default();
-        moved_in.retain(|folder| {
-            fs.symlink_metadata(folder).is_ok()
-                && !locked.iter().any(|row| folder.ends_with(&row.name))
-        });
-    }
-    let destination_moved_in = moved_in.contains(&destination);
-    let written = if written.is_ok() && destination_moved_in {
-        Err(CoreError::new(
-            ErrorCode::Io,
-            "dotagents deleted this skill, because its source no longer has it, and moved your own skill of the same name there",
-        )
-        .at(&destination))
-    } else {
-        written
-    };
     let failed = match written {
         Ok(()) => None,
         Err(e) => {
             // A failed download or refusal cannot have written a live file.
             // Any edits since the backup are the user's, never ours to undo.
-            let staged_only = req.method == InstallMethod::SkillsSh && published == 0;
+            let staged_only = req.method != InstallMethod::Copy && published == 0;
             let replaced = published > 0
                 || !staged_only
                     && e.code != ErrorCode::StaleProposal
@@ -1869,63 +1056,7 @@ fn finish_update(
             Some(e)
         }
     };
-    if let Some(plan) = &dotagents {
-        // A path that now leads into the shared folder is no copy any more.
-        let kept = |path: &&PathBuf| !moved_from.contains(path);
-        let mut plugin_hashes = BTreeMap::new();
-        let secondary_post: Vec<AfterWrite> = backup_targets[1..]
-            .iter()
-            .filter(kept)
-            .map(|path| {
-                let after = if moved_in.contains(path) {
-                    // What dotagents left there itself is nothing.
-                    Ok(None)
-                } else if others.skills.contains(path)
-                    && !plan.declared.iter().any(|name| path.ends_with(name))
-                    && fs.symlink_metadata(path).is_ok()
-                {
-                    // dotagents only deletes a skill that `agents.toml` no
-                    // longer has, so a change to it is the person's.
-                    Ok(backed_up.get(path).cloned().flatten())
-                } else if others.generated.contains_key(path) && is_bundle(path) {
-                    crate::events::fingerprint_path_with(fs, path, true).map(|item| {
-                        item.map(|hashes| {
-                            if let Some(hash) = hashes.installed {
-                                plugin_hashes.insert(path.clone(), hash.bare_hex().to_owned());
-                            }
-                            hashes.exact
-                        })
-                    })
-                } else {
-                    fingerprint_path(fs, path)
-                };
-                (path.clone(), after)
-            })
-            .collect();
-        // The install already wrote, so the row must still finish for Undo to find it.
-        let _ = record_dotagents_side_effects(
-            session,
-            fs,
-            &id,
-            &universal_root,
-            (&secondary_post, plugin_hashes),
-            |folder| {
-                let was_there = |name: &String| folder.ends_with(name);
-                !folders_before.iter().any(was_there) && !moved_in.iter().any(|new| new == folder)
-            },
-            |folder, after| others.skills.contains(folder) && backed_up.get(folder) != Some(after),
-        );
-        if !moved_from.is_empty() {
-            let restored: Vec<_> = backup_targets.iter().filter(kept).collect();
-            let mut refused = moved_in;
-            refused.retain(|folder| backup_targets.contains(folder));
-            let _ = session.store.patch_inverse(
-                &session.guard,
-                &id,
-                serde_json::json!({ "restore_paths": restored, MOVED_IN: refused }),
-            );
-        }
-    } else if let agent_copies @ [_, ..] = &backup_targets[1..] {
+    if let agent_copies @ [_, ..] = &backup_targets[1..] {
         // If a later copy changed between exchanges, Undo must never
         // replace it with its older backup.
         if published > 0 && published < backup_targets.len() {
@@ -1946,11 +1077,7 @@ fn finish_update(
         );
     }
     let tree_hash_after = crate::tree_hash::tree_hash(fs, &destination);
-    let post_fingerprint = if destination_moved_in {
-        Ok(None)
-    } else {
-        fingerprint_path(fs, &destination)
-    };
+    let post_fingerprint = fingerprint_path(fs, &destination);
     // Record the row we published. Reading it afresh here would attribute
     // a concurrent edit to the update and let Undo erase it.
     let lock_result = lock_undo
@@ -2423,143 +1550,14 @@ pub(crate) fn update_all_with_request_index(
     })
 }
 
-/// A successful `dotagents install` in one scope, and the tree hashes of the
-/// skills it covered, taken before and right after it ran.
-struct DotagentsBatch {
-    scope: RootScope,
-    event_id: crate::identity::EventId,
-    hashes_before: BTreeMap<SkillName, String>,
-    hashes_after: BTreeMap<SkillName, String>,
-    /// `agents.toml` and `agents.lock` right after the install, so an edit
-    /// to a later skill's source or ref makes it run its own install.
-    files_after: DotagentsFiles,
-}
-
-type DotagentsFiles = [Option<Vec<u8>>; 2];
-
-/// The scope's `agents.toml` and `agents.lock` bytes; `None` for one that is
-/// missing or unreadable.
-fn read_dotagents_files(rt: &Runtime, scope: &RootScope) -> DotagentsFiles {
-    let fs = rt.ports.fs.as_ref();
-    let project = match scope {
-        RootScope::Global => None,
-        RootScope::Project(project) => Some(project.0.as_path()),
-    };
-    let dir = crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project);
-    ["agents.toml", "agents.lock"].map(|name| {
-        let path = crate::ports::resolve_config_link(fs, &dir.join(name)).ok()?;
-        fs.read_capped(&path, crate::dotagents_ledger::DOTAGENTS_FILE_MAX_BYTES)
-            .ok()
-    })
-}
-
-impl DotagentsBatch {
-    /// The batch that covers `req`, when the skill's folder, `agents.toml` and
-    /// `agents.lock` are still exactly what the install left. Anything that
-    /// wrote them since (a restore, another app) makes `req` run its own
-    /// install instead.
-    fn covering<'a>(
-        installed: &'a [DotagentsBatch],
-        rt: &Runtime,
-        req: &UpdateRequest,
-    ) -> Option<&'a DotagentsBatch> {
-        if req.method != InstallMethod::Dotagents || req.ref_pin.is_some() {
-            return None;
-        }
-        let batch = installed.iter().find(|batch| batch.scope == req.scope)?;
-        let after = batch.hashes_after.get(&req.skill)?;
-        if read_dotagents_files(rt, &req.scope) != batch.files_after {
-            return None;
-        }
-        let destination = ops_install::scope_root(rt, &req.scope)
-            .join(UNIVERSAL_ROOT_RELATIVE)
-            .join(&req.skill.0);
-        let now = crate::tree_hash::tree_hash(rt.ports.fs.as_ref(), &destination).ok()?;
-        (now == *after).then_some(batch)
-    }
-}
-
-/// The covered outcome for `req`, checked under the scope's exclusive lease
-/// so no other update can change the folder or `agents.toml` mid-check;
-/// `None` when `req` must run its own update.
-fn cover_under_lease(
-    installed: &[DotagentsBatch],
-    rt: &Runtime,
-    req: &UpdateRequest,
-) -> Option<Result<UpdateOutcome, CoreError>> {
-    if !installed.iter().any(|batch| batch.scope == req.scope) {
-        return None;
-    }
-    let _guard = crate::ports::acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).ok()?;
-    let batch = DotagentsBatch::covering(installed, rt, req)?;
-    Some(refuse_parked(rt, req).map(|()| covered_by_install(req, batch, rt)))
-}
-
-/// Re-hashes each skill in `before` after the install, leaving out any whose
-/// folder is gone or unreadable so it runs on its own.
-fn hash_after_install(
-    rt: &Runtime,
-    scope: &RootScope,
-    before: &BTreeMap<SkillName, String>,
-) -> BTreeMap<SkillName, String> {
-    let root = ops_install::scope_root(rt, scope).join(UNIVERSAL_ROOT_RELATIVE);
-    before
-        .keys()
-        .filter_map(|skill| {
-            let hash = crate::tree_hash::tree_hash(rt.ports.fs.as_ref(), &root.join(&skill.0));
-            Some((skill.clone(), hash.ok()?))
-        })
-        .collect()
-}
-
-/// Hashes the destination of each later un-pinned dotagents request in
-/// `scope` that the running install covers: declared in `agents.toml` and
-/// passing the checks a single `update` runs. A skill whose hash fails is
-/// left out, so it runs on its own.
-fn hash_later_dotagents(
-    rt: &Runtime,
-    later: &[UpdateRequest],
-    scope: &RootScope,
-    declared: &[String],
-) -> BTreeMap<SkillName, String> {
-    let root = ops_install::scope_root(rt, scope).join(UNIVERSAL_ROOT_RELATIVE);
-    later
-        .iter()
-        .filter(|req| {
-            req.method == InstallMethod::Dotagents
-                && req.ref_pin.is_none()
-                && req.scope == *scope
-                && declared.contains(&req.skill.0)
-                && validate_cli_request(rt, req).is_ok()
-        })
-        .filter_map(|req| {
-            let hash = crate::tree_hash::tree_hash(rt.ports.fs.as_ref(), &root.join(&req.skill.0));
-            Some((req.skill.clone(), hash.ok()?))
-        })
-        .collect()
-}
-
-/// The outcome for a skill an earlier install in `batch` already refreshed.
-fn covered_by_install(req: &UpdateRequest, batch: &DotagentsBatch, rt: &Runtime) -> UpdateOutcome {
-    UpdateOutcome {
-        event_id: batch.event_id.clone(),
-        skill: req.skill.clone(),
-        tree_hash_before: batch.hashes_before[&req.skill].clone(),
-        tree_hash_after: batch.hashes_after[&req.skill].clone(),
-        deployment_path: ops_install::scope_root(rt, &req.scope)
-            .join(UNIVERSAL_ROOT_RELATIVE)
-            .join(&req.skill.0),
-    }
-}
-
-/// How many requests from `start` share one `npx skills update` (#687):
-/// consecutive `SkillsSh` requests with no ref pin, in `start`'s scope, with
-/// distinct names. Only consecutive ones, so batching never reorders
-/// requests that may write the same paths.
-fn skills_sh_run(requests: &[UpdateRequest], start: usize) -> usize {
-    let batchable =
-        |req: &UpdateRequest| req.method == InstallMethod::SkillsSh && req.ref_pin.is_none();
+/// Group consecutive requests to the same installer without reordering writes.
+fn installer_run(requests: &[UpdateRequest], start: usize) -> usize {
     let first = &requests[start];
+    let batchable = |req: &UpdateRequest| {
+        req.method == first.method
+            && (req.method == InstallMethod::Dotagents
+                || req.method == InstallMethod::SkillsSh && req.ref_pin.is_none())
+    };
     if !batchable(first) {
         return 0;
     }
@@ -2574,10 +1572,10 @@ fn skills_sh_run(requests: &[UpdateRequest], start: usize) -> usize {
     len
 }
 
-/// [`update_skills_sh_group`] for one run from [`skills_sh_run`], one result
+/// [`update_installer_group`] for one run from [`installer_run`], one result
 /// per request. A failure before any row, such as a busy lease, is each
 /// request's result.
-fn update_skills_sh_run(
+fn update_installer_run(
     rt: &Runtime,
     ctx: &OpContext,
     run: &[UpdateRequest],
@@ -2587,19 +1585,19 @@ fn update_skills_sh_run(
     // Each skill files its own `Operation::Update` record in a single
     // update; the run files one for the call it shares.
     match rt.run(Operation::Update, ctx, || {
-        update_skills_sh_group(rt, ctx, &batch, on_tool_returned)
+        update_installer_group(rt, ctx, &batch, on_tool_returned)
     }) {
         Ok(outcomes) => outcomes,
         Err(e) => run.iter().map(|_| Err(e.for_each_item())).collect(),
     }
 }
 
-/// One scope's `SkillsSh` updates under one lease: each skill is checked
+/// One scope's updates under one lease: each skill is checked
 /// and recorded (backup and lock row) first, then one CLI call updates them
 /// all, then each skill is checked and finished on its own, so each keeps
 /// its own undo. A failed call fails every row, as a failed single update
 /// does.
-fn update_skills_sh_group(
+fn update_installer_group(
     rt: &Runtime,
     ctx: &OpContext,
     batch: &[&UpdateRequest],
@@ -2620,8 +1618,8 @@ fn update_skills_sh_group(
         batch.iter().map(|_| None).collect();
     let mut prepared: Vec<(usize, PreparedUpdate)> = Vec::new();
     for (index, req) in batch.iter().enumerate() {
-        let ready = refuse_parked(rt, req)
-            .and_then(|()| prepare_update(rt, &mut session, req, None, &mut |_| {}));
+        let ready =
+            refuse_parked(rt, req).and_then(|()| prepare_update(rt, &mut session, req, None));
         match ready {
             Ok(ready) => prepared.push((index, ready)),
             Err(e) => results[index] = Some(Err(e)),
@@ -2631,13 +1629,8 @@ fn update_skills_sh_group(
     // time, and a skill's backup does not hold an edit saved since.
     let mut ready = Vec::with_capacity(prepared.len());
     for (index, prepared_skill) in prepared {
-        let listed_now = replaced_folders(
-            rt,
-            batch[index],
-            &prepared_skill.destination,
-            &prepared_skill.others,
-        );
-        match refuse_changed_folders(rt, batch[index], &listed_now, &prepared_skill.others) {
+        let listed_now = replaced_folders(rt, batch[index], &prepared_skill.destination);
+        match refuse_changed_folders(rt, batch[index], &listed_now) {
             Ok(()) => ready.push((index, prepared_skill)),
             Err(changed) => {
                 results[index] = Some(finish_update(
@@ -2655,7 +1648,7 @@ fn update_skills_sh_group(
             .iter_mut()
             .map(|(index, p)| (batch[*index], p))
             .collect();
-        let writes = staged::run(rt, ctx, &session, &mut items, None)
+        let writes = staged::run(rt, ctx, &mut session, &mut items, None)
             .unwrap_or_else(|e| items.iter().map(|_| Err(e.for_each_item())).collect());
         for ((index, prepared), result) in ready.into_iter().zip(writes) {
             let req = batch[index];
@@ -2696,25 +1689,15 @@ fn update_all_body(
     let start = clock.monotonic();
     let mut items = Vec::with_capacity(requests.len());
     let mut errors = BTreeMap::new();
-    // One `dotagents install` refreshes every declared skill in its scope, and
-    // that update's journal row already backs up their folders. Later
-    // requests the install covered reuse its row instead of installing again.
-    let mut installed: Vec<DotagentsBatch> = Vec::new();
     let mut not_run = Vec::new();
     let mut batched: Vec<Option<Result<UpdateOutcome, CoreError>>> =
         requests.iter().map(|_| None).collect();
-    // What this batch's own updates left in the folders they replaced, so a
-    // later request that also names one of them is not refused over a change
-    // the batch itself made: a dotagents install rewrites every declared
-    // skill of its scope, and `dotagents sync` declares skills.sh skills too.
+    // Two tools may own the same folder in one batch.
     let mut batch_wrote: BTreeMap<PathBuf, String> = BTreeMap::new();
     for (index, original) in requests.iter().enumerate() {
         let req = &*with_batch_writes(original, &batch_wrote);
-        // A run of skills.sh requests starts here: one `npx skills update`
-        // for the whole run, in request order. Its outcomes are reported as
-        // the loop reaches them, before the next run or request starts.
         let run = if batched[index].is_none() && !ctx.cancel.is_cancelled() {
-            skills_sh_run(requests, index)
+            installer_run(requests, index)
         } else {
             0
         };
@@ -2723,70 +1706,25 @@ fn update_all_body(
                 .iter()
                 .map(|member| with_batch_writes(member, &batch_wrote).into_owned())
                 .collect();
-            let outcomes = update_skills_sh_run(rt, ctx, &members, &mut |written| {
+            let outcomes = update_installer_run(rt, ctx, &members, &mut |written| {
                 record_batch_writes(rt, written, &mut batch_wrote);
             });
             for (slot, outcome) in batched[index..index + run].iter_mut().zip(outcomes) {
                 *slot = Some(outcome);
             }
         }
-        let is_dotagents = req.method == InstallMethod::Dotagents;
         let result = if let Some(done) = batched[index].take() {
-            // The batch wrote this scope, so a cached dotagents install no
-            // longer describes it.
-            installed.retain(|batch| batch.scope != req.scope);
             done
-        } else if let Some(covered) = cover_under_lease(&installed, rt, req) {
-            // Already refreshed by a finished install, so cancel must still report it.
-            covered
         } else {
-            // Checked only between requests: a running install is never killed,
-            // because a half-written skill is worse than a slow stop.
             if ctx.cancel.is_cancelled() {
                 not_run.push(req.skill.clone());
                 continue;
             }
-            let mut hashes_before = BTreeMap::new();
-            let mut snapshot = None;
-            let result = update_then_release(rt, ctx, req, None, &mut |stage| match stage {
-                UpdateStage::DotagentsPlanned(plan) => {
-                    hashes_before = hash_later_dotagents(
-                        rt,
-                        &requests[index + 1..],
-                        &req.scope,
-                        &plan.declared,
-                    );
-                }
-                // First thing after the tool returns, under the lease. A
-                // request that reuses this install later writes nothing and
-                // records nothing. A `Copy` update does more work between
-                // its swap and this point, so it records nothing either: a
-                // later request that names its folder is compared with what
-                // the user confirmed, and can only be refused.
-                UpdateStage::ToolReturned if req.method != InstallMethod::Copy => {
+            update_then_release(rt, ctx, req, None, &mut || {
+                if req.method != InstallMethod::Copy {
                     record_batch_writes(rt, req, &mut batch_wrote);
                 }
-                UpdateStage::Written if is_dotagents => {
-                    snapshot = Some((
-                        hash_after_install(rt, &req.scope, &hashes_before),
-                        read_dotagents_files(rt, &req.scope),
-                    ));
-                }
-                UpdateStage::ToolReturned | UpdateStage::Written => {}
-            });
-            // Any other write in the scope (another method, a failed or pinned
-            // install) may have changed what the cached install left behind.
-            installed.retain(|batch| batch.scope != req.scope);
-            if let (Some((hashes_after, files_after)), Ok(outcome)) = (snapshot, &result) {
-                installed.push(DotagentsBatch {
-                    scope: req.scope.clone(),
-                    event_id: outcome.event_id.clone(),
-                    hashes_before,
-                    hashes_after,
-                    files_after,
-                });
-            }
-            result
+            })
         };
         on_outcome(index, &result);
         match result {

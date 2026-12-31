@@ -24,7 +24,7 @@ use crate::identity::{
 use crate::install_targets::UNIVERSAL_TARGET;
 use crate::ops::{OpStatus, Operation, Outcome};
 use crate::pack::{self, git_url, Pack, PackKind, PackRemote, PackSkill, RemoteError, RemoteState};
-use crate::ports::{HistoryAccess, OpContext, Runtime, ScopeFs};
+use crate::ports::{OpContext, Runtime, ScopeFs};
 
 /// Input for `pack_add`.
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
@@ -177,7 +177,6 @@ pub struct PackStep {
     #[schemars(extend("x-untrusted" = true))]
     pub conflicts: Vec<String>,
     /// The change that an update recorded and that left this skill as it was.
-    /// One `dotagents install` can still have changed other skills.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unchanged_by: Option<EventId>,
     /// The change that a failed update wrote before it failed.
@@ -195,9 +194,6 @@ pub struct PackActionReport {
     /// Skills left out of `steps` because their source has nothing newer.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub up_to_date: usize,
-    /// Skills that no step names and that dotagents rewrites with them.
-    #[serde(skip)]
-    pub others_refreshed: usize,
     /// The sentence that names each commit pin in `agents.toml` the update
     /// moves, also in `summary`. Empty when it moves none.
     #[serde(skip)]
@@ -410,7 +406,6 @@ fn pack_update_with_limit(
         let mut steps = Vec::new();
         let mut owners = Vec::new();
         let mut forks = Vec::new();
-        let mut refreshed: BTreeSet<String> = BTreeSet::new();
         for pack in &report.packs {
             for skill in pack.skills.iter().filter(|skill| wanted(&skill.name)) {
                 // One whose source gave no answer is updated, and one missing
@@ -427,7 +422,7 @@ fn pack_update_with_limit(
                             pack.git_url.as_deref(),
                         );
                     if listed && !req.all {
-                        return Err(crate::reported_sources::update_refused(true));
+                        return Err(crate::reported_sources::update_refused());
                     }
                     let skip = listed.then(|| crate::reported_sources::UPDATE_SKIPPED.to_string());
                     forks.push(step(pack, skill, PackStepAction::PullUpstream, skip));
@@ -453,22 +448,17 @@ fn pack_update_with_limit(
                         crate::reported_sources::update_skipped(rt, &inventory, method, name, scope)
                     })
                     .flatten();
-                if let (Some((own, _)), false) = (&listed, req.all) {
-                    let mut refused = crate::reported_sources::update_refused(*own);
+                if listed.is_some() && !req.all {
+                    let mut refused = crate::reported_sources::update_refused();
                     if let Some(path) = &skill.path {
                         refused = refused.at(path);
                     }
                     return Err(refused);
                 }
-                let unnamed = listed.map(|(_, why)| why.to_string()).or_else(|| {
-                    let folders = replaced.as_ref()?;
-                    folders.changes_unnamed(&req.skills)
-                });
+                let unnamed = listed.map(str::to_owned);
                 if let (None, Some(folders), false, InstallMethod::Dotagents) =
                     (&unnamed, &replaced, req.overwrite_edits, method)
                 {
-                    // A skill that agents.toml no longer has lists only its own
-                    // folder, so one skill's list can miss another's folders.
                     edit_check.add(rt, &skill.scope, folders)?;
                 }
                 updates.push((pack, skill, method, replaced, unnamed));
@@ -483,7 +473,7 @@ fn pack_update_with_limit(
             let mut overwrites = unnamed;
             if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
                 let of = edits.of(&skill.scope, method);
-                let losses = folders.loses_edits(rt, &skill.name, of, false);
+                let losses = folders.loses_edits(rt, &skill.name, of);
                 overwrites = (!losses.reasons.is_empty()).then(|| losses.reasons.join(". "));
             }
             let skip = match pack.kind {
@@ -510,7 +500,6 @@ fn pack_update_with_limit(
             }
             let mut expected = Vec::new();
             if let (None, Some(folders)) = (&skip, replaced) {
-                refreshed.extend(folders.siblings);
                 expected = folders.seen;
             }
             let mut update = step(pack, skill, PackStepAction::Update, skip);
@@ -547,18 +536,6 @@ fn pack_update_with_limit(
                 }
             }
         }
-        for skill in steps
-            .iter()
-            .map(|step| &step.skill)
-            .chain(up_to_date.iter().copied())
-        {
-            refreshed.remove(skill);
-        }
-        let installed = steps
-            .iter()
-            .zip(&owners)
-            .any(|(step, owner)| owner.method == InstallMethod::Dotagents && step.worked());
-        // A failed update puts `agents.toml` back.
         moved_pins.retain(|(step, _)| req.dry_run || steps[*step].worked());
         steps.extend(forks);
         let conflicts: usize = steps
@@ -577,19 +554,6 @@ fn pack_update_with_limit(
             let count = pack::plural(up_to_date.len(), skill);
             let are = if up_to_date.len() == 1 { "is" } else { "are" };
             let _ = write!(report.summary, " {count} {are} up to date.");
-        }
-        if (req.dry_run || installed) && !refreshed.is_empty() {
-            report.others_refreshed = refreshed.len();
-            let count = pack::plural(refreshed.len(), "other skill");
-            let can = if req.dry_run {
-                "can change"
-            } else {
-                "may have changed"
-            };
-            let _ = write!(
-                report.summary,
-                " dotagents updates all its skills at once, so {count} {can} too."
-            );
         }
         if conflicts > 0 {
             let count = pack::plural(conflicts, "conflict");
@@ -644,7 +608,7 @@ pub fn update_losses(
     let edits = KnownEdits::after_recording(rt, ctx, scopes, edit_check)?;
     let losses = replaced.into_iter().map(|(request, folders)| {
         let of = edits.of(&request.scope, request.method);
-        let Losses { reasons, found } = folders.loses_edits(rt, &request.skill.0, of, true);
+        let Losses { reasons, found } = folders.loses_edits(rt, &request.skill.0, of);
         UpdateLosses {
             folders: folders.seen,
             reasons,
@@ -751,16 +715,9 @@ struct ReplacedFolders {
     shared: PathBuf,
     /// Real folders of the same skill in agents' own skill folders.
     copies: Vec<PathBuf>,
-    /// The skills that one `dotagents install` rewrites with it, and that an
-    /// update can name.
-    siblings: Vec<String>,
-    /// Installed plugin bundles and generated subagents, by path.
-    generated: BTreeMap<PathBuf, String>,
 }
 
 impl ReplacedFolders {
-    /// `hashes` keeps each folder's hash: every dotagents skill of a scope
-    /// replaces the same folders.
     fn of(
         rt: &Runtime,
         name: &str,
@@ -786,15 +743,14 @@ impl ReplacedFolders {
         request: &UpdateRequest,
         hashes: &mut BTreeMap<PathBuf, Option<String>>,
     ) -> Self {
-        let (folders, others) = crate::ops_update::replaced_by_update(rt, request);
-        let siblings = crate::ops_update::sibling_names(rt, &request.scope, &folders);
+        let folders = crate::ops_update::update_replaced_folders(rt, request);
         let fs = rt.ports.fs.as_ref();
         let seen = folders
             .iter()
             .filter_map(|path| {
                 let hash = hashes
                     .entry(path.clone())
-                    .or_insert_with(|| others.hash(fs, path));
+                    .or_insert_with(|| crate::tree_hash::tree_hash_ignoring_junk(fs, path).ok());
                 Some(ExpectedFolder {
                     path: path.clone(),
                     tree_hash: hash.clone()?,
@@ -805,16 +761,11 @@ impl ReplacedFolders {
         // The shared copy is always first.
         let shared = folders.next().unwrap_or_default();
         let root = shared.parent();
-        let copies = folders
-            .filter(|folder| folder.parent() != root)
-            .filter(|folder| !others.generated.contains_key(folder))
-            .collect();
+        let copies = folders.filter(|folder| folder.parent() != root).collect();
         Self {
             seen,
             shared,
             copies,
-            siblings,
-            generated: others.generated,
         }
     }
 
@@ -827,19 +778,15 @@ impl ReplacedFolders {
             .filter_map(|folder| Some((folder.path.file_name()?.to_str()?, folder)))
     }
 
-    /// Every reason this update would lose edits: in the skill itself, in the
-    /// skills, plugins and subagents that the same `dotagents install` rewrites, or in the
-    /// agents' own copies that are not what the shared one is. `name_all` names every skill,
-    /// also this one, so all skills of one install give the same reason.
+    /// Check the selected skill and any independent copies the installer replaces.
     fn loses_edits<'a>(
         &self,
         rt: &Runtime,
         skill: &str,
         of: impl Fn(&str) -> Option<&'a Edits>,
-        name_all: bool,
     ) -> Losses {
         let mut losses = Losses::default();
-        let mut own = match of(skill) {
+        let own = match of(skill) {
             Some(Edits::Found) => {
                 losses.found = true;
                 Some(EDITED.to_string())
@@ -849,57 +796,6 @@ impl ReplacedFolders {
             }
             None => None,
         };
-        let mut found = Vec::new();
-        let mut not_checked: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-        let listed = |name: &str| name_all || name != skill;
-        let skills = self.shared_skills().map(|(name, _)| name);
-        let generated: BTreeSet<_> = self.generated.values().map(String::as_str).collect();
-        for sibling in skills
-            .filter(|name| listed(name))
-            .chain(generated.iter().copied())
-        {
-            match of(sibling) {
-                Some(Edits::Found) => found.push(sibling),
-                Some(Edits::NotChecked(why)) => {
-                    not_checked.entry(why).or_default().push(sibling);
-                }
-                None => {}
-            }
-        }
-        // The names, when any is another skill. A list with this skill in it
-        // says its own reason too.
-        let mut list = |mut names: Vec<&str>| {
-            if !names.iter().any(|name| *name != skill) {
-                return None;
-            }
-            if names.contains(&skill) {
-                own = None;
-            }
-            if !name_all {
-                return Some(first_five(&names));
-            }
-            names.sort_unstable();
-            Some(names.join(", "))
-        };
-        // An outside install can refresh a local plugin without changing the lock.
-        let changes = if found.iter().any(|name| generated.contains(name)) {
-            "changes"
-        } else {
-            "the local edits"
-        };
-        if let Some(names) = list(found) {
-            losses.reasons.push(format!(
-                "dotagents updates all its skills at once, and that would overwrite {changes} in {names}"
-            ));
-            losses.found = true;
-        }
-        for (why, siblings) in not_checked {
-            if let Some(names) = list(siblings) {
-                losses.reasons.push(format!(
-                    "dotagents updates all its skills at once, and {names} could not be checked for local edits: {why}"
-                ));
-            }
-        }
         if let Some(own) = own {
             losses.reasons.insert(0, own);
         }
@@ -944,35 +840,6 @@ impl ReplacedFolders {
             )),
         }
     }
-
-    /// Why an update by name would change skills that `named` leaves out.
-    fn changes_unnamed(&self, named: &[String]) -> Option<String> {
-        if named.is_empty() {
-            return None;
-        }
-        let others: Vec<&str> = self
-            .siblings
-            .iter()
-            .filter(|sibling| !named.contains(sibling))
-            .map(String::as_str)
-            .collect();
-        if others.is_empty() {
-            return None;
-        }
-        Some(format!(
-            "dotagents updates all its skills at once, so this would also change {}; name them too, or update all",
-            first_five(&others)
-        ))
-    }
-}
-
-fn first_five(names: &[&str]) -> String {
-    let (shown, more) = names.split_at(names.len().min(5));
-    let shown = shown.join(", ");
-    match more.len() {
-        0 => shown,
-        more => format!("{shown} and {more} more"),
-    }
 }
 
 /// Whether `folder` holds the files with the tree hash `source`, leaving out
@@ -994,57 +861,7 @@ enum Edits {
 /// One installed skill: its scope, its name, its path in the source, its folder as the plan saw it.
 type InstalledTree = (RootScope, String, String, ExpectedFolder);
 
-/// The last install in this scope that Undo has not reversed. A plugin has
-/// generated manifests and each agent gets a different rendering of a
-/// subagent. Comparing with Git would flag even a fresh install as edited.
-fn last_install(rt: &Runtime, root: &Path) -> Result<BTreeMap<PathBuf, String>, CoreError> {
-    use crate::events::{parse_restore_secondary_post, EventFilter, EventKind};
-    let Some(store) = rt
-        .ports
-        .history
-        .open(&rt.scope, HistoryAccess::ReadIfExists)?
-    else {
-        return Ok(BTreeMap::new());
-    };
-    let mut filter = EventFilter {
-        limit: 32,
-        ..EventFilter::default()
-    };
-    loop {
-        let rows = store.list(&filter)?;
-        for row in &rows {
-            if row.in_effect()
-                && row.kind() == Some(EventKind::Update)
-                && row.payload["method"] == "dotagents"
-                && row.payload["destination"]
-                    .as_str()
-                    .and_then(|p| Path::new(p).parent())
-                    == Some(root)
-            {
-                let Some(inverse) = &row.inverse else {
-                    return Ok(BTreeMap::new());
-                };
-                let mut hashes: BTreeMap<_, _> =
-                    parse_restore_secondary_post(inverse).into_iter().collect();
-                if let Some(plugins) = inverse["plugin_hashes"].as_object() {
-                    for (path, hash) in plugins {
-                        if let Some(hash) = hash.as_str() {
-                            hashes.insert(PathBuf::from(path), hash.to_owned());
-                        }
-                    }
-                }
-                return Ok(hashes);
-            }
-        }
-        if rows.len() < filter.limit as usize {
-            return Ok(BTreeMap::new());
-        }
-        filter.after = rows.last().map(|row| row.id.clone());
-    }
-}
-
-/// Checks skills against their installed commits and generated files against
-/// what the last update left on disk, once per scope.
+/// Checks skills against their installed commits once per scope.
 #[derive(Default)]
 struct EditCheck {
     /// The folders already added.
@@ -1078,41 +895,6 @@ impl EditCheck {
         let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?;
 
         let edits = self.edits.entry(scope.clone()).or_default();
-        if !folders.generated.is_empty() {
-            let previous = last_install(rt, folders.shared.parent().unwrap_or(&folders.shared))?;
-            let lock = crate::ports::resolve_config_link(fs, &dir.join("agents.lock"))?;
-            let same_lock = previous.get(&lock).is_some_and(|saved| {
-                crate::events::fingerprint_path(fs, &lock)
-                    .is_ok_and(|now| now.is_some_and(|hash| hash.bare_hex() == saved))
-            });
-            for folder in &folders.seen {
-                let Some(name) = folders.generated.get(&folder.path) else {
-                    continue;
-                };
-                match previous.get(&folder.path) {
-                    Some(hash) if *hash == folder.tree_hash => {}
-                    Some(_) if !same_lock => {
-                        edits.insert(
-                            name.clone(),
-                            Edits::NotChecked(
-                                "the dotagents lock changed since the last Skill Studio update"
-                                    .into(),
-                            ),
-                        );
-                    }
-                    Some(_) => {
-                        edits.insert(name.clone(), Edits::Found);
-                    }
-                    None => {
-                        edits.entry(name.clone()).or_insert_with(|| {
-                            Edits::NotChecked(
-                                "Skill Studio has no previous install to compare with".into(),
-                            )
-                        });
-                    }
-                }
-            }
-        }
         for (name, folder) in unchecked {
             let Some(row) = ledger.iter().find(|row| row.name == name) else {
                 let why = "dotagents did not install it, and its folder already has files";
@@ -1169,7 +951,7 @@ impl EditCheck {
         Ok(())
     }
 
-    /// Each scope's skills, plugins and subagents with edits or no comparison.
+    /// Each scope's skills with edits or no comparison.
     fn ask_sources(
         self,
         rt: &Runtime,
@@ -1743,7 +1525,9 @@ fn update_by_scope(
                 let step = &mut steps[indexes[index]];
                 step.state = match result {
                     Ok(done) if done.tree_hash_before == done.tree_hash_after => {
-                        step.unchanged_by = Some(done.event_id.clone());
+                        if owners[indexes[index]].method != InstallMethod::Dotagents {
+                            step.unchanged_by = Some(done.event_id.clone());
+                        }
                         PackStepState::Skipped {
                             reason: ALREADY_UP_TO_DATE.to_string(),
                         }
@@ -1808,7 +1592,6 @@ pub(crate) fn action_report(
         dry_run,
         steps,
         up_to_date: 0,
-        others_refreshed: 0,
         moved_pins: String::new(),
         summary,
     }

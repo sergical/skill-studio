@@ -2,8 +2,7 @@
 // Skills Module - skill_local_edits
 // On-demand check behind the "Update will replace your edits" question. The
 // core compares the folders with their source, as a pack update does
-// (`ops::update_losses`): for dotagents also the other skills that one
-// `dotagents install` rewrites, which asks each source once. Run per Update
+// (`ops::update_losses`), asking each source once. Run per Update
 // click, never during the scan, because it hashes every file in each folder.
 //
 // Every verdict also lists the folders the update replaces, with their tree

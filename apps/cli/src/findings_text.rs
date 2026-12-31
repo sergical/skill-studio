@@ -508,23 +508,7 @@ pub(super) fn outdated_text(report: &OutdatedReport, view: &View<'_>) -> String 
             .map(|(name, _)| *name)
             .partition(|name| report.updated_elsewhere.contains_key(*name));
         if !listed.is_empty() {
-            let with: BTreeSet<&String> = listed
-                .iter()
-                .filter_map(|name| report.together.get(*name))
-                .flatten()
-                .filter(|name| !listed.contains(name))
-                .collect();
-            if !with.is_empty() {
-                next = format!(
-                    "\ndotagents updates all its skills at once, so this command names {} more.",
-                    grouped(with.len() as u64)
-                );
-            }
-            let names: Vec<String> = listed
-                .into_iter()
-                .chain(with)
-                .map(|name| shell_word(name))
-                .collect();
+            let names: Vec<String> = listed.into_iter().map(|name| shell_word(name)).collect();
             let update = command(&format!("update {}", names.join(" ")));
             let _ = writeln!(next, "\nUpdate: {update}");
         }

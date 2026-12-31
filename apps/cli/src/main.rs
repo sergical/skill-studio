@@ -563,9 +563,7 @@ enum Command {
     ///
     /// Works for skills that skills.sh or dotagents installed. Skills with
     /// local edits are skipped. A skill from a source on the list of sources
-    /// reported for malware is not updated. dotagents updates all its skills
-    /// at once, so name all of them or use --all, and one with local edits or
-    /// from such a source holds back the others. To get your files back, run
+    /// reported for malware is not updated. To get your files back, run
     /// the undo command that this prints.
     Update {
         /// Skills to update.
