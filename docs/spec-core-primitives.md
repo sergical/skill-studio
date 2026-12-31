@@ -830,8 +830,7 @@ There are two distinct hashing schemes and PR 8 must not merge them.
 
 `Fingerprint` and the host's `hash_entry` are a per-entry digest with a type
 tag (`L` symlink, `D` directory, `F` file). They answer "is this exact path
-still the bytes the backup recorded". `tests/fingerprint_parity.rs` pins the
-second scheme only; the first has no parity test today and gains one in PR 8.
+still the bytes the backup recorded".
 
 ### 13.3 New core dependencies
 
