@@ -287,8 +287,13 @@ static FOLDER_VARIABLES_FROM_LOGIN_SHELL: AtomicBool = AtomicBool::new(false);
 /// login shell: the same answer that gives `PATH`, so no second shell starts.
 /// For the desktop app only. The CLI and the MCP server are started by a
 /// shell and never call this.
+///
+/// The shell starts now, on its own thread: the app needs [`data_root`] to
+/// open its history before the window loads, and should wait for the shell
+/// as little as it can.
 pub fn fill_folder_variables_from_login_shell() {
     FOLDER_VARIABLES_FROM_LOGIN_SHELL.store(true, Ordering::Relaxed);
+    std::thread::spawn(shell_environment);
 }
 
 fn login_shell_folder_variables() -> &'static [(&'static str, PathBuf)] {
@@ -311,6 +316,24 @@ pub(crate) fn folder_variable(name: &str) -> Option<OsString> {
             .find(|(listed, _)| *listed == name)
             .map(|(_, folder)| folder.clone().into_os_string())
     })
+}
+
+/// Skill Studio's own data folder: the history behind Activity and Undo, the
+/// `leases` locks that keep two writers off one skills folder, and its
+/// caches. `$XDG_DATA_HOME/skill-studio`, else [`default_data_root`], with
+/// the variable read as [`folder_variable`] reads every folder variable. The
+/// CLI, the MCP server and the app all ask here: with a copy of this each,
+/// the app started from the Dock kept a second history and second locks.
+pub fn data_root(home: &Path) -> PathBuf {
+    match folder_variable("XDG_DATA_HOME") {
+        Some(folder) if !folder.is_empty() => PathBuf::from(folder).join("skill-studio"),
+        _ => default_data_root(home),
+    }
+}
+
+/// [`data_root`] when no `XDG_DATA_HOME` is set.
+pub fn default_data_root(home: &Path) -> PathBuf {
+    home.join(".local/share/skill-studio")
 }
 
 /// Gives a child the folder variables [`folder_variable`] answers with, so

@@ -114,16 +114,8 @@ fn project_paths() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
-/// `$XDG_DATA_HOME/skill-studio`, or `~/.local/share/skill-studio` when
-/// `XDG_DATA_HOME` is unset, matching the XDG base directory spec and
-/// `apps/cli/src/scope.rs::data_root`.
+/// Skill Studio's data folder for the machine home: the one the CLI and the
+/// app use too.
 fn data_root() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-        if !xdg.is_empty() {
-            return PathBuf::from(xdg).join("skill-studio");
-        }
-    }
-    dirs::home_dir()
-        .unwrap_or_else(|| PathBuf::from("/"))
-        .join(".local/share/skill-studio")
+    skill_studio_host::data_root(&dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")))
 }

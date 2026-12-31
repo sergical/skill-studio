@@ -19,9 +19,11 @@ use skill_studio_host::telemetry::CommandFailure;
 
 use crate::timing_log::CommandError;
 
-/// `$XDG_DATA_HOME/skill-studio`, or `~/.local/share/skill-studio` when
-/// `XDG_DATA_HOME` is unset, matching the CLI's default so the CLI, MCP, and
-/// desktop read and write the same history database and lease file.
+/// Skill Studio's data folder, the one the CLI and the MCP server use too
+/// (`skill_studio_host::data_root`), so all three read and write the same
+/// history database and take the same leases. An app started from the Dock
+/// lacks the shell's `XDG_DATA_HOME`, so this waits for the login shell's
+/// answer once per launch.
 ///
 /// `pub(crate)` so `write_lease.rs` can root every desktop write's lease
 /// under the same `leases` directory `build_runtime_write` uses for park
@@ -41,20 +43,7 @@ pub(crate) fn data_root() -> PathBuf {
 
 #[cfg(not(test))]
 pub(crate) fn data_root() -> PathBuf {
-    data_root_for(
-        std::env::var("XDG_DATA_HOME").ok().as_deref(),
-        dirs::home_dir(),
-    )
-}
-
-#[cfg(not(test))]
-fn data_root_for(xdg_data_home: Option<&str>, home: Option<PathBuf>) -> PathBuf {
-    match xdg_data_home {
-        Some(xdg) if !xdg.is_empty() => PathBuf::from(xdg).join("skill-studio"),
-        _ => home
-            .unwrap_or_else(|| PathBuf::from("/"))
-            .join(".local/share/skill-studio"),
-    }
+    skill_studio_host::data_root(&dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")))
 }
 
 /// `<data_root>/history/events.sqlite3` - the one `SQLite` file every core

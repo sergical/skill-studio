@@ -1200,6 +1200,14 @@ export async function dataFolderStatus(): Promise<string | null> {
 }
 
 /**
+ * The history folder the app wrote before it shared one history with the `skill-studio` command,
+ * when it holds changes Activity no longer lists. `null` for nearly everyone.
+ */
+export async function olderHistoryFolder(): Promise<string | null> {
+  return callCommand("older_history_folder");
+}
+
+/**
  * Kept files that hold a save Skill Studio moved aside during a change, so the save is not in
  * the live file. Read once at startup.
  */

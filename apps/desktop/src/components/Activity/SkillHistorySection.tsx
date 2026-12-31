@@ -28,7 +28,7 @@ import {
 import { Button } from "@skill-studio/ui";
 import { ClippedTooltip } from "../ui/RichTooltip";
 import { TooltipControl } from "../ui/TooltipControl";
-import { agentDisplayName, formatRelativeTime } from "@skill-studio/lib";
+import { agentDisplayName, formatRelativeTime, homeRelativePath } from "@skill-studio/lib";
 import type { SkillEvent } from "@skill-studio/lib";
 import { useWindowEvent } from "../../hooks/useWindowEvent";
 import { useLoad } from "../../hooks/useLoad";
@@ -311,6 +311,49 @@ function EventRow({ event, onRestored }: { event: SkillEvent; onRestored: () => 
   );
 }
 
+/** localStorage key: the person dismissed the note about the older history folder. */
+const OLDER_HISTORY_DISMISSED_KEY = "older-history-note-dismissed";
+
+function olderHistoryNoteDismissed(): boolean {
+  try {
+    return localStorage.getItem(OLDER_HISTORY_DISMISSED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Says where the changes are that the app recorded in a folder of its own, before it shared one
+ * history with the `skill-studio` command. Nothing moved them, so the note names the folder until
+ * the person dismisses it.
+ */
+function OlderHistoryNote() {
+  const olderHistoryFolder = useAppStore((state) => state.olderHistoryFolder);
+  const [dismissed, setDismissed] = useState(olderHistoryNoteDismissed);
+  const folder = useLoad(dismissed ? null : "older-history-folder", olderHistoryFolder).data;
+  if (dismissed || !folder) return null;
+  const dismiss = () => {
+    try {
+      localStorage.setItem(OLDER_HISTORY_DISMISSED_KEY, "1");
+    } catch {
+      // Without storage the note comes back on the next start.
+    }
+    setDismissed(true);
+  };
+  return (
+    <div className="mb-3 flex items-center gap-3 text-small text-text-secondary">
+      <p className="m-0 min-w-0 flex-1 text-wrap-pretty">
+        Older changes are in <span className="font-mono">{homeRelativePath(folder)}</span>. The app
+        now shares its history with the <span className="font-mono">skill-studio</span> command and
+        your agents.
+      </p>
+      <Button variant="ghost" size="xs" className="-mr-2" onClick={dismiss}>
+        Dismiss
+      </Button>
+    </div>
+  );
+}
+
 /**
  * The Activity view's History section: every event store row, newest first.
  * Fetched on mount and refetched after a successful restore - the backend
@@ -333,6 +376,7 @@ export function SkillHistorySection() {
 
   return (
     <PageSection title="History">
+      <OlderHistoryNote />
       {events === null ? (
         <p className="text-wrap-pretty text-body text-text-tertiary">Loading…</p>
       ) : events.length === 0 ? (
