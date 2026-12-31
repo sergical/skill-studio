@@ -3,6 +3,7 @@
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -248,11 +249,19 @@ struct ShellEnvironment {
     editor: Option<String>,
     folder_variables: Vec<(&'static str, PathBuf)>,
 }
-fn probe_shell_environment(directory: Option<&Path>) -> ShellEnvironment {
+fn probe_shell_environment(server_home: Option<&Path>) -> ShellEnvironment {
     let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".to_string());
     let mut command = login_shell_path_probe(&shell);
-    if let Some(directory) = directory {
-        command.current_dir(directory);
+    if let Some(home) = server_home {
+        command.current_dir(home);
+        // Interactive zsh can take the MCP client's foreground terminal via
+        // /dev/tty even with piped stdio. Start the probe in its own session.
+        // SAFETY: the child only calls async-signal-safe setsid and converts
+        // its errno to an OS error without allocating or taking locks.
+        #[allow(unsafe_code)]
+        unsafe {
+            command.pre_exec(|| rustix::process::setsid().map(|_| ()).map_err(Into::into));
+        }
     }
     let output = run_with_timeout(command, MARKER_END, SHELL_PROBE_TIMEOUT);
     ShellEnvironment {

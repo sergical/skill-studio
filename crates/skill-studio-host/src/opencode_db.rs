@@ -141,9 +141,9 @@ pub(crate) fn table_exists(conn: &Connection, table: &str) -> rusqlite::Result<b
     .map(|found| found.is_some())
 }
 
-/// Reads an environment variable that moves an agent's folders
-/// (`CODEX_HOME`, `XDG_DATA_HOME`, `OPENCODE_DB`, ...): from this process,
-/// or for the desktop app from the login shell (`tools::folder_variable`).
+/// Reads this process's settings first. The desktop app and MCP server can
+/// fill missing folder variables from the login shell. `OPENCODE_DB` names
+/// a file and always comes from this process.
 /// In unit tests it reads nothing outside a `run_with_env_in_child` child, so
 /// the test runner's own variables never send a fixture home to real folders.
 pub(crate) fn agent_env_var(name: &str) -> Option<std::ffi::OsString> {
