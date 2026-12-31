@@ -319,7 +319,7 @@ fn run_restore(
     {
         result = run_owner(rt, ctx, &req.project_path, &req.agents, false, &[]);
     }
-    let failure = result.err().map(|error| error.text());
+    let failure = result.err();
     let lock = crate::lock_file::project_lock_file_path(&req.project_path);
     let after =
         crate::lock_file::read_project_lock_entries::<LockedSkill>(rt.ports.fs.as_ref(), &lock);
@@ -349,12 +349,15 @@ fn run_restore(
                         path,
                         &row.entry,
                     )? {
-                        return Err(CoreError::new(
-                            ErrorCode::ExecutionFailed,
-                            failure
-                                .as_deref()
-                                .unwrap_or("The skills CLI did not restore every planned folder"),
-                        )
+                        // The tool's own failure keeps its code. A run that
+                        // ended well but left a folder out has none.
+                        return Err(match &failure {
+                            Some(error) => CoreError::new(error.code, error.text()),
+                            None => CoreError::new(
+                                ErrorCode::ExecutionFailed,
+                                "The skills CLI did not restore every planned folder",
+                            ),
+                        }
                         .at(path));
                     }
                 }
