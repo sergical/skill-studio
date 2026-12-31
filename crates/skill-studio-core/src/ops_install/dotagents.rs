@@ -4,17 +4,17 @@ use std::path::{Path, PathBuf};
 
 use super::{a_copy_exists, ensure_journal_root, install_files, journal_root, PreparedInstall};
 use crate::dotagents_ledger::{self, read_dotagents_ledger};
-use crate::dotagents_saved_entries::AddPlan;
-use crate::dto::InstallRequest;
+use crate::dotagents_saved_entries::{AddPlan, Replacement, SavedEntries};
+use crate::dto::{InstallLinkMode, InstallMethod, InstallRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::fsops::{RecordedStage, Root};
-use crate::identity::{PlanId, RootScope};
+use crate::identity::{PlanId, RootScope, SkillName};
 use crate::journal::FsJournal;
 use crate::ops_update::{dotagents, staged};
-use crate::ports::{MutationSession, OpContext, PlanStatus, Runtime};
+use crate::ports::{ExclusiveGuard, MutationSession, OpContext, PlanStatus, Runtime};
 
-fn dir(rt: &Runtime, req: &InstallRequest) -> PathBuf {
-    match &req.scope {
+fn dir(rt: &Runtime, scope: &RootScope) -> PathBuf {
+    match scope {
         RootScope::Global => rt.scope.home.lexical.join(".agents"),
         RootScope::Project(project) => project.0.clone(),
     }
@@ -33,41 +33,79 @@ pub(super) fn plan(rt: &Runtime, req: &InstallRequest) -> Result<AddPlan, CoreEr
     }
     AddPlan::read(
         rt,
-        &dir(rt, req),
+        &dir(rt, &req.scope),
         req.scope != RootScope::Global,
         &req.skill.0,
     )
 }
 
-pub(super) fn install(
+#[derive(Clone, Copy)]
+pub(crate) struct Selection<'a> {
+    pub scope: &'a RootScope,
+    pub skill: &'a SkillName,
+    pub source: &'a str,
+    pub destination: &'a Path,
+    pub reference: Option<&'a str>,
+}
+
+pub(crate) struct StagedAdd {
+    pub files: Vec<crate::fsops::StageFile>,
+    entries: SavedEntries,
+    writes: Vec<Replacement>,
+    written: usize,
+}
+
+impl StagedAdd {
+    pub fn publish_entries(&mut self, rt: &Runtime) -> Result<(), CoreError> {
+        for write in &self.writes {
+            write.write(rt)?;
+            self.written += 1;
+        }
+        Ok(())
+    }
+
+    pub fn rollback_entries(&self, rt: &Runtime) -> Result<(), CoreError> {
+        self.entries.undo_published(rt, self.written)
+    }
+}
+
+pub(crate) fn stage(
     rt: &Runtime,
     ctx: &OpContext,
-    session: &mut MutationSession,
-    req: &InstallRequest,
-    ready: &PreparedInstall,
+    guard: &ExclusiveGuard,
+    selection: Selection<'_>,
     initial: &AddPlan,
-) -> Result<(), CoreError> {
+) -> Result<StagedAdd, CoreError> {
+    let Selection {
+        scope,
+        skill,
+        source,
+        destination,
+        reference,
+    } = selection;
     let fs = rt.ports.fs.as_ref();
-    let source = req.source.as_deref().unwrap_or_default();
-    let name = &req.skill.0;
-    let project = req.scope != RootScope::Global;
+    let name = &skill.0;
+    let project = *scope != RootScope::Global;
     let relative = Path::new(if project { "project" } else { "" });
     let mut input = staged::installer_tools();
     dotagents::seed_manifest(
-        &dir(rt, req).join("agents.toml"),
+        &dir(rt, scope).join("agents.toml"),
         &initial.config,
         relative,
         &mut input,
     )?;
-    let (args, _) = crate::ops_install_cli::cli_args_and_cwd(
-        req.method,
+    let (mut args, _) = crate::ops_install_cli::cli_args_and_cwd(
+        InstallMethod::Dotagents,
         source,
-        std::slice::from_ref(&req.skill),
-        &req.scope,
+        std::slice::from_ref(skill),
+        scope,
         &[],
-        req.link_mode,
+        InstallLinkMode::Link,
     );
-    ensure_journal_root(rt, &session.guard, fs)?;
+    if let Some(reference) = reference {
+        args.extend(["--ref".into(), reference.to_owned()]);
+    }
+    ensure_journal_root(rt, guard, fs)?;
     let parent = journal_root(&rt.scope.home.lexical);
     let journal = FsJournal::new(parent.clone(), rt.ports.fs.clone());
     let io = |e: crate::fsops::FsOpsError| CoreError::new(ErrorCode::Io, e.to_string());
@@ -75,7 +113,7 @@ pub(super) fn install(
     let (record, stage) = RecordedStage::begin(
         &root,
         &journal,
-        &session.guard,
+        guard,
         PlanId(rt.ports.ids.next_event_id().0),
         rt.ports.clock.now(),
         "stage dotagents add".into(),
@@ -93,6 +131,11 @@ pub(super) fn install(
         let rows = read_dotagents_ledger(fs, &output)?;
         if !rows.iter().any(|r| {
             r.name == *name
+                && reference.is_none_or(|pin| {
+                    r.declared_ref.as_deref() == Some(pin)
+                        && (!crate::ops_fork::is_full_commit(pin)
+                            || r.installed_commit.as_deref() == Some(pin))
+                })
                 && r.declared_source.as_ref() == Some(&r.source)
                 && (dotagents_ledger::sources_match(&r.source, source)
                     || source
@@ -105,16 +148,21 @@ pub(super) fn install(
                 format!("dotagents did not record a source for {name}"),
             ));
         }
-        let folder = staged::staged_folder(rt, &req.scope, &cwd, &ready.destination)?;
+        let folder = staged::staged_folder(rt, scope, &cwd, destination)?;
         let files = staged::checked_files(fs, &folder)?;
-        if &plan(rt, req)? != initial {
+        if &AddPlan::read(rt, &dir(rt, scope), project, name)? != initial {
             return Err(CoreError::new(
                 ErrorCode::StaleProposal,
                 "The dotagents settings changed while adding the skill. Try again.",
             ));
         }
         let (entries, writes) = initial.publish(rt, &output, name)?;
-        Ok((files, entries, writes))
+        Ok(StagedAdd {
+            files,
+            entries,
+            writes,
+            written: 0,
+        })
     })();
     crate::ops_remove::remove_tree_best_effort(root.writer(), &home);
     if fs
@@ -125,8 +173,32 @@ pub(super) fn install(
     } else {
         drop(record);
     }
-    let (files, entries, writes) = result?;
     ctx.checkpoint()?;
+    result
+}
+
+pub(super) fn install(
+    rt: &Runtime,
+    ctx: &OpContext,
+    session: &mut MutationSession,
+    req: &InstallRequest,
+    ready: &PreparedInstall,
+    initial: &AddPlan,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let mut staged = stage(
+        rt,
+        ctx,
+        &session.guard,
+        Selection {
+            scope: &req.scope,
+            skill: &req.skill,
+            source: req.source.as_deref().unwrap_or_default(),
+            destination: &ready.destination,
+            reference: None,
+        },
+        initial,
+    )?;
     for path in &ready.written_paths {
         if !fs
             .symlink_metadata(path)
@@ -138,18 +210,15 @@ pub(super) fn install(
     session.store.patch_inverse(
         &session.guard,
         &ready.id,
-        serde_json::json!({"dotagents_saved_entries":entries}),
+        serde_json::json!({"dotagents_saved_entries":staged.entries}),
     )?;
     install_files(
         rt,
         &session.guard,
         &ready.plan.universal_root,
         &req.skill,
-        &files,
+        &staged.files,
         None,
     )?;
-    for write in writes {
-        write.write(rt)?;
-    }
-    Ok(())
+    staged.publish_entries(rt)
 }

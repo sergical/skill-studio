@@ -40,7 +40,7 @@
 //! across a write. The shared registry writer owns the version check and
 //! the atomic replacement for CLI, MCP and desktop changes.
 
-mod dotagents;
+pub(crate) mod dotagents;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
