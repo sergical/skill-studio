@@ -1,4 +1,5 @@
-//! Change and restore only the dotagents entries owned by one skill.
+//! Change and restore only the dotagents entries owned by one skill, and the lines
+//! that `npx skills sync` adds to a project's `.gitignore` for it.
 
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -19,6 +20,8 @@ enum EntryKind {
     Manifest,
     Lock,
     Ignore,
+    /// The project's own `.gitignore`, where the skills CLI keeps a marked block.
+    SkillsCliIgnore,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,6 +33,11 @@ enum EntryPostState {
     Added {
         header: String,
         row: String,
+        remove: bool,
+    },
+    /// Lines in the skills CLI's block. Undo takes them out, Redo puts them back.
+    AddedIgnoreLines {
+        lines: Vec<String>,
         remove: bool,
     },
 }
@@ -203,7 +211,7 @@ fn parse_headers(
     kind: EntryKind,
     skill: &str,
 ) -> Result<Vec<Header>, CoreError> {
-    if kind == EntryKind::Ignore {
+    if matches!(kind, EntryKind::Ignore | EntryKind::SkillsCliIgnore) {
         let mut start = 0;
         return Ok(text
             .split_inclusive('\n')
@@ -308,6 +316,22 @@ impl Replacement {
             remove: None,
             bytes: merged.into_bytes(),
         }
+    }
+
+    /// `text` becomes `merged`. A file that the change made goes away again with its last line.
+    fn whole_file(path: &Path, text: &str, merged: &str, absent: bool, made: bool) -> Self {
+        let mut write = Self::new(path, text, 0..text.len(), merged);
+        if merged.is_empty() && made {
+            write.remove = Some(crate::events::regular_file_fingerprint(text.as_bytes()));
+        } else if absent {
+            write.before = crate::fsops::ReadStamp::Absent;
+        }
+        write
+    }
+
+    /// The file's bytes after this write, or `None` when it removes the file.
+    fn desired(&self) -> Option<Vec<u8>> {
+        self.remove.is_none().then(|| self.bytes.clone())
     }
 
     pub fn write(&self, rt: &Runtime) -> Result<(), CoreError> {
@@ -568,6 +592,134 @@ impl SavedEntries {
     }
 }
 
+/// A project's `.gitignore` before `npx skills sync` runs.
+pub(crate) struct IgnoreBeforeSync {
+    path: PathBuf,
+    text: Option<String>,
+}
+
+impl IgnoreBeforeSync {
+    pub fn read(fs: &dyn ScopeFs, project: &Path) -> Self {
+        let path = project.join(EntryKind::SkillsCliIgnore.relative());
+        let text = Self::text(fs, &path);
+        Self { path, text }
+    }
+
+    /// The CLI leaves anything but a regular file alone.
+    fn text(fs: &dyn ScopeFs, path: &Path) -> Option<String> {
+        fs.symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind == crate::ports::FileKind::File)
+            .then(|| read_text(fs, path).ok())
+            .flatten()
+    }
+
+    /// The lines that the CLI added for `skill`, for Undo to take out again.
+    pub fn added_for(&self, fs: &dyn ScopeFs, skill: &str) -> Option<SavedEntries> {
+        let after = Self::text(fs, &self.path)?;
+        let before = self.text.as_deref().unwrap_or_default();
+        let known = skills_cli_ignore::lines(before);
+        let lines: Vec<_> = skills_cli_ignore::lines(&after)
+            .into_iter()
+            .filter(|line| line.rsplit('/').next() == Some(skill) && !known.contains(line))
+            .collect();
+        (!lines.is_empty()).then(|| SavedEntries {
+            files: vec![SavedEntry {
+                path: self.path.clone(),
+                source: self.path.clone(),
+                kind: EntryKind::SkillsCliIgnore,
+                skill: skill.to_owned(),
+                previous: SlotBytes {
+                    text: String::new(),
+                    header_offset: None,
+                },
+                shared_prefix: None,
+                previous_file_absent: self.text.is_none(),
+                expected: EntryPostState::AddedIgnoreLines {
+                    lines,
+                    remove: true,
+                },
+                preceding: None,
+                following: None,
+                replaced: None,
+                file_before: String::new(),
+            }],
+        })
+    }
+}
+
+/// The block that the skills CLI keeps in a project's `.gitignore`. The CLI has no command
+/// that takes one skill's lines out, so this writes the block as its `updateManagedBlock` does.
+mod skills_cli_ignore {
+    const START: &str = "# skills:start";
+    const END: &str = "# skills:end";
+
+    fn block(text: &[&str]) -> Option<(usize, usize)> {
+        let start = text.iter().position(|line| line.trim() == START)?;
+        let end = text[start..].iter().position(|line| line.trim() == END)?;
+        Some((start, start + end))
+    }
+
+    pub fn lines(text: &str) -> Vec<String> {
+        let text: Vec<_> = text.lines().collect();
+        block(&text).map_or_else(Vec::new, |(start, end)| {
+            text[start + 1..end]
+                .iter()
+                .map(|line| line.trim().to_owned())
+                .collect()
+        })
+    }
+
+    /// `text` with `lines` taken out of the block or put into it. `None` when nothing changes.
+    pub fn change_lines(text: &str, lines: &[String], remove: bool) -> Option<String> {
+        let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let all: Vec<_> = text.lines().collect();
+        let found = block(&all);
+        if found.is_none() && all.iter().any(|line| line.trim() == START) {
+            return None;
+        }
+        let old = self::lines(text);
+        let mut kept: Vec<_> = old.clone();
+        if remove {
+            kept.retain(|line| !lines.contains(line));
+        } else {
+            kept.extend(lines.iter().filter(|line| !old.contains(line)).cloned());
+            kept.sort();
+        }
+        if kept == old {
+            return None;
+        }
+        let (start, rest) = found.map_or((all.len(), all.len()), |(start, end)| (start, end + 1));
+        let mut before = all[..start].to_vec();
+        let mut after = all[rest..].to_vec();
+        let blank = |line: Option<&&str>| line.is_none_or(|line| line.trim().is_empty());
+        let mut new = Vec::new();
+        if kept.is_empty() {
+            if after.iter().all(|line| line.trim().is_empty()) {
+                after.clear();
+                while !before.is_empty() && blank(before.last()) {
+                    before.pop();
+                }
+            } else if blank(before.last()) && blank(after.first()) {
+                after.remove(0);
+            }
+        } else {
+            if found.is_none() {
+                while !before.is_empty() && blank(before.last()) {
+                    before.pop();
+                }
+                if !before.is_empty() {
+                    before.push("");
+                }
+            }
+            new.push(START);
+            new.extend(kept.iter().map(String::as_str));
+            new.push(END);
+        }
+        let result = [before, new, after].concat();
+        Some(result.iter().flat_map(|line| [*line, eol]).collect())
+    }
+}
+
 /// The files whose saved Dotagents entries `inverse` puts back. Only the entry counts in
 /// such a file (see `saved_entries_changed`): a change elsewhere in it is not a change since.
 pub(crate) fn saved_entry_paths(inverse: &serde_json::Value) -> Vec<PathBuf> {
@@ -664,6 +816,22 @@ fn prepare(
             *expected = std::mem::replace(&mut entry.previous.text, now.to_string());
             continue;
         }
+        if let EntryPostState::AddedIgnoreLines { lines, remove } = &mut entry.expected {
+            let Some(merged) = skills_cli_ignore::change_lines(&text, lines, *remove) else {
+                continue;
+            };
+            let write = Replacement::whole_file(
+                &entry.path,
+                &text,
+                &merged,
+                current_absent,
+                entry.previous_file_absent,
+            );
+            files.push((entry.path.clone(), write.desired()));
+            replacements.push(write);
+            *remove = !*remove;
+            continue;
+        }
         let headers = parse_headers(&text, &entry.path, entry.kind, &entry.skill)?;
         let range = owned_range(&headers, text.len(), &entry.path)?;
         if let EntryPostState::Added {
@@ -714,19 +882,15 @@ fn prepare(
                 merged
             };
             parse_headers(&merged, &entry.path, entry.kind, &entry.skill)?;
-            if merged.is_empty() && entry.previous_file_absent {
-                let mut write = Replacement::new(&entry.path, &text, 0..text.len(), "");
-                write.remove = Some(crate::events::regular_file_fingerprint(text.as_bytes()));
-                replacements.push(write);
-                files.push((entry.path.clone(), None));
-            } else {
-                let mut write = Replacement::new(&entry.path, &text, 0..text.len(), &merged);
-                if current_absent {
-                    write.before = crate::fsops::ReadStamp::Absent;
-                }
-                files.push((entry.path.clone(), Some(write.bytes.clone())));
-                replacements.push(write);
-            }
+            let write = Replacement::whole_file(
+                &entry.path,
+                &text,
+                &merged,
+                current_absent,
+                entry.previous_file_absent,
+            );
+            files.push((entry.path.clone(), write.desired()));
+            replacements.push(write);
             *remove = !*remove;
             continue;
         }
@@ -842,6 +1006,7 @@ impl EntryKind {
             Self::Manifest => "agents.toml",
             Self::Lock => "agents.lock",
             Self::Ignore => ".agents/.gitignore",
+            Self::SkillsCliIgnore => ".gitignore",
         }
     }
 }
