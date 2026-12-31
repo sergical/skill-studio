@@ -470,7 +470,10 @@ fn pack_update_with_limit(
                     if listed && !req.all {
                         return Err(crate::reported_sources::update_refused());
                     }
-                    let skip = listed.then(|| crate::reported_sources::UPDATE_SKIPPED.to_string());
+                    let skip = skill
+                        .action_block
+                        .or(listed.then_some(crate::reported_sources::UPDATE_SKIPPED))
+                        .map(str::to_owned);
                     forks.push(step(pack, skill, PackStepAction::PullUpstream, skip));
                     continue;
                 }

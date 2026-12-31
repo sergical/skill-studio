@@ -29,7 +29,14 @@ pub(super) fn split_ref(source: &str) -> (&str, Option<&str>) {
 fn slug(path: &str) -> Option<&str> {
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    path.split('/').all(plain).then_some(path)
+    path.split('/')
+        .all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        })
+        .then_some(path)
 }
 
 /// Parse only remote Git forms. Do not let a URL parser resolve .., escapes
@@ -62,7 +69,9 @@ fn remote(input: &str) -> Option<String> {
     if !domain.split('.').all(plain) {
         return None;
     }
-    if path.strip_prefix('~').and_then(slug).is_some() {
+    // An explicitly declared Git remote may use a home directory or
+    // encoded project name. Match the path without exposing it.
+    if path.starts_with('~') || path.contains('%') {
         return Some(format!(
             "{host}/~{:.12}",
             crate::identity::sha256_hex(path.as_bytes())

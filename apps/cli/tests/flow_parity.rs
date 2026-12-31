@@ -106,6 +106,15 @@ impl Fixture {
             &json!({"skill":name,"method":"copy","files":[{"relative_path":"SKILL.md","contents":Self::md(name,"Original").as_bytes()}]}))
     }
     fn show_pack(&self, source: &str, remote: bool, env: &[(String, String)]) -> Value {
+        self.show_pack_as(source, source, remote, env)
+    }
+    fn show_pack_as(
+        &self,
+        source: &str,
+        shown_source: &str,
+        remote: bool,
+        env: &[(String, String)],
+    ) -> Value {
         let mut args = vec!["pack", "show", source];
         let (tool, input) = if remote {
             args.push("--remote");
@@ -127,7 +136,7 @@ impl Fixture {
             }
         };
         let pack = &report["packs"][0];
-        assert_eq!(pack["source"], source, "{shown}");
+        assert_eq!(pack["source"], shown_source, "{shown}");
         pack.clone()
     }
     fn path(&self, name: &str) -> PathBuf {
@@ -775,7 +784,16 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     } else {
         "editable"
     };
-    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    // Start Pull with an explicit host so Fork can save the origin.
+    let declared = if matches!(
+        flow,
+        "Pull fork upstream" | "Update a pack with a local fork"
+    ) {
+        "https://github.com/fixture/pack.git"
+    } else {
+        source
+    };
+    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{declared}\"\n");
     if matches!(
         flow,
         "Pull fork upstream" | "Update a pack with a local fork"
@@ -783,7 +801,7 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
         // A fork cut from a pinned commit still takes later updates.
         manifest += &["ref = \"", sha.trim(), "\"\n"].concat();
     }
-    let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
+    let lock = format!("[skills.editable]\nsource = \"{declared}\"\nresolved_url = \"https://github.com/fixture/pack.git\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     if !retry_add {
         std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
         std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
@@ -952,10 +970,10 @@ esac
                 Surface::Mcp => ("copies", "install"),
             };
             std::fs::write(f.path("editable"), &original).unwrap();
-            let pack = f.show_pack(source, false, &env);
+            let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
             assert_eq!(pack[copies][0]["edited"], false, "{pack}");
             std::fs::write(f.path("editable"), &edits).unwrap();
-            let pack = f.show_pack(source, false, &env);
+            let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
             assert_eq!(pack[copies][0]["forked"], true, "{pack}");
             assert!(pack[install].is_null(), "{pack}");
             let args = ["pack", "update", source];
@@ -1073,7 +1091,7 @@ esac
         std::fs::write(&registry_file, &before_pull[0]).unwrap();
         std::fs::write(base.join("SKILL.md"), &before_pull[1]).unwrap();
         std::fs::remove_file(base.join("guide.md")).unwrap();
-        let pack = f.show_pack(source, true, &env);
+        let pack = f.show_pack_as(source, "github.com/fixture/pack", true, &env);
         assert_eq!(pack["skills"][0]["behind"], false, "{pack}");
         let elsewhere = pull();
         assert_eq!(

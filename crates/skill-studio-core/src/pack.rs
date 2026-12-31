@@ -737,6 +737,19 @@ impl InstalledPacks {
         let inventory = self.inventory;
         let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
         let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
+        // Add installs globally, including when a fork lives outside
+        // the selected pack or its original host is unknown.
+        let forks: BTreeSet<_> = inventory
+            .skills
+            .iter()
+            .filter(|skill| {
+                skill.deployments.iter().any(|d| {
+                    d.owner_kind == crate::identity::LifecycleOwnerKind::Fork
+                        && d.root.scope == RootScope::Global
+                })
+            })
+            .map(|skill| skill.name.0.as_str())
+            .collect();
         // With `remote`, each pack is one small clone: most of the check.
         let packs = crate::skill_update_check::run_pooled_by(
             CLONE_POOL_SIZE,
@@ -755,8 +768,8 @@ impl InstalledPacks {
                 };
                 pack(
                     rt,
-                    key,
-                    entries,
+                    (key, entries),
+                    &forks,
                     install_command,
                     &records,
                     sources,
@@ -1273,20 +1286,24 @@ fn local_forks(
             OriginTool::SkillsSh => PackKind::SkillsSh,
             OriginTool::Dotagents => PackKind::Dotagents,
         };
-        let git_url = crate::ops_fork::scope_git(&fork.repo).ok();
+        let mut git_url = crate::ops_fork::scope_git(&fork.repo).ok();
         let ref_pin = crate::ops_fork::followed_ref(fork.declared_ref.as_deref());
-        // A saved explicit repository is evidence. An old short fork
-        // origin that scope_git expands to GitHub is not.
+        // Older dotagents forks saved the same short name for both fields,
+        // even on GitLab. scope_git expands that name to GitHub.
         let source = if kind == PackKind::Dotagents {
-            dotagents::verified(
-                &fork.origin_source,
-                fork.repo
-                    .strip_prefix("git:")
-                    .filter(|s| !s.starts_with("//"))
-                    .unwrap_or(&fork.repo),
-            )
-            .map(|repo| dotagents::selector(repo, ref_pin))
-            .unwrap_or(fork.origin_source)
+            let verified = git_url
+                .as_deref()
+                .filter(|_| fork.repo.contains(':') || fork.origin_source.contains(':'))
+                .and_then(|url| dotagents::verified(&fork.origin_source, url));
+            if let Some(repo) = verified {
+                dotagents::selector(repo, ref_pin)
+            } else {
+                git_url = None;
+                format!(
+                    "Unverified fork of {}",
+                    dotagents::redacted(&fork.origin_source, false)
+                )
+            }
         } else {
             fork.origin_source
         };
@@ -1303,6 +1320,7 @@ fn local_forks(
                 source,
                 ref_pin: ref_pin.map(str::to_owned),
             },
+            unverified: kind == PackKind::Dotagents && git_url.is_none(),
             git_url,
             scope: RootScope::Global,
             name: name.clone(),
@@ -1312,7 +1330,6 @@ fn local_forks(
             installed_commit: Some(fork.base_commit),
             pin_moves: false,
             source_changed: false,
-            unverified: false,
             path: None,
             agents: vec![],
             update_command: None,
@@ -1486,8 +1503,8 @@ fn differs_from(
 
 fn pack(
     rt: &Runtime,
-    key: PackKey,
-    entries: Vec<Entry>,
+    (key, entries): (PackKey, Vec<Entry>),
+    forks: &BTreeSet<&str>,
     install_command: Option<String>,
     records: &crate::pack_original::Records,
     sources: Option<Sources<'_>>,
@@ -1649,7 +1666,11 @@ fn pack(
                 .skills
                 .iter()
                 .enumerate()
-                .filter(|(i, s)| !matched.contains(i) && !skills.iter().any(|k| k.name == s.name))
+                .filter(|(i, s)| {
+                    !matched.contains(i)
+                        && !forks.contains(s.name.as_str())
+                        && !skills.iter().any(|k| k.name == s.name)
+                })
                 .map(|(_, s)| s.name.clone())
                 .collect();
             names.sort();
