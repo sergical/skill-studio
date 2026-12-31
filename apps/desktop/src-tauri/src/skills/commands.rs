@@ -1682,7 +1682,9 @@ pub async fn update_skill(
                 &skill_refresh::snapshot_owner_ids(&snapshot.skills),
             ),
         );
-        Ok(serde_json::to_value(outcome).map_err(|e| e.to_string())?)
+        let mut response = serde_json::to_value(&outcome).map_err(|e| e.to_string())?;
+        response["already_current"] = outcome.unchanged().into();
+        Ok(response)
     })
     .await
 }

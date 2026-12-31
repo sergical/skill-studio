@@ -99,7 +99,7 @@ pub fn assert_secondary_replacement(home: &Path) {
 
 /// A pre-staging install could move a person's own copy over a retired
 /// skill and also create a folder it could not fingerprint ("unknown").
-pub fn legacy_dotagents_update(home: &Path) -> (EventId, String, String) {
+pub fn legacy_dotagents_update(home: &Path, first_lock: bool) -> (EventId, String, Option<String>) {
     use skill_studio_core::events::{fingerprint_path, EventDraft, EventKind, EventStatus};
     use skill_studio_core::ports::{acquire_exclusive, HistoryAccess};
 
@@ -123,11 +123,14 @@ pub fn legacy_dotagents_update(home: &Path) -> (EventId, String, String) {
     let lock_text =
         |pin: &str| format!("[skills.alpha]\nsource = \"o/r\"\nresolved_commit = \"{pin}\"\n");
     let before = manifest_text(&"a".repeat(40));
-    let locked = lock_text(&"a".repeat(40)) + "[skills.retired]\nsource = \"o/r\"\n";
+    let locked =
+        (!first_lock).then(|| lock_text(&"a".repeat(40)) + "[skills.retired]\nsource = \"o/r\"\n");
     write_skill(home, "alpha", "before update");
     write_skill(home, "retired", "from the old pack");
     std::fs::write(&config, &before).unwrap();
-    std::fs::write(&lock, &locked).unwrap();
+    if let Some(bytes) = &locked {
+        std::fs::write(&lock, bytes).unwrap();
+    }
     let manifest = store.backup_paths(&guard, &id, &paths).unwrap();
     let pre = manifest.entries[0].fingerprint.as_ref().unwrap().bare_hex();
 

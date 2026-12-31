@@ -46,45 +46,74 @@ fn cli_history_and_two_restores_return_secondary_replacement_bytes_or_leave_the_
 
 #[test]
 fn cli_history_and_restore_remove_a_created_folder_that_was_unreadable_or_leave_an_unowned_skill() {
-    let home = tempfile::tempdir().unwrap();
-    let (updated, config, lock) = undo_fixtures::legacy_dotagents_update(home.path());
-    let history = cli(home.path(), &["history"]);
-    assert_eq!(history["data"][0]["id"], updated.0);
-    let agents = home.path().join(".agents");
-    let moved = agents.join("skills/retired");
-    let kept = agents.join("skills/mine");
-    for extra in [vec![], vec!["--force"]] {
+    for (first_lock, linked) in [
+        (false, false),
+        (true, false),
+        #[cfg(unix)]
+        (true, true),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let (updated, config, lock) =
+            undo_fixtures::legacy_dotagents_update(home.path(), first_lock);
+        let history = cli(home.path(), &["history"]);
+        assert_eq!(history["data"][0]["id"], updated.0);
+        let agents = home.path().join(".agents");
+        let moved = agents.join("skills/retired");
+        let kept = agents.join("skills/mine");
+        for extra in [vec![], vec!["--force"]] {
+            let mut args = vec!["restore", "--event-id", &updated.0];
+            args.extend(extra);
+            let result = cli(home.path(), &args);
+            assert_eq!(result["errors"][0]["code"], "drift_conflict", "{result}");
+            assert!(std::fs::read_to_string(moved.join("SKILL.md"))
+                .unwrap()
+                .contains("my own copy"));
+        }
+        std::fs::rename(&moved, &kept).unwrap();
+        let manifest = agents.join("agents.toml");
+        let lock_path = agents.join("agents.lock");
+        let dotfile = home.path().join("my-settings.toml");
         let mut args = vec!["restore", "--event-id", &updated.0];
-        args.extend(extra);
-        let result = cli(home.path(), &args);
-        assert_eq!(result["errors"][0]["code"], "drift_conflict", "{result}");
-        assert!(std::fs::read_to_string(moved.join("SKILL.md"))
+        if linked {
+            std::fs::write(&dotfile, "my later settings").unwrap();
+            #[cfg(unix)]
+            for path in [&manifest, &lock_path] {
+                std::fs::remove_file(path).unwrap();
+                std::os::unix::fs::symlink(&dotfile, path).unwrap();
+            }
+            args.push("--force");
+        }
+        let restored = cli(home.path(), &args);
+        assert_eq!(restored["status"], "ok", "{restored}");
+        assert!(manifest.symlink_metadata().unwrap().is_file());
+        assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
+        if linked {
+            assert_eq!(
+                std::fs::read_to_string(dotfile).unwrap(),
+                "my later settings"
+            );
+        }
+        if let Some(bytes) = lock {
+            assert_eq!(std::fs::read_to_string(lock_path).unwrap(), bytes);
+        } else {
+            assert_eq!(
+                lock_path.symlink_metadata().unwrap_err().kind(),
+                std::io::ErrorKind::NotFound
+            );
+        }
+        assert!(std::fs::read_to_string(kept.join("SKILL.md"))
             .unwrap()
             .contains("my own copy"));
-    }
-    std::fs::rename(&moved, &kept).unwrap();
-    let restored = cli(home.path(), &["restore", "--event-id", &updated.0]);
-    assert_eq!(restored["status"], "ok", "{restored}");
-    assert_eq!(
-        std::fs::read_to_string(agents.join("agents.toml")).unwrap(),
-        config
-    );
-    assert_eq!(
-        std::fs::read_to_string(agents.join("agents.lock")).unwrap(),
-        lock
-    );
-    assert!(std::fs::read_to_string(kept.join("SKILL.md"))
-        .unwrap()
-        .contains("my own copy"));
-    assert!(std::fs::read_to_string(moved.join("SKILL.md"))
-        .unwrap()
-        .contains("from the old pack"));
-    assert!(!home.path().join(".agents/skills/gamma").exists());
-    assert!(
-        std::fs::read_to_string(home.path().join(".agents/skills/alpha/SKILL.md"))
+        assert!(std::fs::read_to_string(moved.join("SKILL.md"))
             .unwrap()
-            .contains("before update")
-    );
+            .contains("from the old pack"));
+        assert!(!home.path().join(".agents/skills/gamma").exists());
+        assert!(
+            std::fs::read_to_string(home.path().join(".agents/skills/alpha/SKILL.md"))
+                .unwrap()
+                .contains("before update")
+        );
+    }
 }
 
 /// Flow: park (or park then unpark) a skill, then `undo` or `restore` the
