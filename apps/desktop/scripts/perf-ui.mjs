@@ -33,24 +33,30 @@ import { fileURLToPath } from "node:url";
 const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SAMPLES = join(APP_DIR, "test-results/perf-ui/samples");
 
-/** Each interaction in report order: what the user does and what counts as done. */
+// Stable timing ID, flow name from docs/flows.md (null if none), and the measured step.
 const INTERACTIONS = [
-  ["app-open", "Open the app to Home ready"],
-  ["skills-open", "Home → Skills list with rows"],
-  ["skills-search", "Type one letter in Filter skills → the shorter list"],
-  ["row-fix", "Fix on a Skills row → Fixed toast"],
-  ["selection-park", "Park 5 from the selection bar → all 5 rows Parked"],
-  ["remove-1-rows", "Remove 1 from the selection bar → its row gone"],
-  ["remove-1-done", "Remove 1 from the selection bar → Removed toast"],
-  ["remove-10-rows", "Remove 10 from the selection bar → the 10 rows gone"],
-  ["remove-10-done", "Remove 10 from the selection bar → Removed toast"],
-  ["activity-undo", "Restore in Activity → Restored toast"],
-  ["skill-page-open", "Click a skill row → its page title"],
-  ["packs-open", "Home → Packs list"],
-  ["pack-update-plan", "Update on a pack → the plan's count"],
-  ["agent-switch-off", "Confirm Turn off for pi → its switch is off"],
-  ["plugin-switch-off", "Confirm Turn off for a Codex plugin's skill → its switch is off"],
+  ["app-open", null, "Open the app as a returning user → Home overview"],
+  ["skills-open", null, "Home → Skills heading and a row"],
+  ["skills-search", null, "Type v in Filter skills → shorter list"],
+  ["row-fix", "Fix", "Click Fix on a Skills row → Fixed toast"],
+  ["selection-park", "Park / unpark", "Park 5 from the selection bar → all 5 rows Parked"],
+  ["remove-1-rows", "Remove + undo", "Confirm Remove 1 → row gone"],
+  ["remove-1-done", "Remove + undo", "Confirm Remove 1 → Removed toast"],
+  ["remove-10-rows", "Remove + undo", "Confirm Remove 10 → all 10 rows gone"],
+  ["remove-10-done", "Remove + undo", "Confirm Remove 10 → Removed toast"],
+  ["activity-undo", "Undo from Activity", "Restore removal → Restored toast and no Restore left"],
+  ["skill-page-open", null, "Click an installed skill in Skills → page title"],
+  ["packs-open", "List installed packs and their skills", "Home → getsentry/skills row in Packs"],
+  ["pack-update-plan", "Update a pack, or every pack", "Click Update on one pack → plan count"],
+  ["agent-switch-off", "Turn off for one agent", "Confirm Turn off for pi → switch off"],
+  [
+    "plugin-switch-off",
+    "Turn off for one agent",
+    "Confirm Turn off for Codex → plugin skill switch off",
+  ],
 ];
+
+const FLOW_NOTE = "Flow names follow `docs/flows.md`. A dash means the step has no matching row.";
 
 function parseArgs(argv) {
   const args = {
@@ -126,10 +132,12 @@ function readSamples() {
       }
     }
     const interactions = {};
-    for (const [name] of INTERACTIONS) {
+    for (const [name, flow, step] of INTERACTIONS) {
       const runs = (byInteraction[name] ?? []).sort((a, b) => a.run - b.run);
       if (runs.length === 0) continue;
       interactions[name] = {
+        flow,
+        step,
         ms: stats(runs.map((r) => r.ms)),
         longTasks: stats(runs.map((r) => r.longTasks)),
         longTaskMs: stats(runs.map((r) => r.longTaskMs)),
@@ -155,7 +163,8 @@ function summary(results) {
     `${results.machine.cpu}, ${results.machine.cores} cores, ${results.machine.memoryGb} GB, ${results.machine.os}.`,
     `Load average before ${results.loadAverage.before}, after ${results.loadAverage.after}.`,
     "",
-    "Times are from the user's input event to the first painted frame that shows the outcome, in ms.",
+    FLOW_NOTE,
+    "Times start at navigation for launch or at user input for other steps and end at the first frame showing the outcome.",
     "Long tasks are 50 ms or longer (Long Tasks API); long frames are animation-frame gaps of 50 ms or more.",
     `Each cell is the median. p95 is the nearest rank${results.runs < 20 ? `, so with ${results.runs} runs it is the slowest` : ""}.`,
   ];
@@ -168,14 +177,14 @@ function summary(results) {
         ? `Estate: ${browser.skillCount} skills.`
         : `Estate: ${browser.skillCount} skills. This browser has no Long Tasks API, so only long frames are shown.`,
       "",
-      "| Interaction | Median ms | p95 ms | Long tasks | Long-task ms | Long frames | Longest frame ms |",
-      "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+      "| Flow | Timed step | Median ms | p95 ms | Long tasks | Long-task ms | Long frames | Longest frame ms |",
+      "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     );
-    for (const [name, label] of INTERACTIONS) {
+    for (const [name, flow, step] of INTERACTIONS) {
       const row = browser.interactions[name];
       if (!row) continue;
       lines.push(
-        `| ${label} | ${row.ms.median} | ${row.ms.p95} | ${cell(row.longTasks?.median)} | ${cell(row.longTaskMs?.median)} | ${row.longFrames.median} | ${row.longestFrameMs.median} |`,
+        `| ${flow ?? "—"} | ${step} | ${row.ms.median} | ${row.ms.p95} | ${cell(row.longTasks?.median)} | ${cell(row.longTaskMs?.median)} | ${row.longFrames.median} | ${row.longestFrameMs.median} |`,
       );
     }
     const busy = INTERACTIONS.filter(([name]) => browser.interactions[name]?.unsettled);
@@ -207,6 +216,7 @@ function comparison(before, after, beforeName, afterName) {
     lines.push("", "The two runs come from different machines; their times do not compare.");
   lines.push(
     "",
+    FLOW_NOTE,
     "Report only: nothing here fails the check until the noise is known.",
     "Long tasks marked ▲ rose above every earlier run's count. In 10 runs on one Mac each",
     "interaction kept one count, so a rise is worth a look.",
@@ -218,10 +228,10 @@ function comparison(before, after, beforeName, afterName) {
       "",
       `## ${project}`,
       "",
-      "| Interaction | Median ms | Change | p95 ms | Long tasks (median) | Long frames (median) |",
-      "| --- | ---: | ---: | ---: | ---: | ---: |",
+      "| Flow | Timed step | Median ms | Change | p95 ms | Long tasks (median) | Long frames (median) |",
+      "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
     );
-    for (const [name, label] of INTERACTIONS) {
+    for (const [name, flow, step] of INTERACTIONS) {
       const a = earlier.interactions[name];
       const b = later.interactions[name];
       if (!a || !b) continue;
@@ -233,7 +243,7 @@ function comparison(before, after, beforeName, afterName) {
           ? `${a.longTasks.median} → ${b.longTasks.median}${rose ? " ▲" : ""}`
           : "n/a";
       lines.push(
-        `| ${label} | ${a.ms.median} → ${b.ms.median} | ${signed(delta, " ms")} (${signed(percent, "%")}) | ${a.ms.p95} → ${b.ms.p95} | ${tasks} | ${a.longFrames.median} → ${b.longFrames.median} |`,
+        `| ${flow ?? "—"} | ${step} | ${a.ms.median} → ${b.ms.median} | ${signed(delta, " ms")} (${signed(percent, "%")}) | ${a.ms.p95} → ${b.ms.p95} | ${tasks} | ${a.longFrames.median} → ${b.longFrames.median} |`,
       );
     }
   }
