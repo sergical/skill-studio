@@ -1620,7 +1620,13 @@ export function installMockTauri(
           const { limit, skill: only } = z
             .object({ limit: z.number().nullish(), skill: z.string().nullish() })
             .parse(payload);
-          return events.filter((event) => !only || event.skill === only).slice(0, limit ?? 200);
+          const older = new URLSearchParams(location.search).get("older-history");
+          return {
+            events: events.filter((event) => !only || event.skill === only).slice(0, limit ?? 200),
+            older_folder:
+              older === null ? null : `${HARNESS_HOME}/.local/share/skill-studio/history`,
+            older_unreadable: older === "unreadable",
+          };
         }
         case "get_add_method_defaults":
           return {
@@ -2669,11 +2675,6 @@ export function installMockTauri(
           // The harness never runs a real data folder migration, so it is
           // always clear - App.tsx's first-run gate must never block here.
           return null;
-        // `?older-history` starts as if the app had kept its own history before this version.
-        case "older_history_folder":
-          return new URLSearchParams(location.search).has("older-history")
-            ? `${HARNESS_HOME}/.local/share/skill-studio/history`
-            : null;
         // `?kept-save` starts as if a crash had kept an editor save aside.
         case "kept_editor_saves":
           return new URLSearchParams(location.search).has("kept-save")

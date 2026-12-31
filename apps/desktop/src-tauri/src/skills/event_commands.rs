@@ -147,78 +147,92 @@ fn with_desktop_backups(mut runtime: Runtime, data_root: &Path, app_data: &Path)
     runtime
 }
 
-/// The history folder this app wrote before it followed `XDG_DATA_HOME` from
-/// the shell profile, when it holds changes that Activity no longer lists.
-/// Nothing is moved or merged: a history folder is the person's Undo data, so
-/// it stays where it is and Activity says where.
-pub fn older_history_folder_at(home: &Path, data_root: &Path) -> Option<PathBuf> {
-    let older = skill_studio_host::default_data_root(home);
-    let database = super::core_runtime::history_db_path(&older);
-    if older == data_root || !database.exists() {
-        return None;
-    }
-    // A history that cannot be read is named too: a note about a folder with
-    // nothing in it costs less than silence about changes that are there.
-    rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .and_then(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM events)", [], |row| row.get(0)))
-        .unwrap_or(true)
-        .then(|| older.join("history"))
+/// The folder note describes the same read that produced the rows.
+#[derive(serde::Serialize)]
+pub struct ActivityPage {
+    pub events: Vec<SkillEventDto>,
+    pub older_folder: Option<PathBuf>,
+    pub older_unreadable: bool,
 }
 
-/// [`older_history_folder_at`] for this app. Activity asks until the person
-/// dismisses its note.
-#[tauri::command(async)]
-pub fn older_history_folder() -> Option<PathBuf> {
-    older_history_folder_at(&dirs::home_dir()?, &super::core_runtime::data_root())
+/// Only the desktop launch that learned its data folder from the login
+/// shell has a second location. Explicit roots and fixture homes stay isolated.
+fn previous_folder(home: &Path, data_root: &Path) -> Option<PathBuf> {
+    let previous = skill_studio_host::default_data_root(home);
+    (cfg!(target_os = "macos")
+        && previous != data_root
+        && std::env::var_os("XDG_DATA_HOME").is_none()
+        && std::env::var_os("SKILL_STUDIO_FIXTURE").is_none()
+        && dirs::home_dir().as_deref() == Some(home)
+        && skill_studio_host::data_root(home) == data_root)
+        .then(|| previous.join("history"))
 }
 
-/// Activity rows newest first, read through the core history store. Undo
-/// shows exactly when the core's `restore_event` would run it.
+/// Activity rows newest first. Only the active database participates in Undo.
 pub fn activity_at(
     home: &Path,
     data_root: &Path,
     app_data: &Path,
     limit: usize,
     skill: Option<&str>,
-) -> Result<Vec<SkillEventDto>, String> {
-    // Reading history needs no projects; only some rows need the full
-    // runtime, so it is built at most once, on first use.
+) -> Result<ActivityPage, String> {
     let rt = super::core_runtime::build_runtime_for_projects_at(home, data_root, Vec::new(), &[])?;
-    let Some(store) = rt
+    let store = rt
         .ports
         .history
         .open(&rt.scope, HistoryAccess::ReadIfExists)
-        .map_err(|e| e.message)?
-    else {
-        return Ok(Vec::new());
+        .map_err(|e| e.message)?;
+    let filter = EventFilter {
+        skill: skill.map(|name| SkillName(name.to_owned())),
+        limit: u32::try_from(limit).unwrap_or(u32::MAX),
+        after: None,
     };
     let full = std::cell::OnceCell::new();
-    let rows = store
-        .list(&EventFilter {
-            skill: skill.map(|name| SkillName(name.to_owned())),
-            limit: u32::try_from(limit).unwrap_or(u32::MAX),
-            after: None,
-        })
-        .map_err(|e| e.message)?;
-    let capabilities =
-        skill_studio_core::ops_undo_move::undo_capabilities(store.as_ref(), &rows, true)
+    let mut events = Vec::new();
+    if let Some(store) = store.as_deref() {
+        let rows = store.list(&filter).map_err(|e| e.message)?;
+        let capabilities = skill_studio_core::ops_undo_move::undo_capabilities(store, &rows, true)
             .map_err(|e| e.message)?;
-    Ok(rows
-        .into_iter()
-        .zip(capabilities)
-        .map(|row| {
-            let fs = rt.ports.fs.as_ref();
-            project_event(
-                &full,
-                store.as_ref(),
-                fs,
-                &rt.scope,
-                data_root,
-                app_data,
-                row,
+        events.extend(rows.into_iter().zip(capabilities).map(|(row, capability)| {
+            (
+                row.ts,
+                project_event(
+                    &full,
+                    store,
+                    rt.ports.fs.as_ref(),
+                    &rt.scope,
+                    data_root,
+                    app_data,
+                    (row, capability),
+                ),
             )
-        })
-        .collect())
+        }));
+    }
+    let mut older_folder = previous_folder(home, data_root);
+    let mut older_unreadable = false;
+    if let Some(folder) = &older_folder {
+        let previous = skill_studio_host::SqliteHistoryOpener::new(folder.join("events.sqlite3"));
+        let active = super::core_runtime::history_db_path(data_root);
+        match previous.previous_activity(
+            store.as_ref().map(|_| active.as_path()),
+            filter.skill.as_ref(),
+            filter.limit,
+        ) {
+            Ok(rows) if rows.is_empty() => older_folder = None,
+            Ok(rows) => {
+                events.extend(rows.into_iter().map(|row| (row.ts, read_only_event(row))));
+                // Stable sort preserves each store's rowid order and puts active rows first on ties.
+                events.sort_by_key(|(ts, _)| std::cmp::Reverse(*ts));
+                events.truncate(limit);
+            }
+            Err(_) => older_unreadable = true,
+        }
+    }
+    Ok(ActivityPage {
+        events: events.into_iter().map(|(_, event)| event).collect(),
+        older_folder,
+        older_unreadable,
+    })
 }
 
 fn project_event(
@@ -285,8 +299,29 @@ fn project_event(
         }
         _ => None,
     };
+    let mut event = event_summary(row);
+    event.drift = drift;
+    event.restorable = restorable;
+    event.force_restorable = force_restorable;
+    event.restore_unavailable_reason = restore_unavailable_reason;
+    if let RestoreCapability::Reverted { by } = capability {
+        event.reverted_by = Some(by.0);
+    }
+    event.backup_path = backup_path;
+    event
+}
+
+/// Display only. Never resolve an older backup against today's roots.
+fn read_only_event(row: EventRecord) -> SkillEventDto {
     SkillEventDto {
-        drift,
+        restore_unavailable_reason: Some("Changes in the older folder are read-only.".into()),
+        ..event_summary(row)
+    }
+}
+
+fn event_summary(row: EventRecord) -> SkillEventDto {
+    SkillEventDto {
+        drift: None,
         method: row
             .payload
             .get("method")
@@ -308,14 +343,11 @@ fn project_event(
             .project_path
             .map(|path| path.to_string_lossy().into_owned()),
         status: row.status.as_str().to_owned(),
-        restorable,
-        force_restorable,
-        restore_unavailable_reason,
-        reverted_by: match capability {
-            RestoreCapability::Reverted { by } => Some(by.0),
-            _ => row.reverted_by.map(|id| id.0),
-        },
-        backup_path,
+        restorable: false,
+        force_restorable: false,
+        restore_unavailable_reason: None,
+        reverted_by: row.reverted_by.map(|id| id.0),
+        backup_path: None,
     }
 }
 
@@ -326,7 +358,7 @@ pub async fn list_skill_events(
     limit: Option<usize>,
     skill: Option<String>,
     app: tauri::AppHandle,
-) -> Result<Vec<SkillEventDto>, String> {
+) -> Result<ActivityPage, String> {
     let timing_app = app.clone();
     crate::timing_log::time_command_blocking(&timing_app, trace, "list_skill_events", move || {
         let app_data = app_data_after_recovery(&app.state::<EventStoreState>())?;
@@ -1135,7 +1167,9 @@ mod tests {
             .unwrap();
         store.finish(&id, EventStatus::Done).unwrap();
 
-        let rows = activity_at(temp.path(), &data_root, &store.app_data, 10, None).unwrap();
+        let rows = activity_at(temp.path(), &data_root, &store.app_data, 10, None)
+            .unwrap()
+            .events;
         assert!(!rows.iter().find(|row| row.id == id).unwrap().restorable);
     }
 
@@ -1525,6 +1559,7 @@ mod tests {
         let receipt = store.get(&event_id).unwrap().unwrap().reverted_by.unwrap();
         let count = activity_at(&home, &data_root, &store.app_data, 20, None)
             .unwrap()
+            .events
             .len();
         restore_event_with_runtime(&store, &home, &data_root, &event_id, false).unwrap();
         assert_eq!(
@@ -1539,6 +1574,7 @@ mod tests {
         assert_eq!(
             activity_at(&home, &data_root, &store.app_data, 20, None)
                 .unwrap()
+                .events
                 .len(),
             count
         );

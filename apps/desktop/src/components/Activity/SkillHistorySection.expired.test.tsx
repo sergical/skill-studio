@@ -27,7 +27,7 @@ it("history shows the expired backup reason and hides Restore or offers a missin
     reverted_by: null,
     restore_unavailable_reason: reason,
   };
-  mockIPC((command) => (command === "list_skill_events" ? [expired] : null));
+  mockIPC((command) => (command === "list_skill_events" ? { events: [expired] } : null));
   render(<SkillHistorySection />);
   await screen.findByText(reason);
   expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();

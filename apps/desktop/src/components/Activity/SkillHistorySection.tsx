@@ -322,16 +322,15 @@ function olderHistoryNoteDismissed(): boolean {
   }
 }
 
-/**
- * Says where the changes are that the app recorded in a folder of its own, before it shared one
- * history with the `skill-studio` command. Nothing moved them, so the note names the folder until
- * the person dismisses it.
- */
-function OlderHistoryNote() {
-  const olderHistoryFolder = useAppStore((state) => state.olderHistoryFolder);
+interface OlderHistoryNoteProps {
+  folder: string;
+  unreadable: boolean;
+}
+
+function OlderHistoryNote({ folder, unreadable }: OlderHistoryNoteProps) {
   const [dismissed, setDismissed] = useState(olderHistoryNoteDismissed);
-  const folder = useLoad(dismissed ? null : "older-history-folder", olderHistoryFolder).data;
-  if (dismissed || !folder) return null;
+  // A dismissed explanation must never hide a later read failure.
+  if (dismissed && !unreadable) return null;
   const dismiss = () => {
     try {
       localStorage.setItem(OLDER_HISTORY_DISMISSED_KEY, "1");
@@ -343,13 +342,15 @@ function OlderHistoryNote() {
   return (
     <div className="mb-3 flex items-center gap-3 text-small text-text-secondary">
       <p className="m-0 min-w-0 flex-1 text-wrap-pretty">
-        Older changes are in <span className="font-mono">{homeRelativePath(folder)}</span>. The app
-        now shares its history with the <span className="font-mono">skill-studio</span> command and
-        your agents.
+        {unreadable ? "Couldn’t read older changes from " : "Changes saved in "}
+        <span className="font-mono">{homeRelativePath(folder)}</span>
+        {unreadable ? "." : " are read-only."}
       </p>
-      <Button variant="ghost" size="xs" className="-mr-2" onClick={dismiss}>
-        Dismiss
-      </Button>
+      {!unreadable && (
+        <Button variant="ghost" size="xs" className="-mr-2" onClick={dismiss}>
+          Dismiss
+        </Button>
+      )}
     </div>
   );
 }
@@ -370,17 +371,26 @@ export function SkillHistorySection() {
         addToast({ type: "error", title: "Couldn't load history", message });
     },
   });
-  const events = history.data ?? (history.error === null ? null : []);
+  const events = history.data?.events;
   const refresh = history.reload;
   useWindowEvent("focus", refresh);
 
   return (
     <PageSection title="History">
-      <OlderHistoryNote />
-      {events === null ? (
-        <p className="text-wrap-pretty text-body text-text-tertiary">Loading…</p>
+      {history.data?.older_folder && (
+        <OlderHistoryNote
+          folder={history.data.older_folder}
+          unreadable={history.data.older_unreadable}
+        />
+      )}
+      {!events ? (
+        <p className="text-wrap-pretty text-body text-text-tertiary">
+          {history.error === null ? "Loading…" : "Couldn’t load history."}
+        </p>
       ) : events.length === 0 ? (
-        <p className="text-wrap-pretty text-body text-text-tertiary">No events recorded yet.</p>
+        !history.data?.older_unreadable && (
+          <p className="text-wrap-pretty text-body text-text-tertiary">No events recorded yet.</p>
+        )
       ) : (
         <CappedList
           items={events}

@@ -215,13 +215,17 @@ Undo is not available.").
 
 ## IPC
 
-- `list_skill_events(limit, skill?) -> Vec<SkillEventDto>`
+- `list_skill_events(limit, skill?) -> ActivityPage (events, older_folder, older_unreadable)`
 - `restore_skill_event(event_id, force: bool) -> Result<(), String>`
   Snapshot rebuild is triggered after restore like any mutation.
 
 Now: both commands run in the core
 (`apps/desktop/src-tauri/src/skills/event_commands.rs`). `list_skill_events`
-reads rows through the core history store and offers Undo only when the
+reads rows through the core history store. When the Mac app picks up
+`XDG_DATA_HOME` from the login shell, it also lists changes from the previous
+default history in place. Current IDs win before filtering and paging. The
+older rows are read-only. If their database cannot be read, Activity names
+its folder and keeps the current rows. It offers Undo on current rows only when the
 core's `restore_capability` is `Yes` and the row does not change an agent's
 own settings. `restore_skill_event` calls the core `restore_event` for every
 row, including rows the desktop wrote; the runtime it builds also reads

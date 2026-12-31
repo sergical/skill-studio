@@ -83,7 +83,9 @@ fn activity(
     data_root: &Path,
     skill: Option<&str>,
 ) -> Vec<SkillEventDto> {
-    activity_at(home, data_root, &store.app_data, 200, skill).unwrap()
+    activity_at(home, data_root, &store.app_data, 200, skill)
+        .unwrap()
+        .events
 }
 
 fn write_manual_universal_skill(home: &Path, skill: &str) {

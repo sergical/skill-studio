@@ -359,6 +359,54 @@ impl SqliteHistoryOpener {
         }
     }
 
+    /// Desktop Activity only. The previous default database has the shared
+    /// schema, unlike the original desktop database. Keep it out of every
+    /// lookup used by Undo, including lookups for newer moves.
+    pub fn previous_activity(
+        &self,
+        current: Option<&Path>,
+        skill: Option<&SkillName>,
+        limit: u32,
+    ) -> Result<Vec<EventRecord>, CoreError> {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let previous = match fs::metadata(&self.db_path) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(CoreError::io(&self.db_path, error)),
+        };
+        if let Some(path) = current {
+            let active = fs::metadata(path).map_err(|e| CoreError::io(path, e))?;
+            if (previous.dev(), previous.ino()) == (active.dev(), active.ino()) {
+                return Ok(Vec::new());
+            }
+        }
+        let folder = self.db_path.parent().unwrap_or(Path::new("."));
+        let guard = crate::guard_read_data_folder(folder)
+            .map_err(|message| CoreError::new(ErrorCode::Io, message))?;
+        let store = SqliteHistoryStore::open_read_only(&self.db_path, guard, &[])?;
+        // Exclude duplicates before LIMIT, even when the authoritative
+        // version is outside the current page or has a different skill.
+        let mut sql = String::from("SELECT e.* FROM main.events e WHERE 1");
+        let _active_guard;
+        if let Some(path) = current {
+            _active_guard = store.attach_read_only(path, "ATTACH DATABASE ?1 AS active")?;
+            sql.push_str(" AND NOT EXISTS (SELECT 1 FROM active.events a WHERE a.id=e.id)");
+        }
+        if skill.is_some() {
+            sql.push_str(" AND e.skill=?2");
+        }
+        sql.push_str(" ORDER BY e.ts DESC, e.rowid DESC LIMIT ?1");
+        let mut stmt = store.conn.prepare(&sql).map_err(sql_err)?;
+        let rows = if let Some(name) = skill {
+            stmt.query_map(params![limit, name.0], row_from)
+        } else {
+            stmt.query_map([limit], row_from)
+        }
+        .map_err(sql_err)?;
+        rows.collect::<Result<_, _>>().map_err(sql_err)
+    }
+
     /// Runs retention under the caller's existing write lease. This lets
     /// a legacy desktop writer share the same sweep without a second lease.
     pub fn retain_backups(
@@ -626,16 +674,23 @@ impl SqliteHistoryStore {
         })
     }
 
-    fn attach_original_activity(&mut self, path: &Path) -> Result<(), CoreError> {
+    fn attach_read_only(
+        &self,
+        path: &Path,
+        sql: &str,
+    ) -> Result<crate::DataFolderGuard, CoreError> {
         let guard = crate::guard_read_data_folder(path.parent().unwrap_or(Path::new(".")))
             .map_err(|e| CoreError::new(ErrorCode::Io, e))?;
         let mut uri = url::Url::from_file_path(path)
             .map_err(|()| CoreError::new(ErrorCode::Io, "history path must be absolute"))?;
         uri.set_query(Some("mode=ro"));
-        self.conn
-            .execute("ATTACH DATABASE ?1 AS original", [uri.as_str()])
-            .map_err(sql_err)?;
-        self.original_activity = Some(guard);
+        self.conn.execute(sql, [uri.as_str()]).map_err(sql_err)?;
+        Ok(guard)
+    }
+
+    fn attach_original_activity(&mut self, path: &Path) -> Result<(), CoreError> {
+        self.original_activity =
+            Some(self.attach_read_only(path, "ATTACH DATABASE ?1 AS original")?);
         Ok(())
     }
 
