@@ -504,3 +504,5 @@ details[open] > summary:not([data-own-marker])::before {
   background: var(--color-bg-hover);
   color: var(--color-text-primary);
 }
+
+/* Timing proof for issue 1228. Not for merge. */
