@@ -14,6 +14,7 @@ import {
   describeSpecViolations,
   headerProblemMessages,
   hiddenCodeScripts,
+  missingSkillMessages,
   reportedSourceWarning,
   isUnquotedColonYaml,
 } from "@skill-studio/lib";
@@ -46,6 +47,7 @@ const ISSUE_ROW_LABEL = {
   "lock-only": "Lock entry only",
   "hidden-code": "Hidden code",
   "reported-source": "Reported source",
+  "missing-skill": "Missing skill",
 } as const satisfies Record<HealthIssueKind, string>;
 
 export interface RowState {
@@ -116,6 +118,19 @@ export function rowState(skill: InstalledSkill): RowState | null {
       label: first,
       detail: second ?? null,
       action: hasDrift ? "Compare" : null,
+    };
+  }
+
+  const missing = missingSkillMessages(skill);
+  if (missing.length > 0) {
+    return {
+      kind: "violation",
+      level: "warning",
+      label: ISSUE_ROW_LABEL["missing-skill"],
+      detail:
+        missing.length === 1 ? missing[0] : `Needs ${missing.length} skills that are not installed`,
+      // The fix is to install the skill it names, or to change the line: both are on its page.
+      action: null,
     };
   }
 

@@ -23,7 +23,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dto::{DeploymentDto, InstalledSkillDto};
+use crate::dto::{DeploymentDto, InstalledSkillDto, MissingSkill};
 use crate::harness::HarnessCatalog;
 use crate::identity::{AgentId, DeploymentId, RootKind, RootScope};
 use crate::ops_skill_links::agent_loads_copy;
@@ -64,6 +64,8 @@ pub enum ProblemCode {
     HiddenCode,
     /// A copy's source is on the list of sources reported for malware.
     ReportedSource,
+    /// An agent lacks a required skill.
+    NeedsMissingSkill,
 }
 
 /// What to say about a skill flagged [`ProblemCode::ReportedSource`]. It
@@ -312,6 +314,27 @@ pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> Skil
             message: REPORTED_SOURCE_ADVICE.to_owned(),
         });
     }
+    let readers = readers_of_copies(&live, catalog);
+    // One warning per skill named, whichever copies name it.
+    let mut named: BTreeMap<&str, (&DeploymentDto, &MissingSkill, BTreeSet<&AgentId>)> =
+        BTreeMap::new();
+    for copy in &live {
+        for missing in &copy.missing_skills {
+            let entry = named
+                .entry(&missing.name)
+                .or_insert((copy, missing, BTreeSet::new()));
+            entry.2.extend(&missing.agents);
+        }
+    }
+    for (copy, missing, agents) in named.into_values() {
+        problems.push(HealthProblem {
+            level: ProblemLevel::Warning,
+            code: ProblemCode::NeedsMissingSkill,
+            copy: Some(copy.id.clone()),
+            other_copy: None,
+            message: missing_skill_message(missing, &agents, &readers, catalog),
+        });
+    }
     for copy in &live {
         if copy.symlink_is_broken {
             problems.push(HealthProblem {
@@ -361,11 +384,49 @@ pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> Skil
         });
     }
     problems.sort_by_key(|p| p.level == ProblemLevel::Warning);
-    SkillHealth {
-        problems,
-        readers: readers_of_copies(&live, catalog),
-    }
+    SkillHealth { problems, readers }
 }
+
+/// "SKILL.md:16 runs the skill grilling, which is not installed." It names
+/// the agents when the skill is there for some of the skill's agents.
+fn missing_skill_message(
+    missing: &MissingSkill,
+    agents: &BTreeSet<&AgentId>,
+    readers: &BTreeSet<AgentId>,
+    catalog: &HarnessCatalog,
+) -> String {
+    let does = if missing.runs {
+        "runs the skill"
+    } else {
+        "reads a file of the skill"
+    };
+    let file: String = missing
+        .file
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(MAX_FILE_CHARS)
+        .collect();
+    let mut message = format!(
+        "{file}:{} {does} {}, which is not installed",
+        missing.line, missing.name
+    );
+    if readers.iter().any(|reader| !agents.contains(reader)) {
+        let names: Vec<&str> = agents
+            .iter()
+            .map(|id| {
+                catalog
+                    .get(id)
+                    .map_or(id.as_str(), |facts| facts.display_name.as_str())
+            })
+            .collect();
+        message.push_str(" for ");
+        message.push_str(&names.join(", "));
+    }
+    message + "."
+}
+
+/// The most of a file's path that a problem's message shows.
+const MAX_FILE_CHARS: usize = 120;
 
 /// A global agent copy reached through a root that links the whole
 /// Universal folder: the agent and the root folder.

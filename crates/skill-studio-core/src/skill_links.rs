@@ -124,6 +124,7 @@ pub fn detect_links(skills: &[SkillText], other_names: &BTreeSet<String>) -> Det
     result
 }
 
+#[derive(Default)]
 pub(crate) struct LinkVocabulary<'a> {
     names: BTreeSet<&'a str>,
     /// Names with a character that also ends a word, such as `vercel:deploy`.
@@ -164,17 +165,8 @@ impl<'a> LinkVocabulary<'a> {
         let mut rows = Vec::new();
         for (file, text) in &skill.files {
             let mut in_list = false;
-            let mut in_fence = false;
-            for (index, raw) in text.lines().enumerate() {
+            for (index, raw) in instruction_lines(text) {
                 let line = raw.trim();
-                // Code samples hold import paths and commands, not instructions.
-                if line.starts_with("```") || line.starts_with("~~~") {
-                    in_fence = !in_fence;
-                    continue;
-                }
-                if in_fence {
-                    continue;
-                }
                 // An indented line under a list item belongs to that item.
                 in_list = is_list_line(line)
                     || (in_list && (line.is_empty() || raw.starts_with([' ', '\t'])));
@@ -422,6 +414,90 @@ fn scan_line(
         }
         if mentions(&cleaned, start, start + name.len()) {
             rows.push(row(name, LinkStrength::Mentions, None));
+        }
+    }
+}
+
+// Code samples hold import paths and commands, not instructions.
+fn instruction_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let mut fenced = false;
+    text.lines().enumerate().filter(move |(_, raw)| {
+        let line = raw.trim_start();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fenced = !fenced;
+            return false;
+        }
+        !fenced
+    })
+}
+
+/// Whether `text` says "skill tool " in any letter case: a fast test that
+/// rules out most text before the Skill tool search.
+fn names_skill_tool(text: &[u8]) -> bool {
+    const PHRASE: &[u8] = b"skill tool ";
+    memchr::memchr2_iter(b'k', b'K', text).any(|k| {
+        k.checked_sub(1)
+            .and_then(|start| text.get(start..start + PHRASE.len()))
+            .is_some_and(|found| found.eq_ignore_ascii_case(PHRASE))
+    })
+}
+
+/// Look only at lines that could require another skill. The inventory has
+/// no vocabulary yet, so a path must end in SKILL.md to identify a skill.
+/// Keep bounded evidence, never the actual instruction, in the scan cache.
+pub(crate) fn strong_refs(folder: &str, file: &str, bytes: &[u8], out: &mut Vec<SkillLink>) {
+    const MAX_REFS: usize = 32;
+    if out.len() >= MAX_REFS
+        || file.len() > EVIDENCE_CHARS
+        || (memchr::memmem::find(bytes, b"../").is_none() && !names_skill_tool(bytes))
+    {
+        return;
+    }
+    let skill = SkillText {
+        name: folder.into(),
+        folder: folder.into(),
+        pack: None,
+        files: Vec::new(),
+    };
+    let vocabulary = LinkVocabulary::default();
+    let mut rows = Vec::new();
+    for (index, raw) in instruction_lines(&String::from_utf8_lossy(bytes)) {
+        let line = raw.trim();
+        if !(line.contains("../") || names_skill_tool(line.as_bytes())) {
+            continue;
+        }
+        scan_line(
+            &vocabulary,
+            &skill,
+            LineAt {
+                file,
+                index,
+                list_line: false,
+            },
+            line,
+            &mut rows,
+        );
+        for row in rows.drain(..) {
+            if !matches!(row.strength, LinkStrength::Needs | LinkStrength::HandsOff)
+                || row.to.len() > 64
+                || row.path.as_ref().is_some_and(|p| p.len() > EVIDENCE_CHARS)
+            {
+                continue;
+            }
+            out.push(SkillLink {
+                from: folder.into(),
+                to: row.to,
+                strength: row.strength,
+                path: row.path,
+                evidence: LinkEvidence {
+                    file: row.file,
+                    line: row.line,
+                    text: String::new(),
+                },
+            });
+            if out.len() == MAX_REFS {
+                return;
+            }
         }
     }
 }

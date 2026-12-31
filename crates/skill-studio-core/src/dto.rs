@@ -68,6 +68,8 @@ pub enum IssueKind {
     HiddenCode,
     /// The skill's source is on the list of sources reported for malware.
     ReportedSource,
+    /// The skill's text reads or runs a skill an agent cannot reach.
+    NeedsMissingSkill,
 }
 
 /// What the user can do about an issue.
@@ -159,6 +161,22 @@ pub struct PluginSourceDto {
     /// `Some(true)` when switched on, `None` when the harness records
     /// nothing for it (including every non-Claude-Code harness).
     pub enabled: Option<bool>,
+}
+
+/// A skill that a copy's text needs and an agent cannot reach.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct MissingSkill {
+    /// The skill the text names.
+    pub name: String,
+    /// The file in the copy's folder that names it, and its 1-based line.
+    pub file: String,
+    /// See `file`.
+    pub line: u32,
+    /// True when the line runs the skill with the Skill tool, false when it
+    /// reads one of the skill's files by path.
+    pub runs: bool,
+    /// The agents that read this copy and cannot reach the skill.
+    pub agents: Vec<AgentId>,
 }
 
 /// One installed copy or link of a skill.
@@ -256,6 +274,10 @@ pub struct DeploymentDto {
     /// names a source on the list of sources reported for malware.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reported_source: bool,
+    /// Scan evidence for skill health. Only the resulting warning goes
+    /// on the wire, through the existing untrusted message field.
+    #[serde(skip)]
+    pub missing_skills: Vec<MissingSkill>,
     /// True when the skill's directory sits inside a git working tree (a
     /// `.git` file or directory on some ancestor). Distinguishes a
     /// version-controlled directory from a genuinely unmanaged one - see
