@@ -379,6 +379,8 @@ fn removing_a_pack_selects_only_the_requested_git_host() {
                 "remove",
                 source,
                 "--dry-run",
+                "--detail",
+                "full",
                 "--project",
                 project.to_str().unwrap(),
             ],
@@ -386,15 +388,11 @@ fn removing_a_pack_selects_only_the_requested_git_host() {
         )
     };
     let ambiguous = plan("team/kit");
-    assert_eq!(
-        ambiguous["errors"][0]["code"], "invalid_request",
-        "{ambiguous}"
-    );
+    assert_eq!(ambiguous["error"]["code"], "invalid_request", "{ambiguous}");
     let selected = plan("gitlab.com/team/kit");
-    let steps = selected["data"]["steps"].as_array().unwrap();
-    assert_eq!(steps.len(), 1, "{selected}");
-    assert_eq!(steps[0]["scope"]["scope"], "project");
-    assert_eq!(steps[0]["state"]["state"], "planned");
+    let changed = selected["changed"].as_array().unwrap();
+    assert_eq!(changed.len(), 1, "{selected}");
+    assert_eq!(changed[0]["where"], "project:project", "{selected}");
 }
 
 /// `npx skills add --agent claude-code` writes only `.claude/skills` and the
@@ -510,15 +508,7 @@ cp "$HOME/kept" "$HOME/.agents/.skill-lock.json"
         )
     };
     let preview = remove(true);
-    let planned = match f.surface {
-        Surface::Cli => preview["data"]["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .filter(|row| row["state"]["state"] == "planned")
-            .collect::<Vec<_>>(),
-        Surface::Mcp => preview["changed"].as_array().unwrap().iter().collect(),
-    };
+    let planned = preview["changed"].as_array().unwrap();
     assert_eq!(planned.len(), 2, "{preview}");
     for name in ["review", "triage"] {
         assert!(planned.iter().any(|row| row["skill"] == name), "{preview}");
@@ -531,14 +521,7 @@ cp "$HOME/kept" "$HOME/.agents/.skill-lock.json"
     );
     let draft = || std::fs::read_to_string(f.path("draft")).unwrap();
     assert_eq!(draft(), Fixture::md("draft", "My edits"));
-    match f.surface {
-        Surface::Cli => {
-            f.raw(&["undo"], "undo", "undo", &json!({}));
-        }
-        Surface::Mcp => {
-            f.write(&[], "undo", "undo", &json!({"handle":removed["undo"]}));
-        }
-    }
+    f.undo(&removed);
     for name in ["review", "triage"] {
         assert_eq!(
             std::fs::read_to_string(f.path(name)).unwrap(),
@@ -591,13 +574,9 @@ done
         )
     };
     let preview = install(true);
-    let planned = match f.surface {
-        Surface::Cli => &preview["data"]["steps"],
-        Surface::Mcp => &preview["changed"],
-    };
     for name in names {
         assert!(
-            planned
+            preview["changed"]
                 .as_array()
                 .unwrap()
                 .iter()
@@ -613,27 +592,7 @@ done
             Fixture::md(name, "Team instructions")
         );
     }
-    match f.surface {
-        Surface::Mcp => {
-            f.write(
-                &[],
-                "undo",
-                "restore_event",
-                &json!({"handle":installed["undo"]}),
-            );
-        }
-        Surface::Cli => {
-            for step in installed["data"]["steps"].as_array().unwrap().iter().rev() {
-                let id = step["state"]["event_id"].as_str().unwrap();
-                f.call(
-                    &["restore", "--event-id", id],
-                    "restore_event",
-                    "restore_event",
-                    &json!({"event_id":id}),
-                );
-            }
-        }
-    }
+    f.undo(&installed);
     for name in names {
         assert!(
             !f.path(name).parent().unwrap().exists(),
@@ -832,16 +791,9 @@ printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_url = "https://github
         };
         let request = json!({"skills":["deploy"],"dry_run":dry_run});
         let answer = f.raw_with_env(args, "update", "pack_update", &request, &env);
-        let told = match f.surface {
-            Surface::Cli => answer["data"]["summary"].to_string(),
-            Surface::Mcp => answer["warnings"].to_string(),
-        };
+        let told = answer["warnings"].to_string();
         if dry_run {
-            let notice = match f.surface {
-                Surface::Cli => answer["data"]["steps"][0]["invocation_change"].to_string(),
-                Surface::Mcp => told.clone(),
-            };
-            assert!(notice.contains("manual"), "{answer}");
+            assert!(told.contains("manual"), "{answer}");
         }
         let names = |commit: &str| told.contains(&commit[..7]);
         assert!(names(&installed) && names(&newest), "{answer}");
@@ -1002,9 +954,9 @@ esac
     };
     if retry_add {
         let added = add();
-        assert_eq!(added["data"]["kind"], "installed", "{added}");
+        assert_eq!(added["changed"][0]["skill"], "editable", "{added}");
         let retry = add();
-        assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+        assert_eq!(retry["unchanged"][0]["skill"], "editable", "{retry}");
     }
     let fork = f.raw_with_env(
         &["fork", "editable"],
@@ -1022,7 +974,7 @@ esac
         .contains("skills.editable"));
     if retry_add {
         let refused = add();
-        assert_eq!(refused["errors"][0]["code"], "invalid_request", "{refused}");
+        assert_eq!(refused["error"]["code"], "invalid_request", "{refused}");
         assert_eq!(
             std::fs::read_to_string(f.path("editable")).unwrap(),
             original
@@ -1037,7 +989,7 @@ esac
         );
         assert_eq!(restored["status"], "ok", "{restored}");
         let retry = add();
-        assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
+        assert_eq!(retry["unchanged"][0]["skill"], "editable", "{retry}");
         return;
     }
     std::fs::write(upstream.join("README.md"), "New pack documentation").unwrap();
@@ -1112,29 +1064,13 @@ esac
                 &json!({"all":true,"dry_run":true}),
                 &env,
             );
-            match f.surface {
-                Surface::Cli => {
-                    let step = &plan["data"]["steps"][0];
-                    assert_eq!(step["action"], "pull_upstream", "{plan}");
-                    assert_eq!(step["state"]["state"], "planned", "{plan}");
-                }
-                Surface::Mcp => assert_eq!(plan["changed"][0]["skill"], "editable", "{plan}"),
-            }
+            assert_eq!(plan["changed"][0]["skill"], "editable", "{plan}");
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             let request = json!({"pack":source});
             let changed = f.raw_with_env(&args, "update", "pack_update", &request, &env);
-            match f.surface {
-                Surface::Cli => {
-                    let member = &changed["data"]["steps"][0];
-                    assert_eq!(member["conflicts"], json!(["SKILL.md"]), "{changed}");
-                    assert_eq!(member["state"]["state"], "skipped", "{changed}");
-                }
-                Surface::Mcp => {
-                    let warning = changed["warnings"][0].as_str().unwrap();
-                    assert!(warning.contains("SKILL.md"), "{changed}");
-                    assert!(changed["undo"].is_null(), "{changed}");
-                }
-            }
+            let warning = changed["warnings"][0].as_str().unwrap();
+            assert!(warning.contains("SKILL.md"), "{changed}");
+            assert!(changed["undo"].is_null(), "{changed}");
             assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
             return;
         }
@@ -1699,11 +1635,7 @@ echo "{\"version\":1,\"skills\":{$(cat "$HOME"/lock-* | paste -sd, -)}}" > skill
     let before = f.events();
 
     let refused = add("first", listed, false);
-    let error = match f.surface {
-        Surface::Cli => &refused["errors"][0],
-        Surface::Mcp => &refused["error"],
-    };
-    assert_eq!(error["code"], "reported_source", "{refused}");
+    assert_eq!(refused["error"]["code"], "reported_source", "{refused}");
     assert!(!calls.exists(), "an installer started: {refused}");
     assert!(!project.join(".agents").exists(), "{refused}");
     assert_eq!(f.events(), before);
@@ -1712,10 +1644,7 @@ echo "{\"version\":1,\"skills\":{$(cat "$HOME"/lock-* | paste -sd, -)}}" > skill
 
     let allowed = add("second", listed, true);
     for (result, name) in [(unlisted, "first"), (allowed, "second")] {
-        match f.surface {
-            Surface::Cli => assert_eq!(result["data"]["kind"], "installed", "{result}"),
-            Surface::Mcp => assert_eq!(result["changed"][0]["skill"], name, "{result}"),
-        }
+        assert_eq!(result["changed"][0]["skill"], name, "{result}");
     }
     assert!(project.join(".agents/skills/second/SKILL.md").exists());
     assert_eq!(std::fs::read_to_string(&calls).unwrap(), "add\nadd\n");
@@ -1727,11 +1656,7 @@ echo "{\"version\":1,\"skills\":{$(cat "$HOME"/lock-* | paste -sd, -)}}" > skill
     let input = json!({"skills":["second"]});
     let env = [env[0].clone(), mcp_project.clone()];
     let stopped = f.raw_with_env(&args, "update", "pack_update", &input, &env);
-    let code = match f.surface {
-        Surface::Cli => &stopped["errors"][0]["code"],
-        Surface::Mcp => &stopped["error"]["code"],
-    };
-    assert_eq!(code, "reported_source", "{stopped}");
+    assert_eq!(stopped["error"]["code"], "reported_source", "{stopped}");
     assert_eq!(std::fs::read_to_string(calls).unwrap(), "add\nadd\n");
 
     let args = ["diagnose", "--project", project.to_str().unwrap()];
@@ -1840,14 +1765,7 @@ fn add_with_no_connection_to_npm(f: &Fixture) {
             &input,
             &env,
         );
-        match f.surface {
-            Surface::Cli => answer["errors"][0].clone(),
-            Surface::Mcp => answer["error"].clone(),
-        }
-    };
-    let detail = match f.surface {
-        Surface::Cli => "detail",
-        Surface::Mcp => "message",
+        answer["error"].clone()
     };
 
     let no_connection = add(NPX_WITH_NO_CONNECTION, "");
@@ -1855,7 +1773,7 @@ fn add_with_no_connection_to_npm(f: &Fixture) {
         no_connection["code"], "registry_unreachable",
         "{no_connection}"
     );
-    let npm_said = no_connection[detail].as_str().unwrap();
+    let npm_said = no_connection["message"].as_str().unwrap();
     assert!(
         npm_said.contains("getaddrinfo ENOTFOUND registry.npmjs.org"),
         "{no_connection}"
@@ -1863,7 +1781,7 @@ fn add_with_no_connection_to_npm(f: &Fixture) {
 
     let other = add("error: could not fetch fixture/example\n", "");
     assert_eq!(other["code"], "execution_failed", "{other}");
-    let tool_said = other[detail].as_str().unwrap();
+    let tool_said = other["message"].as_str().unwrap();
     assert!(
         tool_said.contains("could not fetch fixture/example"),
         "{other}"
@@ -1871,14 +1789,14 @@ fn add_with_no_connection_to_npm(f: &Fixture) {
 
     let on_stdout = add("", SKILLS_WITH_NO_CONNECTION_TO_GITHUB);
     assert_eq!(on_stdout["code"], "execution_failed", "{on_stdout}");
-    let tool_printed = on_stdout[detail].as_str().unwrap();
+    let tool_printed = on_stdout["message"].as_str().unwrap();
     assert!(
         tool_printed.contains("Could not resolve host: github.com"),
         "{on_stdout}"
     );
 
     let with_warning = add(SKILLS_WARNING_ON_STDERR, SKILLS_FAILURE_ON_STDOUT);
-    let failure = with_warning[detail].as_str().unwrap();
+    let failure = with_warning["message"].as_str().unwrap();
     assert!(
         failure.contains("No matching skills found for: no-such-skill"),
         "{with_warning}"
@@ -1976,11 +1894,7 @@ fn exercise(flow: &str, surface: Surface) {
             };
             let preview = export(true);
             assert!(!dir.exists());
-            let files = match surface {
-                Surface::Cli => &preview["data"]["files"],
-                Surface::Mcp => &preview["files"],
-            };
-            assert!(files
+            assert!(preview["files"]
                 .as_array()
                 .unwrap()
                 .contains(&json!("skills/gamma/assets/icon.png")));
@@ -2191,31 +2105,15 @@ fn exercise(flow: &str, surface: Surface) {
             assert_eq!(ignored[0]["skill"], "gamma", "{ignored:?}");
         }
         "Install" => {
-            let installed_skill = match f.surface {
-                Surface::Cli => &installed["data"]["skill"],
-                Surface::Mcp => &installed["changed"][0]["skill"],
-            };
-            assert_eq!(installed_skill, "gamma");
+            assert_eq!(installed["changed"][0]["skill"], "gamma");
             let before = f.events();
             let retry = f.install("gamma");
-            match f.surface {
-                Surface::Cli => {
-                    assert_eq!(retry["data"]["kind"], "already_installed", "{retry}");
-                    assert!(retry["event_id"].is_null(), "{retry}");
-                    assert_eq!(
-                        retry["data"]["deployment_path"],
-                        installed["data"]["deployment_path"]
-                    );
-                }
-                Surface::Mcp => {
-                    assert_eq!(retry["unchanged"][0]["skill"], "gamma", "{retry}");
-                    assert!(retry["undo"].is_null(), "{retry}");
-                    assert!(retry["unchanged"][0]["why"]
-                        .as_str()
-                        .unwrap()
-                        .contains(installed["changed"][0]["where"].as_str().unwrap()));
-                }
-            }
+            assert_eq!(retry["unchanged"][0]["skill"], "gamma", "{retry}");
+            assert!(retry["undo"].is_null(), "{retry}");
+            assert!(retry["unchanged"][0]["why"]
+                .as_str()
+                .unwrap()
+                .contains(installed["changed"][0]["where"].as_str().unwrap()));
             let other_source = f.home.path().join("another-pack/gamma");
             std::fs::create_dir_all(&other_source).unwrap();
             let original = Fixture::md("gamma", "Original");
@@ -2229,10 +2127,7 @@ fn exercise(flow: &str, surface: Surface) {
                 &json!({"skill":"gamma","method":"copy","files":[{"relative_path":"SKILL.md","contents":Fixture::md("gamma","Different request").as_bytes()}]}),
             );
             for rejection in [other, refused] {
-                match f.surface {
-                    Surface::Cli => assert_eq!(rejection["status"], "error", "{rejection}"),
-                    Surface::Mcp => assert!(rejection["error"].is_object(), "{rejection}"),
-                }
+                assert!(rejection["error"].is_object(), "{rejection}");
             }
             assert_eq!(
                 std::fs::read_to_string(f.path("gamma")).unwrap(),
@@ -2443,7 +2338,7 @@ esac
             assert_eq!(currency, "unknown", "{offline}");
             assert!(latest.is_null());
         }
-        "Update one" | "Update all" if matches!(f.surface, Surface::Mcp) => {
+        "Update one" | "Update all" => {
             let all = flow == "Update all";
             f.install("delta");
             let skills = if all {
@@ -2485,15 +2380,17 @@ esac
             std::fs::remove_dir_all(f.home.path().join(".skill-studio")).unwrap();
             let before = files_under(f.home.path());
             request["dry_run"] = true.into();
-            let planned = f.raw_with_env(&[], "update", "update", &request, &env);
+            let args = ["update", if all { "--all" } else { "gamma" }];
+            let preview = [&args[..], &["--dry-run"]].concat();
+            let planned = f.raw_with_env(&preview, "update", "update", &request, &env);
             assert_eq!(files_under(f.home.path()), before, "{planned}");
             request["dry_run"] = false.into();
-            let answer = f.raw_with_env(&[], "update", "update", &request, &env);
+            let answer = f.raw_with_env(&args, "update", "update", &request, &env);
             let changed = answer["changed"].as_array().unwrap();
             assert_eq!(planned["changed"], answer["changed"]);
             assert_eq!(changed.len(), skills.len(), "{answer}");
             assert_eq!(updated(), [true, all], "{answer}");
-            let undone = f.raw(&[], "undo", "undo", &json!({"handle":answer["undo"]}));
+            let undone = f.undo(&answer);
             for name in skills {
                 assert!(changed.iter().any(|row| row["skill"] == name), "{answer}");
                 assert_eq!(
@@ -2501,35 +2398,6 @@ esac
                     Fixture::md(name, "Original"),
                     "{undone}"
                 );
-            }
-        }
-        "Update one" | "Update all" => {
-            let mut skills = vec!["gamma"];
-            if flow == "Update all" {
-                f.install("delta");
-                skills.push("delta");
-            }
-            let source = f.source("gamma", "Updated");
-            let mut args = vec![
-                "update",
-                "--method",
-                "copy",
-                "--source-dir",
-                source.to_str().unwrap(),
-            ];
-            for name in &skills {
-                args.extend(["--skill", name]);
-            }
-            let operation = if flow == "Update all" {
-                "update_all"
-            } else {
-                "update"
-            };
-            f.call(&args, operation, operation, &Value::Null);
-            for name in skills {
-                assert!(std::fs::read_to_string(f.path(name))
-                    .unwrap()
-                    .contains("Updated"));
             }
         }
         "Park / unpark" | "Park for every agent" => {
@@ -2777,46 +2645,30 @@ esac
             assert!(!copy.exists());
         }
         "Remove + undo" | "Undo from Activity" => {
-            let removed =
-                match f.surface {
-                    Surface::Cli => f.call(
-                        &["remove", "--id", &f.deployment("universal")],
-                        "remove",
-                        "remove",
-                        &json!({}),
-                    ),
-                    Surface::Mcp => {
-                        let skill = f.raw(&[], "skill", "skill", &json!({"name":"gamma"}));
-                        let copy = skill["copies"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .find(|c| c["where"] == "global")
-                            .unwrap();
-                        let target = json!({"skills":[copy["ref"]]});
-                        if flow == "Remove + undo" {
-                            let mut preview = target.clone();
-                            preview["dry_run"] = json!(true);
-                            let plan = f.write(&[], "remove", "remove", &preview);
-                            assert!(plan["files"].as_array().unwrap().iter().any(|file| file
-                                ["path"]
-                                .as_str()
-                                .unwrap()
-                                .contains(".agents/skills/gamma")));
-                            assert!(plan["undo"].is_null());
-                            assert_eq!(
-                                std::fs::read_to_string(f.path("gamma")).unwrap(),
-                                Fixture::md("gamma", "Original")
-                            );
-                        }
-                        f.write(&[], "remove", "remove", &target)
-                    }
-                };
+            let args = ["remove", "gamma"];
+            let mut request = json!({"skills":["gamma"]});
+            if flow == "Remove + undo" {
+                request["dry_run"] = json!(true);
+                let preview = [&args[..], &["--dry-run"]].concat();
+                let plan = f.write(&preview, "remove", "remove", &request);
+                assert!(plan["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|file| file["path"]
+                        .as_str()
+                        .unwrap()
+                        .contains(".agents/skills/gamma")));
+                assert!(plan["undo"].is_null());
+                assert_eq!(
+                    std::fs::read_to_string(f.path("gamma")).unwrap(),
+                    Fixture::md("gamma", "Original")
+                );
+                request["dry_run"] = json!(false);
+            }
+            let removed = f.write(&args, "remove", "remove", &request);
             assert!(!f.path("gamma").exists());
-            let event = match f.surface {
-                Surface::Cli => removed["event_id"].as_str().unwrap(),
-                Surface::Mcp => removed["undo"].as_str().unwrap(),
-            };
+            let event = removed["undo"].as_str().unwrap();
             let restore = || {
                 f.call(
                     &["restore", "--event-id", event],
@@ -2825,9 +2677,9 @@ esac
                     &json!({"event_id":event,"force":false}),
                 )
             };
-            if flow == "Remove + undo" && matches!(f.surface, Surface::Mcp) {
-                f.write(&[], "undo", "undo", &json!({"handle":event}));
-            } else if flow == "Undo from Activity" {
+            if flow == "Remove + undo" {
+                f.undo(&removed);
+            } else {
                 let first = restore();
                 let history = f.events();
                 let foreign = tempfile::tempdir().unwrap();
@@ -2838,8 +2690,6 @@ esac
                 assert_eq!(retry["data"]["restore_event_id"], first["event_id"]);
                 assert!(retry["event_id"].is_null(), "{retry}");
                 assert_eq!(f.events(), history);
-            } else {
-                restore();
             }
             assert_eq!(
                 std::fs::read_to_string(f.path("gamma")).unwrap(),
@@ -2861,10 +2711,7 @@ esac
                 }
             };
             let blocked = remove(false);
-            let error = match f.surface {
-                Surface::Cli => &blocked["errors"][0],
-                Surface::Mcp => &blocked["error"],
-            };
+            let error = &blocked["error"];
             assert_eq!(error["code"], "recovery_pending", "{blocked}");
             let message = error["message"].as_str().unwrap();
             assert!(message.contains("unrecoverable-fixture"), "{message}");
@@ -3365,12 +3212,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
     // There is no git here to check the files for edits with.
     args.extend(["--dry-run", "--overwrite-edits"]);
     let plan = headless::cli_request(&home, &args, &env, false);
-    let steps = plan["data"]["steps"].as_array().unwrap();
-    assert!(steps.iter().all(|step| step["skill"] == "shared"));
-    assert!(
-        steps
-            .iter()
-            .any(|step| step["skill"] == "shared" && step["state"]["state"] == "planned"),
-        "{shown}\n{plan}"
-    );
+    let changed = plan["changed"].as_array().unwrap();
+    assert!(!changed.is_empty(), "{shown}\n{plan}");
+    assert!(changed.iter().all(|row| row["skill"] == "shared"));
 }

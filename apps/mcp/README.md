@@ -255,8 +255,9 @@ exported files.
 Except for `install`, `remove_pack` and `undo`, they take up to 100 names,
 copy refs or full IDs in `skills` (`update` takes names only).
 
-- `remove` takes shared copy refs or full IDs from `skill` in `skills`.
-  For names, include the exact `where` from `skill`, as in
+- `remove` takes names in `skills`, or refs or full IDs of shared copies
+  from `skill`. For a name with several copies, include the exact `where`
+  from `skill`, as in
   `{"skills":["demo"],"where":"global","dry_run":true}`. Preview first to
   see any extra agent folders, links and installer records affected. Omit
   `dry_run` to apply. The call checks each selection first, then tries each

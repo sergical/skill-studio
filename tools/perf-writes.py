@@ -224,6 +224,8 @@ def run_job(cli, args, home, env, log):
     steps = (envelope.get("data") or {}).get("steps")
     if steps is not None and not steps:
         sys.exit(f"{' '.join(args[:2])} planned no step: {envelope.get('data')}")
+    if "operation" not in envelope and "error" not in envelope and not envelope.get("changed"):
+        sys.exit(f"{' '.join(args[:2])} changed nothing: {json.dumps(envelope)[:800]}")
     # A compact answer has no status: it exits 0 when it is complete.
     if envelope["status"] != "ok" if "operation" in envelope else done.returncode != 0:
         sys.exit(f"{' '.join(args[:2])} exited {done.returncode}: {json.dumps(envelope)[:800]}")

@@ -47,6 +47,10 @@ pub struct UpdateSkillsRequest {
     /// Change nothing, not even history; answer what the call would do.
     #[serde(default)]
     pub dry_run: bool,
+    /// Only the copies in this project. Not an MCP input: `skill-studio
+    /// update --project-path` sets it.
+    #[serde(skip)]
+    pub project_path: Option<std::path::PathBuf>,
 }
 
 /// Skills a default answer names for one reason.
@@ -67,7 +71,7 @@ pub fn update(
             source: req.pack.clone(),
             all: req.all,
             skills: req.skills.clone(),
-            project_path: None,
+            project_path: req.project_path.clone(),
             dry_run: req.dry_run,
             overwrite_edits: req.overwrite_edits,
             allow_reported_source: req.allow_reported_source,

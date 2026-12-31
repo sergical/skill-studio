@@ -15,10 +15,10 @@ Run `skill-studio <command> --help` for each command's flags.
   (`dependents` in JSON). “Mentioned by” (`mentioned_by`) now contains
   only other references. Check `links blue` for source lines and which
   agents can follow each link before removing a copy.
-- `park` and `unpark` take up to 100 skill names in one call; `remove`
-  takes one. When a name matches more than one copy, the command lists each
-  copy's path and id and exits 2; run it again with `--id`. `scan` prints the
-  id of each copy.
+- `park` and `unpark` take up to 100 skill names in one call, and so does
+  `remove --json`. When a name matches more than one copy, the command names
+  each copy and exits 2; run it again with `--id`. `scan` prints the id of
+  each copy. `remove --json` also takes the place, as in `--where global`.
 - Repeating `park` on a copy already parked returns its parked path and
   `already_parked: true` with `--json=full`, and lists the skill under
   `unchanged` with `--json`. Only a copy moved by this request gets a new event id.
@@ -181,6 +181,11 @@ the command that prints the rest. `--json` never prompts and never colors.
 | `fix`, `split`           | the same name               |                                                  |
 | `review set`, `clear`    | `set_review`                |                                                  |
 | `undo`, `restore`        | `undo`                      |                                                  |
+| `add`, `pack add`        | `install`                   |                                                  |
+| `update`, `pack update`  | `update`                    | every skipped skill                              |
+| `remove`                 | `remove`                    |                                                  |
+| `pack remove`            | `remove_pack`               | every skipped skill                              |
+| `pack export`            | `export_pack`               | the files, also after the export                 |
 
 The answer has the fields of the MCP tool, with its schema, correlation ID and
 scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
@@ -234,12 +239,14 @@ A change lists what it did under `changed`, what was already so under
 reverses the whole answer, and its own `undo` puts it back. Add `--dry-run` to
 see the same rows and the files that would change, without changing them.
 
-`park`, `unpark`, `turn-off`, `turn-on`, `invocation --manual|--auto`, `fix` and
-`split` take several skills in one call, as names or as copy refs from `show`.
-All are checked before the first one changes. When one fails, the
-answer has `failed` and `not_tried`, its `undo` covers the earlier ones, and
-the command exits 4. When none of them worked, the answer is that `error` and
-the command exits with its status.
+`park`, `unpark`, `turn-off`, `turn-on`, `invocation --manual|--auto`, `fix`,
+`split`, `remove` and `update` take several skills in one call, as names or as
+copy refs from `show` (`update` takes only names). All are checked before the
+first one changes. When one fails, the answer has `failed` and `not_tried`, its
+`undo` covers the earlier ones, and the command exits 4. When none of them
+worked, the answer is that `error` and the command exits with its status.
+`update` and `remove` still try the other skills, and name a later failure
+under `skipped` or `warnings`.
 
 `turn-off --json` asks for `--confirm` only for a shared settings file. It can
 split a shared skill without asking, as the MCP tool does, because `undo` puts
@@ -251,6 +258,10 @@ that has a problem.
 `undo --json` without an ID reverses the last change, and all skills of it when
 one `park`, `unpark`, `remove` or `undo` changed several. After another change
 of several skills, pass its `undo`.
+
+`add --json` refuses a dotagents source you have not used before and names it;
+ask the person, then add `--trust`. `pack export` has no `undo`: it only
+creates files in the new folder.
 
 ### Bounded answers
 
@@ -338,7 +349,7 @@ human-readable output prints that ID on stderr. Pass it to
 | 130  | `status: "error"`, `code: "cancelled"`.                                                                                                                                             |
 | 141  | The reader closed the output pipe first, as in `skill-studio scan \| head`. The command stops without an error message, like a Unix tool that SIGPIPE ends.                         |
 
-A batch with a failed skill exits 4 if the update ran successfully for at least one other skill, even if it changed nothing. If it did not, for example because the others were skipped for local edits, the first failure determines the exit status. The envelope’s `errors` list names each failed skill. In `data`, a failed step has its `code` and `reason` under `state`; with `--method`, a failed item has its own `error`.
+A batch with a failed skill exits 4 if the update ran successfully for at least one other skill, even if it changed nothing. If it did not, for example because the others were skipped for local edits, the first failure determines the exit status. The envelope’s `errors` list names each failed skill. In `data`, a failed step has its `code` and `reason` under `state`.
 
 See [result status](../../crates/skill-studio-core/src/ops.rs) and
 [error codes](../../crates/skill-studio-core/src/error.rs) for the full rules.

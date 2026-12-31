@@ -18,8 +18,8 @@ A user updates every skill of a pack, or of every pack. The skills.sh skills of 
 
 Preconditions: baseline, then `pack add` of three pack skills, then `control-skill-studio track`, then `control-skill-studio bump` (upstream is now at Revision 1).
 
-- **Plan.** Run `control-skill-studio cli -- pack update --all --dry-run`. Three steps `planned`, 0 `npx` calls.
-- **Update.** Run `control-skill-studio cli -- pack update --all`. Three steps `done` with different `event_id`s and 1 `npx` call: `skills@1.13.1 update <three names> --global`.
+- **Plan.** Run `control-skill-studio cli -- pack update --all --dry-run`. Three skills under `changed`, 0 `npx` calls.
+- **Update.** Run `control-skill-studio cli -- pack update --all`. Three skills under `changed`, three IDs in `undo` and 1 `npx` call: `skills@1.13.1 update <three names> --global`.
 - **Second view.** Run `control-skill-studio state`. The journal has three `update` rows, and each skill's `SKILL.md` under `home/.agents/skills` says `Revision 1.`
 
 - **Move to a fork.** Use a second Git pack with the same skill names. In Packs, open Move to fork on a skills.sh pack, enter the second source, preview, and confirm the move. The new source shows the original. Check upstream and open the differences to see the skill names. The CLI equivalent is `pack switch-source <source> <fork>`, followed by `pack show <fork> --remote`.
@@ -28,7 +28,7 @@ Preconditions: baseline, then `pack add` of three pack skills, then `control-ski
 
 - **An agent's separate copy.** After the add and `track`, write other text to `home/.claude/skills/<name>/SKILL.md` and `home/.trae/skills/<name>/SKILL.md`, then `bump`. `pack update --all --dry-run` and `pack update --all` skip the skill and name both copies, and nothing changes. With `--overwrite-edits` the shared copy and both copies get the new revision, and `restore --event-id` brings your text back in both. The result is the same with `"installMode": "copy"` in the skill's row in `home/.agents/.skill-lock.json`.
 
-- **A dotagents skill pinned to a commit.** `npx @sentry/dotagents` refuses the pack's `http://` loopback URL, so serve the same repo over the git protocol: `git daemon --base-path="$R/pack/srv" --export-all --listen=127.0.0.1 --port=<free port> --pid-file="$R/daemon.pid" --detach`, and stop it by that PID when you are done. Add one skill with `cli -- add "git:git://127.0.0.1:<port>/pack.git" --method dotagents --name bench-skill-00 --trust`, `bump`, and write the pin as the app's Update does: `cli -- update --method dotagents --skill bench-skill-00 --source <same source> --ref-pin <upstream HEAD>`. `bump` again. `update bench-skill-00 --dry-run` names the old and the new commit and leaves `agents.toml` as it was; `update bench-skill-00` (and MCP `update`) moves `ref`, and `SKILL.md` has the new revision; `restore --event-id` puts the old `ref` back. With a line added to `SKILL.md`, the update is skipped and `ref` stays.
+- **A dotagents skill pinned to a commit.** `npx @sentry/dotagents` refuses the pack's `http://` loopback URL, so serve the same repo over the git protocol: `git daemon --base-path="$R/pack/srv" --export-all --listen=127.0.0.1 --port=<free port> --pid-file="$R/daemon.pid" --detach`, and stop it by that PID when you are done. Add one skill with `cli -- add "git:git://127.0.0.1:<port>/pack.git" --method dotagents --name bench-skill-00 --trust`, and write the pin that the app's Update leaves: in `agents.toml`, set the skill's `ref` to the `resolved_commit` of `agents.lock`. `bump`. `update bench-skill-00 --dry-run` names the old and the new commit and leaves `agents.toml` as it was; `update bench-skill-00` (and MCP `update`) moves `ref`, and `SKILL.md` has the new revision; `undo` puts the old `ref` back. With a line added to `SKILL.md`, the update is skipped and `ref` stays.
 
 ## Gotchas
 

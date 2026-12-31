@@ -189,8 +189,8 @@ skill's Markdown through the scope and resolves every link per agent.
   and scope, the state, so one report can say OK globally and broken in one
   project. A pack filter is not built.
 - **A preview before every change, on every surface.** Planned (slice 2).
-  Today `turn-off` and, with `--json`, the other CLI writes that apply at once
-  take `--dry-run`. `remove` does not yet.
+  Today `turn-off`, the pack writes and, with `--json`, the other CLI writes
+  take `--dry-run`.
   The MCP tools for remove, park and turn-off take `dry_run: true` and
   preview file changes. They do not yet show which skill links would break.
   The planned preview covers the exact action and targets for remove, park

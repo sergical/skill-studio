@@ -9,7 +9,7 @@ use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
     OpenSessions, ParkOutcome, RemoveOutcome, RepairOutcome, RestoreOutcome, SkillException,
-    SplitOutcome, TurnOffWay, UnparkOutcome, UpdateAllOutcome, UpdateOutcome,
+    SplitOutcome, TurnOffWay, UnparkOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::identity::{EventId, RootScope, SkillName};
@@ -317,71 +317,6 @@ fn agent_result(result: &InstallHarnessResult, view: &View<'_>) -> String {
         InstallHarnessResult::Skipped { harness, reason } => {
             format!("{} was skipped: {reason}", agent_name(harness.as_str()))
         }
-    }
-}
-
-pub(super) fn updated(outcome: &UpdateOutcome, view: &View<'_>) -> Receipt {
-    if outcome.unchanged() {
-        let text = format!(
-            "{} is already up to date. Its files did not change.\n",
-            outcome.skill.0
-        );
-        return Receipt {
-            text,
-            unchanged: vec![(Vec::new(), outcome.event_id.clone())],
-            ..Receipt::default()
-        };
-    }
-    Receipt::one(
-        format!(
-            "Updated {}.\n  {}\n",
-            outcome.skill.0,
-            shown(&outcome.deployment_path, view)
-        ),
-        Some(&outcome.event_id),
-    )
-}
-
-pub(super) fn updated_all(outcome: &UpdateAllOutcome) -> Receipt {
-    let (same, new): (Vec<_>, Vec<_>) = outcome
-        .items
-        .iter()
-        .filter_map(|item| item.outcome.as_ref())
-        .partition(|done| done.unchanged());
-    let names = |items: &[&UpdateOutcome]| -> Vec<String> {
-        items.iter().map(|item| item.skill.0.clone()).collect()
-    };
-    let mut text = named("Updated", &names(&new));
-    if !same.is_empty() {
-        let _ = writeln!(text, "Already up to date: {}.", first_names(&names(&same)));
-    }
-    for item in &outcome.items {
-        if item.outcome.is_none() && item.error.is_none() {
-            let reason = outcome
-                .errors
-                .get(&item.skill.0)
-                .map_or("unknown error", String::as_str);
-            let _ = writeln!(text, "Could not update {}: {reason}", item.skill.0);
-        }
-    }
-    if !outcome.not_run.is_empty() {
-        let names: Vec<String> = outcome.not_run.iter().map(|name| name.0.clone()).collect();
-        let _ = writeln!(text, "Not tried: {}.", first_names(&names));
-    }
-    let events = |items: &[&UpdateOutcome]| {
-        by_change(
-            items
-                .iter()
-                .map(|done| (done.skill.0.clone(), &done.event_id)),
-        )
-    };
-    let changes = events(&new);
-    let unchanged = events(&same);
-    Receipt {
-        text,
-        changes,
-        unchanged,
-        ..Receipt::default()
     }
 }
 
