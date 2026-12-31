@@ -1249,6 +1249,27 @@ const SKILLS_WITH_NO_CONNECTION_TO_GITHUB: &str = "\
 \u{1b}[1G\u{1b}[J\u{25a0}  Canceled
 \u{1b}[?25h";
 
+/// What `npx skills@1.12.2 add` printed for a skill name that a local pack
+/// lacks, when another skill of the pack has no description: the warning on
+/// stderr, the failure on stdout from the `Source:` line on. Only the pack's
+/// folder is changed.
+const SKILLS_WARNING_ON_STDERR: &str = "\
+\u{2502}
+\u{25b2}  [SKILLS_SKILL_SKIPPED] \u{26a0} Skipped /tmp/pack/skills/nodesc/SKILL.md \u{2014} missing required frontmatter field(s): description
+";
+const SKILLS_FAILURE_ON_STDOUT: &str = "\
+\u{1b}[?25l\u{2502}
+\u{25c7}  Source: /tmp/pack
+\u{1b}[?25h\u{1b}[?25l\u{2502}
+\u{25c7}  Local path validated
+\u{1b}[?25h\u{1b}[?25l\u{2502}
+\u{25c7}  Found 1 skill
+\u{1b}[?25h\u{2502}
+\u{25a0}  [SKILLS_NO_MATCHING_SKILLS] No matching skills found for: no-such-skill
+\u{2502}  \u{2570}\u{25b6} fix: Available skills:
+\u{2502}    - good
+";
+
 /// An add that `npx` could not download the tool for says so with its own
 /// code, and an add that fails for another reason keeps that reason, on
 /// whichever stream the tool gave it.
@@ -1303,6 +1324,13 @@ fn add_with_no_connection_to_npm(f: &Fixture) {
     assert!(
         tool_printed.contains("Could not resolve host: github.com"),
         "{on_stdout}"
+    );
+
+    let with_warning = add(SKILLS_WARNING_ON_STDERR, SKILLS_FAILURE_ON_STDOUT);
+    let failure = with_warning["detail"].as_str().unwrap();
+    assert!(
+        failure.contains("No matching skills found for: no-such-skill"),
+        "{with_warning}"
     );
 }
 

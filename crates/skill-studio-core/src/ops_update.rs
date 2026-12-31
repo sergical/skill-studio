@@ -485,10 +485,10 @@ fn record_dotagents_side_effects(
 
 /// The `<command> failed: <detail>` error for a non-zero CLI exit: the last
 /// few stderr lines that say something, without the `npm notice`/`npm warn`
-/// chatter `npx` prints around every run. A tool that said nothing there said
-/// it on stdout, as the skills CLI does ([`stdout_reason`]). When npm says it
-/// could not connect to its registry, the error is
-/// [`ErrorCode::RegistryUnreachable`] instead; only npm's stderr decides that.
+/// chatter `npx` prints around every run. The skills CLI gives its reason on
+/// stdout instead ([`stdout_reason`]). When npm says it could not connect to
+/// its registry, the error is [`ErrorCode::RegistryUnreachable`] instead; only
+/// npm's stderr decides that.
 pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -> CoreError {
     let mut lines: Vec<&str> = output
         .stderr
@@ -511,14 +511,16 @@ pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -
         )
         .with_detail(npm_lines);
     }
-    // The host's `Ran:` line is the last one. Without any other, the tool's
-    // reason is on stdout, and takes the two places before that line.
-    let reason = if lines.iter().all(|line| line.starts_with("Ran: ")) {
-        stdout_reason(&output.stdout)
-    } else {
-        Vec::new()
-    };
-    lines.splice(0..0, reason.iter().map(String::as_str));
+    // The host's `Ran:` line is the last one. The skills CLI puts its reason
+    // on stdout after a code in brackets and only warnings on stderr, so that
+    // reason takes their place. Stdout without a code is read only when stderr
+    // says nothing else.
+    let silent = lines.iter().all(|line| line.starts_with("Ran: "));
+    let reason = stdout_reason(&output.stdout, silent);
+    if !reason.is_empty() {
+        lines.retain(|line| line.starts_with("Ran: "));
+        lines.splice(0..0, reason.iter().map(String::as_str));
+    }
     if lines.is_empty() {
         CoreError::new(
             ErrorCode::ExecutionFailed,
@@ -538,8 +540,8 @@ const STDOUT_LINE_CHARS: usize = 300;
 /// and no more than [`STDOUT_LINE_CHARS`] characters each. The skills CLI
 /// starts its reason with a code in brackets, such as
 /// `[SKILLS_GIT_CLONE_FAILED]`; the reason starts at the first such line.
-/// Without one it is the last two lines.
-fn stdout_reason(stdout: &str) -> Vec<String> {
+/// Without one it is the last two lines when `uncoded` allows, else nothing.
+fn stdout_reason(stdout: &str, uncoded: bool) -> Vec<String> {
     let lines: Vec<String> = stdout
         .lines()
         .map(|line| {
@@ -578,7 +580,11 @@ fn stdout_reason(stdout: &str) -> Vec<String> {
     let coded = lines
         .iter()
         .position(|line| line.starts_with("[SKILLS_") && line.contains(']'));
-    let start = coded.unwrap_or(lines.len().saturating_sub(2));
+    let start = match coded {
+        Some(coded) => coded,
+        None if uncoded => lines.len().saturating_sub(2),
+        None => return Vec::new(),
+    };
     lines.into_iter().skip(start).take(2).collect()
 }
 
