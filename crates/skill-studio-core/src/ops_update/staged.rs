@@ -12,7 +12,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::events::fingerprint_path;
 use crate::fsops::{self, Root, StageFile};
 use crate::identity::{PlanId, RootScope};
-use crate::journal::{FsJournal, PlanWriter};
+use crate::journal::FsJournal;
 use crate::lock_file::{read_lock_entry_value, LockRowUndo};
 use crate::ops_install;
 use crate::ports::{MutationSession, OpContext, PlanStatus, Runtime};
@@ -125,17 +125,17 @@ pub(super) fn run(
     ops_install::ensure_journal_root(rt, &session.guard, fs)?;
     let parent = ops_install::journal_root(&rt.scope.home.lexical);
     let journal = FsJournal::new(parent.clone(), rt.ports.fs.clone());
-    let root = Root::open(fs, parent.clone()).map_err(io)?;
-    let plan = PlanWriter::begin(
+    let root = Root::open(fs, parent).map_err(io)?;
+    let (plan, stage) = fsops::RecordedStage::begin(
+        &root,
         &journal,
         &session.guard,
         PlanId(rt.ports.ids.next_event_id().0),
         rt.ports.clock.now(),
-        "stage skills update",
-        parent,
-        Vec::new(),
-    )?;
-    let home = &fsops::installer_input(&root, &plan, &files).map_err(io)?;
+        "stage skills update".into(),
+    )
+    .map_err(io)?;
+    let home = &stage.installer_input(&files).map_err(io)?;
     drop(files);
     let cwd = home.join(cwd);
     let result = (|| {
@@ -249,7 +249,9 @@ fn publish(
     if listed != ready.backup_targets || !ready.files_before.are_unchanged(fs) {
         return Err(changed(&ready.destination));
     }
-    for (folder, _) in &replacements {
+    // The first folder is checked immediately before its exchange below.
+    // Preflight the rest too, so an edit in any copy stops the entire update.
+    for (folder, _) in replacements.iter().skip(1) {
         check(folder)?;
     }
     let current = LockRowUndo::before_write(fs, &rt.scope, &req.scope, &req.skill.0)?;

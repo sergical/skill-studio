@@ -351,8 +351,7 @@ pub fn stage(
     contents: &[(PathBuf, Vec<u8>)],
 ) -> Result<Staged, FsOpsError> {
     stage_entries(
-        root,
-        plan,
+        RecordedStage::add(root, plan)?,
         true,
         contents
             .iter()
@@ -383,48 +382,82 @@ pub fn stage_files(
     plan: &PlanWriter<'_>,
     contents: &[StageFile],
 ) -> Result<Staged, FsOpsError> {
-    stage_entries(
-        root,
-        plan,
-        true,
-        contents
-            .iter()
-            .map(|f| (f.relative.as_path(), f.bytes.as_slice(), f.mode)),
-    )
+    RecordedStage::add(root, plan)?.files(contents)
 }
 
-/// Only the cleanup record needs to survive a crash. The installer input
-/// is disposable and cannot be passed to `swap`. Its output goes through
-/// `stage_files` before publication.
-pub(crate) fn installer_input(
-    root: &Root,
-    plan: &PlanWriter<'_>,
-    files: &[StageFile],
-) -> Result<PathBuf, FsOpsError> {
-    stage_entries(
-        root,
-        plan,
-        false,
-        files
-            .iter()
-            .map(|f| (f.relative.as_path(), f.bytes.as_slice(), f.mode)),
-    )
-    .map(|stage| stage.path)
+/// A temporary path whose cleanup is already durable. Opening a plan
+/// with its first stage avoids writing and syncing an empty plan first.
+pub(crate) struct RecordedStage<'r> {
+    root: &'r Root<'r>,
+    path: PathBuf,
+}
+
+impl<'r> RecordedStage<'r> {
+    fn path(root: &Root) -> Result<PathBuf, FsOpsError> {
+        root.revalidate()?;
+        root.confine(Path::new(&format!(
+            ".skill-studio-stage-{}",
+            unique_suffix()
+        )))
+    }
+
+    fn add(root: &'r Root<'r>, plan: &PlanWriter<'_>) -> Result<Self, FsOpsError> {
+        let path = Self::path(root)?;
+        plan.record_stage(&path).map_err(FsOpsError::Journal)?;
+        Ok(Self { root, path })
+    }
+
+    pub(crate) fn begin<'a>(
+        root: &'r Root<'r>,
+        journal: &'a dyn crate::ports::Journal,
+        guard: &'a crate::ports::ExclusiveGuard,
+        id: crate::identity::PlanId,
+        now: chrono::DateTime<chrono::Utc>,
+        label: String,
+    ) -> Result<(PlanWriter<'a>, Self), FsOpsError> {
+        let path = Self::path(root)?;
+        let plan = PlanWriter::begin_stage(
+            journal,
+            guard,
+            id,
+            now,
+            label,
+            root.path().to_owned(),
+            path.clone(),
+        )
+        .map_err(FsOpsError::Journal)?;
+        Ok((plan, Self { root, path }))
+    }
+
+    pub(crate) fn files(self, files: &[StageFile]) -> Result<Staged, FsOpsError> {
+        self.write(files, true)
+    }
+
+    /// Only the cleanup record needs to survive a crash. The disposable
+    /// input cannot be passed to swap. The output is synced separately.
+    pub(crate) fn installer_input(self, files: &[StageFile]) -> Result<PathBuf, FsOpsError> {
+        self.write(files, false).map(|stage| stage.path)
+    }
+
+    fn write(self, files: &[StageFile], durable: bool) -> Result<Staged, FsOpsError> {
+        stage_entries(
+            self,
+            durable,
+            files
+                .iter()
+                .map(|f| (f.relative.as_path(), f.bytes.as_slice(), f.mode)),
+        )
+    }
 }
 
 fn stage_entries<'c>(
-    root: &Root,
-    plan: &PlanWriter<'_>,
+    RecordedStage {
+        root,
+        path: tmp_path,
+    }: RecordedStage<'_>,
     durable: bool,
     contents: impl Iterator<Item = (&'c Path, &'c [u8], Option<u32>)>,
 ) -> Result<Staged, FsOpsError> {
-    root.revalidate()?;
-    let tmp_name = PathBuf::from(format!(".skill-studio-stage-{}", unique_suffix()));
-    let tmp_path = root.confine(&tmp_name)?;
-    // Recorded before anything is created: a crash here leaves nothing at
-    // `tmp_path` for reversal's `remove_tree` to remove, which is already
-    // its no-op case.
-    plan.record_stage(&tmp_path).map_err(FsOpsError::Journal)?;
     root.writer()
         .fsops_create_dir(&tmp_path)
         .fs_err(&tmp_path)?;

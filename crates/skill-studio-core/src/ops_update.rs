@@ -71,7 +71,7 @@ use crate::files_before::{FilesBefore, Look};
 use crate::fsops::{self, Root};
 use crate::identity::{EventId, PlanId, RootScope, SkillName, UNIVERSAL_ROOT_RELATIVE};
 use crate::invocation_setting::SettingsBeforeUpdate;
-use crate::journal::{FsJournal, PlanWriter};
+use crate::journal::FsJournal;
 use crate::ops::Operation;
 use crate::ops_install;
 use crate::ports::{
@@ -914,18 +914,17 @@ fn replace_folder<T>(
     let root = Root::open(fs.as_ref(), parent.to_path_buf())
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
     let plan_id = PlanId(rt.ports.ids.next_event_id().0);
-    let plan = PlanWriter::begin(
+    let (plan, stage) = fsops::RecordedStage::begin(
+        &root,
         &journal,
         guard,
         plan_id,
         rt.ports.clock.now(),
         format!("update {}", name.display()),
-        parent.to_path_buf(),
-        Vec::new(),
     )
-    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
-
-    let staged = fsops::stage_files(&root, &plan, contents)
+    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
+    let staged = stage
+        .files(contents)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
     let result = before_swap(staged.path())?;
     // Same directory the doctor prune and check sweep, not a
