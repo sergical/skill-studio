@@ -207,7 +207,7 @@ fn installed_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Opt
         return None;
     }
     if fs.ancestor_holds(&cwd, local).ok()? {
-        let root = npm(&["root", "--workspaces=false"])?;
+        let root = npm(&["root"])?;
         if root.status != Some(0)
             || fs
                 .symlink_metadata(&Path::new(root.stdout.trim()).join(DOTAGENTS))
