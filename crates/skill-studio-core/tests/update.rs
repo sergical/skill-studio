@@ -1559,7 +1559,7 @@ impl ProcessSpawner for LateFailureSpawner {
             self.delegate.home.join(".agents/.skill-lock.json"),
             self.delegate
                 .home
-                .join(".agents/skills/.skill-studio-quarantine"),
+                .join(".agents/skills/.skill-studio-update-backups"),
         );
         Ok(output)
     }

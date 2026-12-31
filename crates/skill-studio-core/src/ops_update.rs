@@ -884,7 +884,8 @@ fn update_copy(
         universal_root,
         Path::new(&skill.0),
         &contents,
-        |staged| {
+        Path::new(crate::doctor::QUARANTINE_DIR_NAME),
+        |staged, _| {
             let fs = rt.ports.fs.as_ref();
             let updated = UpdatedCopy {
                 content_hash: crate::ops::skill_content_hash(fs, ctx, staged)?,
@@ -904,7 +905,8 @@ fn replace_folder<T>(
     parent: &Path,
     name: &Path,
     contents: &[fsops::StageFile],
-    before_swap: impl FnOnce(&Path) -> Result<T, CoreError>,
+    quarantine_dir: &Path,
+    before_swap: impl FnOnce(&Path, &PlanId) -> Result<T, CoreError>,
 ) -> Result<T, CoreError> {
     let fs = rt.ports.fs.clone();
     ops_install::ensure_journal_root(rt, guard, fs.as_ref())?;
@@ -926,11 +928,7 @@ fn replace_folder<T>(
     let staged = stage
         .files(contents)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
-    let result = before_swap(staged.path())?;
-    // Same directory the doctor prune and check sweep, not a
-    // update-specific name: a quarantine folder the prune never sees would
-    // grow unbounded.
-    let quarantine_dir = Path::new(crate::doctor::QUARANTINE_DIR_NAME);
+    let result = before_swap(staged.path(), plan.id())?;
     fsops::swap(&root, &plan, name, &staged, quarantine_dir)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
     plan.finish(PlanStatus::Done)
@@ -1515,8 +1513,8 @@ fn update_body(
 /// first write.
 struct PreparedUpdate {
     manifest: crate::events::BackupManifest,
-    /// Number of skills.sh folders handed to the journal for exchange, in backup order.
-    published: usize,
+    /// skills.sh exchanges handed to the journal, in backup order.
+    exchanges: Vec<staged::Exchange>,
     id: EventId,
     universal_root: PathBuf,
     destination: PathBuf,
@@ -1722,7 +1720,7 @@ fn prepare_update(
             .map(|entry| (entry.original.clone(), entry.fingerprint.clone()))
             .collect(),
         manifest,
-        published: 0,
+        exchanges: Vec::new(),
     })
 }
 
@@ -1796,7 +1794,7 @@ fn finish_update(
 ) -> Result<UpdateOutcome, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let PreparedUpdate {
-        published,
+        exchanges,
         id,
         universal_root,
         destination,
@@ -1811,6 +1809,7 @@ fn finish_update(
         files_before,
         ..
     } = prepared;
+    let published = exchanges.len();
     let mut moved_from = may_move;
     moved_from.retain(|skill| !is_own_skill(fs, skill, &universal_root));
     let mut moved_in: Vec<PathBuf> = moved_from
@@ -2004,6 +2003,11 @@ fn finish_update(
     session
         .store
         .finish(&session.guard, &id, EventStatus::Done, post_fingerprint)?;
+    for (exchange, folder) in exchanges.iter().zip(&backup_targets) {
+        if let Some(Some(saved)) = backed_up.get(folder) {
+            exchange.clean_up(rt, folder, saved, &files_before);
+        }
+    }
     Ok(UpdateOutcome {
         event_id: id,
         skill: req.skill.clone(),

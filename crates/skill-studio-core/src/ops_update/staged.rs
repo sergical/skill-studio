@@ -19,6 +19,10 @@ use crate::ports::{MutationSession, OpContext, PlanStatus, Runtime};
 use crate::scope::{NormalizedScope, RuntimeScope};
 use crate::skills_cli_agents::{cli_environment, owner_tool_process};
 
+// The normal quarantine is pruned by age and count. Here a displaced
+// folder might hold a later save. Only a verified duplicate can go.
+const DISPLACED: &str = ".skill-studio-update-backups";
+
 type Item<'a> = (&'a UpdateRequest, &'a mut PreparedUpdate);
 
 fn io(error: impl std::fmt::Display) -> CoreError {
@@ -58,7 +62,16 @@ fn seed(
     cwd: &Path,
     lock: &Path,
 ) -> Result<Vec<StageFile>, CoreError> {
-    let mut files = Vec::new();
+    // Only the installer needs a disposable home. Git and its helpers need
+    // their usual configuration (including home-relative includes).
+    let mut files: Vec<_> = ["git", "gh"].map(|name| StageFile {
+        relative: Path::new(".skill-studio-tools").join(name),
+        bytes: br#"#!/bin/sh
+export HOME="$SKILL_STUDIO_TOOL_HOME" XDG_CONFIG_HOME="$SKILL_STUDIO_TOOL_CONFIG" PATH="$SKILL_STUDIO_TOOL_PATH"
+exec "${0##*/}" "$@"
+"#.to_vec(),
+        mode: Some(0o700),
+    }).into();
     let mut rows = serde_json::Map::new();
     for (req, ready) in items {
         let row = lock_row(ready)?;
@@ -198,7 +211,7 @@ fn publish(
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
     let mut row = lock_row(ready)?.clone();
-    let next = read_lock_entry_value(fs, lock, &row.skill)?;
+    let mut next = read_lock_entry_value(fs, lock, &row.skill)?;
     if row.previous.is_some() && next.is_none()
         || next
             .as_ref()
@@ -266,11 +279,36 @@ fn publish(
         let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
             return Err(io("missing skill folder name").at(folder));
         };
-        replace_folder(rt, &session.guard, parent, Path::new(name), &files, |_| {
-            check(folder)?;
-            ready.published += 1;
-            Ok(())
-        })?;
+        replace_folder(
+            rt,
+            &session.guard,
+            parent,
+            Path::new(name),
+            &files,
+            Path::new(DISPLACED),
+            |_, plan| {
+                check(folder)?;
+                // The installer's time predates our writes. Date the primary
+                // copy after staging its files, before a user can edit them.
+                if ready.exchanges.is_empty() {
+                    if let Some(time) = next.as_mut().and_then(|v| v.get_mut("updatedAt")) {
+                        *time = rt
+                            .ports
+                            .clock
+                            .now()
+                            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+                            .into();
+                    }
+                }
+                ready.exchanges.push(Exchange {
+                    plan: plan.clone(),
+                    binding: fs
+                        .fsops_device_inode(folder)
+                        .map_err(|e| CoreError::io(folder, e))?,
+                });
+                Ok(())
+            },
+        )?;
     }
     // Use the same guarded, single-row merge as Undo, in the other direction.
     row.expected = row.previous;
@@ -289,4 +327,62 @@ fn publish(
         lock.expected = row.previous;
     }
     ready.settings.keep(rt, ctx, session)
+}
+
+pub(super) struct Exchange {
+    plan: PlanId,
+    binding: (u64, u64),
+}
+
+impl Exchange {
+    /// Once Undo is durable, reclaim only this swap's redundant copy. An
+    /// editor may still have saved through the displaced directory.
+    pub(super) fn clean_up(
+        &self,
+        rt: &Runtime,
+        folder: &Path,
+        saved: &crate::identity::Fingerprint,
+        before: &crate::files_before::FilesBefore,
+    ) {
+        let fs = rt.ports.fs.as_ref();
+        let journal = FsJournal::new(
+            ops_install::journal_root(&rt.scope.home.lexical),
+            rt.ports.fs.clone(),
+        );
+        let Ok(plan) = journal.plan(&self.plan) else {
+            return;
+        };
+        let Some(crate::ports::PlanStep::Swap {
+            path,
+            quarantined: Some(old),
+            created_quarantine_dir,
+            ..
+        }) = plan.steps.last()
+        else {
+            return;
+        };
+        let Some(parent) = folder.parent() else {
+            return;
+        };
+        if plan.status != PlanStatus::Done
+            || path != folder
+            || old.parent() != Some(&parent.join(DISPLACED))
+            || crate::ports::confine(&rt.scope, fs, old).is_err()
+        {
+            return;
+        }
+        let Ok(root) = Root::open(fs, parent.to_owned()) else {
+            return;
+        };
+        let fs = root.writer();
+        if fs.fsops_device_inode(old).ok() == Some(self.binding)
+            && before.matches_moved_tree(fs, folder, old)
+            && fingerprint_path(fs, old).ok().flatten().as_ref() == Some(saved)
+        {
+            crate::ops_remove::remove_tree_best_effort(fs, old);
+            if created_quarantine_dir.is_some() {
+                let _ = fs.fsops_remove_dir(&parent.join(DISPLACED));
+            }
+        }
+    }
 }

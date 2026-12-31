@@ -161,24 +161,63 @@ impl RealProcessSpawner {
         }
     }
 
-    fn isolate_environment(&self, command: &mut Command) {
+    fn isolate_environment(
+        &self,
+        command: &mut Command,
+        spec: &ProcessSpec,
+    ) -> Result<(), CoreError> {
         let requested = command
             .get_envs()
             .find(|(key, _)| *key == "HOME")
             .and_then(|(_, value)| value)
             .map(PathBuf::from);
-        let Some(home) = &self.isolated_home else {
-            // A staged install still uses the user's existing package cache
-            // and Git configuration, including private repository access.
-            if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|home| {
-                requested
-                    .as_ref()
-                    .is_some_and(|path| path.starts_with(home.join(".agents/skill-studio-journal")))
-            }) {
+        let isolated = self.isolated_home.is_some();
+        let Some(home) = self
+            .isolated_home
+            .clone()
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+        else {
+            return Ok(());
+        };
+        let staged = requested
+            .as_ref()
+            .filter(|path| path.starts_with(home.join(".agents/skill-studio-journal")));
+        if let Some(stage) = staged {
+            // Only Git and gh switch home, via the launchers in the stage.
+            // Keep Node shims working without exposing live installer roots.
+            let path = self.effective_path(spec);
+            let tools = stage.join(".skill-studio-tools");
+            let search =
+                std::env::join_paths(std::iter::once(tools).chain(std::env::split_paths(&path)))
+                    .map_err(|e| CoreError::new(skill_studio_core::ErrorCode::Io, e.to_string()))?;
+            let tool_dir = |key, default: &str| {
+                crate::tools::folder_variable(key)
+                    .filter(|v| !isolated && !v.is_empty())
+                    .map_or_else(|| home.join(default), PathBuf::from)
+            };
+            let config = tool_dir("XDG_CONFIG_HOME", ".config");
+            command
+                .env("SKILL_STUDIO_TOOL_HOME", &home)
+                .env("SKILL_STUDIO_TOOL_CONFIG", &config)
+                .env("SKILL_STUDIO_TOOL_PATH", path)
+                .env("PATH", search);
+            for (key, dir) in [
+                ("VOLTA_HOME", home.join(".volta")),
+                (
+                    "MISE_DATA_DIR",
+                    tool_dir("XDG_DATA_HOME", ".local/share").join("mise"),
+                ),
+                ("MISE_CONFIG_DIR", config.join("mise")),
+                ("ASDF_DATA_DIR", home.join(".asdf")),
+            ] {
+                if std::env::var_os(key).is_none() {
+                    command.env(key, dir);
+                }
+            }
+            if !isolated {
                 for (name, relative) in [
                     ("npm_config_cache", ".npm"),
                     ("npm_config_userconfig", ".npmrc"),
-                    ("GIT_CONFIG_GLOBAL", ".gitconfig"),
                 ] {
                     if std::env::var_os(name).is_none()
                         && std::env::var_os(name.to_ascii_uppercase()).is_none()
@@ -187,8 +226,10 @@ impl RealProcessSpawner {
                     }
                 }
             }
-            return;
-        };
+        }
+        if !isolated {
+            return Ok(());
+        }
         // The caller's npm and git settings point outside `home`. What the spec
         // set is Skill Studio's own and stays.
         let set_by_spec: Vec<_> = command
@@ -219,15 +260,10 @@ impl RealProcessSpawner {
                 .env(format!("NPM_CONFIG_{}", name.to_ascii_uppercase()), path);
         }
         command
-            .env(
-                "HOME",
-                requested
-                    .as_ref()
-                    .filter(|path| path.starts_with(home.join(".agents/skill-studio-journal")))
-                    .unwrap_or(home),
-            )
+            .env("HOME", staged.unwrap_or(&home))
             .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1");
+        Ok(())
     }
 
     /// The `PATH` `run` gives the child for `spec`.
@@ -678,7 +714,7 @@ impl ProcessSpawner for RealProcessSpawner {
             command.env("PATH", child_path(&self.search_dirs));
         }
         crate::tools::set_folder_variables_for_child(&mut command);
-        self.isolate_environment(&mut command);
+        self.isolate_environment(&mut command, spec)?;
         // No stdin: the MCP server's JSON-RPC stream must not reach a child,
         // and a CLI that asks a question then fails instead of waiting.
         command
