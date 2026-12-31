@@ -144,16 +144,12 @@
       }
 
       /* Slide 2 */
-      .split {
-        align-items: center;
-        display: grid;
-        gap: 5cqw;
-        grid-template-columns: 1.05fr 1fr;
-      }
-
       .pile {
-        height: 30cqw;
-        position: relative;
+        inset: 0;
+        -webkit-mask-image: linear-gradient(to right, #000 44%, transparent 60%);
+        mask-image: linear-gradient(to right, #000 44%, transparent 60%);
+        overflow: hidden;
+        position: absolute;
       }
 
       .chip {
@@ -201,12 +197,14 @@
       }
 
       .tally {
-        font-size: 5.6cqw;
+        font-size: 4.6cqw;
         font-variant-numeric: tabular-nums;
         font-weight: 700;
         letter-spacing: -0.04em;
         line-height: 1.04;
-        margin: 0;
+        margin: 0 0 0 51cqw;
+        position: relative;
+        white-space: nowrap;
       }
 
       .tally span {
@@ -338,16 +336,22 @@
           width: 120px;
         }
 
-        .split {
-          gap: 28px;
-          grid-template-columns: 1fr;
-        }
-
         .pile {
           display: flex;
           flex-wrap: wrap;
           gap: 10px 8px;
-          height: auto;
+          -webkit-mask-image: none;
+          mask-image: none;
+          padding: 44px 22px 0;
+          position: static;
+        }
+
+        .chip:nth-child(n + 15) {
+          display: none;
+        }
+
+        .tally {
+          margin-left: 0;
         }
 
         .chip {
@@ -369,7 +373,7 @@
         }
 
         .tally {
-          font-size: 40px;
+          font-size: 34px;
         }
 
         .shot img {
@@ -449,54 +453,418 @@
 
       <section class="slide" id="s2" aria-label="The problem">
         <div class="stage">
+          <div class="pile" aria-hidden="true">
+            <span class="chip ok" style="--x: -4.4cqw; --y: -3.4cqw; --r: 3deg"
+              >docker-multistage</span
+            >
+            <span class="chip bad" style="--x: 3.9cqw; --y: -2.8cqw; --r: 5deg"
+              >express-patterns <small>broken link</small></span
+            >
+            <span class="chip" style="--x: 14.7cqw; --y: -3.5cqw; --r: -0deg; --o: 0.75"
+              >elixir-docs <small>unused</small></span
+            >
+            <span class="chip" style="--x: 22.8cqw; --y: -2.8cqw; --r: 5deg; --o: 0.75"
+              >react-upgrade <small>unused</small></span
+            >
+            <span class="chip" style="--x: 32.5cqw; --y: -3.0cqw; --r: -1deg; --o: 0.75"
+              >sentry-setup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 44.2cqw; --y: -2.3cqw; --r: 1deg; --o: 0.65"
+              >nestjs-patterns <small>unused</small></span
+            >
+            <span class="chip bad" style="--x: 1.9cqw; --y: 0.1cqw; --r: -13deg"
+              >rust-review <small>broken link</small></span
+            >
+            <span class="chip bad" style="--x: 9.2cqw; --y: -0.1cqw; --r: 12deg"
+              >rust-docs <small>broken link</small></span
+            >
+            <span class="chip" style="--x: 18.8cqw; --y: -0.8cqw; --r: -8deg; --o: 0.55"
+              >elastic-indexes <small>unused</small></span
+            >
+            <span class="chip" style="--x: 26.7cqw; --y: -1.1cqw; --r: 6deg; --o: 0.65"
+              >aws-deploy <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 40.2cqw; --y: -1.0cqw; --r: 8deg">python-style</span>
+            <span class="chip ok" style="--x: 47.8cqw; --y: 0.0cqw; --r: 5deg">sentry-debug</span>
+            <span class="chip" style="--x: -6.2cqw; --y: 2.6cqw; --r: -0deg; --o: 0.45"
+              >meeting-notes <small>unused</small></span
+            >
+            <span class="chip" style="--x: 3.1cqw; --y: 2.6cqw; --r: 5deg; --o: 0.75"
+              >graphql-schema <small>unused</small></span
+            >
+            <span class="chip bad" style="--x: 13.3cqw; --y: 1.5cqw; --r: -4deg"
+              >mongo-queries <small>broken link</small></span
+            >
+            <span class="chip" style="--x: 23.0cqw; --y: 2.5cqw; --r: -13deg; --o: 0.65"
+              >cypress <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 34.9cqw; --y: 1.5cqw; --r: 11deg">zig-lint</span>
+            <span class="chip" style="--x: 43.9cqw; --y: 2.6cqw; --r: -5deg; --o: 0.65"
+              >cpp-testing <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: -2.1cqw; --y: 4.3cqw; --r: 10deg">phoenix-setup</span>
+            <span class="chip ok" style="--x: 7.5cqw; --y: 5.1cqw; --r: 7deg">angular-review</span>
+            <span class="chip" style="--x: 20.6cqw; --y: 4.2cqw; --r: -12deg; --o: 0.65"
+              >spring-setup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 29.2cqw; --y: 4.0cqw; --r: 12deg; --o: 0.75"
+              >flask-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: 38.2cqw; --y: 4.1cqw; --r: -3deg; --o: 0.75"
+              >docx <small>unused</small></span
+            >
+            <span class="chip" style="--x: 49.5cqw; --y: 4.9cqw; --r: 3deg; --o: 0.55"
+              >redis-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: -4.0cqw; --y: 6.4cqw; --r: 6deg; --o: 0.75"
+              >expo-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: 5.1cqw; --y: 6.5cqw; --r: 10deg; --o: 0.75"
+              >react-perf <small>unused</small></span
+            >
+            <span class="chip" style="--x: 12.2cqw; --y: 7.6cqw; --r: -10deg; --o: 0.75"
+              >gcp-security <small>unused</small></span
+            >
+            <span class="chip" style="--x: 23.4cqw; --y: 6.7cqw; --r: -6deg; --o: 0.65"
+              >dynamodb-queries <small>unused</small></span
+            >
+            <span class="chip" style="--x: 33.0cqw; --y: 6.6cqw; --r: -0deg; --o: 0.75"
+              >prisma <small>unused</small></span
+            >
+            <span class="chip" style="--x: 41.3cqw; --y: 7.2cqw; --r: -11deg; --o: 0.75"
+              >expo-testing <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 0.0cqw; --y: 9.4cqw; --r: -4deg"
+              >snowflake-schema</span
+            >
+            <span class="chip" style="--x: 10.5cqw; --y: 9.4cqw; --r: 1deg; --o: 0.55"
+              >helm-setup <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 17.2cqw; --y: 9.3cqw; --r: -11deg"
+              >design-system</span
+            >
+            <span class="chip" style="--x: 27.5cqw; --y: 9.2cqw; --r: 2deg; --o: 0.45"
+              >nextjs-cache <small>unused</small></span
+            >
+            <span class="chip bad" style="--x: 39.3cqw; --y: 9.4cqw; --r: -2deg"
+              >terraform-costs <small>broken link</small></span
+            >
+            <span class="chip" style="--x: 47.9cqw; --y: 9.3cqw; --r: -4deg; --o: 0.45"
+              >snowflake-backup <small>unused</small></span
+            >
+            <span class="chip" style="--x: -5.0cqw; --y: 12.1cqw; --r: -4deg; --o: 0.55"
+              >auth0-audit <small>unused</small></span
+            >
+            <span class="chip bad" style="--x: 2.8cqw; --y: 12.6cqw; --r: -3deg"
+              >csharp-testing <small>broken link</small></span
+            >
+            <span class="chip" style="--x: 14.8cqw; --y: 11.9cqw; --r: -5deg; --o: 0.45"
+              >angular-upgrade <small>unused</small></span
+            >
+            <span class="chip" style="--x: 22.2cqw; --y: 11.9cqw; --r: 7deg; --o: 0.75"
+              >csharp-style <small>unused</small></span
+            >
+            <span class="chip" style="--x: 35.5cqw; --y: 12.0cqw; --r: -11deg; --o: 0.75"
+              >elixir-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 45.1cqw; --y: 11.6cqw; --r: -10deg; --o: 0.55"
+              >aws-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: -1.7cqw; --y: 15.2cqw; --r: -10deg; --o: 0.75"
+              >gcp-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: 7.6cqw; --y: 14.9cqw; --r: -13deg; --o: 0.55"
+              >load-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 17.8cqw; --y: 15.1cqw; --r: 4deg; --o: 0.65"
+              >typescript-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 30.6cqw; --y: 14.7cqw; --r: 1deg; --o: 0.75"
+              >solid-debug <small>unused</small></span
+            >
+            <span class="chip" style="--x: 39.1cqw; --y: 14.0cqw; --r: -11deg; --o: 0.55"
+              >docker-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: 47.3cqw; --y: 14.1cqw; --r: 3deg; --o: 0.45"
+              >astro-debug <small>unused</small></span
+            >
+            <span class="chip" style="--x: -4.8cqw; --y: 17.7cqw; --r: -6deg; --o: 0.65"
+              >mongo-migrate <small>unused</small></span
+            >
+            <span class="chip" style="--x: 5.2cqw; --y: 17.5cqw; --r: -1deg; --o: 0.55"
+              >zig-perf <small>unused</small></span
+            >
+            <span class="chip" style="--x: 14.4cqw; --y: 16.3cqw; --r: -2deg; --o: 0.65"
+              >go-review <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 21.8cqw; --y: 16.6cqw; --r: 10deg"
+              >postgres-queries</span
+            >
+            <span class="chip" style="--x: 34.0cqw; --y: 16.4cqw; --r: -7deg; --o: 0.75"
+              >clickhouse-backup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 44.9cqw; --y: 16.6cqw; --r: -12deg; --o: 0.65"
+              >redis-indexes <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 0.8cqw; --y: 19.3cqw; --r: -3deg"
+              >bigquery-review</span
+            >
+            <span class="chip" style="--x: 7.2cqw; --y: 19.2cqw; --r: 9deg; --o: 0.45"
+              >elixir-errors <small>unused</small></span
+            >
+            <span class="chip" style="--x: 17.7cqw; --y: 20.2cqw; --r: -5deg; --o: 0.55"
+              >phoenix-review <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 27.4cqw; --y: 19.1cqw; --r: 7deg">sql-explain</span>
+            <span class="chip" style="--x: 37.3cqw; --y: 20.1cqw; --r: -0deg; --o: 0.55"
+              >tauri-debug <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 49.5cqw; --y: 19.5cqw; --r: 11deg">mysql-schema</span>
+            <span class="chip" style="--x: -7.0cqw; --y: 22.1cqw; --r: 11deg; --o: 0.45"
+              >nextjs-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 3.3cqw; --y: 22.7cqw; --r: -9deg; --o: 0.45"
+              >laravel-testing <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 15.1cqw; --y: 21.6cqw; --r: -1deg"
+              >electron-upgrade</span
+            >
+            <span class="chip" style="--x: 24.7cqw; --y: 21.7cqw; --r: -10deg; --o: 0.45"
+              >typescript-lint <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 35.3cqw; --y: 21.8cqw; --r: -8deg"
+              >posthog-migrate</span
+            >
+            <span class="chip" style="--x: 44.9cqw; --y: 22.3cqw; --r: -12deg; --o: 0.75"
+              >spring-patterns <small>unused</small></span
+            >
+            <span class="chip" style="--x: 1.3cqw; --y: 25.2cqw; --r: -1deg; --o: 0.45"
+              >tauri-testing <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 7.2cqw; --y: 24.2cqw; --r: -4deg"
+              >solid-patterns</span
+            >
+            <span class="chip" style="--x: 21.0cqw; --y: 24.0cqw; --r: 12deg; --o: 0.55"
+              >datadog-setup <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 28.1cqw; --y: 24.9cqw; --r: -5deg"
+              >remix-patterns</span
+            >
+            <span class="chip" style="--x: 39.5cqw; --y: 23.9cqw; --r: 5deg; --o: 0.55"
+              >argo-setup <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 47.2cqw; --y: 25.1cqw; --r: -8deg">laravel-perf</span>
+            <span class="chip" style="--x: -5.6cqw; --y: 27.6cqw; --r: -12deg; --o: 0.75"
+              >cpp-lint <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 3.5cqw; --y: 27.2cqw; --r: -2deg">agent-browser</span>
+            <span class="chip ok" style="--x: 13.7cqw; --y: 26.9cqw; --r: 8deg">skill-creator</span>
+            <span class="chip" style="--x: 21.9cqw; --y: 26.6cqw; --r: -11deg; --o: 0.65"
+              >terraform-security <small>unused</small></span
+            >
+            <span class="chip" style="--x: 32.8cqw; --y: 26.8cqw; --r: 12deg; --o: 0.45"
+              >docker-costs <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 42.0cqw; --y: 27.3cqw; --r: -5deg"
+              >filesystem-audit</span
+            >
+            <span class="chip" style="--x: -1.2cqw; --y: 28.8cqw; --r: 7deg; --o: 0.45"
+              >supabase <small>unused</small></span
+            >
+            <span class="chip" style="--x: 7.3cqw; --y: 29.1cqw; --r: -1deg; --o: 0.75"
+              >electron-perf <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 21.0cqw; --y: 29.3cqw; --r: -6deg">remix-perf</span>
+            <span class="chip ok" style="--x: 28.3cqw; --y: 29.5cqw; --r: 11deg"
+              >rails-upgrade</span
+            >
+            <span class="chip ok" style="--x: 36.8cqw; --y: 29.9cqw; --r: 6deg"
+              >rails-patterns</span
+            >
+            <span class="chip" style="--x: 49.2cqw; --y: 29.9cqw; --r: 3deg; --o: 0.65"
+              >nestjs-setup <small>unused</small></span
+            >
+            <span class="chip" style="--x: -3.4cqw; --y: 31.9cqw; --r: 7deg; --o: 0.45"
+              >astro-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: 4.7cqw; --y: 31.8cqw; --r: -9deg; --o: 0.75"
+              >stripe-webhooks <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 12.3cqw; --y: 31.3cqw; --r: 1deg">rails-debug</span>
+            <span class="chip" style="--x: 23.0cqw; --y: 32.7cqw; --r: 10deg; --o: 0.45"
+              >astro-perf <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 32.4cqw; --y: 31.4cqw; --r: -10deg"
+              >duckdb-migrate</span
+            >
+            <span class="chip ok" style="--x: 43.0cqw; --y: 32.3cqw; --r: -1deg"
+              >pdf-processing</span
+            >
+            <span class="chip" style="--x: -1.4cqw; --y: 34.4cqw; --r: 3deg; --o: 0.55"
+              >grafana-setup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 10.5cqw; --y: 35.0cqw; --r: 4deg; --o: 0.45"
+              >fly-debug <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 20.2cqw; --y: 34.2cqw; --r: -6deg"
+              >angular-patterns</span
+            >
+            <span class="chip" style="--x: 27.6cqw; --y: 34.2cqw; --r: -6deg; --o: 0.75"
+              >hono-upgrade <small>unused</small></span
+            >
+            <span class="chip" style="--x: 37.1cqw; --y: 34.1cqw; --r: -9deg; --o: 0.55"
+              >dynamodb-indexes <small>unused</small></span
+            >
+            <span class="chip" style="--x: 47.0cqw; --y: 34.4cqw; --r: 13deg; --o: 0.55"
+              >kafka-migrate <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: -4.3cqw; --y: 36.4cqw; --r: -1deg"
+              >load-test-plan</span
+            >
+            <span class="chip ok" style="--x: 2.6cqw; --y: 36.3cqw; --r: 10deg"
+              >elastic-migrate</span
+            >
+            <span class="chip ok" style="--x: 13.0cqw; --y: 36.9cqw; --r: -3deg">code-review</span>
+            <span class="chip ok" style="--x: 25.5cqw; --y: 36.6cqw; --r: -12deg"
+              >typescript-review</span
+            >
+            <span class="chip" style="--x: 33.8cqw; --y: 37.5cqw; --r: -8deg; --o: 0.45"
+              >react-review <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 42.4cqw; --y: 37.5cqw; --r: -1deg"
+              >internal-runbook</span
+            >
+            <span class="chip" style="--x: -1.3cqw; --y: 39.9cqw; --r: 12deg; --o: 0.45"
+              >ruby-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 10.0cqw; --y: 39.8cqw; --r: -4deg; --o: 0.45"
+              >vercel-setup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 18.4cqw; --y: 39.0cqw; --r: -8deg; --o: 0.65"
+              >nginx-security <small>unused</small></span
+            >
+            <span class="chip" style="--x: 26.6cqw; --y: 39.8cqw; --r: 11deg; --o: 0.45"
+              >solid-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 39.6cqw; --y: 39.4cqw; --r: -3deg; --o: 0.65"
+              >cloudflare-deploy <small>unused</small></span
+            >
+            <span class="chip" style="--x: 45.9cqw; --y: 38.8cqw; --r: -0deg; --o: 0.75"
+              >k8s-deploy <small>unused</small></span
+            >
+            <span class="chip" style="--x: -6.9cqw; --y: 41.4cqw; --r: -3deg; --o: 0.55"
+              >nuxt-patterns <small>unused</small></span
+            >
+            <span class="chip" style="--x: 5.2cqw; --y: 41.4cqw; --r: -9deg; --o: 0.65"
+              >express-perf <small>unused</small></span
+            >
+            <span class="chip" style="--x: 13.8cqw; --y: 41.7cqw; --r: -5deg; --o: 0.45"
+              >svelte-setup <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 23.0cqw; --y: 42.1cqw; --r: -4deg">go-perf</span>
+            <span class="chip" style="--x: 33.0cqw; --y: 42.5cqw; --r: 13deg; --o: 0.65"
+              >clickhouse-indexes <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 43.6cqw; --y: 41.8cqw; --r: -2deg"
+              >datadog-migrate</span
+            >
+            <span class="chip" style="--x: 1.7cqw; --y: 44.4cqw; --r: -9deg; --o: 0.45"
+              >docker-compose <small>unused</small></span
+            >
+            <span class="chip" style="--x: 10.8cqw; --y: 44.4cqw; --r: 10deg; --o: 0.75"
+              >django-upgrade <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 20.2cqw; --y: 44.0cqw; --r: -12deg">cpp-errors</span>
+            <span class="chip" style="--x: 27.0cqw; --y: 44.9cqw; --r: -3deg; --o: 0.65"
+              >mongo-backup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 39.2cqw; --y: 44.0cqw; --r: -4deg; --o: 0.55"
+              >api-docs <small>unused</small></span
+            >
+            <span class="chip" style="--x: 47.9cqw; --y: 45.1cqw; --r: -10deg; --o: 0.75"
+              >flask-debug <small>unused</small></span
+            >
+            <span class="chip" style="--x: -3.9cqw; --y: 47.4cqw; --r: 8deg; --o: 0.65"
+              >hono-patterns <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 3.0cqw; --y: 47.6cqw; --r: 12deg">playwright</span>
+            <span class="chip ok" style="--x: 14.1cqw; --y: 46.4cqw; --r: 11deg"
+              >django-review</span
+            >
+            <span class="chip ok" style="--x: 23.3cqw; --y: 47.6cqw; --r: 3deg">kafka-review</span>
+            <span class="chip" style="--x: 34.8cqw; --y: 46.5cqw; --r: 7deg; --o: 0.55"
+              >vue-perf <small>unused</small></span
+            >
+            <span class="chip" style="--x: 43.5cqw; --y: 47.2cqw; --r: -8deg; --o: 0.75"
+              >expo-debug <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: -1.6cqw; --y: 49.1cqw; --r: -3deg"
+              >datadog-audit</span
+            >
+            <span class="chip" style="--x: 9.5cqw; --y: 49.3cqw; --r: -10deg; --o: 0.55"
+              >swift-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 21.1cqw; --y: 49.9cqw; --r: -8deg; --o: 0.45"
+              >helm-charts <small>unused</small></span
+            >
+            <span class="chip" style="--x: 29.3cqw; --y: 49.3cqw; --r: -3deg; --o: 0.75"
+              >i18n <small>unused</small></span
+            >
+            <span class="chip" style="--x: 38.4cqw; --y: 49.7cqw; --r: -5deg; --o: 0.75"
+              >sql-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: 47.0cqw; --y: 49.1cqw; --r: -3deg; --o: 0.65"
+              >nginx-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: -5.2cqw; --y: 51.9cqw; --r: -12deg; --o: 0.75"
+              >stripe-debug <small>unused</small></span
+            >
+            <span class="chip" style="--x: 4.4cqw; --y: 51.9cqw; --r: 3deg; --o: 0.75"
+              >tauri-setup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 15.7cqw; --y: 52.4cqw; --r: -3deg; --o: 0.45"
+              >redis-backup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 22.2cqw; --y: 51.9cqw; --r: -11deg; --o: 0.75"
+              >segment-webhooks <small>unused</small></span
+            >
+            <span class="chip" style="--x: 33.4cqw; --y: 52.2cqw; --r: -12deg; --o: 0.55"
+              >remix-review <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 41.2cqw; --y: 52.3cqw; --r: 7deg">sdk-migration</span>
+            <span class="chip" style="--x: -0.1cqw; --y: 53.9cqw; --r: 0deg; --o: 0.75"
+              >sqlite-backup <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 10.1cqw; --y: 54.9cqw; --r: -12deg">java-lint</span>
+            <span class="chip ok" style="--x: 17.1cqw; --y: 54.7cqw; --r: 5deg"
+              >worktree-cleanup</span
+            >
+            <span class="chip" style="--x: 26.9cqw; --y: 54.0cqw; --r: 10deg; --o: 0.65"
+              >java-review <small>unused</small></span
+            >
+            <span class="chip" style="--x: 40.2cqw; --y: 55.1cqw; --r: -9deg; --o: 0.55"
+              >nginx-setup <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 45.9cqw; --y: 54.3cqw; --r: 7deg">react-native</span>
+            <span class="chip ok" style="--x: -6.5cqw; --y: 57.6cqw; --r: -6deg">elixir-style</span>
+            <span class="chip" style="--x: 6.0cqw; --y: 56.5cqw; --r: 0deg; --o: 0.75"
+              >nuxt-testing <small>unused</small></span
+            >
+            <span class="chip" style="--x: 12.9cqw; --y: 56.7cqw; --r: 0deg; --o: 0.65"
+              >elastic-backup <small>unused</small></span
+            >
+            <span class="chip" style="--x: 23.2cqw; --y: 56.6cqw; --r: -3deg; --o: 0.65"
+              >vue-upgrade <small>unused</small></span
+            >
+            <span class="chip" style="--x: 34.2cqw; --y: 57.6cqw; --r: -9deg; --o: 0.65"
+              >sqlite-schema <small>unused</small></span
+            >
+            <span class="chip ok" style="--x: 41.3cqw; --y: 57.0cqw; --r: 4deg">hono-review</span>
+          </div>
           <div class="frame">
-            <div class="split">
-              <div class="pile" aria-hidden="true">
-                <span class="chip bad" style="--x: 1cqw; --y: 1.5cqw; --r: -11deg"
-                  >release-notes <small>broken link</small></span
-                >
-                <span class="chip" style="--x: 19cqw; --y: 0.5cqw; --r: 7deg; --o: 0.75"
-                  >seo-audit <small>unused</small></span
-                >
-                <span class="chip warn" style="--x: 7cqw; --y: 6cqw; --r: 5deg"
-                  >figma-handoff <small>update</small></span
-                >
-                <span class="chip" style="--x: 24cqw; --y: 6.5cqw; --r: -8deg; --o: 0.7"
-                  >docx <small>unused</small></span
-                >
-                <span class="chip" style="--x: 0cqw; --y: 10.5cqw; --r: -4deg; --o: 0.8"
-                  >terraform <small>unused</small></span
-                >
-                <span class="chip ok" style="--x: 14cqw; --y: 11cqw; --r: 9deg"
-                  >prepare-videos</span
-                >
-                <span class="chip" style="--x: 27cqw; --y: 12cqw; --r: -13deg; --o: 0.6"
-                  >i18n <small>unused</small></span
-                >
-                <span class="chip bad" style="--x: 4cqw; --y: 15.5cqw; --r: 8deg"
-                  >api-docs <small>no description</small></span
-                >
-                <span class="chip" style="--x: 19cqw; --y: 16.5cqw; --r: -6deg; --o: 0.75"
-                  >storybook <small>2 copies</small></span
-                >
-                <span class="chip" style="--x: 0.5cqw; --y: 20.5cqw; --r: -9deg; --o: 0.65"
-                  >excel-reports <small>unused</small></span
-                >
-                <span class="chip warn" style="--x: 13cqw; --y: 21.5cqw; --r: 4deg"
-                  >deploy-preview <small>2 copies</small></span
-                >
-                <span class="chip" style="--x: 27cqw; --y: 21cqw; --r: 12deg; --o: 0.6"
-                  >k8s-debug <small>unused</small></span
-                >
-                <span class="chip" style="--x: 6cqw; --y: 25.5cqw; --r: 6deg; --o: 0.7"
-                  >canvas-design <small>unused</small></span
-                >
-                <span class="chip ok" style="--x: 21cqw; --y: 26cqw; --r: -5deg">commit</span>
-              </div>
-              <p class="tally">
-                559 skills<br />on my Mac.<br /><span>166 used<br />last month.</span>
-              </p>
-            </div>
+            <p class="tally">
+              559 skills<br />on my Mac.<br /><span>But only 166<br />used last month.</span>
+            </p>
           </div>
         </div>
       </section>
