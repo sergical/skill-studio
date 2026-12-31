@@ -8274,17 +8274,68 @@ pub fn park_with_git_warning(
     })
 }
 
-/// One item of a park batch: [`park_with_git_warning`] in the session the
-/// batch holds.
+/// One item of a park batch: [`park`], or [`park_with_git_warning`] when
+/// `include_git_warning`, in the session the batch holds.
 fn park_in_batch(
     rt: &Runtime,
     ctx: &OpContext,
     batch: &mut crate::ports::BatchSession,
     deployment_id: DeploymentId,
+    include_git_warning: bool,
 ) -> Result<ParkOutcome, CoreError> {
     rt.run(Operation::Park, ctx, || {
-        park_body(rt, ctx, &ParkRequest { deployment_id }, true, Some(batch))
+        let req = ParkRequest { deployment_id };
+        park_body(rt, ctx, &req, include_git_warning, Some(batch))
     })
+}
+
+/// Parks each copy in order in one write session, for a caller that reports
+/// every copy on its own, as the app's bulk Park does. Unlike [`park_batch`]
+/// it checks nothing ahead, a refused copy does not stop the ones after it,
+/// and the history rows carry no batch id.
+pub fn park_each(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[DeploymentId],
+) -> Vec<Result<ParkOutcome, CoreError>> {
+    run_in_one_session(rt, ctx, ids, false, |batch, id| {
+        park_in_batch(rt, ctx, batch, id, false)
+    })
+}
+
+/// [`park_each`] for parked copies: turns each one on.
+pub fn unpark_each(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[DeploymentId],
+) -> Vec<Result<UnparkOutcome, CoreError>> {
+    run_in_one_session(rt, ctx, ids, false, |batch, id| {
+        unpark_in_batch(rt, ctx, batch, id)
+    })
+}
+
+/// Runs `run` on each copy in order in one write session, which opens when
+/// an item first asks for it. With `stop_at_failure` the copies after a
+/// failed one are not tried; without it they are.
+fn run_in_one_session<T>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[DeploymentId],
+    stop_at_failure: bool,
+    mut run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
+) -> Vec<Result<T, CoreError>> {
+    let mut batch = crate::ports::BatchSession::new(ids);
+    let mut results = Vec::with_capacity(ids.len());
+    for id in ids {
+        let result = run(&mut batch, id.clone());
+        let stop = stop_at_failure && result.is_err();
+        results.push(result);
+        if stop {
+            break;
+        }
+    }
+    batch.finish(rt, ctx, results.iter().any(Result::is_ok));
+    results
 }
 
 /// Resolve and validate every name before parking any copy. Runtime failures
@@ -8296,7 +8347,7 @@ pub fn park_batch(
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
     let (items, failure, not_tried) =
         run_batch(rt, ctx, Operation::Park, &req.skills, |batch, id| {
-            park_in_batch(rt, ctx, batch, id)
+            park_in_batch(rt, ctx, batch, id, true)
         })?;
     Ok(crate::dto::BatchParkOutcome {
         items,
@@ -8346,7 +8397,7 @@ fn run_batch<T: Outcome>(
 /// Runs `run` on each resolved copy in order, inside one operation trace.
 /// A failure after resolution keeps the earlier results and names the
 /// failed item and the items not tried. `run` gets the write session the
-/// items share; it opens when an item first asks for it.
+/// items share.
 fn run_resolved_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
@@ -8364,19 +8415,17 @@ fn run_resolved_batch<T: Outcome>(
     ctx.set_batch(Some(rt.ports.ids.next_event_id()));
     let result = rt.run(operation, ctx, || {
         resolved = resolve()?;
-        let mut batch = crate::ports::BatchSession::new(resolved.iter().map(|(_, id)| id));
+        let ids: Vec<DeploymentId> = resolved.iter().map(|(_, id)| id.clone()).collect();
         let mut failure = None;
-        for (index, (_, id)) in resolved.iter().enumerate() {
-            match run(&mut batch, id.clone()) {
+        for result in run_in_one_session(rt, ctx, &ids, true, &mut run) {
+            match result {
                 Ok(item) => items.push(item),
                 Err(error) => {
-                    failed_item = Some(index);
+                    failed_item = Some(items.len());
                     failure = Some(error);
-                    break;
                 }
             }
         }
-        batch.finish(rt, ctx, !items.is_empty());
         let changed = items.iter().any(Outcome::changed);
         match failure {
             Some(error) => Err(error.after_batch_changes(changed)),
@@ -8426,7 +8475,7 @@ pub(crate) fn park_targets(
     targets: &[String],
 ) -> Result<TargetBatch<ParkOutcome>, CoreError> {
     run_target_batch(rt, ctx, Operation::Park, targets, |batch, id| {
-        park_in_batch(rt, ctx, batch, id)
+        park_in_batch(rt, ctx, batch, id, true)
     })
 }
 
