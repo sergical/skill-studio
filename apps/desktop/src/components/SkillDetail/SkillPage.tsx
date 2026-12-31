@@ -26,6 +26,7 @@ import { SkillFrontmatterRepairDialog } from "./SkillFrontmatterRepairDialog";
 import { SkillLocationsCard } from "./SkillLocationsCard";
 import { SkillMarkdownCard } from "./SkillMarkdownCard";
 import { SkillPageHeaderActions } from "./SkillPageHeaderActions";
+import { SkillEvalScores } from "./SkillEvalScores";
 import { SkillVisibility } from "./SkillVisibility";
 import { SkillPropertiesRail } from "./SkillPropertiesRail";
 import { SkillRepairCard } from "./SkillRepairCard";
@@ -350,6 +351,7 @@ export function SkillPage({
             />
 
             {visibility}
+            {deployment && <SkillEvalScores name={skill.name} path={deployment.path} />}
             <SkillLocationsCard
               projects={projects}
               skill={skill}

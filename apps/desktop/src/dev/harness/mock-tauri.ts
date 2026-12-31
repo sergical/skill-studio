@@ -1769,6 +1769,27 @@ export function installMockTauri(
             currentSnapshot,
             new URLSearchParams(location.search).get("persona") === "unused-pile",
           );
+        case "skill_eval_scores":
+          return payload.name === "commit"
+            ? [
+                {
+                  model: "opus",
+                  with_skill: 1,
+                  without_skill: 0.2,
+                  cases: 3,
+                  ran_on: "2026-12-17",
+                  same_text: true,
+                },
+                {
+                  model: "claude-fable-5-2",
+                  with_skill: 0.933,
+                  without_skill: 0.267,
+                  cases: 3,
+                  ran_on: "2026-12-02",
+                  same_text: false,
+                },
+              ]
+            : [];
         case "session_actions": {
           const { sessions } = z.object({ sessions: z.number() }).parse(payload.request);
           return mockSessionActions(z.string().parse(payload.harness), sessions);
