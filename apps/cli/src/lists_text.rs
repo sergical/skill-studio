@@ -1066,9 +1066,10 @@ pub(super) fn events_text(
             },
             RestoreCapability::Reverted { .. } => "undone".to_owned(),
             RestoreCapability::BackupExpired { .. } => "too old to undo".to_owned(),
-            RestoreCapability::NotCompleted { status } => status.clone(),
-            RestoreCapability::NoInverse if event.status == "failed" => event.status.clone(),
-            RestoreCapability::NoInverse | RestoreCapability::UnknownKind => "-".to_owned(),
+            // The Change column says that it did not finish.
+            RestoreCapability::NotCompleted { .. }
+            | RestoreCapability::NoInverse
+            | RestoreCapability::UnknownKind => "-".to_owned(),
         };
         let undo = match also(event) {
             also if also.is_empty() => undo,
@@ -1076,7 +1077,7 @@ pub(super) fn events_text(
         };
         [
             event.ts.format("%Y-%m-%d %H:%M").to_string(),
-            format!("{}{agent}", change_words(&event.kind)),
+            format!("{}{agent}", change_words(&event.kind, &event.status)),
             if event.skill.0.is_empty() {
                 "-".to_owned()
             } else {
@@ -1093,6 +1094,8 @@ pub(super) fn events_text(
     let undo = |drifted: bool| {
         events.iter().find(|event| {
             event.restore == RestoreCapability::Yes
+                // The example is a change that finished.
+                && event.status == "done"
                 && (event.drift == DriftState::Drifted) == drifted
                 // Undo never deletes an edited independent copy, forced or not.
                 && !(drifted && event.kind == "make_independent_copy")
@@ -1137,8 +1140,27 @@ pub(super) fn events_text(
     out
 }
 
+/// The words for a change. One that did not finish (`status` is `failed`,
+/// `interrupted` or `pending`) starts with that word, so that no row reads
+/// as done when it is not: `Failed: installed`.
+pub(super) fn change_words(kind: &str, status: &str) -> String {
+    let words = kind_words(kind);
+    if status == "done" {
+        return words;
+    }
+    let mut status = status.replace('_', " ");
+    if let Some(first) = status.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    let mut lower = words.chars();
+    match lower.next() {
+        Some(first) => format!("{status}: {}{}", first.to_lowercase(), lower.as_str()),
+        None => status,
+    }
+}
+
 /// The app's words for each kind of change (`skill-history-restore-policy.ts`).
-pub(super) fn change_words(kind: &str) -> String {
+fn kind_words(kind: &str) -> String {
     match kind {
         "install" => "Installed",
         "remove" => "Removed",
