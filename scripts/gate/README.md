@@ -102,13 +102,22 @@ any check, test, or merge rule? yes/no, with the line." Write `"no"` or
 that a break which a check, a test or a merge rule stops today could merge after
 this PR. The rules for agents in AGENTS.md count as merge rules. It is a "no" to
 delete a test that another test repeats, a test of a feature that is gone, or a
-report that never blocks a PR, and to relax a lint inside test code only. With a "yes", a pass posts `gate/review` as
+report that never blocks a PR, and to relax a lint inside test code only.
+Deleting a test that is neither one of the six kinds in AGENTS.md nor the
+exception it names is a no. With a "yes", a pass posts `gate/review` as
 pending, so GitHub does not merge the PR. After the owner accepts it, run the
 command again with `--owner-approved "<what they said>"`.
 
 Unknown authors are permitted and are not
 proof of model independence. Statuses belong to the head SHA; pushes need a new
 review. Run review-status only after the review is complete.
+
+A PR that changes only prose for people needs no review: `gate docs-only` posts
+`gate/review` as success for the head commit. Prose is Markdown under `docs/`,
+a `README.md` and `CHANGELOG.md`. It refuses when the PR, compared with
+`origin/main`, changes any other file. That includes Markdown that agents act
+on: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, skill files, prompts, and
+anything under `.agents/`, `.claude/`, `.github/` or `scripts/gate/`.
 
 ## Workflows and metrics
 

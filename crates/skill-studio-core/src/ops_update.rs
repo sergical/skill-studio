@@ -485,10 +485,12 @@ fn record_dotagents_side_effects(
 
 /// The `<command> failed: <detail>` error for a non-zero CLI exit: the last
 /// few stderr lines that say something, without the `npm notice`/`npm warn`
-/// chatter `npx` prints around every run. When npm says it could not connect
-/// to its registry, the error is [`ErrorCode::RegistryUnreachable`] instead.
+/// chatter `npx` prints around every run. The skills CLI gives its reason on
+/// stdout instead ([`stdout_reason`]). When npm says it could not connect to
+/// its registry, the error is [`ErrorCode::RegistryUnreachable`] instead; only
+/// npm's stderr decides that.
 pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -> CoreError {
-    let lines: Vec<&str> = output
+    let mut lines: Vec<&str> = output
         .stderr
         .lines()
         .map(str::trim)
@@ -497,17 +499,29 @@ pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -
         })
         .collect();
     if output.timed_out {
-        CoreError::new(
+        return CoreError::new(
             ErrorCode::ExecutionFailed,
             format!("{command} failed: timed out"),
-        )
-    } else if let Some(npm_lines) = registry_unreachable(&lines) {
-        CoreError::new(
+        );
+    }
+    if let Some(npm_lines) = registry_unreachable(&lines) {
+        return CoreError::new(
             ErrorCode::RegistryUnreachable,
             crate::install_tools::registry_unreachable(command),
         )
-        .with_detail(npm_lines)
-    } else if lines.is_empty() {
+        .with_detail(npm_lines);
+    }
+    // The host's `Ran:` line is the last one. The skills CLI puts its reason
+    // on stdout after a code in brackets and only warnings on stderr, so that
+    // reason takes their place. Stdout without a code is read only when stderr
+    // says nothing else.
+    let silent = lines.iter().all(|line| line.starts_with("Ran: "));
+    let reason = stdout_reason(&output.stdout, silent);
+    if !reason.is_empty() {
+        lines.retain(|line| line.starts_with("Ran: "));
+        lines.splice(0..0, reason.iter().map(String::as_str));
+    }
+    if lines.is_empty() {
         CoreError::new(
             ErrorCode::ExecutionFailed,
             format!("{command} failed: exit status {:?}", output.status),
@@ -516,6 +530,62 @@ pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -
         CoreError::new(ErrorCode::ExecutionFailed, format!("{command} failed"))
             .with_detail(lines[lines.len().saturating_sub(3)..].join(" "))
     }
+}
+
+/// The longest stdout line kept, in characters.
+const STDOUT_LINE_CHARS: usize = 300;
+
+/// Up to two lines of a failed tool's stdout that say why it failed, cleaned:
+/// no terminal control sequences, no frame or bullet characters at the start,
+/// and no more than [`STDOUT_LINE_CHARS`] characters each. The skills CLI
+/// starts its reason with a code in brackets, such as
+/// `[SKILLS_GIT_CLONE_FAILED]`; the reason starts at the first such line.
+/// Without one it is the last two lines when `uncoded` allows, else nothing.
+fn stdout_reason(stdout: &str, uncoded: bool) -> Vec<String> {
+    let lines: Vec<String> = stdout
+        .lines()
+        .map(|line| {
+            // A spinner redraws its line: what stays on screen is the text
+            // after the last return to the first column.
+            let shown = line.rsplit('\r').next().unwrap_or(line);
+            let shown = shown.rsplit("\u{1b}[1G").next().unwrap_or(shown);
+            let mut text = String::new();
+            let mut chars = shown.chars();
+            while let Some(c) = chars.next() {
+                if c == '\u{1b}' {
+                    // `ESC [ ... <letter>`: a colour or cursor sequence.
+                    if chars.next() == Some('[') {
+                        for c in chars.by_ref() {
+                            if ('@'..='~').contains(&c) {
+                                break;
+                            }
+                        }
+                    }
+                } else if !c.is_control() {
+                    text.push(c);
+                }
+            }
+            let text = text
+                .trim_start_matches(|c: char| {
+                    c.is_whitespace() || (!c.is_ascii() && !c.is_alphanumeric())
+                })
+                .trim_end();
+            match text.char_indices().nth(STDOUT_LINE_CHARS) {
+                Some((end, _)) => format!("{}…", &text[..end]),
+                None => text.to_owned(),
+            }
+        })
+        .filter(|line| !line.is_empty())
+        .collect();
+    let coded = lines
+        .iter()
+        .position(|line| line.starts_with("[SKILLS_") && line.contains(']'));
+    let start = match coded {
+        Some(coded) => coded,
+        None if uncoded => lines.len().saturating_sub(2),
+        None => return Vec::new(),
+    };
+    lines.into_iter().skip(start).take(2).collect()
 }
 
 /// The codes npm gives a request that never reached its registry.

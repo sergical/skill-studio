@@ -1424,6 +1424,107 @@ mod tests {
         }
     }
 
+    /// Flow: a three-skill Copy batch from one GitHub repo runs through the
+    /// batch worker. Expectation: the repo is downloaded once and every
+    /// skill installs from that one snapshot. A failure here means each
+    /// skill refetches the whole repo.
+    #[test]
+    fn copy_batch_downloads_the_repo_once_for_every_skill_or_names_the_extra_download() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path();
+        let state = AddSkillOperationState::default();
+        let names = ["visual-recap", "other", "third"];
+        let request = AddSkillsRequest {
+            source: {
+                let mut source = github("kentcdodds/kcd-skills", "visual-recap");
+                source.skill_name = None;
+                source.git_ref = Some("a".repeat(40));
+                source.path = Some("skills".to_string());
+                source
+            },
+            skills: names
+                .iter()
+                .map(
+                    |name| crate::skills::github_skill_listing::GithubSkillEntry {
+                        name: (*name).to_string(),
+                        path: format!("skills/{name}"),
+                    },
+                )
+                .collect(),
+            method: AddMethod::Copy,
+            destination: SkillDestination::Universal,
+            agents: vec![],
+            link_mode: skill_studio_core::dto::InstallLinkMode::Link,
+            scope: InstallScope::Global,
+            project_path: None,
+        };
+        state
+            .begin(
+                "op-batch-once".to_string(),
+                AddSkillOperationKind::Batch(request.clone()),
+                None,
+            )
+            .unwrap();
+        crate::skills::skill_trust_policy::record_trusted_dotagents_source(
+            home,
+            "kentcdodds/kcd-skills",
+        )
+        .unwrap();
+        let rt = test_runtime(home);
+        let fetch = CountingFetch {
+            downloads: StdMutex::new(0),
+        };
+        run_operation_body(
+            None,
+            &state,
+            "op-batch-once",
+            || Ok(rt),
+            &fetch,
+            &NeverLookup,
+        );
+
+        let status = state.snapshot("op-batch-once").unwrap();
+        assert_eq!(status.phase, AddSkillOperationPhase::Completed);
+        assert_eq!(
+            *fetch.downloads.lock().unwrap(),
+            1,
+            "one shared snapshot should serve the whole batch, not one per skill"
+        );
+        state
+            .begin(
+                "op-retry".into(),
+                AddSkillOperationKind::Batch(request),
+                None,
+            )
+            .unwrap();
+        run_operation_body(
+            None,
+            &state,
+            "op-retry",
+            || Ok(test_runtime(home)),
+            &NeverFetch,
+            &NeverLookup,
+        );
+        let retry = state.snapshot("op-retry").unwrap();
+        assert_eq!(retry.phase, AddSkillOperationPhase::Completed, "{retry:?}");
+        assert_eq!(retry.message, "3 skills already installed");
+        assert!(retry
+            .outcomes
+            .unwrap()
+            .iter()
+            .all(|o| o.result.as_ref().is_some_and(|r| r.already_installed)));
+        for name in names {
+            assert!(
+                home.join(".agents/skills")
+                    .join(name)
+                    .join("SKILL.md")
+                    .exists(),
+                "{name} was not installed: {:?}",
+                status.outcomes
+            );
+        }
+    }
+
     #[test]
     fn partial_batch_reconciles_verified_and_root_names() {
         let tmp = tempfile::tempdir().unwrap();

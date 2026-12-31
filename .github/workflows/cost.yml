@@ -2,7 +2,8 @@ name: Cost
 
 # What the CLI, MCP and desktop flows cost: process calls, journal events and
 # answer bytes (fail a PR when they rise above docs/perf/flows-baseline.json),
-# and timings (fail a PR far slower than main, past docs/perf/timing-thresholds.json). See
+# and timings (fail a PR whose CLI or MCP step is far slower than main, and a
+# main run whose desktop step is, past docs/perf/timing-thresholds.json). See
 # docs/perf/README.md and https://github.com/sergical/skill-studio/issues/826.
 on:
   # Every pull request, with no path filter: `flows` is a required check.
@@ -55,56 +56,41 @@ jobs:
       - name: Process calls, journal events and answer bytes are at or below the baseline
         run: python3 tools/perf-flows.py --from-results cost/flows.json --check
 
+  # Not on pull requests: in 300 pull request runs no desktop step ever went
+  # past its limit, and this job was the longest wait on each of them. Main
+  # measures after every merge, and `desktop-timing` fails the run on a
+  # slowdown.
   ui:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Browsers and their system libraries come baked into this image, as in
     # the e2e job.
     container:
       image: mcr.microsoft.com/playwright:v1.65.0-noble@sha256:9beb546099e11f52d62e505537914870e01a67e0e6b00ae41da4775324e73dbe
-    outputs:
-      measured: ${{ steps.browser.outputs.changed }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The merge commit and its parents, for the step below.
-          fetch-depth: 2
-      # As the e2e job in web.yml: a pull request that changes no file the
-      # browser can load cannot change these timings, so nothing is measured
-      # and `compare` judges the CLI and MCP timings only. Main always measures.
-      - id: browser
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          echo "changed=$(tools/pr-changes-browser-files.sh)" >> "$GITHUB_OUTPUT"
-      - if: steps.browser.outputs.changed != 'false'
-        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - if: steps.browser.outputs.changed != 'false'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
-      - if: steps.browser.outputs.changed != 'false'
-        run: pnpm install --frozen-lockfile
+      - run: pnpm install --frozen-lockfile
       - name: Time the desktop interactions
-        if: steps.browser.outputs.changed != 'false'
         run: pnpm --filter skill-studio run perf:ui --runs 5 --label "$GITHUB_SHA" --out "$GITHUB_WORKSPACE/cost/ui.json"
-      - if: steps.browser.outputs.changed != 'false'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cost-ui
           path: cost/
-      - if: steps.browser.outputs.changed != 'false'
-        run: cat cost/ui.md >> "$GITHUB_STEP_SUMMARY"
+      - run: cat cost/ui.md >> "$GITHUB_STEP_SUMMARY"
 
-  # Timings against main. The per-step comparison with the latest main run is
-  # reported; the gate fails a step past the limits in
-  # docs/perf/timing-thresholds.json against the median of the last 5 main
-  # runs (tools/cost-timing-check.py says how the limits are re-tuned).
-  compare:
-    # Also after a failed check in flows or ui: whatever was measured is
-    # still compared.
-    if: github.event_name == 'pull_request' && !cancelled()
-    needs: [flows, ui]
+  # The desktop timing gate, on main: this merge against the median of the 5
+  # main runs before it, with the limits in docs/perf/timing-thresholds.json.
+  # A slowdown fails this run on main, where the commit names its pull request.
+  desktop-timing:
+    if: github.event_name == 'push'
+    needs: ui
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -114,75 +100,81 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Each by name: a download of "all artifacts" unpacks a lone artifact
-      # without its folder. A missing one is the gate's to report, below.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cost-ui
+          path: now/cost-ui
+      - name: Timing gate (median of the 5 main runs before this one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A lookup failure is reported, not failed on: the gate judges
+          # timings, not GitHub's availability.
+          if ! tools/cost-earlier-results.sh main cost-ui main-runs 5 > /dev/null; then
+            rm -rf main-runs/*/cost-ui
+            echo "::warning::Could not fetch cost-ui from 5 main runs; the gate does not judge it."
+          fi
+          python3 tools/cost-timing-check.py check --now now --main main-runs/*/ --not-measured cli_mcp | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "${PIPESTATUS[0]}"
+
+  # CLI and MCP timings against main, on pull requests. The per-step
+  # comparison with the latest main run is reported; the gate fails a step
+  # past the limits in docs/perf/timing-thresholds.json against the median of
+  # the last 5 main runs (tools/cost-timing-check.py says how the limits are
+  # re-tuned). The desktop timings are judged on main, by `desktop-timing`.
+  compare:
+    # Also after a failed check in flows: whatever was measured is still
+    # compared.
+    if: github.event_name == 'pull_request' && !cancelled()
+    needs: flows
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # By name: a download of "all artifacts" unpacks a lone artifact without
+      # its folder. A missing one is the gate's to report, below.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         continue-on-error: true
         with:
           name: cost-flows
           path: now/cost-flows
-      - if: needs.ui.outputs.measured != 'false'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
-        with:
-          name: cost-ui
-          path: now/cost-ui
       - name: Compare with main
         env:
           GH_TOKEN: ${{ github.token }}
-          UI_MEASURED: ${{ needs.ui.outputs.measured }}
         run: |
-          earlier() {
-            if url=$(tools/cost-earlier-results.sh main "$1" "$2"); then
-              echo "Compared with $url"
-            else
-              case $? in
-                1) echo "No main run has $1 yet: nothing to compare with." ;;
-                *) echo "Could not fetch $1 from main runs."; return 2 ;;
-              esac
-              return 1
-            fi
-          }
           {
             if [ ! -f now/cost-flows/flows.json ]; then
               echo "The flows job measured nothing."
-            elif earlier cost-flows main-flows; then
+            elif url=$(tools/cost-earlier-results.sh main cost-flows main-flows); then
+              echo "Compared with $url"
               python3 tools/perf-flows.py --from-results now/cost-flows/flows.json --compare main-flows/flows.json
+            else
+              case $? in
+                1) echo "No main run has cost-flows yet: nothing to compare with." ;;
+                *) echo "Could not fetch cost-flows from main runs." ;;
+              esac
             fi
-            if [ "$UI_MEASURED" = false ]; then
-              echo "This pull request changes no file the browser loads, so the ui job measured nothing."
-            elif [ ! -f now/cost-ui/ui.json ]; then
-              echo "The ui job measured nothing."
-            elif earlier cost-ui main-ui; then
-              node apps/desktop/scripts/perf-ui.mjs --compare main-ui/ui.json now/cost-ui/ui.json
-            fi
+            echo "Desktop timings are measured on main after each merge."
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Timing gate (median of the last 5 main runs)
         env:
           GH_TOKEN: ${{ github.token }}
-          UI_MEASURED: ${{ needs.ui.outputs.measured }}
-          UI_RESULT: ${{ needs.ui.result }}
         run: |
-          if [ "$UI_RESULT" != success ]; then
-            echo "The ui job did not pass ($UI_RESULT), so its timings are not judged." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
           # A lookup failure is reported, not failed on: the gate judges
           # timings, not GitHub's availability.
-          for artifact in cost-flows cost-ui; do
-            if ! tools/cost-earlier-results.sh main "$artifact" main-runs 5 > /dev/null; then
-              # Exit 1 (no main run has it yet) leaves nothing behind. Exit 2
-              # can leave some runs downloaded; drop them so one run never
-              # decides the verdict.
-              rm -rf main-runs/*/"$artifact"
-              echo "::warning::Could not fetch $artifact from 5 main runs; the gate does not judge it."
-            fi
-          done
-          # Only the ui job's own "false" excuses the desktop timings: a job
-          # that failed before it decided leaves this empty.
-          skipped=()
-          if [ "$UI_MEASURED" = false ]; then skipped=(--not-measured desktop); fi
-          python3 tools/cost-timing-check.py check --now now --main main-runs/*/ "${skipped[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if ! tools/cost-earlier-results.sh main cost-flows main-runs 5 > /dev/null; then
+            # Exit 1 (no main run has it yet) leaves nothing behind. Exit 2
+            # can leave some runs downloaded; drop them so one run never
+            # decides the verdict.
+            rm -rf main-runs/*/cost-flows
+            echo "::warning::Could not fetch cost-flows from 5 main runs; the gate does not judge it."
+          fi
+          python3 tools/cost-timing-check.py check --now now --main main-runs/*/ --not-measured desktop | tee -a "$GITHUB_STEP_SUMMARY"
           exit "${PIPESTATUS[0]}"
 
   weekly-report:

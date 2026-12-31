@@ -191,6 +191,9 @@ pub struct SkillChange {
     /// The agent it was for, when it was for one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// Absent when it finished.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
     /// Pass to `undo` to reverse it.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
@@ -250,6 +253,7 @@ pub fn build_skill_detail(
             at: event.ts,
             kind: event.kind.clone(),
             agent: event.harness.as_ref().map(ToString::to_string),
+            status: (event.status != "done").then(|| event.status.clone()),
             undo: (event.restore == RestoreCapability::Yes).then(|| event.id.0.clone()),
             edited_since: event.drift == DriftState::Drifted,
         })
