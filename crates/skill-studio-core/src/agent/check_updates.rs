@@ -103,7 +103,8 @@ pub struct CheckUpdatesAnswer {
     pub notes: Vec<String>,
 }
 
-const PACKS: ViewList<'static> = ViewList::new("/packs", &["/source", "/kind", "/pin"]);
+const PACKS: ViewList<'static> = ViewList::new("/packs", &["/source", "/kind", "/pin"])
+    .with_nested("/skills", &["/name", "/where"]);
 
 impl AnswerPayload for CheckUpdatesAnswer {
     const LISTS: &'static [ViewList<'static>] = &[

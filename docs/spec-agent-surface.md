@@ -209,7 +209,9 @@ bytes, and what a short list leaves goes to the lists after it.
 the next page holds the older changes, so a change made between two pages
 neither stales the cursor nor repeats a row. A
 write's answer is never cut below its outcome, `undo` and `changed` counts.
-A row that alone is over the limit is shortened to its name and status, and
+A pack that cannot fit on one page keeps its install command or update
+count while its lists continue with the cursors in `page.also`. A row
+that still exceeds the limit is shortened to its identity and status, and
 `notes` names `detail: "full"` and asking for one field alone. A long text or
 list asked for alone pages with its own cursor.
 

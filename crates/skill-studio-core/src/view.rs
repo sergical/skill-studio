@@ -41,7 +41,8 @@ impl<'a> ViewList<'a> {
 
     /// Names the key fields of a list inside each row. When a row alone is
     /// over the byte cap, its lists page on their own; the cursor of a list
-    /// not named here expires when anything in that list changes.
+    /// not named here expires when anything in that list changes. For
+    /// schema 2 this opts into paging lists before shortening the row.
     #[must_use]
     pub const fn with_nested(
         mut self,
@@ -358,7 +359,8 @@ fn bytes_without_lists(json: &mut Value, lists: &[ViewList<'_>]) -> usize {
 /// the others: the answer that gave its cursor also gave theirs.
 ///
 /// A schema 2 answer shares its first page among its lists, and its caller
-/// shortens a row that is too large, unless one field was asked for alone.
+/// shortens a row that is too large, unless the list declares nested rows
+/// or one field was asked for alone.
 fn apply(
     data: &mut Value,
     lists: &[ViewList<'_>],
@@ -408,6 +410,17 @@ fn apply(
         let continued = format!("{}/{row}/{field}", list.pointer);
         let row_fields = match data.pointer(&continued) {
             Some(Value::String(_)) => view.fields.clone(),
+            // Keep the parent identity without repeating long commands.
+            Some(Value::Array(_)) if fit.schema_2 && list.nested.is_some() => list
+                .key_fields
+                .iter()
+                .filter(|key| {
+                    data.pointer(&format!("{}/{row}{key}", list.pointer))
+                        .is_some()
+                })
+                .filter_map(|key| key.strip_prefix('/').map(str::to_owned))
+                .chain(std::iter::once(field.to_owned()))
+                .collect(),
             _ => Vec::new(),
         };
         let row_view = ViewRequest {
@@ -423,6 +436,7 @@ fn apply(
         (row, first)
     } else {
         let too_large = match only_field(view) {
+            None if fit.schema_2 && list.nested.is_some() => FirstRow::OpenLists,
             None if fit.schema_2 => FirstRow::Keep,
             field => FirstRow::Open(field),
         };
@@ -634,6 +648,8 @@ enum FirstRow<'a> {
     Wait,
     /// Return it as it is.
     Keep,
+    /// Page the lists, leaving scalar fields such as install commands intact.
+    OpenLists,
     /// Return it with its long texts cut.
     CutTexts,
     /// Take its lists, and the text of the named field, out to page each on
@@ -728,8 +744,12 @@ fn cut(
     let mut opened = Vec::new();
     if let Some((_, row)) = kept.first_mut() {
         if row.to_string().len() >= *budget {
-            if let (FirstRow::Open(text), false) = (first_row, is_map) {
-                opened = take_lists(row, text);
+            if !is_map {
+                opened = match first_row {
+                    FirstRow::Open(text) => take_lists(row, text),
+                    FirstRow::OpenLists => take_lists(row, None),
+                    _ => Vec::new(),
+                };
             }
             if matches!(first_row, FirstRow::CutTexts | FirstRow::Open(_))
                 && row.to_string().len() > *budget / 2

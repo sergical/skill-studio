@@ -133,7 +133,9 @@ tools keep the schema 1 envelope until later slices replace them.
   only that pack, including new upstream skills, separate subagents, each
   copy's update status and any differences from the original after a move.
   Use `{"pack":"*"}` for all packs. Both local and remote pack reads accept
-  `project_path` to limit results to one project.
+  `project_path` to limit results to one project. When a pack is too large
+  for one answer, `page.also` gives each unfinished list its own `next`.
+  Pass that cursor with the same filters and detail to continue the list.
 
 Each answer is `structuredContent` with `untrusted` first (only the paths
 that hold a value in this answer), then the result's fields; `page` only

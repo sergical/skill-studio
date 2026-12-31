@@ -71,7 +71,8 @@ pub struct PacksAnswer {
 
 impl AnswerPayload for PacksAnswer {
     const LISTS: &'static [ViewList<'static>] =
-        &[ViewList::new("/packs", &["/source", "/kind", "/pin"])];
+        &[ViewList::new("/packs", &["/source", "/kind", "/pin"])
+            .with_nested("/copies", &["/name", "/where"])];
 
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
