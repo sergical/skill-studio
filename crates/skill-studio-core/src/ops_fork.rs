@@ -1031,9 +1031,12 @@ impl ForkOwnerUndo {
             return Ok(None);
         }
         let record = &mut self.record;
+        // The installer and Git use separate addresses saved in the Fork event.
+        crate::reported_sources::refuse_reported(Some(&record.origin_source), false)?;
         let mut pinned = None;
         let reference = record.declared_ref.as_deref().unwrap_or("HEAD");
         if reference != record.base_commit {
+            crate::reported_sources::refuse_reported(Some(&record.repo), false)?;
             // The ref may have moved because a sibling skill changed.
             let spawner = rt
                 .ports
