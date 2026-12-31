@@ -191,7 +191,7 @@ pub struct SkillChange {
     /// The agent it was for, when it was for one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    /// `pending`, `failed` or `interrupted`; absent when it finished.
+    /// Absent when it finished.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
     /// Pass to `undo` to reverse it.
