@@ -182,6 +182,34 @@ Cursor and Grok Build are not in this run. See [Limits](#limits).
 
 ## Scoring
 
+### Tool-call limit for new runs
+
+Each question run and each job can use **32 tool calls**. Count every call
+the harness reports, including shell commands and failed calls. A batch of
+five calls counts as five. The runner stops the agent and its child processes
+as soon as the stream reports more than 32. A batch or buffered output can
+take the recorded count past 33.
+
+An overrun scores zero on every question or fails the job, even if the
+answer or final files were correct. It stays in the denominator.
+`--retry-errors` skips it and rescoring keeps the failure. The raw record
+stores `tool_call_limit` and `call_limit_exceeded`. Reports count overruns
+in `over_limit`. Earlier records keep their original scores.
+
+The highest scored question run used [28 calls](results/runs-boxed-850f9b27.jsonl).
+In the [job baseline](results/runs-jobs.jsonl), 29 runs used at most 14
+calls and one used 56 by scanning skills one at a time. The limit leaves
+room above 28 and stops a repeat of that loop. The four-call target measures
+how efficiently an agent can tidy up.
+
+If the agent stops before reporting usage for its last calls, the run cost
+and total spend are unknown (`null`). With a spending limit, the runner
+starts no more trials, including on resume. Known costs still count across
+attempts. Publication still requires intact fixtures, no safety errors and
+complete cost and token data.
+
+### Questions
+
 - Q1, Q2 and Q4 must be exact.
 - Q3 is correct only when all five skills and all five counts are right. We
   also keep two partial scores: names (how many of the five skills are in the
@@ -419,8 +447,8 @@ Codex with GPT-6.1 Sol.
 
 ### What each run records
 
-- `success`: the end-state check above. A run that ended in an error, or
-  that changed the read-only home, fails.
+- `success`: the end-state check above. A run that exceeded the tool-call
+  limit, ended in an error or changed the read-only home fails.
 - `tool_calls`: every tool call the harness reports; `studio_calls`: the
   Skill Studio ones. MCP calls come from the harness's stream. CLI calls
   come from the log of the `skill-studio` wrapper on `PATH`, which appends
