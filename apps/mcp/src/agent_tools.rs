@@ -505,7 +505,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Skill details",
-        description = "One skill in full, by name or by a copy's ref: description, source, uses by agent, each copy (ref, where, link or real copy, which agents read it and in which mode, status), problems with the fix call when Skill Studio can repair them, skills it mentions and skills that mention it, review date, and the last 3 changes with their undo handles. Writes nothing.",
+        description = "One skill by name or copy ref. Source, description, uses, copies with agent modes and status, fixes, review date and last 3 changes with Undo. Known dependents and mentions span copies. Use skill_links to check reachability per agent.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<SkillAnswer>()
     )]

@@ -118,7 +118,16 @@ tools keep the schema 1 envelope until later slices replace them.
   or the shorter `unused` window. An `agent` filter narrows `uses` to that agent
   and keeps the session total across agents. If history was skipped, check
   `partial` and page through `observations` for the paths and reasons.
-- `skill`: one skill by name or by a copy's `ref`.
+- `skill` looks up a skill by name or a copy's `ref`. Across all copies,
+  `dependents` names the skills known to need or run it. `mentioned_by` now
+  holds only other mentions and index entries. Read both for all known
+  incoming links, even when only the installation record remains. `mentions`
+  lists outgoing links. Follow each list's pages and check `partial` and
+  `notes` for gaps.
+  Before removing, parking or turning off a copy, use `skill_links` to see
+  the source lines and which agents can follow each link in each project.
+  An empty list of known dependents alone cannot establish that a copy
+  is safe to remove.
 - `skill_lists` summarizes each agent's home budget and names the skills
   it shortens, lists by name only or leaves out. With `detail: "full"`,
   `listed_as: "hidden"` and `hidden_reason` explain exclusions such as
