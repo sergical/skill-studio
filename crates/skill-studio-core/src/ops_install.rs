@@ -824,69 +824,122 @@ pub(crate) fn folder_the_cli_takes_for(
 /// Inverse field of an add: the lock rows from before it that the CLI can have replaced.
 const LOCK_ROWS_BEFORE: &str = "lock_rows_before";
 
-/// The inverse of an add that failed or was cut off, for all it can have written. Its row was
-/// recorded before the first write, so its own inverse names only the requested folder: not the
-/// agents' links, nor the folder the CLI named after the pack's spelling. Every path keeps the
-/// "absent" it had before the add, so whatever sits there now is a conflict that Undo asks about:
-/// the add can have made it, or the user since. `None` for any other row.
+/// What an add left in the places that were empty when it began. The installer
+/// can match several spellings, and can stop between a folder and its lock row.
+struct AddRemains {
+    paths: Vec<PathBuf>,
+    rows: Vec<LockRowUndo>,
+}
+
+impl AddRemains {
+    fn read(
+        fs: &dyn ScopeFs,
+        skill: &SkillName,
+        method: InstallMethod,
+        planned: &[PathBuf],
+        lock: Option<&LockRowUndo>,
+        before: &BTreeMap<String, serde_json::Value>,
+    ) -> Result<Self, CoreError> {
+        let candidates = if method == InstallMethod::SkillsSh {
+            let folders = folders_the_cli_takes_for(fs, planned, skill)?;
+            folders
+                .iter()
+                .flat_map(|folder| planned.iter().map(move |path| path.with_file_name(folder)))
+                .collect()
+        } else {
+            planned.to_vec()
+        };
+        let mut paths = Vec::new();
+        for path in candidates {
+            match fs.symlink_metadata(&path) {
+                Ok(_) => paths.push(path),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(CoreError::io(&path, e)),
+            }
+        }
+        let mut rows = Vec::new();
+        if let Some(lock) = lock {
+            let current =
+                crate::lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock.path)?;
+            let names: BTreeSet<_> = current.keys().chain(before.keys()).collect();
+            for name in names {
+                if is_a_lock_row_of(name, skill) && current.get(name) != before.get(name) {
+                    let previous = before.get(name).cloned();
+                    rows.push(LockRowUndo {
+                        skill: name.clone(),
+                        expected: previous.clone(),
+                        previous,
+                        ..lock.clone()
+                    });
+                }
+            }
+        }
+        Ok(Self { paths, rows })
+    }
+
+    fn is_empty(&self) -> bool {
+        self.paths.is_empty() && self.rows.is_empty()
+    }
+}
+
+/// A stopped add has no receipt. Ask before removing anything now in its place,
+/// since the person could have made it after the add stopped.
+pub(crate) enum StoppedAdd {
+    Other,
+    Empty,
+    Undo(serde_json::Value),
+}
+
 pub(crate) fn stopped_add_inverse(
     fs: &dyn ScopeFs,
     store: &dyn ports::HistoryStore,
     event: &EventRecord,
-) -> Result<Option<serde_json::Value>, CoreError> {
-    let stopped = matches!(event.status, EventStatus::Failed | EventStatus::Interrupted);
+) -> Result<StoppedAdd, CoreError> {
+    if event.kind() != Some(EventKind::Install)
+        || !matches!(event.status, EventStatus::Failed | EventStatus::Interrupted)
+    {
+        return Ok(StoppedAdd::Other);
+    }
     let method = event.payload["method"]
         .as_str()
         .and_then(method_from_wire_name);
     let (Some(inverse), Some(backup), Some(method)) = (&event.inverse, &event.backup_dir, method)
     else {
-        return Ok(None);
+        return Ok(StoppedAdd::Other);
     };
-    // `finish_install` had already recorded what the add wrote.
-    let recorded = inverse.get("registry_undo").is_some();
-    if event.kind() != Some(EventKind::Install) || !stopped || recorded {
-        return Ok(None);
+    if inverse.get("registry_undo").is_some() {
+        return Ok(StoppedAdd::Other);
+    }
+    let planned: Vec<_> = store
+        .read_manifest(backup)?
+        .entries
+        .into_iter()
+        .map(|e| e.original)
+        .collect();
+    let before = serde_json::from_value(inverse[LOCK_ROWS_BEFORE].clone()).unwrap_or_default();
+    let locks = LockRowUndo::from_inverse(inverse)?;
+    let left = AddRemains::read(fs, &event.skill, method, &planned, locks.first(), &before)?;
+    if left.is_empty() {
+        return Ok(StoppedAdd::Empty);
     }
     let mut inverse = inverse.clone();
-    // A lock row that changed since the add names what the CLI wrote, also when its folder is gone.
-    let mut written = None;
-    if let Some(mut lock) = LockRowUndo::from_inverse(&inverse)? {
-        let before: BTreeMap<String, serde_json::Value> =
-            serde_json::from_value(inverse[LOCK_ROWS_BEFORE].clone()).unwrap_or_default();
-        let rows = crate::lock_file::read_project_lock_entries(fs, &lock.path)?;
-        let changed = rows.into_iter().find(|(name, row)| {
-            is_a_lock_row_of(name, &event.skill) && before.get(name) != Some(row)
-        });
-        if let Some((name, _)) = changed {
-            written = Some(crate::ops_remove::cli_sanitize_name(&name));
-            lock.previous = before.get(&name).cloned();
-            lock.expected.clone_from(&lock.previous);
-            lock.skill = name;
-            inverse["lock_row_undo"] = serde_json::json!(lock);
-        }
-    }
-    let mut destination = PathBuf::from(inverse["path"].as_str().unwrap_or_default());
-    let entries = store.read_manifest(backup)?.entries;
-    let mut planned: Vec<PathBuf> = entries.into_iter().map(|entry| entry.original).collect();
-    if written.is_none()
-        && method == InstallMethod::SkillsSh
-        && fs.symlink_metadata(&destination).is_err()
-    {
-        let found = folder_the_cli_takes_for(fs, &planned, &event.skill)?;
-        written = found.and_then(|path| Some(path.file_name()?.to_str()?.to_string()));
-    }
-    if let Some(folder) = written {
-        destination.set_file_name(&folder);
-        for path in &mut planned {
-            path.set_file_name(&folder);
-        }
-    }
-    inverse["path"] = serde_json::json!(destination);
-    let others = planned.iter().filter(|path| **path != destination);
-    inverse["remove_copies"] = others
+    let requested = Path::new(inverse["path"].as_str().unwrap_or_default());
+    let destination = left
+        .paths
+        .iter()
+        .find(|p| p.parent() == requested.parent())
+        .map_or(requested, PathBuf::as_path);
+    let others = left
+        .paths
+        .iter()
+        .filter(|path| path.as_path() != destination);
+    let copies = others
         .map(|path| serde_json::json!({ "path": path, "fingerprint": "absent" }))
         .collect();
-    Ok(Some(inverse))
+    inverse["path"] = serde_json::json!(destination);
+    inverse["remove_copies"] = copies;
+    LockRowUndo::record(&mut inverse, &left.rows);
+    Ok(StoppedAdd::Undo(inverse))
 }
 
 /// Undo of a stopped add names everything it would remove, because the user can have made it.
@@ -1702,9 +1755,26 @@ fn finish_install(
         Err(e) => {
             remove_written(rt, session, fs, &written_paths);
             if let Some(lock) = &lock_undo {
-                for row in lock_rows_of(fs, lock, &folders_of_more_skills, &lock_rows) {
-                    let _ = row.apply(&session.guard, fs, &rt.scope);
-                }
+                let rows = lock_rows_of(fs, lock, &folders_of_more_skills, &lock_rows);
+                let _ = LockRowUndo::apply(&rows, &session.guard, fs, &rt.scope);
+            }
+            // Record this now. A later successful add at the same path must never
+            // make an earlier failure look undoable.
+            if AddRemains::read(
+                fs,
+                &req.skill,
+                req.method,
+                &written_paths,
+                lock_undo.as_ref(),
+                &lock_rows,
+            )
+            .is_ok_and(|left| left.is_empty())
+            {
+                let _ = session.store.patch_payload(
+                    &session.guard,
+                    &id,
+                    serde_json::json!({crate::events::ROLLED_BACK_PAYLOAD_KEY: true}),
+                );
             }
             let _ = session
                 .store
