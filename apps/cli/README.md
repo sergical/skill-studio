@@ -197,6 +197,9 @@ verdicts of all skills.
 
 `status --json` counts a skill whose script hides the code it runs under
 `warnings`. The text and `--json=full` also name it.
+With `--project`, it adds the project's skills but counts uses everywhere, so a
+skill used in another project is not called unused. The text and `--json=full`
+count uses in the named projects only.
 
 ### Bounded answers
 
