@@ -109,7 +109,7 @@ pub struct Counts {
     pub failed: usize,
     /// Attempts without a conclusive result.
     pub unknown: usize,
-    /// Confirmed changes preceded by each skill, across both agents.
+    /// Confirmed changes preceded by each skill in the sessions read.
     #[schemars(extend("x-untrusted" = true))]
     pub confirmed_by_skill: BTreeMap<String, usize>,
 }
@@ -140,6 +140,17 @@ pub fn report(
     req: &SkillSessionsRequest,
     days: Option<u32>,
 ) -> Result<Report, CoreError> {
+    report_for_agent(rt, ctx, req, days, None)
+}
+
+/// The desktop selects one agent before opening any sessions. Other surfaces read both.
+pub fn report_for_agent(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &SkillSessionsRequest,
+    days: Option<u32>,
+    agent: Option<&AgentId>,
+) -> Result<Report, CoreError> {
     rt.run(Operation::SkillSessions, ctx, || {
         let scopes = listing_scopes(
             rt,
@@ -167,16 +178,27 @@ pub fn report(
             limit_per_agent: limit,
             ..Report::default()
         };
-        report.add(
-            AgentId::CLAUDE_CODE,
-            read_claude_sessions(rt, ctx, project, since, limit, true)?,
-            now,
-        );
-        report.add(
-            AgentId::CODEX,
-            read_codex_sessions(rt, ctx, project, since, limit, true)?,
-            now,
-        );
+        let selected = agent.map(AgentId::as_str);
+        if selected.is_none_or(|id| id == AgentId::CLAUDE_CODE) {
+            report.add(
+                AgentId::CLAUDE_CODE,
+                read_claude_sessions(rt, ctx, project, since, limit, true)?,
+                now,
+            );
+        }
+        if selected.is_none_or(|id| id == AgentId::CODEX) {
+            report.add(
+                AgentId::CODEX,
+                read_codex_sessions(rt, ctx, project, since, limit, true)?,
+                now,
+            );
+        }
+        if report.sessions_read.is_empty() {
+            return Err(CoreError::new(
+                crate::error::ErrorCode::InvalidRequest,
+                "Session actions are available for Claude Code and Codex.",
+            ));
+        }
         for attempt in &report.attempts {
             let counts = match attempt.action {
                 Action::PrCreate => &mut report.prs,

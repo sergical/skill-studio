@@ -26,6 +26,16 @@ test("the What it used tab groups skills by finding and lists the sessions behin
   await expect(findings.filter({ hasText: "Used by name only" })).toHaveCount(1);
   await expect(findings.filter({ hasText: "Possibly missed" })).toHaveCount(1);
 
+  // Only confirmed actions count. The earlier push preceded the second skill.
+  await page.getByRole("button", { name: "Check local sessions" }).click();
+  const counts = page.getByRole("table", { name: "Skills used before confirmed actions" });
+  await expect(counts.getByRole("row", { name: "commit 1 1" })).toBeVisible();
+  await expect(counts.getByRole("row", { name: "code-review 1 0" })).toBeVisible();
+  await page.getByText(/Attempts by session/).click();
+  const attempts = page.getByRole("list", { name: "Session 1" });
+  await expect(attempts.getByRole("listitem")).toHaveCount(4);
+  await expect(attempts).toContainText(/Unchanged.*Failed.*Uncertain/);
+
   // Open the recorded work, then narrow the list to sessions with a finding.
   const sessions = page
     .getByRole("region", { name: "Recent sessions" })

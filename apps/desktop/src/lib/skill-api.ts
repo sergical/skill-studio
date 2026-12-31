@@ -39,6 +39,7 @@ import type {
   ListingRequest,
   UsageAnswer,
   SkillSessionsReport,
+  SessionActionReport,
   SkillSessionsRequest,
   LocalEditsDto,
   ExpectedFolder,
@@ -722,6 +723,13 @@ export async function skillUsageCompare(): Promise<UsageAnswer> {
  */
 export async function skillSessions(request: SkillSessionsRequest): Promise<SkillSessionsReport> {
   return callCommand("skill_sessions", { request });
+}
+
+export function sessionActions(
+  harness: string,
+  request: SkillSessionsRequest,
+): Promise<SessionActionReport> {
+  return callCommand("session_actions", { harness, request });
 }
 
 /**

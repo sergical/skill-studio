@@ -61,6 +61,7 @@ export type {
   SkillCompare,
   UsageAnswer,
   SkillSessionsReport,
+  SessionActionReport,
   SkillSessionsRequest,
   PackMember,
   Pack,

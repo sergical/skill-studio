@@ -25,6 +25,7 @@ import type {
 import { useClientRows } from "../../hooks/useClientRows";
 import { AgentTabs } from "../Listing/AgentTabs";
 import { AgentUses } from "./AgentUses";
+import { WeeklyActions } from "./WeeklyActions";
 import { PageSection } from "../Shell/PageSection";
 import { PageShell } from "../Shell/PageShell";
 import { RichTooltipScope } from "../ui/RichTooltip";
@@ -489,6 +490,13 @@ export function SessionsView({
                   {agent.sessions_with_listing.toLocaleString()} recorded the skill list
                 </p>
               </SummaryCard>
+            )}
+            {(harness === "claude-code" || harness === "codex") && (
+              <WeeklyActions
+                key={`${harness}:${count}`}
+                harness={harness}
+                sessions={Number(count)}
+              />
             )}
             {guidance && (
               <SummaryCard title={`What ${name} saved`}>
