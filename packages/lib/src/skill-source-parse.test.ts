@@ -34,7 +34,9 @@ function sourceText(source: ParsedSkillSource): string {
       if (source.ref !== undefined && source.skillName !== undefined)
         return `https://github.com/${source.repo}/blob/${source.ref}/${source.path}/SKILL.md`;
       if (source.ref !== undefined)
-        return `https://github.com/${source.repo}/tree/${source.ref}/${source.path}`;
+        return source.path === undefined
+          ? `${source.repo}@${source.ref}`
+          : `https://github.com/${source.repo}/tree/${source.ref}/${source.path}`;
       if (source.skillName !== undefined)
         return `https://skills.sh/${source.repo}/${source.skillName}`;
       if (source.path !== undefined) return `${source.repo}/${source.path}`;
@@ -55,6 +57,9 @@ describe("parseSkillSource properties", () => {
     fc.string(),
     fc.tuple(segment, segment).map(([owner, repo]) => `${owner}/${repo}`),
     fc.tuple(segment, segment, path).map(([owner, repo, p]) => `${owner}/${repo}/${p}/`),
+    fc
+      .tuple(segment, segment, fc.oneof(segment, fc.constantFrom("v1.2.0", "1.0", "a".repeat(40))))
+      .map(([owner, repo, name]) => `${owner}/${repo}@${name}`),
     fc
       .tuple(segment, segment, segment, path, fc.constantFrom("tree", "blob"))
       .map(([o, r, ref, p, form]) =>

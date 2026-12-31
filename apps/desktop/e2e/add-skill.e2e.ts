@@ -41,20 +41,21 @@ for (const method of ["dotagents", "skills.sh", "Copy"]) {
   });
 }
 
-test("a skills.sh link lists its repository and ticks only the skill it names", async ({
-  page,
-}) => {
-  await page.getByRole("navigation").getByRole("button", { name: "Add skill" }).click();
-  const sheet = page.getByRole("dialog", { name: "Add skill" });
-  // The harness keeps this skill in skills/sentry-setup, a folder the link does not name.
-  await sheet
-    .getByRole("textbox", { name: "Source" })
-    .fill("https://skills.sh/getsentry/skills/sentry-setup");
+// The harness keeps this skill in skills/sentry-setup, a folder neither source names.
+for (const source of [
+  "https://skills.sh/getsentry/skills/sentry-setup",
+  "getsentry/skills@sentry-setup",
+]) {
+  test(`${source} lists its repository and ticks only the skill it names`, async ({ page }) => {
+    await page.getByRole("navigation").getByRole("button", { name: "Add skill" }).click();
+    const sheet = page.getByRole("dialog", { name: "Add skill" });
+    await sheet.getByRole("textbox", { name: "Source" }).fill(source);
 
-  await expect(sheet.getByRole("checkbox", { name: /sentry-setup/ })).toBeChecked();
-  await expect(sheet.getByRole("checkbox", { name: /sentry-review/ })).not.toBeChecked();
-  await expect(sheet.getByRole("button", { name: "Add skill", exact: true })).toBeEnabled();
-});
+    await expect(sheet.getByRole("checkbox", { name: /sentry-setup/ })).toBeChecked();
+    await expect(sheet.getByRole("checkbox", { name: /sentry-review/ })).not.toBeChecked();
+    await expect(sheet.getByRole("button", { name: "Add skill", exact: true })).toBeEnabled();
+  });
+}
 
 test("Close on the trust prompt installs nothing", async ({ page }) => {
   const sheet = await startUntrustedAdd(page);
