@@ -42,17 +42,64 @@ fn owns_backup(store: &dyn HistoryStore, row: &EventRecord) -> Result<bool, Core
         }))
 }
 
-// Released versions saved only the global lock entry. A completed removal
-// left that slot empty. Give it the same drift check and Redo as today's
-// removals without rewriting the original event or using best-effort Undo.
+// A released pack Add put link fingerprints in the same list as real
+// copies. Only a link to the recorded skill can use the folder Undo path.
+// Recover its literal target even after a previous attempt removed it.
+fn install_inverse(rt: &Runtime, row: &EventRecord) -> Option<serde_json::Value> {
+    let inverse = row.inverse.as_ref()?;
+    let (folder, None, Some(_)) = parse_restore_backup_inverse(inverse)? else {
+        return None;
+    };
+    let lock = &inverse["lock_row_undo"];
+    let installed = lock.get("expected")?;
+    let receipt = inverse.get("installer_origin")?;
+    if row.payload["method"] != "skills_sh"
+        || row.payload["source"].as_str()?.is_empty()
+        || inverse["pre_fingerprint"] != "absent"
+        || !lock.get("previous")?.is_null()
+        || receipt.is_null() != installed.is_null()
+        || receipt["source"] != installed["source"]
+        || ["links", "remove_links", "secondary_post"]
+            .iter()
+            .any(|key| inverse.get(key).is_some())
+    {
+        return None;
+    }
+    let mut links = Vec::new();
+    if let Some(copies) = inverse.get("remove_copies") {
+        for copy in copies.as_array()? {
+            let path = PathBuf::from(copy["path"].as_str()?);
+            let relative = crate::ops_materialize::relative_link_target(
+                rt.ports.fs.as_ref(),
+                path.parent()?,
+                &folder,
+            );
+            let target = [relative, folder.clone()].into_iter().find(|target| {
+                copy["fingerprint"] == crate::events::link_fingerprint(target).bare_hex()
+            })?;
+            links.push((path, target));
+        }
+    }
+    let mut inverse = inverse.clone();
+    inverse.as_object_mut()?.remove("installer_origin");
+    inverse.as_object_mut()?.remove("remove_copies");
+    Some(crate::events::with_remove_links(inverse, &links))
+}
+
+// Translate older records for the same drift checks and Redo as today's
+// folder changes. Leave the original history entry intact.
 pub(super) fn guarded_inverse<'a>(
     rt: &Runtime,
     row: &'a EventRecord,
 ) -> Option<Cow<'a, serde_json::Value>> {
     let inverse = row.inverse.as_ref()?;
+    if row.kind() == Some(EventKind::Install) {
+        return install_inverse(rt, row).map(Cow::Owned);
+    }
     if inverse.get("lock_entry").is_none() {
         return Some(Cow::Borrowed(inverse));
     }
+    // Earlier removals saved only the global entry and left its slot empty.
     let (skill, value) = crate::events::parse_restore_lock_entry(inverse)?;
     if row.kind() != Some(EventKind::Remove)
         || row.payload["owner_kind"] != "skills_sh"
@@ -82,26 +129,26 @@ fn original_parent(rt: &Runtime, path: &Path) -> bool {
         .is_ok_and(|bound| bound.root().join(bound.in_root()) == path)
 }
 
-// Each occupied folder needs a corresponding saved owner entry. Remove
-// exchanges a folder and an empty slot. Update exchanges two versions.
+// Add and Remove exchange a folder and an empty slot. Update exchanges
+// two versions. Each needs the corresponding saved owner information.
 // The same checks apply in either direction, including a released Redo.
 fn folder_inverse(
     rt: &Runtime,
     store: &dyn HistoryStore,
     origin: &EventRecord,
     row: &EventRecord,
+    inverse: &serde_json::Value,
 ) -> bool {
-    let Some(ref inverse) = guarded_inverse(rt, row) else {
-        return false;
-    };
     let Some((path, pre, post)) = parse_restore_backup_inverse(inverse) else {
         return false;
     };
     let name = &row.skill.0;
     let home = &rt.scope.home.lexical;
     let update = origin.kind() == Some(EventKind::Update);
+    let install = origin.kind() == Some(EventKind::Install);
     let (recorded, owner) = match origin.kind() {
         Some(EventKind::Remove) if pre.is_some() != post.is_some() => ("from", "owner_kind"),
+        Some(EventKind::Install) if pre.is_some() != post.is_some() => ("destination", "method"),
         Some(EventKind::Update) if pre.is_some() && post.is_some() => ("destination", "method"),
         _ => return false,
     };
@@ -110,7 +157,7 @@ fn folder_inverse(
         || row.scope.as_deref() != Some("global")
         || row.project_path.is_some()
         || origin.payload[recorded] != inverse["path"]
-        || (update && path != home.join(UNIVERSAL_ROOT_RELATIVE).join(name))
+        || ((update || install) && path != home.join(UNIVERSAL_ROOT_RELATIVE).join(name))
         || inverse["op"] != "restore_backup"
         || path.file_name().and_then(|s| s.to_str()) != Some(name)
         || !inverse["pre_fingerprint"].is_string()
@@ -226,14 +273,49 @@ fn folder_inverse(
             let [lock] = locks.as_slice() else {
                 return false;
             };
-            // Released update reversals can include a null registry field.
-            inverse["registry_undo"].is_null()
+            let slots_match = if install {
+                // A local Git pack records an empty lock slot on both sides.
+                // Missing evidence and explicit absence are different.
+                let added = if row.id == origin.id {
+                    Cow::Borrowed(inverse)
+                } else {
+                    let Some(edit) = install_inverse(rt, origin) else {
+                        return false;
+                    };
+                    Cow::Owned(edit)
+                };
+                let (occupied, present, empty, link_key) = if post.is_some() {
+                    ("post_fingerprint", "expected", "previous", "remove_links")
+                } else {
+                    ("pre_fingerprint", "previous", "expected", "links")
+                };
+                let saved = &added["lock_row_undo"];
+                let slot = &inverse["lock_row_undo"];
+                // An ordinary Undo can leave a Redo with no preference
+                // writes even when the original Add saved preferences.
+                inverse["registry_undo"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+                    && copies.is_empty()
+                    && added["path"] == inverse["path"]
+                    && added["post_fingerprint"] == inverse[occupied]
+                    && added["remove_links"] == inverse[link_key]
+                    && slot.get(empty).is_some_and(serde_json::Value::is_null)
+                    && slot.get(present) == saved.get("expected")
+                    && slot["path"] == saved["path"]
+                    && slot["skill"] == saved["skill"]
+                    && slot["version"] == saved["version"]
+            } else {
+                // Released update reversals can include a null registry field.
+                inverse["registry_undo"].is_null()
+                    && lock.previous.is_some() == pre.is_some()
+                    && lock.expected.is_some() == post.is_some()
+            };
+            slots_match
                 && lock.path == crate::lock_file::global_lock_file_path(&rt.scope)
                 && original_file(&lock.path)
                 && lock.version == 3
                 && lock.skill == *name
-                && lock.previous.is_some() == pre.is_some()
-                && lock.expected.is_some() == post.is_some()
                 && lock
                     .previous
                     .iter()
@@ -464,9 +546,19 @@ fn file_inverse(
             }
         }
     }
+    unchanged_since(rt, store, row, inverse, published_retry(store, row, false)?)
+}
+
+fn unchanged_since(
+    rt: &Runtime,
+    store: &dyn HistoryStore,
+    row: &EventRecord,
+    inverse: &serde_json::Value,
+    retry: bool,
+) -> Result<bool, CoreError> {
     let mut live = super::LivePaths::new(rt);
     let recovered;
-    let edit = if published_retry(store, row, false)? {
+    let edit = if retry {
         recovered = super::recover_saved_entries(&mut live, store, row, inverse, false)?;
         &recovered
     } else {
@@ -975,6 +1067,7 @@ impl PreviousHistory {
 /// recoverable by the next request, even while its claim is still held.
 pub fn previous_history_refusal(
     rt: &Runtime,
+    previous_root: &Path,
     history: &mut PreviousHistory,
     previous: &dyn HistoryStore,
     current: Option<&dyn HistoryStore>,
@@ -1182,12 +1275,32 @@ pub fn previous_history_refusal(
         {
             return Ok(Some(READ_ONLY));
         }
-    } else if !folder_inverse(rt, previous, &origin, row) {
-        return Ok(Some(if origin.kind() == Some(EventKind::Update) {
-            "Restoring an older update requires a global skill and a verified backup of each folder."
-        } else {
-            READ_ONLY
-        }));
+    } else {
+        let Some(edit) = guarded_inverse(rt, row)
+            .filter(|edit| folder_inverse(rt, previous, &origin, row, edit))
+        else {
+            return Ok(Some(match origin.kind() {
+                Some(EventKind::Install) if inverse["registry_undo"].as_array().is_some_and(|a| !a.is_empty()) =>
+                    "This Add did not save enough information to restore your settings safely.",
+                Some(EventKind::Install) =>
+                    "The original global skill, installation record or agent links could not be verified.",
+                Some(EventKind::Update) =>
+                    "Restoring an older update requires a global skill and a verified backup of each folder.",
+                _ => READ_ONLY,
+            }));
+        };
+        if origin.kind() == Some(EventKind::Install) {
+            if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
+                return Ok(Some(reason));
+            }
+            let retry =
+                history.restore_retry(row).is_some() || published_retry(previous, row, false)?;
+            let matches = verify_folders(rt, previous_root, previous, row, &edit, retry).is_ok()
+                && matches!(unchanged_since(rt, previous, row, &edit, retry), Ok(true));
+            return Ok((!matches).then_some(
+                "The added skill, its agent links or its installation record changed.",
+            ));
+        }
     }
     let watch = if origin.kind() == Some(EventKind::ListingSettingChange) {
         Watch::Settings(&inverse["path"])
@@ -1376,9 +1489,14 @@ pub(super) fn begin_recovery<'a>(
         .get(id)?
         .ok_or_else(|| CoreError::missing_event(&id.0))?;
     let mut history = PreviousHistory::default();
-    if let Some(reason) =
-        previous_history_refusal(current, &mut history, previous, Some(active.as_ref()), &row)?
-    {
+    if let Some(reason) = previous_history_refusal(
+        current,
+        &rt.scope.history_root,
+        &mut history,
+        previous,
+        Some(active.as_ref()),
+        &row,
+    )? {
         return Err(CoreError::new(ErrorCode::Unsupported, reason));
     }
     let mut session = MutationSession::begin_previous_history(rt, ctx, hold)?;
@@ -1442,8 +1560,10 @@ pub(super) fn published_retry(
 // its own saved expectation, including when Redo removes an agent copy.
 pub(super) fn verify_folders(
     rt: &Runtime,
+    previous_root: &Path,
     store: &dyn HistoryStore,
     row: &EventRecord,
+    inverse: &serde_json::Value,
     retry: bool,
 ) -> Result<(), CoreError> {
     let refused = || {
@@ -1452,17 +1572,27 @@ pub(super) fn verify_folders(
             "The saved folders or links no longer match this change. Restore left them alone.",
         )
     };
-    let inverse = row.inverse.as_ref().ok_or_else(refused)?;
     let dir = row.backup_dir.as_deref().ok_or_else(refused)?;
     let manifest = store.read_manifest(dir)?;
     let (path, pre, _) = parse_restore_backup_inverse(inverse).ok_or_else(refused)?;
     let copies = crate::events::parse_restore_secondary_post(inverse);
     let fs = rt.ports.fs.as_ref();
     let bind = |p: &Path| original_parent(rt, p).then_some(()).ok_or_else(refused);
-    if manifest.entries.len() != copies.len() + 1 {
+    // Add recorded an empty slot for every link. A Restore saves only
+    // the folder contents and records the literal links in its inverse.
+    let removed = crate::events::parse_restore_remove_links(inverse);
+    let added_links = if row.kind() == Some(EventKind::Install) {
+        removed.as_slice()
+    } else {
+        &[]
+    };
+    if manifest.entries.len() != copies.len() + added_links.len() + 1 {
         return Err(refused());
     }
-    for p in std::iter::once(&path).chain(copies.iter().map(|(p, _)| p)) {
+    for p in std::iter::once(&path)
+        .chain(copies.iter().map(|(p, _)| p))
+        .chain(added_links.iter().map(|(p, _)| p))
+    {
         bind(p)?;
         let entry = manifest
             .entries
@@ -1476,7 +1606,7 @@ pub(super) fn verify_folders(
                 && (!entry.is_dir
                     || crate::events::fingerprint_path(
                         fs,
-                        &rt.scope.history_root.join(dir).join(&entry.relative),
+                        &previous_root.join(dir).join(&entry.relative),
                     )? != entry.fingerprint))
         {
             return Err(refused());
@@ -1484,7 +1614,7 @@ pub(super) fn verify_folders(
     }
     for (removing, links) in [
         (false, crate::events::parse_restore_links(inverse)),
-        (true, crate::events::parse_restore_remove_links(inverse)),
+        (true, removed),
     ] {
         for (link, target) in links {
             bind(&link)?;

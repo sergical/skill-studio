@@ -249,6 +249,7 @@ pub fn activity_at(
             |previous, row| {
                 let reason = skill_studio_core::ops::previous_history_refusal(
                     &rt,
+                    folder,
                     &mut history,
                     previous,
                     store.as_deref(),
