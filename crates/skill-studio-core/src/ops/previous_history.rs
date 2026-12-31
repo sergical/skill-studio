@@ -649,7 +649,7 @@ pub(super) fn move_back(
     }
     if parked {
         let source = super::find_active_park_row(session.store.as_ref(), &row.skill, path, fs)?;
-        if !source.is_some_and(|source| source.id == row.id) {
+        if source.is_none_or(|source| source.id != row.id) {
             return Err(changed());
         }
     } else {
