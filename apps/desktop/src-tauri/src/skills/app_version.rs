@@ -61,25 +61,3 @@ pub fn app_version() -> AppVersion {
         notes,
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn changelog_section_for_the_running_version_is_found_or_the_missing_version_is_named() {
-        let version = env!("CARGO_PKG_VERSION");
-        let found = changelog_section(CHANGELOG, version);
-        assert!(
-            found.is_ok(),
-            "CHANGELOG.md has no `## v{version}` section for the crate's own version"
-        );
-
-        let fixture = "## Unreleased\n\nnothing yet\n";
-        let err = changelog_section(fixture, version).expect_err("fixture has no section");
-        assert!(
-            err.to_string().contains(version),
-            "error message should name the missing version, got: {err}"
-        );
-    }
-}

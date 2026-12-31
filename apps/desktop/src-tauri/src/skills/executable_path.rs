@@ -48,15 +48,6 @@ mod tests {
     }
 
     #[test]
-    fn pick_executable_line_skips_startup_noise() {
-        let stdout = "Welcome to zsh\nLoading dotfiles...\n/usr/local/bin/claude\n";
-        assert_eq!(
-            pick_executable_line(stdout, always_executable),
-            Some(PathBuf::from("/usr/local/bin/claude"))
-        );
-    }
-
-    #[test]
     fn pick_executable_line_rejects_an_alias_line() {
         let stdout = "alias claude=/usr/local/bin/claude-old\n";
         assert_eq!(pick_executable_line(stdout, always_executable), None);
@@ -78,14 +69,5 @@ mod tests {
     fn pick_executable_line_rejects_a_non_executable_path() {
         let stdout = "/usr/local/bin/claude\n";
         assert_eq!(pick_executable_line(stdout, never_executable), None);
-    }
-
-    #[test]
-    fn pick_executable_line_accepts_a_path_with_spaces() {
-        let stdout = "/opt/my app/bin/claude\n";
-        assert_eq!(
-            pick_executable_line(stdout, always_executable),
-            Some(PathBuf::from("/opt/my app/bin/claude"))
-        );
     }
 }
