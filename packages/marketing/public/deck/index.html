@@ -961,11 +961,27 @@
       // ends between two slides, go on to the slide in the direction of travel.
       let lastY = scrollY;
       let direction = 0;
+
+      // Turning a phone swaps the scrolling page for the 16:9 slides. Stay on the slide that
+      // was in the middle of the screen.
+      const slideAtCenter = () =>
+        slides.findIndex((slide) => {
+          const box = slide.getBoundingClientRect();
+          return box.top <= innerHeight / 2 && box.bottom > innerHeight / 2;
+        });
+      let centered = 0;
+      let wasStacked = stacked.matches;
+      stacked.addEventListener("change", () => {
+        wasStacked = stacked.matches;
+        const target = slides[centered];
+        requestAnimationFrame(() => target?.scrollIntoView({ behavior: "instant" }));
+      });
       addEventListener(
         "scroll",
         () => {
           if (scrollY !== lastY) direction = Math.sign(scrollY - lastY);
           lastY = scrollY;
+          if (stacked.matches === wasStacked) centered = slideAtCenter();
         },
         { passive: true },
       );
@@ -976,11 +992,8 @@
         const target = direction > 0 ? Math.ceil(position) : Math.floor(position);
         scrollTo({ top: target * innerHeight });
       });
-      let wasStacked = stacked.matches;
       addEventListener("resize", () => {
-        const fromStacked = wasStacked;
-        wasStacked = stacked.matches;
-        if (stacked.matches || fromStacked) return;
+        if (stacked.matches || stacked.matches !== wasStacked) return;
         scrollTo({ top: current * innerHeight, behavior: "instant" });
       });
     </script>
