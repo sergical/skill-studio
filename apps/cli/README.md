@@ -41,6 +41,30 @@ help for internal commands and nested subcommands. For example,
 to skip the first line if the revision matches. `schema` writes the core
 DTO schemas.
 
+## Prepare a local skill comparison
+
+```sh
+skill-studio eval ./draft --prepare ./comparison --model opus,sonnet --runs 2
+```
+
+This creates a [Claude Code plugin](https://code.claude.com/docs/en/plugin-evals)
+in a new folder outside both inputs. It starts no runs, sends nothing and
+needs no Claude installation. Three cases in this example would mean 12 runs
+with the skill and 12 without, before grading. Model names describe the plan
+only. Add `--json` to save the plan from stdout.
+
+Each case needs `evals/<case>/prompt.md` and at least one `graders/*.md`
+with a grader type in its frontmatter. Use `--cases ./my-cases` instead of
+editing a managed skill. Preparation checks this layout, not every grader
+option. Use flat cases without mocks, `case.yaml` or prompt overrides for
+name, runs, model, plugins or environment.
+
+The plugin contains `SKILL.md` and files it names by literal relative path
+with an extension under `scripts/`, `references/` or `assets/`. Repeat
+`--resource scripts/helper.py` for dependencies and paths with spaces.
+Keep credentials out of the inputs. Check the copied files before using
+them elsewhere. Delete the new folder to discard the comparison.
+
 ## Scope flags
 
 - `--fixture <dir>` uses a fixture directory and opens existing leases at

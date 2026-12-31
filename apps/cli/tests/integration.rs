@@ -16,6 +16,7 @@ mod test_home;
 mod undo_fixtures;
 
 mod envelope;
+mod eval;
 mod extras;
 mod feedback;
 mod flow_parity;
