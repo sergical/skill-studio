@@ -87,10 +87,36 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         self.commit()
         self.assertEqual([r['rule'] for r in self.risk()['needs_you']], ['version'])
 
-    def test_policy_changes_stop_even_without_rules(self):
+    def test_a_config_edit_stops_only_when_less_waits_for_the_owner(self):
+        rule = '[[rules]]\nid = "release"\ntier = "stop"\npaths = ["release.yml"]\n'
+        for old, new, tier in [
+            (rule, rule + '[[rules]]\nid = "docs"\ntier = "show"\npaths = ["docs/**"]\n', 'ship'),
+            (rule, rule.replace('["release.yml"]', '["release.yml", "more.yml"]'), 'ship'),
+            (rule, 'rules = []\n', 'stop'),
+            (rule, rule.replace('release.yml', 'other.yml'), 'stop'),
+            (rule, 'told = ["release"]\n' + rule, 'stop'),
+            ('version_files = ["package.json"]\n', 'version_files = []\n', 'stop'),
+            (rule, 'not toml [', 'stop'),
+        ]:
+            with self.subTest(new=new):
+                self.assertEqual(gate.shortens_owner_list(old, new), tier == 'stop')
+        self.write('.gate/config.toml', rule)
+        self.commit()
+        self.base = self.git('rev-parse', 'HEAD')
         self.write('.gate/config.toml', 'rules = []')
         self.commit()
         self.assertEqual(gate.classify({'rules': []}, self.base)['tier'], 'stop')
+
+    def test_a_told_rule_merges_and_is_named_for_the_label(self):
+        cfg = {'told': ['gate-policy'], 'rules': [{'id': 'gate-policy', 'tier': 'stop', 'paths': ['deny.toml']}, {'id': 'release', 'tier': 'stop', 'paths': ['release.yml']}]}
+        self.write('deny.toml', 'x = 1')
+        self.commit()
+        result = gate.classify(cfg, self.base)
+        self.assertEqual((result['tier'], result['told'], result['needs_you']), ('show', ['gate-policy'], []))
+        self.write('release.yml', 'on: push')
+        self.commit()
+        result = gate.classify(cfg, self.base)
+        self.assertEqual((result['tier'], result['told'], [n['rule'] for n in result['needs_you']]), ('stop', ['gate-policy'], ['release']))
 
     def test_overrides_that_swap_a_package_stop(self):
         self.write('package.json', '{"pnpm":{"overrides":{"a":"1.0.0"}},"overrides":{"b":{"c":"1.0.0"}}}')
@@ -337,6 +363,8 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         import tomllib
         root = Path(__file__).resolve().parents[2]
         self.cfg = tomllib.loads((root / '.gate/config.toml').read_text())
+        # This test checks which files a rule matches. `told` only changes what a match does.
+        self.cfg.pop('told', None)
         for path in ['.pnpmfile.cjs', '.pnpmfile.mjs', 'apps/web/.pnpmfile.mjs', 'patches/a.patch', 'vendor/a.patch',
                      'pnpm-workspace.yaml', 'apps/web/pnpm-workspace.yaml', '.npmrc', 'package.yaml', 'apps/web/package.json5',
                      'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'bun.lock']:
@@ -429,6 +457,8 @@ class GateTests(GitRepoFixture, unittest.TestCase):
     def check_repo_config(self, cases):
         import tomllib
         self.cfg = tomllib.loads((Path(__file__).resolve().parents[2] / '.gate/config.toml').read_text())
+        # This test checks which files a rule matches. `told` only changes what a match does.
+        self.cfg.pop('told', None)
         for tier, path, before, after in cases:
             with self.subTest(path=path, after=after):
                 for text in (before, after):
@@ -493,13 +523,30 @@ class GateTests(GitRepoFixture, unittest.TestCase):
             ('stop', 'pnpm-workspace.yaml', workspace, workspace + 'registry: https://example.invalid\n'),
         ])
 
+    def test_the_repo_config_tells_or_waits_as_agents_md_says(self):
+        import tomllib
+        self.cfg = tomllib.loads((Path(__file__).resolve().parents[2] / '.gate/config.toml').read_text())
+        for path, tier, told, needs in [
+            ('deny.toml', 'show', ['check-rules'], []),
+            ('apps/server/wrangler.jsonc', 'show', ['deploy-settings'], []),
+            ('scripts/gate/gate.py', 'stop', ['check-rules'], ['gate-policy']),
+            ('.github/workflows/deploy-server.yml', 'stop', [], ['deploy-secrets']),
+            ('packages/marketing/src/docs/content/privacy.md', 'stop', [], ['privacy']),
+        ]:
+            with self.subTest(path=path):
+                self.base = self.git('rev-parse', 'HEAD')
+                self.write(path, 'changed')
+                self.commit()
+                result = self.risk()
+                self.assertEqual((result['tier'], result['told'], [n['rule'] for n in result['needs_you']]), (tier, told, needs))
+
     def test_every_stop_rule_in_the_repo_config_has_owner_text(self):
         import tomllib
         cfg = tomllib.loads((Path(__file__).resolve().parents[2] / '.gate/config.toml').read_text())
         rules = {r['id'] for r in cfg['rules'] if r['tier'] == 'stop'} | {'dependencies', 'policy-change'}
         if cfg.get('version_files'):
             rules.add('version')
-        for rule in rules:
+        for rule in rules - set(cfg.get('told', [])):
             self.assertTrue(cfg['owner'][rule]['ask'] and cfg['owner'][rule]['why'], rule)
 
     def test_intent_is_untracked_and_branch_specific(self):

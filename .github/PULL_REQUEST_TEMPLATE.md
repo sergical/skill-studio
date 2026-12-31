@@ -22,8 +22,7 @@
      or a check: what changed, and whether a check got weaker. Such a PR can
      merge without the owner, so this line is how they find out. -->
 
-<!-- Needed from you and why: add this section only when the PR has the
-     risk:owner label, the reviewer said a check gets weaker, the change is on
-     the owner's list in AGENTS.md ("How a PR lands"), or review findings are
-     still open after the last round. One decision in plain words, why it is
-     the owner's, and your pick. No rule names. -->
+<!-- Needed from you and why: add this section only when the change is one
+     of the five that wait for the owner in AGENTS.md ("How a PR lands", 6).
+     One decision in plain words, why it is the owner's, and your pick. No
+     rule names. -->

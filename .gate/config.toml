@@ -18,6 +18,12 @@ prepare_linux = [
   ],
 ]
 base = "origin/main"
+# These rules do not wait for the owner: a revert undoes the change, and the
+# owner said yes every time they were asked in December 2026. The PR merges
+# after the review with the `told:owner` label, and the owner reads the list of
+# such PRs at the next release. Adding a rule here shortens what waits for the
+# owner, so that edit itself waits for them.
+told = ["dependencies", "check-rules", "deploy-settings"]
 repository = "sergical/skill-studio"
 version_files = ["**/package.json", "package.json", "**/Cargo.toml", "Cargo.toml", "**/tauri*.json"]
 dependency_files = ["**/package.json", "package.json", "**/Cargo.toml", "Cargo.toml"]
@@ -31,10 +37,10 @@ lock_files = [
   "**/Cargo.lock",
 ]
 
-# What the owner decides for each stop rule, and why a person must decide it.
-# gate-risk posts this text on the PR. The agent copies it into its reply.
-# The rule ids version, dependencies and policy-change come from gate.py, not
-# from [[rules]].
+# What the owner decides for each stop rule that waits, and why a person must
+# decide it. gate-risk posts this text on the PR. The agent copies it into its
+# reply. The rule ids version, dependencies and policy-change come from
+# gate.py, not from [[rules]]. A rule in `told` needs no text.
 [owner.release]
 ask = "Change how Skill Studio is released, or what a release contains?"
 why = "A release reaches everyone who installs or updates Skill Studio, and it cannot be taken back from their machines."
@@ -43,16 +49,16 @@ why = "A release reaches everyone who installs or updates Skill Studio, and it c
 ask = "Set a new version number for the next release?"
 why = "A new version number is the first step of a public release. You may want to use the app yourself first."
 
-[owner.dependencies]
-ask = "Trust an outside package or code source that Skill Studio has not used before?"
-why = "It is code we did not write, and it can run on users' Macs or on ours. Updates to packages we already use do not come to you."
-
 [owner.gate-policy]
-ask = "Change the rules that decide which changes merge without you?"
-why = "Agents work under these rules, so an agent must not loosen them on its own."
+ask = "Change the program that decides what waits for you?"
+why = "It enforces this list. An agent must not weaken it on its own."
+
+[owner.privacy]
+ask = "Change what the privacy page promises?"
+why = "It is a promise to users in your name, and the website shows it as soon as the change merges."
 
 [owner.policy-change]
-ask = "Change the list of what waits for you?"
+ask = "Shorten the list of what waits for you?"
 why = "This file is that list. An agent must not shorten it on its own."
 
 [owner.workflow-access]
@@ -60,8 +66,8 @@ ask = "Give an automated GitHub job a secret or new write access?"
 why = "A job with a secret or write access can publish, deploy or change the repository without a person."
 
 [owner.deploy-secrets]
-ask = "Change the settings of the live server or its secrets?"
-why = "No check can test a deploy. A mistake breaks the server for every user or leaks a key."
+ask = "Change a file that holds the live server's secrets, or the job and script that deploy with them?"
+why = "A leaked key cannot be taken back, and that job runs with the live keys."
 
 [owner.policy]
 ask = "Change the license or a project policy?"
@@ -109,6 +115,8 @@ paths = [
 ]
 
 # GitHub Actions have no lockfile. This names the ones we already use.
+# A new one may still not get a secret or write access without the owner:
+# `workflow-access` waits.
 [[rules]]
 id = "dependencies"
 tier = "stop"
@@ -134,8 +142,21 @@ paths = [
   ".oxfmtrc.json",
 ]
 
+# The program that decides what waits for the owner.
 [[rules]]
 id = "gate-policy"
+tier = "stop"
+paths = [
+  "scripts/gate/gate",
+  "scripts/gate/gate.py",
+  "scripts/gate/proof.py",
+  "scripts/gate/comment.jq",
+  ".github/workflows/gate-risk.yml",
+]
+
+# The other merge rules and checks. In `told`.
+[[rules]]
+id = "check-rules"
 tier = "stop"
 paths = [
   ".gate/*.toml",
@@ -163,17 +184,22 @@ adds = '''(?x)
 [[rules]]
 id = "deploy-secrets"
 tier = "stop"
-paths = [
-  "**/wrangler.jsonc",
-  "**/wrangler.toml",
-  "**/deploy-server.yml",
-  "apps/server/scripts/sentry-worker.sh",
-  "**/.env*",
-  ".env*",
-]
+paths = ["**/.env*", ".env*", "**/deploy-server.yml", "apps/server/scripts/sentry-worker.sh"]
 
 [[rules]]
-id = "deploy-secrets"
+id = "privacy"
+tier = "stop"
+paths = ["packages/marketing/src/docs/content/privacy.md"]
+
+# The live server's settings. A wrong one breaks the server until the revert
+# deploys.
+[[rules]]
+id = "deploy-settings"
+tier = "stop"
+paths = ["**/wrangler.jsonc", "**/wrangler.toml"]
+
+[[rules]]
+id = "deploy-settings"
 tier = "stop"
 paths = ["apps/server/package.json"]
 adds = "deploy"

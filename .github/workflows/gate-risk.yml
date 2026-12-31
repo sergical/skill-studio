@@ -41,7 +41,12 @@ jobs:
           scripts/gate/gate risk --base "$BASE_SHA" --head "$HEAD_SHA" --json > risk.json
           tier=$(jq -r .tier risk.json)
           ask=$(jq -r '.needs_you[0].ask // ""' risk.json)
-          # Label and status first, so a comment error still tags and classifies the PR.
+          # Labels and status first, so a comment error still tags and classifies the PR.
+          # A rule that merges without the owner but that they read about at the
+          # next release. Never removed here: the review adds the label too.
+          if [ "$(jq -r '.told | length' risk.json)" != 0 ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" -f "labels[]=told:owner" > /dev/null
+          fi
           if [ "$tier" = stop ]; then
             # Advisory success, not pending or failure: keeps real CI honest and
             # avoids failed-workflow emails while labeling and commenting on the PR.
