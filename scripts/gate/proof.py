@@ -64,7 +64,8 @@ def review(args, cfg):
 # skill files, prompts, the gate README) is text agents act on, and gets a
 # review like code.
 PROSE = ['docs/*.md', 'README.md', '*/README.md', 'CHANGELOG.md']
-NOT_PROSE = ['.agents/*', '*/.agents/*', '.claude/*', '*/.claude/*', '.github/*', 'scripts/gate/*']
+NOT_PROSE = ['.agents/*', '*/.agents/*', '.claude/*', '*/.claude/*', '.github/*', 'scripts/gate/*',
+             *(p + name for name in ['AGENTS.md', 'CLAUDE.md', 'CONTRIBUTING.md', 'SKILL.md'] for p in ['', '*/'])]
 
 
 def docs_only(cfg):

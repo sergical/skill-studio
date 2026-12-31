@@ -34,7 +34,7 @@ class ProofTests(GitRepoFixture, unittest.TestCase):
         with patch.object(proof, 'gh') as api:
             proof.docs_only(cfg)
         self.assertEqual((api.call_args.args[2]['state'], api.call_args.args[2]['context']), ('success', 'gate/review'))
-        for path in ['AGENTS.md', 'apps/desktop/.agents/skills/x/notes.md', 'tools/prompt.md', 'code.txt']:
+        for path in ['AGENTS.md', 'docs/perf/CLAUDE.md', 'apps/desktop/.agents/skills/x/notes.md', 'tools/prompt.md', 'code.txt']:
             self.write(path, 'changed')
             self.commit()
             self.write('docs/later.md', 'text')
