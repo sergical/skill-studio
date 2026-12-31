@@ -302,12 +302,21 @@ pub fn previous_history_refusal(
     let Some(inverse) = &row.inverse else {
         return Ok(Some(READ_ONLY));
     };
-    let repair = row.kind() == Some(EventKind::RepairSkillFrontmatter);
-    if repair
-        && (!matches!(
-            parse_restore_backup_inverse(inverse),
-            Some((_, Some(_), Some(_)))
-        ) || inverse["op"] != "restore_backup"
+    let Some(origin) = super::restore_chain_origin(previous, row)? else {
+        return Ok(Some(READ_ONLY));
+    };
+    if origin.kind() == Some(EventKind::RepairSkillFrontmatter) {
+        if origin.status != EventStatus::Done
+            || origin.skill != row.skill
+            || origin
+                .inverse
+                .as_ref()
+                .is_none_or(|saved| saved["path"] != inverse["path"])
+            || !matches!(
+                parse_restore_backup_inverse(inverse),
+                Some((_, Some(_), Some(_)))
+            )
+            || inverse["op"] != "restore_backup"
             || !inverse.as_object().is_some_and(|obj| {
                 obj.keys().all(|k| {
                     matches!(
@@ -316,24 +325,20 @@ pub fn previous_history_refusal(
                             | "pre_fingerprint"
                             | "post_fingerprint"
                             | "physical_repair_file"
+                            | "repair_file_parent"
                             | "undo_linked_parents"
                     )
                 })
-            }))
-    {
-        return Ok(Some(READ_ONLY));
-    }
-    if !repair {
-        let Some(origin) = super::restore_chain_origin(previous, row)? else {
+            })
+        {
             return Ok(Some(READ_ONLY));
-        };
-        if !folder_inverse(rt, previous, &origin, row) {
-            return Ok(Some(if origin.kind() == Some(EventKind::Update) {
-                "Restoring an older update requires a global skill and a verified backup of each folder."
-            } else {
-                READ_ONLY
-            }));
         }
+    } else if !folder_inverse(rt, previous, &origin, row) {
+        return Ok(Some(if origin.kind() == Some(EventKind::Update) {
+            "Restoring an older update requires a global skill and a verified backup of each folder."
+        } else {
+            READ_ONLY
+        }));
     }
     let unfinished = |attempt: &EventRecord| {
         attempt.kind() == Some(EventKind::Restore)
@@ -490,6 +495,7 @@ pub(super) fn check_previous(
 pub(super) fn published_retry(
     store: &dyn HistoryStore,
     target: &EventRecord,
+    repair: bool,
 ) -> Result<bool, CoreError> {
     let Some(id) = target.payload["restore_retry"].as_str() else {
         return Ok(false);
@@ -502,7 +508,7 @@ pub(super) fn published_retry(
             )
             && attempt.payload["target_event"] == target.id.0
             && attempt.backup_dir.as_deref() == Some(format!("backups/{id}").as_str())
-            && (target.kind() != Some(EventKind::RepairSkillFrontmatter)
+            && (!repair
                 || (attempt.status == EventStatus::Interrupted
                     && attempt.payload["repair_published"] == true))
     }))
