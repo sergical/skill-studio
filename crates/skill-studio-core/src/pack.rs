@@ -1,5 +1,7 @@
 //! Packs: each source that ships installed skills, and the state of its
 //! skills. Offline unless the caller passes a [`PackRemote`].
+mod dotagents;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -108,6 +110,10 @@ pub struct PackSkill {
     /// This local skill follows the pack through a three-way Pull.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forked: bool,
+    // A pack action targets a standalone skill by scope and name. Only the
+    // entry that actually owns that installation may supply the target.
+    #[serde(skip)]
+    pub(crate) action_block: Option<&'static str>,
 }
 
 /// One source that ships installed skills.
@@ -475,6 +481,33 @@ struct PackKey {
     ref_pin: Option<String>,
 }
 
+impl PackKey {
+    fn identity(&self) -> String {
+        if self.kind == PackKind::Dotagents {
+            self.source.clone()
+        } else {
+            source_identity(self.kind, &self.source)
+        }
+    }
+}
+
+pub(crate) fn matches_source(kind: PackKind, shown: &str, pin: Option<&str>, wanted: &str) -> bool {
+    // Row actions know the installer. A typed short name must still be
+    // checked across all installers before a remote call or write.
+    if let Some(source) = wanted.strip_prefix("skills.sh:") {
+        return kind == PackKind::SkillsSh
+            && source_identity(kind, shown) == source_identity(kind, source);
+    }
+    if let Some(source) = wanted.strip_prefix("dotagents:") {
+        return kind == PackKind::Dotagents && shown == source;
+    }
+    if kind == PackKind::Dotagents {
+        dotagents::matches(wanted, shown, pin)
+    } else {
+        source_identity(kind, shown) == source_identity(kind, wanted)
+    }
+}
+
 struct Entry {
     key: PackKey,
     git_url: Option<String>,
@@ -489,6 +522,7 @@ struct Entry {
     pin_moves: bool,
     /// The user now names another source for it than the one it came from.
     source_changed: bool,
+    unverified: bool,
     path: Option<PathBuf>,
     agents: Vec<String>,
     update_command: Option<String>,
@@ -529,21 +563,17 @@ pub(crate) enum Sources<'a> {
     MovedPins(&'a dyn PackRemote, Asked<'a>),
 }
 
-/// What an update was asked for: one pack source, skills by name, or, with
-/// neither, everything.
+/// Skills requested within the selected packs. Empty means every skill.
 #[derive(Clone, Copy)]
 pub(crate) struct Asked<'a> {
-    pub source: Option<&'a str>,
     pub skills: &'a [String],
     /// Also read a source reported for malware.
     pub listed: bool,
 }
 
 impl Asked<'_> {
-    fn has(&self, key: &PackKey, entries: &[Entry]) -> bool {
-        self.source.is_none_or(|source| {
-            source_identity(key.kind, source) == source_identity(key.kind, &key.source)
-        }) && (self.skills.is_empty() || entries.iter().any(|e| self.skills.contains(&e.name)))
+    fn has(&self, entries: &[Entry]) -> bool {
+        self.skills.is_empty() || entries.iter().any(|e| self.skills.contains(&e.name))
     }
 }
 
@@ -643,10 +673,17 @@ pub(crate) fn installed_from(
     let mut grouped: BTreeMap<PackKey, (PackKey, Vec<Entry>)> = BTreeMap::new();
     for entry in entries {
         let identity = PackKey {
-            source: source_identity(entry.key.kind, &entry.key.source),
+            source: entry.key.identity(),
             ..entry.key.clone()
         };
-        if source.is_none_or(|wanted| source_identity(entry.key.kind, wanted) == identity.source) {
+        if source.is_none_or(|wanted| {
+            matches_source(
+                entry.key.kind,
+                &entry.key.source,
+                entry.key.ref_pin.as_deref(),
+                wanted,
+            )
+        }) {
             let (shown, members) = grouped
                 .entry(identity)
                 .or_insert_with(|| (entry.key.clone(), Vec::new()));
@@ -655,6 +692,13 @@ pub(crate) fn installed_from(
             }
             members.push(entry);
         }
+    }
+    if source.is_some()
+        && grouped.len() > 1
+        && grouped.keys().any(|key| key.kind == PackKind::Dotagents)
+    {
+        return Err(CoreError::new(ErrorCode::InvalidRequest,
+            "More than one pack matches. Prefix the source shown in Packs with skills.sh: or dotagents:, or limit the request with project_path."));
     }
     Ok(InstalledPacks {
         packs: grouped.into_values().collect(),
@@ -693,6 +737,19 @@ impl InstalledPacks {
         let inventory = self.inventory;
         let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
         let records = crate::pack_original::read_records(&fs, &rt.scope.home.lexical);
+        // Add installs globally, including when a fork lives outside
+        // the selected pack or its original host is unknown.
+        let forks: BTreeSet<_> = inventory
+            .skills
+            .iter()
+            .filter(|skill| {
+                skill.deployments.iter().any(|d| {
+                    d.owner_kind == crate::identity::LifecycleOwnerKind::Fork
+                        && d.root.scope == RootScope::Global
+                })
+            })
+            .map(|skill| skill.name.0.as_str())
+            .collect();
         // With `remote`, each pack is one small clone: most of the check.
         let packs = crate::skill_update_check::run_pooled_by(
             CLONE_POOL_SIZE,
@@ -711,8 +768,8 @@ impl InstalledPacks {
                 };
                 pack(
                     rt,
-                    key,
-                    entries,
+                    (key, entries),
+                    &forks,
                     install_command,
                     &records,
                     sources,
@@ -848,6 +905,8 @@ struct ProjectLockEntry {
 
 #[derive(Deserialize, Default)]
 struct DotagentsManifest {
+    #[serde(rename = "defaultRepositorySource")]
+    default_repository_source: Option<String>,
     #[serde(default)]
     skills: Vec<ManifestRow>,
     #[serde(default)]
@@ -880,6 +939,7 @@ struct DotagentsLockRow {
     source: String,
     #[serde(default)]
     resolved_url: Option<String>,
+    resolved_ref: Option<String>,
     #[serde(default)]
     resolved_path: Option<String>,
     #[serde(default)]
@@ -960,6 +1020,7 @@ fn ledger_entries(
             installed_commit: None,
             pin_moves: false,
             source_changed: false,
+            unverified: false,
             path: None,
             agents: Vec::new(),
             update_command: None,
@@ -994,15 +1055,26 @@ fn ledger_entries(
         let mut entry = dotagents_entry(
             scope,
             name.clone(),
-            row.source.clone(),
+            &row.source,
             declared_ref(name, &row.source),
             Some(row),
         );
-        let identity = |source: &str| source_identity(PackKind::Dotagents, source);
         let own_row = manifest.skills.iter().find(|own| own.name == *name);
         entry.source_changed = own_row
             .and_then(|declared| declared.source.as_deref())
-            .is_some_and(|declared| identity(declared) != identity(&row.source));
+            .is_some_and(|declared| declared != row.source);
+        // dotagents resolves a short declaration again on install. A changed
+        // default must not send a named update to a different repository.
+        if entry.git_url.is_some() {
+            let base = dotagents::split_ref(&row.source).0;
+            if !base.contains(':') {
+                let default = manifest
+                    .default_repository_source
+                    .as_deref()
+                    .unwrap_or("github");
+                entry.source_changed |= !entry.key.source.starts_with(&format!("{default}.com/"));
+            }
+        }
         entry.pin_moves = crate::dotagents_ledger::update_moves_pin(
             own_row.and_then(|own| own.git_ref.as_deref()),
             row.resolved_commit.as_deref(),
@@ -1016,21 +1088,19 @@ fn ledger_entries(
     for row in &manifest.plugins {
         let Some(source) = row
             .source
-            .clone()
+            .as_deref()
             .filter(|s| !crate::dotagents_ledger::is_local_path_source(s))
         else {
             continue;
         };
-        let locked = lock.plugins.get(&row.name);
+        let locked = lock
+            .plugins
+            .get(&row.name)
+            .filter(|locked| locked.source == source);
         let skills_dir = plugins_root.join(&row.name).join("skills");
         for skill in skill_folders(fs, &skills_dir) {
-            let mut entry = dotagents_entry(
-                scope,
-                skill.clone(),
-                source.clone(),
-                row.git_ref.clone(),
-                locked,
-            );
+            let mut entry =
+                dotagents_entry(scope, skill.clone(), source, row.git_ref.clone(), locked);
             entry.plugin_name = Some(row.name.clone());
             entry.upstream_dir = None;
             entry.path = Some(skills_dir.join(&skill));
@@ -1080,8 +1150,7 @@ impl LinkRecords {
                 && row.name != target
                 && row.key.kind == origin.key.kind
                 && row.key.ref_pin == origin.key.ref_pin
-                && source_identity(row.key.kind, &row.key.source)
-                    == source_identity(origin.key.kind, &origin.key.source)
+                && row.key.identity() == origin.key.identity()
                 && row
                     .upstream_dir
                     .as_deref()
@@ -1111,14 +1180,32 @@ pub(crate) fn link_records(rt: &Runtime, fs: &dyn ScopeFs) -> Result<LinkRecords
 fn dotagents_entry(
     scope: &RootScope,
     name: String,
-    source: String,
+    source: &str,
     ref_pin: Option<String>,
     locked: Option<&DotagentsLockRow>,
 ) -> Entry {
-    let git_url = locked.and_then(|row| row.resolved_url.clone()).or_else(|| {
-        crate::dotagents_ledger::github_repo_from_source(&source)
-            .map(|repo| format!("https://github.com/{repo}.git"))
-    });
+    let ref_pin = ref_pin
+        .or_else(|| dotagents::split_ref(source).1.map(str::to_owned))
+        .or_else(|| locked?.resolved_ref.clone());
+    let resolved = locked.and_then(|row| row.resolved_url.as_ref());
+    // A bare HTTPS site has no Git checkout. Match its exact record
+    // without exposing a private site path or handing it to Git.
+    let site = source.starts_with("https://")
+        && !source.starts_with("https://github.com/")
+        && !source.starts_with("https://gitlab.com/")
+        && resolved.is_some_and(|url| source.trim_end_matches('/') == url)
+        && locked.is_some_and(|row| row.resolved_path.is_none());
+    let (source, git_url, unverified) = if site {
+        (dotagents::redacted(source, true), None, false)
+    } else if let Some(repo) = resolved.and_then(|url| dotagents::verified(source, url)) {
+        (
+            dotagents::selector(repo, ref_pin.as_deref()),
+            resolved.cloned(),
+            false,
+        )
+    } else {
+        (dotagents::redacted(source, false), None, true)
+    };
     Entry {
         key: PackKey {
             kind: PackKind::Dotagents,
@@ -1136,6 +1223,7 @@ fn dotagents_entry(
         installed_commit: locked.and_then(|row| row.resolved_commit.clone()),
         pin_moves: false,
         source_changed: false,
+        unverified,
         path: None,
         agents: Vec::new(),
         update_command: None,
@@ -1198,8 +1286,27 @@ fn local_forks(
             OriginTool::SkillsSh => PackKind::SkillsSh,
             OriginTool::Dotagents => PackKind::Dotagents,
         };
-        let git_url = crate::ops_fork::scope_git(&fork.repo).ok();
+        let mut git_url = crate::ops_fork::scope_git(&fork.repo).ok();
         let ref_pin = crate::ops_fork::followed_ref(fork.declared_ref.as_deref());
+        // Older dotagents forks saved the same short name for both fields,
+        // even on GitLab. scope_git expands that name to GitHub.
+        let source = if kind == PackKind::Dotagents {
+            let verified = git_url
+                .as_deref()
+                .filter(|_| fork.repo.contains(':') || fork.origin_source.contains(':'))
+                .and_then(|url| dotagents::verified(&fork.origin_source, url));
+            if let Some(repo) = verified {
+                dotagents::selector(repo, ref_pin)
+            } else {
+                git_url = None;
+                format!(
+                    "Unverified fork of {}",
+                    dotagents::redacted(&fork.origin_source, false)
+                )
+            }
+        } else {
+            fork.origin_source
+        };
         let recorded_hash = fs
             .canonicalize(&base_root.join(name).join("base"))
             .ok()
@@ -1210,9 +1317,10 @@ fn local_forks(
         entries.push(Entry {
             key: PackKey {
                 kind,
-                source: fork.origin_source,
+                source,
                 ref_pin: ref_pin.map(str::to_owned),
             },
+            unverified: kind == PackKind::Dotagents && git_url.is_none(),
             git_url,
             scope: RootScope::Global,
             name: name.clone(),
@@ -1300,6 +1408,7 @@ fn plugin_entries(
                 installed_commit: None,
                 pin_moves: false,
                 source_changed: false,
+                unverified: false,
                 path: Some(deployment.path.clone()),
                 agents: (rt.ports.catalog.get(agent).into_iter())
                     .filter(|facts| crate::ops_skill_links::agent_loads_copy(deployment, facts))
@@ -1394,8 +1503,8 @@ fn differs_from(
 
 fn pack(
     rt: &Runtime,
-    key: PackKey,
-    entries: Vec<Entry>,
+    (key, entries): (PackKey, Vec<Entry>),
+    forks: &BTreeSet<&str>,
     install_command: Option<String>,
     records: &crate::pack_original::Records,
     sources: Option<Sources<'_>>,
@@ -1413,7 +1522,7 @@ fn pack(
             (Some(remote), None)
         }
         Some(Sources::MovedPins(remote, asked))
-            if pin_moves && asked.has(&key, &entries) && (asked.listed || !reported) =>
+            if pin_moves && asked.has(&entries) && (asked.listed || !reported) =>
         {
             (Some(remote), None)
         }
@@ -1515,6 +1624,13 @@ fn pack(
             agents: entry.agents,
             edited: entry.edited,
             forked: entry.forked,
+            action_block: if entry.plugin_name.is_some() {
+                Some("managed by its dotagents plugin")
+            } else if entry.source_changed || entry.unverified {
+                Some("cannot verify the installed dotagents repository against its declaration")
+            } else {
+                None
+            },
             behind,
             invocation_change,
         });
@@ -1550,7 +1666,11 @@ fn pack(
                 .skills
                 .iter()
                 .enumerate()
-                .filter(|(i, s)| !matched.contains(i) && !skills.iter().any(|k| k.name == s.name))
+                .filter(|(i, s)| {
+                    !matched.contains(i)
+                        && !forks.contains(s.name.as_str())
+                        && !skills.iter().any(|k| k.name == s.name)
+                })
                 .map(|(_, s)| s.name.clone())
                 .collect();
             names.sort();

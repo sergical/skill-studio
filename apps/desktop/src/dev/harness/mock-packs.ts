@@ -99,7 +99,12 @@ export function mockPackReport(snapshot: SkillSnapshot, remote: boolean): PackRe
     const pack = packs.get(source) ?? {
       source,
       kind,
-      git_url: kind === "plugin" ? null : `https://github.com/${source}.git`,
+      git_url:
+        kind === "plugin"
+          ? null
+          : kind === "dotagents"
+            ? item.source_url
+            : `https://github.com/${source}.git`,
       ref_pin: null,
       update_commands: kind === "plugin" ? [`claude plugin update ${source}`] : [],
       scopes: [],
@@ -235,6 +240,7 @@ export function mockPackChange(
   dryRun: boolean,
 ): MockPackResult {
   const { action } = change;
+  source = source?.replace(/^(?:skills\.sh|dotagents):/, "") ?? null;
   const packs = mockPackReport(snapshot, false).packs.filter((p) => !source || p.source === source);
   if (source && packs.length === 0) {
     throw new Error(`no installed pack has source ${source}; pack list shows the sources`);

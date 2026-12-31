@@ -128,6 +128,15 @@ impl Fixture {
             &json!({"skill":name,"method":"copy","files":[{"relative_path":"SKILL.md","contents":Self::md(name,"Original").as_bytes()}]}))
     }
     fn show_pack(&self, source: &str, remote: bool, env: &[(String, String)]) -> Value {
+        self.show_pack_as(source, source, remote, env)
+    }
+    fn show_pack_as(
+        &self,
+        source: &str,
+        shown_source: &str,
+        remote: bool,
+        env: &[(String, String)],
+    ) -> Value {
         let mut args = vec!["pack", "show", source];
         let (tool, input) = if remote {
             args.push("--remote");
@@ -149,7 +158,7 @@ impl Fixture {
             }
         };
         let pack = &report["packs"][0];
-        assert_eq!(pack["source"], source, "{shown}");
+        assert_eq!(pack["source"], shown_source, "{shown}");
         pack.clone()
     }
     fn path(&self, name: &str) -> PathBuf {
@@ -306,6 +315,50 @@ fn pack_installer_env(home: &std::path::Path, installer: &str) -> [(String, Stri
         std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))]
+}
+
+#[test]
+fn removing_a_pack_selects_only_the_requested_git_host() {
+    let f = Fixture::new(Surface::Cli);
+    let home = f.home.path();
+    let project = home.join("project");
+    let env = pack_installer_env(home, "#!/bin/sh\nexit 1\n");
+    for (root, host) in [(home, "github"), (project.as_path(), "gitlab")] {
+        let folder = root.join(".agents/skills/review");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), Fixture::md("review", host)).unwrap();
+        let dir = if root == home {
+            root.join(".agents")
+        } else {
+            root.to_owned()
+        };
+        std::fs::write(dir.join("agents.toml"), format!("defaultRepositorySource = \"{host}\"\n[[skills]]\nname = \"review\"\nsource = \"team/kit\"\n")).unwrap();
+        std::fs::write(dir.join("agents.lock"), format!("[skills.review]\nsource = \"team/kit\"\nresolved_url = \"https://{host}.com/team/kit\"\nresolved_path = \"skills/review\"\n")).unwrap();
+    }
+    let plan = |source: &str| {
+        headless::cli_with_env(
+            home,
+            &[
+                "pack",
+                "remove",
+                source,
+                "--dry-run",
+                "--project",
+                project.to_str().unwrap(),
+            ],
+            &env,
+        )
+    };
+    let ambiguous = plan("team/kit");
+    assert_eq!(
+        ambiguous["errors"][0]["code"], "invalid_request",
+        "{ambiguous}"
+    );
+    let selected = plan("gitlab.com/team/kit");
+    let steps = selected["data"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1, "{selected}");
+    assert_eq!(steps[0]["scope"]["scope"], "project");
+    assert_eq!(steps[0]["state"]["state"], "planned");
 }
 
 fn remove_pack(f: &Fixture) {
@@ -634,7 +687,7 @@ fn update_moves_commit_pin(f: &Fixture) {
     std::fs::write(&manifest_path, &manifest).unwrap();
     std::fs::write(
         agents.join("agents.lock"),
-        format!("[skills.deploy]\nsource = \"fixture/pack\"\nresolved_commit = \"{installed}\"\nresolved_path = \"skills/deploy\"\n"),
+        format!("[skills.deploy]\nsource = \"fixture/pack\"\nresolved_url = \"https://github.com/fixture/pack.git\"\nresolved_commit = \"{installed}\"\nresolved_path = \"skills/deploy\"\n"),
     )
     .unwrap();
     std::fs::write(f.path("deploy"), Fixture::md("deploy", "Installed")).unwrap();
@@ -753,7 +806,16 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
     } else {
         "editable"
     };
-    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{source}\"\n");
+    // Start Pull with an explicit host so Fork can save the origin.
+    let declared = if matches!(
+        flow,
+        "Pull fork upstream" | "Update a pack with a local fork"
+    ) {
+        "https://github.com/fixture/pack.git"
+    } else {
+        source
+    };
+    let mut manifest = format!("[[skills]]\nname = \"{declaration}\"\nsource = \"{declared}\"\n");
     if matches!(
         flow,
         "Pull fork upstream" | "Update a pack with a local fork"
@@ -761,7 +823,7 @@ fn fork_and_restore(f: &Fixture, flow: &str) {
         // A fork cut from a pinned commit still takes later updates.
         manifest += &["ref = \"", sha.trim(), "\"\n"].concat();
     }
-    let lock = format!("[skills.editable]\nsource = \"{source}\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
+    let lock = format!("[skills.editable]\nsource = \"{declared}\"\nresolved_url = \"https://github.com/fixture/pack.git\"\nresolved_commit = \"{}\"\nresolved_path = \"skills/editable\"\n",sha.trim());
     if !retry_add {
         std::fs::create_dir_all(agents.join("skills/editable")).unwrap();
         std::fs::write(agents.join("agents.toml"), &manifest).unwrap();
@@ -930,10 +992,10 @@ esac
                 Surface::Mcp => ("copies", "install"),
             };
             std::fs::write(f.path("editable"), &original).unwrap();
-            let pack = f.show_pack(source, false, &env);
+            let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
             assert_eq!(pack[copies][0]["edited"], false, "{pack}");
             std::fs::write(f.path("editable"), &edits).unwrap();
-            let pack = f.show_pack(source, false, &env);
+            let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
             assert_eq!(pack[copies][0]["forked"], true, "{pack}");
             assert!(pack[install].is_null(), "{pack}");
             let args = ["pack", "update", source];
@@ -1051,7 +1113,7 @@ esac
         std::fs::write(&registry_file, &before_pull[0]).unwrap();
         std::fs::write(base.join("SKILL.md"), &before_pull[1]).unwrap();
         std::fs::remove_file(base.join("guide.md")).unwrap();
-        let pack = f.show_pack(source, true, &env);
+        let pack = f.show_pack_as(source, "github.com/fixture/pack", true, &env);
         assert_eq!(pack["skills"][0]["behind"], false, "{pack}");
         let elsewhere = pull();
         assert_eq!(
@@ -3154,7 +3216,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         )
         .unwrap();
         let lock = format!(
-            "[skills.shared]\nsource='org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n[skills.beside]\nsource='org/pack'\nresolved_path='skills/beside'\nresolved_commit='current'\n"
+            "[skills.shared]\nsource='org/pack'\nresolved_url='https://github.com/org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n[skills.beside]\nsource='org/pack'\nresolved_url='https://github.com/org/pack'\nresolved_path='skills/beside'\nresolved_commit='current'\n"
         );
         std::fs::write(ledger.join("agents.lock"), lock).unwrap();
     }

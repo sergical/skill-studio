@@ -286,7 +286,10 @@ impl ForkRemote for PublishedSkills {
 /// with GitLab as the default host for `owner/repo`.
 fn dotagents_owns(home: &Path, skills: &[(&str, &str)]) {
     use std::fmt::Write as _;
-    let (mut toml, mut lock) = (String::new(), String::new());
+    let (mut toml, mut lock) = (
+        String::from("defaultRepositorySource = \"gitlab\"\n"),
+        String::new(),
+    );
     for (name, source) in skills {
         write!(
             toml,

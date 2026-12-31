@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
-use crate::pack::{source_identity, PackKind, PackReport};
+use crate::pack::{matches_source, PackKind, PackReport};
 use crate::scope::NormalizedScope;
 use crate::view::{ViewList, ViewRequest};
 
@@ -155,9 +155,10 @@ pub fn build_packs(
         .packs
         .iter()
         .filter(|pack| {
-            request.source.as_ref().is_none_or(|s| {
-                source_identity(pack.kind, s) == source_identity(pack.kind, &pack.source)
-            })
+            request
+                .source
+                .as_ref()
+                .is_none_or(|s| matches_source(pack.kind, &pack.source, pack.ref_pin.as_deref(), s))
         })
         .map(|pack| {
             let selected = |include: fn(&crate::pack::PackSkill) -> bool| {

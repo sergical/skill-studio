@@ -161,9 +161,19 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
     ) : null;
   }
   const behind = pack.behind_count > 0;
+  const target = `${pack.kind === "skills_sh" ? "skills.sh" : "dotagents"}:${pack.source}`;
+  // Add runs the skills installer. It needs a clone address, whereas Update
+  // and Remove select the installed row, including its host and pin.
+  const addSource =
+    pack.kind === "dotagents"
+      ? shareSource(pack.git_url ?? "")?.replace(
+          /^https:\/\/github\.com\/([^/]+\/[^/]+?)(?:\.git)?$/,
+          "$1",
+        )
+      : pack.source;
   return (
     <>
-      {pack.new_upstream.length > 0 && (
+      {addSource && pack.new_upstream.length > 0 && (
         <Button
           variant="outline"
           size="sm"
@@ -171,7 +181,7 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
           onClick={() =>
             onAct({
               kind: "add",
-              source: pack.source,
+              source: addSource,
               skills: pack.new_upstream,
               refPin: pack.ref_pin,
             })
@@ -185,7 +195,7 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
         variant={behind ? "outline" : "ghost"}
         size="sm"
         className={`rounded-sm px-2 text-text-secondary ${behind ? "" : REVEAL}`}
-        onClick={() => onAct({ kind: "update", source: pack.source })}
+        onClick={() => onAct({ kind: "update", source: pack.source, target })}
       >
         Update
       </Button>
@@ -203,7 +213,7 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
         variant="ghost"
         size="sm"
         className={`-mr-2 rounded-sm px-2 text-text-secondary ${REVEAL}`}
-        onClick={() => onAct({ kind: "remove", source: pack.source })}
+        onClick={() => onAct({ kind: "remove", source: pack.source, target })}
       >
         Remove
       </Button>
@@ -235,9 +245,17 @@ function packShare(pack: Pack) {
   if (pack.kind !== "dotagents") {
     return pack.install_command && { label: "Copy install command", text: pack.install_command };
   }
-  const source = shareSource(pack.source);
-  if (!source) return null;
+  // Only the core's verified host and repository are shareable. A Git
+  // address may also contain credentials, signed queries or private paths.
+  const [source, pin] = pack.source.split("@");
+  if (!pack.git_url || pin !== (pack.ref_pin ?? undefined) || pack.skills.every((s) => s.forked))
+    return null;
+  if (!/^[a-z0-9.-]+\.[a-z0-9-]+(?::[0-9]+)?(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*){2,}$/.test(source))
+    return null;
+  if (pin && (!/^[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(pin) || pin.includes("..")))
+    return null;
   const skills = [...new Set(pack.skills.map((skill) => skill.name))].sort();
+  if (skills.some((name) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name))) return null;
   return {
     label: "Copy pack details",
     text: JSON.stringify({ source, ref: pack.ref_pin ?? undefined, skills }),
