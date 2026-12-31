@@ -329,10 +329,10 @@ pub(super) fn conflicts_text(
     asked: Option<&str>,
     view: &View<'_>,
 ) -> String {
-    let mut skills: Vec<(&str, Vec<Vec<&Path>>)> = Vec::new();
-    for (name, pairs) in pairs_by_skill(report) {
-        skills.push((name, versions(&pairs)));
-    }
+    let mut skills: Vec<_> = skill_studio_core::answers::conflict_versions(report)
+        .into_iter()
+        .map(|group| (group.name, group.versions))
+        .collect();
     let bold = |text: &str| view.style.bold(text);
     if let Some(name) = asked {
         let Some((_, versions)) = skills.iter().find(|(skill, _)| *skill == name) else {
@@ -410,36 +410,6 @@ pub(super) fn conflicts_text(
         more(view.style, shown, skills.len()),
         command(&format!("conflicts {}", shell_word(skills[0].0)))
     )
-}
-
-type Pairs<'a> = BTreeSet<(&'a Path, &'a Path)>;
-
-fn pairs_by_skill(report: &ConflictReport) -> BTreeMap<&str, Pairs<'_>> {
-    let mut skills: BTreeMap<&str, Pairs<'_>> = BTreeMap::new();
-    for pair in &report.conflicts {
-        let pairs = skills.entry(&pair.skill.0).or_default();
-        pairs.insert((&pair.path_a, &pair.path_b));
-        pairs.insert((&pair.path_b, &pair.path_a));
-    }
-    skills
-}
-
-/// The report has a row for every two copies that differ, so two copies with
-/// no row between them are the same version. Most copies first.
-fn versions<'a>(pairs: &Pairs<'a>) -> Vec<Vec<&'a Path>> {
-    let paths: BTreeSet<&Path> = pairs.iter().map(|(path, _)| *path).collect();
-    let mut versions: Vec<Vec<&Path>> = Vec::new();
-    for path in paths {
-        match versions
-            .iter_mut()
-            .find(|version| !pairs.contains(&(version[0], path)))
-        {
-            Some(version) => version.push(path),
-            None => versions.push(vec![path]),
-        }
-    }
-    versions.sort_by_key(|version| std::cmp::Reverse(version.len()));
-    versions
 }
 
 /// `outdated`: the skills with an update, then why the rest could not be

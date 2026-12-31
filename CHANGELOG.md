@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Use MCP `skills` with `conflicts: []` to compare every skill or pass a list of names to compare just those. Each folder appears once, grouped by identical content. The older `diagnose_conflict` tool remains available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `skills` with `mismatches: true` shows which agents require a request and which can load a skill automatically, including parked and disabled copies. Use `status: "mode_mismatch"` for active readers. The old `invocation_mismatches` call requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `skill` and CLI `show` separate skills that need or run the named skill (`dependents`) from other mentions (`mentioned_by`), even when its folder is missing and only the installation record remains. Read both fields for all known incoming links.
 - MCP `skill_lists` with full detail names hidden skills, explains why they are hidden and flags conflicting invocation settings. Both CLI and MCP usage comparisons distinguish hidden skills from those left out for lack of space.

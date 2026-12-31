@@ -1,0 +1,36 @@
+{
+  "properties": {
+    "count_by": {
+      "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
+      "type": ["string", "null"]
+    },
+    "cursor": {
+      "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
+      "type": ["string", "null"]
+    },
+    "fields": {
+      "default": [],
+      "description": "Row fields to keep. Empty keeps every field.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "limit": {
+      "description": "Most rows of the main list; an MCP answer also stops at its size\nlimit. `0` returns only `page` (totals and `counts`).",
+      "format": "uint",
+      "minimum": 0,
+      "type": ["integer", "null"]
+    },
+    "skills": {
+      "default": [],
+      "description": "Only these skills, by the name of the folder that holds `SKILL.md`;\nempty means all.",
+      "items": {
+        "type": "string",
+        "x-untrusted": true
+      },
+      "type": "array"
+    }
+  },
+  "type": "object"
+}

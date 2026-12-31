@@ -103,6 +103,7 @@ pub const DEV_TOOLS: &[&str] = &[
     "skill_usage",
     "list_events",
     "invocation_mismatches",
+    "diagnose_conflict",
 ];
 
 fn dev_tools_enabled() -> bool {
