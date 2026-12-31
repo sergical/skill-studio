@@ -583,7 +583,7 @@ pub(super) fn turned_off(
     Receipt::one(text, Some(&outcome.event_id))
 }
 
-/// `turn-off --check`: what turning it off would do, then the command.
+/// `turn-off --dry-run`: what turning it off would do, then the command.
 /// `run` is that command without `--confirm`, and `copy` the ID of the copy
 /// that was checked. The skill's name can fit other copies too.
 pub(super) fn turn_off_check(

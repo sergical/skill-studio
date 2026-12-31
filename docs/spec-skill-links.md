@@ -189,12 +189,13 @@ skill's Markdown through the scope and resolves every link per agent.
   and scope, the state, so one report can say OK globally and broken in one
   project. A pack filter is not built.
 - **A preview before every change, on every surface.** Planned (slice 2).
-  Today the CLI has `turn-off --check`. Remove and park have no CLI dry run.
+  Today `turn-off` and, with `--json`, the other CLI writes that apply at once
+  take `--dry-run`. `remove` does not yet.
   The MCP tools for remove, park and turn-off take `dry_run: true` and
   preview file changes. They do not yet show which skill links would break.
   The planned preview covers the exact action and targets for remove, park
   (including batch park), turn-off, pack remove, and pack add with a
-  subset. The CLI takes `--check`, which prints it and changes nothing; the
+  subset. The CLI takes `--dry-run`, which prints it and changes nothing; the
   MCP tools take `dry_run: true` and return it. An interactive CLI run prints
   it before asking to confirm. A `--json` or MCP caller gets it in the
   response and calls again without `dry_run` to apply. The desktop dialogs
@@ -317,7 +318,7 @@ Removing it breaks: grill-me (directly), 4 others (a step each)
 ```
 
 Planned (slice 2): `remove`, `park`, `turn-off` and `pack remove` take
-`--check`, which prints the preview of section 4 and changes nothing.
+`--dry-run`, which prints the preview of section 4 and changes nothing.
 
 ### 5.6 MCP
 
@@ -648,7 +649,7 @@ Each slice is one vertical change, under about 500 lines.
    and 4 of section 10. Layer 5 runs before the per-agent rule is relied on
    by a warning.
 2. The preview of section 4 (`breaks`, `through`, `unmet`) for remove,
-   park, turn-off and pack remove: CLI `--check`, MCP `dry_run: true`, and the
+   park, turn-off and pack remove: CLI `--dry-run`, MCP `dry_run: true`, and the
    desktop dialogs. One e2e spec: removing `grilling` lists the skills that
    run it in the demo install, and Keep changes nothing. Layer 2 gains these
    actions and the full property P2.

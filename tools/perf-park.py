@@ -83,7 +83,7 @@ def sample(binary, root, surface, size, global_only):
                                   capture_output=True, env=env, check=False)
             raw = done.stdout
             answer = json.loads(raw)
-            failed = answer.get("status") != "ok" or answer["data"].get("failure")
+            failed = done.returncode or (answer.get("data") or {}).get("failure")
         if surface != "desktop":
             elapsed, length = (time.perf_counter() - start) * 1000, len(raw)
         if failed:
@@ -101,6 +101,8 @@ def sample(binary, root, surface, size, global_only):
             handle = answer["undo"]
         elif surface == "desktop":
             handle = [r["event_id"] for r in answer["results"]]
+        elif "undo" in answer:
+            handle = answer["undo"]
         else:
             data = answer["data"]
             handle = (data["items"][0] if "items" in data else data)["event_id"]

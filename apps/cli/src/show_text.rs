@@ -301,7 +301,7 @@ fn next(shown: &ShownSkill, view: &View<'_>) -> String {
         row("Paths and fixes", "diagnose --skill");
     }
     if skill.problems.iter().any(|problem| problem.fix.is_some()) {
-        row("Repair what can be repaired", "fix --skill");
+        row("Repair what can be repaired", "fix");
     }
     if shown.compared {
         row(

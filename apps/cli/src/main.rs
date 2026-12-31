@@ -58,14 +58,22 @@ use std::sync::Arc;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
+use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest, SetModeRequest, SkillMode};
 use skill_studio_core::agent::check_updates::{CheckUpdatesRequest, SkillCount};
 use skill_studio_core::agent::extras_list::ExtrasListRequest;
 use skill_studio_core::agent::history::HistoryRequest;
 use skill_studio_core::agent::packs::PacksRequest;
 use skill_studio_core::agent::skill_lists::SkillListsRequest;
+use skill_studio_core::agent::skill_writes::{
+    self, FixRequest, SetReviewRequest, SplitSkillsRequest,
+};
 use skill_studio_core::agent::usage::{UsageBy, UsageRequest};
+use skill_studio_core::agent::writes::{
+    self, undo_handle, SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
+};
 use skill_studio_core::agent::{AnswerDetail, AnswerMeta, AnswerPayload};
 use skill_studio_core::answers;
+use skill_studio_core::dry_run::run_write;
 use skill_studio_core::dto::{
     CapabilitiesRequest, CopyStatus, HarnessesRequest, InstallFile, InstallLinkMode, InstallMethod,
     InstallPreferencesRequest, InstallRequest, Inventory, ListEventsRequest, RepairApplyMode,
@@ -82,6 +90,8 @@ use skill_studio_core::ops::{self, Operation, ResultEnvelope};
 use skill_studio_core::ports::{OpContext, Runtime};
 use skill_studio_core::snapshot::SnapshotCell;
 use skill_studio_core::view::ViewRequest;
+use skill_studio_core::CoreError;
+use skill_studio_host::read_through_lease::{DryRunLeases, ReadThroughLeases, BUSY_READ_NOTE};
 
 use crate::scope::ScopeArgs;
 
@@ -191,21 +201,23 @@ enum Command {
     Invocation {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Only this skill, with every copy.
-        skill: Option<String>,
+        /// Only this skill, with every copy. With --manual or --auto and
+        /// compact --json, one or more.
+        #[arg(value_name = "SKILL")]
+        skills: Vec<String>,
         /// Set every copy to manual: agents use the skill only when you ask.
-        #[arg(long, conflicts_with = "auto", requires = "skill")]
+        #[arg(long, conflicts_with = "auto", requires = "skills")]
         manual: bool,
         /// Set every copy to auto: agents can also pick the skill themselves.
-        #[arg(long, requires = "skill")]
+        #[arg(long, requires = "skills")]
         auto: bool,
         /// Only list skills that agents read in different modes.
-        #[arg(long, conflicts_with_all = ["skill", "manual", "auto"])]
+        #[arg(long, conflicts_with_all = ["skills", "manual", "auto"])]
         mismatches: bool,
         #[command(flatten)]
         view: ViewArgs,
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// List installed skills with their source and number of copies.
     ///
@@ -366,9 +378,8 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: BatchTargets,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     #[allow(clippy::doc_markdown)] // Backticks would show in --help.
     /// Turn a skill off for one agent.
@@ -379,7 +390,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        target: TargetArgs,
+        target: BatchTargets,
         #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
@@ -387,13 +398,13 @@ enum Command {
         #[arg(long)]
         agent: String,
         /// Show what would change, without changing it.
-        #[arg(long, conflicts_with = "confirm")]
-        check: bool,
-        /// Confirm a shared settings change or a split after reviewing --check.
+        #[arg(long)]
+        dry_run: bool,
+        /// Confirm a shared settings change or a split after reviewing --dry-run.
         #[arg(long)]
         confirm: bool,
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        format: FormatArgs,
     },
     /// Turn a skill on again for one agent.
     ///
@@ -403,7 +414,7 @@ enum Command {
         #[command(flatten)]
         scope: ScopeArgs,
         #[command(flatten)]
-        target: TargetArgs,
+        target: BatchTargets,
         #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
@@ -413,8 +424,8 @@ enum Command {
         /// Confirm a repo change when Git tracks the setting or cannot tell.
         #[arg(long)]
         confirm: bool,
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// Turn parked skills on again.
     #[command(alias = "enable")]
@@ -423,9 +434,8 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: BatchTargets,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// Remove a skill. Copies you made go to a recovery folder.
     Remove {
@@ -441,12 +451,18 @@ enum Command {
     Fix {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Skill to fix.
-        #[arg(long)]
-        skill: String,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        /// Skill to fix. With compact --json, one or more, or a copy's ref.
+        #[arg(
+            value_name = "SKILL",
+            required_unless_present = "all",
+            conflicts_with = "all"
+        )]
+        skills: Vec<String>,
+        /// With compact --json: fix every skill that has a problem.
+        #[arg(long, requires = "json")]
+        all: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// Reverse your last change, or the change you name.
     ///
@@ -454,7 +470,8 @@ enum Command {
     /// of them. To reverse one of them, use restore.
     Undo {
         /// Change to reverse, as printed by the command that made it and by
-        /// events. Leave it out for your last change.
+        /// events. Leave it out for your last change. With compact --json,
+        /// also the `undo` of an answer, which can name several.
         #[arg(value_name = "CHANGE")]
         event_id: Option<String>,
         #[command(flatten)]
@@ -462,9 +479,8 @@ enum Command {
         /// Reverse it even if the files changed after it.
         #[arg(long)]
         force: bool,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// List your past changes, newest first.
     #[command(visible_alias = "history")]
@@ -489,9 +505,8 @@ enum Command {
         /// Reverse it even if the files changed after it.
         #[arg(long)]
         force: bool,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// Install a skill for one or more agents.
     Add {
@@ -704,14 +719,24 @@ enum Command {
     Split {
         #[command(flatten)]
         scope: ScopeArgs,
+        /// With compact --json: skills to split. Each agent that reads the
+        /// shared copy gets its own.
+        #[arg(
+            value_name = "SKILL",
+            required_unless_present = "deployment_id",
+            conflicts_with = "deployment_id",
+            requires = "json"
+        )]
+        skills: Vec<String>,
         /// Universal deployment to split, as printed by `scan`.
         #[arg(long)]
-        deployment_id: String,
-        /// A harness that keeps the skill. Repeat for more than one.
-        #[arg(long = "harness", required = true)]
+        deployment_id: Option<String>,
+        /// A harness that keeps the skill. Repeat for more than one. Needs
+        /// the text or --json=full.
+        #[arg(long = "harness", requires = "deployment_id")]
         harnesses: Vec<String>,
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// Report harness capability facts.
     #[command(hide = true)]
@@ -880,7 +905,7 @@ struct TargetArgs {
 
 #[derive(clap::Args)]
 struct BatchTargets {
-    /// Names of the skills to change.
+    /// Skills to change. With compact --json, also a copy's ref.
     #[arg(required_unless_present = "id", conflicts_with = "id")]
     skills: Vec<String>,
     /// Id of one copy, as printed by scan.
@@ -911,14 +936,18 @@ enum ReviewCommand {
         /// Date to review it, as YYYY-MM-DD.
         date: String,
         #[command(flatten)]
-        args: ReviewArgs,
+        scope: ScopeArgs,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// Clear a saved review date.
     Clear {
         /// Skill whose date to clear.
         skill: String,
         #[command(flatten)]
-        args: ReviewArgs,
+        scope: ScopeArgs,
+        #[command(flatten)]
+        write: WriteArgs,
     },
     /// List skills with a review date before today in UTC.
     Due {
@@ -1295,6 +1324,48 @@ struct FormatArgs {
     json: Option<JsonFormat>,
 }
 
+/// Preview, detail and format of a change that also has a compact MCP answer.
+#[derive(clap::Args)]
+struct WriteArgs {
+    /// With compact --json: show what would change, without changing it.
+    #[arg(long, requires = "json")]
+    dry_run: bool,
+    #[command(flatten)]
+    format: FormatArgs,
+}
+
+impl WriteArgs {
+    /// As [`FormatArgs::envelope`], and refuses `--dry-run`.
+    fn envelope(self, compact_only: Option<&str>) -> bool {
+        self.format
+            .envelope(compact_only.or(self.dry_run.then_some("--dry-run")))
+    }
+}
+
+impl BatchTargets {
+    /// Every named skill, or the one copy.
+    fn skills(self) -> Vec<String> {
+        self.id.map_or(self.skills, |id| vec![id])
+    }
+
+    /// The one skill or copy that the text and the envelope of `turn-off`
+    /// and `turn-on` act on.
+    fn one(self) -> TargetArgs {
+        TargetArgs {
+            skill: only_skill(self.skills),
+            id: self.id,
+        }
+    }
+}
+
+/// The first skill. Refuses more than one, which only the compact answer takes.
+fn only_skill(skills: Vec<String>) -> Option<String> {
+    if skills.len() > 1 {
+        refuse_arguments("Several skills at once require compact --json");
+    }
+    skills.into_iter().next()
+}
+
 impl AnswerArgs {
     /// Paging for text or the envelope, and whether to print the envelope.
     fn envelope(self, compact_only: Option<&str>) -> (ViewRequest, bool) {
@@ -1555,14 +1626,14 @@ fn dispatch(cli: Cli) -> ExitCode {
             scope,
             event_id,
             force,
-            json,
-        } => run_restore(&scope, event_id, force, json, time),
+            write,
+        } => run_restore(&scope, event_id, force, write, time),
         Command::Undo {
             event_id,
             scope,
             force,
-            json,
-        } => run_undo(&scope, event_id, force, json, time),
+            write,
+        } => run_undo(&scope, event_id, force, write, time),
         Command::Review { action } => run_review(action, time),
         Command::Library {
             all,
@@ -1691,7 +1762,12 @@ fn dispatch(cli: Cli) -> ExitCode {
                 time,
             )
         }
-        Command::Fix { scope, skill, json } => run_fix(&scope, &skill, json, time),
+        Command::Fix {
+            scope,
+            skills,
+            all,
+            write,
+        } => run_fix(&scope, skills, all, write, time),
         Command::InstallPreferences {
             scope,
             project_path,
@@ -1715,7 +1791,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                     detail: answer.format.detail.unwrap_or_default(),
                     ..Default::default()
                 };
-                CompactRead::local(&scope, Operation::Extras, answer, time).run(
+                CompactCall::local(&scope, Operation::Extras, answer, time).run(
                     &("extras", &request),
                     |rt, ctx| {
                         skill_studio_host::agent_report_reads::extras_answer(rt, ctx, &request)
@@ -1772,20 +1848,20 @@ fn dispatch(cli: Cli) -> ExitCode {
             scope,
             mismatches: true,
             view,
-            json,
+            write,
             ..
-        } => run_invocation_mismatches(&scope, &view.into(), json, time),
+        } => run_invocation_mismatches(&scope, &view.into(), write.envelope(None), time),
         Command::Invocation {
             scope,
-            skill,
+            skills,
             manual,
             auto,
             mismatches: false,
             view,
-            json,
+            write,
         } => run_invocation(
             &scope,
-            skill,
+            skills,
             if manual {
                 Some(InvocationPolicy::UserOnly)
             } else if auto {
@@ -1794,7 +1870,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                 None
             },
             &view.into(),
-            json,
+            write,
             time,
         ),
         Command::Doctor { scope, view, json } => run_doctor(&scope, &view.into(), json, time),
@@ -1804,11 +1880,24 @@ fn dispatch(cli: Cli) -> ExitCode {
             target,
             project_path,
             agent,
-            check,
+            dry_run,
             confirm,
-            json,
+            format,
         } => {
-            let mode = if check {
+            if format.is_compact() {
+                let write = WriteArgs { dry_run, format };
+                return run_agent_switch(
+                    &scope,
+                    Operation::TurnOffForAgent,
+                    target,
+                    project_path,
+                    agent,
+                    confirm,
+                    write,
+                    time,
+                );
+            }
+            let mode = if dry_run {
                 TurnOffMode::Check
             } else if confirm {
                 TurnOffMode::Apply
@@ -1817,11 +1906,11 @@ fn dispatch(cli: Cli) -> ExitCode {
             };
             run_turn_off(
                 &scope,
-                &target,
+                &target.one(),
                 project_path.as_deref(),
                 &agent,
                 mode,
-                json,
+                format.envelope(None),
                 time,
             )
         }
@@ -1830,17 +1919,31 @@ fn dispatch(cli: Cli) -> ExitCode {
             target,
             project_path,
             agent,
-            json,
+            write,
             confirm,
-        } => run_turn_on(
-            &scope,
-            &target,
-            project_path.as_deref(),
-            &agent,
-            confirm,
-            json,
-            time,
-        ),
+        } => {
+            if write.format.is_compact() {
+                return run_agent_switch(
+                    &scope,
+                    Operation::TurnOnForAgent,
+                    target,
+                    project_path,
+                    agent,
+                    confirm,
+                    write,
+                    time,
+                );
+            }
+            run_turn_on(
+                &scope,
+                &target.one(),
+                project_path.as_deref(),
+                &agent,
+                confirm,
+                write.envelope(None),
+                time,
+            )
+        }
         Command::Remove {
             scope,
             target,
@@ -1849,19 +1952,20 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Park {
             scope,
             target,
-            json,
-        } => run_park_targets(&scope, &target, json, time),
+            write,
+        } => run_park_targets(&scope, target, write, time),
         Command::Split {
             scope,
+            skills,
             deployment_id,
             harnesses,
-            json,
-        } => run_split(&scope, &deployment_id, &harnesses, json, time),
+            write,
+        } => run_split(&scope, skills, deployment_id, &harnesses, write, time),
         Command::Unpark {
             scope,
             target,
-            json,
-        } => run_unpark_targets(&scope, &target, json, time),
+            write,
+        } => run_unpark_targets(&scope, target, write, time),
         Command::Outdated {
             scope,
             skills,
@@ -2025,9 +2129,23 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
         runtime_scope.projects =
             skill_studio_core::scope::ProjectSelection::Explicit { paths: Vec::new() };
     }
+    let reads_only = matches!(operation, Operation::ListEvents | Operation::Outdated);
+    write_runtime(scope, &runtime_scope, lease_root, operation, reads_only)
+        .map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
+}
+
+/// A runtime that can change skills. A fixture is read-only, so it takes
+/// only an operation that `reads_only`.
+fn write_runtime(
+    scope: &ScopeArgs,
+    runtime_scope: &skill_studio_core::RuntimeScope,
+    lease_root: PathBuf,
+    operation: Operation,
+    reads_only: bool,
+) -> Result<Runtime, CoreError> {
     let catalog = Arc::new(HarnessCatalog::builtin());
     let db_path = runtime_scope.history_root.join("events.sqlite3");
-    let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, &runtime_scope);
+    let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, runtime_scope);
     ports.history = Arc::new(
         skill_studio_host::SqliteHistoryOpener::new(db_path)
             .with_desktop_backups_for(operation, scope.platform_data_root()),
@@ -2037,17 +2155,13 @@ fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
         env!("CARGO_PKG_VERSION"),
     );
     ports.spawner = Some(Arc::new(scope.process_spawner(&runtime_scope.home_root)));
-    let runtime = if runtime_scope.kind == skill_studio_core::scope::ScopeKind::Fixture
-        && !matches!(operation, Operation::ListEvents | Operation::Outdated)
-    {
-        Err(skill_studio_core::CoreError::new(
+    if runtime_scope.kind == skill_studio_core::scope::ScopeKind::Fixture && !reads_only {
+        return Err(CoreError::new(
             skill_studio_core::ErrorCode::InvalidScope,
             "Fixture scope is read-only; writes are refused.",
-        ))
-    } else {
-        Runtime::new(&runtime_scope, ports).map(skill_studio_host::with_remotes)
-    };
-    runtime.map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
+        ));
+    }
+    Runtime::new(runtime_scope, ports).map(skill_studio_host::with_remotes)
 }
 
 fn build_runtime<T: ops::Outcome + serde::Serialize>(
@@ -2070,7 +2184,7 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
 }
 
 /// Read runtime with a real `SQLite` history opener for previews that need
-/// converted-folder rows (`turn-off --check`). Unlike
+/// converted-folder rows (`turn-off --dry-run`). Unlike
 /// [`build_runtime_write`], fixture scope stays allowed: the preview only
 /// opens history read-if-exists and writes nothing.
 fn build_runtime_history_read<T: ops::Outcome + serde::Serialize>(
@@ -2278,7 +2392,7 @@ fn run_status(
             ..ViewArgs::default()
         };
         let answer = AnswerArgs { view, format };
-        return CompactRead::local(scope, Operation::Status, answer, time).run(
+        return CompactCall::local(scope, Operation::Status, answer, time).run(
             &("overview", &detail),
             |rt, ctx| {
                 // `status` reads this Mac only; `outdated` asks GitHub.
@@ -2309,9 +2423,9 @@ fn run_show(scope: &ScopeArgs, skill: &str, answer: AnswerArgs, time: bool) -> E
     let cache = scope.desktop_usage_cache();
     if answer.format.is_compact() {
         let detail = answer.format.detail.unwrap_or_default();
-        return CompactRead {
+        return CompactCall {
             history: true,
-            ..CompactRead::local(scope, Operation::Show, answer, time)
+            ..CompactCall::local(scope, Operation::Show, answer, time)
         }
         .run(&("skill", (skill, detail)), |rt, ctx| {
             skill_studio_host::agent_reads::skill_answer(rt, ctx, skill, detail, cache.as_deref())
@@ -2706,7 +2820,25 @@ fn say_how_to_allow(json: bool, errors: &[skill_studio_core::error::ErrorEntry])
     }
 }
 
-fn run_fix(scope: &ScopeArgs, skill: &str, json: bool, time: bool) -> ExitCode {
+fn run_fix(
+    scope: &ScopeArgs,
+    skills: Vec<String>,
+    all: bool,
+    write: WriteArgs,
+    time: bool,
+) -> ExitCode {
+    if write.format.is_compact() {
+        let request = FixRequest {
+            skills,
+            all,
+            detail: write.format.detail.unwrap_or_default(),
+            dry_run: write.dry_run,
+        };
+        return CompactCall::write(scope, Operation::FixSkill, write, time)
+            .apply(&request, skill_writes::fix);
+    }
+    let json = write.envelope(all.then_some("--all"));
+    let skill = only_skill(skills).unwrap_or_default();
     let rt = match build_runtime_write::<skill_studio_core::dto::FixSkillOutcome>(
         scope,
         Operation::FixSkill,
@@ -2717,7 +2849,7 @@ fn run_fix(scope: &ScopeArgs, skill: &str, json: bool, time: bool) -> ExitCode {
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let req = skill_studio_core::dto::FixSkillRequest {
-        skill: SkillName(skill.to_string()),
+        skill: SkillName(skill),
         deployment_id: None,
     };
     let result = ops::fix_skill(&rt, &ctx, &req);
@@ -3023,9 +3155,9 @@ fn run_events(scope: &ScopeArgs, filter: EventsArgs, format: FormatArgs, time: b
             view: ViewArgs::default(),
             format,
         };
-        return CompactRead {
+        return CompactCall {
             history: true,
-            ..CompactRead::local(scope, Operation::ListEvents, answer, time)
+            ..CompactCall::local(scope, Operation::ListEvents, answer, time)
         }
         .run(&("history", &request), |rt, ctx| {
             skill_studio_host::agent_report_reads::history_answer(rt, ctx, &request)
@@ -3075,9 +3207,13 @@ fn run_restore(
     scope: &ScopeArgs,
     event_id: String,
     force: bool,
-    json: bool,
+    write: WriteArgs,
     time: bool,
 ) -> ExitCode {
+    if write.format.is_compact() {
+        return run_compact_undo(scope, force, write, time, |_, _| Ok(event_id));
+    }
+    let json = write.envelope(None);
     let rt = match build_runtime_write::<skill_studio_core::dto::RestoreOutcome>(
         scope,
         Operation::RestoreEvent,
@@ -3104,9 +3240,22 @@ fn run_undo(
     scope: &ScopeArgs,
     event_id: Option<String>,
     force: bool,
-    json: bool,
+    write: WriteArgs,
     time: bool,
 ) -> ExitCode {
+    if write.format.is_compact() {
+        return run_compact_undo(scope, force, write, time, |rt, ctx| {
+            let id = match event_id {
+                Some(handle) if handle.contains(',') => return Ok(handle),
+                Some(id) => EventId(id),
+                None => latest_undo_request(rt, ctx, force)?.event_id,
+            };
+            let group = ops::undo_group(rt, &id)?;
+            Ok(undo_handle(&group).unwrap_or(id.0))
+        });
+    }
+    let several = event_id.as_ref().is_some_and(|id| id.contains(','));
+    let json = write.envelope(several.then_some("An undo that names several changes"));
     let rt = match build_runtime_write::<skill_studio_core::dto::RestoreOutcome>(
         scope,
         Operation::RestoreEvent,
@@ -3125,6 +3274,34 @@ fn run_undo(
     });
     let envelope = ResultEnvelope::from_result(Operation::RestoreEvent, &rt.scope, &ctx, result);
     finish_restore(&rt, &ctx, &envelope, json, time)
+}
+
+/// The MCP `undo` answer for the handle that `handle` finds.
+fn run_compact_undo(
+    scope: &ScopeArgs,
+    force: bool,
+    write: WriteArgs,
+    time: bool,
+    handle: impl FnOnce(&Runtime, &OpContext) -> Result<String, skill_studio_core::CoreError>,
+) -> ExitCode {
+    let request = UndoRequest {
+        project_path: None,
+        handle: String::new(),
+        force,
+        detail: write.format.detail.unwrap_or_default(),
+        dry_run: write.dry_run,
+    };
+    CompactCall::write(scope, Operation::RestoreEvent, write, time).apply(
+        &request,
+        |rt, ctx, request| {
+            let handle = handle(rt, ctx)?;
+            let request = UndoRequest {
+                handle,
+                ..request.clone()
+            };
+            writes::undo(rt, ctx, &request)
+        },
+    )
 }
 
 fn latest_undo_request(
@@ -3326,7 +3503,22 @@ fn run_remove(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) ->
     finish_change(&rt, &ctx, &envelope, json, time, receipts_text::removed)
 }
 
-fn run_park_targets(scope: &ScopeArgs, target: &BatchTargets, json: bool, time: bool) -> ExitCode {
+fn run_park_targets(
+    scope: &ScopeArgs,
+    target: BatchTargets,
+    write: WriteArgs,
+    time: bool,
+) -> ExitCode {
+    if write.format.is_compact() {
+        let request = SkillsWriteRequest {
+            skills: target.skills(),
+            detail: write.format.detail.unwrap_or_default(),
+            dry_run: write.dry_run,
+        };
+        return CompactCall::write(scope, Operation::Park, write, time)
+            .apply(&request, writes::park);
+    }
+    let json = write.envelope(None);
     if target.skills.len() <= 1 {
         return run_park(
             scope,
@@ -3398,11 +3590,31 @@ fn run_park(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> E
 /// Splits a Universal deployment into per-harness copies, via `ops::split`.
 fn run_split(
     scope: &ScopeArgs,
-    deployment_id: &str,
+    skills: Vec<String>,
+    deployment_id: Option<String>,
     harnesses: &[String],
-    json: bool,
+    write: WriteArgs,
     time: bool,
 ) -> ExitCode {
+    if write.format.is_compact() {
+        if !harnesses.is_empty() {
+            refuse_arguments(
+                "--harness requires --json=full: compact --json gives every agent that reads the skill its own copy",
+            );
+        }
+        let request = SplitSkillsRequest {
+            skills: deployment_id.map_or(skills, |id| vec![id]),
+            detail: write.format.detail.unwrap_or_default(),
+            dry_run: write.dry_run,
+        };
+        return CompactCall::write(scope, Operation::Split, write, time)
+            .apply(&request, skill_writes::split);
+    }
+    let json = write.envelope((!skills.is_empty()).then_some("Naming a skill to split"));
+    if harnesses.is_empty() {
+        refuse_arguments("--deployment-id requires --harness, or compact --json");
+    }
+    let deployment_id = deployment_id.unwrap_or_default();
     let rt = match build_runtime_write::<skill_studio_core::dto::SplitOutcome>(
         scope,
         Operation::Split,
@@ -3412,7 +3624,7 @@ fn run_split(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let parsed = DeploymentId::parse(deployment_id).and_then(|deployment_id| {
+    let parsed = DeploymentId::parse(&deployment_id).and_then(|deployment_id| {
         let harnesses = harnesses
             .iter()
             .map(|raw| AgentId::parse_harness(raw))
@@ -3429,10 +3641,20 @@ fn run_split(
 
 fn run_unpark_targets(
     scope: &ScopeArgs,
-    target: &BatchTargets,
-    json: bool,
+    target: BatchTargets,
+    write: WriteArgs,
     time: bool,
 ) -> ExitCode {
+    if write.format.is_compact() {
+        let request = SkillsWriteRequest {
+            skills: target.skills(),
+            detail: write.format.detail.unwrap_or_default(),
+            dry_run: write.dry_run,
+        };
+        return CompactCall::write(scope, Operation::Unpark, write, time)
+            .apply(&request, writes::unpark);
+    }
+    let json = write.envelope(None);
     if target.skills.len() <= 1 {
         return run_unpark(
             scope,
@@ -3511,7 +3733,7 @@ fn run_usage(scope: &ScopeArgs, args: UsageArgs, answer: AnswerArgs, time: bool)
         };
         let cache = scope.desktop_usage_cache();
         let request = args.request(project, answer.format.detail.unwrap_or_default());
-        return CompactRead::local(scope, Operation::SkillUsage, answer, time).run(
+        return CompactCall::local(scope, Operation::SkillUsage, answer, time).run(
             &("usage", &request),
             |rt, ctx| {
                 skill_studio_host::agent_report_reads::usage_answer(
@@ -3670,10 +3892,10 @@ fn run_outdated(
             detail: answer.format.detail.unwrap_or_default(),
             ..Default::default()
         };
-        return CompactRead {
+        return CompactCall {
             history: true,
             remote: true,
-            ..CompactRead::local(scope, Operation::Outdated, answer, time)
+            ..CompactCall::local(scope, Operation::Outdated, answer, time)
         }
         .check_updates(&request);
     }
@@ -4247,6 +4469,40 @@ enum TurnOffMode {
     Unconfirmed,
 }
 
+/// The MCP `turn_off` or `turn_on` answer.
+#[allow(clippy::too_many_arguments)]
+fn run_agent_switch(
+    scope: &ScopeArgs,
+    operation: Operation,
+    target: BatchTargets,
+    project_path: Option<PathBuf>,
+    agent: String,
+    confirm: bool,
+    write: WriteArgs,
+    time: bool,
+) -> ExitCode {
+    let request = AgentWriteRequest {
+        skills: target.skills(),
+        agent,
+        project_path,
+        confirm_shared: confirm,
+        detail: write.format.detail.unwrap_or_default(),
+        dry_run: write.dry_run,
+    };
+    CompactCall {
+        project: request.project_path.as_deref(),
+        ..CompactCall::write(scope, operation, write, time)
+    }
+    .apply(
+        &request,
+        if operation == Operation::TurnOffForAgent {
+            agent_writes::turn_off
+        } else {
+            agent_writes::turn_on
+        },
+    )
+}
+
 fn run_turn_off(
     scope: &ScopeArgs,
     target: &TargetArgs,
@@ -4385,7 +4641,7 @@ fn run_turn_on(
 
 /// CLI read adapter for the compact MCP answer. The tool name and the
 /// request without paging must match MCP so either can continue a page.
-struct CompactRead<'a> {
+struct CompactCall<'a> {
     scope: &'a ScopeArgs,
     project: Option<&'a std::path::Path>,
     operation: Operation,
@@ -4394,10 +4650,18 @@ struct CompactRead<'a> {
     history: bool,
     /// Asks sources, so Ctrl-C must stop the tools it runs.
     remote: bool,
+    /// Changes skills, or previews it.
+    write: Option<Write>,
     time: bool,
 }
 
-impl<'a> CompactRead<'a> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Write {
+    Apply,
+    Preview,
+}
+
+impl<'a> CompactCall<'a> {
     fn local(scope: &'a ScopeArgs, operation: Operation, answer: AnswerArgs, time: bool) -> Self {
         Self {
             scope,
@@ -4406,8 +4670,52 @@ impl<'a> CompactRead<'a> {
             answer,
             history: false,
             remote: false,
+            write: None,
             time,
         }
+    }
+
+    fn write(scope: &'a ScopeArgs, operation: Operation, args: WriteArgs, time: bool) -> Self {
+        let answer = AnswerArgs {
+            view: ViewArgs::default(),
+            format: args.format,
+        };
+        Self {
+            write: Some(if args.dry_run {
+                Write::Preview
+            } else {
+                Write::Apply
+            }),
+            ..Self::local(scope, operation, answer, time)
+        }
+    }
+
+    /// Runs an MCP write, or its dry run when the request asks for one, as
+    /// one operation: `undo` of a park must not also count as an unpark.
+    fn apply<R: WriteOptions>(
+        self,
+        request: &R,
+        write: impl FnOnce(&Runtime, &OpContext, &R) -> Result<WriteAnswer, CoreError>,
+    ) -> ExitCode {
+        let operation = self.operation;
+        let (_, lease_root) = self.scope.resolve_with_extra_project(self.project);
+        self.run(&("write", ()), |rt, ctx| {
+            // A failed probe must not block a real write.
+            let umask = if request.dry_run() {
+                skill_studio_host::process_umask()
+                    .map_err(|error| CoreError::io(std::env::temp_dir(), error))?
+            } else {
+                0
+            };
+            run_write(
+                rt,
+                ctx,
+                request,
+                umask,
+                || Arc::new(DryRunLeases::new(lease_root)),
+                |rt, ctx, request| rt.run(operation, ctx, || write(rt, ctx, request)),
+            )
+        })
     }
 
     /// The MCP `check_updates` answer, for `outdated` and `pack --remote`.
@@ -4427,10 +4735,9 @@ impl<'a> CompactRead<'a> {
     fn run<T: AnswerPayload>(
         self,
         query: &(&str, impl serde::Serialize),
-        read: impl FnOnce(&Runtime, &OpContext) -> Result<T, skill_studio_core::CoreError>,
+        call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
     ) -> ExitCode {
         use skill_studio_core::ErrorCode;
-        use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
 
         let (raw, lease_root) = self.scope.resolve_with_extra_project(self.project);
         let correlation = CorrelationId(ulid::Ulid::generate().to_string());
@@ -4439,26 +4746,48 @@ impl<'a> CompactRead<'a> {
         } else {
             OpContext::uncancellable(correlation)
         };
-        let runtime = read_runtime(
-            self.scope,
-            &raw,
-            lease_root.clone(),
-            self.operation,
-            self.history,
-        );
+        let runtime = match self.write {
+            None => read_runtime(
+                self.scope,
+                &raw,
+                lease_root.clone(),
+                self.operation,
+                self.history,
+            ),
+            Some(write) => {
+                let preview = write == Write::Preview;
+                write_runtime(
+                    self.scope,
+                    &raw,
+                    lease_root.clone(),
+                    self.operation,
+                    preview,
+                )
+            }
+        };
         let (scope, result) = match runtime {
             Ok(mut rt) => {
                 // As in MCP, only open existing locks and flag a read through a busy writer.
                 let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
-                rt.ports.leases = leases.clone();
-                let result = read(&rt, &ctx)
+                if self.write.is_none() {
+                    rt.ports.leases = leases.clone();
+                }
+                let result = call(&rt, &ctx)
                     .map(|mut answer| {
                         if leases.met_busy() {
                             answer.mark_partial(BUSY_READ_NOTE.to_owned());
                         }
                         answer
                     })
-                    .map_err(|error| fold_error_path(error, &rt.scope));
+                    .map_err(|mut error| {
+                        // A write that is refused can still have folder warnings.
+                        let mut detail = ctx.take_warnings();
+                        if !detail.is_empty() {
+                            detail.extend(error.detail.take().filter(|text| !text.is_empty()));
+                            error.detail = Some(detail.join("\n"));
+                        }
+                        fold_error_path(error, &rt.scope)
+                    });
                 (AnswerScope::of(&rt.scope.effective()), result)
             }
             Err(error) => {
@@ -4499,11 +4828,17 @@ impl<'a> CompactRead<'a> {
         // `pack --remote` that could not check a pack is incomplete.
         let unchecked_pack = matches!(self.operation, Operation::PackList | Operation::PackShow)
             && answer.structured["packs_unknown"].is_u64();
+        // A write that stopped halfway answers with what it did and what failed.
+        let failed = self.write.and_then(|_| {
+            serde_json::from_value::<ErrorCode>(answer.structured["failed"]["code"].clone()).ok()
+        });
         // A bad view (e.g. a stale cursor) overrides even a partial read.
         let status = if answer.is_error {
             read_error
                 .unwrap_or(ErrorCode::InvalidRequest)
                 .exit_status()
+        } else if let Some(code) = failed {
+            code.exit_status()
         } else if unchecked_pack || answer.structured["partial"] == true {
             ErrorCode::Incomplete.exit_status()
         } else {
@@ -4625,7 +4960,7 @@ fn run_listing(
             detail: answer.format.detail.unwrap_or_default(),
             ..SkillListsRequest::default()
         };
-        return CompactRead::local(scope, Operation::Listing, answer, time)
+        return CompactCall::local(scope, Operation::Listing, answer, time)
             .run(&("skill_lists", &request), |rt, ctx| {
                 skill_studio_host::agent_report_reads::skill_lists_answer(rt, ctx, &request)
             });
@@ -4650,10 +4985,10 @@ fn run_listing(
 
 fn run_invocation(
     scope: &ScopeArgs,
-    skill: Option<String>,
+    skills: Vec<String>,
     policy: Option<InvocationPolicy>,
     view: &ViewRequest,
-    json: bool,
+    write: WriteArgs,
     time: bool,
 ) -> ExitCode {
     use skill_studio_core::ops_invocation::{invocation, InvocationReport, InvocationRequest};
@@ -4665,6 +5000,24 @@ fn run_invocation(
             )
             .exit();
     }
+    // A list has no compact answer yet: it keeps the envelope.
+    if let (Some(policy), true) = (policy, write.format.is_compact()) {
+        let request = SetModeRequest {
+            skills,
+            mode: if policy == InvocationPolicy::UserOnly {
+                SkillMode::Manual
+            } else {
+                SkillMode::Auto
+            },
+            agent: None,
+            detail: write.format.detail.unwrap_or_default(),
+            dry_run: write.dry_run,
+        };
+        return CompactCall::write(scope, Operation::Invocation, write, time)
+            .apply(&request, agent_writes::set_mode);
+    }
+    let json = write.envelope(None);
+    let skill = only_skill(skills);
     let rt = match if policy.is_some() {
         build_runtime_write::<InvocationReport>(scope, Operation::Invocation, json)
     } else {
@@ -4833,10 +5186,10 @@ fn run_packs_json(
     use skill_studio_host::agent_report_reads::packs_answer;
     let detail = args.answer.format.detail.unwrap_or_default();
     let project_path = args.project_path.clone();
-    let read = CompactRead {
+    let read = CompactCall {
         project: args.project_path.as_deref(),
         remote: args.remote,
-        ..CompactRead::local(&args.scope, operation, args.answer, time)
+        ..CompactCall::local(&args.scope, operation, args.answer, time)
     };
     if args.remote {
         let request = CheckUpdatesRequest {
@@ -5098,41 +5451,61 @@ fn run_recovery(action: RecoveryCommand, time: bool) -> ExitCode {
 }
 
 fn run_review(action: ReviewCommand, time: bool) -> ExitCode {
-    use skill_studio_core::review::{ReviewDueReport, ReviewOutcome, ReviewRequest};
-    let (args, req) = match action {
-        ReviewCommand::Set { skill, date, args } => (
-            args,
-            Some(ReviewRequest {
-                skill,
-                date: Some(date),
-            }),
-        ),
-        ReviewCommand::Clear { skill, args } => (args, Some(ReviewRequest { skill, date: None })),
-        ReviewCommand::Due { args } => (args, None),
+    use skill_studio_core::review::{ReviewOutcome, ReviewRequest};
+    let (scope, skill, date, write) = match action {
+        ReviewCommand::Set {
+            skill,
+            date,
+            scope,
+            write,
+        } => (scope, skill, Some(date), write),
+        ReviewCommand::Clear {
+            skill,
+            scope,
+            write,
+        } => (scope, skill, None, write),
+        ReviewCommand::Due { args } => return run_review_due(&args, time),
     };
-    let ReviewArgs { scope, json } = args;
-    if let Some(req) = req {
-        let rt = match build_runtime_write::<ReviewOutcome>(&scope, Operation::Review, json) {
-            Ok(rt) => rt,
-            Err(code) => return code,
+    if write.format.is_compact() {
+        let request = SetReviewRequest {
+            skills: vec![skill],
+            date: date.unwrap_or_else(|| "none".to_owned()),
+            detail: write.format.detail.unwrap_or_default(),
+            dry_run: write.dry_run,
         };
-        let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-        let result = ops::review(&rt, &ctx, &req);
-        let envelope = ResultEnvelope::from_result(Operation::Review, &rt.scope, &ctx, result);
-        finish_change(&rt, &ctx, &envelope, json, time, receipts_text::reviewed)
-    } else {
-        let rt = match build_runtime::<ReviewDueReport>(&scope, Operation::ReviewDue, json) {
-            Ok(rt) => rt,
-            Err(code) => return code,
-        };
-        let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-        let result =
-            skill_studio_host::review_due_report(&rt, &ctx, scope.desktop_usage_cache().as_deref());
-        let envelope = ResultEnvelope::from_result(Operation::ReviewDue, &rt.scope, &ctx, result);
-        finish(&envelope, json, time, |envelope| {
-            output::print_data(envelope, None, receipts_text::review_due_text);
-        })
+        return CompactCall::write(&scope, Operation::Review, write, time)
+            .apply(&request, skill_writes::set_review);
     }
+    let json = write.envelope(None);
+    let req = ReviewRequest { skill, date };
+    let rt = match build_runtime_write::<ReviewOutcome>(&scope, Operation::Review, json) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let result = ops::review(&rt, &ctx, &req);
+    let envelope = ResultEnvelope::from_result(Operation::Review, &rt.scope, &ctx, result);
+    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::reviewed)
+}
+
+fn run_review_due(args: &ReviewArgs, time: bool) -> ExitCode {
+    let ReviewArgs { scope, json } = args;
+    let json = *json;
+    let rt = match build_runtime::<skill_studio_core::review::ReviewDueReport>(
+        scope,
+        Operation::ReviewDue,
+        json,
+    ) {
+        Ok(rt) => rt,
+        Err(code) => return code,
+    };
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    let result =
+        skill_studio_host::review_due_report(&rt, &ctx, scope.desktop_usage_cache().as_deref());
+    let envelope = ResultEnvelope::from_result(Operation::ReviewDue, &rt.scope, &ctx, result);
+    finish(&envelope, json, time, |envelope| {
+        output::print_data(envelope, None, receipts_text::review_due_text);
+    })
 }
 
 fn run_library(

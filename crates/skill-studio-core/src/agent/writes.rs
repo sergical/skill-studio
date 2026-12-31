@@ -1047,6 +1047,10 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     let mut redo = Vec::new();
     let mut batch = ops_undo_move::move_batch(rows.iter().map(|(row, _)| row));
     let mut remaining = rows.iter().rev();
+    // As in `ops::restore_event_and_batch`: the next undo reverses all of them.
+    if rows.len() > 1 {
+        ctx.set_batch(Some(rt.ports.ids.next_event_id()));
+    }
     while let Some((row, how)) = remaining.next() {
         match reverse_one(rt, ctx, row, how, req.force, &projects, batch.as_mut()) {
             Ok(Reversed::Changed(change, event, switched)) => {
@@ -1083,6 +1087,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     if let Some(batch) = batch {
         batch.finish(rt, ctx, !redo.is_empty());
     }
+    ctx.set_batch(None);
     let kept = redoable(rt, &redo)?;
     if kept.len() < redo.len() {
         answer.notes.push(NO_REDO_NOTE.to_owned());

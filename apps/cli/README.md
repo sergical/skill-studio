@@ -20,9 +20,10 @@ Run `skill-studio <command> --help` for each command's flags.
   copy's path and id and exits 2; run it again with `--id`. `scan` prints the
   id of each copy.
 - Repeating `park` on a copy already parked returns its parked path and
-  `already_parked: true`. Only a copy moved by this request gets a new event id.
-- `turn-off blue --agent pi --project . --check` previews the change for a
-  skill in this repo. Drop `--check` to apply it. Use `turn-on` to reverse it.
+  `already_parked: true` with `--json=full`, and lists the skill under
+  `unchanged` with `--json`. Only a copy moved by this request gets a new event id.
+- `turn-off blue --agent pi --project . --dry-run` previews the change for a
+  skill in this repo. Drop `--dry-run` to apply it. Use `turn-on` to reverse it.
   Both directions require `--confirm` if Git tracks the settings file or
   Skill Studio cannot check. Sharing the change affects everyone using that
   agent in this repo.
@@ -174,6 +175,12 @@ the command that prints the rest. `--json` never prompts and never colors.
 | `pack list`, `pack show` | `packs`                     | each pack's copies, readers and install command  |
 | the same with `--remote` | `check_updates` with `pack` | each copy's result                               |
 | `outdated`               | `check_updates`             | versions, and why a check could not run          |
+| `park`, `unpark`         | the same name               | up to 32 KB of rows and files, for every write   |
+| `turn-off`, `turn-on`    | `turn_off`, `turn_on`       |                                                  |
+| `invocation` with a mode | `set_mode`                  |                                                  |
+| `fix`, `split`           | the same name               |                                                  |
+| `review set`, `clear`    | `set_review`                |                                                  |
+| `undo`, `restore`        | `undo`                      |                                                  |
 
 The answer has the fields of the MCP tool, with its schema, correlation ID and
 scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
@@ -186,7 +193,8 @@ after a 2 second wait, has `partial: true` and `notes`, and exits 4.
 could not be asked. An error prints `error.code` and `error.message`.
 
 A `call` or `fix` names the MCP tool and arguments that act on the answer. The
-table gives the CLI command of a read. A write such as `park` has the same name.
+table gives the CLI command. The `skills` argument is the names on the command
+line, `confirm_shared` is `--confirm`, and `handle` is what follows `undo`.
 
 Scripts that read `data`, `page.next_cursor`, `errors` or `timings` should use
 `--json=full`. It keeps the original fields, paging and filters. Start a new
@@ -218,6 +226,30 @@ newest change, whatever its date.
 `listing --json` describes each agent's own list as it is now. `--for-project`,
 the budget forecasts and `--claude-session`/`--codex-session` need the text or
 `--json=full`.
+
+#### Changes
+
+A change lists what it did under `changed`, what was already so under
+`unchanged`, and one `undo` for all of it. `skill-studio undo <undo> --json`
+reverses the whole answer, and its own `undo` puts it back. Add `--dry-run` to
+see the same rows and the files that would change, without changing them.
+
+`park`, `unpark`, `turn-off`, `turn-on`, `invocation --manual|--auto`, `fix` and
+`split` take several skills in one call, as names or as copy refs from `show`.
+All are checked before the first one changes. When one fails, the
+answer has `failed` and `not_tried`, its `undo` covers the earlier ones, and
+the command exits with the status of that error.
+
+`turn-off --json` asks for `--confirm` only for a shared settings file. It can
+split a shared skill without asking, as the MCP tool does, because `undo` puts
+it back. The text and `--json=full` ask first. `split --json` gives every agent
+that reads the skill its own copy; to choose the agents, use `--deployment-id`
+and `--harness` with the text or `--json=full`. `fix --all` fixes every skill
+that has a problem.
+
+`undo --json` without an ID reverses the last change, and all skills of it when
+one `park`, `unpark`, `remove` or `undo` changed several. After another change
+of several skills, pass its `undo`.
 
 ### Bounded answers
 

@@ -23,9 +23,8 @@ fn invocation_set_refuses_external_sidecar_instead_of_writing_outside_scope() {
     std::fs::remove_file(&sidecar).unwrap();
     std::os::unix::fs::symlink(outside.path().join("openai.yaml"), &sidecar).unwrap();
     let result = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
-    assert_eq!(result["status"], "error", "{result}");
     assert!(
-        result["errors"][0]["message"]
+        result["error"]["message"]
             .as_str()
             .unwrap()
             .contains("symlink"),

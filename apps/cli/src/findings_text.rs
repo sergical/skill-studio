@@ -287,10 +287,9 @@ fn next_step(kind: IssueKind, name: &str, copy: Option<&DeploymentDto>) -> Optio
             Some("Put the folder back, or delete the link.".to_owned())
         }
         IssueKind::SpecViolation => Some("Edit the header at the top of SKILL.md.".to_owned()),
-        IssueKind::RepairableFrontmatter => Some(format!(
-            "Fix it: {}",
-            command(&format!("fix --skill {name}"))
-        )),
+        IssueKind::RepairableFrontmatter => {
+            Some(format!("Fix it: {}", command(&format!("fix {name}"))))
+        }
         IssueKind::Drift => Some(format!(
             "See which copies match: {}",
             command(&format!("conflicts {name}"))

@@ -157,7 +157,7 @@ pub fn require_confirmation(
         refuse_plugin_copy(rt, &inventory, req, true)?;
         if way_in(rt, &inventory, req)? == TurnOffWay::Split {
             return Err(CoreError::new(ErrorCode::InvalidRequest,
-                "Review turn-off --check, then pass --confirm. This splits the shared skill and stops source updates for the copies."));
+                "Review turn-off --dry-run, then pass --confirm. This splits the shared skill and stops source updates for the copies."));
         }
     }
     Ok(())
@@ -214,7 +214,7 @@ pub fn switch_check(
         });
     }
     // Preview only: fold pending reconcile Adds/Removes into the reader
-    // list so `--check` matches confirm without writing those links.
+    // list so `--dry-run` matches confirm without writing those links.
     let targets = Targets::of(inventory);
     let way = way_in(rt, &targets.inventory, req)?;
     let refusal = refusal_in(rt, &targets, req, PendingLinks::Include)?;

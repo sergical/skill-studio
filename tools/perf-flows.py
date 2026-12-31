@@ -129,6 +129,8 @@ def journal_rows(home):
 
 
 def event_ids(envelope):
+    if envelope.get("undo"):
+        return envelope["undo"].split(",")
     data = envelope.get("data") or {}
     ids = data.get("event_ids") or [data.get("event_id") or envelope.get("event_id")]
     ids = [i for i in ids if i]
@@ -338,17 +340,16 @@ class Run:
         self.cli("diagnose", ["diagnose"])
         self.cli("diagnose_counts", ["diagnose", "--limit", "0", "--count-by", "kind"])
         out = self.cli("remove", ["remove", a])
-        self.cli("remove_restore", ["restore", "--event-id", event_ids(out)[0]])
-        self.cli("turn_off_check", ["turn-off", b, "--agent", "codex", "--check"])
+        self.cli("remove_restore", ["undo", ",".join(event_ids(out))])
+        self.cli("turn_off_check", ["turn-off", b, "--agent", "codex", "--dry-run"])
         out = self.cli("turn_off_confirm", ["turn-off", b, "--agent", "codex", "--confirm"])
-        self.cli("turn_off_restore", ["restore", "--event-id", event_ids(out)[0]])
-        out = self.cli("split", ["split", "--deployment-id", self.deployment(c),
-                                 "--harness", "claude-code", "--harness", "codex"])
-        self.cli("split_restore", ["restore", "--event-id", event_ids(out)[0]])
-        repaired(self.cli("fix", ["fix", "--skill", "broken-yaml-cli"]))
+        self.cli("turn_off_restore", ["undo", out["undo"]])
+        out = self.cli("split", ["split", c])
+        self.cli("split_restore", ["undo", out["undo"]])
+        repaired(self.cli("fix", ["fix", "broken-yaml-cli"]))
         self.cli("invocation_check", ["invocation", d])
         out = self.cli("invocation_set", ["invocation", d, "--manual"])
-        self.cli("invocation_restore", ["restore", "--event-id", event_ids(out)[0]])
+        self.cli("invocation_restore", ["undo", out["undo"]])
         self.cli("park", ["park", a])
         self.cli("unpark", ["unpark", a])
 

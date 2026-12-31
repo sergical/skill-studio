@@ -53,7 +53,8 @@ def main():
         print(f'{status}: {name}', flush=True)
 
     def cli(home, env, log, *argv):
-        command = [str(binary), *argv, '--json']
+        # The writes print the envelope with `full`; `scan` has only that.
+        command = [str(binary), *argv, '--json' if argv[0] == 'scan' else '--json=full']
         result = subprocess.run(command, env=env, cwd=home, capture_output=True, text=True, timeout=30)
         log.extend(['$ skill-studio ' + ' '.join(argv), result.stdout, result.stderr, f'exit={result.returncode}'])
         value = json.loads(result.stdout)

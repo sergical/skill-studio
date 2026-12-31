@@ -246,8 +246,8 @@ fn fixture_scope_refuses_write_without_tree_changes() {
         "--json",
     ]);
     assert_eq!(result.status, 2);
-    assert_eq!(result.json["errors"][0]["code"], "invalid_scope");
-    assert!(result.json["errors"][0]["message"]
+    assert_eq!(result.json["error"]["code"], "invalid_scope");
+    assert!(result.json["error"]["message"]
         .as_str()
         .unwrap()
         .contains("read-only"));
