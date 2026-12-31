@@ -254,9 +254,10 @@ or replaced after the change could lead to another copy, so older changes
 through it stay read-only.
 
 A manual or automatic change, a Park or Unpark, a Split, an Add, an update, a
-removal and one agent's own setting can belong to a project. The record names the project, and the app
-must still find it: a project that moved or is no longer known has no folders
-to check the record against, so its changes stay read-only.
+removal and turning a skill off for one agent can belong to a project. The
+record names the project, and the app must still find it: a project that moved
+or is no longer known has no folders to check the record against, so its
+changes stay read-only.
 
 An invocation change can name the skill file, its Codex policy or both.
 The saved deployment ID must match a known copy, even in older global
@@ -314,8 +315,12 @@ while each registered copy still matches the split. Undo moves the copies
 whole into quarantine before recreating the links. Redo uses the copies
 saved by Undo and checks the literal targets before removing any links.
 On retry, only unfinished moves and writes run again. The first backup
-still covers all copies. A Split that also parked a copy for an agent
-has different ownership records and stays read-only here.
+still covers all copies.
+
+Turning a shared skill off for one agent can split it and then park that
+agent's copy. The turn-off entry covers both changes. Undo also moves the
+parked copy into quarantine and removes its origin note, and Redo writes
+both back. The agent's own slot must be empty and the parked copy unchanged.
 
 An update to split copies records the agent folders it changed. Each needs
 a verified backup and both versions of its registration for the same skill,
