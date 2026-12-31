@@ -434,14 +434,17 @@ in the row only gets longer. A row that still does not fit returns
 Tools usually use the serde name of the core operation. These tools use
 different names or expose a separate action for one operation:
 
-| MCP tool                     | Core operation              |
-| ---------------------------- | --------------------------- |
-| `add`                        | `install`                   |
-| `fix`                        | `fix_skill`, once per skill |
-| `invocation_mismatches`      | `invocation`                |
-| `review_set`, `review_clear` | `review`                    |
-| `set_review`                 | `review`                    |
-| `turn_off`                   | `turn_off_for_agent`        |
+| MCP tool                | Core operation              |
+| ----------------------- | --------------------------- |
+| `add`                   | `install`                   |
+| `fix`                   | `fix_skill`, once per skill |
+| `invocation_mismatches` | `invocation`                |
+| `set_review`            | `review`                    |
+| `turn_off`              | `turn_off_for_agent`        |
+
+`set_review` takes a date to set it or `"none"` to clear it. The older
+`review_set` and `review_clear` tools call the same `review` operation and
+require `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 
 These MCP tool names were removed: `turn_off_check`, `turn_off_for_agent`,
 `preview_frontmatter_repair` and `apply_frontmatter_repair`. `turn_off` and

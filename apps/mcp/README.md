@@ -10,7 +10,7 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 51 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 49 tools
 published by default and their input schemas:
 
 ```text
@@ -21,7 +21,7 @@ outdated  overview  pack_add  pack_export  pack_list
 pack_remove  pack_restore  pack_show  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  report_problem  restore_event
-review_clear  review_due  review_set  scan  set_mode
+review_due  scan  set_mode
 set_review  skill  skill_links  skill_lists
 skill_sessions  skill_usage  skills  split  turn_off
 turn_on  undo  unfork  unpark  update  usage
@@ -38,7 +38,8 @@ holds the task, kind, impact, description and optional tool name that the
 agent writes; the privacy page lists what is scrubbed.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
-`harnesses`, `sweep_quarantine` and `install_preferences`.
+`harnesses`, `sweep_quarantine`, `install_preferences` and the older
+`review_set` and `review_clear` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -189,8 +190,9 @@ names only).
   true: named in `skills` or `pack`, the call answers `reported_source`; with
   `all`, the skill is in `skipped`. `openWorldHint: true`: it asks the sources
   and runs `npx`.
-- `set_review {skills, date}` sets a review date (`YYYY-MM-DD`), or clears
-  it with `none`. `review_set` and `review_clear` remain.
+- `set_review {skills, date}` sets a review date (`YYYY-MM-DD`) or clears
+  it with `"none"`. To migrate from `review_set` or `review_clear`, pass the
+  skill name in an array, as in `{"skills":["demo"],"date":"none"}`.
 
 The answer lists `changed` rows (`skill`, `from` and `to` as `where`
 values, such as `global` to `parked`), `unchanged` rows with a `why`
