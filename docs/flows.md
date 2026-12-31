@@ -1,8 +1,10 @@
 # Flows
 
-A new user-facing flow must add a row to this table and one flow-level test at
-the lowest seam that proves its file effects. CLI and MCP parity comes from
-the flow_parity.rs table, not from new tests per adapter.
+A new user-facing flow adds a row to this table. A new main flow that the CLI
+and MCP have also adds one scenario in the flow_parity.rs table, which runs it
+through both; a main flow only the desktop app has adds one end-to-end spec.
+It adds no other test. Another way into a flow that exists updates its row and
+adds no test.
 The CLI and MCP columns name shared core calls. Gap rows are known missing
 adapters or desktop integrations, not claims of feature parity. The flow_parity
 integration test fails when a supported flow has no named CLI and MCP
