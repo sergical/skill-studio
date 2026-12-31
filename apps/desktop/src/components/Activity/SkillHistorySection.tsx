@@ -203,11 +203,11 @@ function EventActions({
   reasonId: string;
 }) {
   const addToast = useAppStore((state) => state.addToast);
-  const openSkillPath = useAppStore((state) => state.openSkillPath);
+  const revealSkillBackup = useAppStore((state) => state.revealSkillBackup);
 
   const handleReveal = () => {
     if (!event.backup_path) return;
-    openSkillPath(event.backup_path, "reveal").catch((err) => {
+    revealSkillBackup(event.id).catch((err) => {
       addToast({
         type: "error",
         title: "Couldn't reveal in Finder",

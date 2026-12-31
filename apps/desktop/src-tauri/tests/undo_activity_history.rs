@@ -48,7 +48,7 @@ use skill_studio_lib::skills::core_runtime::{
     process_path_search_dirs,
 };
 use skill_studio_lib::skills::event_commands::{
-    activity_at, restore_event_with_runtime, restore_events_with_runtime,
+    activity_at, restore_event_with_runtime, restore_events_with_runtime, reveal_skill_backup_at,
 };
 use skill_studio_lib::skills::event_store::{
     allocate_id, fingerprint_path, EventDraft, EventStatus, EventStore, InverseOp,
@@ -1561,10 +1561,38 @@ fn a_core_written_frontmatter_repair_via_fix_skill_undoes_through_the_core() {
 }
 
 #[test]
-fn backup_path_of_a_core_remove_row_points_at_an_existing_folder() {
-    let home = unique_temp_dir("undo_backup_path_core_root");
-    std::fs::create_dir_all(&home).unwrap();
-    let data_root = data_root_for(&home);
+fn activity_reveals_the_removed_skill_backup_in_finder() {
+    use std::os::unix::fs::PermissionsExt;
+
+    // Only the child sees this HOME and the recorder in place of macOS open.
+    if std::env::var_os("TEST_REVEAL_BACKUP").is_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let open = home.join("open");
+        std::fs::write(
+            &open,
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HOME/args\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(open, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", &home)
+            .env("SHELL", "/bin/zsh")
+            .env("SKILL_STUDIO_TELEMETRY", "0")
+            .env("TEST_REVEAL_BACKUP", "1")
+            .current_dir(&home)
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+
+    let home = std::env::current_dir().unwrap();
+    assert_eq!(std::env::var_os("PATH").unwrap(), home.as_os_str());
+    let data_root = skill_studio_host::default_data_root(&home);
     let skill = "mu-backup-path";
     write_manual_universal_skill(&home, skill);
     mark_skills_sh(&home, skill);
@@ -1578,24 +1606,36 @@ fn backup_path_of_a_core_remove_row_points_at_an_existing_folder() {
     )
     .unwrap();
 
+    assert!(!home.join(UNIVERSAL_ROOT_RELATIVE).join(skill).exists());
     let store = desktop_store(&home, &data_root);
-    let rows = activity(&store, &home, &data_root, Some(skill));
-    let row = rows
-        .iter()
-        .find(|r| r.kind == "remove")
-        .expect("the core's remove event must exist")
-        .clone();
-    let dto = row;
-    let backup_path = dto
-        .backup_path
-        .expect("a remove event must carry a backup_dir");
-    assert!(
-        Path::new(&backup_path).is_dir(),
-        "backup_path must resolve to the core's own backup root ({backup_path}), not a \
-         nonexistent path under the desktop's app_data"
-    );
-
-    std::fs::remove_dir_all(&home).ok();
+    let reveal = |root: &Path| {
+        let rows = activity(&store, &home, root, Some(skill));
+        let row = rows.iter().find(|r| r.kind == "remove").unwrap();
+        let backup = data_root.join("history/backups").join(&row.id);
+        assert!(backup.is_dir());
+        assert_eq!(row.backup_path.as_deref(), backup.to_str());
+        reveal_skill_backup_at(&home, root, &store.app_data, row.id.clone()).unwrap();
+        let args = home.join("args");
+        assert_eq!(
+            std::fs::read_to_string(&args).unwrap(),
+            format!("-R\n{}\n", backup.display())
+        );
+        std::fs::remove_file(args).unwrap();
+        (row.id.clone(), backup)
+    };
+    let (id, backup) = reveal(&data_root);
+    #[cfg(target_os = "macos")]
+    {
+        std::fs::write(home.join(".zshenv"), "export XDG_DATA_HOME=$HOME/new\n").unwrap();
+        skill_studio_host::fill_folder_variables_from_login_shell();
+        let current = skill_studio_host::data_root(&home);
+        assert_eq!(current, home.join("new/skill-studio"));
+        reveal(&current);
+    }
+    // The folder can disappear between listing Activity and clicking Reveal.
+    std::fs::rename(backup, home.join("expired")).unwrap();
+    assert!(reveal_skill_backup_at(&home, &data_root, &store.app_data, id).is_err());
+    assert!(!home.join("args").exists());
 }
 
 // ---------------------------------------------------------------------

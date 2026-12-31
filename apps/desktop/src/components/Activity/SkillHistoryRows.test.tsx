@@ -8,7 +8,7 @@ import { SkillHistorySection } from "./SkillHistorySection";
 
 function event(kind: string): SkillEvent {
   return {
-    id: kind,
+    id: `event-${kind}`,
     ts: "2026-11-01T00:00:00Z",
     kind,
     skill: `skill-${kind}`,
@@ -30,8 +30,8 @@ afterEach(() => {
 it("Reveal in Finder on an Activity row opens that event's backup folder", async () => {
   const revealed: unknown[] = [];
   mockIPC((command, args) => {
-    if (command === "list_skill_events") return { events: [event("install")] };
-    if (command === "open_skill_path") {
+    if (command === "list_skill_events") return { events: [event("remove"), event("install")] };
+    if (command === "reveal_skill_backup") {
       revealed.push(args);
       return;
     }
@@ -39,15 +39,15 @@ it("Reveal in Finder on an Activity row opens that event's backup folder", async
   });
   const user = userEvent.setup();
   render(<SkillHistorySection />);
-  await screen.findByText("skill-install");
-  await user.click(screen.getByRole("button", { name: "Reveal in Finder" }));
-  expect(revealed).toEqual([{ path: "/fixture/backup", mode: "reveal" }]);
+  const buttons = await screen.findAllByRole("button", { name: "Reveal in Finder" });
+  await user.click(buttons[1]);
+  expect(revealed).toEqual([{ eventId: "event-install" }]);
 });
 it("a failed Park row explains unavailable restore without promising Unpark or gives an action for a move that failed", async () => {
   mockIPC((command) => {
     if (command === "list_skill_events")
       return { events: [{ ...event("park"), status: "failed" }] };
-    if (command === "open_skill_path") return;
+    if (command === "reveal_skill_backup") return;
     throw new Error(`Unexpected ${command}`);
   });
   const user = userEvent.setup();

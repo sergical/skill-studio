@@ -1004,6 +1004,10 @@ export async function listSkillEvents(
   return callCommand("list_skill_events", { limit, skill });
 }
 
+export async function revealSkillBackup(eventId: string): Promise<void> {
+  return callCommand("reveal_skill_backup", { eventId });
+}
+
 /**
  * Undoes one event. Refused with a drift-guard message naming the drifted
  * path unless `force` is set, in which case the current (drifted) content is
