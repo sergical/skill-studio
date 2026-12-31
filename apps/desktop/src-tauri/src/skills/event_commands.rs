@@ -200,9 +200,13 @@ pub fn activity_at(
             after: None,
         })
         .map_err(|e| e.message)?;
-    let capabilities =
-        skill_studio_core::ops_undo_move::undo_capabilities(store.as_ref(), &rows, true)
-            .map_err(|e| e.message)?;
+    let capabilities = skill_studio_core::ops_undo_move::undo_capabilities(
+        rt.ports.fs.as_ref(),
+        store.as_ref(),
+        &rows,
+        true,
+    )
+    .map_err(|e| e.message)?;
     Ok(rows
         .into_iter()
         .zip(capabilities)

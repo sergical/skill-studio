@@ -6194,8 +6194,12 @@ fn list_events_body(
         after: req.after.clone(),
     };
     let rows = store.list(&filter)?;
-    let capabilities =
-        crate::ops_undo_move::undo_capabilities(store.as_ref(), &rows, req.after.is_none())?;
+    let capabilities = crate::ops_undo_move::undo_capabilities(
+        rt.ports.fs.as_ref(),
+        store.as_ref(),
+        &rows,
+        req.after.is_none(),
+    )?;
     let mut origins = None::<HashMap<EventId, UndoOrigin>>;
     let mut dtos = Vec::with_capacity(rows.len());
     for (row, capability) in rows.iter().zip(capabilities) {
@@ -6236,8 +6240,9 @@ fn list_events_body(
             // Undo looks for all a stopped add can have left. A backup it cannot read is unchecked.
             let stopped_add = if dto.restore == crate::dto::RestoreCapability::Yes {
                 match ops_install::stopped_add_inverse(fs, store.as_ref(), row) {
-                    Ok(found) => found,
-                    Err(_) => continue,
+                    Ok(ops_install::StoppedAdd::Undo(found)) => Some(found),
+                    Ok(ops_install::StoppedAdd::Other) => None,
+                    Ok(ops_install::StoppedAdd::Empty) | Err(_) => continue,
                 }
             } else {
                 None
@@ -6384,7 +6389,7 @@ pub(crate) fn changed_since(
             ));
         }
     }
-    if let Some(lock) = crate::lock_file::LockRowUndo::from_inverse(inverse)? {
+    for lock in lock_file::LockRowUndo::from_inverse(inverse)? {
         if let Some(conflict) = lock.changed(live.lock_row(&lock.path, &lock.skill)?) {
             return Ok(Some(conflict));
         }
@@ -7198,16 +7203,13 @@ fn inverse_of_a_cut_off_change(
             }
         }
     }
-    let edit = &mut recovered["lock_row_undo"];
-    if !edit.is_null() {
-        let row = live.lock_row(
-            Path::new(edit["path"].as_str().unwrap_or_default()),
-            edit["skill"].as_str().unwrap_or_default(),
-        )?;
-        if row == Some(&edit["previous"]) {
-            edit["expected"] = edit["previous"].clone();
+    let mut locks = lock_file::LockRowUndo::from_inverse(inverse)?;
+    for lock in &mut locks {
+        if live.lock_row(&lock.path, &lock.skill)? == lock.previous.as_ref() {
+            lock.expected.clone_from(&lock.previous);
         }
     }
+    lock_file::LockRowUndo::record(&mut recovered, &locks);
     Ok(Some(recovered))
 }
 
@@ -7312,12 +7314,22 @@ fn restore_event_body(
     let fs = rt.ports.fs.as_ref();
     // A save that reached the file this change displaced must be moved first.
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
-    let stopped_add =
-        ops_install::stopped_add_inverse(rt.ports.fs.as_ref(), session.store.as_ref(), &target)?;
-    if let Some(inverse) = stopped_add.as_ref().filter(|_| !req.force) {
-        ops_install::refuse_undo_of_a_stopped_add(rt.ports.fs.as_ref(), inverse)?;
-    }
-    let unrecovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
+    let unrecovered_inverse =
+        match ops_install::stopped_add_inverse(fs, session.store.as_ref(), &target)? {
+            ops_install::StoppedAdd::Other => inverse.clone(),
+            ops_install::StoppedAdd::Empty => {
+                return Err(CoreError::new(
+                    ErrorCode::Unsupported,
+                    crate::events::CHANGED_NOTHING_REASON,
+                ))
+            }
+            ops_install::StoppedAdd::Undo(add) => {
+                if !req.force {
+                    ops_install::refuse_undo_of_a_stopped_add(fs, &add)?;
+                }
+                add
+            }
+        };
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
     let mut live = LivePaths::new(rt);
@@ -7409,22 +7421,18 @@ fn restore_event_body(
                 .is_ok_and(|facts| facts.kind == FileKind::Symlink)
         });
 
-    let lock_undo = crate::lock_file::LockRowUndo::from_inverse(inverse)?;
-    let mirror_lock = lock_undo
-        .as_ref()
-        .map(|lock| {
-            crate::ports::confine_write_through(&rt.scope, fs, &lock.path)?;
-            // The row compared above: Undo's own Undo expects what this Undo found.
-            let current = live.lock_row(&lock.path, &lock.skill)?.cloned();
-            Ok::<_, CoreError>(crate::lock_file::LockRowUndo {
-                path: lock.path.clone(),
-                skill: lock.skill.clone(),
-                version: lock.version,
-                previous: current,
-                expected: lock.previous.clone(),
-            })
-        })
-        .transpose()?;
+    let mut locks = lock_file::LockRowUndo::from_inverse(inverse)?;
+    let mut mirrors = Vec::new();
+    for lock in &mut locks {
+        crate::ports::confine_write_through(&rt.scope, fs, &lock.path)?;
+        // Even with force, only replace the exact rows saved for Redo.
+        lock.expected = live.lock_row(&lock.path, &lock.skill)?.cloned();
+        mirrors.push(lock_file::LockRowUndo {
+            previous: lock.expected.clone(),
+            expected: lock.previous.clone(),
+            ..lock.clone()
+        });
+    }
     let saved_dotagents = crate::dotagents_saved_entries::prepare_saved_entry_restore(rt, &target)?;
     let dotagents_paths: Vec<_> = saved_dotagents
         .files
@@ -7693,9 +7701,7 @@ fn restore_event_body(
         }
         restore_inverse["registry_undo"] = serde_json::json!(mirror);
     }
-    if let Some(mirror) = mirror_lock {
-        restore_inverse["lock_row_undo"] = serde_json::json!(mirror);
-    }
+    lock_file::LockRowUndo::record(&mut restore_inverse, &mirrors);
     if !saved_dotagents.inverse.is_null() {
         restore_inverse["dotagents_saved_entries"] = saved_dotagents.inverse;
     }
@@ -7723,10 +7729,6 @@ fn restore_event_body(
                 edit["expected"] = snapshot["previous"].clone();
             }
         }
-    }
-    if !attempt_inverse["lock_row_undo"].is_null() {
-        attempt_inverse["lock_row_undo"]["expected"] =
-            displaced_inverse["lock_row_undo"]["previous"].clone();
     }
     let split_update = origin.as_ref().is_some_and(|row| {
         row.kind() == Some(crate::events::EventKind::Update) && row.payload["split_copies"] == true
@@ -8167,8 +8169,8 @@ fn restore_event_body(
         }
     }
     let mut metadata_error = None;
-    if let Some(lock) = crate::lock_file::LockRowUndo::from_inverse(&attempt_inverse)? {
-        if let Err(error) = lock.apply(&session.guard, fs, &rt.scope) {
+    if let Some(lock) = locks.first() {
+        if let Err(error) = lock_file::LockRowUndo::apply(&locks, &session.guard, fs, &rt.scope) {
             unrestored.push(lock.path.clone());
             copy_errors.push(error.to_string());
             if error.code == ErrorCode::DriftConflict {

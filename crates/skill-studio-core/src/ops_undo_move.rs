@@ -269,6 +269,7 @@ pub fn undo_capability(
 /// them. When `from_newest`, the list starts at the newest change, so every
 /// change newer than a row is above it and no further read is needed.
 pub fn undo_capabilities(
+    fs: &dyn crate::ports::ScopeFs,
     store: &dyn HistoryStore,
     rows: &[EventRecord],
     from_newest: bool,
@@ -277,7 +278,18 @@ pub fn undo_capabilities(
         .enumerate()
         .map(|(index, row)| {
             if !is_move(row) {
-                return Ok(row.restore_capability());
+                let capability = row.restore_capability();
+                // Older failed adds did not record whether cleanup left anything.
+                // If we cannot read the backup, keep the recovery option available.
+                if capability == RestoreCapability::Yes
+                    && matches!(
+                        crate::ops_install::stopped_add_inverse(fs, store, row),
+                        Ok(crate::ops_install::StoppedAdd::Empty)
+                    )
+                {
+                    return Ok(RestoreCapability::NoInverse);
+                }
+                return Ok(capability);
             }
             let part_of_turn_off =
                 turn_off_split_in(store, row, from_newest.then_some(&rows[index + 1..]))?.is_some();
