@@ -1,4 +1,4 @@
-//! PR creation evidence in local transcripts. Keep call IDs inside the reader.
+//! PR creation and push evidence in local transcripts. Keep call IDs inside the reader.
 //! The opt-in answer omits even the ordinary session prompt and file path.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,8 +24,10 @@ use crate::view::ViewList;
 #[serde(rename_all = "snake_case")]
 /// What the matched tool result establishes.
 pub enum Status {
-    /// The tool reported a new pull request.
+    /// The tool reported a new pull request or an updated remote ref.
     Confirmed,
+    /// Git reported that the remote was already up to date.
+    Unchanged,
     /// The tool reported an error or returned an existing pull request.
     Failed,
     #[default]
@@ -33,13 +35,25 @@ pub enum Status {
     Unknown,
 }
 
+/// One shell call may push and then create a PR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    /// Create a pull request.
+    PrCreate,
+    /// Push changes to a remote.
+    Push,
+}
+
 #[derive(Debug, Serialize)]
-/// One call in a local transcript.
+/// One action in a local transcript.
 pub struct Attempt {
     /// Agent that made the call.
     pub harness: AgentId,
     /// One-based position among this agent's sessions, newest file first.
     pub session: usize,
+    /// What the agent attempted.
+    pub action: Action,
     /// Evidence from this call only.
     pub status: Status,
     /// First uses in file order, stopping at the call, not its result.
@@ -56,7 +70,7 @@ pub struct Window {
 }
 
 #[derive(Debug, Default, Serialize)]
-/// Local PR attempts and the files covered by this read.
+/// Local PR and push attempts and the files covered by this read.
 pub struct Report {
     /// Forms of local evidence recognized.
     pub coverage: &'static str,
@@ -69,22 +83,43 @@ pub struct Report {
     pub limit_per_agent: usize,
     /// Selected sessions, including those with no attempts.
     pub sessions_read: BTreeMap<AgentId, usize>,
-    /// New pull requests confirmed.
+    /// Preserve the original top-level PR totals.
+    #[serde(flatten)]
+    pub prs: Counts,
+    /// Push counts have their own denominator.
+    pub pushes: PushCounts,
+    /// Actions by agent, newest session first, in file order within each session.
+    pub attempts: Vec<Attempt>,
+}
+
+/// Totals for one kind of action before paging.
+#[derive(Debug, Default, Serialize)]
+pub struct Counts {
+    /// Confirmed changes.
     pub confirmed: usize,
     /// Attempts known to have failed.
     pub failed: usize,
     /// Attempts without a conclusive result.
     pub unknown: usize,
-    /// Confirmed creations preceded by each skill, across both agents.
+    /// Confirmed changes preceded by each skill, across both agents.
     pub confirmed_by_skill: BTreeMap<String, usize>,
-    /// Calls by agent, newest session first, in file order within each session.
-    pub attempts: Vec<Attempt>,
+}
+
+/// Git can also report a successful push that changed nothing.
+#[derive(Debug, Default, Serialize)]
+pub struct PushCounts {
+    /// Totals shared with PR creation.
+    #[serde(flatten)]
+    pub counts: Counts,
+    /// Pushes that changed nothing.
+    pub unchanged: usize,
 }
 
 impl crate::ops::Outcome for Report {
     const LISTS: &'static [ViewList<'static>] = &[
         ViewList::new("/attempts", &[""]),
         ViewList::new("/confirmed_by_skill", &[]),
+        ViewList::new("/pushes/confirmed_by_skill", &[]),
     ];
 }
 
@@ -116,7 +151,7 @@ pub fn report(
             .clamp(1, MAX_SESSIONS);
         let mut report = Report {
             coverage:
-                "Reads GitHub CLI and T3 calls. Complex scripts and shell chains can be missed.",
+                "Reads Git, GitHub CLI and T3 calls. Complex scripts and shell chains can be missed.",
             history_days: HISTORY_DAYS,
             window: days.map(|days| Window { days, undated: 0 }),
             limit_per_agent: limit,
@@ -133,15 +168,20 @@ pub fn report(
             now,
         );
         for attempt in &report.attempts {
+            let counts = match attempt.action {
+                Action::PrCreate => &mut report.prs,
+                Action::Push => &mut report.pushes.counts,
+            };
             match attempt.status {
                 Status::Confirmed => {
-                    report.confirmed += 1;
+                    counts.confirmed += 1;
                     for skill in &attempt.skills_before {
-                        *report.confirmed_by_skill.entry(skill.clone()).or_default() += 1;
+                        *counts.confirmed_by_skill.entry(skill.clone()).or_default() += 1;
                     }
                 }
-                Status::Failed => report.failed += 1,
-                Status::Unknown => report.unknown += 1,
+                Status::Unchanged => report.pushes.unchanged += 1,
+                Status::Failed => counts.failed += 1,
+                Status::Unknown => counts.unknown += 1,
             }
         }
         Ok(report)
@@ -153,7 +193,7 @@ impl Report {
         self.sessions_read.insert(agent.into(), sessions.len());
         // Forked files can repeat calls. Deduplicate only within the selected
         // sessions, preferring a copy that also has a conclusive result.
-        let mut seen = BTreeMap::<String, usize>::new();
+        let mut seen = BTreeMap::<(String, Action), usize>::new();
         let mut unique = Vec::<(Attempt, Option<DateTime<Utc>>)>::new();
         for (index, session) in sessions.into_iter().enumerate() {
             let Some(calls) = session.actions else {
@@ -174,7 +214,12 @@ impl Report {
                         skills.push(name);
                     }
                 }
-                if let Some(&i) = seen.get(&call.id) {
+                let action = match call.tool {
+                    Tool::Push | Tool::PushBeforePr => Action::Push,
+                    Tool::Gh | Tool::T3 => Action::PrCreate,
+                };
+                let key = (call.id, action);
+                if let Some(&i) = seen.get(&key) {
                     let (attempt, at) = &mut unique[i];
                     // A later copy must not bring an old call into the window.
                     *at = match (*at, call.at) {
@@ -186,11 +231,12 @@ impl Report {
                     }
                     continue;
                 }
-                seen.insert(call.id, unique.len());
+                seen.insert(key, unique.len());
                 unique.push((
                     Attempt {
                         harness: agent.into(),
                         session: index + 1,
+                        action,
                         status: call.status,
                         skills_before: skills.clone(),
                     },
@@ -219,6 +265,8 @@ impl Report {
 enum Tool {
     Gh,
     T3,
+    Push,
+    PushBeforePr,
 }
 
 #[derive(Debug, Clone)]
@@ -234,7 +282,7 @@ struct Call {
 #[derive(Debug, Clone, Default)]
 pub struct Calls {
     ordered: Vec<Call>,
-    pending: BTreeMap<String, usize>,
+    pending: BTreeMap<String, std::ops::Range<usize>>,
 }
 
 impl Calls {
@@ -248,28 +296,32 @@ impl Calls {
         }
     }
 
-    fn start(&mut self, id: &Value, tool: Tool, prefix: usize, timestamp: &Value) {
+    fn start(&mut self, id: &Value, tools: &[Tool], prefix: usize, timestamp: &Value) {
         let Some(id) = id.as_str().filter(|s| !s.is_empty()) else {
             return;
         };
-        self.pending.insert(id.to_owned(), self.ordered.len());
-        self.ordered.push(Call {
+        let start = self.ordered.len();
+        self.ordered.extend(tools.iter().map(|&tool| Call {
             id: id.to_owned(),
             tool,
             at: timestamp.as_str().and_then(|s| s.parse().ok()),
             prefix,
             status: Status::Unknown,
-        });
+        }));
+        self.pending
+            .insert(id.to_owned(), start..self.ordered.len());
     }
 
     pub(crate) fn claude_call(&mut self, block: &Value, prefix: usize, timestamp: &Value) {
         let id = &block["id"];
         match block["name"].as_str() {
-            Some("Bash") if block["input"]["command"].as_str().is_some_and(gh_create) => {
-                self.start(id, Tool::Gh, prefix, timestamp);
+            Some("Bash") => {
+                if let Some(tools) = block["input"]["command"].as_str().and_then(shell_tools) {
+                    self.start(id, tools, prefix, timestamp);
+                }
             }
             Some("mcp__t3_code__pull_request_create" | "mcp__t3-code__pull_request_create") => {
-                self.start(id, Tool::T3, prefix, timestamp);
+                self.start(id, &[Tool::T3], prefix, timestamp);
             }
             _ => {}
         }
@@ -286,27 +338,27 @@ impl Calls {
                     let args = p["arguments"]
                         .as_str()
                         .and_then(|s| serde_json::from_str(s).ok());
-                    if args
+                    if let Some(tools) = args
                         .as_ref()
                         .and_then(command_from_function_call_args)
                         .as_deref()
-                        .is_some_and(gh_create)
+                        .and_then(shell_tools)
                     {
-                        self.start(id, Tool::Gh, prefix, timestamp);
+                        self.start(id, tools, prefix, timestamp);
                     }
                 }
                 Some("mcp__t3_code__pull_request_create" | "mcp__t3-code__pull_request_create") => {
-                    self.start(id, Tool::T3, prefix, timestamp);
+                    self.start(id, &[Tool::T3], prefix, timestamp);
                 }
                 Some("pull_request_create") if p["namespace"] == "mcp__t3_code" => {
-                    self.start(id, Tool::T3, prefix, timestamp);
+                    self.start(id, &[Tool::T3], prefix, timestamp);
                 }
                 _ => {}
             },
             Some("custom_tool_call") if p["name"] == "exec" => {
                 let input = p["input"].as_str().unwrap_or_default().trim();
-                if let Some(tool) = script_tool(input) {
-                    self.start(id, tool, prefix, timestamp);
+                if let Some(tools) = script_tools(input) {
+                    self.start(id, tools, prefix, timestamp);
                 }
             }
             _ => {}
@@ -317,7 +369,7 @@ impl Calls {
         let Some(index) = id.as_str().and_then(|id| self.pending.remove(id)) else {
             return;
         };
-        let call = &mut self.ordered[index];
+
         // Code mode sends a separate header before the printed result.
         let mut pieces = content
             .as_array()
@@ -341,20 +393,22 @@ impl Calls {
         } else {
             first
         };
-        call.status = if error {
-            Status::Failed
-        } else {
-            match call.tool {
-                Tool::Gh => gh_status(text),
+        // In a push && create pair, the exit code may belong to the PR.
+        for call in &mut self.ordered[index] {
+            call.status = match call.tool {
+                Tool::PushBeforePr => shell_status(text, push_status, true),
+                _ if error => Status::Failed,
+                Tool::Gh => shell_status(text, gh_status, false),
+                Tool::Push => shell_status(text, push_status, false),
                 Tool::T3 => t3_status(text),
-            }
-        };
+            };
+        }
     }
 }
 
 // Only attribute a script's result to a single awaited tool. A literal
 // mentioning the command elsewhere (for example in a PR body) is not a call.
-fn script_tool(input: &str) -> Option<Tool> {
+fn script_tools(input: &str) -> Option<&'static [Tool]> {
     #[allow(clippy::expect_used)]
     static CALL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -370,7 +424,7 @@ fn script_tool(input: &str) -> Option<Tool> {
         return None;
     }
     if &capture[1] == "mcp__t3_code__pull_request_create" {
-        return Some(Tool::T3);
+        return Some(&[Tool::T3]);
     }
     let cmd = args
         .strip_prefix("cmd")
@@ -381,13 +435,10 @@ fn script_tool(input: &str) -> Option<Tool> {
     if !cmd.starts_with(['\'', '"', '`']) {
         return None;
     }
-    exec_input_literals(cmd)
-        .first()
-        .filter(|s| gh_create(s))
-        .map(|_| Tool::Gh)
+    shell_tools(exec_input_literals(cmd).first()?)
 }
 
-fn gh_create(command: &str) -> bool {
+fn shell_tools(command: &str) -> Option<&'static [Tool]> {
     // Keep checking the command after a here-document. A fallback such
     // as `|| gh pr view` can print an existing URL and exit successfully.
     let command = command.trim();
@@ -397,7 +448,7 @@ fn gh_create(command: &str) -> bool {
     let command = if let Some((_, delimiter)) = first.split_once("<<") {
         let marker = delimiter.trim().trim_matches(['\'', '"']);
         if marker.is_empty() || !lines.any(|line| line == marker) {
-            return false;
+            return None;
         }
         without_body = std::iter::once(first)
             .chain(lines)
@@ -407,6 +458,17 @@ fn gh_create(command: &str) -> bool {
     } else {
         command
     };
+    // Recognizing more push commands must not change the PR denominator.
+    let pr = gh_create(command);
+    if command.contains("push") {
+        if let Some(push) = push_tools(command, pr) {
+            return Some(push);
+        }
+    }
+    pr.then_some(&[Tool::Gh])
+}
+
+fn gh_create(command: &str) -> bool {
     let command = command.strip_suffix("2>&1").unwrap_or(command);
     let segments = shell_segments(command);
     let Some((last, before)) = segments.split_last() else {
@@ -437,6 +499,74 @@ fn gh_create(command: &str) -> bool {
         && words.next() == Some("pr")
         && words.next() == Some("create")
         && !words.any(|w| matches!(w, "--dry-run" | "--web" | "-w"))
+}
+
+fn push_tools(command: &str, report_pr: bool) -> Option<&'static [Tool]> {
+    // The ampersand in a redirect does not separate commands.
+    let command = command.replace("2>&1", " ");
+    let segments = shell_segments(&command);
+    let (last, before) = segments.split_last()?;
+    let (last, before) = if is_tail(last) && command.strip_suffix(*last)?.ends_with('|') {
+        before.split_last()?
+    } else {
+        (last, before)
+    };
+    let mut rest = command.as_str();
+    let mut pushed = false;
+    for pair in before.chunks(2) {
+        let [prefix, ""] = pair else { return None };
+        if !["cd ", "git add ", "git commit "]
+            .iter()
+            .any(|cmd| prefix.trim_start().starts_with(cmd))
+        {
+            // Only a single push can be tied to this result.
+            if pushed || !git_push(prefix) {
+                return None;
+            }
+            pushed = true;
+        }
+        rest = rest[prefix.len()..].strip_prefix("&&")?;
+    }
+    if pushed && gh_create(last) {
+        if report_pr {
+            Some(&[Tool::PushBeforePr, Tool::Gh])
+        } else {
+            Some(&[Tool::PushBeforePr])
+        }
+    } else if !pushed && git_push(last) {
+        Some(&[Tool::Push])
+    } else {
+        None
+    }
+}
+
+// Accept only a count, never a filename that could supply unrelated output.
+fn is_tail(segment: &str) -> bool {
+    let mut words = segment.split_ascii_whitespace();
+    if words.next() != Some("tail") {
+        return false;
+    }
+    let count = match words.next() {
+        None => return true,
+        Some("-n") => words.next(),
+        Some(flag) => flag.strip_prefix('-'),
+    };
+    count.is_some_and(|n| n.parse::<usize>().is_ok()) && words.next().is_none()
+}
+
+fn git_push(segment: &str) -> bool {
+    let mut words = segment.split_ascii_whitespace();
+    if words.next().and_then(|s| s.rsplit('/').next()) != Some("git")
+        || words.next() != Some("push")
+    {
+        return false;
+    }
+    // A dry run can print exactly the same ref update as a real push.
+    !words.any(|arg| {
+        let flag = arg.trim_matches(['\'', '"']);
+        (flag.starts_with("--") && flag.len() > 2 && "--dry-run".starts_with(flag))
+            || (flag.starts_with('-') && !flag.starts_with("--") && flag.contains('n'))
+    })
 }
 
 // gh can mix warnings and an agent hint into the output. The hint repeats
@@ -488,16 +618,16 @@ fn pr_url(text: &str) -> bool {
         && parts.next().is_none()
 }
 
-fn gh_status(text: &str) -> Status {
+fn shell_status(text: &str, classify: fn(&str) -> Status, before_pr: bool) -> Status {
     // Claude returns plain stdout. Codex wraps it in process metadata.
     if let Ok(result) = serde_json::from_str::<Value>(text) {
         let exit = result
             .get("exit_code")
             .unwrap_or(&result["metadata"]["exit_code"]);
         return match exit.as_i64() {
-            Some(0) if result["output"].as_str().is_some_and(gh_created) => Status::Confirmed,
-            Some(n) if n != 0 => Status::Failed,
-            _ => Status::Unknown,
+            Some(n) if n != 0 && !before_pr => Status::Failed,
+            Some(_) => result["output"].as_str().map_or(Status::Unknown, classify),
+            None => Status::Unknown,
         };
     }
     let stdout = if let Some((header, output)) = text.split_once("\nOutput:") {
@@ -507,18 +637,56 @@ fn gh_status(text: &str) -> Status {
                 .ok()
         });
         match code {
-            Some(0) => output.trim(),
-            Some(_) => return Status::Failed,
+            Some(n) if n != 0 && !before_pr => return Status::Failed,
+            Some(_) => output.trim(),
             None => return Status::Unknown,
         }
     } else {
         text
     };
+    classify(stdout)
+}
+
+fn gh_status(stdout: &str) -> Status {
     if gh_created(stdout) {
         Status::Confirmed
     } else {
         Status::Unknown
     }
+}
+
+// Git prints the same destination header for normal and --porcelain output.
+// A successful exit alone (including --quiet) does not prove a ref changed.
+fn push_status(output: &str) -> Status {
+    #[allow(clippy::expect_used)]
+    static UPDATE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:\s*-\s+\[deleted\]\s+\S+",
+            r"|\s*[+*]?\s*(?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new (?:branch|tag|reference)\])\s+\S+ -> \S+",
+            r"|[ +*-]\t\S*:\S+\t(?:[0-9a-f]+\.{2,3}[0-9a-f]+|\[new (?:branch|tag|reference)\]|\[deleted\]))",
+        )).expect("fixed Git ref update pattern")
+    });
+    let mut destination = false;
+    let mut status = Status::Unknown;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if ["fatal:", "error:", "!"]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+        {
+            return Status::Failed;
+        }
+        if trimmed.starts_with("To ") {
+            destination = true;
+        } else if trimmed == "Everything up-to-date" || line.starts_with("=\t") {
+            if status == Status::Unknown {
+                status = Status::Unchanged;
+            }
+        } else if destination && UPDATE.is_match(line) {
+            status = Status::Confirmed;
+        }
+    }
+    status
 }
 
 fn t3_status(text: &str) -> Status {

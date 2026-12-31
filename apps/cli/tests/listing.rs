@@ -228,6 +228,8 @@ fn session_actions_keep_private_transcript_and_pr_details_out_of_the_answer() {
         &r#"{"type":"user","message":{"content":"private prompt"}}
 {"type":"assistant","timestamp":"RECENT","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"review"}},{"type":"tool_use","name":"Bash","id":"private-call","input":{"command":"cd /work && gh pr create --title private-title --head private-branch 2>&1"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private-call","content":"Warning: 1 uncommitted change\nhttps://github.com/private/repo/pull/88\nhint: For updates, use this instead of polling:\n    gh event listen --resource https://github.com/private/repo/pull/88 --event private-event\n  - It prints the first event."}]}}
+{"type":"assistant","timestamp":"RECENT","message":{"content":[{"type":"tool_use","name":"Bash","id":"private-push","input":{"command":"git push -u origin private-branch"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private-push","content":"To git@github.com:private/repo.git\n * [new branch] private-branch -> private-branch"}]}}
 {"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__t3-code__pull_request_create","id":"private-existing","input":{"title":"private-title"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private-existing","content":[{"type":"text","text":"{\"created\":false,\"url\":\"https://github.com/private/repo/pull/88\"}"}]}]}}
 "#.replace("RECENT", &recent),
@@ -247,8 +249,16 @@ fn session_actions_keep_private_transcript_and_pr_details_out_of_the_answer() {
     let week = headless::cli(home, &["sessions", "--actions", "--days", "7"]);
     assert_eq!(week["data"]["confirmed_by_skill"]["review"], 1);
     assert_eq!(week["data"]["window"]["undated"], 2);
+    assert_eq!(week["data"]["pushes"]["confirmed_by_skill"]["review"], 1);
+    assert_eq!(week["data"]["attempts"][1]["action"], "push");
     let data = format!("{} {}", answer["data"], week["data"]);
-    for detail in ["private", "gh pr create", "github.com", &recent[..19]] {
+    for detail in [
+        "private",
+        "gh pr create",
+        "git push",
+        "github.com",
+        &recent[..19],
+    ] {
         assert!(!data.contains(detail), "{data}");
     }
 }
