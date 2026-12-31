@@ -123,13 +123,17 @@ def shortens_owner_list(old, new):
     def waits(text):
         cfg = tomllib.loads(text) if text else {}
         told = set(cfg.get('told', []))
-        rules = [json.dumps(r, sort_keys=True) for r in cfg.get('rules', []) if r['tier'] == 'stop' and r['id'] not in told]
+        rules = [r for r in cfg.get('rules', []) if r['tier'] == 'stop' and r['id'] not in told]
         return rules, told, {(key, entry) for key in ['version_files', 'dependency_files', 'lock_files'] for entry in cfg.get(key, [])}
     try:
         (rules, told, files), (new_rules, new_told, new_files) = waits(old), waits(new)
     except (tomllib.TOMLDecodeError, KeyError, TypeError):
         return True
-    return bool(set(rules) - set(new_rules) or new_told - told or files - new_files)
+    # A rule still waits when a new rule has all its paths and is otherwise the same.
+    def kept(rule):
+        rest = {k: v for k, v in rule.items() if k != 'paths'}
+        return any(set(rule['paths']) <= set(n['paths']) and rest == {k: v for k, v in n.items() if k != 'paths'} for n in new_rules)
+    return bool(not all(kept(r) for r in rules) or new_told - told or files - new_files)
 
 
 def locked_names(cfg, base, cargo):

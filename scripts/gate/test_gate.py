@@ -91,6 +91,7 @@ class GateTests(GitRepoFixture, unittest.TestCase):
         rule = '[[rules]]\nid = "release"\ntier = "stop"\npaths = ["release.yml"]\n'
         for old, new, tier in [
             (rule, rule + '[[rules]]\nid = "docs"\ntier = "show"\npaths = ["docs/**"]\n', 'ship'),
+            (rule, rule.replace('["release.yml"]', '["release.yml", "more.yml"]'), 'ship'),
             (rule, 'rules = []\n', 'stop'),
             (rule, rule.replace('release.yml', 'other.yml'), 'stop'),
             (rule, 'told = ["release"]\n' + rule, 'stop'),

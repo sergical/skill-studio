@@ -291,9 +291,10 @@ Before you write code for an issue:
    (`cfg(target_os = "macos")`) yourself when you change what it covers.
 3. Open the PR with `.github/PULL_REQUEST_TEMPLATE.md` and turn on
    `gh pr merge --auto --squash`. Run `scripts/gate/gate risk --json` after
-   every push. Leave auto-merge off, or turn it off again, only when it prints
-   `stop` and the owner did not ask for exactly that change in this thread
-   (the change is then one of the five in 6), or when the owner said to hold.
+   every push. Leave auto-merge off, or turn it off again, only when the
+   change is one of the five in 6 (`gate risk` prints `stop`, or you know it
+   from the task) and the owner did not ask for exactly that change in this
+   thread, or when the owner said to hold.
    A `show` PR says in its description what the rule matched: an updated
    package, a changed workflow or script.
 4. Get a review from a model of another provider and post it with
@@ -304,8 +305,8 @@ Before you write code for an issue:
    as a yes. The command refuses a pass without the answer. A "yes" does not
    hold the merge: the command puts the `told:owner` label on the PR, and the
    PR description says what got weaker. Before you post a passing review, run
-   `scripts/gate/gate risk --json` on the current head again: if it now prints
-   `stop`, turn auto-merge off first.
+   `scripts/gate/gate risk --json` on the current head again: if step 3 now
+   says off, turn auto-merge off first.
    A PR that changes only prose for people (Markdown under `docs/`, a
    `README.md`, `CHANGELOG.md`) gets no review: run
    `scripts/gate/gate docs-only` after each push. It refuses any other file,
@@ -343,9 +344,10 @@ Before you write code for an issue:
    Everything else merges after the review and green checks: a new outside
    package, an edit to a workflow, a hook or the merge rules, a removed or
    weaker check, the live server's settings, the homepage, a new screen, new
-   wording, new behavior, a dropped feature. For these the `told:owner` label
-   takes the place of the question. `gate risk` and the review add it for files and for
-   weaker checks. Add it yourself (`gh pr edit --add-label told:owner`) when
+   wording, new behavior, a dropped feature. Where the owner was asked before, the
+   `told:owner` label takes the place of the question. `gate risk` adds it for
+   a new outside package, the merge rules and the server's settings, and the
+   review adds it for a weaker check. Add it yourself (`gh pr edit --add-label told:owner`) when
    the PR changes what users see or do, and put the before and after
    screenshot in the description.
 
