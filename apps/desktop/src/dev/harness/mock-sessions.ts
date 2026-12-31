@@ -6,7 +6,12 @@
 // possible miss. Enough for the Sessions page's flow.
 // ============================================================================
 
-import type { SkillSessionRollup, SkillSessionsReport, SkillSnapshot } from "@skill-studio/lib";
+import type {
+  SessionActionReport,
+  SkillSessionRollup,
+  SkillSessionsReport,
+  SkillSnapshot,
+} from "@skill-studio/lib";
 
 export function mockSkillSessionsReport(snapshot: SkillSnapshot): SkillSessionsReport {
   const [used, idle, missed] = snapshot.skills.map((s) => s.name);
@@ -129,6 +134,36 @@ export function mockSkillSessionsReport(snapshot: SkillSnapshot): SkillSessionsR
         sessions_with_use: 0,
         sessions_with_miss: 0,
       },
+    ],
+  };
+}
+
+export function mockSessionActions(harness: string, limit: number): SessionActionReport {
+  const before = ["commit"];
+  const both = ["commit", "code-review"];
+  return {
+    sessions_read: { [harness]: 3 },
+    history_days: 30,
+    limit_per_agent: limit,
+    coverage: "Reads Git, GitHub CLI and T3 calls. Complex scripts and shell chains can be missed.",
+    window: { days: 7, undated: 1 },
+    confirmed: 1,
+    failed: 0,
+    unknown: 1,
+    confirmed_by_skill: { commit: 1, "code-review": 1 },
+    pushes: {
+      confirmed: 1,
+      unchanged: 1,
+      failed: 1,
+      unknown: 0,
+      confirmed_by_skill: { commit: 1 },
+    },
+    attempts: [
+      { harness, session: 1, action: "push", status: "confirmed", skills_before: before },
+      { harness, session: 1, action: "push", status: "unchanged", skills_before: both },
+      { harness, session: 1, action: "push", status: "failed", skills_before: both },
+      { harness, session: 1, action: "pr_create", status: "unknown", skills_before: both },
+      { harness, session: 2, action: "pr_create", status: "confirmed", skills_before: both },
     ],
   };
 }

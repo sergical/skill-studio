@@ -38,6 +38,7 @@ use skill_studio_lib::skills::skill_refresh::{DiscoverySourceSetting, SkillSnaps
 #[derive(JsonSchema)]
 #[allow(dead_code)]
 struct WireTypes {
+    session_actions: skill_studio_core::skill_sessions::actions::Report,
     extras_report: skill_studio_core::extras::ExtrasReport,
     listing_report: skill_studio_core::listing_visibility::ListingReport,
     listing_request: skill_studio_core::listing_visibility::ListingRequest,

@@ -224,6 +224,121 @@ export type OpenSessions =
     };
 
 /**
+ * Local PR and push attempts and the files covered by this read.
+ */
+export interface SessionActionReport {
+  /**
+   * Forms of local evidence recognized.
+   */
+  coverage: string;
+  /**
+   * File modification window in days.
+   */
+  history_days: number;
+  /**
+   * Present only when filtering by call time.
+   */
+  window?: SessionActionWindow | null;
+  /**
+   * Maximum sessions selected per agent.
+   */
+  limit_per_agent: number;
+  /**
+   * Selected sessions, including those with no attempts.
+   */
+  sessions_read: {
+    [k: string]: number;
+  };
+  /**
+   * Confirmed changes.
+   */
+  confirmed: number;
+  /**
+   * Attempts known to have failed.
+   */
+  failed: number;
+  /**
+   * Attempts without a conclusive result.
+   */
+  unknown: number;
+  /**
+   * Confirmed changes preceded by each skill in the sessions read.
+   */
+  confirmed_by_skill: {
+    [k: string]: number;
+  };
+  pushes: SessionPushCounts;
+  /**
+   * Actions by agent, newest session first, in file order within each session.
+   */
+  attempts: SessionActionAttempt[];
+}
+/**
+ * Coverage of an optional rolling window, independent of file selection.
+ */
+export interface SessionActionWindow {
+  /**
+   * Number of 24-hour periods ending now.
+   */
+  days: number;
+  /**
+   * Distinct attempts excluded because the call time was missing or invalid.
+   */
+  undated: number;
+}
+/**
+ * Push counts have their own denominator.
+ */
+export interface SessionPushCounts {
+  /**
+   * Confirmed changes.
+   */
+  confirmed: number;
+  /**
+   * Attempts known to have failed.
+   */
+  failed: number;
+  /**
+   * Attempts without a conclusive result.
+   */
+  unknown: number;
+  /**
+   * Confirmed changes preceded by each skill in the sessions read.
+   */
+  confirmed_by_skill: {
+    [k: string]: number;
+  };
+  /**
+   * Pushes that changed nothing.
+   */
+  unchanged: number;
+}
+/**
+ * One action in a local transcript.
+ */
+export interface SessionActionAttempt {
+  /**
+   * Agent that made the call.
+   */
+  harness: string;
+  /**
+   * One-based position among this agent's sessions, newest file first.
+   */
+  session: number;
+  /**
+   * What the agent attempted.
+   */
+  action: "pr_create" | "push";
+  /**
+   * Evidence from this call only.
+   */
+  status: "confirmed" | "unchanged" | "failed" | "unknown";
+  /**
+   * First uses in file order, stopping at the call, not its result.
+   */
+  skills_before: string[];
+}
+/**
  * Flat list of declarations. Trust and enable settings are not evaluated.
  */
 export interface ExtrasReport {

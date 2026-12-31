@@ -61,7 +61,7 @@ import { mockListingReport } from "./mock-listing";
 import { mockRequirements } from "./mock-requirements";
 import { updateTargetRefusal } from "./scanned-deployment";
 import { mockUsageCompare } from "./mock-usage-compare";
-import { mockSkillSessionsReport } from "./mock-sessions";
+import { mockSessionActions, mockSkillSessionsReport } from "./mock-sessions";
 import { mockPackAdd, mockPackRestore, mockPackChange, mockPackReport } from "./mock-packs";
 import { SPLIT_UPDATE_NOTE } from "../../components/SkillDetail/skill-split-model";
 
@@ -1767,6 +1767,10 @@ export function installMockTauri(
             currentSnapshot,
             new URLSearchParams(location.search).get("persona") === "unused-pile",
           );
+        case "session_actions": {
+          const { sessions } = z.object({ sessions: z.number() }).parse(payload.request);
+          return mockSessionActions(z.string().parse(payload.harness), sessions);
+        }
         case "skill_sessions":
           return mockSkillSessionsReport(currentSnapshot);
         case "pack_list": {
