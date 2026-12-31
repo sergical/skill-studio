@@ -863,7 +863,7 @@
           </div>
           <div class="frame">
             <p class="tally">
-              559 skills<br />on my Mac.<br /><span>But only 166<br />used last month.</span>
+              559 skills<br />on my Mac.<br /><span>But only 166<br />used in 30 days.</span>
             </p>
           </div>
         </div>
@@ -872,7 +872,7 @@
       <section class="slide" id="s3" aria-label="Find">
         <div class="stage">
           <div class="frame shot">
-            <h2>See what is broken <span>and what nobody uses.</span></h2>
+            <h2>See what is broken <span>and what goes unused.</span></h2>
             <img
               src="launch-home.webp"
               alt="Skill Studio's Home screen: 4 broken, 3 warnings, 2 updates and 396 unused skills, with each agent's count"
@@ -976,8 +976,11 @@
         const target = direction > 0 ? Math.ceil(position) : Math.floor(position);
         scrollTo({ top: target * innerHeight });
       });
+      let wasStacked = stacked.matches;
       addEventListener("resize", () => {
-        if (stacked.matches) return;
+        const fromStacked = wasStacked;
+        wasStacked = stacked.matches;
+        if (stacked.matches || fromStacked) return;
         scrollTo({ top: current * innerHeight, behavior: "instant" });
       });
     </script>
