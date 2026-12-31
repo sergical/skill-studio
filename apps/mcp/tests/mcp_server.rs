@@ -761,13 +761,20 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
         restored["unchanged"],
         serde_json::json!([{"skill": "gamma", "why": "already due 2027-01-01"}])
     );
-    // A removed skill's saved date can still be cleared.
-    write_answer(
-        &client,
-        "set_review",
-        serde_json::json!({"skills": ["manual-only"], "date": "2027-01-01"}),
+    // A date saved by an older client can still be cleared after removal.
+    let (dev, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
+    ])
+    .await;
+    let saved = call_tool(
+        &dev,
+        "review_set",
+        serde_json::json!({"skill": "manual-only", "date": "2027-01-01"}),
     )
     .await;
+    dev.cancel().await.ok();
+    assert!(saved["event_id"].is_string(), "{saved}");
     std::fs::remove_dir_all(home.join(".claude/skills/manual-only")).unwrap();
     let (gone, _) = write_answer(
         &client,

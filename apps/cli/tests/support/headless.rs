@@ -77,12 +77,7 @@ pub fn mcp_with_env(
             "SKILL_STUDIO_MCP_DEV_TOOLS",
             if matches!(
                 tool,
-                "capabilities"
-                    | "harnesses"
-                    | "install_preferences"
-                    | "sweep_quarantine"
-                    | "review_set"
-                    | "review_clear"
+                "capabilities" | "harnesses" | "install_preferences" | "sweep_quarantine"
             ) {
                 "1"
             } else {
