@@ -89,7 +89,7 @@ jobs:
   # main runs before it, with the limits in docs/perf/timing-thresholds.json.
   # A slowdown fails this run on main, where the commit names its pull request.
   desktop-timing:
-    if: github.event_name == 'push' && !cancelled()
+    if: github.event_name == 'push'
     needs: ui
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -101,19 +101,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true
         with:
           name: cost-ui
           path: now/cost-ui
-      - name: Timing gate (median of the last 5 main runs)
+      - name: Timing gate (median of the 5 main runs before this one)
         env:
           GH_TOKEN: ${{ github.token }}
-          UI_RESULT: ${{ needs.ui.result }}
         run: |
-          if [ "$UI_RESULT" != success ]; then
-            echo "The ui job did not pass ($UI_RESULT), so its timings are not judged." | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
           # A lookup failure is reported, not failed on: the gate judges
           # timings, not GitHub's availability.
           if ! tools/cost-earlier-results.sh main cost-ui main-runs 5 > /dev/null; then

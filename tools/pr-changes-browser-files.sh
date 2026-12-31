@@ -34,6 +34,11 @@ fi
 
 while IFS= read -r file; do
   case "$file" in
+    # The limits and baselines that the Cost jobs read.
+    docs/perf/*)
+      echo true
+      exit 0
+      ;;
     crates/* | apps/cli/* | apps/mcp/* | apps/desktop/src-tauri/* | Cargo.toml | Cargo.lock | .cargo/*) ;;
     apps/server/* | packages/marketing/*) ;;
     docs/* | *.md | .agents/* | .gate/* | .githooks/* | scripts/gate/*) ;;
