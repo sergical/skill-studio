@@ -7513,8 +7513,13 @@ fn restore_event_body(
             origin.as_ref().and_then(crate::events::EventRecord::kind),
             Some(crate::events::EventKind::Remove | crate::events::EventKind::Update)
         );
-    let older_paths =
-        older_folder || (current.is_some() && recovered_inverse["invocation_files"] == true);
+    let older_listing = current.is_some()
+        && origin
+            .as_ref()
+            .is_some_and(|row| row.kind() == Some(crate::events::EventKind::ListingSettingChange));
+    let older_paths = older_folder
+        || older_listing
+        || (current.is_some() && recovered_inverse["invocation_files"] == true);
     if older_folder {
         previous_history::verify_folders(rt, session.store.as_ref(), &target, published_retry)?;
     }
@@ -7732,17 +7737,17 @@ fn restore_event_body(
         )?)
     };
     if current.is_some()
-        && repair
+        && (repair || (older_listing && pre.is_some()))
         && !matches!(&original_content, Some(BackupContent::File(bytes))
         if Some(crate::events::regular_file_fingerprint(bytes).bare_hex()) == pre.as_deref())
     {
         return Err(CoreError::new(
             ErrorCode::Io,
-            "The backup does not match the original skill file.",
+            "The backup does not match the original file.",
         ));
     }
     if current.is_some()
-        && (repair || review.is_some())
+        && (repair || older_listing || review.is_some())
         && original_manifest
             .as_ref()
             .is_none_or(|m| !matches!(m.entries.as_slice(), [entry] if entry.original == path))
@@ -8054,14 +8059,14 @@ fn restore_event_body(
     if let Some(batch) = ctx.batch() {
         draft.payload["batch"] = serde_json::json!(batch.0);
     }
-    let repair_output = repair_write.as_ref().map(|_| match &original_content {
+    let file_output = (repair_write.is_some() || older_listing).then(|| match &original_content {
         Some(BackupContent::File(bytes)) => Some(crate::events::regular_file_fingerprint(bytes)),
         _ => None,
     });
     let repair_exchange =
         repair_write
             .as_ref()
-            .zip(repair_output.as_ref())
+            .zip(file_output.as_ref())
             .map(|((root, name), output)| {
                 crate::events::RepairExchange::new(
                     root.path().join(name),
@@ -8083,8 +8088,8 @@ fn restore_event_body(
     // failure here must leave the target event revertible, not stuck behind
     // a claim nothing ever undoes. A path to write back goes through a
     // linked config file; a path to remove is the link itself.
-    let scoped = if invocation_files {
-        bind_invocation_file(rt, &path)?
+    let scoped = if invocation_files || older_listing {
+        crate::ports::confine_recorded_file(&rt.scope, fs, &path)?
     } else if let Some(file) = repair_file {
         file
     } else if pre.is_some() {
@@ -8178,6 +8183,18 @@ fn restore_event_body(
                 },
             )
             .map_err(&repair_error),
+            (None, Some(BackupContent::File(bytes)), _) if older_listing => {
+                crate::listing_setting_edit::restore(
+                    rt,
+                    &restore_id,
+                    &path,
+                    post.as_deref(),
+                    Some(&bytes),
+                )
+            }
+            (None, None, _) if older_listing => {
+                crate::listing_setting_edit::restore(rt, &restore_id, &path, post.as_deref(), None)
+            }
             (None, None, _) if invocation_files => {
                 remove_invocation_file(fs, &session.guard, &scoped)
             }
@@ -8574,7 +8591,7 @@ fn restore_event_body(
         };
         return Err(CoreError::new(ErrorCode::Io, message).at(&unrestored[0]));
     }
-    let restored_fingerprint = match repair_output {
+    let restored_fingerprint = match file_output {
         Some(written) => written,
         None => crate::events::fingerprint_path(fs, &path)?,
     };

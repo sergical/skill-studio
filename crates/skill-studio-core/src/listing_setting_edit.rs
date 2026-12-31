@@ -39,6 +39,15 @@ fn revision(file: &Path, bytes: Option<&[u8]>) -> String {
     )
 }
 
+pub(crate) fn client(key: &str) -> Result<AgentId, CoreError> {
+    let client = if key == "skills.max_context_tokens" {
+        AgentId::CODEX
+    } else {
+        AgentId::CLAUDE_CODE
+    };
+    AgentId::parse(client)
+}
+
 pub(crate) fn editable_path(rt: &Runtime, file: &Path) -> Option<()> {
     let root = rt.scope.root_holding(file)?;
     // Project-wide config belongs to the project. Open it in the editor, where
@@ -174,18 +183,13 @@ pub fn save(
         .entries
         .first()
         .and_then(|entry| entry.fingerprint.as_ref());
-    let client = if key == "skills.max_context_tokens" {
-        AgentId::CODEX
-    } else {
-        AgentId::CLAUDE_CODE
-    };
     session.store.record(
         &session.guard,
         &id,
         &EventDraft {
             kind: EventKind::ListingSettingChange,
             skill: SkillName(key.to_owned()),
-            harness: Some(AgentId::parse(client)?),
+            harness: Some(client(key)?),
             scope: None,
             project_path: None,
             payload: serde_json::json!({ "setting": key }),
@@ -257,6 +261,13 @@ pub(crate) fn remove(
     file: &Path,
     old: &[u8],
 ) -> Result<(), CoreError> {
+    remove_file(rt, id, file, old)?;
+    session
+        .store
+        .finish(&session.guard, id, EventStatus::Done, None)
+}
+
+fn remove_file(rt: &Runtime, id: &EventId, file: &Path, old: &[u8]) -> Result<(), CoreError> {
     let (root, relative) = within_scope(rt, file)?;
     let aside = file.with_extension(format!("{}.tmp", id.0));
     crate::fsops::remove_backed_up_file(
@@ -272,10 +283,54 @@ pub(crate) fn remove(
     })?;
     root.writer()
         .fsops_remove_file(&aside)
-        .map_err(|err| CoreError::io(&aside, err))?;
-    session
-        .store
-        .finish(&session.guard, id, EventStatus::Done, None)
+        .map_err(|err| CoreError::io(&aside, err))
+}
+
+fn stamp(old: Option<&[u8]>) -> ReadStamp {
+    match old {
+        None => ReadStamp::Absent,
+        Some(bytes) => {
+            use sha2::{Digest, Sha256};
+            ReadStamp::Present(Sha256::digest(bytes).into())
+        }
+    }
+}
+
+/// Undo has already backed up the current file and owns the history row.
+/// Check those same bytes again before publishing the replacement.
+pub(crate) fn restore(
+    rt: &Runtime,
+    id: &EventId,
+    file: &Path,
+    expected: Option<&str>,
+    next: Option<&[u8]>,
+) -> Result<(), CoreError> {
+    if editable_path(rt, file).is_none() || chezmoi_source(rt, file).is_some() {
+        return Err(stale());
+    }
+    let old = file_contents(rt, file)?;
+    let current = old.as_deref().map(crate::events::regular_file_fingerprint);
+    if current.as_ref().map(Fingerprint::bare_hex) != expected {
+        return Err(stale());
+    }
+    if old.as_deref() == next {
+        return Ok(());
+    }
+    let Some(bytes) = next else {
+        return remove_file(rt, id, file, old.as_deref().ok_or_else(stale)?);
+    };
+    let (root, relative) = within_scope(rt, file)?;
+    crate::fsops::write_file_unjournaled_with_create_mode(
+        &root,
+        relative,
+        bytes,
+        &stamp(old.as_deref()),
+        0o600,
+    )
+    .map_err(|err| match err {
+        FsOpsError::StaleRead { .. } => stale(),
+        _ => CoreError::new(ErrorCode::Io, err.to_string()),
+    })
 }
 
 /// Writes `next` over `file`, which held `old`, and finishes the change `id`
@@ -292,13 +347,7 @@ pub(crate) fn write(
     let (root, relative) = within_scope(rt, file)?;
     root.create_dirs(relative.parent().unwrap_or(Path::new("")))
         .map_err(|e| invalid(&e.to_string()))?;
-    let stamp = match old {
-        None => ReadStamp::Absent,
-        Some(bytes) => {
-            use sha2::{Digest, Sha256};
-            ReadStamp::Present(Sha256::digest(bytes).into())
-        }
-    };
+    let stamp = stamp(old);
     crate::ops_install::ensure_journal_root(rt, &session.guard, fs)?;
     let journal = journal(rt);
     let plan = crate::journal::PlanWriter::begin(

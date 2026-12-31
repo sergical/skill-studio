@@ -1092,7 +1092,10 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
 #[cfg(target_os = "macos")]
 #[test]
 fn activity_retries_an_older_change_and_can_redo_it() {
+    use std::os::unix::fs::PermissionsExt;
+
     use skill_studio_core::frontmatter::InvocationPolicy;
+    use skill_studio_core::listing_visibility::{listing, ListingRequest};
     use skill_studio_core::ops_invocation::{invocation, InvocationRequest};
     use skill_studio_core::review::{review, review_dates, ReviewRequest};
 
@@ -1320,6 +1323,39 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     restore(&retry);
     assert_eq!(std::fs::read(header).unwrap(), manual);
     assert_eq!(std::fs::read(policy).unwrap(), yaml);
+
+    // Undo of a first listing limit removes the file. Redo must recreate
+    // it with the same private permissions as the settings editor.
+    let settings = home.join(".claude/settings.json");
+    let revision = listing(&rt, &ctx(), &ListingRequest::default())
+        .unwrap()
+        .listings
+        .into_iter()
+        .find(|row| row.harness.as_str() == "claude-code")
+        .unwrap()
+        .setting
+        .unwrap()
+        .edit_revision
+        .unwrap();
+    let limit = skill_studio_core::listing_setting_edit::save(
+        &rt,
+        &ctx(),
+        None,
+        "skillListingBudgetFraction",
+        Some("0.025"),
+        &revision,
+    )
+    .unwrap()
+    .unwrap();
+    let saved = std::fs::read(&settings).unwrap();
+    let undo = restore(&limit.0);
+    assert!(!settings.exists());
+    restore(&undo);
+    assert_eq!(std::fs::read(&settings).unwrap(), saved);
+    assert_eq!(
+        settings.metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

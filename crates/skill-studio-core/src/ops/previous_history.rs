@@ -308,9 +308,58 @@ fn original_global_copy(rt: &Runtime, origin: &EventRecord, dir: &Path) -> bool 
         })
 }
 
-// The writer records only the files it changed. Either one can be the
-// primary file. A reversal must address the same files on the same copy.
-fn invocation_inverse(
+// Either invocation file can be the primary one. Redo must address the
+// exact same set of files on the original copy.
+fn invocation_files(
+    rt: &Runtime,
+    origin: &EventRecord,
+    saved: &serde_json::Value,
+    inverse: &serde_json::Value,
+    path: &Path,
+    header_present: bool,
+    secondary_count: usize,
+) -> bool {
+    if saved["invocation_files"] != true || inverse["invocation_files"] != true {
+        return false;
+    }
+    let policy = Path::new("agents/openai.yaml");
+    let dir = if path.ends_with(policy) {
+        path.parent().and_then(Path::parent)
+    } else if path.ends_with("SKILL.md") && header_present {
+        path.parent()
+    } else {
+        None
+    };
+    let Some(dir) = dir.filter(|dir| original_global_copy(rt, origin, dir)) else {
+        return false;
+    };
+    if !rt
+        .ports
+        .fs
+        .symlink_metadata(&dir.join("SKILL.md"))
+        .is_ok_and(|f| f.kind == FileKind::File)
+    {
+        return false;
+    }
+    let yaml = dir.join(policy);
+    for edit in [saved, inverse] {
+        match edit.get("secondary_post") {
+            None if secondary_count == 0 => {}
+            Some(entries) if path.ends_with("SKILL.md") && secondary_count == 1 => {
+                let Some([entry]) = entries.as_array().map(Vec::as_slice) else {
+                    return false;
+                };
+                if entry["path"].as_str().map(Path::new) != Some(&yaml) {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn file_inverse(
     rt: &Runtime,
     store: &dyn HistoryStore,
     origin: &EventRecord,
@@ -326,10 +375,8 @@ fn invocation_inverse(
     };
     if row.scope != origin.scope
         || row.project_path.is_some()
-        || saved["invocation_files"] != true
         || saved["path"] != inverse["path"]
         || inverse["op"] != "restore_backup"
-        || inverse["invocation_files"] != true
         || !inverse["pre_fingerprint"].is_string()
         || !inverse["post_fingerprint"].is_string()
         || !inverse.as_object().is_some_and(|obj| {
@@ -347,40 +394,39 @@ fn invocation_inverse(
     {
         return Ok(false);
     }
-    let policy = Path::new("agents/openai.yaml");
-    let dir = if path.ends_with(policy) {
-        path.parent().and_then(Path::parent)
-    } else if path.ends_with("SKILL.md") && pre.is_some() && post.is_some() {
-        path.parent()
-    } else {
-        None
-    };
-    let Some(dir) = dir.filter(|dir| original_global_copy(rt, origin, dir)) else {
-        return Ok(false);
-    };
-    if !rt
-        .ports
-        .fs
-        .symlink_metadata(&dir.join("SKILL.md"))
-        .is_ok_and(|f| f.kind == FileKind::File)
-    {
-        return Ok(false);
-    }
     let secondary = crate::events::parse_restore_secondary_post(inverse);
-    let yaml = dir.join(policy);
-    for edit in [saved, inverse] {
-        match edit.get("secondary_post") {
-            None if secondary.is_empty() => {}
-            Some(entries) if path.ends_with("SKILL.md") && secondary.len() == 1 => {
-                let Some([entry]) = entries.as_array().map(Vec::as_slice) else {
-                    return Ok(false);
-                };
-                if entry["path"].as_str().map(Path::new) != Some(&yaml) {
-                    return Ok(false);
-                }
-            }
-            _ => return Ok(false),
+    if origin.kind() == Some(EventKind::ListingSettingChange) {
+        let key = &origin.skill.0;
+        let before = &saved["pre_fingerprint"];
+        let after = &saved["post_fingerprint"];
+        let pair = (&inverse["pre_fingerprint"], &inverse["post_fingerprint"]);
+        if origin.payload["setting"] != *key
+            || origin.scope.is_some()
+            || origin.project_path.is_some()
+            || origin.harness != Some(crate::listing_setting_edit::client(key)?)
+            || row.harness != origin.harness
+            || saved["op"] != "restore_backup"
+            || after == "absent"
+            || inverse.get("invocation_files").is_some()
+            || inverse.get("secondary_post").is_some()
+            || before == after
+            || (pair != (before, after) && pair != (after, before))
+            || crate::listing_setting_edit::editable_path(rt, &path).is_none()
+            || crate::listing_visibility::chezmoi_source(rt, &path).is_some()
+            || crate::listing_visibility::listing_setting_file(rt, None, key)? != path
+        {
+            return Ok(false);
         }
+    } else if !invocation_files(
+        rt,
+        origin,
+        saved,
+        inverse,
+        &path,
+        pre.is_some() && post.is_some(),
+        secondary.len(),
+    ) {
+        return Ok(false);
     }
     let manifest = store.read_manifest(backup)?;
     if manifest.entries.len() != secondary.len() + 1 {
@@ -397,7 +443,7 @@ fn invocation_inverse(
             return Ok(false);
         };
         if (expected != "absent" && Fingerprint::parse(expected).is_err())
-            || super::bind_invocation_file(rt, file).is_err()
+            || crate::ports::confine_recorded_file(&rt.scope, rt.ports.fs.as_ref(), file).is_err()
             || entry.fingerprint.is_none() != entry.relative.is_empty()
             || (file == &path
                 && entry.fingerprint.as_ref().map(Fingerprint::bare_hex) != pre.as_deref())
@@ -472,10 +518,17 @@ pub fn previous_history_refusal(
     if origin.status != EventStatus::Done || origin.skill != row.skill {
         return Ok(Some(READ_ONLY));
     }
-    if origin.kind() == Some(EventKind::InvocationChange) {
-        if !matches!(invocation_inverse(rt, previous, &origin, row), Ok(true)) {
+    if matches!(
+        origin.kind(),
+        Some(EventKind::InvocationChange | EventKind::ListingSettingChange)
+    ) {
+        if !matches!(file_inverse(rt, previous, &origin, row), Ok(true)) {
             return Ok(Some(
-                "The original invocation files or their backups could not be verified.",
+                if origin.kind() == Some(EventKind::ListingSettingChange) {
+                    "The settings file changed or its original location or backup could not be verified."
+                } else {
+                    "The original invocation files or their backups could not be verified."
+                },
             ));
         }
     } else if origin.kind() == Some(EventKind::ReviewDateChange) {
@@ -588,7 +641,14 @@ pub fn previous_history_refusal(
             if !active && newer.id == row.id {
                 return Ok((!cancelled.is_empty()).then_some(NEWER));
             }
-            if newer.skill != row.skill && !also.contains(&row.skill) {
+            // Both Claude settings share one file. A later change to either
+            // owns it, even when a later save happens to put back the same bytes.
+            let same_settings = origin.kind() == Some(EventKind::ListingSettingChange)
+                && newer
+                    .inverse
+                    .as_ref()
+                    .is_some_and(|edit| edit["path"] == inverse["path"]);
+            if !same_settings && newer.skill != row.skill && !also.contains(&row.skill) {
                 continue;
             }
             // A failed Add can have put everything back. A pending or
