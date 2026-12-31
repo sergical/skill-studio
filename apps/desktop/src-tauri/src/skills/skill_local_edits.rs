@@ -60,6 +60,7 @@ fn not_checked(rt: &Runtime, folder: Option<PathBuf>) -> LocalEditsDto {
 /// when the folders could not be compared at all.
 #[tauri::command]
 pub async fn skill_local_edits(
+    allowed_owners: Option<Vec<String>>,
     trace: crate::timing_log::IpcTrace,
     targets: Vec<LifecycleTarget>,
     app: tauri::AppHandle,
@@ -87,6 +88,17 @@ pub async fn skill_local_edits(
                             eprintln!("[local-edits] target not resolved: {e}");
                             not_checked(&rt, None)
                         })?;
+                let approved = deployment
+                    .owner_id
+                    .as_ref()
+                    .is_some_and(|id| allowed_owners.as_ref().is_some_and(|ids| ids.contains(id)));
+                let listed = skill.update_owners.iter().any(|update| {
+                    Some(&update.owner_id) == deployment.owner_id.as_ref()
+                        && update.reported_source.is_some()
+                });
+                if listed && !approved {
+                    return Err(not_checked(&rt, None));
+                }
                 super::commands::build_update_request(&app_data, &snapshot, &skill, &deployment)
                     .map_err(|_| not_checked(&rt, Some(deployment.path.into())))
             })

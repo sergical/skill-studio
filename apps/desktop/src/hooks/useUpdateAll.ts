@@ -20,6 +20,7 @@ import {
   namedEditLosses,
   partitionForkableSkills,
   recordCheckedFolders,
+  skipReportedUpdates,
   updateCopyKeys,
   withUpdateCopies,
 } from "../lib/skill-lifecycle-target";
@@ -50,6 +51,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
   const runUpdateAll = async (
     targets: readonly InstalledSkill[],
     checkedFolders: ExpectedFolder[],
+    reported: ReturnType<typeof skipReportedUpdates>["reported"],
     forkNames?: ReadonlySet<string>,
     skippedNames: ReadonlySet<string> = new Set(),
   ) => {
@@ -67,18 +69,22 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
       releaseSkills(names);
       return;
     }
-    const updated = new Set(tally.updated);
-    settleSkills(tally.updated, "Updated");
+    const updated = new Set(tally.updated.filter((name) => !reported.names.has(name)));
+    settleSkills([...updated], "Updated");
     releaseSkills(names.filter((name) => !updated.has(name)));
     const conflictNote = conflictedSkillsNote(tally.conflicted ?? []);
     addToast({
-      type: tally.failures > 0 || conflictNote || tally.stopped ? "warning" : "success",
+      type:
+        reported.message || tally.failures > 0 || conflictNote || tally.stopped
+          ? "warning"
+          : "success",
       title: updateAllTitle(tally),
       message:
         [
           updateAllFailureMessage(tally),
           conflictNote,
           skippedNames.size > 0 ? `Skipped ${[...skippedNames].join(", ")}` : null,
+          reported.message,
         ]
           .filter(Boolean)
           .join(". ") || undefined,
@@ -105,11 +111,21 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
    * `confirmedFolders` are the folders as the dialog's own check saw them, when one was confirmed.
    */
   const checkAndRun = async (
-    batch: InstalledSkill[],
+    candidates: InstalledSkill[],
     approved: ReadonlySet<string>,
     choice: { fork?: ReadonlySet<string>; skip?: ReadonlySet<string> } = {},
     confirmedFolders?: ExpectedFolder[],
   ) => {
+    const { batch, reported } = skipReportedUpdates(candidates);
+    if (batch.length === 0) {
+      if (reported.message)
+        addToast({
+          type: "warning",
+          title: "Source reported for malware",
+          message: reported.message,
+        });
+      return;
+    }
     setIsCheckingEdits(true);
     const checked = recordCheckedFolders(skillLocalEdits);
     const edited = await editedUpdateCopies(batch, checked.check).catch(editCheckFailed);
@@ -124,7 +140,7 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
     }
     if ([...edited].some((key) => !approved.has(key))) {
       setPrompt({
-        copies: updateCopyKeys(batch),
+        copies: updateCopyKeys(candidates),
         edited,
         skills: batch.filter((skill) =>
           [...updateCopyKeys([skill])].some((key) => edited.has(key)),
@@ -134,7 +150,13 @@ export function useUpdateAll(updates: readonly InstalledSkill[]) {
       });
       return;
     }
-    await runUpdateAll(batch, confirmedFolders ?? checked.folders(), choice.fork, choice.skip);
+    await runUpdateAll(
+      batch,
+      confirmedFolders ?? checked.folders(),
+      reported,
+      choice.fork,
+      choice.skip,
+    );
   };
 
   const start = () => checkAndRun([...updates], new Set());

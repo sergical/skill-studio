@@ -1708,6 +1708,16 @@ pub fn pull_upstream(
     ctx: &OpContext,
     request: &PullUpstreamRequest,
 ) -> Result<PullResult, CoreError> {
+    pull_upstream_with_approval(rt, ctx, request, false)
+}
+
+/// Only a single confirmed pull or an explicitly allowed update can fetch a reported upstream.
+pub fn pull_upstream_with_approval(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &PullUpstreamRequest,
+    allow_reported_source: bool,
+) -> Result<PullResult, CoreError> {
     let PullUpstreamRequest {
         fork: req,
         keep_mine,
@@ -1715,6 +1725,14 @@ pub fn pull_upstream(
     rt.run(Operation::PullUpstream, ctx, || {
         let mut session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill))?;
         let mut target = recorded_fork(rt, ctx, &session, req)?;
+        if !allow_reported_source
+            && crate::reported_sources::reported_upstream(
+                &target.record.origin_source,
+                Some(&target.record.repo),
+            )
+        {
+            return Err(crate::reported_sources::update_refused(true));
+        }
         let original = save_base(rt, ctx, &session, &req.skill.0, &mut target)?;
         let fs = rt.ports.fs.as_ref();
         let paths = [target.live.clone(), target.base.clone()];

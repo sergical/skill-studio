@@ -60,6 +60,7 @@ interface BulkSkipped {
 }
 
 export interface BulkPlan {
+  reported?: { message: string; names: ReadonlySet<string> };
   applicable: InstalledSkill[];
   skipped: BulkSkipped[];
 }
@@ -399,6 +400,7 @@ export function withoutRunningRows(plan: BulkPlan, held: ReadonlySet<string>): B
   const running = plan.applicable.filter((skill) => !held.has(skill.name));
   if (running.length === 0) return plan;
   return {
+    ...plan,
     applicable: plan.applicable.filter((skill) => held.has(skill.name)),
     skipped: [...plan.skipped, ...running.map((skill) => ({ skill, reason: "still running" }))],
   };
@@ -472,7 +474,9 @@ export function bulkActionToast(
       ? skillCount(total)
       : `${changed} of ${skillCount(total)}`;
   const title = [`${pastTitle(action)} ${subject}`, ...parts].join(" · ");
-  const conflictNote = conflictedSkillsNote(result.conflicted ?? []);
+  const conflictNote = [conflictedSkillsNote(result.conflicted ?? []), plan.reported?.message]
+    .filter(Boolean)
+    .join(" ");
   const handOver = forkConflictHandOver(result.conflicted);
   if (result.failed.length === 0) {
     return conflictNote

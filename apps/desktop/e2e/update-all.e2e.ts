@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { catchClipboard, copiedText, openApp, openSkillPage } from "./app-harness";
+import { cancelNextAsk, catchClipboard, copiedText, openApp, openSkillPage } from "./app-harness";
 import type { Locator, Page } from "@playwright/test";
 import { scannerOwnerId, withScannerIdentity } from "../src/dev/harness/scanned-deployment";
 import { HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
@@ -513,4 +513,39 @@ test("a fork whose edits overlap upstream's stays outdated after a bulk and a ro
   await expect.poll(() => copiedText(page)).toContain(`chezmoi add`);
   await backHome(page);
   await expect.poll(() => updatesOnHome(page)).toBe(shown - 2);
+});
+
+test("Update all leaves a reported skill for the person to approve on its page", async ({
+  page,
+}) => {
+  await openUpdatesFromHome(page);
+  const name = await page.evaluate(async () => {
+    const harness = window.__harness!;
+    const skill = harness
+      .snapshot()
+      .skills.find(
+        (item) => item.source_kind === "skills-sh" && item.update_owner_ids.length === 1,
+      )!;
+    await harness.updateSkill(skill.name, (item) => ({
+      ...item,
+      update_owners: item.update_owners.map((owner) => ({
+        ...owner,
+        reported_source:
+          "This update would fetch code from a source on the list of sources reported for malware.",
+      })),
+    }));
+    return skill.name;
+  });
+  await grid(page).getByRole("button", { name: "Update all" }).click();
+  await expect(rowUpdateButtons(page)).toHaveCount(1);
+  await backHome(page);
+  await expect.poll(() => updatesOnHome(page)).toBe(1);
+  await openSkillPage(page, name);
+  const update = page.getByRole("button", { name: "Update", exact: true });
+  await cancelNextAsk(page);
+  await update.click();
+  await expect.poll(() => page.evaluate(() => window.__harness!.asked().length)).toBe(1);
+  await expect(update).toBeEnabled();
+  await update.click();
+  await expect(update).toHaveCount(0);
 });

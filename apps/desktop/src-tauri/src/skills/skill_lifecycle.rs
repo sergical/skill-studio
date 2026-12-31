@@ -377,6 +377,7 @@ mod tests {
     fn dep(id: &str, name: &str, path: &str, scope: &str, dest: SkillDestination) -> Deployment {
         Deployment {
             id: id.to_string(),
+            reported_source: false,
             destination: dest,
             owner_kind: LifecycleOwnerKind::SkillsSh,
             owner_id: Some(format!("owner:v1/{scope}/{name}")),

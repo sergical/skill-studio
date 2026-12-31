@@ -184,6 +184,7 @@ fn deployment_from_core(dto: &DeploymentDto) -> Deployment {
         });
     Deployment {
         id: dto.id.as_str().to_string(),
+        reported_source: dto.reported_source,
         destination: destination_from_core(dto.destination),
         owner_kind: owner_kind_from_core(dto.owner_kind),
         owner_id: dto.owner_id.as_ref().map(|id| id.as_str().to_string()),

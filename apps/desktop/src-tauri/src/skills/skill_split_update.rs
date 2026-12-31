@@ -22,7 +22,11 @@ use super::skill_install::gather_copy_files;
 
 /// The source of `name` as `npx skills` recorded it. A split leaves that
 /// lock row alone, so it still names where the copies came from.
-fn source_from_lock(home: &Path, name: &str) -> Result<ParsedSkillSource, String> {
+fn source_from_lock(
+    home: &Path,
+    name: &str,
+    allowed: bool,
+) -> Result<ParsedSkillSource, crate::timing_log::CommandError> {
     let fs = skill_studio_host::RealFs::new();
     let lock = lock_file::read_lock_file(&fs, &skill_studio_host::global_lock_file_path(home))
         .map_err(|e| e.to_string())?;
@@ -30,10 +34,14 @@ fn source_from_lock(home: &Path, name: &str) -> Result<ParsedSkillSource, String
         .skills
         .get(name)
         .ok_or_else(|| format!("`{name}` has no source on record, so it cannot be updated"))?;
+    if !allowed && skill_studio_core::reported_sources::reported(&entry.source) {
+        return Err(skill_studio_core::reported_sources::update_refused(true).into());
+    }
     if entry.source_type != "github" {
         return Err(format!(
             "`{name}` is not hosted on GitHub; only GitHub sources can update split copies"
-        ));
+        )
+        .into());
     }
     let repo = skill_studio_core::dotagents_ledger::github_repo_from_source(&entry.source)
         .ok_or_else(|| format!("Could not determine {name}'s GitHub repo from its source"))?;
@@ -72,13 +80,14 @@ pub(crate) fn check_split_deployment(
 pub(crate) fn update_split_skill(
     rt: &Runtime,
     ctx: &OpContext,
-    home: &Path,
     name: &str,
+    allowed: bool,
     fetch: &dyn UpstreamFetch,
     lookup: &dyn CommitLookup,
     tree: &dyn TreeLookup,
 ) -> Result<SplitCopiesOutcome, crate::timing_log::CommandError> {
-    let source = source_from_lock(home, name)?;
+    let home = &rt.scope.home.lexical;
+    let source = source_from_lock(home, name, allowed)?;
     // Read before the files, so a commit that lands in between leaves the
     // update offered again rather than hidden.
     let lock_folder_hash = {
@@ -259,12 +268,32 @@ mod tests {
         std::fs::create_dir_all(parked.parent().unwrap()).unwrap();
         std::fs::rename(home.join(".codex/skills/gamma"), &parked).unwrap();
         let fetch = FixtureFetch(Default::default());
+        let lock = home.join(".agents/.skill-lock.json");
+        let original = std::fs::read_to_string(&lock).unwrap();
+        std::fs::write(
+            &lock,
+            original.replace("acme/skills", "reported-source.example/skills"),
+        )
+        .unwrap();
+        let refusal = update_split_skill(
+            &rt,
+            &ctx(),
+            "gamma",
+            false,
+            &fetch,
+            &FixtureLookup,
+            &FixtureTree,
+        )
+        .unwrap_err();
+        assert_eq!(refusal.code, Some(ErrorCode::ReportedSource));
+        assert_eq!(fetch.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        std::fs::write(&lock, original).unwrap();
 
         let outcome = update_split_skill(
             &rt,
             &ctx(),
-            home,
             "gamma",
+            false,
             &fetch,
             &FixtureLookup,
             &FixtureTree,
@@ -299,8 +328,8 @@ mod tests {
         let outcome = update_split_skill(
             &rt,
             &ctx(),
-            home,
             "gamma",
+            false,
             &FixtureFetch(Default::default()),
             &FixtureLookup,
             &FixtureTree,

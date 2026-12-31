@@ -716,6 +716,29 @@ function updateCopiesOf(skill: UpdateCopyView): OwnerUpdateInfo[] {
   );
 }
 
+/** Leave other owners of the same skill in the batch. */
+export function skipReportedUpdates(skills: readonly InstalledSkill[]) {
+  const skipped = new Map<string, Set<string>>();
+  const keys = updateCopyKeys(skills);
+  for (const skill of skills) {
+    for (const owner of updateCopiesOf(skill)) {
+      if (!owner.reported_source) continue;
+      keys.delete(updateCopyKey(skill.name, owner));
+      const names = skipped.get(owner.reported_source) ?? new Set<string>();
+      names.add(skill.name);
+      skipped.set(owner.reported_source, names);
+    }
+  }
+  const message = [...skipped]
+    .map(([why, names]) => "Skipped " + [...names].join(", ") + ". " + why)
+    .join(" ");
+  const names = new Set([...skipped.values()].flatMap((group) => [...group]));
+  return {
+    batch: skipped.size ? withUpdateCopies(skills, keys) : [...skills],
+    reported: { message, names },
+  };
+}
+
 /** Every copy of every skill in `skills` that has an update, by `updateCopyKey`. */
 export function updateCopyKeys(skills: readonly UpdateCopyView[]): Set<string> {
   return new Set(
