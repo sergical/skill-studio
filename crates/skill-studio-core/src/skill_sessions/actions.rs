@@ -339,20 +339,17 @@ fn gh_create(command: &str) -> bool {
     let command = command.trim();
     let mut lines = command.lines();
     let first = lines.next().unwrap_or_default();
+    let without_body;
     let command = if let Some((_, delimiter)) = first.split_once("<<") {
         let marker = delimiter.trim().trim_matches(['\'', '"']);
         if marker.is_empty() || !lines.any(|line| line == marker) {
             return false;
         }
-        if first.contains("$(cat")
-            && !matches!(lines.next().map(str::trim), Some(")\"" | ")\" 2>&1"))
-        {
-            return false;
-        }
-        if lines.next().is_some() {
-            return false;
-        }
-        first
+        without_body = std::iter::once(first)
+            .chain(lines)
+            .collect::<Vec<_>>()
+            .join("\n");
+        without_body.as_str()
     } else {
         command
     };
