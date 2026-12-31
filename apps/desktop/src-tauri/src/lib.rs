@@ -555,6 +555,7 @@ pub fn run() {
             skills::commands::update_plugin,
             // Event store: History and per-harness materialize disable
             skills::event_commands::list_skill_events,
+            skills::event_commands::reveal_skill_backup,
             skills::event_commands::restore_skill_event,
             skills::event_commands::restore_skill_events,
             skills::event_commands::materialize_harness_root,

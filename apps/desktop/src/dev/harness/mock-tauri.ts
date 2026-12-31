@@ -1452,6 +1452,7 @@ export function installMockTauri(
           return undefined;
         case "open_listing_setting":
         case "open_skill_path":
+        case "reveal_skill_backup":
           return undefined;
         case "unfork_skill": {
           const name = skillNameForTarget(forkTarget.parse(payload.target));

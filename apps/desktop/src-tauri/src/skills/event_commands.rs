@@ -95,23 +95,46 @@ fn locked_store(
     Ok(guard)
 }
 
-/// `backup_dir` is written by both stores as the same relative shape
-/// (`"backups/<id>"`), but resolved under different roots - the desktop's
-/// `app_data` and the core's `<data_root>/history` - and a row's `kind`
-/// alone cannot say which side wrote it (`repair_skill_frontmatter` has
-/// live writers on both sides). Probing which root actually has the
-/// manifest is the only reliable way to tell; `app_data` is checked first
-/// since it is the common case (most backup-bearing kinds are desktop-only).
-/// Returns `None` (as `backup_path`/dispatch-to-core fallback) when neither
-/// root has the manifest, e.g. a stale or hand-edited row.
-fn backup_root_for(app_data: &Path, data_root: &Path, backup_dir: &str) -> Option<PathBuf> {
-    let desktop_root = app_data.join(backup_dir);
-    if desktop_root.join("manifest.json").exists() {
-        return Some(desktop_root);
+/// The shared store and the original desktop writer both record
+/// `backups/<id>`. Only consider a real folder with a regular manifest
+/// under this history or the desktop's own app data.
+fn backup_path_for(
+    store: &dyn HistoryStore,
+    row: &EventRecord,
+    history: &Path,
+    app_data: &Path,
+) -> Option<String> {
+    let relative = row.backup_dir.as_deref()?;
+    let id = relative.strip_prefix("backups/")?;
+    if Path::new(id).file_name()? != id {
+        return None;
     }
-    let core_root = data_root.join("history").join(backup_dir);
-    if core_root.join("manifest.json").exists() {
-        return Some(core_root);
+    // A retried Restore can keep the first attempt's backup for Redo.
+    if id != row.id.0 {
+        let target = row.payload["target_event"].as_str()?;
+        let first = store.get(&EventId(id.to_owned())).ok()??;
+        if row.kind != "restore"
+            || first.kind != "restore"
+            || first.payload["target_event"] != target
+            || first.backup_dir != row.backup_dir
+        {
+            return None;
+        }
+    }
+    for root in [history, app_data] {
+        let folder = root.join(relative);
+        if root
+            .join("backups")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_dir())
+            && folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+            && folder
+                .join("manifest.json")
+                .symlink_metadata()
+                .is_ok_and(|m| m.is_file())
+        {
+            return folder.into_os_string().into_string().ok();
+        }
     }
     None
 }
@@ -232,7 +255,7 @@ pub fn activity_at(
                     &row,
                 )?;
                 let ts = row.ts;
-                let mut event = event_summary(row);
+                let mut event = event_summary(row, previous, folder, app_data);
                 event.restore_unavailable_reason = reason.map(str::to_owned);
                 event.restorable = reason.is_none();
                 if event.restorable {
@@ -281,12 +304,6 @@ fn project_event(
         .ok()
     };
     let restorable = capability == RestoreCapability::Yes && !is_agent_config_event(store, &row);
-    let backup_path = row.backup_dir.as_ref().map(|dir| {
-        backup_root_for(app_data, data_root, dir)
-            .unwrap_or_else(|| app_data.join(dir))
-            .to_string_lossy()
-            .into_owned()
-    });
     let force_restorable = restorable
         && !matches!(
             row.kind.as_str(),
@@ -323,7 +340,7 @@ fn project_event(
         }
         _ => None,
     };
-    let mut event = event_summary(row);
+    let mut event = event_summary(row, store, &scope.history_root, app_data);
     event.drift = drift;
     event.restorable = restorable;
     event.force_restorable = force_restorable;
@@ -331,12 +348,17 @@ fn project_event(
     if let RestoreCapability::Reverted { by } = capability {
         event.reverted_by = Some(by.0);
     }
-    event.backup_path = backup_path;
     event
 }
 
-fn event_summary(row: EventRecord) -> SkillEventDto {
+fn event_summary(
+    row: EventRecord,
+    store: &dyn HistoryStore,
+    history: &Path,
+    app_data: &Path,
+) -> SkillEventDto {
     SkillEventDto {
+        backup_path: backup_path_for(store, &row, history, app_data),
         drift: None,
         method: row
             .payload
@@ -363,7 +385,6 @@ fn event_summary(row: EventRecord) -> SkillEventDto {
         force_restorable: false,
         restore_unavailable_reason: None,
         reverted_by: row.reverted_by.map(|id| id.0),
-        backup_path: None,
     }
 }
 
@@ -396,6 +417,55 @@ fn app_data_after_recovery(state: &EventStoreState) -> Result<PathBuf, String> {
     let guard = locked_store(state)?;
     let store = guard.as_ref().ok_or("Event store is unavailable")?;
     Ok(store.app_data.clone())
+}
+
+/// Look up the row again at click time. As in Activity, a current row
+/// shadows an older row with the same ID even when its backup is gone.
+pub fn reveal_skill_backup_at(
+    home: &Path,
+    data_root: &Path,
+    app_data: &Path,
+    event_id: String,
+) -> Result<(), String> {
+    let id = EventId(event_id);
+    let previous = previous_root(home, data_root);
+    for root in std::iter::once(data_root).chain(previous.as_deref()) {
+        let rt = super::core_runtime::build_runtime_for_projects_at(home, root, Vec::new(), &[])?;
+        let Some(store) = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadIfExists)
+            .map_err(|e| e.message)?
+        else {
+            continue;
+        };
+        if let Some(row) = store.get(&id).map_err(|e| e.message)? {
+            let path = backup_path_for(store.as_ref(), &row, &rt.scope.history_root, app_data)
+                .ok_or("This backup is no longer available.")?;
+            return super::commands::open_in_finder_or_editor(&path, "reveal");
+        }
+    }
+    Err("This change is no longer in Activity.".into())
+}
+
+#[tauri::command]
+pub async fn reveal_skill_backup(
+    trace: crate::timing_log::IpcTrace,
+    event_id: String,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
+    let timing_app = app.clone();
+    crate::timing_log::time_command_blocking(&timing_app, trace, "reveal_skill_backup", move || {
+        let app_data = app_data_after_recovery(&app.state::<EventStoreState>())?;
+        let home = dirs::home_dir().ok_or("Could not find home directory")?;
+        reveal_skill_backup_at(
+            &home,
+            &super::core_runtime::data_root(),
+            &app_data,
+            event_id,
+        )
+    })
+    .await
 }
 
 /// Only the automatically discovered default can be a second owner.
