@@ -362,7 +362,8 @@ pub fn history_answer(
         )));
     }
     let _lease = skill_studio_core::ports::acquire_shared(rt.ports.leases.as_ref(), &rt.scope)?;
-    let mut after = cursor.map(|c| EventId(c.to_owned()));
+    let mut page_start = cursor.map(|c| EventId(c.to_owned()));
+    let mut after = page_start.clone();
     let mut events = Vec::new();
     let mut more = false;
     let limit = request
@@ -370,41 +371,39 @@ pub fn history_answer(
         .filter(|n| *n > 0)
         .unwrap_or(HISTORY_PAGE_ROWS)
         .min(HISTORY_PAGE_ROWS);
-    // Skip newer changes in large batches without opening their files.
-    // At the window, check only the requested rows and one lookahead.
-    let mut seeking = until.is_some();
-    'read: loop {
-        let batch_rows = if seeking { HISTORY_PAGE_ROWS } else { limit } + 1;
-        let batch = skill_studio_core::ops::list_events(
+    let list = |after, rows, check_drift| {
+        skill_studio_core::ops::list_events(
             rt,
             ctx,
             &ListEventsRequest {
                 skill: request.skill.clone().map(SkillName),
-                limit: u32::try_from(batch_rows).unwrap_or(u32::MAX),
-                after: after.clone(),
-                check_drift: request.check_drift && !seeking,
+                limit: u32::try_from(rows).unwrap_or(u32::MAX),
+                after,
+                check_drift,
             },
-        )?;
+        )
+    };
+    let batch_rows = if until.is_some() {
+        HISTORY_PAGE_ROWS
+    } else {
+        limit
+    } + 1;
+    'read: loop {
+        let batch = list(after, batch_rows, false)?;
         let full_batch = batch.len() == batch_rows;
+        after = batch.last().map(|event| event.id.clone());
         for event in batch {
             if until.is_some_and(|until| event.ts >= until) {
-                after = Some(event.id);
+                page_start = Some(event.id);
                 continue;
             }
             if event.ts < since {
                 break 'read;
             }
-            if seeking {
-                seeking = false;
-                if request.check_drift {
-                    continue 'read;
-                }
-            }
             if events.len() == limit {
                 more = true;
                 break 'read;
             }
-            after = Some(event.id.clone());
             events.push(event);
         }
         if !full_batch {
@@ -415,28 +414,27 @@ pub fn history_answer(
     let full = request.detail == AnswerDetail::Full;
     let changes = events
         .into_iter()
-        .map(|event| {
-            let change = HistoryChange {
-                at: event.ts,
-                kind: event.kind,
-                skill: event.skill.0,
-                agent: event.harness.as_ref().map(ToString::to_string),
-                r#where: match (event.scope.as_deref(), &event.project_path) {
-                    (_, Some(project)) => Some(format!("project:{}", names.project_label(project))),
-                    (Some("global"), None) => Some("global".to_owned()),
-                    _ => None,
-                },
-                status: (event.status != "done").then_some(event.status),
-                undo: (event.restore == skill_studio_core::dto::RestoreCapability::Yes)
-                    .then(|| event.id.0.clone()),
-                drift: request.check_drift.then_some(event.drift),
-                id: full.then(|| event.id.clone()),
-                restore: full.then_some(event.restore),
-                scope: event.scope.filter(|_| full),
-                project_path: event.project_path.filter(|_| full),
-                backup_dir: event.backup_dir.filter(|_| full),
-            };
-            (event.id, change)
+        .map(|event| HistoryChange {
+            at: event.ts,
+            kind: event.kind,
+            skill: event.skill.0,
+            agent: event.harness.as_ref().map(ToString::to_string),
+            r#where: match (event.scope.as_deref(), &event.project_path) {
+                (_, Some(project)) => Some(format!("project:{}", names.project_label(project))),
+                (Some("global"), None) => Some("global".to_owned()),
+                _ => None,
+            },
+            status: (event.status != "done").then_some(event.status),
+            undo: (event.restore == skill_studio_core::dto::RestoreCapability::Yes)
+                .then(|| event.id.0.clone()),
+            // Unchecked is the longest drift value. Reserve its bytes before checking files.
+            drift: request.check_drift.then_some(event.drift),
+            id: full.then(|| event.id.clone()),
+            cursor: event.id.0,
+            restore: full.then_some(event.restore),
+            scope: event.scope.filter(|_| full),
+            project_path: event.project_path.filter(|_| full),
+            backup_dir: event.backup_dir.filter(|_| full),
         })
         .collect();
     let mut notes = Vec::new();
@@ -462,15 +460,18 @@ pub fn history_answer(
             Vec::new()
         }
     };
-    Ok(build_history(
-        since,
-        until,
-        changes,
-        more,
-        interrupted,
-        request,
-        notes,
-    ))
+    let mut answer = build_history(since, until, changes, more, interrupted, request, notes);
+    // File checks can be expensive. Restrict them to the rows on this page
+    // after applying both dates, the row limit and the byte budget.
+    if request.check_drift && !answer.changes.is_empty() {
+        let checked = list(page_start, answer.changes.len(), true)?;
+        for (change, event) in answer.changes.iter_mut().zip(checked) {
+            if change.cursor == event.id.0 {
+                change.drift = Some(event.drift);
+            }
+        }
+    }
+    Ok(answer)
 }
 
 /// The `packs` answer from local files.

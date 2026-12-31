@@ -114,6 +114,10 @@ pub struct HistoryChange {
     /// Whether files changed since this event. Only checked on request.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub drift: Option<DriftState>,
+    /// Position and drift lookup key, even for a compact row without Undo.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub cursor: String,
     /// Full detail identifies even changes that cannot be undone.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
@@ -153,12 +157,12 @@ pub struct InterruptedChange {
 /// Room kept for `untrusted`, `page` and `notes` when fitting rows.
 const RESERVE_BYTES: usize = 384;
 
-/// Fit the requested rows to the byte budget. Keep their cursor IDs
-/// separate since a compact row may have neither an ID nor an Undo handle.
+/// Fit the newest changes to the byte budget. The caller applies the row
+/// limit and sets `more` if older changes remain in the requested window.
 pub fn build_history(
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
-    changes: Vec<(EventId, HistoryChange)>,
+    changes: Vec<HistoryChange>,
     more: bool,
     interrupted: Vec<InterruptedChange>,
     request: &HistoryRequest,
@@ -176,21 +180,19 @@ pub fn build_history(
     let budget = request.detail.budget_bytes().saturating_sub(RESERVE_BYTES);
     let mut size = serde_json::to_string(&answer).map_or(0, |text| text.len());
     let total = changes.len();
-    let mut last_id = None;
-    for (id, change) in changes {
+    for change in changes {
         let row = serde_json::to_string(&change).map_or(0, |text| text.len()) + 1;
         if size + row > budget && !answer.changes.is_empty() {
             break;
         }
         size += row;
-        last_id = Some(id);
         answer.changes.push(change);
     }
     if more || answer.changes.len() < total {
-        if let Some(last) = last_id {
+        if let Some(last) = answer.changes.last() {
             answer.page = Some(HistoryPage {
                 returned: answer.changes.len(),
-                next: last.0,
+                next: last.cursor.clone(),
             });
         }
     }
