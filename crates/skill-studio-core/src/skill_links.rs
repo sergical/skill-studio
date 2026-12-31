@@ -431,6 +431,144 @@ fn instruction_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
     })
 }
 
+/// An instruction that names a file under a home folder. Keep only the
+/// line and, for a shared skill, the name needed for an inventory lookup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomePath {
+    pub(crate) line: usize,
+    pub(crate) shared_skill: Option<String>,
+}
+
+/// Only direct instructions in SKILL.md count. Reference pages often
+/// document example paths. Never resolve a path supplied by the author.
+pub(crate) fn home_paths(text: &str, home: &crate::scope::PhysicalRoot) -> Vec<HomePath> {
+    if !["/Users/", "/home/", ":\\", "/.agents/skills/"]
+        .iter()
+        .any(|prefix| memchr::memmem::find(text.as_bytes(), prefix.as_bytes()).is_some())
+    {
+        return Vec::new();
+    }
+    instruction_lines(text)
+        .filter_map(|(index, raw)| {
+            let path = required_path(raw)?.replace('\\', "/");
+            let target = std::path::Path::new(&path);
+            let local = target
+                .strip_prefix("~")
+                .or_else(|_| target.strip_prefix(&home.lexical))
+                .or_else(|_| target.strip_prefix(&home.canonical));
+            let shared_skill = if let Ok(relative) = local {
+                // Only the shared skill directory can be checked from our
+                // inventory. Nothing else under this home is judged.
+                let name = relative
+                    .strip_prefix(crate::identity::UNIVERSAL_ROOT_RELATIVE)
+                    .ok()?
+                    .to_str()?
+                    .strip_suffix("/SKILL.md")?;
+                if !is_skill_name(name) {
+                    return None;
+                }
+                Some(name.to_owned())
+            } else {
+                if !foreign_path(&path) {
+                    return None;
+                }
+                None
+            };
+            Some(HomePath {
+                line: index + 1,
+                shared_skill,
+            })
+        })
+        .take(16)
+        .collect()
+}
+
+fn required_path(raw: &str) -> Option<&str> {
+    let line = raw.trim_start_matches(|c: char| {
+        c.is_whitespace() || c.is_ascii_digit() || "-.*)".contains(c)
+    });
+    let (verb, arg) = line
+        .trim_start_matches('`')
+        .split_once(char::is_whitespace)?;
+    let command = verb.eq_ignore_ascii_case("run") || verb.eq_ignore_ascii_case("execute");
+    if !command
+        && !["read", "open", "load", "source", "cat"]
+            .iter()
+            .any(|v| verb.eq_ignore_ascii_case(v))
+    {
+        return None;
+    }
+    let arg = arg.trim_start();
+    let lower = arg.to_ascii_lowercase();
+    if OPTIONAL.iter().any(|word| lower.contains(word)) {
+        return None;
+    }
+    let (arg, quoted) = match arg.chars().next()? {
+        quote @ ('`' | '"' | '\'') => (arg[1..].split_once(quote)?.0, true),
+        _ => (arg.split('`').next()?, false),
+    };
+    // In "Run `python3 /Users/.../report.py`" the interpreter precedes
+    // the path. Only inspect arguments of an explicit command.
+    let path = if command {
+        arg.split_whitespace()
+            .map(|word| {
+                word.trim_end_matches(['.', ',', ';'])
+                    .trim_matches(['"', '\''])
+            })
+            .find(|word| {
+                word.starts_with("/Users/")
+                    || word.starts_with("/home/")
+                    || word.starts_with("~/.agents/")
+                    || word.as_bytes().get(1) == Some(&b':')
+                    || word.contains("/.agents/skills/")
+            })?
+    } else if quoted {
+        arg
+    } else {
+        arg.split_whitespace()
+            .next()?
+            .trim_end_matches(['.', ',', ';'])
+    };
+    (!path.contains(['$', '<', '>', '{', '}', '*', '?'])).then_some(path)
+}
+
+fn foreign_path(path: &str) -> bool {
+    let rest = if let Some(drive) = path
+        .strip_prefix("C:/")
+        .or_else(|| path.strip_prefix("c:/"))
+    {
+        let Some(users) = drive.strip_prefix("Users/") else {
+            return !cfg!(windows) && !drive.is_empty();
+        };
+        users
+    } else if let Some(rest) = path
+        .strip_prefix("/Users/")
+        .or_else(|| path.strip_prefix("/home/"))
+    {
+        rest
+    } else {
+        return false;
+    };
+    let Some((user, file)) = rest.split_once('/') else {
+        return false;
+    };
+    !file.is_empty()
+        && !matches!(
+            user.to_ascii_lowercase().as_str(),
+            "" | "."
+                | ".."
+                | "..."
+                | "user"
+                | "username"
+                | "name"
+                | "alice"
+                | "example"
+                | "yourname"
+                | "me"
+                | "you"
+        )
+}
+
 /// Whether `text` says "skill tool " in any letter case: a fast test that
 /// rules out most text before the Skill tool search.
 fn names_skill_tool(text: &[u8]) -> bool {

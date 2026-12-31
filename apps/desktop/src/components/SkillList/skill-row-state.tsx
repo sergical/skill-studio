@@ -15,6 +15,7 @@ import {
   headerProblemMessages,
   hiddenCodeScripts,
   missingSkillMessages,
+  homePathWarning,
   reportedSourceWarning,
   isUnquotedColonYaml,
 } from "@skill-studio/lib";
@@ -48,6 +49,7 @@ const ISSUE_ROW_LABEL = {
   "hidden-code": "Hidden code",
   "reported-source": "Reported source",
   "missing-skill": "Missing skill",
+  "home-path": "Check path",
 } as const satisfies Record<HealthIssueKind, string>;
 
 export interface RowState {
@@ -130,6 +132,17 @@ export function rowState(skill: InstalledSkill): RowState | null {
       detail:
         missing.length === 1 ? missing[0] : `Needs ${missing.length} skills that are not installed`,
       // The fix is to install the skill it names, or to change the line: both are on its page.
+      action: null,
+    };
+  }
+
+  const pathWarning = homePathWarning(skill);
+  if (pathWarning) {
+    return {
+      kind: "violation",
+      level: "warning",
+      label: ISSUE_ROW_LABEL["home-path"],
+      detail: pathWarning,
       action: null,
     };
   }

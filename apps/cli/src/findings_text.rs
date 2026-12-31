@@ -175,6 +175,7 @@ fn issue_words(issue: &Issue) -> String {
         IssueKind::ReportedSource => {
             "from a source on the list of sources reported for malware".to_owned()
         }
+        IssueKind::HomePath => "uses a path that may not work here".to_owned(),
         IssueKind::NeedsMissingSkill => "needs a skill that is not installed".to_owned(),
         IssueKind::SpecViolation => header_words(&issue.message),
         IssueKind::LinkedRoot
@@ -233,6 +234,7 @@ fn skill_problems(diagnosis: &Diagnosis, name: &str, issues: &[&Issue], view: &V
                     .map(|entry| format!("{}, from {}", place(&entry.scope, view), entry.source)),
                 IssueKind::Drift
                 | IssueKind::ParkedCopyLeftBehind
+                | IssueKind::HomePath
                 | IssueKind::NeedsMissingSkill => Some(fold_home(&issue.message, view.home)),
                 IssueKind::HiddenCode => copy_of(diagnosis, issue).map(|copy| {
                     let script = copy.hidden_code.as_deref().unwrap_or_default();
@@ -297,6 +299,7 @@ fn next_step(kind: IssueKind, name: &str, copy: Option<&DeploymentDto>) -> Optio
             Some("Choose which copy to keep in the Skill Studio app.".to_owned())
         }
         IssueKind::NoFolder => Some("Install it again to get its folder back.".to_owned()),
+        IssueKind::HomePath => Some("Check that line and use a path that works here.".to_owned()),
         IssueKind::NeedsMissingSkill => Some(format!(
             "Install the skill it names, or change the line. Every skill it names: {}",
             command(&format!("links {name}"))

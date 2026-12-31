@@ -50,7 +50,10 @@ export function scannedSkillHealth(skill: InstalledSkill): SkillHealth {
   // fixtures, so a fixture states these problems itself.
   const problems: HealthProblem[] = skill.health.problems.filter(
     (p) =>
-      p.code === "hidden_code" || p.code === "reported_source" || p.code === "needs_missing_skill",
+      p.code === "hidden_code" ||
+      p.code === "reported_source" ||
+      p.code === "needs_missing_skill" ||
+      p.code === "home_path",
   );
 
   for (const copy of live) {

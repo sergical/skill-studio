@@ -22,6 +22,7 @@ import {
   HIDDEN_CODE_FIX,
   HIDDEN_CODE_WHAT,
   missingSkillMessages,
+  homePathWarning,
   reportedSourceWarning,
 } from "@skill-studio/lib";
 import type {
@@ -286,7 +287,7 @@ export function InstalledSkillHeader({
           </span>
         </p>
       )}
-      {missingSkillMessages(skill).map((message) => (
+      {[...missingSkillMessages(skill), homePathWarning(skill)].filter(Boolean).map((message) => (
         <p key={message} className="m-0 flex items-start gap-2 text-small text-warning">
           <AlertTriangle size={13} className="mt-1 shrink-0" aria-hidden="true" />
           <span className="min-w-0 break-words">{message}</span>

@@ -54,18 +54,18 @@ pub enum ProblemCode {
     CopiesDiffer,
     /// A parked copy sits next to a live copy in the folder it came from.
     ParkedCopyLeftBehind,
-    /// An agent reads the whole Universal folder through one root link, so
-    /// its skills cannot be turned off for it one at a time.
+    /// One Universal folder link prevents individual switches.
     LinkedRoot,
     /// A lock file lists the skill, but no folder of it was found.
     NoFolder,
-    /// A script in the skill unpacks hidden text and runs it as code, the
-    /// way malicious skills on skills.sh did. `message` is the script.
+    /// `message` names a script that runs hidden code, a malware pattern.
     HiddenCode,
     /// A copy's source is on the list of sources reported for malware.
     ReportedSource,
     /// An agent lacks a required skill.
     NeedsMissingSkill,
+    /// A path may not work here.
+    HomePath,
 }
 
 /// What to say about a skill flagged [`ProblemCode::ReportedSource`]. It
@@ -312,6 +312,24 @@ pub fn skill_health(skill: &InstalledSkillDto, catalog: &HarnessCatalog) -> Skil
             copy: Some(copy.id.clone()),
             other_copy: None,
             message: REPORTED_SOURCE_ADVICE.to_owned(),
+        });
+    }
+    // The same instruction often appears through several agent links.
+    if let Some((copy, reference)) = live
+        .iter()
+        .find_map(|copy| copy.home_paths.first().map(|reference| (copy, reference)))
+    {
+        let reason = if reference.shared_skill.is_some() {
+            "points to a skill missing from the shared folder"
+        } else {
+            "uses an absolute path that may not work here"
+        };
+        problems.push(HealthProblem {
+            level: ProblemLevel::Warning,
+            code: ProblemCode::HomePath,
+            copy: Some(copy.id.clone()),
+            other_copy: None,
+            message: format!("SKILL.md:{} {reason}.", reference.line),
         });
     }
     let readers = readers_of_copies(&live, catalog);

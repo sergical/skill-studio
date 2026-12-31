@@ -195,7 +195,7 @@ impl WatchedRoots {
             if skill
                 .deployments
                 .iter()
-                .any(|copy| rows.skill_refs.contains_key(&copy.id))
+                .any(|copy| rows.skill_refs.contains_key(&copy.id) || !copy.home_paths.is_empty())
             {
                 cache.refreshed_names.insert(name.clone());
             }

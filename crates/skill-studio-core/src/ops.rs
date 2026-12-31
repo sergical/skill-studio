@@ -851,7 +851,9 @@ impl ScanMode {
     fn skill_read(self, rt: &Runtime) -> SkillRead<'_> {
         match self {
             Self::Metadata => SkillRead::Metadata,
-            Self::Full | Self::Report => SkillRead::Folder(rt.ports.scan_memo.as_deref()),
+            Self::Full | Self::Report => {
+                SkillRead::Folder(rt.ports.scan_memo.as_deref(), &rt.scope.home)
+            }
         }
     }
 }
@@ -1130,6 +1132,7 @@ fn scan_inventory(
             message: format!("{UNREAD_SETTINGS}{}: {}.", file.path.display(), file.why),
         });
     }
+    let mut shared_targets = HashSet::new();
     for skill in skills.values_mut() {
         // An agent's setting names a skill wherever the agent reads it.
         // Its own folder got `disabled_by`; a folder it also reads, such
@@ -1165,6 +1168,12 @@ fn scan_inventory(
             copy.agent_settings.push(by);
         }
         for deployment in &mut skill.deployments {
+            shared_targets.extend(
+                deployment
+                    .home_paths
+                    .iter()
+                    .filter_map(|p| p.shared_skill.clone()),
+            );
             let is_global_universal = matches!(deployment.root.kind, RootKind::Universal)
                 && matches!(deployment.root.scope, RootScope::Global);
             if is_global_universal
@@ -1255,6 +1264,25 @@ fn scan_inventory(
         }
         op_steps.push(crate::timing::step(clock, "missing_skills", step_start));
     }
+    // A literal ~/.agents/skills/... path needs the shared folder even
+    // when an agent has a private copy. Respect deliberate parking as for
+    // other skill references. Never probe a path from skill text.
+    shared_targets.retain(|name| {
+        let shared = |root: &RootRef| {
+            matches!(root.kind, RootKind::Universal | RootKind::Parked)
+                && root.scope == RootScope::Global
+        };
+        completeness == Completeness::Complete
+            && !skipped_folders
+                .get(name)
+                .is_some_and(|roots| roots.iter().any(shared))
+            && !skills.get(name).is_some_and(|skill| {
+                skill
+                    .deployments
+                    .iter()
+                    .any(|d| shared(&d.root) && !d.symlink_is_broken)
+            })
+    });
     let library = home.join(".agents/skills");
     let skills: Vec<InstalledSkillDto> = skills
         .into_values()
@@ -1264,6 +1292,11 @@ fn scan_inventory(
             // global copy and a project copy can come from two sources, and
             // the source shown for a skill is shortened for display.
             for deployment in &mut skill.deployments {
+                deployment.home_paths.retain(|p| {
+                    p.shared_skill
+                        .as_ref()
+                        .is_none_or(|name| shared_targets.contains(name))
+                });
                 deployment.reported_source = deployment.plugin.is_none()
                     && scope_ledgers
                         .get(&deployment.root.scope)
@@ -1881,6 +1914,7 @@ fn scan_one_plugin_target(
                     hidden_code: facts.hidden_code,
                     reported_source: false,
                     missing_skills: Vec::new(),
+                    home_paths: facts.home_paths,
                     // A plugin cache root is never walked through the
                     // `.skill-studio-disabled/` move-aside directory.
                     in_git_repo: in_git_repo(sc.fs, &sc.rt.scope, &plugin_skill.skill_dir),
@@ -2437,6 +2471,7 @@ fn process_entries(
             hidden_code: facts.hidden_code,
             reported_source: false,
             missing_skills: Vec::new(),
+            home_paths: facts.home_paths,
             in_git_repo,
             studio_disabled,
             source_kind,
@@ -2570,14 +2605,14 @@ enum SkillMdRead {
 #[derive(Clone, Copy)]
 enum SkillRead<'a> {
     Metadata,
-    Folder(Option<&'a crate::scan_memo::ScanMemo>),
+    Folder(Option<&'a crate::scan_memo::ScanMemo>, &'a PhysicalRoot),
 }
 
 impl SkillRead<'_> {
     fn fingerprint(self, facts: &ContentFacts) -> Option<Fingerprint> {
         match self {
             Self::Metadata => None,
-            Self::Folder(_) => Some(facts.content_fingerprint.clone()),
+            Self::Folder(..) => Some(facts.content_fingerprint.clone()),
         }
     }
 }
@@ -2595,7 +2630,7 @@ fn read_skill_md(
     name: &str,
     timings: &ScanTimings,
 ) -> Result<SkillMdRead, CoreError> {
-    let SkillRead::Folder(Some(memo)) = mode else {
+    let SkillRead::Folder(Some(memo), _) = mode else {
         return read_skill_md_from_disk(fs, ctx, clock, skill_dir, name, timings, mode);
     };
     let now = clock.now();
@@ -2688,9 +2723,13 @@ fn read_skill_md_from_disk(
             frontmatter_fields: frontmatter::frontmatter_fields(&content),
             ..ContentFacts::default()
         },
-        SkillRead::Folder(_) => compute_content_facts(
-            fs, ctx, clock, timings, skill_dir, &bytes, truncated, &parsed,
-        )?,
+        SkillRead::Folder(_, home) => {
+            let mut facts = compute_content_facts(
+                fs, ctx, clock, timings, skill_dir, &bytes, truncated, &parsed,
+            )?;
+            facts.home_paths = crate::skill_links::home_paths(&content, home);
+            facts
+        }
     };
     Ok(SkillMdRead::Found {
         description,
@@ -4119,6 +4158,7 @@ struct ContentFacts {
     modified_at: Option<DateTime<Utc>>,
     folder_truncated: bool,
     hidden_code: Option<String>,
+    home_paths: Vec<crate::skill_links::HomePath>,
     /// The lines that read or run another skill, for the missing-skill check.
     skill_refs: Vec<crate::skill_links::SkillLink>,
 }
@@ -4141,6 +4181,7 @@ impl Default for ContentFacts {
             modified_at: None,
             folder_truncated: false,
             hidden_code: None,
+            home_paths: Vec::new(),
             skill_refs: Vec::new(),
         }
     }
@@ -4264,6 +4305,7 @@ fn compute_content_facts(
         modified_at: walk.newest,
         folder_truncated: walk.truncated || skill_md_truncated,
         hidden_code: notes.hidden_code,
+        home_paths: Vec::new(),
         skill_refs: notes.skill_refs,
         frontmatter,
     })
@@ -5348,6 +5390,7 @@ fn health_warning_issues(
                 ProblemCode::ReportedSource => {
                     (IssueKind::ReportedSource, problem.message.clone())
                 }
+                ProblemCode::HomePath => (IssueKind::HomePath, problem.message.clone()),
                 ProblemCode::NeedsMissingSkill => {
                     (IssueKind::NeedsMissingSkill, problem.message.clone())
                 }

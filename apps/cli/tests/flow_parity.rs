@@ -1720,6 +1720,27 @@ fn exercise(flow: &str, surface: Surface) {
             write("gamma", "Now available to Claude Code.");
             assert!(!detail());
         }
+        "Skill that uses a home path" => {
+            let path = f.path("gamma");
+            let diagnose = || {
+                let result = f.raw(&["diagnose"], "diagnose", "diagnose", &json!({}));
+                assert!(!result.to_string().contains("private-workspace"));
+                result["data"]["issues"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|issue| issue["kind"] == "home_path" && issue["skill"] == "gamma")
+            };
+            let body = "Read `/Users/private-workspace/project/guide.md` before you start.";
+            std::fs::write(&path, Fixture::md("gamma", body)).unwrap();
+            assert!(diagnose());
+            std::fs::write(
+                path,
+                Fixture::md("gamma", "Read `guide.md` before you start."),
+            )
+            .unwrap();
+            assert!(!diagnose());
+        }
         "Activity" => {
             let result = f.call(&["events"], "list_events", "list_events", &json!({}));
             assert!(result["data"]
@@ -2313,6 +2334,7 @@ executable_coverage! {
     "First launch requirements" => (cli_doctor_names_missing_node_and_gh_with_their_fix, mcp_doctor_names_missing_node_and_gh_with_their_fix),
     "Scan" => (cli_scan_reports_shared_gamma_or_names_the_missing_deployment, mcp_scan_reports_shared_gamma_or_names_the_missing_deployment),
     "Skill that needs a missing skill" => (cli_diagnose_names_the_skill_that_is_not_installed, mcp_diagnose_names_the_skill_that_is_not_installed),
+    "Skill that uses a home path" => (cli_warns_without_exposing_the_home_path, mcp_warns_without_exposing_the_home_path),
     "Activity" => (cli_activity_contains_install_or_names_the_missing_event, mcp_activity_contains_install_or_names_the_missing_event),
     "Outdated check" => (cli_outdated_reports_gamma_or_names_the_missing_result, mcp_outdated_reports_gamma_or_names_the_missing_result),
     "Install" => (cli_install_writes_gamma_or_names_the_missing_bytes, mcp_install_writes_gamma_or_names_the_missing_bytes),

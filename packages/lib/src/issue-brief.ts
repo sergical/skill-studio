@@ -107,6 +107,8 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
         text: "Source reported for malware",
         more: [{ text: "Do not use it until you have checked what it does" }],
       };
+    case "home-path":
+      return { text: "Uses a path that may not work here", more: sentence(issue.detail) };
     case "missing-skill":
       return {
         text:
