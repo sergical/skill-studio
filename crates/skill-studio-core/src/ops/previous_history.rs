@@ -891,6 +891,23 @@ fn newer_change(
             if active {
                 return Ok(Some(NEWER));
             }
+            // The writer records the opposite move before touching the folder.
+            // A retry still has to pass move_matches, including every link.
+            if newer.status != EventStatus::Done
+                && crate::ops_undo_move::opposite_move(row, newer)
+                && newer.payload["to"] == row.payload["from"]
+                && newer.payload["links"] == row.payload["links"]
+                && newer.scope == row.scope
+                && newer.project_path.is_none()
+                && newer.backup_dir.is_none()
+                && newer.payload.get("dotagents").is_none()
+                && newer
+                    .payload
+                    .get(crate::ops_undo_move::PART_OF_TURN_OFF)
+                    .is_none()
+            {
+                continue;
+            }
             // A completed change and its exact reversal cancel out. A
             // reversal of the reversal leaves the first change in effect.
             if let Some(by) = cancelled.remove(&newer.id) {
