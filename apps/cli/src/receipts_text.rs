@@ -538,11 +538,23 @@ pub(super) fn exceptions_text(
     out
 }
 
-pub(super) fn turned_off(outcome: &AgentOffOutcome, in_project: bool, view: &View<'_>) -> Receipt {
+fn project_suffix(project: Option<&Path>, view: &View<'_>) -> String {
+    project
+        .map(|path| format!(" in {}", shown(path, view)))
+        .unwrap_or_default()
+}
+
+pub(super) fn turned_off(
+    outcome: &AgentOffOutcome,
+    in_project: bool,
+    project: Option<&Path>,
+    view: &View<'_>,
+) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
     let mut text = format!(
-        "Turned off {} for {agent}{}.\n",
+        "Turned off {} for {agent}{}{}.\n",
         outcome.skill.0,
+        project_suffix(project, view),
         SkillException::headline(&outcome.exceptions)
     );
     text.push_str(beyond_project(outcome.deployment_id.as_str(), in_project));
@@ -634,18 +646,20 @@ pub(super) fn turned_on(
     outcome: &AgentOnOutcome,
     copy: &str,
     in_project: bool,
+    project: Option<&Path>,
     view: &View<'_>,
 ) -> Receipt {
     let agent = agent_name(outcome.agent.as_str());
+    let place = project_suffix(project, view);
     let skill = &outcome.skill.0;
     let except = SkillException::headline(&outcome.exceptions);
     let still_off = outcome.restored_path.is_some() && outcome.open_sessions.is_none();
     let verb = if still_off {
         format!("Put back the {agent} copy of {skill}, but {agent}'s settings still turn the skill off.")
     } else if outcome.event_id.is_some() {
-        format!("Turned on {skill} for {agent}{except}.")
+        format!("Turned on {skill} for {agent}{place}{except}.")
     } else {
-        format!("{skill} is already on for {agent}{except}.")
+        format!("{skill} is already on for {agent}{place}{except}.")
     };
     let place = outcome
         .restored_path

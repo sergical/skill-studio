@@ -119,6 +119,7 @@ fn request(agent: &str) -> AgentWriteRequest {
         skills: vec!["alpha".into()],
         agent: agent.into(),
         detail: Default::default(),
+        project_path: None,
         confirm_shared: false,
         dry_run: false,
     }
@@ -191,6 +192,7 @@ fn a_skill_goes_off_for_one_agent_and_comes_back_without_touching_anything_else(
             &rt,
             &ctx(),
             &UndoRequest {
+                project_path: None,
                 handle: undo_id(&off),
                 detail: Default::default(),
                 force: false,
@@ -630,6 +632,7 @@ fn a_turn_on_and_an_undo_name_an_agent_that_a_repo_brings_back_without_the_skill
         names_it(&on.unchanged[0].why);
         let off = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
         let undo = UndoRequest {
+            project_path: None,
             handle: undo_id(&off),
             force: false,
             detail: Default::default(),
@@ -666,6 +669,7 @@ fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
     let mut copies = alpha.deployments.iter();
     let own = copies.find(|copy| copy.path.starts_with(home.join(".claude")));
     let global = AgentOffRequest {
+        project_path: None,
         deployment_id: own.unwrap().id.clone(),
         agent: AgentId::from(agent),
     };
@@ -689,6 +693,7 @@ fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
         &rt,
         &ctx(),
         &UndoRequest {
+            project_path: None,
             handle: undo_id(&answer),
             force: false,
             detail: Default::default(),

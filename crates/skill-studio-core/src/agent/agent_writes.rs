@@ -37,10 +37,12 @@ pub struct AgentWriteRequest {
     /// Skill names, or copy refs from `skill`, up to 100. Every one is
     /// checked before anything changes.
     pub skills: Vec<String>,
-    /// The one agent, such as `codex` or `claude-code`. Other agents keep
-    /// the skill as it is.
+    /// One agent, such as `codex` or `claude-code`.
     pub agent: String,
-    /// Confirm a repo change when Git tracks the setting or cannot tell.
+    /// Absolute repo path (claude-code or opencode).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_path: Option<std::path::PathBuf>,
+    /// Confirm a tracked or possibly shared repo setting.
     #[serde(default)]
     pub confirm_shared: bool,
     /// `full` raises the answer's size limit from 4 KB to 32 KB.
@@ -100,8 +102,8 @@ pub struct SetModeRequest {
 pub(crate) enum Step {
     /// Turn `copy` off for `agent`, the way `ops_agent_off` decides.
     TurnOff { copy: DeploymentId, agent: AgentId },
-    /// Turn a skill back on in the agent's own settings.
-    SwitchOn(Switch),
+    /// Change only the agent's setting, without parking or splitting.
+    Switch { switch: Switch, off: bool },
     /// Turn a copy parked from `agent`'s folder back on.
     Unpark { copy: DeploymentId },
     /// Leave a copy as it is, and say why.
@@ -545,6 +547,7 @@ fn plan_turn_off(
             rt,
             targets,
             &AgentOffRequest {
+                project_path: None,
                 deployment_id: copy.id.clone(),
                 agent: agent.clone(),
             },
@@ -625,7 +628,7 @@ fn plan_turn_on(
         match settings.add(rt, &switch) {
             Ok(false) => already = Some(switch),
             Ok(true) => steps.push((
-                Step::SwitchOn(switch),
+                Step::Switch { switch, off: false },
                 Change {
                     skill: name.0.clone(),
                     from: Some(format!("off/{agent}")),
@@ -958,6 +961,7 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                 rt,
                 ctx,
                 &AgentOffRequest {
+                    project_path: None,
                     deployment_id: copy.clone(),
                     agent: agent.clone(),
                 },
@@ -972,11 +976,11 @@ fn run(rt: &Runtime, ctx: &OpContext, targets: &Targets, step: &Step) -> Result<
                 ..Ran::wrote(vec![outcome.event_id])
             }
         }
-        Step::SwitchOn(switch) => {
-            let (id, open_sessions) = switch.set(rt, ctx, false)?.unzip();
+        Step::Switch { switch, off } => {
+            let (id, open_sessions) = switch.set(rt, ctx, *off)?.unzip();
             Ran {
                 open_sessions,
-                notes: exception_notes(rt, &switch.skill, &switch.exceptions(rt, true)),
+                notes: exception_notes(rt, &switch.skill, &switch.exceptions(rt, !off)),
                 ..Ran::wrote(id.into_iter().collect())
             }
         }
@@ -1231,16 +1235,7 @@ pub fn turn_off(
     ctx: &OpContext,
     req: &AgentWriteRequest,
 ) -> Result<WriteAnswer, CoreError> {
-    let (agent, facts) = agent_facts(rt, &req.agent)?;
-    let targets = resolve_targets(rt, ctx, &req.skills)?;
-    check_projects(rt, ctx, &targets, &agent, req)?;
-    let names = ProjectNames::for_inventory(&targets.inventory);
-    let plans = targets
-        .items
-        .iter()
-        .map(|item| plan_turn_off(rt, &targets, &names, item, &agent, facts))
-        .collect::<Result<Vec<_>, _>>()?;
-    apply(rt, ctx, &targets, plans, req.detail)
+    turn(rt, ctx, req, true)
 }
 
 /// Turns each skill back on for one agent, from the copy parked from that
@@ -1250,15 +1245,57 @@ pub fn turn_on(
     ctx: &OpContext,
     req: &AgentWriteRequest,
 ) -> Result<WriteAnswer, CoreError> {
+    turn(rt, ctx, req, false)
+}
+
+fn turn(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &AgentWriteRequest,
+    off: bool,
+) -> Result<WriteAnswer, CoreError> {
     let (agent, facts) = agent_facts(rt, &req.agent)?;
     let targets = resolve_targets(rt, ctx, &req.skills)?;
-    check_projects(rt, ctx, &targets, &agent, req)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
-    let plans = targets
-        .items
-        .iter()
-        .map(|item| plan_turn_on(rt, &targets, &names, item, &agent, facts))
-        .collect::<Result<Vec<_>, _>>()?;
+    let plans = if let Some(project) = &req.project_path {
+        let mut settings = SwitchPlan::new(off);
+        targets
+            .items
+            .iter()
+            .map(|(name, only)| {
+                let skill = skill_in(&targets.inventory, name)?;
+                let switch = Switch::for_home_skill(rt, skill, only.as_ref(), &agent, project)?;
+                if !settings.add(rt, &switch)? {
+                    return Ok(Plan::Unchanged(switch.already(rt, !off, agent.as_str()).0));
+                }
+                if !req.confirm_shared {
+                    switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
+                }
+                let place = names.project_label(project);
+                let change = Change {
+                    skill: name.0.clone(),
+                    from: Some(format!(
+                        "project:{place}/{}",
+                        if off { "on" } else { "off" }
+                    )),
+                    to: Some(format!(
+                        "project:{place}/{}",
+                        if off { "off" } else { "on" }
+                    )),
+                    ..Change::default()
+                };
+                Ok(Plan::Steps(vec![(Step::Switch { switch, off }, change)]))
+            })
+            .collect::<Result<Vec<_>, CoreError>>()?
+    } else {
+        check_projects(rt, ctx, &targets, &agent, req)?;
+        let plan = if off { plan_turn_off } else { plan_turn_on };
+        targets
+            .items
+            .iter()
+            .map(|item| plan(rt, &targets, &names, item, &agent, facts))
+            .collect::<Result<Vec<_>, _>>()?
+    };
     apply(rt, ctx, &targets, plans, req.detail)
 }
 
