@@ -231,7 +231,8 @@ fn changes(
             .agent
             .as_deref()
             .map_or_else(String::new, |agent| format!(" for {}", agent_name(agent)));
-        let mut what = format!("{}{agent}", change_words(&change.kind));
+        let status = change.status.as_deref().unwrap_or("done");
+        let mut what = format!("{}{agent}", change_words(&change.kind, status));
         let undo = match &change.undo {
             None => "-".to_owned(),
             Some(_) if change.edited_since => "files changed since, so undo refuses".to_owned(),
