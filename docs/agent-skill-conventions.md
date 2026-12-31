@@ -412,7 +412,7 @@ people, and agents keep their logs for different times. Every count, last
 use, heatmap day and window uses this one horizon. A use older than 30 days
 counts nowhere. A resumed session still counts once, at its first load: the
 session dedupe runs before the history cut. CLI `usage` and `library` and MCP
-`skill_usage` and `library` refuse `days` above 30 and a `since` before the
+`usage` and `library` refuse `days` above 30 and a `since` before the
 first day of the history with `invalid_request`. A start at most 5 minutes
 before the history start (`HISTORY_START_TOLERANCE` in
 `crates/skill-studio-host/src/usage_report.rs`) counts from the history start
@@ -447,7 +447,7 @@ Claude Code adds an `isMeta` user message that starts with
 `Base directory for this skill:` after both the typed command and the `Skill`
 call. It is part of the same use; do not count it again.
 
-CLI `usage` and MCP `skill_usage` report `recent_uses` for the requested window and windowed `triggers`, plus `last_used` across the 30-day history. These reports count each installed skill once per session, after applying the window; the desktop keeps its separate event and file-read counting rules. Usage rows do not expose a separate session count. The review-date report keeps its standalone distinct `(harness, session identity)` count for the last 30 days. Transcript logs without a native session id use their file path as the identity; sub-agent logs have their own identity. The normalized `use_session` identity is shared with the review-date count. The native `session` remains unchanged for desktop counts. Database records without a session identity do not add a review-date session. Trigger keys are `user`, `agent`, `file_read`, and `unknown`; `unknown` is zero because readers require direct evidence. A mention of a skill is not evidence of use. The table above states which signals each reader accepts. In particular, pi has no agent skill tool, and Cursor supplies only file reads, with file mtime as the use time.
+CLI `usage` reports `recent_uses` and MCP `usage` reports `uses` for the requested window. Both report `last_used` across the 30-day history. Full MCP detail by skill includes nonzero windowed `triggers`. The `include_zero` option includes skills with zero uses and marks confirmed ones `unused`. These reports count each installed skill once per session, after applying the window; the desktop keeps its separate event and file-read counting rules. Usage rows do not expose a separate session count. The review-date report keeps its standalone distinct `(harness, session identity)` count for the last 30 days. Transcript logs without a native session id use their file path as the identity; sub-agent logs have their own identity. The normalized `use_session` identity is shared with the review-date count. The native `session` remains unchanged for desktop counts. Database records without a session identity do not add a review-date session. Trigger keys are `user`, `agent`, `file_read`, and `unknown`; `unknown` is zero because readers require direct evidence. A mention of a skill is not evidence of use. The table above states which signals each reader accepts. In particular, pi has no agent skill tool, and Cursor supplies only file reads, with file mtime as the use time.
 
 Codex history includes streaming reads of `.jsonl.zst` files in both `sessions`
 and `archived_sessions`. `$CODEX_HOME` moves both the reader and its live watch.
@@ -474,14 +474,14 @@ agent's evidence. Unreadable inventory and dependency links still block parking
 across the library.
 
 CLI `usage --harness codex --project /absolute/project` and MCP
-`skill_usage({"harness":"codex","project":"/absolute/project"})` select exact
+`usage({"agent":"codex","project":"/absolute/project"})` select exact
 recorded values before counting. CLI `--project` can repeat to include several
 paths. Home shows the agents selected during setup. An unfiltered CLI or MCP
 report checks every agent with discovery enabled, including agents added
 after setup, because parking affects shared copies. Records with no project path
 do not match a project filter. Existing file-read deduplication still applies.
 
-`observations` names disabled, unreadable, corrupt, or skipped history. Missing
+CLI and full MCP `observations` name disabled, unreadable, corrupt or skipped history. Missing
 roots mean no history and do not make the report partial. Existing history
 that could not be read makes the report partial; CLI exits with status 4.
 CLI and MCP read all changed history in one pass without byte deferral.

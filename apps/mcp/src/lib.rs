@@ -99,6 +99,7 @@ pub const DEV_TOOLS: &[&str] = &[
     "pack_export",
     "pack_list",
     "pack_show",
+    "skill_usage",
 ];
 
 fn dev_tools_enabled() -> bool {

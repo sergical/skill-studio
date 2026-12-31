@@ -159,6 +159,8 @@ pub fn build_usage_compare(
             uses: facts.uses,
             skills: None,
             agents: BTreeMap::new(),
+            triggers: BTreeMap::new(),
+            unused: false,
             last_used: None,
             compare: Some(compare),
         });
@@ -179,6 +181,7 @@ pub fn build_usage_compare(
         advice,
         rows,
         sessions: Vec::new(),
+        observations: Vec::new(),
         partial,
         notes,
     }

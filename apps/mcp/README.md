@@ -10,7 +10,7 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 46 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 45 tools
 published by default and their input schemas:
 
 ```text
@@ -22,7 +22,7 @@ packs  park  pull_upstream  recovery_drop
 recovery_list  remove  remove_pack  report_problem  restore_event
 review_due  scan  set_mode
 set_review  skill  skill_links  skill_lists
-skill_sessions  skill_usage  skills  split  turn_off
+skill_sessions  skills  split  turn_off
 turn_on  undo  unfork  unpark  update  usage
 ```
 
@@ -39,7 +39,7 @@ agent writes; the privacy page lists what is scrubbed.
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
 `review_set`, `review_clear`, `add`, `pack_add`, `pack_remove`, `pack_export`,
-`pack_list` and `pack_show` tools.
+`pack_list`, `pack_show` and `skill_usage` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -117,9 +117,15 @@ tools keep the schema 1 envelope until later slices replace them.
   counts the cuts per agent under `skill_lists`.
 - `extras`: hook events, MCP server names and instruction files per agent
   and place. Names only, never config values or file contents.
-- `usage`: uses in a window by `skill`, `agent` or `project`;
-  `sessions: true` adds recent sessions. `compare: true` gives, per skill,
-  each agent's uses, how its skill list shows the skill, and advice.
+- `usage` counts uses by `skill`, `agent` or `project` in the last 30 days
+  or a shorter window. For the old `skill_usage` report, pass `detail: "full"`.
+  Use `agent` for `harness` and `limit` for the most used skills first.
+  Full skill rows include nonzero `triggers`. Add `include_zero: true` to see
+  skills with zero uses. Only `unused: true` confirms non-use.
+  `last_used` looks back 30 days even for shorter windows. Full detail
+  lists skipped files or roots in `observations`. Pass `sessions: true` to
+  include recent sessions. Use `compare: true` for advice based on how
+  each agent uses and lists each skill.
 - `history`: changes between `since` and `until` (default 7 days), newest
   first, with undo handles and interrupted changes. `page.next` is the last
   change shown; the next page holds the older ones, so a new change never

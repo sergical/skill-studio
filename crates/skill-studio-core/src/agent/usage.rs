@@ -3,9 +3,8 @@
 //! host counts the uses (`skill_studio_host::agent_reads::usage_answer`);
 //! this module shapes the answer.
 //!
-//! A use is one load of a skill in one session, the rule the desktop and
-//! `skill_usage` share. Skills with no use are a count here; `skills
-//! {unused}` lists them.
+//! As in the CLI, a skill counts once per session. Including zero counts
+//! distinguishes unused skills from those with insufficient history.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -16,6 +15,7 @@ use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::usage_compare::{SkillCompare, UsageAdvice};
 use crate::identity::AgentId;
 use crate::ops::{OpStatus, Outcome};
+use crate::skill_uses::UsageObservation;
 use crate::view::{ViewList, ViewRequest};
 
 /// What `usage` groups uses by.
@@ -49,6 +49,8 @@ pub struct UsageRequest {
     pub skill: Option<String>,
     /// `skill` (default), `agent` or `project`.
     pub by: UsageBy,
+    /// Include skills with zero uses. Only `unused: true` confirms non-use.
+    pub include_zero: bool,
     /// Compare agents: each skill's uses per agent, how its list shows the
     /// skill, and advice. Includes unused skills.
     pub compare: bool,
@@ -64,7 +66,7 @@ pub struct UsageRequest {
     pub cursor: Option<String>,
     /// Row fields to keep; empty keeps every field.
     pub fields: Vec<String>,
-    /// `full` raises the size limit from 4 KB to 32 KB.
+    /// `full` adds history gaps and per-skill triggers, up to 32 KB.
     pub detail: AnswerDetail,
 }
 
@@ -126,6 +128,9 @@ pub struct UsageAnswer {
     /// first, each with skills it loaded where supported.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sessions: Vec<UsageSession>,
+    /// Full detail, files or roots skipped while counting.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<UsageObservation>,
     /// Some of the disk or history could not be read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
@@ -151,7 +156,18 @@ impl AnswerPayload for UsageAnswer {
     const LISTS: &'static [ViewList<'static>] = &[
         ViewList::new("/rows", &["/skill", "/agent", "/project"]),
         ViewList::new("/sessions", &["/agent", "/at", "/project"]),
+        ViewList::new("/observations", &["/path", "/reason"]),
     ];
+
+    fn lists(&self) -> &'static [ViewList<'static>] {
+        // Keep the sessions' share of the page when there are no gaps.
+        let lists = <Self as AnswerPayload>::LISTS;
+        if self.observations.is_empty() {
+            &lists[..2]
+        } else {
+            lists
+        }
+    }
 
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
@@ -182,6 +198,12 @@ pub struct UsageRow {
     /// By skill: uses per agent.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub agents: BTreeMap<String, u32>,
+    /// Nonzero counts by trigger in this window.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub triggers: BTreeMap<String, u32>,
+    /// Only when the skill's readers have enough history to confirm non-use.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unused: bool,
     /// By skill: the last use in the last 30 days, RFC 3339.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_used: Option<String>,
@@ -225,6 +247,10 @@ pub struct UsageTally {
     pub agents: BTreeMap<String, u32>,
     /// Uses per project label.
     pub projects: BTreeMap<String, u32>,
+    /// Uses by trigger, when requested.
+    pub triggers: BTreeMap<String, u32>,
+    /// History confirms the skill was unused.
+    pub unused: bool,
 }
 
 /// Builds the `usage` answer from per-skill tallies. `not_used` counts the
@@ -233,16 +259,16 @@ pub struct UsageTally {
 pub fn build_usage(
     window: UsageWindow,
     tallies: &[UsageTally],
-    not_used: usize,
-    by: UsageBy,
+    request: &UsageRequest,
     sessions: Vec<UsageSession>,
     partial: bool,
     notes: Vec<String>,
 ) -> UsageAnswer {
     let used: Vec<&UsageTally> = tallies.iter().filter(|t| t.uses > 0).collect();
-    let mut rows: Vec<UsageRow> = match by {
-        UsageBy::Skill => used
+    let mut rows: Vec<UsageRow> = match request.by {
+        UsageBy::Skill => tallies
             .iter()
+            .filter(|t| t.uses > 0 || request.include_zero)
             .map(|t| UsageRow {
                 skill: Some(t.skill.clone()),
                 agent: None,
@@ -250,6 +276,8 @@ pub fn build_usage(
                 uses: t.uses,
                 skills: None,
                 agents: t.agents.clone(),
+                triggers: t.triggers.clone(),
+                unused: t.unused,
                 last_used: t.last_used.clone(),
                 compare: None,
             })
@@ -266,11 +294,12 @@ pub fn build_usage(
         window,
         uses: used.iter().map(|t| t.uses).sum(),
         used: used.len(),
-        not_used,
-        by,
+        not_used: tallies.iter().filter(|t| t.unused).count(),
+        by: request.by,
         advice: BTreeMap::new(),
         rows,
         sessions,
+        observations: Vec::new(),
         partial,
         notes,
     }
@@ -299,6 +328,8 @@ fn group(
                 uses,
                 skills: Some(skills.len()),
                 agents: BTreeMap::new(),
+                triggers: BTreeMap::new(),
+                unused: false,
                 last_used: None,
                 compare: None,
             };

@@ -1855,13 +1855,29 @@ fn exercise(flow: &str, surface: Surface) {
                 format!("{{\"output\":\"{}\"}}\n{{\"active\":", "x".repeat(300_000)),
             )
             .unwrap();
-            let report = f.call(&["usage"], "skill_usage", "skill_usage", &json!({}));
-            let row = &report["data"]["rows"][0];
+            let (report, count) = match f.surface {
+                Surface::Cli => {
+                    let report = f.call(&["usage"], "usage", "skill_usage", &json!({}));
+                    assert_eq!(report["data"]["observations"], json!([]), "{report}");
+                    (report["data"].clone(), "recent_uses")
+                }
+                Surface::Mcp => {
+                    let report = f.raw(
+                        &["usage"],
+                        "usage",
+                        "skill_usage",
+                        &json!({"detail":"full"}),
+                    );
+                    assert!(report.get("partial").is_none(), "{report}");
+                    assert!(report.get("observations").is_none(), "{report}");
+                    (report, "uses")
+                }
+            };
+            let row = &report["rows"][0];
             assert_eq!(row["skill"], "gamma", "{report}");
-            assert_eq!(row["recent_uses"], 1, "{report}");
+            assert_eq!(row[count], 1, "{report}");
             assert!(row.get("sessions").is_none(), "{report}");
             assert_eq!(row["triggers"]["agent"], 1, "{report}");
-            assert_eq!(report["data"]["observations"], json!([]), "{report}");
         }
         // Claude Code uses `gamma`; Codex runs too, but its one-token skill
         // list cuts every description. `delta` is new and unused.

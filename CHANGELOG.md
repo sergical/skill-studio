@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Use MCP `usage` with `detail: "full"` for how skills were triggered and any gaps in the history. Add `include_zero: true` for skills with zero uses. The older `skill_usage` call now requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Use MCP `packs` to inspect installed packs offline. Add `source` and `detail: "full"` for a pack's install command and copies. To compare a pack with its source, call `check_updates` with `pack` set to the source or `"*"` for all packs. The old `pack_list` and `pack_show` calls are available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Use MCP `export_pack` to preview or copy selected skills into a new or empty folder. It keeps the same arguments as `pack_export` and adds `detail: "full"` for a longer file list. To reverse an export, check for later edits and remove only the exported files. The old call remains available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `remove_pack` takes `pack` in place of the old `pack_remove` call's `source`. Preview the files with `dry_run: true`. One `undo` handle restores up to 100 removed skill copies per call. For the old call, start the server with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.

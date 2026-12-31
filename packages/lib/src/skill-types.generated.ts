@@ -615,6 +615,10 @@ export interface UsageAnswer {
    */
   sessions?: UsageSession[];
   /**
+   * Full detail, files or roots skipped while counting.
+   */
+  observations?: UsageObservation[];
+  /**
    * Some of the disk or history could not be read.
    */
   partial?: boolean;
@@ -671,6 +675,16 @@ export interface UsageRow {
   agents?: {
     [k: string]: number;
   };
+  /**
+   * Nonzero counts by trigger in this window.
+   */
+  triggers?: {
+    [k: string]: number;
+  };
+  /**
+   * Only when the skill's readers have enough history to confirm non-use.
+   */
+  unused?: boolean;
   /**
    * By skill: the last use in the last 30 days, RFC 3339.
    */
@@ -765,6 +779,19 @@ export interface UsageSession {
    * Skills its first prompt suggests it needed but did not use (a guess).
    */
   missed?: string[];
+}
+/**
+ * History that was unavailable or skipped. A path may identify a root or a file.
+ */
+export interface UsageObservation {
+  /**
+   * Root or transcript that could not be fully read.
+   */
+  path: string;
+  /**
+   * Why history was unavailable.
+   */
+  reason: string;
 }
 /**
  * Every agent's sessions.

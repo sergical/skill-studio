@@ -32,6 +32,7 @@ use serde::{Deserialize, Serialize};
 use skill_studio_core::discovery_sources::DiscoverySources;
 use skill_studio_core::identity::AgentId;
 use skill_studio_core::skill_health::HistoryStatus;
+pub use skill_studio_core::skill_uses::UsageObservation;
 use skill_studio_core::skill_uses::{
     history_start, local_command_parent, parse_claude_code_uses_checked, LOCAL_COMMAND_MARKER,
 };
@@ -282,19 +283,6 @@ struct IndexedDatabase {
     /// Uses per row id (keyed `"<table>:<id>"`), only for rows that gave at
     /// least one use.
     rows: BTreeMap<String, Vec<SkillInvocation>>,
-}
-
-/// History that was unavailable or skipped. A path may identify a root or a file.
-#[derive(
-    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
-)]
-pub struct UsageObservation {
-    /// Root or transcript that could not be fully read.
-    #[schemars(extend("x-untrusted" = true))]
-    pub path: PathBuf,
-    /// Why history was unavailable.
-    #[schemars(extend("x-untrusted" = true))]
-    pub reason: String,
 }
 
 /// Outcome of one `SkillInvocationIndex::refresh` call.
