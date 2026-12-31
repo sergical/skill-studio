@@ -754,6 +754,44 @@ fn project_park_inside_a_larger_repository_is_refused() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// Flow: turn-on edits `agents.toml` and `agents.lock`, then the folder cannot
+/// move back (its target folder is read-only). Expectation: the error says so,
+/// both files are written back to their parked state, the copy stays parked,
+/// the row is failed, and a retry after the fix succeeds. Failure: the files
+/// list the skill while the copy is parked, and the retry cannot run.
+#[cfg(unix)]
+#[test]
+fn a_turn_on_whose_move_fails_writes_both_files_back_and_can_be_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    let (home, stub) = dotagents_home("park_dotagents_turn_on_fails", EXPLICIT_TOML);
+    let rt = runtime(&home, stub.clone(), true);
+    park_foo(&rt);
+    let (toml_parked, lock_parked) = (read(&stub.toml_path()), read(&stub.lock_path()));
+    let skills = home.join(".agents/skills");
+    std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+    let result = ops::unpark(
+        &rt,
+        &ctx(),
+        &UnparkRequest {
+            deployment_id: parked_copy(&rt, "foo").id,
+        },
+    );
+    std::fs::set_permissions(&skills, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(result.is_err());
+    assert_eq!(read(&stub.toml_path()), toml_parked);
+    assert_eq!(read(&stub.lock_path()), lock_parked);
+    assert!(home
+        .join(".agents/skills-parked/universal/foo/SKILL.md")
+        .exists());
+    assert_eq!(statuses(&rt)[0], "failed");
+    unpark_foo(&rt);
+    assert!(read(&stub.toml_path()).contains("name = \"foo\""));
+    assert!(home.join(".agents/skills/foo/SKILL.md").exists());
+    std::fs::remove_dir_all(&home).ok();
+}
+
 /// Flow: the process dies after the copy moved and before `dotagents remove`
 /// ran, so the park row stays pending. The next operation marks it
 /// interrupted; then the person turns the skill on. Expectation: the copy

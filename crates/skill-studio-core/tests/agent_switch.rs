@@ -11,10 +11,11 @@ use std::sync::Arc;
 
 use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest};
 use skill_studio_core::agent::writes::{self, UndoRequest, WriteAnswer};
-use skill_studio_core::dto::{OpenSessions, RestoreRequest, ScanRequest};
+use skill_studio_core::dto::{AgentOffRequest, OpenSessions, RestoreRequest, ScanRequest};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{AgentId, EventId};
 use skill_studio_core::ops::{self};
+use skill_studio_core::ops_agent_off::{turn_off_check, turn_off_for_agent, turn_on_for_agent};
 use skill_studio_core::ports::{Ports, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
 use skill_studio_core::skill_health;
@@ -26,6 +27,8 @@ const CODEX: &str = "# mine\nmodel = \"x\"\n\n[tui]\nkeep = true\n";
 const CLAUDE: &str = "{\n  \"permissions\": {},\n  \"skillOverrides\": {\n    \"beta\": \"name-only\"\n  },\n  \"model\": \"opus\"\n}\n";
 const OPENCODE: &str =
     "{\n  \"permission\": {\n    \"skill\": {\n      \"*\": \"ask\"\n    },\n    \"bash\": \"ask\"\n  }\n}\n";
+const CLAUDE_OFF: &str = r#"{"skillOverrides":{"alpha":"off"}}"#;
+const CLAUDE_ON: &str = r#"{"skillOverrides":{"alpha":"on"}}"#;
 const PI: &str =
     "{\n  \"theme\": \"dark\",\n  \"skills\": [\n    \"~/more-skills\",\n    \"!beta\"\n  ]\n}\n";
 const GROK: &str = "# mine\n[skills]\ndisabled = [\"beta\"] # too long\n\n[ui]\ntheme = \"dark\"\n";
@@ -576,5 +579,127 @@ fn undo_says_what_the_settings_do_after_it_not_what_it_meant_to_do() {
     let file = home.join(OPENCODE_DIR).join("opencode.jsonc");
     assert_eq!(switched.exceptions[0].file, Some(file));
     assert!(hidden_from(&rt).is_empty());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+/// A home with `alpha` in it, and two projects, which have it too when
+/// `own_copies`.
+fn home_with_projects(tag: &str, own_copies: bool) -> (PathBuf, PathBuf, Runtime) {
+    let home = home(tag);
+    let projects = ["one", "two"].map(|name| home.join("work").join(name));
+    for project in &projects {
+        std::fs::create_dir_all(project).unwrap();
+        for folder in [".agents/skills/alpha", ".claude/skills/alpha"] {
+            if own_copies {
+                write_in(
+                    project,
+                    &format!("{folder}/SKILL.md"),
+                    "---\nname: alpha\ndescription: a skill\n---\nBody.\n",
+                );
+            }
+        }
+    }
+    let rt = runtime_with(&home, projects.to_vec());
+    let [one, _] = projects;
+    (home, one, rt)
+}
+
+/// Flow: the person's own settings take `OpenCode`'s Build agent out, or
+/// Explore. A repository brings it back and denies it `alpha`. The person turns
+/// `alpha` on for `OpenCode`, then off, then takes that back.
+/// Expectation: the turn-on and the undo name the agent, the repository and its
+/// file.
+/// A failure means "on" for an agent that does not load the skill there.
+#[test]
+fn a_turn_on_and_an_undo_name_an_agent_that_a_repo_brings_back_without_the_skill() {
+    for agent in ["build", "explore"] {
+        let (home, one, rt) = home_with_projects("agent_settings_back", false);
+        let user = format!(r#"{{"agent":{{"{agent}":{{"disable":true}}}}}}"#);
+        write_in(&home, &format!("{OPENCODE_DIR}/opencode.json"), &user);
+        let back = r#"{"disable":false,"permission":{"skill":"deny"}}"#;
+        let text = format!(r#"{{"agent":{{"{agent}":{back}}}}}"#);
+        write_in(&one, "opencode.json", &text);
+        let names_it = |said: &str| {
+            let file = one.join("opencode.json").display().to_string();
+            let who = format!("OpenCode's {agent} agent does not load alpha in");
+            assert!(said.contains(&who) && said.contains(&file), "{said}");
+        };
+
+        let on = agent_writes::turn_on(&rt, &ctx(), &request("open-code")).unwrap();
+        names_it(&on.unchanged[0].why);
+        let off = agent_writes::turn_off(&rt, &ctx(), &request("open-code")).unwrap();
+        let undo = UndoRequest {
+            handle: undo_id(&off),
+            force: false,
+            detail: Default::default(),
+            dry_run: false,
+        };
+        let undone = writes::undo(&rt, &ctx(), &undo).unwrap();
+        names_it(&undone.warnings.join(" "));
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
+/// Flow: a person turns `alpha` off and on everywhere, while one
+/// project's settings say otherwise.
+/// Expectation: each answer, also "already off", the check before and the
+/// undo after, names that project and that file, and not the other project.
+/// A failure means the person is told it is off where the agent still loads
+/// it.
+#[test]
+fn a_change_for_every_project_names_the_one_whose_settings_say_otherwise() {
+    let (agent, file) = ("claude-code", ".claude/settings.json");
+    let (home, one, rt) = home_with_projects("agent_settings_exceptions", false);
+    let names_it = |said: &str, turns: &str| {
+        assert!(
+            said.contains(&one.join(file).display().to_string())
+                && said.contains(&format!("turns it {turns} there"))
+                && !said.contains("work/two"),
+            "{agent}: {said}"
+        );
+    };
+    let request = request(agent);
+    let inventory = ops::scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
+    let mut skills = inventory.skills.iter();
+    let alpha = skills.find(|skill| skill.name.0 == "alpha").unwrap();
+    let mut copies = alpha.deployments.iter();
+    let own = copies.find(|copy| copy.path.starts_with(home.join(".claude")));
+    let global = AgentOffRequest {
+        deployment_id: own.unwrap().id.clone(),
+        agent: AgentId::from(agent),
+    };
+
+    write_in(&one, file, CLAUDE_ON);
+    let check = turn_off_check(&rt, &ctx(), &global).unwrap();
+    assert_eq!(
+        check.exceptions[0].file,
+        Some(one.join(file)),
+        "{agent}: check"
+    );
+    let answer = agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
+    names_it(&answer.warnings.join(" "), "on");
+    let again = agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
+    names_it(&again.unchanged[0].why, "on");
+    let refused = turn_off_for_agent(&rt, &ctx(), &global).unwrap_err();
+    names_it(&refused.message, "on");
+
+    write_in(&one, file, CLAUDE_OFF);
+    let undone = writes::undo(
+        &rt,
+        &ctx(),
+        &UndoRequest {
+            handle: undo_id(&answer),
+            force: false,
+            detail: Default::default(),
+            dry_run: false,
+        },
+    )
+    .unwrap();
+    names_it(&undone.warnings.join(" "), "off");
+    let already = agent_writes::turn_on(&rt, &ctx(), &request).unwrap();
+    names_it(&already.unchanged[0].why, "off");
+    agent_writes::turn_off(&rt, &ctx(), &request).unwrap();
+    let on = turn_on_for_agent(&rt, &ctx(), &global).unwrap();
+    assert_eq!(on.exceptions[0].file, Some(one.join(file)), "{agent}: on");
     std::fs::remove_dir_all(&home).ok();
 }
