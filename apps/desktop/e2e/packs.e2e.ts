@@ -85,11 +85,11 @@ test("share an installed pack", async ({ page }) => {
     .poll(() => copiedText(page))
     .toBe("npx skills add vitest-dev/vitest --skill test-flake-hunt");
 
-  const source = "git.example.invalid/group/sub/repo";
-  const address =
-    "https://fixture:sample@git.example.invalid/group/sub/repo.git?key=sample#fragment";
+  const source = "git.example.invalid/group/" + "long".repeat(35) + "-kit";
+  const address = `https://fixture:sample@${source}.git?key=sample#fragment`;
+  const ref = "stable";
   await page.evaluate(
-    async ({ source, address }) => {
+    async ({ source, address, ref }) => {
       await window.__harness!.updateSkill("sentry-triage", (skill) => ({
         ...skill,
         source,
@@ -112,24 +112,33 @@ test("share an installed pack", async ({ page }) => {
           })),
         );
         report.packs.push({ ...pack, source: address });
+        pack.source = `${source}@${ref}`;
+        pack.ref_pin = ref;
         return report;
       };
     },
-    { source, address },
+    { source, address, ref },
   );
   await page.getByRole("button", { name: "Check upstream" }).click();
   const raw = packRow(page, address);
   await expect(raw).toBeVisible();
   await expect(raw.getByRole("button", { name: /Copy/ })).toHaveCount(0);
-  const dotagents = packRow(page, source);
-  await dotagents.hover();
+  const dotagents = packRow(page, `${source}@${ref}`);
   await expect(dotagents.getByRole("button", { name: "Copy install command" })).toHaveCount(0);
-  await dotagents.getByRole("button", { name: "Copy pack details" }).click();
+  await dotagents.getByRole("button", { name: /Preview pack details/ }).press("Enter");
+  for (const value of [source, ref, "review, sentry-triage", "companion, toolbox"]) {
+    await expect(dotagents.getByText(value, { exact: true })).toBeVisible();
+  }
+  expect(await copiedText(page)).toBe("npx skills add vitest-dev/vitest --skill test-flake-hunt");
+  await page.keyboard.press("Tab");
+  await expect(dotagents.getByRole("button", { name: "Copy pack details" })).toBeFocused();
+  await page.keyboard.press("Enter");
   const details = await copiedText(page);
   expect(details).not.toMatch(/fixture|sample|fragment|private|https:/);
   expect(details).not.toMatch(/dotagents\b.*\b(add|install)\b/i);
   expect(JSON.parse(details)).toEqual({
     source,
+    ref,
     skills: ["review", "sentry-triage"],
     plugins: ["companion", "toolbox"],
   });
