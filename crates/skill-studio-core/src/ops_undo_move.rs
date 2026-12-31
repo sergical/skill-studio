@@ -319,7 +319,7 @@ fn scan_skill(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Invent
     )
 }
 
-fn find_by_path<'a>(
+pub(crate) fn find_by_path<'a>(
     inventory: &'a Inventory,
     name: &SkillName,
     path: &Path,

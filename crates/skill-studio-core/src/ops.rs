@@ -7390,6 +7390,14 @@ fn restore_event_body(
         .store
         .get(&req.event_id)?
         .ok_or_else(|| CoreError::missing_event(&req.event_id.0))?;
+    if current.is_some()
+        && matches!(
+            target.kind(),
+            Some(crate::events::EventKind::Park | crate::events::EventKind::Unpark)
+        )
+    {
+        return previous_history::move_back(rt, ctx, req, &target, session);
+    }
     if let Some(receipt) = completed_restore_receipt(session.store.as_ref(), &target)? {
         session.finish(rt, ctx);
         return Ok(receipt);
@@ -9634,6 +9642,22 @@ fn park_destination(
     Ok((slot_dir, parked_dir, project_key))
 }
 
+fn park_links(
+    fs: &dyn ScopeFs,
+    skill: &InstalledSkillDto,
+    deployment: &DeploymentDto,
+) -> Vec<PathBuf> {
+    // The scan can be older than this item: a batch scans once. Only a link
+    // that still leads to this folder comes down.
+    let here = fs.canonicalize(&deployment.path).ok();
+    find_all_links(skill, &deployment.path, fs)
+        .into_iter()
+        .chain(find_independent_links(skill, deployment, fs))
+        .filter(|d| fs.canonicalize(&d.path).ok() == here)
+        .map(|d| d.path.clone())
+        .collect()
+}
+
 /// The park steps that run once `deployment` is resolved and checked
 /// parkable: remove every link into it, migrate a legacy flat copy that
 /// would swallow the slot, write the `.origin` notes, move the folder into
@@ -9650,15 +9674,7 @@ pub(crate) fn park_found_copy(
     let fs = rt.ports.fs.as_ref();
     // Before any row: a refusal here leaves no journal entry behind.
     let dotagents = crate::ops_park_dotagents::plan_park(rt, deployment, &skill.name)?;
-    // The scan can be older than this item: a batch scans once. Only a link
-    // that still leads to this folder comes down.
-    let here = fs.canonicalize(&deployment.path).ok();
-    let links: Vec<PathBuf> = find_all_links(skill, &deployment.path, fs)
-        .into_iter()
-        .chain(find_independent_links(skill, deployment, fs))
-        .filter(|d| fs.canonicalize(&d.path).ok() == here)
-        .map(|d| d.path.clone())
-        .collect();
+    let links = park_links(fs, skill, deployment);
     let scoped_links = links
         .iter()
         .map(|link| crate::ports::confine(&rt.scope, fs, link))

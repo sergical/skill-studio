@@ -256,6 +256,13 @@ the original pair of file hashes. A first save records that the file was
 absent. Undo removes it only if unchanged and Redo recreates it privately.
 A later save to either Claude limit counts as a change to their shared file.
 
+An ordinary global Park or Unpark records the opposite move in the same
+history. It moves the live copy with its edits. The original folder,
+parked slot, origin note and agent links must agree with the move.
+A later move in either history spends the older action even if the copy
+returns to the same folder. A park that belongs to an agent turn-off has
+no separate Undo.
+
 Activity can also undo and redo a global removal or update
 with known skill folders and a saved skills.sh lock entry or Skill Studio
 copy record. An update needs both versions of the entry, the Universal

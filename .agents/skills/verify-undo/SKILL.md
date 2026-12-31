@@ -101,6 +101,7 @@ touched. The covered functions, and the model actions that mirror each:
 | `crates/skill-studio-core/src/ops/previous_history.rs` | `quarantine_folder`                                                                                                                                                                  | `CoreWritesAtOnce` moves the whole folder out of the active location on Redo.                                              |
 | `crates/skill-studio-core/src/ops/previous_history.rs` | `original_global_copy`, `invocation_files`, `file_inverse`                                                                                                                           | `CoreChecks` verifies the invocation or listing files, their owner and their backups.                                      |
 | `crates/skill-studio-core/src/listing_setting_edit.rs` | `restore`, `remove_file`                                                                                                                                                             | `CoreWritesAtOnce` replaces or removes a verified settings file. A changed file takes `CoreWriteFails`.                    |
+| `crates/skill-studio-core/src/ops/previous_history.rs` | `newer_change`                                                                                                                                                                       | `CoreChecks` can refuse a stale action. The model does not simulate the two histories.                                     |
 | `crates/skill-studio-core/src/ops/previous_history.rs` | `restore_previous_history`, `previous_history_refusal`, `check_previous`, `published_retry`, `verify_folders`, `guarded_inverse`, `original_parent`, `folder_inverse`, `owns_backup` | `YouAskCoreToUndo` assumes one writer. `CoreChecks` covers a retry after the exchange. The model tracks one history.       |
 | `crates/skill-studio-core/src/ops_materialize.rs`      | `undo_link`                                                                                                                                                                          | the core steps for a link change: record, claim, write, then release and fail, or finish                                   |
 | `crates/skill-studio-core/src/ops_independent_copy.rs` | `undo`                                                                                                                                                                               | the core steps for an independent copy: record, claim, write, then release and fail, or finish                             |
@@ -244,8 +245,9 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   test `an_undo_cut_short_is_finished_by_the_next_write` covers it.
 - Backup expiry, `recovery drop`, and a journal plan that recovery cannot
   reverse.
-- Unpark, which also writes `reverted_by` on a park row (`ops.rs`,
-  `unpark_body`).
+- Park and Unpark, including moves in a previous Mac history. They run the
+  opposite move outside the backup restore sequence. Unpark writes
+  `reverted_by` on a park row after the move (`ops.rs`, `unpark_body`).
 
 ## Files
 
