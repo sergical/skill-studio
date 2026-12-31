@@ -57,16 +57,11 @@
         "detail": {
           "default": "default",
           "description": "`full` adds the versions compared and why a skill could not be\nchecked, and raises the size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "fields": {
           "default": [],
@@ -144,18 +139,11 @@
         "detail": {
           "default": "default",
           "description": "Full detail includes the file list even after writing.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dir": {
           "description": "Absolute folder to create the pack in. It must not exist yet, or be\nan empty folder.",
@@ -217,18 +205,11 @@
         "detail": {
           "default": "default",
           "description": "`full` adds each row's file and raises the size limit from 4 KB to\n32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "fields": {
           "default": [],
@@ -264,18 +245,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -314,18 +288,11 @@
         "detail": {
           "default": "default",
           "description": "`full` adds event IDs, restore status and paths (32 KB).",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "limit": {
           "description": "Changes to return, at most 100. Without it, changes until the\nanswer is 4 KB (32 KB with `detail: \"full\"`).",
@@ -398,18 +365,11 @@
         "detail": {
           "default": "default",
           "description": "Full shows more paths.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -572,18 +532,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         }
       },
       "type": "object"
@@ -604,18 +557,11 @@
         "detail": {
           "default": "default",
           "description": "`full` adds copies, readers and commands, up to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "fields": {
           "default": [],
@@ -660,18 +606,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -700,18 +639,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer size limit to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -747,18 +679,11 @@
         "detail": {
           "default": "default",
           "description": "`full` shows more paths and skipped skills.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -798,18 +723,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -858,18 +776,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -906,18 +817,11 @@
         "detail": {
           "default": "default",
           "description": "`full` adds each copy's full id and path and raises the size limit\nfrom 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "limit": {
           "description": "Copies to return. Without it, copies until the answer is 4 KB.",
@@ -965,18 +869,11 @@
         "detail": {
           "default": "default",
           "description": "`full` lists every skill, including hidden ones, up to 32 KB per page.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "fields": {
           "default": [],
@@ -1063,18 +960,11 @@
         "detail": {
           "default": "default",
           "description": "`full` adds `where` and `description`.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "fields": {
           "default": [],
@@ -1251,18 +1141,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -1300,18 +1183,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -1357,18 +1233,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -1405,18 +1274,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -1454,18 +1316,11 @@
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -1504,18 +1359,11 @@
         "detail": {
           "default": "default",
           "description": "`full` names every skipped skill, and raises the answer's size limit\nfrom 4 KB to 32 KB.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "dry_run": {
           "default": false,
@@ -1611,18 +1459,11 @@
         "detail": {
           "default": "default",
           "description": "`full` allows 32 KB and adds history gaps and triggers to regular usage counts.",
-          "oneOf": [
-            {
-              "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
-              "type": "string"
-            },
-            {
-              "const": "full",
-              "description": "Every field, up to 32 KB.",
-              "type": "string"
-            }
-          ]
+          "enum": [
+            "default",
+            "full"
+          ],
+          "type": "string"
         },
         "fields": {
           "default": [],

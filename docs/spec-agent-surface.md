@@ -234,9 +234,9 @@ list asked for alone pages with its own cursor.
 ## Tools
 
 Annotations follow the MCP definitions: moving, replacing or clearing
-existing state is destructive even when it can be undone. Every tool has a
-`title` and an `outputSchema` (today only `overview`, `skills` and `skill`;
-the rest planned (slice 5)). `openWorldHint` is true only for tools that
+existing state is destructive even when it can be undone. Every tool has an
+`outputSchema`. It names every field and describes only the top-level ones: the server
+instructions explain `untrusted`, `page`, `partial`, `notes` and `error` once. `openWorldHint` is true only for tools that
 run `npx`, `git` or `gh` (`park`, `unpark`, `turn_off`, `turn_on` and `undo` ask git whether it
 tracks a folder, and run dotagents for the skills it manages). `overview` takes its Updates count from checks saved in the last 6 hours, asks GitHub about copies they do not cover, and sets `_meta["anthropic/alwaysLoad"]`.
 
@@ -302,11 +302,12 @@ above use planned tools.
 
 ## Instructions and the usage skill
 
-Planned (slices 5 and 7).
+The first 512 characters of the server instructions stand alone, because some clients
+cut the rest: what Skill Studio is, to start with `overview`, that writes return an
+undo handle, and the untrusted-text rule. The rest explains the fields every answer
+shares, names the CLI's extra commands and carries the telemetry notice.
 
-The server instructions are under 1 KB, and the first 512 characters stand
-alone: what Skill Studio is, to start with `overview`, that writes return an
-undo handle, and the untrusted-text rule. The server implements the Skills
+Planned (slice 7): the server implements the Skills
 extension (SEP-2640: `skills/list`, `skills/get`, and the skill's files as
 resources) and serves one `skill-studio` usage skill: the jobs above, when
 to page, and how to read Needs attention. The same skill ships in the Claude
