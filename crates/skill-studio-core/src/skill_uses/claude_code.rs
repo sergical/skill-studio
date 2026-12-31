@@ -161,7 +161,7 @@ pub(crate) fn append_uses(
                     continue;
                 }
                 if let Some(calls) = calls.as_deref_mut() {
-                    calls.claude_call(block, out.len());
+                    calls.claude_call(block, out.len(), &record["timestamp"]);
                 }
                 let tool_name = block.get("name").and_then(|v| v.as_str());
                 let input = block.get("input");

@@ -262,6 +262,14 @@ per agent and the `--sessions` cap. Copies of a call with the same tool ID
 count once per agent in the selected files. Skills appear once in order of
 first use. A skill used after the call cannot count toward it.
 
+To see which skills ran before PRs were created in the last week, run
+`skill-studio sessions --actions --days 7`. The window ends now and uses
+the time of the call, even if its result came later. Earlier skill loads in
+the same session still count. Choose 1 to 30 days. The same file limits apply.
+JSON shows the requested `window.days` and the number of distinct attempts
+excluded for missing or invalid call times in `window.undated`. Without
+`--days`, the report includes undated attempts too.
+
 The first table shows how often each skill ran before a confirmed creation.
 For example, `3 of 5` means the skill ran before three of the five confirmed
 PRs, even if it ran repeatedly. Both agents contribute to the same exact
