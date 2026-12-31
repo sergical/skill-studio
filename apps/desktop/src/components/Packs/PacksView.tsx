@@ -6,12 +6,12 @@
 // Skill sheet, the one add flow.
 // ============================================================================
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
-import { Plus, RefreshCw } from "lucide-react";
+import { ChevronRight, Plus, RefreshCw } from "lucide-react";
 import { Button, cn } from "@skill-studio/ui";
 import type { Pack, PackReport } from "@skill-studio/lib";
 import { PageSection } from "../Shell/PageSection";
@@ -243,7 +243,9 @@ function shareSource(source: string) {
 
 function packShare(pack: Pack) {
   if (pack.kind !== "dotagents") {
-    return pack.install_command && { label: "Copy install command", text: pack.install_command };
+    return pack.install_command
+      ? { label: "Copy install command", text: pack.install_command, details: null }
+      : null;
   }
   // Only the core's verified host and repository are shareable. A Git
   // address may also contain credentials, signed queries or private paths.
@@ -259,19 +261,20 @@ function packShare(pack: Pack) {
   const skills = [...new Set(pack.skills.map((skill) => skill.name))].sort();
   if ([...skills, ...plugins].some((name) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)))
     return null;
-  return {
-    label: "Copy pack details",
-    text: JSON.stringify({
-      source,
-      ref: pack.ref_pin ?? undefined,
-      skills,
-      plugins: plugins.length ? plugins : undefined,
-    }),
+  const details = {
+    source,
+    ref: pack.ref_pin ?? undefined,
+    skills,
+    plugins: plugins.length ? plugins : undefined,
   };
+  return { label: "Copy pack details", text: JSON.stringify(details), details };
 }
 
 function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => void }) {
   const share = packShare(pack);
+  const [expanded, setExpanded] = useState(false);
+  const previewId = useId();
+  const preview = expanded && share?.details;
   const changes = pack.skills.filter((skill) => skill.invocation_change);
   const projects = distinctProjectNames(
     changes.flatMap(({ scope }) => (scope.scope === "project" ? [scope.project] : [])),
@@ -285,13 +288,29 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
       className={cn(
         ROW_CLASS,
         PACK_ROW_GRID,
-        (changed || subagents.length > 0 || changes.length > 0) && "h-auto min-h-8 gap-y-1 py-1",
+        (preview || changed || subagents.length > 0 || changes.length > 0) &&
+          "h-auto min-h-8 gap-y-1 py-1",
       )}
       aria-label={pack.source}
     >
-      <ClippedTooltip content={pack.source} mono>
-        <span className="min-w-0 truncate text-body text-text-primary">{pack.source}</span>
-      </ClippedTooltip>
+      {share?.details ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          className="-mx-2 min-w-0 justify-start px-2 text-body font-normal text-text-primary"
+          aria-label={`Preview pack details for ${pack.source}`}
+          aria-expanded={expanded}
+          aria-controls={expanded ? previewId : undefined}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          <ChevronRight aria-hidden className={cn("text-text-tertiary", expanded && "rotate-90")} />
+          <span className="truncate">{pack.source}</span>
+        </Button>
+      ) : (
+        <ClippedTooltip content={pack.source} mono>
+          <span className="min-w-0 truncate text-body text-text-primary">{pack.source}</span>
+        </ClippedTooltip>
+      )}
       <PackDetails pack={pack} />
       <span className="flex items-center justify-end gap-1.5">
         {share && (
@@ -306,6 +325,30 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
         )}
         <PackActions pack={pack} onAct={onAct} />
       </span>
+      {preview && (
+        <dl
+          id={previewId}
+          aria-label="Pack details to copy"
+          className="col-span-full grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 pb-2 text-small wrap-anywhere text-text-primary select-text"
+        >
+          <dt className="text-text-secondary">Repository</dt>
+          <dd>{preview.source}</dd>
+          {preview.ref && (
+            <>
+              <dt className="text-text-secondary">Ref</dt>
+              <dd>{preview.ref}</dd>
+            </>
+          )}
+          <dt className="text-text-secondary">Skills</dt>
+          <dd>{preview.skills.join(", ")}</dd>
+          {preview.plugins && (
+            <>
+              <dt className="text-text-secondary">Plugins</dt>
+              <dd>{preview.plugins.join(", ")}</dd>
+            </>
+          )}
+        </dl>
+      )}
       {changes.map(({ name, scope, invocation_change }) => (
         <span
           key={JSON.stringify([name, scope])}
