@@ -145,8 +145,9 @@ removed; do not list individual source files here.
 ### Testing
 
 Tests exist for two promises: Skill Studio never loses a user's files, and Undo
-really undoes. Beyond that they keep the main flows working. Nothing else is
-tested ([why](https://github.com/sergical/skill-studio/issues/1222)).
+really undoes. Beyond that they keep the main flows working and guard security
+and privacy. Nothing else is tested
+([why](https://github.com/sergical/skill-studio/issues/1222)).
 
 **A PR adds a test only if it is one of these six kinds, and says which in its
 description.** A test of any other kind is not kept up: when it fails after a
