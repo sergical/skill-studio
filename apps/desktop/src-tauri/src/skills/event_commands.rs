@@ -459,13 +459,35 @@ pub fn restore_events_with_runtime(
         data_root,
         app_data,
     );
-    let results = BulkTargetResult::collect(event_ids, |event_id| {
-        core_restore_in(&rt, event_id, false, |rt, ctx, request| {
-            skill_studio_core::ops::restore_event_and_batch(rt, ctx, || Ok(request))
+    let ctx = skill_studio_core::ports::OpContext::uncancellable(
+        skill_studio_core::identity::CorrelationId(ulid::Ulid::generate().to_string()),
+    );
+    let ids: Vec<_> = event_ids.iter().cloned().map(EventId).collect();
+    let results = if let Some(moves) = skill_studio_core::ops::restore_moves_each(&rt, &ctx, &ids) {
+        let warnings = ctx.take_warnings();
+        moves
+            .into_iter()
+            .map(|result| BulkTargetResult {
+                error: super::core_runtime::finish_core_command(
+                    skill_studio_core::ops::Operation::RestoreEvent,
+                    &rt,
+                    &ctx,
+                    result,
+                )
+                .err()
+                .map(|error| super::core_runtime::with_batch_warnings(error, &warnings).into()),
+                event_id: None,
+            })
+            .collect()
+    } else {
+        BulkTargetResult::collect(event_ids, |event_id| {
+            core_restore_in(&rt, event_id, false, |rt, ctx, request| {
+                skill_studio_core::ops::restore_event_and_batch(rt, ctx, || Ok(request))
+            })
+            .map(|_| None)
+            .map_err(String::from)
         })
-        .map(|_| None)
-        .map_err(String::from)
-    });
+    };
     let store = rt
         .ports
         .history

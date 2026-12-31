@@ -8,8 +8,8 @@ CLI and one `skill-studio mcp` process, on one or two builds.
 Each sample starts from a new temporary home with the shape of a real one
 (`tools/agent-bench/realistic_home.py`: 90 projects, 140 global skills) and
 names `--size` skills of the shared folder in one call: an MCP preview
-(`park` with `dry_run`), then MCP `park` and `unpark`, and CLI `park` and
-`unpark` in a second home. `--global-only` removes the projects first. With
+(`park` with `dry_run`), then Park and Turn on and their Undo, also through
+the CLI in a second home. `--global-only` removes the projects first. With
 two builds the order alternates from run to run. The run stops when a call
 runs `npx`, writes another number of history events than one per skill (none
 for the preview), or leaves a skill where it was. See docs/perf/README.md.
@@ -56,8 +56,6 @@ def sample(binary, root, surface, size, global_only):
     env = pw.clean_env(home)
     env.update(PATH=f"{root / 'bin'}{os.pathsep}{env['PATH']}", SKILL_STUDIO_TELEMETRY="0",
                SKILL_STUDIO_HOME=str(home))
-    if surface == "desktop":
-        return desktop_sample(binary, home, env, log, names)
     server = flows.Mcp(binary, env) if surface == "mcp" else None
     rows = {}
 
@@ -65,25 +63,54 @@ def sample(binary, root, surface, size, global_only):
         log.write_text("")
         before = flows.journal_rows(home)
         start = time.perf_counter()
-        if server:
+        if surface == "desktop":
+            targets = arguments["handle"] if tool == "undo" else names
+            done = subprocess.run([str(binary), "bulk-park", str(home / ".skill-studio"), tool],
+                                  input="\n".join(targets), capture_output=True, text=True,
+                                  env={**env, "SKILL_STUDIO_FIXTURE": str(home)}, check=False)
+            if done.returncode:
+                sys.exit(f"desktop {tool} failed: {done.stderr[-1200:]}")
+            answer = json.loads(done.stdout.splitlines()[-1])[tool]
+            failed = len(answer["results"]) != size or any(r["error"] for r in answer["results"])
+            elapsed, length = answer["ms"], answer["answer_bytes"]
+        elif server:
             result, raw = server.request("tools/call", {"name": tool, "arguments": arguments})
             answer = result.get("structuredContent") or json.loads(result["content"][0]["text"])
             failed = result.get("isError") or answer.get("failed") or answer.get("not_tried")
         else:
-            done = subprocess.run([str(binary), tool, *arguments["skills"], "--json", "--home", str(home)],
+            targets = [arguments["handle"]] if tool == "undo" else names
+            done = subprocess.run([str(binary), tool, *targets, "--json", "--home", str(home)],
                                   capture_output=True, env=env, check=False)
             raw = done.stdout
             answer = json.loads(raw)
             failed = answer.get("status") != "ok" or answer["data"].get("failure")
-        elapsed = (time.perf_counter() - start) * 1000
+        if surface != "desktop":
+            elapsed, length = (time.perf_counter() - start) * 1000, len(raw)
         if failed:
             sys.exit(f"{surface} {step} failed: {json.dumps(answer)[:1200]}")
         row = {"ms": round(elapsed, 1), "npx_calls": len([l for l in log.read_text().splitlines() if l.strip()]),
-               "journal_events": flows.journal_rows(home) - before, "answer_bytes": len(raw)}
+               "journal_events": flows.journal_rows(home) - before, "answer_bytes": length}
         if row["npx_calls"] or row["journal_events"] != events:
             sys.exit(f"{surface} {step}: expected no npx call and {events} events, got {row}")
-        rows[f"{surface}.{step}"] = row
+        if step:
+            rows[f"{surface}.{step}"] = row
         return answer
+
+    def undo(step, answer):
+        if server:
+            handle = answer["undo"]
+        elif surface == "desktop":
+            handle = [r["event_id"] for r in answer["results"]]
+        else:
+            data = answer["data"]
+            handle = (data["items"][0] if "items" in data else data)["event_id"]
+        call(step, "undo", {"handle": handle}, size)
+
+    def files():
+        # Include the exact target of each link, even a broken or relative one.
+        return {p: os.readlink(p) if p.is_symlink() else p.read_bytes()
+                for root in (".agents", ".claude/skills", ".codex/skills", "src")
+                for p in (home / root).rglob("*") if p.is_symlink() or p.is_file()}
 
     def parked(expected):
         for name in names:
@@ -97,38 +124,24 @@ def sample(binary, root, surface, size, global_only):
             if not preview.get("dry_run") or preview.get("changed_total", len(preview["changed"])) != size:
                 sys.exit(f"the preview did not list {size} skills: {json.dumps(preview)[:1200]}")
             parked(False)
-        call("park", "park", {"skills": names}, size)
+        live = files()
+        park = call("park", "park", {"skills": names}, size)
         parked(True)
-        call("unpark", "unpark", {"skills": names}, size)
+        undo("undo_park", park)
+        if files() != live:
+            sys.exit(f"{surface} Undo of Park changed files or links")
+        # Park again to set up the independent Turn on round trip.
+        call(None, "park", {"skills": names}, size)
+        parked(True)
+        off = files()
+        unpark = call("unpark", "unpark", {"skills": names}, size)
         parked(False)
+        undo("undo_unpark", unpark)
+        if files() != off:
+            sys.exit(f"{surface} Undo of Turn on changed files or links")
     finally:
         if server:
             server.close()
-    return rows
-
-
-def desktop_sample(binary, home, env, log, names):
-    """The app's bulk Park, then bulk Turn on, of `names` in one process."""
-    log.write_text("")
-    done = subprocess.run([str(binary), "bulk-park", str(home / ".skill-studio")], input="\n".join(names),
-                          capture_output=True, text=True, env={**env, "SKILL_STUDIO_FIXTURE": str(home)},
-                          check=False)
-    if done.returncode:
-        sys.exit(f"desktop bulk park failed: {done.stderr[-1200:]}")
-    answer = json.loads(done.stdout.splitlines()[-1])
-    npx_calls = len([line for line in log.read_text().splitlines() if line.strip()])
-    rows = {}
-    for step in ("park", "unpark"):
-        got = answer[step]
-        rows[f"desktop.{step}"] = {"ms": round(got["ms"], 1), "npx_calls": npx_calls,
-                                   "journal_events": got["events"], "answer_bytes": got["answer_bytes"]}
-        if got["errors"] or got["events"] != len(names) or npx_calls:
-            sys.exit(f"desktop {step}: expected no npx call and {len(names)} events, got {got}")
-    for name in names:
-        if not (home / ".agents/skills" / name / "SKILL.md").is_file():
-            sys.exit(f"{name} is not back after the bulk Turn on")
-    if flows.journal_rows(home) != 2 * len(names):
-        sys.exit(f"the history holds {flows.journal_rows(home)} rows, not {2 * len(names)}")
     return rows
 
 

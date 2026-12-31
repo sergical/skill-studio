@@ -9,11 +9,11 @@ use skill_studio_host::SkillInvocationIndex;
 use skill_studio_lib::skill_dto::{BulkTargetResult, LifecycleTarget};
 use skill_studio_lib::skill_refresh::{build_snapshot, BuildPaths};
 
-/// `perf_snapshot bulk-park <data folder> [park|unpark]`, for
+/// `perf_snapshot bulk-park <data folder> [park|unpark|undo]`, for
 /// `tools/perf-park.py`: times what the app's bulk Park and bulk Turn on run
 /// for the skills named on stdin (one per line), in the fixture home, and
 /// prints each target's result. A line that starts with `dep:` is sent as
-/// that copy id. The third argument runs one of the two steps. The time
+/// that copy id. For undo, stdin holds the event ids from the toast. The time
 /// includes the runtime each command builds and excludes the scan that looks
 /// up each copy's id, which the app already holds.
 fn bulk_park(home: &std::path::Path, data_root: &std::path::Path, only: Option<&str>) {
@@ -23,6 +23,26 @@ fn bulk_park(home: &std::path::Path, data_root: &std::path::Path, only: Option<&
         .map(|line| line.expect("a skill name"))
         .filter(|line| !line.is_empty())
         .collect();
+    if only == Some("undo") {
+        let start = std::time::Instant::now();
+        let (results, _) = skill_studio_lib::event_commands::restore_events_with_runtime(
+            home,
+            data_root,
+            &home.join("app_data"),
+            &names,
+        )
+        .expect("bulk Undo");
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        println!(
+            "{}",
+            serde_json::json!({"undo": {
+                "ms": ms,
+                "answer_bytes": serde_json::to_vec(&results).expect("IPC JSON").len(),
+                "results": results,
+            }})
+        );
+        return;
+    }
     let runtime = || {
         skill_studio_lib::core_runtime::build_runtime_write_at_with_search_dirs(
             home,

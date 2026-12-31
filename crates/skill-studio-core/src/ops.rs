@@ -50,7 +50,7 @@ use crate::ownership;
 use crate::ports::{
     acquire_shared, Clock, DirEntryFacts, ExclusiveGuard, FileKind, HistoryAccess, LeaseHandle,
     LeaseKey, LeaseMode, OpContext, PlanStatus, ProcessOutput, ProcessSpawner, ProcessSpec,
-    Runtime, ScopeFs, ScopedPath, ScopedReads,
+    Runtime, ScopeFs, ScopedPath, ScopedReads, SharedSession,
 };
 use crate::scope::{EffectiveScope, NormalizedScope, PhysicalRoot};
 use crate::skill_health::{header_problem_level, ProblemLevel};
@@ -6246,7 +6246,8 @@ fn list_events_body(
                 continue;
             };
             // The step Undo takes, so that both give one answer. Unchecked when it cannot be read.
-            let Ok(cut_off) = inverse_of_a_cut_off_change(fs, store.as_ref(), row, recorded) else {
+            let Ok(cut_off) = inverse_of_a_cut_off_change(&mut live, store.as_ref(), row, recorded)
+            else {
                 continue;
             };
             let inverse = cut_off.as_ref().unwrap_or(recorded);
@@ -6663,10 +6664,79 @@ fn restore_one(
     ctx: &OpContext,
     request: &RestoreRequest,
 ) -> Result<RestoreOutcome, CoreError> {
-    if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request)? {
+    if let Some(outcome) = crate::ops_undo_move::restore_move(rt, ctx, request, None)? {
         return Ok(outcome);
     }
     restore_event_body(rt, ctx, request)
+}
+
+/// After a failed move, close the session before trying another row:
+/// it may need to recover the failed write, even in the same call.
+fn restore_batch_item(
+    rt: &Runtime,
+    ctx: &OpContext,
+    row: &crate::events::EventRecord,
+    force: bool,
+    batch: &mut Option<crate::ports::BatchSession>,
+    committed: bool,
+) -> Result<RestoreOutcome, CoreError> {
+    let request = RestoreRequest {
+        event_id: row.id.clone(),
+        force,
+    };
+    let Some(shared) = batch.as_mut() else {
+        return restore_one(rt, ctx, &request);
+    };
+    let result = shared
+        .for_skill(rt, ctx, Some(row.skill.clone()))
+        .and_then(|session| {
+            crate::ops_undo_move::restore_move(rt, ctx, &request, Some(session))?.ok_or_else(|| {
+                CoreError::new(ErrorCode::NotFound, "The move is no longer in history.")
+            })
+        });
+    if result.is_err() {
+        if let Some(shared) = batch.take() {
+            shared.finish(rt, ctx, committed);
+        }
+    }
+    result
+}
+
+/// A toast names independent events. Only plain moves can skip the
+/// per-event batch lookup. Leave a missing row or a batch (e.g. removal)
+/// to the normal restore path, which reports its own error or expands it.
+pub fn restore_moves_each(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[EventId],
+) -> Option<Vec<Result<RestoreOutcome, CoreError>>> {
+    if ids.len() < 2 {
+        return None;
+    }
+    let rows = {
+        let store = rt
+            .ports
+            .history
+            .open(&rt.scope, HistoryAccess::ReadIfExists)
+            .ok()??;
+        ids.iter()
+            .map(|id| store.get(id).ok().flatten())
+            .collect::<Option<Vec<_>>>()?
+    };
+    if rows.iter().any(|row| row.batch().is_some()) {
+        return None;
+    }
+    let mut batch = Some(crate::ops_undo_move::move_batch(&rows)?);
+    let mut results = Vec::with_capacity(rows.len());
+    for row in &rows {
+        results.push(rt.run(Operation::RestoreEvent, ctx, || {
+            restore_batch_item(rt, ctx, row, false, &mut batch, !results.is_empty())
+        }));
+    }
+    if let Some(batch) = batch {
+        batch.finish(rt, ctx, results.iter().any(Result::is_ok));
+    }
+    Some(results)
 }
 
 /// Reverses each row, newest first. The answer's receipt is the first row
@@ -6676,23 +6746,21 @@ fn restore_one(
 fn restore_rows(
     rt: &Runtime,
     ctx: &OpContext,
-    rows: &[(EventId, SkillName)],
+    rows: &[crate::events::EventRecord],
     force: bool,
 ) -> Result<RestoreOutcome, CoreError> {
     let mut outcomes = Vec::new();
     let mut not_undone = Vec::new();
     let mut first_error: Option<CoreError> = None;
     let mut stopped = false;
-    for (event_id, skill) in rows {
+    let mut batch = crate::ops_undo_move::move_batch(rows);
+    for row in rows {
+        let skill = &row.skill;
         if stopped {
             not_undone.push(skill.0.clone());
             continue;
         }
-        let request = RestoreRequest {
-            event_id: event_id.clone(),
-            force,
-        };
-        match restore_one(rt, ctx, &request) {
+        match restore_batch_item(rt, ctx, row, force, &mut batch, !outcomes.is_empty()) {
             Ok(outcome) => outcomes.push(outcome),
             Err(error) => {
                 let why = error.message.trim_end_matches('.');
@@ -6701,6 +6769,9 @@ fn restore_rows(
                 first_error.get_or_insert(error);
             }
         }
+    }
+    if let Some(batch) = batch {
+        batch.finish(rt, ctx, !outcomes.is_empty());
     }
     if let Some(mut error) = first_error {
         // An earlier undo may have moved some of them back already.
@@ -6880,7 +6951,7 @@ fn undone_with_batch(
 fn batch_rows(
     rt: &Runtime,
     event_id: &EventId,
-) -> Result<Option<Vec<(EventId, SkillName)>>, CoreError> {
+) -> Result<Option<Vec<crate::events::EventRecord>>, CoreError> {
     let Some(store) = rt
         .ports
         .history
@@ -6895,7 +6966,6 @@ fn batch_rows(
     Ok(Some(
         rows.into_iter()
             .filter(|row| undone_with_batch(rt, store.as_ref(), row))
-            .map(|row| (row.id, row.skill))
             .collect(),
     ))
 }
@@ -7039,13 +7109,28 @@ fn completed_restore_receipt(
     }))
 }
 
-/// The inverse of a change that was cut off, with what its paths are expected to hold now, for
-/// Undo and for the history list. Such a change never recorded what it left behind. What still
-/// matches its backup is as it was before, so there is no edit for Undo to lose or for the list
-/// to report. `None` when `inverse` stands as recorded: the change was not cut off, or what it
-/// saved has changed since.
+/// Extra files and folders Undo replaces from the backup. A saved Dotagents entry
+/// and a copy in `write_back` each have their own check and restore plan.
+fn restores_extra_path(
+    path: &Path,
+    inverse: &serde_json::Value,
+    write_back: &[PathBuf],
+    dotagents_paths: &[PathBuf],
+) -> bool {
+    inverse["path"].as_str().map(Path::new) != Some(path)
+        && !write_back.iter().any(|p| p == path)
+        && !dotagents_paths.iter().any(|p| p == path)
+        && inverse["restore_paths"]
+            .as_array()
+            .is_none_or(|paths| paths.contains(&serde_json::json!(path)))
+}
+
+/// What Undo and history can expect after an interruption. Judge each saved path and
+/// row on its own. A missing skill folder says nothing about an agent's copy beside it.
+/// Anything still matching its backup is safe to restore. For the rest, keep the
+/// recorded expectation, or expect an empty path if the operation never recorded one.
 fn inverse_of_a_cut_off_change(
-    fs: &dyn ScopeFs,
+    live: &mut LivePaths,
     store: &dyn crate::ports::HistoryStore,
     target: &crate::events::EventRecord,
     inverse: &serde_json::Value,
@@ -7058,62 +7143,72 @@ fn inverse_of_a_cut_off_change(
         return Ok(None);
     }
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove);
-    // A remove only deletes, and an update of split copies lists the copies it replaces, so
-    // each path is judged alone. Undo of any other change rewrites all that it saved, so
-    // all of it must be as it was.
-    let judged_by_path = stopped_remove || target.payload["split_copies"] == true;
     let mut recovered = inverse.clone();
-    let mut untouched = true;
     if let Some(backup) = &target.backup_dir {
         let manifest = store.read_manifest(backup)?;
+        let write_back = crate::events::parse_restore_write_back(inverse);
+        let dotagents = crate::dotagents_saved_entries::saved_entry_paths(inverse);
+        let mut secondary = inverse["secondary_post"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         for entry in &manifest.entries {
-            let live = crate::events::fingerprint_path(fs, &entry.original)?;
-            untouched &= live == entry.fingerprint;
-            // A remove that was cut off had only deleted, so a missing path is its work.
-            if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
-                continue;
-            }
-            let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
-            if recovered["path"] == serde_json::json!(entry.original) {
-                recovered["post_fingerprint"] = serde_json::json!(fingerprint);
-            }
-            if let Some(rows) = recovered["secondary_post"].as_array_mut() {
-                for row in rows {
-                    if row["path"] == serde_json::json!(entry.original) {
-                        row["fingerprint"] = serde_json::json!(fingerprint);
-                    }
+            let path = &entry.original;
+            let now = live.hex(path)?;
+            let before = entry
+                .fingerprint
+                .as_ref()
+                .map_or("absent", Fingerprint::bare_hex);
+            let safe = now == before || (stopped_remove && now == "absent");
+            if recovered["path"] == serde_json::json!(path) {
+                if safe {
+                    recovered["post_fingerprint"] = serde_json::json!(now);
                 }
+            } else if let Some(row) = secondary
+                .iter_mut()
+                .find(|row| row["path"] == serde_json::json!(path))
+            {
+                if safe {
+                    row["fingerprint"] = serde_json::json!(now);
+                }
+            } else if entry.fingerprint.is_some()
+                && restores_extra_path(path, inverse, &write_back, &dotagents)
+            {
+                // An update records the agent copies it replaced only when it finishes.
+                // A different copy could be the user's edit. Let changed_since ask first.
+                secondary.push(serde_json::json!({
+                    "path": path, "fingerprint": if safe { now } else { "absent" }
+                }));
             }
+        }
+        if !secondary.is_empty() {
+            recovered["secondary_post"] = secondary.into();
         }
     }
     if let Some(edits) = recovered["registry_undo"].as_array_mut() {
         for edit in edits {
             let document = ops_install::read_registry_document(
-                fs,
+                live.fs,
                 Path::new(edit["root"].as_str().unwrap_or_default()),
             )?;
             let live = &document[edit["key"].as_str().unwrap_or_default()]
                 [edit["id"].as_str().unwrap_or_default()];
             if live == &edit["previous"] {
                 edit["expected"] = live.clone();
-            } else {
-                untouched = false;
             }
         }
     }
     let edit = &mut recovered["lock_row_undo"];
     if !edit.is_null() {
-        let live = crate::lock_file::read_lock_entry_value(
-            fs,
+        let row = live.lock_row(
             Path::new(edit["path"].as_str().unwrap_or_default()),
             edit["skill"].as_str().unwrap_or_default(),
         )?;
-        if live.as_ref() == Some(&edit["previous"]) {
+        if row == Some(&edit["previous"]) {
             edit["expected"] = edit["previous"].clone();
         }
-        untouched &= live.unwrap_or_default() == edit["previous"];
     }
-    Ok((judged_by_path || untouched).then_some(recovered))
+    Ok(Some(recovered))
 }
 
 fn restore_event_body(
@@ -7225,9 +7320,14 @@ fn restore_event_body(
     let unrecovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
-    let recovered_inverse =
-        inverse_of_a_cut_off_change(fs, session.store.as_ref(), &target, &unrecovered_inverse)?
-            .unwrap_or(unrecovered_inverse);
+    let mut live = LivePaths::new(rt);
+    let recovered_inverse = inverse_of_a_cut_off_change(
+        &mut live,
+        session.store.as_ref(),
+        &target,
+        &unrecovered_inverse,
+    )?
+    .unwrap_or(unrecovered_inverse);
     let inverse = &recovered_inverse;
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
     let (path, pre, post) =
@@ -7296,7 +7396,6 @@ fn restore_event_body(
         .transpose()?;
     let review = crate::review::ReviewUndo::prepare(rt, &target, inverse, &path, req.force)?;
     // A review date has no files: `prepare` compared the date.
-    let mut live = LivePaths::new(rt);
     if review.is_none() && !req.force {
         if let Some(conflict) = changed_since(&mut live, inverse)? {
             return Err(conflict);
@@ -7426,14 +7525,7 @@ fn restore_event_body(
         (&original_manifest, target.backup_dir.as_deref())
     {
         for other in &original_manifest.entries {
-            if other.original == path
-                || write_back.contains(&other.original)
-                || inverse
-                    .get("restore_paths")
-                    .and_then(serde_json::Value::as_array)
-                    .is_some_and(|paths| !paths.contains(&serde_json::json!(other.original)))
-                || dotagents_paths.contains(&other.original)
-            {
+            if !restores_extra_path(&other.original, inverse, &write_back, &dotagents_paths) {
                 continue;
             }
             if other.fingerprint.is_none() {
@@ -8383,10 +8475,10 @@ pub fn park_with_git_warning(
 
 /// One item of a park batch: [`park`], or [`park_with_git_warning`] when
 /// `include_git_warning`, in the session the batch holds.
-fn park_in_batch(
+pub(crate) fn park_in_batch(
     rt: &Runtime,
     ctx: &OpContext,
-    batch: &mut crate::ports::BatchSession,
+    batch: SharedSession<'_>,
     deployment_id: DeploymentId,
     include_git_warning: bool,
 ) -> Result<ParkOutcome, CoreError> {
@@ -8406,7 +8498,7 @@ pub fn park_each(
     ids: &[DeploymentId],
 ) -> Vec<Result<ParkOutcome, CoreError>> {
     run_in_one_session(rt, ctx, ids, false, |batch, id| {
-        park_in_batch(rt, ctx, batch, id, false)
+        park_in_batch(rt, ctx, SharedSession::Batch(batch), id, false)
     })
 }
 
@@ -8417,7 +8509,7 @@ pub fn unpark_each(
     ids: &[DeploymentId],
 ) -> Vec<Result<UnparkOutcome, CoreError>> {
     run_in_one_session(rt, ctx, ids, false, |batch, id| {
-        unpark_in_batch(rt, ctx, batch, id)
+        unpark_in_batch(rt, ctx, SharedSession::Batch(batch), id)
     })
 }
 
@@ -8454,7 +8546,7 @@ pub fn park_batch(
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
     let (items, failure, not_tried) =
         run_batch(rt, ctx, Operation::Park, &req.skills, |batch, id| {
-            park_in_batch(rt, ctx, batch, id, true)
+            park_in_batch(rt, ctx, SharedSession::Batch(batch), id, true)
         })?;
     Ok(crate::dto::BatchParkOutcome {
         items,
@@ -8471,7 +8563,7 @@ pub fn unpark_batch(
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
     let (items, failure, not_tried) =
         run_batch(rt, ctx, Operation::Unpark, &req.skills, |batch, id| {
-            unpark_in_batch(rt, ctx, batch, id)
+            unpark_in_batch(rt, ctx, SharedSession::Batch(batch), id)
         })?;
     Ok(crate::dto::BatchUnparkOutcome {
         items,
@@ -8582,7 +8674,7 @@ pub(crate) fn park_targets(
     targets: &[String],
 ) -> Result<TargetBatch<ParkOutcome>, CoreError> {
     run_target_batch(rt, ctx, Operation::Park, targets, |batch, id| {
-        park_in_batch(rt, ctx, batch, id, true)
+        park_in_batch(rt, ctx, SharedSession::Batch(batch), id, true)
     })
 }
 
@@ -8594,7 +8686,7 @@ pub(crate) fn unpark_targets(
     targets: &[String],
 ) -> Result<TargetBatch<UnparkOutcome>, CoreError> {
     run_target_batch(rt, ctx, Operation::Unpark, targets, |batch, id| {
-        unpark_in_batch(rt, ctx, batch, id)
+        unpark_in_batch(rt, ctx, SharedSession::Batch(batch), id)
     })
 }
 
@@ -9054,7 +9146,7 @@ fn park_body(
     ctx: &OpContext,
     req: &ParkRequest,
     include_git_warning: bool,
-    batch: Option<&mut crate::ports::BatchSession>,
+    batch: Option<SharedSession<'_>>,
 ) -> Result<ParkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
@@ -9520,10 +9612,10 @@ pub fn unpark_with_request<R: std::borrow::Borrow<UnparkRequest>>(
 }
 
 /// One item of an unpark batch: [`unpark`] in the session the batch holds.
-fn unpark_in_batch(
+pub(crate) fn unpark_in_batch(
     rt: &Runtime,
     ctx: &OpContext,
-    batch: &mut crate::ports::BatchSession,
+    batch: SharedSession<'_>,
     deployment_id: DeploymentId,
 ) -> Result<UnparkOutcome, CoreError> {
     rt.run(Operation::Unpark, ctx, || {
@@ -9567,7 +9659,7 @@ fn unpark_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &UnparkRequest,
-    batch: Option<&mut crate::ports::BatchSession>,
+    batch: Option<SharedSession<'_>>,
 ) -> Result<UnparkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
