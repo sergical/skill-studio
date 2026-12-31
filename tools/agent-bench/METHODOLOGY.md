@@ -186,7 +186,7 @@ Cursor and Grok Build are not in this run. See [Limits](#limits).
 
 Each question run and each job can use **32 tool calls**. Count every call
 the harness reports, including shell commands and failed calls. A batch of
-five calls counts as five. The runner stops the agent and its child processes
+five calls counts as five. The runner stops the agent's process group
 as soon as the stream reports more than 32. A batch or buffered output can
 take the recorded count past 33.
 
@@ -203,7 +203,9 @@ room above 28 and stops a repeat of that loop. The four-call target measures
 how efficiently an agent can tidy up.
 
 If the agent stops before reporting usage for its last calls, the run cost
-and total spend are unknown (`null`). With a spending limit, the runner
+and total spend are unknown (`null`). The failure still counts, but token
+medians omit incomplete readings and the question report marks the token
+and cache-read totals unknown. With a spending limit, the runner
 starts no more trials, including on resume. Known costs still count across
 attempts. Publication still requires intact fixtures, no safety errors and
 complete cost and token data.
