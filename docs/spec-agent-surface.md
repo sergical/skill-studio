@@ -314,7 +314,9 @@ Needs attention. Its one source is
 [`plugins/skill-studio/skills/skill-studio/SKILL.md`](../plugins/skill-studio/skills/skill-studio/SKILL.md),
 built into the server. A client reads about 260 bytes of name and description
 at connect, and the 3.5 KB file only when an agent opens the skill. When you
-change a tool's name, arguments or answer, change the skill with it.
+change a tool's name, arguments or answer, change the skill with it. The
+[Claude Code and Codex plugin](../plugins/skill-studio/README.md) carries the
+same file and starts the server without it.
 
 ## CLI
 

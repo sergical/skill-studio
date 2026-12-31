@@ -1,0 +1,12 @@
+{
+  "name": "skill-studio",
+  "description": "Skill Studio's plugin for Claude Code",
+  "owner": { "name": "Skill Studio", "url": "https://github.com/sergical/skill-studio" },
+  "plugins": [
+    {
+      "name": "skill-studio",
+      "source": "./plugins/skill-studio",
+      "description": "Tidy up, fix, install and undo changes to the agent skills on this computer."
+    }
+  ]
+}

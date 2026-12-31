@@ -1902,11 +1902,12 @@ impl ServerHandler for SkillStudioServer {
     }
 
     fn get_info(&self) -> ServerConfig {
-        let capabilities = ServerCapabilities::builder()
-            .enable_tools()
-            .enable_resources()
-            .enable_skills()
-            .build();
+        let tools = ServerCapabilities::builder().enable_tools();
+        let capabilities = if usage_skill::enabled() {
+            tools.enable_resources().enable_skills().build()
+        } else {
+            tools.build()
+        };
         ServerConfig::new(capabilities)
             .with_server_info(Implementation::new(
                 "skill-studio",

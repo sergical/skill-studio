@@ -90,7 +90,7 @@ Parallel worktree builds once filled 156 GB in a night. These rules are firm:
 
 ### Versions
 
-The app, CLI, MCP server, npm packages and workspace packages share one version, taken from `[workspace.package]` in the root `Cargo.toml`. Change it only with `pnpm run version:set <major.minor.patch>`, which writes every manifest and `Cargo.lock`. `pnpm run versions:check` fails on drift; CI runs it on every PR, and `release.yml` runs it against the tag.
+The app, CLI, MCP server, npm packages, agent plugin and workspace packages share one version, taken from `[workspace.package]` in the root `Cargo.toml`. Change it only with `pnpm run version:set <major.minor.patch>`, which writes every manifest and `Cargo.lock`. `pnpm run versions:check` fails on drift; CI runs it on every PR, and `release.yml` runs it against the tag.
 
 ## Project Structure
 
@@ -116,6 +116,7 @@ removed; do not list individual source files here.
 │   └── ui/                       # Shared UI primitives (@skill-studio/ui)
 ├── docs/                         # Specs and reference docs
 ├── fixtures/                     # Test fixtures shared across crates
+├── plugins/skill-studio/         # The Claude Code and Codex plugin: MCP server config and usage skill
 ├── scripts/                      # Gate, release, verify and nightly scripts
 ├── tools/
 │   └── oxlint/anti-slop/         # Local oxlint JS plugin

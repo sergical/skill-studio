@@ -13,6 +13,12 @@ const USAGE_SKILL_MD: &str =
     include_str!("../../../plugins/skill-studio/skills/skill-studio/SKILL.md");
 const MARKDOWN: &str = "text/markdown";
 
+/// Off with `SKILL_STUDIO_MCP_SKILL=0`, which the plugins set: they carry the
+/// same file, and an agent would otherwise list the skill twice.
+pub(crate) fn enabled() -> bool {
+    std::env::var("SKILL_STUDIO_MCP_SKILL").map_or(true, |value| value != "0")
+}
+
 fn name_and_description() -> (String, String) {
     let parsed = parse_frontmatter(USAGE_SKILL_MD);
     let header = parsed.as_frontmatter();

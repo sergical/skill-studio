@@ -1,6 +1,6 @@
 // ============================================================================
 // Skill Studio - Version check
-// Every shipped part (app, CLI, MCP server, npm packages, workspace packages)
+// Every shipped part (app, CLI, MCP server, npm packages, agent plugins, workspace packages)
 // carries one version. Fails when any manifest differs from the Cargo
 // workspace version, or, given a tag, when that version is not the tag's
 // base version: "v0.2.0-rc.1" expects a committed "0.2.0". The full
@@ -31,7 +31,10 @@ function manifestPaths(root, dir = root, out = []) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       if (!SKIPPED_DIRS.has(entry.name)) manifestPaths(root, path, out);
-    } else if (["package.json", "Cargo.toml", "tauri.conf.json"].includes(entry.name)) {
+    } else if (
+      ["package.json", "Cargo.toml", "tauri.conf.json"].includes(entry.name) ||
+      (entry.name === "plugin.json" && path.startsWith(join(root, "plugins")))
+    ) {
       out.push(path);
     }
   }

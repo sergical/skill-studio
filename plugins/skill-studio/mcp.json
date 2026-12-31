@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
+  "mcpServers": {
+    "skill-studio": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "skill-studio@latest", "mcp"],
+      "env": { "SKILL_STUDIO_MCP_SKILL": "0" }
+    }
+  }
+}

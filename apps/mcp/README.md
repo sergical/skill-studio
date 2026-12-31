@@ -430,6 +430,7 @@ too, set `XDG_DATA_HOME` in the client. An empty value selects the default.
 | `SKILL_STUDIO_PROJECT`       | Explicit project directories. Use the platform path-list separator (`:` on Unix, `;` on Windows).                                                                                                                                          |
 | `XDG_DATA_HOME`              | With the default home, a nonempty value puts history and leases under `$XDG_DATA_HOME/skill-studio`. Otherwise the root is `~/.local/share/skill-studio`.                                                                                  |
 | `SKILL_STUDIO_MCP_DEV_TOOLS` | Set to `1` to include the developer tools in `tools/list`.                                                                                                                                                                                 |
+| `SKILL_STUDIO_MCP_SKILL`     | Set to `0` to stop serving the usage skill. The [plugins](../../plugins/skill-studio/README.md) set it, because they carry the same skill.                                                                                                 |
 | `SKILL_STUDIO_AUTO_UPDATE`   | Set to `0` to stop the server from downloading [its own copy of the skills CLI](../../docs/capabilities.md#the-skills-cli-without-npx) from npm.                                                                                           |
 | `SKILL_STUDIO_TELEMETRY`     | Set to `0` or `false` to turn telemetry off. Other values leave the saved setting in effect. With no saved choice, crash reports and anonymized traces are on. Anonymous usage counts start after the app or the CLI has shown its notice. |
 | `DO_NOT_TRACK`               | Set to `1` to turn telemetry off.                                                                                                                                                                                                          |
@@ -439,7 +440,8 @@ too, set `XDG_DATA_HOME` in the client. An empty value selects the default.
 
 Users run the published server through the CLI package:
 `npx -y skill-studio@latest mcp` (see `packages/npm/skill-studio/README.md` for
-each agent's setup). For a local build, point the client at the binary:
+each agent's setup), or through the
+[Claude Code and Codex plugin](../../plugins/skill-studio/README.md). For a local build, point the client at the binary:
 
 ```json
 {
