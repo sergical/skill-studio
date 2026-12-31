@@ -1,5 +1,5 @@
 {
-  "label": "failed-change-status",
+  "label": "changed-since-as-undo",
   "skills_cli": "skills@1.12.2",
   "fixture_version": "realistic-home-v1",
   "home_skills": 190,
@@ -9,7 +9,7 @@
     "cli.status.answer_bytes": 597,
     "cli.show.npx_calls": 0,
     "cli.show.journal_events": 0,
-    "cli.show.answer_bytes": 1042,
+    "cli.show.answer_bytes": 1062,
     "cli.library.npx_calls": 0,
     "cli.library.journal_events": 0,
     "cli.library.answer_bytes": 26027,
