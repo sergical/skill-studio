@@ -34,7 +34,8 @@ export type HealthIssueKind =
   | "spec-violation"
   | "spec-warning"
   | "lock-only"
-  | "hidden-code";
+  | "hidden-code"
+  | "reported-source";
 
 /** One flagged condition for one skill, with a short human-readable reason. */
 export interface HealthIssue {
@@ -66,8 +67,9 @@ export interface HealthIssue {
  * summary and the Skills list's issue filter.
  */
 export const HEALTH_ISSUE_KIND_ORDER: HealthIssueKind[] = [
-  // The only kind about safety, so nothing outranks it.
+  // The two kinds about safety, so nothing outranks them.
   "hidden-code",
+  "reported-source",
   "parked-but-reinstalled",
   // A root link outranks the per-skill issues below it: it is one structural
   // fault that blocks per-skill control for a whole harness, and Home only
@@ -95,6 +97,7 @@ export const HEALTH_ISSUE_SEVERITY = {
   "lock-only": "warning",
   // Agents load the skill; the script needs a person to look at it.
   "hidden-code": "warning",
+  "reported-source": "warning",
 } as const satisfies Record<HealthIssueKind, "error" | "warning">;
 
 /** Singular/plural copy for one issue kind, for chip and row labels. */
@@ -121,6 +124,10 @@ export const HEALTH_ISSUE_KIND_LABEL = {
   "hidden-code": {
     singular: "skill with a script that hides its code",
     plural: "skills with a script that hides its code",
+  },
+  "reported-source": {
+    singular: "skill from a source reported for malware",
+    plural: "skills from a source reported for malware",
   },
 } as const satisfies Record<HealthIssueKind, { singular: string; plural: string }>;
 
@@ -298,6 +305,15 @@ export function hiddenCodeScripts(skill: HealthView): { script: string; copy: st
   }));
 }
 
+/** What to say about `skill` when a source of it is on the list of sources reported for malware,
+ * and the copy that came from that source. */
+export function reportedSourceWarning(
+  skill: HealthView,
+): { message: string; copy: Deployment | undefined } | null {
+  const [problem] = problemsWith(skill, ["reported_source"]);
+  return problem ? { message: problem.message, copy: copyById(skill, problem.copy) } : null;
+}
+
 /** The issue rows of one skill, one per kind (one per copy for broken links). */
 function skillIssues(skill: InstalledSkill): HealthIssue[] {
   const issues: HealthIssue[] = [];
@@ -317,6 +333,12 @@ function skillIssues(skill: InstalledSkill): HealthIssue[] {
     "hidden-code",
     hidden,
     `${[...new Set(hidden.map((problem) => problem.message))].join(", ")} ${HIDDEN_CODE_WHAT} ${HIDDEN_CODE_FIX}`,
+  );
+
+  add(
+    "reported-source",
+    problemsWith(skill, ["reported_source"]),
+    reportedSourceWarning(skill)?.message ?? "",
   );
 
   const [pair] = leftBehindPairs(skill);

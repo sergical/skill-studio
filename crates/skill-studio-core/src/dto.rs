@@ -66,6 +66,8 @@ pub enum IssueKind {
     NoFolder,
     /// A script in the skill unpacks hidden text and runs it as code.
     HiddenCode,
+    /// The skill's source is on the list of sources reported for malware.
+    ReportedSource,
 }
 
 /// What the user can do about an issue.
@@ -250,6 +252,10 @@ pub struct DeploymentDto {
     /// found, not that the skill is safe.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hidden_code: Option<String>,
+    /// True when a lock entry for this skill, in the place this copy is in,
+    /// names a source on the list of sources reported for malware.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reported_source: bool,
     /// True when the skill's directory sits inside a git working tree (a
     /// `.git` file or directory on some ancestor). Distinguishes a
     /// version-controlled directory from a genuinely unmanaged one - see
@@ -299,6 +305,16 @@ pub struct InstalledSkillDto {
     /// where that is not known.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub exceptions: Vec<SkillException>,
+}
+
+impl DeploymentDto {
+    /// Whether `remove` takes this copy: a real folder in a Universal root
+    /// whose owner allows the removal.
+    pub fn removable(&self) -> bool {
+        self.root.kind == crate::identity::RootKind::Universal
+            && self.backing == crate::identity::BackingRelationship::Canonical
+            && self.owner_kind.is_mutable()
+    }
 }
 
 impl InstalledSkillDto {
@@ -461,8 +477,8 @@ pub struct Diagnosis {
 /// One skill and what is wrong with it.
 pub type SkillIssues<'a> = (&'a str, Vec<&'a Issue>);
 
-/// The skills with problems, each in one group, those with the most
-/// problems first.
+/// The skills with problems, each in one group: a skill from a reported
+/// source first, then those with the most problems.
 #[derive(Debug, Default)]
 pub struct SkillsByProblem<'a> {
     /// A script hides the code it runs.
@@ -515,7 +531,11 @@ impl Diagnosis {
             &mut found.broken,
             &mut found.to_look_at,
         ] {
-            group.sort_by_key(|(name, issues)| (std::cmp::Reverse(issues.len()), *name));
+            // A reported source first: only the first rows are shown.
+            group.sort_by_key(|(name, issues)| {
+                let reported = issues.iter().any(|i| i.kind == IssueKind::ReportedSource);
+                (!reported, std::cmp::Reverse(issues.len()), *name)
+            });
         }
         found
     }

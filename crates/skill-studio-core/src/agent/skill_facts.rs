@@ -286,7 +286,10 @@ pub(crate) fn problem_message(problem: &HealthProblem) -> String {
             problem.message,
             crate::skill_health::HIDDEN_CODE_ADVICE
         ),
-        ProblemCode::NoDescription | ProblemCode::UnreadableHeader | ProblemCode::HeaderWarning => {
+        ProblemCode::NoDescription
+        | ProblemCode::UnreadableHeader
+        | ProblemCode::HeaderWarning
+        | ProblemCode::ReportedSource => {
             problem.message.clone()
         }
     }

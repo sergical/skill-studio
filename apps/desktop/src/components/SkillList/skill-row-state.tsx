@@ -14,6 +14,7 @@ import {
   describeSpecViolations,
   headerProblemMessages,
   hiddenCodeScripts,
+  reportedSourceWarning,
   isUnquotedColonYaml,
 } from "@skill-studio/lib";
 import type {
@@ -44,6 +45,7 @@ const ISSUE_ROW_LABEL = {
   "linked-root": "Linked root",
   "lock-only": "Lock entry only",
   "hidden-code": "Hidden code",
+  "reported-source": "Reported source",
 } as const satisfies Record<HealthIssueKind, string>;
 
 export interface RowState {
@@ -63,14 +65,14 @@ function parkedChipLabel(parkedAt: string | null | undefined): string {
   return `Parked · ${date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
 }
 
-/** The one thing this row most needs to say, in ladder order: a script that hides its code (the
- * one problem about safety), then blocking spec
+/** The one thing this row most needs to say, in ladder order: a script that hides its code or a
+ * source reported for malware (the two problems about safety), then blocking spec
  * violation, then an unquoted colon in the YAML (most agents still load it, Fix quotes it),
  * then the folder rollup, then an update or parked.
  * `null` when the skill is unremarkable. */
 export function rowState(skill: InstalledSkill): RowState | null {
-  const hidden = hiddenCodeRowState(skill);
-  if (hidden) return hidden;
+  const unsafe = safetyRowState(skill);
+  if (unsafe) return unsafe;
   const blocking = headerProblemMessages(skill, "broken");
   if (blocking.length > 0) {
     return {
@@ -165,17 +167,26 @@ export function rowNote(state: RowState | null): string | undefined {
   }
 }
 
-/** The hidden-code rung on its own, so the Updates group shows it too: an update must not be the
+/** The safety rung on its own, so the Updates group shows it too: an update must not be the
  * only thing the row offers for a skill that may be malicious. */
-export function hiddenCodeRowState(skill: InstalledSkill): RowState | null {
+export function safetyRowState(skill: InstalledSkill): RowState | null {
   const [hidden] = hiddenCodeScripts(skill);
-  if (!hidden) return null;
+  if (hidden) {
+    return {
+      kind: "violation",
+      level: "warning",
+      label: ISSUE_ROW_LABEL["hidden-code"],
+      detail: `Do not run ${hidden.script}: it hides its code`,
+      // What to do depends on where the skill came from, which its page shows.
+      action: null,
+    };
+  }
+  if (!reportedSourceWarning(skill)) return null;
   return {
     kind: "violation",
     level: "warning",
-    label: ISSUE_ROW_LABEL["hidden-code"],
-    detail: `Do not run ${hidden.script}: it hides its code`,
-    // What to do depends on where the skill came from, which its page shows.
+    label: ISSUE_ROW_LABEL["reported-source"],
+    detail: "Source reported for malware",
     action: null,
   };
 }

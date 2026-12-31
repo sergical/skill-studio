@@ -589,6 +589,57 @@ test("a skill whose script hides its code is named on Home, Skills and its page,
   await expect(page.getByText(`${script} unpacks hidden text`)).toBeVisible();
 });
 
+test("a skill from a source reported for malware is named on Home and its page, every prompt that covers it says not to use it, and its row offers no update", async ({
+  page,
+}) => {
+  await catchClipboard(page);
+  const home = await openHome(page, "everything-wrong");
+  const message = "Made-up warning about where this skill came from.";
+  // A skill that is broken and has an update too: neither may hide the safety warning.
+  const name = await page.evaluate(async (message) => {
+    const harness = window.__harness!;
+    const broken = harness
+      .snapshot()
+      .skills.find((s) => s.health.problems.some((p) => p.level === "broken"))!;
+    await harness.updateSkill(broken.name, (s) => ({
+      ...s,
+      update_owner_ids: ["test-owner"],
+      health: {
+        ...s.health,
+        problems: [
+          { level: "warning", code: "reported_source", copy: s.deployments[0].id, message },
+          ...s.health.problems,
+        ],
+      },
+    }));
+    return broken.name;
+  }, message);
+
+  await expect(home.getByText("Source reported for malware")).toBeVisible();
+  await home.getByRole("button", { name: "Copy prompt for your agent" }).click();
+  await expect.poll(() => copiedText(page)).toContain(`Do not use ${name}`);
+  const covering = (await copiedText(page)).split("\n").filter((line) => line.includes(name));
+  expect(covering.length).toBeGreaterThan(1);
+  for (const line of covering) expect(line).toContain(`Do not use ${name}`);
+  await home.getByRole("button", { name: "Show the prompt" }).click();
+  await home
+    .getByRole("button", { name: /^Copy only this line as a prompt: Show me what changed/ })
+    .click();
+  await expect
+    .poll(() => copiedText(page))
+    .toMatch(new RegExp(`^Use [^:]* to show me what changed.*Do not use ${name}`));
+
+  await home.getByRole("button", { name: /^\d+ updates?$/ }).click();
+  await expect(skillRow(page, name)).toBeVisible();
+  await expect(skillRow(page, name).getByRole("button", { name: "Update" })).toHaveCount(0);
+
+  await page.getByRole("navigation").getByRole("button", { name: "Home" }).click();
+  await home.getByRole("button", { name: /^\d+ warnings?$/ }).click();
+  await skillRow(page, name).click();
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  await expect(page.getByText(message)).toBeVisible();
+});
+
 test("a large review shows the group total and searches beyond the current page", async ({
   page,
 }) => {

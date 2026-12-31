@@ -1227,6 +1227,18 @@ fn scan_inventory(
         .into_values()
         .filter_map(|mut skill| {
             set_copy_status(home, &scope_ledgers, &resolved_paths, &mut skill);
+            // By the lock entries of the copy's own place, as written: a
+            // global copy and a project copy can come from two sources, and
+            // the source shown for a skill is shortened for display.
+            for deployment in &mut skill.deployments {
+                deployment.reported_source = deployment.plugin.is_none()
+                    && scope_ledgers
+                        .get(&deployment.root.scope)
+                        .is_some_and(|ledger| {
+                            recorded_sources(ledger, &skill.name.0)
+                                .any(crate::reported_sources::reported)
+                        });
+            }
             if req.root.is_some() {
                 skill
                     .deployments
@@ -1362,6 +1374,28 @@ fn set_copy_status(
             CopyStatus::Differs
         });
     }
+}
+
+/// Every source the lock files of one place record for `name`, as written.
+fn recorded_sources<'a>(
+    ledger: &'a ownership::ScopeLedgers,
+    name: &'a str,
+) -> impl Iterator<Item = &'a str> {
+    let skills_sh = ledger
+        .lock
+        .skills
+        .get(name)
+        .map(|entry| entry.source.as_str());
+    let project = ledger
+        .project_lock
+        .get(name)
+        .and_then(|entry| entry.get("source")?.as_str());
+    let dotagents = ledger
+        .dotagents
+        .iter()
+        .filter(move |entry| entry.name == name)
+        .filter_map(|entry| entry.source.as_deref());
+    skills_sh.into_iter().chain(project).chain(dotagents)
 }
 
 fn ledger_source(ledger: &ownership::ScopeLedgers, name: &str) -> String {
@@ -1804,6 +1838,7 @@ fn scan_one_plugin_target(
                     modified_at: facts.modified_at,
                     folder_truncated: facts.folder_truncated,
                     hidden_code: facts.hidden_code,
+                    reported_source: false,
                     // A plugin cache root is never walked through the
                     // `.skill-studio-disabled/` move-aside directory.
                     in_git_repo: in_git_repo(sc.fs, &sc.rt.scope, &plugin_skill.skill_dir),
@@ -2344,6 +2379,7 @@ fn process_entries(
             modified_at: facts.modified_at,
             folder_truncated: facts.folder_truncated,
             hidden_code: facts.hidden_code,
+            reported_source: false,
             in_git_repo,
             studio_disabled,
             source_kind,
@@ -5180,6 +5216,9 @@ fn health_warning_issues(
                         crate::skill_health::HIDDEN_CODE_ADVICE
                     ),
                 ),
+                ProblemCode::ReportedSource => {
+                    (IssueKind::ReportedSource, problem.message.clone())
+                }
                 _ => return None,
             };
             Some(Issue {
