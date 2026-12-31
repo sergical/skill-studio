@@ -234,7 +234,8 @@ test("a skill only in Claude Code's folder goes off and on for Grok Build Termin
   await expect(grok).not.toBeChecked();
   await expect(claude).toBeChecked();
 
-  await grok.click();
+  // Not a click: the turn-off toast slides in over this switch and can take the click.
+  await grok.press("Space");
   await expect(grok).toBeChecked();
 });
 
