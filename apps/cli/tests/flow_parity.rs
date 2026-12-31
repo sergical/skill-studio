@@ -547,7 +547,7 @@ case " $* " in
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp -R "$HOME/upstream/skills/editable/." skills/editable/ ;;
+  *" add "*) touch "$HOME/reinstalled"; cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp -R "$HOME/upstream/skills/editable/." skills/editable/ ;;
   *) exit 1 ;;
 esac
 "#;
@@ -870,13 +870,30 @@ esac
         return;
     }
     if flow == "Un-fork" {
-        let reinstalled = f.raw_with_env(
-            &["fork", "undo", "editable"],
-            "unfork",
-            "unfork",
-            &json!({"skill":"editable"}),
-            &env,
-        );
+        let unfork = || {
+            f.raw_with_env(
+                &["fork", "undo", "editable"],
+                "unfork",
+                "unfork",
+                &json!({"skill":"editable"}),
+                &env,
+            )
+        };
+        let note = agents.join("skills/editable/.skill-upstream.json");
+        let saved = std::fs::read(&note).unwrap();
+        let mut listed: Value = serde_json::from_slice(&saved).unwrap();
+        listed["origin_source"] =
+            json!(skill_studio_core::reported_sources::EXAMPLE_REPORTED_SOURCE);
+        let listed = serde_json::to_vec(&listed).unwrap();
+        std::fs::write(&note, &listed).unwrap();
+        let refused = unfork();
+        assert!(!home.join("reinstalled").exists(), "installer started");
+        assert_eq!(refused["errors"][0]["code"], "reported_source", "{refused}");
+        assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+        assert_eq!(std::fs::read(&note).unwrap(), listed);
+
+        std::fs::write(&note, saved).unwrap();
+        let reinstalled = unfork();
         assert_eq!(reinstalled["status"], "ok", "{reinstalled}");
         assert_eq!(
             std::fs::read_to_string(f.path("editable")).unwrap(),
