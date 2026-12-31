@@ -7157,6 +7157,14 @@
             ],
             "x-untrusted": true
           },
+          "plugin_name": {
+            "description": "Declared dotagents plugin that supplied this copy, if any.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "x-untrusted": true
+          },
           "scope": {
             "$ref": "#/$defs/RootScope",
             "description": "Global or one project."

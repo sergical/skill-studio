@@ -2557,6 +2557,10 @@ export interface PackSkill {
    */
   name: string;
   /**
+   * Declared dotagents plugin that supplied this copy, if any.
+   */
+  plugin_name?: string | null;
+  /**
    * Where a root lives.
    */
   scope:

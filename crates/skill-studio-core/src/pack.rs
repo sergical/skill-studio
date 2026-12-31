@@ -92,6 +92,10 @@ pub struct PackSkill {
     /// Skill name.
     #[schemars(extend("x-untrusted" = true))]
     pub name: String,
+    /// Declared dotagents plugin that supplied this copy, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub plugin_name: Option<String>,
     /// Global or one project.
     pub scope: RootScope,
     /// Installed folder, when one is on disk.
@@ -1631,6 +1635,7 @@ fn pack(
             } else {
                 None
             },
+            plugin_name: entry.plugin_name,
             behind,
             invocation_change,
         });

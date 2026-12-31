@@ -254,11 +254,19 @@ function packShare(pack: Pack) {
     return null;
   if (pin && (!/^[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(pin) || pin.includes("..")))
     return null;
+  // Two plugins can supply the same skill. Collect their names before deduplicating.
+  const plugins = [...new Set(pack.skills.flatMap((skill) => skill.plugin_name ?? []))].sort();
   const skills = [...new Set(pack.skills.map((skill) => skill.name))].sort();
-  if (skills.some((name) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name))) return null;
+  if ([...skills, ...plugins].some((name) => !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(name)))
+    return null;
   return {
     label: "Copy pack details",
-    text: JSON.stringify({ source, ref: pack.ref_pin ?? undefined, skills }),
+    text: JSON.stringify({
+      source,
+      ref: pack.ref_pin ?? undefined,
+      skills,
+      plugins: plugins.length ? plugins : undefined,
+    }),
   };
 }
 
