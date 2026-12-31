@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::dto::{Completeness, DeploymentDto, InstalledSkillDto, MissingSkill, ScanRequest};
 use crate::error::CoreError;
 use crate::harness::{deployment_visible_to, HarnessFacts};
-use crate::identity::{AgentId, DeploymentId, ProjectRef, RootKind, RootRef, RootScope};
+use crate::identity::{
+    AgentId, BackingRelationship, DeploymentId, ProjectRef, RootKind, RootRef, RootScope,
+};
 use crate::listing_cost::disables_reader;
 use crate::ops::Operation;
 use crate::pack::LinkRecords;
@@ -636,13 +638,9 @@ pub(crate) fn missing_skills(
             .copied()
             .filter(|facts| agent_loads_copy(copy, facts))
             .collect();
-        // Only a per-skill link can leave the scanned root. An alias
-        // for the whole home or skills root keeps the same siblings.
-        let external_link = copy.is_symlink
-            && copy
-                .resolved_path
-                .as_ref()
-                .is_some_and(|dir| dir.parent() != copy.path.parent());
+        // Shared installs have a scanned sibling folder. An independent
+        // link can point into a checkout outside the inventory.
+        let external_link = copy.is_symlink && copy.backing != BackingRelationship::LinkedTo;
         let mut found: Vec<MissingSkill> = Vec::new();
         for reference in refs {
             let to = reference.to.as_str();
