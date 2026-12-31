@@ -6521,7 +6521,7 @@ impl<'a> LivePaths<'a> {
     }
 
     /// The fingerprint of `path` as a change records it: its hex, or `absent`.
-    fn hex(&mut self, path: &Path) -> Result<&str, CoreError> {
+    pub(crate) fn hex(&mut self, path: &Path) -> Result<&str, CoreError> {
         if !self.hex.contains_key(path) {
             let live = crate::events::fingerprint_path(self.fs, path)?;
             let hex = live.as_ref().map_or("absent", Fingerprint::bare_hex);
@@ -7818,6 +7818,41 @@ fn restore_event_body(
     // A forced write over a real folder quarantines it; the backup keeps it
     // restorable.
     restore_backup_targets.extend(write_back.iter().cloned());
+    // Keep the registry rows from before any Git wait as the guard for the write.
+    let registry_mirror = if let Some(edits) = inverse
+        .get("registry_undo")
+        .and_then(serde_json::Value::as_array)
+    {
+        let mut mirror = Vec::new();
+        for edit in edits {
+            let (Some(root), Some(key), Some(id)) = (
+                edit["root"].as_str(),
+                edit["key"].as_str(),
+                edit["id"].as_str(),
+            ) else {
+                continue;
+            };
+            let document = ops_install::read_registry_document(fs, Path::new(root))?;
+            mirror.push(ops_install::guarded_registry_undo(
+                Path::new(root),
+                key,
+                id,
+                document.get(key).and_then(|rows| rows.get(id)),
+                edit.get("previous"),
+            ));
+        }
+        Some(serde_json::Value::Array(mirror))
+    } else {
+        None
+    };
+    let mut fork_owner = crate::ops_fork::ForkOwnerUndo::read(inverse)?;
+    // Redo needs the original ref even if Git pins this Restore to a commit.
+    let fork_mirror = fork_owner
+        .as_ref()
+        .map(crate::ops_fork::ForkOwnerUndo::mirror);
+    let pinned_commit = fork_owner.as_mut().map_or(Ok(None), |owner| {
+        owner.prepare_restore(rt, ctx, &target.skill, &mut live, &restore_backup_targets)
+    })?;
     let manifest =
         session
             .store
@@ -7888,41 +7923,16 @@ fn restore_event_body(
         restore_inverse["op"] = crate::review::RESTORE_DATE.into();
         restore_inverse["review_date"] = review.mirror(&target.skill);
     }
-    if let Some(edits) = inverse
-        .get("registry_undo")
-        .and_then(serde_json::Value::as_array)
-    {
-        let mut mirror = Vec::new();
-        for edit in edits {
-            let (Some(root), Some(key), Some(id)) = (
-                edit["root"].as_str(),
-                edit["key"].as_str(),
-                edit["id"].as_str(),
-            ) else {
-                continue;
-            };
-            let document = ops_install::read_registry_document(fs, Path::new(root))?;
-            mirror.push(ops_install::guarded_registry_undo(
-                Path::new(root),
-                key,
-                id,
-                document.get(key).and_then(|rows| rows.get(id)),
-                edit.get("previous"),
-            ));
-        }
-        restore_inverse["registry_undo"] = serde_json::json!(mirror);
+    if let Some(mirror) = registry_mirror {
+        restore_inverse["registry_undo"] = mirror;
     }
     lock_file::LockRowUndo::record(&mut restore_inverse, &mirrors);
     if !saved_dotagents.inverse.is_null() {
         restore_inverse["dotagents_saved_entries"] = saved_dotagents.inverse;
     }
-    let mut fork_owner = crate::ops_fork::ForkOwnerUndo::read(inverse)?;
-    if let Some(owner) = &fork_owner {
-        restore_inverse["fork_owner"] = owner.mirror();
+    if let Some(mirror) = fork_mirror {
+        restore_inverse["fork_owner"] = mirror;
     }
-    let pinned_commit = fork_owner.as_mut().map_or(Ok(None), |owner| {
-        owner.prepare_restore(rt, ctx, &target.skill)
-    })?;
     let displaced_inverse = restore_inverse.clone();
     let mut attempt_inverse = inverse.clone();
     if let Some(edits) = attempt_inverse["registry_undo"].as_array_mut() {
