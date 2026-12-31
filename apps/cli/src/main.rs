@@ -1222,7 +1222,12 @@ fn main() -> ExitCode {
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
     // Preparing a local plugin never starts telemetry or opens history.
     if let Command::Eval(args) = &cli.command {
-        return eval::run(args);
+        let start = std::time::Instant::now();
+        let status = eval::run(args);
+        if cli.time {
+            eprintln!("eval .... {} ms", start.elapsed().as_millis());
+        }
+        return status;
     }
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {

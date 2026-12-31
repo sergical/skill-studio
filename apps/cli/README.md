@@ -55,15 +55,19 @@ only. Add `--json` to save the plan from stdout.
 
 Each case needs `evals/<case>/prompt.md` and at least one `graders/*.md`
 with a grader type in its frontmatter. Use `--cases ./my-cases` instead of
-editing a managed skill. Preparation checks this layout, not every grader
-option. Use flat cases without mocks, `case.yaml` or prompt overrides for
-name, runs, model, plugins or environment.
+editing a managed skill. Preparation checks the layout and grader types. Use flat cases without
+mocks, `case.yaml`, transcript-based baseline graders or prompt overrides
+for name, runs, model, plugins or environment.
 
-The plugin contains `SKILL.md` and files it names by literal relative path
-with an extension under `scripts/`, `references/` or `assets/`. Repeat
-`--resource scripts/helper.py` for dependencies and paths with spaces.
-Keep credentials out of the inputs. Check the copied files before using
-them elsewhere. Delete the new folder to discard the comparison.
+The command copies `SKILL.md` and looks for literal paths under `scripts/`,
+`references/` and `assets/`, including paths starting with `${CLAUDE_SKILL_DIR}/`.
+It also recognizes Markdown links to files beside `SKILL.md`. Check the lists
+of copied and unresolved references. It never expands a pattern or copies
+a whole directory. Repeat `--resource scripts/helper.py` for dependencies and
+paths with spaces. A missing explicit file stops preparation.
+
+Keep credentials out of the input files. Check the copy before using it
+elsewhere. Delete the new folder to discard the comparison.
 
 ## Scope flags
 

@@ -16,7 +16,7 @@ pub(crate) struct Args {
     /// Folder of cases with prompt.md and graders/*.md. Defaults to SKILL/evals.
     #[arg(long)]
     cases: Option<PathBuf>,
-    /// Additional file under scripts/, references/ or assets/. Repeat for more.
+    /// Extra file beside SKILL.md or under scripts/, references/ or assets/. Repeat for more.
     #[arg(long)]
     resource: Vec<String>,
     /// Model names to plan for, separated by commas.
@@ -37,14 +37,14 @@ fn model(value: &str) -> Result<String, String> {
 }
 
 pub(crate) fn run(args: &Args) -> ExitCode {
-    let cases = match prepare(
+    let report = match prepare(
         &RealFs::new(),
         &args.skill,
         args.cases.as_deref(),
         &args.resource,
         &args.prepare,
     ) {
-        Ok(cases) => cases,
+        Ok(report) => report,
         Err(e) => {
             let message = e.text();
             if args.json {
@@ -60,18 +60,29 @@ pub(crate) fn run(args: &Args) -> ExitCode {
             return crate::exit_code(e.code.exit_status());
         }
     };
+    let cases = report.cases;
     let per_arm = cases.len() as u64 * args.model.len() as u64 * u64::from(args.runs.get());
     if args.json {
         println!(
             "{}",
             json!({
                 "destination":args.prepare, "cases":cases, "models":args.model,
+                "resources":report.resources, "unresolved":report.unresolved,
                 "repetitions":args.runs, "with_skill":per_arm, "without_skill":per_arm,
                 "runs_before_grading":per_arm * 2, "runs_started":0
             })
         );
     } else {
         println!("Prepared {}", args.prepare.display());
+        if !report.resources.is_empty() {
+            println!("Copied resources: {}", report.resources.join(", "));
+        }
+        if !report.unresolved.is_empty() {
+            println!(
+                "Check unresolved references: {}",
+                report.unresolved.join(", ")
+            );
+        }
         println!("Cases: {}", cases.join(", "));
         println!("Models: {}", args.model.join(", "));
         println!(

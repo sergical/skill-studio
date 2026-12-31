@@ -12,7 +12,18 @@ use crate::frontmatter::{is_valid_skill_name, parse_frontmatter};
 use crate::ports::{DirHandle, FileKind, ScopeFs};
 use crate::yaml;
 
-/// Prepare an independent plugin in a new directory. Returns the case names.
+/// What was included in the local plugin and what the author should check.
+#[derive(Default)]
+pub struct Preparation {
+    /// Markdown case folders.
+    pub cases: Vec<String>,
+    /// Additional files copied relative to the skill.
+    pub resources: Vec<String>,
+    /// References found in the skill that could not be copied.
+    pub unresolved: Vec<String>,
+}
+
+/// Prepare an independent plugin in a new directory.
 /// Read and validate all inputs before creating anything. Write the manifest last.
 pub fn prepare(
     fs: &dyn ScopeFs,
@@ -20,7 +31,7 @@ pub fn prepare(
     cases: Option<&Path>,
     resources: &[String],
     destination: &Path,
-) -> Result<Vec<String>, CoreError> {
+) -> Result<Preparation, CoreError> {
     // A managed install may itself be a link. Its real directory is the boundary.
     let skill = fs
         .canonicalize(skill)
@@ -28,7 +39,7 @@ pub fn prepare(
     let source = open_dir(fs, &skill)?;
     let default = skill.join("evals");
     let cases = cases.unwrap_or(&default);
-    let suite = plain_dir(fs, cases).map_err(|e| {
+    let (case_root, suite) = plain_dir(fs, cases).map_err(|e| {
         e.with_detail("Give --cases a folder of Markdown cases or add evals/ to the skill")
     })?;
     let (Some(parent), Some(name)) = (
@@ -45,10 +56,8 @@ pub fn prepare(
     } else {
         parent
     };
-    let target = plain_dir(fs, parent)?;
-    let resolved = |p: &Path| fs.canonicalize(p).map_err(|e| CoreError::io(p, e));
-    let real_parent = resolved(parent)?;
-    if real_parent.starts_with(&skill) || real_parent.starts_with(resolved(cases)?) {
+    let (real_parent, target) = plain_dir(fs, parent)?;
+    if real_parent.starts_with(&skill) || real_parent.starts_with(case_root) {
         return Err(refuse(
             destination,
             "choose a folder outside the skill and its cases",
@@ -57,7 +66,7 @@ pub fn prepare(
 
     let mut plan = Plan::default();
     plan.skill(&*source, resources)?;
-    let names = plan.cases(&*suite)?;
+    plan.report.cases = plan.cases(&*suite)?;
     plan.files.push(PlannedFile {
         relative: ".claude-plugin/plugin.json".into(),
         bytes: br#"{"name":"skill-comparison"}"#.to_vec(),
@@ -78,10 +87,10 @@ pub fn prepare(
         created: true,
     }
     .write(destination, &plan.files)?;
-    Ok(names)
+    Ok(plan.report)
 }
 
-fn plain_dir(fs: &dyn ScopeFs, path: &Path) -> Result<Box<dyn DirHandle>, CoreError> {
+fn plain_dir(fs: &dyn ScopeFs, path: &Path) -> Result<(PathBuf, Box<dyn DirHandle>), CoreError> {
     let absolute = std::path::absolute(path).map_err(|e| CoreError::io(path, e))?;
     // macOS exposes its system temporary folders through these aliases.
     #[cfg(target_os = "macos")]
@@ -90,13 +99,26 @@ fn plain_dir(fs: &dyn ScopeFs, path: &Path) -> Result<Box<dyn DirHandle>, CoreEr
     } else {
         absolute
     };
-    fs.fsops_open_dir(&absolute)
-        .map_err(|e| CoreError::io(path, e))?
-        .ok_or_else(|| refuse(path, "cannot open this folder safely"))
+    // Check the prefix before each .. so link/.. cannot hide a redirect.
+    let mut plain = PathBuf::new();
+    for part in absolute.components() {
+        if part == std::path::Component::ParentDir {
+            open_dir(fs, &plain)?;
+            plain.pop();
+        } else {
+            plain.push(part);
+        }
+    }
+    let dir = open_dir(fs, &plain)?;
+    let real = fs
+        .canonicalize(&plain)
+        .map_err(|e| CoreError::io(path, e))?;
+    Ok((real, dir))
 }
 
 #[derive(Default)]
 struct Plan {
+    report: Preparation,
     files: Vec<PlannedFile>,
     total: u64,
 }
@@ -131,38 +153,31 @@ impl Plan {
             .filter(|s| is_valid_skill_name(s))
             .ok_or_else(|| refuse(path, "give the skill a valid name in its frontmatter"))?;
         let into = Path::new("skills").join(name);
-        // Only literal resource paths and explicitly requested dependencies.
-        // Never copy the whole installation, even for a managed skill.
-        let mut paths: BTreeSet<_> = resources.iter().map(String::as_str).collect();
-        for word in text.split(|c: char| c.is_whitespace() || "`'\"()[]<>".contains(c)) {
-            let word = word
-                .trim_start_matches("./")
-                .trim_end_matches([',', '.', ':', ';']);
-            if resource_path(word) && Path::new(word).extension().is_some() {
-                paths.insert(word);
-            }
-        }
+        let mut paths = references(text);
+        paths.extend(resources.iter().map(String::as_str));
         for resource in paths {
+            let explicit = resources.iter().any(|r| r == resource);
             let path = Path::new(resource);
-            let Some((folder, rest)) = resource.split_once('/').filter(|_| {
-                resource_path(resource) && resource.split('/').all(allowed_resource_part)
-            }) else {
-                return Err(refuse(
-                    path,
-                    "use a plain file under scripts/, references/ or assets/",
-                ));
-            };
-            let io = |e| CoreError::io(path, e);
-            let mut dir = source.open_dir(folder).map_err(io)?;
-            let mut parts = rest.split('/');
-            let leaf = parts.next_back().unwrap_or_default();
-            for part in parts {
-                dir = dir.open_dir(part).map_err(io)?;
+            if !allowed_resource(resource) {
+                if explicit {
+                    return Err(refuse(
+                        path,
+                        "refusing a private, unsafe or unsupported resource path",
+                    ));
+                }
+                self.report.unresolved.push(resource.to_owned());
+                continue;
             }
-            self.add(
-                into.join(path),
-                dir.read_file(leaf, MAX_FILE_BYTES).map_err(io)?,
-            )?;
+            match read_resource(source, resource) {
+                Ok(file) => {
+                    self.add(into.join(path), file)?;
+                    self.report.resources.push(resource.to_owned());
+                }
+                Err(e) if !explicit && e.kind() == std::io::ErrorKind::NotFound => {
+                    self.report.unresolved.push(resource.to_owned());
+                }
+                Err(e) => return Err(CoreError::io(path, e)),
+            }
         }
         self.add(into.join(path), file)
     }
@@ -260,9 +275,15 @@ impl Plan {
             let Some(yaml::Value::String(kind)) = header.get("type") else {
                 return Err(bad());
             };
+            if kind == "baseline" {
+                return Err(refuse(
+                    &path,
+                    "baseline graders need a transcript, which preparation does not copy",
+                ));
+            }
             if !matches!(
                 kind.as_str(),
-                "regex" | "llm" | "tool_used" | "tool_order" | "file_exists" | "baseline"
+                "regex" | "llm" | "tool_used" | "tool_order" | "file_exists"
             ) {
                 return Err(bad());
             }
@@ -281,27 +302,86 @@ impl Plan {
     }
 }
 
-fn resource_path(path: &str) -> bool {
+// Read literal paths only. Examples and globs may name files that do not exist.
+fn references(text: &str) -> BTreeSet<&str> {
+    let mut paths = BTreeSet::new();
+    for word in text.split(|c: char| c.is_whitespace() || "`'\"()[]<>".contains(c)) {
+        let prefixed = word.strip_prefix("${CLAUDE_SKILL_DIR}/");
+        let word = prefixed
+            .unwrap_or(word)
+            .trim_start_matches("./")
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches([',', '.', ':', ';']);
+        if (prefixed.is_some() || standard_folder(word)) && !word.ends_with('/') && !word.is_empty()
+        {
+            paths.insert(word);
+        }
+    }
+    for link in text.split("](").skip(1).filter_map(|s| s.split_once(')')) {
+        let path = link
+            .0
+            .split('#')
+            .next()
+            .unwrap_or_default()
+            .trim_start_matches("./");
+        if !path.contains('/') && !path.contains(':') && Path::new(path).extension().is_some() {
+            paths.insert(path);
+        }
+    }
+    paths
+}
+
+fn standard_folder(path: &str) -> bool {
     ["scripts/", "references/", "assets/"]
         .iter()
         .any(|prefix| path.starts_with(prefix))
 }
 
-fn allowed_resource_part(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    !name.is_empty()
-        && !name.starts_with('.')
-        && !name.contains(char::is_control)
-        && !matches!(lower.as_str(), "results" | "id_rsa" | "id_ed25519")
-        && ![
-            "credential",
-            "secret",
-            "token",
-            "password",
-            ".pem",
-            ".key",
-            ".p12",
-        ]
-        .iter()
-        .any(|s| lower.contains(s))
+fn allowed_resource(path: &str) -> bool {
+    (!path.contains('/') || standard_folder(path))
+        && path.split('/').all(|name| {
+            let lower = name.to_ascii_lowercase();
+            let stem = lower.split('.').next().unwrap_or_default();
+            !name.is_empty()
+                && !name.starts_with('.')
+                && !name.contains(char::is_control)
+                && !matches!(
+                    lower.as_str(),
+                    "skill.md"
+                        | "results"
+                        | "evals"
+                        | "aggregate-result.json"
+                        | "result.json"
+                        | "report.html"
+                )
+                && !matches!(
+                    stem,
+                    "id_rsa" | "id_ed25519" | "auth" | "env" | "tokens" | "api-key" | "api_key"
+                )
+                && !stem.split(['-', '_']).any(|part| {
+                    matches!(
+                        part,
+                        "credential" | "credentials" | "secret" | "secrets" | "token" | "password"
+                    )
+                })
+                && !matches!(
+                    lower.rsplit('.').next(),
+                    Some("pem" | "key" | "p12" | "pfx")
+                )
+        })
+}
+
+fn read_resource(source: &dyn DirHandle, path: &str) -> std::io::Result<(Vec<u8>, u32)> {
+    let Some((folder, rest)) = path.split_once('/') else {
+        return source.read_file(path, MAX_FILE_BYTES);
+    };
+    let mut dir = source.open_dir(folder)?;
+    let mut parts = rest.split('/');
+    let leaf = parts.next_back().unwrap_or_default();
+    for part in parts {
+        dir = dir.open_dir(part)?;
+    }
+    dir.read_file(leaf, MAX_FILE_BYTES)
 }
