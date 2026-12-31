@@ -127,8 +127,8 @@ export function shownAgentIds(detection: HarnessDetectionState): string[] | unde
 
 export type PackIntent =
   | { kind: "restore"; project: string }
-  | { kind: "update"; source: string | null }
-  | { kind: "remove"; source: string }
+  | { kind: "update"; source: string | null; target?: string }
+  | { kind: "remove"; source: string; target?: string }
   | { kind: "add"; source: string; skills: string[]; refPin: string | null }
   | { kind: "move"; source: string; to: string };
 
@@ -151,7 +151,7 @@ async function packActionCall(
     }
     case "update":
       return packUpdate({
-        source: intent.source,
+        source: intent.target ?? intent.source,
         all: intent.source === null,
         skills: [],
         overwrite_edits: false,
@@ -160,10 +160,14 @@ async function packActionCall(
         dry_run: dryRun,
       });
     case "remove":
-      return packRemove({ source: intent.source, project_path: null, dry_run: dryRun });
+      return packRemove({
+        source: intent.target ?? intent.source,
+        project_path: null,
+        dry_run: dryRun,
+      });
     case "move":
       return packSwitchSource({
-        source: intent.source,
+        source: `skills.sh:${intent.source}`,
         to: intent.to,
         skills: [],
         project_path: null,

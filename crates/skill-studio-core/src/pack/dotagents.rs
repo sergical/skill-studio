@@ -29,7 +29,7 @@ pub(super) fn split_ref(source: &str) -> (&str, Option<&str>) {
 fn slug(path: &str) -> Option<&str> {
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
-    (path.contains('/') && path.split('/').all(plain)).then_some(path)
+    path.split('/').all(plain).then_some(path)
 }
 
 /// Parse only remote Git forms. Do not let a URL parser resolve .., escapes
@@ -59,10 +59,19 @@ fn remote(input: &str) -> Option<String> {
     } else {
         &host
     };
-    if !domain.contains('.') || !domain.split('.').all(plain) {
+    if !domain.split('.').all(plain) {
         return None;
     }
+    if path.strip_prefix('~').and_then(slug).is_some() {
+        return Some(format!(
+            "{host}/~{:.12}",
+            crate::identity::sha256_hex(path.as_bytes())
+        ));
+    }
     let path = slug(path)?;
+    if !domain.contains('.') {
+        return Some(format!("git:{host}/{path}"));
+    }
     let mut id = format!("{host}/{path}");
     if domain == "github.com" {
         id.make_ascii_lowercase();
@@ -87,7 +96,7 @@ pub(super) fn verified(source: &str, resolved: &str) -> Option<String> {
         return (repo == declared).then_some(repo);
     }
     let (host, path) = repo.split_once('/')?;
-    let short = slug(base)?;
+    let short = slug(base).filter(|path| path.contains('/'))?;
     let same = match host {
         "github.com" => short.eq_ignore_ascii_case(path),
         "gitlab.com" => short == path,
@@ -96,12 +105,27 @@ pub(super) fn verified(source: &str, resolved: &str) -> Option<String> {
     same.then_some(repo)
 }
 
-pub(super) fn unverified(source: &str) -> String {
+pub(super) fn selector(repo: String, pin: Option<&str>) -> String {
+    match pin {
+        Some(pin) => format!("{repo}@{pin}"),
+        None => repo,
+    }
+}
+
+pub(super) fn redacted(source: &str, site: bool) -> String {
     let (base, _) = split_ref(source);
-    slug(base)
-        .filter(|path| path.matches('/').count() == 1)
-        .unwrap_or("Unknown repository")
-        .to_string()
+    if let Some(short) = slug(base).filter(|path| path.matches('/').count() == 1) {
+        return short.to_owned();
+    }
+    let kind = if site {
+        "HTTPS site"
+    } else {
+        "Unverified source"
+    };
+    format!(
+        "{kind} {:.12}",
+        crate::identity::sha256_hex(source.as_bytes())
+    )
 }
 
 /// A short request is a candidate on either host. The caller checks uniqueness
@@ -115,6 +139,9 @@ pub(super) fn matches(wanted: &str, shown: &str, pin: Option<&str>) -> bool {
         return false;
     }
     let repo = shown.split_once('@').map_or(shown, |(repo, _)| repo);
+    if selected == pin && repo.starts_with("github.com/") && base.eq_ignore_ascii_case(repo) {
+        return true;
+    }
     if let Some(full) = explicit(base) {
         return full == repo;
     }
@@ -125,7 +152,7 @@ pub(super) fn matches(wanted: &str, shown: &str, pin: Option<&str>) -> bool {
     // A legacy short name can still select a unique pinned installation.
     if short
         .split_once('/')
-        .is_some_and(|(first, _)| first.contains('.'))
+        .is_some_and(|(first, rest)| first.contains('.') && rest.contains('/'))
     {
         return false;
     }

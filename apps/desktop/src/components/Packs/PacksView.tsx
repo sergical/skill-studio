@@ -161,6 +161,7 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
     ) : null;
   }
   const behind = pack.behind_count > 0;
+  const target = `${pack.kind === "skills_sh" ? "skills.sh" : "dotagents"}:${pack.source}`;
   // Add runs the skills installer. It needs a clone address, whereas Update
   // and Remove select the installed row, including its host and pin.
   const addSource =
@@ -194,7 +195,7 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
         variant={behind ? "outline" : "ghost"}
         size="sm"
         className={`rounded-sm px-2 text-text-secondary ${behind ? "" : REVEAL}`}
-        onClick={() => onAct({ kind: "update", source: pack.source })}
+        onClick={() => onAct({ kind: "update", source: pack.source, target })}
       >
         Update
       </Button>
@@ -212,7 +213,7 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
         variant="ghost"
         size="sm"
         className={`-mr-2 rounded-sm px-2 text-text-secondary ${REVEAL}`}
-        onClick={() => onAct({ kind: "remove", source: pack.source })}
+        onClick={() => onAct({ kind: "remove", source: pack.source, target })}
       >
         Remove
       </Button>
@@ -249,7 +250,7 @@ function packShare(pack: Pack) {
   const [source, pin] = pack.source.split("@");
   if (!pack.git_url || pin !== (pack.ref_pin ?? undefined) || pack.skills.every((s) => s.forked))
     return null;
-  if (!/^[a-z0-9.-]+\.[a-z0-9-]+(?::[0-9]+)?(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*){2}$/.test(source))
+  if (!/^[a-z0-9.-]+\.[a-z0-9-]+(?::[0-9]+)?(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*){2,}$/.test(source))
     return null;
   if (pin && (!/^[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(pin) || pin.includes("..")))
     return null;

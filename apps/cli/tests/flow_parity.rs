@@ -3163,7 +3163,7 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
         )
         .unwrap();
         let lock = format!(
-            "[skills.shared]\nsource='org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n[skills.beside]\nsource='org/pack'\nresolved_path='skills/beside'\nresolved_commit='current'\n"
+            "[skills.shared]\nsource='org/pack'\nresolved_url='https://github.com/org/pack'\nresolved_path='skills/shared'\nresolved_commit='{pin}'\n[skills.beside]\nsource='org/pack'\nresolved_url='https://github.com/org/pack'\nresolved_path='skills/beside'\nresolved_commit='current'\n"
         );
         std::fs::write(ledger.join("agents.lock"), lock).unwrap();
     }

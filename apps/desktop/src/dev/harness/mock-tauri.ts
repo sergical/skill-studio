@@ -1835,8 +1835,9 @@ export function installMockTauri(
             dry_run,
           );
           if (report.steps.some((step) => step.state.state === "done")) {
-            const original = originalPackSources.get(source) ?? source;
-            originalPackSources.delete(source);
+            const shown = source.replace(/^skills\.sh:/, "");
+            const original = originalPackSources.get(shown) ?? shown;
+            originalPackSources.delete(shown);
             if (to !== original) originalPackSources.set(to, original);
             await publish(next);
           }

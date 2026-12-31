@@ -1198,7 +1198,7 @@ pub fn pack_switch_source(
                 format!("give the new source {} as owner/repo or a git URL", req.to),
             ));
         }
-        if crate::pack_original::same_source(&req.to, &req.source) {
+        if crate::pack_original::same_source(&req.to, req.source.strip_prefix("skills.sh:").unwrap_or(&req.source)) {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
                 format!("the pack already comes from {}", req.to),

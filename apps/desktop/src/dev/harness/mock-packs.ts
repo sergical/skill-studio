@@ -240,6 +240,7 @@ export function mockPackChange(
   dryRun: boolean,
 ): MockPackResult {
   const { action } = change;
+  source = source?.replace(/^(?:skills\.sh|dotagents):/, "") ?? null;
   const packs = mockPackReport(snapshot, false).packs.filter((p) => !source || p.source === source);
   if (source && packs.length === 0) {
     throw new Error(`no installed pack has source ${source}; pack list shows the sources`);

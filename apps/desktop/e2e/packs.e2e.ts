@@ -84,13 +84,14 @@ test("share an installed pack", async ({ page }) => {
     .poll(() => copiedText(page))
     .toBe("npx skills add vitest-dev/vitest --skill test-flake-hunt");
 
-  const source = "git.example.invalid/group/repo";
+  const source = "git.example.invalid/group/sub/repo";
   await page.evaluate(
     (source) =>
       window.__harness!.updateSkill("sentry-triage", (skill) => ({
         ...skill,
         source,
-        source_url: "https://fixture:sample@git.example.invalid/group/repo.git?key=sample#fragment",
+        source_url:
+          "https://fixture:sample@git.example.invalid/group/sub/repo.git?key=sample#fragment",
       })),
     source,
   );
