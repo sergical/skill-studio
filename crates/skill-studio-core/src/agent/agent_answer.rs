@@ -275,7 +275,11 @@ fn fit_payload<T: AnswerPayload>(
     let budget = detail.budget_bytes().saturating_sub(reserve);
     let page = fit_agent_payload(&mut body, payload.lists(), view, query_seed, budget)?;
     if let (Some(page), Value::Object(map)) = (
-        page.filter(|page| page["returned"] != page["total"] || page.get("also").is_some()),
+        page.filter(|page| {
+            page["returned"] != page["total"]
+                || page.get("also").is_some()
+                || page.get("counts").is_some()
+        }),
         &mut body,
     ) {
         map.insert("page".into(), agent_page(&page, view.limit == Some(0)));
@@ -312,7 +316,7 @@ fn fit_payload<T: AnswerPayload>(
 }
 
 /// The schema 2 `page` from the schema 1 page JSON: the main list's
-/// `total`, rows `returned` and `next` cursor, and the other lists that
+/// `total`, rows `returned`, requested counts and `next` cursor, and the other lists that
 /// lost rows under `also`.
 fn agent_page(page: &Value, count_only: bool) -> Value {
     let mut out = Map::new();
@@ -320,6 +324,7 @@ fn agent_page(page: &Value, count_only: bool) -> Value {
         ("total", "total"),
         ("returned", "returned"),
         ("next_cursor", "next"),
+        ("counts", "counts"),
     ] {
         if count_only && to == "next" {
             continue;
@@ -421,7 +426,7 @@ pub fn agent_output_schema<T: AnswerPayload>() -> Map<String, Value> {
                 "items": {"type": "string"}
             },
             "page": {
-                "description": "Present only when a list was cut: `total` rows, rows `returned`, and the `next` cursor to pass back as `cursor`.",
+                "description": "List `total`, rows `returned`, and the `next` cursor to pass back as `cursor`.",
                 "type": "object"
             },
             "partial": {

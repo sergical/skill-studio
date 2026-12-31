@@ -10,13 +10,13 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 43 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 42 tools
 published by default and their input schemas:
 
 ```text
 check_updates  diagnose  diagnose_conflict  doctor
 export_pack  extras  fix  fork  history  install  invocation
-invocation_mismatches  library  listing
+library  listing
 outdated  overview  pack_restore  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  remove_pack  report_problem  restore_event
@@ -25,6 +25,14 @@ set_review  skill  skill_links  skill_lists
 skill_sessions  skills  split  turn_off
 turn_on  undo  unfork  unpark  update  usage
 ```
+
+Use `skills` with `status: "mode_mismatch"` to see which active readers load
+each skill automatically (`auto`) and which require a request (`manual`).
+For all configured copies, including parked and disabled ones, use
+`{"mismatches":true}` on its own. It returns `name`, `manual` and `auto`
+in name order without reading sessions. The same agent can appear on both
+sides if two copies differ. Add `"count_by":"manual"` or `"count_by":"auto"`
+for per-agent totals in `page.counts` and `"limit":0` to leave out rows.
 
 Use `report_problem` with a failed call’s correlation ID to save its diagnostic
 details locally. Compact reads such as `skill` include the ID in `error.correlation_id`
@@ -39,7 +47,7 @@ agent writes; the privacy page lists what is scrubbed.
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
 `review_set`, `review_clear`, `review_due`, `add`, `pack_add`, `pack_remove`, `pack_export`,
-`pack_list`, `pack_show`, `skill_usage` and `list_events` tools.
+`pack_list`, `pack_show`, `skill_usage`, `list_events` and `invocation_mismatches` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`

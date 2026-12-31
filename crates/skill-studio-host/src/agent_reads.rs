@@ -17,7 +17,9 @@ use skill_studio_core::agent::skill_detail::{
     build_skill_detail, find_skill, SkillAnswer, SkillDetailRecords,
 };
 use skill_studio_core::agent::skill_facts::{AgentReadInputs, DueReview, SkillStatus};
-use skill_studio_core::agent::skills_list::{build_skills_list, SkillsAnswer, SkillsRequest};
+use skill_studio_core::agent::skills_list::{
+    build_skills_list, configured_mismatches, SkillsAnswer, SkillsRequest, SkillsSort,
+};
 use skill_studio_core::agent::usage::{UsageAnswer, UsageBy, UsageRequest, UsageWindow};
 use skill_studio_core::agent::usage_compare::{build_usage_compare, CompareEvidence};
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
@@ -342,6 +344,31 @@ pub fn skills_answer(
     request: &SkillsRequest,
     cache: Option<&Path>,
 ) -> Result<SkillsAnswer, CoreError> {
+    if request.mismatches {
+        if request.query.is_some()
+            || request.agent.is_some()
+            || request.mode.is_some()
+            || request.unused.is_some()
+            || request.source.is_some()
+            || request.status.is_some()
+            || request.sort == Some(SkillsSort::Uses)
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                "Use mismatches without list filters or sorting by uses.",
+            ));
+        }
+        let report = skill_studio_core::ops_invocation::invocation(rt, ctx, &Default::default())?;
+        return Ok(configured_mismatches(
+            skill_studio_core::answers::invocation_mismatches(&report),
+        ));
+    }
+    if request.count_by.is_some() && request.status != Some(SkillStatus::ModeMismatch) {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "Use count_by with mismatches: true or status: mode_mismatch.",
+        ));
+    }
     let data = gather_agent_read_data(
         rt,
         ctx,

@@ -102,6 +102,7 @@ pub const DEV_TOOLS: &[&str] = &[
     "pack_show",
     "skill_usage",
     "list_events",
+    "invocation_mismatches",
 ];
 
 fn dev_tools_enabled() -> bool {
