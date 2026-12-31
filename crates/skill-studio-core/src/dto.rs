@@ -477,8 +477,8 @@ pub struct Diagnosis {
 /// One skill and what is wrong with it.
 pub type SkillIssues<'a> = (&'a str, Vec<&'a Issue>);
 
-/// The skills with problems, each in one group, those with the most
-/// problems first.
+/// The skills with problems, each in one group: a skill from a reported
+/// source first, then those with the most problems.
 #[derive(Debug, Default)]
 pub struct SkillsByProblem<'a> {
     /// A script hides the code it runs.
