@@ -2904,6 +2904,40 @@ esac
                 &json!({"skill":"gamma"}),
             );
             assert_eq!(result["data"]["skills"][0]["mismatch"], true, "{result}");
+
+            f.write(
+                &["park", "gamma"],
+                "park",
+                "park",
+                &json!({"skills":["gamma"]}),
+            );
+            let audit = f.raw(
+                &["invocation", "--mismatches"],
+                "skills",
+                "invocation",
+                &json!({"mismatches": true}),
+            );
+            let (rows, name) = match f.surface {
+                Surface::Cli => (&audit["data"]["skills"], "skill"),
+                Surface::Mcp => (&audit["skills"], "name"),
+            };
+            let gamma = rows
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row[name] == "gamma")
+                .unwrap();
+            assert!(
+                gamma["manual"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!("cursor")),
+                "{audit}"
+            );
+            assert!(
+                gamma["auto"].as_array().unwrap().contains(&json!("codex")),
+                "{audit}"
+            );
         }
         "Fix" | "Frontmatter repair" => {
             std::fs::write(f.home.path().join(".agents/skill-studio.json"), "{}").unwrap();

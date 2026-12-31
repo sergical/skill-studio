@@ -809,45 +809,6 @@
   {
     "inputSchema": {
       "properties": {
-        "count_by": {
-          "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "cursor": {
-          "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fields": {
-          "default": [],
-          "description": "Row fields to keep. Empty keeps every field.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "limit": {
-          "description": "Most rows of the main list; an MCP answer also stops at its size\nlimit. `0` returns only `page` (totals and `counts`).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "invocation_mismatches"
-  },
-  {
-    "inputSchema": {
-      "properties": {
         "all": {
           "default": false,
           "description": "Include skills outside the shared library.",
@@ -2112,6 +2073,28 @@
           ],
           "description": "Loaded by this agent, e.g. `codex`."
         },
+        "count_by": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "const": "manual",
+                  "description": "Only when the person asks for it.",
+                  "type": "string"
+                },
+                {
+                  "const": "auto",
+                  "description": "The agent may load it on its own.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Count mismatches per agent in this mode in `page.counts`."
+        },
         "cursor": {
           "description": "Pass `page.next` with the same filters.",
           "type": [
@@ -2151,6 +2134,11 @@
             "integer",
             "null"
           ]
+        },
+        "mismatches": {
+          "default": false,
+          "description": "Only name, manual and auto, in name order. Includes inactive copies. No list filters.",
+          "type": "boolean"
         },
         "mode": {
           "anyOf": [

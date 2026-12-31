@@ -58,6 +58,10 @@ pub struct SkillsRequest {
     pub status: Option<SkillStatus>,
     /// Mode for `agent`, or any agent if omitted.
     pub mode: Option<ModeFilter>,
+    /// Only name, manual and auto, in name order. Includes inactive copies. No list filters.
+    pub mismatches: bool,
+    /// Count mismatches per agent in this mode in `page.counts`.
+    pub count_by: Option<ModeFilter>,
     /// `uses` (default) or `name`.
     pub sort: Option<SkillsSort>,
     /// Max rows. Use 0 for counts only.
@@ -77,7 +81,10 @@ impl SkillsRequest {
             limit: self.limit,
             cursor: self.cursor.clone(),
             fields: self.fields.clone(),
-            count_by: None,
+            count_by: self.count_by.map(|mode| match mode {
+                ModeFilter::Manual => "manual".to_owned(),
+                ModeFilter::Auto => "auto".to_owned(),
+            }),
         }
     }
 
@@ -99,7 +106,8 @@ pub struct SkillsAnswer {
     /// Skills that match, before paging.
     pub count: usize,
     /// Days `uses` counts over.
-    pub window_days: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_days: Option<u32>,
     /// The rows.
     pub skills: Vec<SkillRow>,
     /// Skipped history for `review_due`.
@@ -140,6 +148,20 @@ pub struct SkillRow {
     /// Skill name.
     #[schemars(extend("x-untrusted" = true))]
     pub name: String,
+    /// Agents that require an explicit request.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub manual: BTreeSet<AgentId>,
+    /// Agents that can load it automatically.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub auto: BTreeSet<AgentId>,
+    /// The regular list also reports usage and status.
+    #[serde(flatten)]
+    pub details: Option<SkillDetails>,
+}
+
+/// The fields gathered for the regular skill list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SkillDetails {
     /// Uses in the window.
     pub uses: u32,
     /// Agents that load it.
@@ -163,6 +185,29 @@ pub struct SkillRow {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub description: Option<String>,
+}
+
+/// The configured policies cover parked and disabled copies too. They
+/// need neither a usage window nor a scan of the user's sessions.
+pub fn configured_mismatches(report: crate::answers::InvocationMismatches) -> SkillsAnswer {
+    let skills = report
+        .skills
+        .into_iter()
+        .map(|row| SkillRow {
+            name: row.skill,
+            manual: row.manual,
+            auto: row.auto,
+            details: None,
+        })
+        .collect::<Vec<_>>();
+    SkillsAnswer {
+        count: skills.len(),
+        window_days: None,
+        skills,
+        observations: Vec::new(),
+        partial: report.completeness == crate::dto::Completeness::Partial,
+        notes: Vec::new(),
+    }
 }
 
 /// Builds the `skills` answer: filter, sort, then one row per skill.
@@ -236,7 +281,7 @@ pub fn build_skills_list(
         })
         .map(|f| {
             let review = due.and_then(|reviews| reviews.get(f.name())).copied();
-            skill_row(f, &names, request.detail, uses(f), review)
+            skill_row(f, &names, request, uses(f), review)
         })
         .collect();
     if matches!(
@@ -261,31 +306,36 @@ pub fn build_skills_list(
                 .filter(|entry| request.source.as_ref().is_none_or(|s| *s == entry.source))
                 .map(|entry| SkillRow {
                     name: entry.name.0.clone(),
-                    uses: inputs
-                        .library
-                        .rows
-                        .iter()
-                        .find(|row| row.name == entry.name.0)
-                        .map_or(0, |row| row.uses),
-                    agents: Vec::new(),
-                    source: Some(entry.source.clone()),
-                    status: vec![SkillStatus::Missing, SkillStatus::Warning],
-                    copies: 0,
-                    review: None,
-                    r#where: Vec::new(),
-                    description: None,
+                    manual: BTreeSet::new(),
+                    auto: BTreeSet::new(),
+                    details: Some(SkillDetails {
+                        uses: inputs
+                            .library
+                            .rows
+                            .iter()
+                            .find(|row| row.name == entry.name.0)
+                            .map_or(0, |row| row.uses),
+                        agents: Vec::new(),
+                        source: Some(entry.source.clone()),
+                        status: vec![SkillStatus::Missing, SkillStatus::Warning],
+                        copies: 0,
+                        review: None,
+                        r#where: Vec::new(),
+                        description: None,
+                    }),
                 }),
         );
     }
     match request.sort.unwrap_or_default() {
         SkillsSort::Name => skills.sort_by(|a, b| a.name.cmp(&b.name)),
         SkillsSort::Uses => {
-            skills.sort_by(|a, b| b.uses.cmp(&a.uses).then_with(|| a.name.cmp(&b.name)));
+            let uses = |row: &SkillRow| row.details.as_ref().map(|d| d.uses);
+            skills.sort_by(|a, b| uses(b).cmp(&uses(a)).then_with(|| a.name.cmp(&b.name)));
         }
     }
     SkillsAnswer {
         count: skills.len(),
-        window_days: inputs.window_days,
+        window_days: Some(inputs.window_days),
         skills,
         observations: Vec::new(),
         partial,
@@ -315,24 +365,39 @@ fn reads_in_mode(facts: &SkillFacts<'_>, mode: ModeFilter, agent: Option<&AgentI
 fn skill_row(
     facts: &SkillFacts<'_>,
     names: &ProjectNames,
-    detail: AnswerDetail,
+    request: &SkillsRequest,
     uses: u32,
     review: Option<DueReview>,
 ) -> SkillRow {
-    let full = detail == AnswerDetail::Full;
+    let full = request.detail == AnswerDetail::Full;
+    let agents = |mode| {
+        if request.status != Some(SkillStatus::ModeMismatch) {
+            return BTreeSet::new();
+        }
+        facts
+            .modes
+            .iter()
+            .filter(|r| r.mode == mode)
+            .map(|r| r.harness.clone())
+            .collect()
+    };
     SkillRow {
         name: facts.name().to_owned(),
-        uses,
-        agents: facts.readers.iter().map(ToString::to_string).collect(),
-        source: skill_source(facts),
-        status: facts.statuses.iter().copied().collect(),
-        copies: facts.live.len(),
-        review,
-        r#where: if full {
-            facts.live.iter().map(|c| names.copy_label(c)).collect()
-        } else {
-            Vec::new()
-        },
-        description: facts.skill.description.clone().filter(|_| full),
+        manual: agents(InvocationMode::Manual),
+        auto: agents(InvocationMode::Auto),
+        details: Some(SkillDetails {
+            uses,
+            agents: facts.readers.iter().map(ToString::to_string).collect(),
+            source: skill_source(facts),
+            status: facts.statuses.iter().copied().collect(),
+            copies: facts.live.len(),
+            review,
+            r#where: if full {
+                facts.live.iter().map(|c| names.copy_label(c)).collect()
+            } else {
+                Vec::new()
+            },
+            description: facts.skill.description.clone().filter(|_| full),
+        }),
     }
 }

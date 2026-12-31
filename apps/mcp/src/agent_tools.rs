@@ -476,7 +476,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "List skills",
-        description = "List skills by name or description, agent, source, mode, unused days or status (broken, duplicate, parked and more). With status: review_due, get overdue dates, distinct sessions and history gaps. Sort by uses or name. Writes nothing.",
+        description = "Filter skills by name or description, agent, source, mode, unused days or status. For manual vs automatic use, status: mode_mismatch checks active readers, mismatches: true includes inactive copies. Use status: review_due for overdue dates, distinct sessions and history gaps.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<SkillsAnswer>()
     )]
@@ -485,18 +485,27 @@ impl SkillStudioServer {
         Parameters(req): Parameters<SkillsRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let cache = scope::desktop_usage_cache();
         with_tool_progress(&context, || {
+            let operation = if req.mismatches {
+                Operation::Invocation
+            } else {
+                Operation::Library
+            };
             run_agent_read(
                 "skills",
-                Operation::Library,
+                operation,
                 false,
                 &req.view(),
                 req.detail,
                 &req.cursor_seed(),
                 Arc::new(NeverCancel),
                 |rt, ctx| {
-                    skill_studio_host::agent_reads::skills_answer(rt, ctx, &req, cache.as_deref())
+                    skill_studio_host::agent_reads::skills_answer(
+                        rt,
+                        ctx,
+                        &req,
+                        scope::desktop_usage_cache().as_deref(),
+                    )
                 },
             )
         })
