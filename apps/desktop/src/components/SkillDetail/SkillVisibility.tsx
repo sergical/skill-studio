@@ -19,7 +19,9 @@ import type {
   UsageAnswer,
 } from "@skill-studio/lib";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger, cn } from "@skill-studio/ui";
-import { useClientRows } from "../../hooks/useClientRows";
+import { useClientIds, useClientRows } from "../../hooks/useClientRows";
+import { DEFAULT_SESSION_COUNT, supportsSessionActions } from "../Sessions/session-actions";
+import { WeeklyActions } from "../Sessions/WeeklyActions";
 import { PageSection } from "../Shell/PageSection";
 import { HarnessIcon } from "../ui/HarnessIcon";
 import { hasAssumedClaudeWindow } from "../Listing/client-allocation";
@@ -271,17 +273,37 @@ interface SkillVisibilityProps {
   listingScope?: string;
 }
 
+export function SkillVisibility(props: SkillVisibilityProps) {
+  const { listingScope, deployment, initialClient, skill } = props;
+  const project =
+    listingScope === "global" ? null : (listingScope ?? deployment.project_path ?? null);
+  const agents = useClientIds()?.filter(supportsSessionActions) ?? [];
+  const preferred = initialClient ?? agentIdFromDeploymentLabel(deployment.agent);
+  const harness = agents.find((id) => id === preferred) ?? agents[0];
+  return (
+    <>
+      <AgentList {...props} project={project} />
+      {harness && (
+        <WeeklyActions
+          key={JSON.stringify([skill.name, project, harness, agents])}
+          harness={harness}
+          sessions={DEFAULT_SESSION_COUNT}
+          skill={{ name: skill.name, project, agents }}
+        />
+      )}
+    </>
+  );
+}
+
 /** Every agent that lists this copy, or used the skill: what its skill list shows of it, and
  * how often it used it. A row opens to the cut text or the reason when there is one. */
-export function SkillVisibility({
+function AgentList({
   skill,
   deployment,
   history,
   initialClient,
-  listingScope,
-}: SkillVisibilityProps) {
-  const project =
-    listingScope === "global" ? null : (listingScope ?? deployment.project_path ?? null);
+  project,
+}: SkillVisibilityProps & { project: string | null }) {
   const { listings, hasListing, stale, error } = useSkillVisibility(
     project,
     deployment.content_hash,

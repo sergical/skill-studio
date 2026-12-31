@@ -25,6 +25,7 @@ import type {
 import { useClientRows } from "../../hooks/useClientRows";
 import { AgentTabs } from "../Listing/AgentTabs";
 import { AgentUses } from "./AgentUses";
+import { DEFAULT_SESSION_COUNT, supportsSessionActions } from "./session-actions";
 import { WeeklyActions } from "./WeeklyActions";
 import { PageSection } from "../Shell/PageSection";
 import { PageShell } from "../Shell/PageShell";
@@ -411,7 +412,7 @@ export function SessionsView({
 }: SessionsViewProps) {
   const [selected, setSelected] = useState(initialHarness);
   const navigate = useAppStore((s) => s.setActiveView);
-  const [count, setCount] = useState("100");
+  const [count, setCount] = useState(String(DEFAULT_SESSION_COUNT));
   const [onlyFindings, setOnlyFindings] = useState(false);
   const load = useSessionsReport(null, Number(count));
 
@@ -491,7 +492,7 @@ export function SessionsView({
                 </p>
               </SummaryCard>
             )}
-            {(harness === "claude-code" || harness === "codex") && (
+            {supportsSessionActions(harness) && (
               <WeeklyActions
                 key={`${harness}:${count}`}
                 harness={harness}
