@@ -104,6 +104,7 @@ pub const DEV_TOOLS: &[&str] = &[
     "list_events",
     "invocation_mismatches",
     "diagnose_conflict",
+    "outdated",
 ];
 
 fn dev_tools_enabled() -> bool {

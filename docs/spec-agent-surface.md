@@ -54,7 +54,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
 - **Everything else is the schema 1 surface.** With telemetry off, the server
-  publishes 18 schema 1 tools by default (`apps/mcp/README.md`).
+  publishes 17 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
   the schema 1 envelope.
 - **CLI:** `extras --json` uses schema 2. Other commands keep their existing output.
@@ -250,7 +250,7 @@ tracks a folder, and run dotagents for the skills it manages). `overview` takes 
 | `usage`         | Uses in a window (default the last 30 days) by `skill`, `agent` or `project`, most used first; filters `agent`, `project`, `skill`. For regular counts, full detail adds triggers and skipped history. `include_zero` adds zero counts with `unused` when confirmed. `sessions: true` adds the sessions in the window with the skills each used and may have missed. `compare: true` gives, per skill, each agent's uses, how its list shows it, and advice. `actions: true` instead reports local PR and push attempts and skills loaded before them.                              | `skill_usage`, `skill_sessions`                                                           |
 | `history`       | Changes between `since` and `until` (default: the last 7 days), newest first: skill, agent, `where`, status when unfinished, and the undo handle (today the `restore_event` id; undoing a park or unpark moves the copy back). Plus interrupted changes that block writes. Filter by `skill`. Full detail adds event IDs, restore status and paths. `check_drift` compares files with recorded changes. Use `recovery_list` for pending plans and backup details.                                                                                                                   | `list_events`                                                                             |
 | `packs`         | Installed packs: source, kind, pin, places, skills, and the skills edited or forked locally. Local only. Filter by `source` or `project_path`. Full detail adds copies, readers and commands.                                                                                                                                                                                                                                                                                                                                                                                       | `pack_list`, `pack_show`                                                                  |
-| `check_updates` | Skills and git packs with a newer version at their source (a pack lists how many installed skills are behind), locked skills missing from disk, and how many could not be checked (`detail: "full"` says why). `openWorldHint: true`. With `pack`, check just that source or `"*"` for all packs, optionally within `project_path`. Include upstream-only skills, subagents and differences from the original.                                                                                                                                                                      | `outdated`, `pack_list remote`, `pack_show remote`                                        |
+| `check_updates` | Skills and git packs with a newer version at their source (a pack lists how many installed skills are behind), locked skills missing from disk, and how many could not be checked (`detail: "full"` says why). `openWorldHint: true`. With `skills` ([] for all), `source`, `root`, `copy_status` or `count_by: "currency"`, report each matching skill’s status and skip packs. With `pack`, check just that source or `"*"` for all packs, optionally within `project_path`. Include upstream-only skills, subagents and differences from the original.                           | `outdated`, `pack_list remote`, `pack_show remote`                                        |
 
 **Writes** (`readOnlyHint: false`):
 
@@ -275,7 +275,7 @@ Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1` today (`DEV_TOOLS` in
 `apps/mcp/src/lib.rs`): `capabilities`, `harnesses`, `sweep_quarantine`,
 `install_preferences`, `review_set`, `review_clear`, `review_due`, `add`, `pack_add`,
 `pack_remove`, `pack_export`, `pack_list`, `pack_show`, `skill_usage`, `list_events`,
-`invocation_mismatches` and `diagnose_conflict`.
+`invocation_mismatches`, `diagnose_conflict` and `outdated`.
 Planned (slice 5): also hide `doctor`, `scan`,
 `recovery_drop`, `pack_switch_source` and the other schema 1 tools.
 

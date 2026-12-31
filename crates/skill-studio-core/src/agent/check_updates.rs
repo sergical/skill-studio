@@ -13,15 +13,35 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::ProjectNames;
+use crate::dto::{CopyStatus, ScanRequest, ScanRoot};
+use crate::identity::SkillName;
 use crate::pack::{PackKind, PackReport, RemoteState};
 use crate::pack_original::PackOriginal;
 use crate::skill_update_check::{Currency, OutdatedRecord};
 use crate::view::{ViewList, ViewRequest};
 
+/// The verdict is the only grouping on the skill report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillCount {
+    /// Number of skills in each update state.
+    Currency,
+}
+
 /// Input of `check_updates`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CheckUpdatesRequest {
+    /// Skill names, [] for all. Use detail: "full" for long lists. Each page rechecks sources.
+    pub skills: Option<Vec<SkillName>>,
+    /// Only skills from this owner/repo, plugin@marketplace or manual.
+    pub source: Option<String>,
+    /// Only global library skills.
+    pub root: Option<ScanRoot>,
+    /// Only agent copies with this status.
+    pub copy_status: Option<CopyStatus>,
+    /// Count skill statuses in page.counts.
+    pub count_by: Option<SkillCount>,
     /// Check only this pack source, or "*" for all packs.
     pub pack: Option<String>,
     /// With pack, only this project.
@@ -38,13 +58,34 @@ pub struct CheckUpdatesRequest {
 }
 
 impl CheckUpdatesRequest {
+    /// Any skill filter requests individual verdicts, even an empty name list.
+    pub fn skill_scan(&self) -> Option<ScanRequest> {
+        if self.skills.is_none()
+            && self.source.is_none()
+            && self.root.is_none()
+            && self.copy_status.is_none()
+            && self.count_by.is_none()
+        {
+            return None;
+        }
+        Some(ScanRequest {
+            skills: self.skills.clone().unwrap_or_default(),
+            source: self.source.clone(),
+            root: self.root,
+            copy_status: self.copy_status,
+            ..ScanRequest::default()
+        })
+    }
+
     /// The paging part of the input.
     pub fn view(&self) -> ViewRequest {
         ViewRequest {
             limit: self.limit,
             cursor: self.cursor.clone(),
             fields: self.fields.clone(),
-            count_by: None,
+            count_by: self
+                .count_by
+                .map(|SkillCount::Currency| "currency".to_owned()),
         }
     }
 
@@ -76,7 +117,10 @@ struct SkillChecks {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct CheckUpdatesAnswer {
     #[serde(flatten)]
-    skills: Option<SkillChecks>,
+    summary: Option<SkillChecks>,
+    /// With skill filters, one verdict per matching name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    skills: Option<Vec<SkillVersion>>,
     /// Number of matching packs in a pack-only check.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub count: Option<usize>,
@@ -103,6 +147,7 @@ pub struct CheckUpdatesAnswer {
     pub notes: Vec<String>,
 }
 
+const SKILLS: ViewList<'static> = ViewList::new("/skills", &["/name"]);
 const PACKS: ViewList<'static> = ViewList::new("/packs", &["/source", "/kind", "/pin"])
     .with_nested("/skills", &["/name", "/where"]);
 
@@ -116,6 +161,8 @@ impl AnswerPayload for CheckUpdatesAnswer {
 
     fn lists(&self) -> &'static [ViewList<'static>] {
         if self.skills.is_some() {
+            &[SKILLS]
+        } else if self.summary.is_some() {
             Self::LISTS
         } else {
             &[PACKS]
@@ -128,7 +175,18 @@ impl AnswerPayload for CheckUpdatesAnswer {
     }
 }
 
-/// One skill with an update.
+/// The individual report includes skills without updates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+struct SkillVersion {
+    #[serde(flatten)]
+    version: UpdateRow,
+    currency: Currency,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    why: Option<String>,
+}
+
+/// Versions compared for one skill.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct UpdateRow {
     /// Skill name.
@@ -146,6 +204,17 @@ pub struct UpdateRow {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub latest: Option<String>,
+}
+
+impl UpdateRow {
+    fn new(name: &str, record: &OutdatedRecord, full: bool) -> Self {
+        Self {
+            name: name.to_owned(),
+            latest_at: record.latest_commit_at.clone(),
+            installed: full.then(|| record.installed_commit.clone()).flatten(),
+            latest: full.then(|| record.latest_commit.clone()).flatten(),
+        }
+    }
 }
 
 /// One pack with an update at its source.
@@ -213,6 +282,26 @@ pub struct NotChecked {
     pub why: Option<String>,
 }
 
+/// Keep all verdicts, including current, untracked and missing skills.
+pub fn build_skill_versions(
+    records: &BTreeMap<String, OutdatedRecord>,
+    detail: AnswerDetail,
+) -> CheckUpdatesAnswer {
+    let full = detail == AnswerDetail::Full;
+    let skills = records
+        .iter()
+        .map(|(name, record)| SkillVersion {
+            version: UpdateRow::new(name, record, full),
+            currency: record.currency,
+            why: full.then(|| record.error.clone()).flatten(),
+        })
+        .collect();
+    CheckUpdatesAnswer {
+        skills: Some(skills),
+        ..CheckUpdatesAnswer::default()
+    }
+}
+
 /// Builds the `check_updates` answer from the per-skill verdicts.
 pub fn build_check_updates(
     records: &BTreeMap<String, OutdatedRecord>,
@@ -226,12 +315,7 @@ pub fn build_check_updates(
             Currency::UpToDate => skills.checked += 1,
             Currency::UpdateAvailable => {
                 skills.checked += 1;
-                skills.updates.push(UpdateRow {
-                    name: name.clone(),
-                    latest_at: record.latest_commit_at.clone(),
-                    installed: full.then(|| record.installed_commit.clone()).flatten(),
-                    latest: full.then(|| record.latest_commit.clone()).flatten(),
-                });
+                skills.updates.push(UpdateRow::new(name, record, full));
             }
             Currency::NotTracked => skills.not_tracked += 1,
             Currency::Unknown => {
@@ -246,7 +330,7 @@ pub fn build_check_updates(
             Currency::MissingOnDisk => answer.missing.push(name.clone()),
         }
     }
-    answer.skills = Some(skills);
+    answer.summary = Some(skills);
     answer
 }
 

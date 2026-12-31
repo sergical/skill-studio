@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
 use skill_studio_core::agent::check_updates::{
-    add_pack_updates, build_check_updates, CheckUpdatesAnswer, CheckUpdatesRequest,
+    add_pack_updates, build_check_updates, build_skill_versions, CheckUpdatesAnswer,
+    CheckUpdatesRequest,
 };
 use skill_studio_core::agent::extras_list::{build_extras, ExtrasAnswer, ExtrasListRequest};
 use skill_studio_core::agent::history::{
@@ -531,6 +532,17 @@ pub fn check_updates_answer(
     request: &CheckUpdatesRequest,
     packs: Option<&dyn skill_studio_core::pack::PackRemote>,
 ) -> Result<CheckUpdatesAnswer, CoreError> {
+    if let Some(scan) = request.skill_scan() {
+        if request.pack.is_some() || request.project_path.is_some() {
+            return Err(invalid("Use skill filters or a pack check separately"));
+        }
+        let report = crate::check_for_updates(rt, ctx, &scan)?;
+        let mut answer = build_skill_versions(&report.records, request.detail);
+        if report.completeness == Completeness::Partial {
+            answer.mark_partial(SKILL_FOLDERS_UNREAD.to_owned());
+        }
+        return Ok(answer);
+    }
     if let Some(source) = &request.pack {
         // Select before fetching. A check for one pack must not contact
         // other packs or run the separate skill update check.

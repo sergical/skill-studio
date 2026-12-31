@@ -10,14 +10,14 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 41 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 40 tools
 published by default and their input schemas:
 
 ```text
 check_updates  diagnose  doctor
 export_pack  extras  fix  fork  history  install  invocation
 library  listing
-outdated  overview  pack_restore  pack_switch_source
+overview  pack_restore  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  remove_pack  report_problem  restore_event
 scan  set_mode
@@ -57,8 +57,8 @@ agent writes; the privacy page lists what is scrubbed.
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
 `review_set`, `review_clear`, `review_due`, `add`, `pack_add`, `pack_remove`, `pack_export`,
-`pack_list`, `pack_show`, `skill_usage`, `list_events`, `invocation_mismatches` and
-`diagnose_conflict` tools.
+`pack_list`, `pack_show`, `skill_usage`, `list_events`, `invocation_mismatches`,
+`diagnose_conflict` and `outdated` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -193,7 +193,15 @@ tools keep the schema 1 envelope until later slices replace them.
   command. A name in `missing` has a lock entry without a folder in at least
   one place.
 - `check_updates` lists skill and pack updates. GitHub skills need `gh` and
-  packs need `git`. Pass `{"pack":"owner/repo","detail":"full"}` to check
+  packs need `git`. Pass `{"skills":["design","review"]}` to check just those
+  skill names, or `{"skills":[]}` for every name. Each row gives the status
+  in `currency`. For a large list use `{"skills":[],"detail":"full"}` to
+  fit more rows per call. Each page checks the sources again. Full detail
+  adds `installed`, `latest` and any lookup error in `why`.
+  A `source`, `root` or `copy_status` filter also checks only skills.
+  Use `{"count_by":"currency","limit":0}` for totals in `page.counts`.
+  Check packs separately from skill filters.
+  Pass `{"pack":"owner/repo","detail":"full"}` to check
   only that pack, including new upstream skills, separate subagents, each
   copy's update status and any differences from the original after a move.
   Use `{"pack":"*"}` for all packs. Both local and remote pack reads accept
