@@ -1758,8 +1758,8 @@ fn finish_install(
                 let rows = lock_rows_of(fs, lock, &folders_of_more_skills, &lock_rows);
                 let _ = LockRowUndo::apply(&rows, &session.guard, fs, &rt.scope);
             }
-            // Record this now. A later successful add at the same path must never
-            // make an earlier failure look undoable.
+            // A later successful add must not make a failed one look undoable.
+            // With an interrupted add the installer can still be running.
             if AddRemains::read(
                 fs,
                 &req.skill,
