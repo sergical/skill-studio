@@ -493,6 +493,8 @@ fn remove_target<'a>(
     input: &str,
     place: Option<&str>,
 ) -> Result<(&'a InstalledSkillDto, &'a DeploymentDto), CoreError> {
+    let is_ref = crate::agent::copy_ref::looks_like_copy_ref(input)
+        || input.starts_with(DeploymentId::PREFIX);
     if let Some(place) = place {
         let mut matches = inventory
             .skills
@@ -500,9 +502,16 @@ fn remove_target<'a>(
             .filter(|s| s.name.0 == input)
             .flat_map(|s| s.deployments.iter().map(move |copy| (s, copy)))
             .filter(|(_, copy)| projects.copy_label(copy) == place);
-        let target = matches
-            .next()
-            .ok_or_else(|| inventory.missing_target(format_args!("copy of {input} at {place}")))?;
+        let target = matches.next().ok_or_else(|| {
+            if is_ref {
+                CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    "Use where only with skill names. Check the location in skill, then pass the ref or full ID alone.",
+                )
+            } else {
+                inventory.missing_target(format_args!("copy of {input} at {place}"))
+            }
+        })?;
         if matches.next().is_some() {
             return Err(CoreError::new(
                 ErrorCode::AmbiguousTarget,
@@ -510,16 +519,13 @@ fn remove_target<'a>(
             ));
         }
         Ok(target)
-    } else {
-        if !crate::agent::copy_ref::looks_like_copy_ref(input)
-            && !input.starts_with(DeploymentId::PREFIX)
-        {
-            return Err(CoreError::new(
-                ErrorCode::InvalidRequest,
-                "Pass a copy ref from skill, or a name with where.",
-            ));
-        }
+    } else if is_ref {
         crate::agent::resolve_copy(inventory, input)
+    } else {
+        Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "Pass a copy ref from skill, or a name with where.",
+        ))
     }
 }
 
@@ -582,17 +588,16 @@ pub fn remove(
                 }
                 Err(error) => {
                     ids.extend_from_slice(error.completed_events());
+                    let message = error.sanitized(&rt.scope).to_string();
                     if first_error.is_none() {
                         answer.failed = Some(Failed {
                             skill: change.skill,
                             code: error.code,
-                            message: error.message.clone(),
+                            message,
                         });
                         first_error = Some(error);
                     } else {
-                        answer
-                            .warnings
-                            .push(format!("{}: {}", change.skill, error.message));
+                        answer.warnings.push(format!("{}: {message}", change.skill));
                     }
                 }
             }
