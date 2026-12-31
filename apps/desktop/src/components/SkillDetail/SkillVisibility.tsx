@@ -288,7 +288,12 @@ export function SkillVisibility(props: SkillVisibilityProps) {
           key={JSON.stringify([skill.name, project, harness, agents])}
           harness={harness}
           sessions={DEFAULT_SESSION_COUNT}
-          skill={{ name: skill.name, project, agents }}
+          skill={{
+            name: skill.name,
+            project,
+            agents,
+            plugins: skill.deployments.flatMap((copy) => (copy.plugin ? [copy.plugin] : [])),
+          }}
         />
       )}
     </>

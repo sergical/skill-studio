@@ -1,15 +1,15 @@
 import { useState } from "react";
-import { agentDisplayName } from "@skill-studio/lib";
+import { agentDisplayName, agentIdFromDeploymentLabel } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { useAppStore } from "../../store/appStore";
 import { PageSection } from "../Shell/PageSection";
 import { SelectControl } from "../ui/SelectControl";
-import type { SessionActionReport } from "@skill-studio/lib";
+import type { PluginInfo, SessionActionReport } from "@skill-studio/lib";
 
 interface WeeklyActionsProps {
   harness: string;
   sessions: number;
-  skill?: { name: string; project: string | null; agents: string[] };
+  skill?: { name: string; project: string | null; agents: string[]; plugins: PluginInfo[] };
 }
 
 const OUTCOME = {
@@ -89,7 +89,19 @@ function ActionResults({ report, harness, skill }: ActionResultsProps) {
   const undated = report.window?.undated ?? 0;
   const prs = new Map(Object.entries(report.confirmed_by_skill));
   const updates = new Map(Object.entries(pushes.confirmed_by_skill));
-  const names = skill ? [skill.name] : new Set([...prs.keys(), ...updates.keys()]);
+  // One action can mention both names. Keep the reader’s rows separate to avoid counting it twice.
+  const names = new Set<string>();
+  if (skill) {
+    for (const plugin of skill.plugins) {
+      if (agentIdFromDeploymentLabel(plugin.harness) !== harness) continue;
+      const qualified = `${plugin.name}:${skill.name}`;
+      if (prs.has(qualified) || updates.has(qualified)) names.add(qualified);
+    }
+    if (!names.size || prs.has(skill.name) || updates.has(skill.name)) names.add(skill.name);
+  } else {
+    for (const name of prs.keys()) names.add(name);
+    for (const name of updates.keys()) names.add(name);
+  }
   const rows = [...names]
     .map((name) => ({ name, prs: prs.get(name) ?? 0, pushes: updates.get(name) ?? 0 }))
     .sort((a, b) => b.prs - a.prs || b.pushes - a.pushes);
