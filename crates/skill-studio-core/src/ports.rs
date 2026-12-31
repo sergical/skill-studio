@@ -1064,6 +1064,18 @@ pub trait HistoryStore: Send {
     ) -> Result<(), CoreError> {
         Err(converted_root_unsupported())
     }
+    /// Retire the original conversion and finish its Undo together. The
+    /// imported folder has already stopped maintaining individual links.
+    fn finish_conversion_undo(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        _id: &EventId,
+        _conversion: &EventId,
+        _root: &Path,
+        _before_commit: &dyn Fn() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        Err(converted_root_unsupported())
+    }
     /// Marks one skill turned off (or on) inside a converted folder.
     fn set_converted_skill_off(
         &mut self,

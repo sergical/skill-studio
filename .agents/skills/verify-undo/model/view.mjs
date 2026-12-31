@@ -5,7 +5,13 @@ const marked = (v) => v.revertedBy !== 0;
 const finished = (v) => marked(v) && v.row[v.revertedBy] === "done";
 const stuck = (v) => marked(v) && !finished(v) && v.recovered && v.pc === "idle";
 const filesAre = (v) =>
-  ({ changed: "files not back", partial: "files half put back", restored: "files back" })[v.files];
+  ({
+    changed: "files not back",
+    staged: "link ready",
+    exchanged: "link back",
+    partial: "files half put back",
+    restored: "files back",
+  })[v.files];
 
 const resting = (v) => {
   if (finished(v)) return "Undone. Files are back";
@@ -67,7 +73,10 @@ const labels = {
   CorePreparesInvocationParent: () => "the missing policy folder is recreated",
   CoreRecordsRepairPublication: () => "Activity records the file replacement",
   CorePreparesRepairPublication: () => "the proposed file identity is recorded",
-  CoreResumesLinkUndo: () => "Undo resumes with the link already restored",
+  CoreResumesLinkUndo: () => "Undo resumes the verified link change",
+  CoreStagesFolderLink: () => "the original whole-folder link is staged",
+  CoreExchangesFolder: () => "the link and the converted folder trade places",
+  CoreClearsDisplacedLinks: () => "the displaced links and their folder are removed",
   CoreSavesLinkChoice: () => "the active history saves the agent choice",
   RefreshFollowsLinkChoice: () => "refresh follows the last saved agent choice",
   CoreWritesAtOnce: () => "the files are put back",

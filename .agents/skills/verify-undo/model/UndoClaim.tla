@@ -55,10 +55,13 @@ Broken(m) == m \in Break
 \*                   a plan that was never finished.
 \*   imported_link: the link changes first. Refresh follows the active
 \*                  choice, which is saved before the old history commits.
+\*   imported_folder: stage the original link, exchange it with the
+\*                    folder, clean up the displaced links, then retire
+\*                    each history's folder settings.
 \* Every write may land at once or be caught half way ("partial"). For a
 \* write the code does in one atomic operation the half-way state cannot
 \* happen, so the model allows more than the code does there, never less.
-WriteShapes == {"plain", "journaled_swap", "owner_then_swap", "imported_link"}
+WriteShapes == {"plain", "journaled_swap", "owner_then_swap", "imported_link", "imported_folder"}
 
 Attempts == 1..MaxAttempts
 None == 0
@@ -87,13 +90,14 @@ Steps == {
     "rec_release", "rec_flip", "rec_journal", "rec_plan_close",
     "core_read", "core_record", "core_claim", "core_write", "core_policy_ready", "core_write_rest",
     "core_swap", "core_swap_rest", "core_plan_done", "core_finish", "core_repair_receipt", "core_repair_prepared",
+    "core_exchange_folder", "core_clean_links",
     "core_owner_returned", "core_agent_links", "core_link_choice", "core_fail_release", "core_fail_finish"
 }
 
 TypeOK ==
     /\ revertedBy \in Attempts \cup {None}
     /\ row \in [Attempts -> Statuses]
-    /\ files \in {"changed", "partial", "restored"}
+    /\ files \in {"changed", "staged", "exchanged", "partial", "restored"}
     /\ shape \in WriteShapes
     /\ plan \in {"none", "changed", "partial", "restored"}
     /\ pc \in Steps
@@ -246,17 +250,19 @@ RecoveryEnds ==
 \* match the recorded change or its backup, even between two file writes.
 CoreChecks ==
     /\ pc = "core_read"
-    /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ (~force \/ shape = "imported_link"))
+    /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ (~force \/ shape \in {"imported_link", "imported_folder"}))
                 THEN "idle"
                 ELSE IF Broken("core_claim_before_record")
                          THEN "core_claim" ELSE "core_record")
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes,
                    recovered>>
 
-\* A verified interrupted Undo can reuse its restore row if the link
-\* already matches. It still claims the change before saving the choice.
+\* A verified interrupted Undo can reuse its restore row. It still
+\* claims the change before resuming the exchange or saving the choice.
 CoreResumesLinkUndo ==
-    /\ pc = "core_read" /\ shape = "imported_link" /\ files # "changed"
+    /\ pc = "core_read"
+    /\ \/ shape = "imported_link" /\ files # "changed"
+       \/ shape = "imported_folder"
     /\ revertedBy = None
     /\ cur' \in {r \in Attempts : row[r] = "interrupted"}
     /\ GoTo("core_claim")
@@ -276,7 +282,9 @@ CoreClaims ==
     /\ pc = "core_claim"
     /\ IF revertedBy = None
            THEN /\ revertedBy' = cur
-                /\ GoTo(CASE shape = "imported_link" /\ files # "changed" -> "core_link_choice"
+                /\ GoTo(CASE files = "staged" -> "core_exchange_folder"
+                          [] files = "exchanged" -> "core_clean_links"
+                          [] shape \in {"imported_link", "imported_folder"} /\ files # "changed" -> "core_link_choice"
                           [] Broken("core_claim_before_record") -> "core_record"
                           [] Broken("core_finish_before_mutation") -> "core_finish"
                           [] OTHER -> "core_write")
@@ -332,6 +340,28 @@ CoreWritesAtOnce ==
               [] pc = "core_swap" -> "core_plan_done"
               [] pc = "core_repair_prepared" -> "core_repair_receipt"
               [] OTHER -> AfterCoreWrite)
+    /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
+
+\* restore_shared_folder keeps both names under one parent. A crash can
+\* leave the original folder or the restored link live, never a gap.
+CoreStagesFolderLink ==
+    /\ pc = "core_write" /\ shape = "imported_folder"
+    /\ files' = "staged"
+    /\ GoTo("core_exchange_folder")
+    /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
+
+CoreExchangesFolder ==
+    /\ pc = "core_exchange_folder"
+    /\ files' = "exchanged"
+    /\ GoTo("core_clean_links")
+    /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
+
+\* The displaced folder stays "exchanged" during individual link removals.
+\* After removing the folder itself, only the settings remain.
+CoreClearsDisplacedLinks ==
+    /\ pc = "core_clean_links"
+    /\ files' = "partial"
+    /\ GoTo("core_link_choice")
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
 \* undo_link sets the active choice. CoreFinishesDone saves the previous
@@ -481,6 +511,9 @@ Next ==
     \/ RecoveryEnds
     \/ CoreChecks
     \/ CoreResumesLinkUndo
+    \/ CoreStagesFolderLink
+    \/ CoreExchangesFolder
+    \/ CoreClearsDisplacedLinks
     \/ CoreSavesLinkChoice
     \/ RefreshFollowsLinkChoice
     \/ CoreRecordsRestoreRow

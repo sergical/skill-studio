@@ -452,6 +452,7 @@ pub(crate) fn is_link_inverse(inverse: &Value) -> bool {
 
 pub(crate) enum LinkUndo {
     Change,
+    Resume(EventId),
     Finish(EventId),
 }
 
@@ -461,6 +462,69 @@ pub(crate) struct ImportedLink<'a> {
     pub guard: &'a ExclusiveGuard,
     pub store: Box<dyn HistoryStore>,
     pub undo: LinkUndo,
+}
+
+fn conversion_stage(root: &Path, id: &EventId) -> Result<PathBuf, CoreError> {
+    if id.0.is_empty() || !id.0.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        return Err(invalid("The folder restore has no valid identifier."));
+    }
+    Ok(root.with_file_name(format!("{STAGING_PREFIX}{}", id.0)))
+}
+
+/// The import owns the live choices. Only the original history can verify
+/// the literal link and the restore attempt whose exchange may have landed.
+pub(crate) fn previous_conversion(
+    rt: &Runtime,
+    previous: &dyn HistoryStore,
+    current: &dyn HistoryStore,
+    row: &EventRecord,
+    retry: Option<&EventRecord>,
+    active: Option<&ConvertedRoot>,
+) -> Result<Option<LinkUndo>, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let root = payload_path(row, "root")?;
+    let shared = payload_path(row, "shared_root")?;
+    let literal = payload_path(row, "literal_root_target")?;
+    let parent = root
+        .parent()
+        .ok_or_else(|| invalid("Missing agent folder"))?;
+    let pre = crate::events::link_fingerprint(&literal);
+    let mut expected = recreate_inverse(&root, &literal, pre.bare_hex());
+    expected["post_fingerprint"] = row.payload["staged_fingerprint"].clone();
+    if row.inverse.as_ref() != Some(&expected)
+        || expected["post_fingerprint"]
+            .as_str()
+            .is_none_or(|s| crate::identity::Fingerprint::parse(s).is_err())
+        || (literal != shared && literal != relative_link_target(fs, parent, &shared))
+        || conversion_undo_refusal(previous, fs, &rt.scope, row)?.is_some()
+        || conversion_undo_refusal(current, fs, &rt.scope, row)?.is_some()
+    {
+        return Ok(None);
+    }
+    let mut undo = LinkUndo::Change;
+    if let Some(attempt) = retry {
+        let stage = conversion_stage(&root, &attempt.id)?;
+        if attempt.inverse.is_some() || attempt.payload["staged_restore_link"] != json!(stage) {
+            return Ok(None);
+        }
+        if read_link_entry(fs, &root).ok().as_ref() == Some(&literal) {
+            return Ok(
+                (is_absent(fs, &stage) || mirrors_shared_folder(fs, &stage, row)?)
+                    .then(|| LinkUndo::Finish(attempt.id.clone())),
+            );
+        }
+        if !is_absent(fs, &stage) && read_link_entry(fs, &stage)? != literal {
+            return Ok(None);
+        }
+        undo = LinkUndo::Resume(attempt.id.clone());
+    }
+    let Some(record) = active else {
+        return Ok(None);
+    };
+    Ok(
+        (mirrors_shared_folder(fs, &root, row)? && plan_root(rt, record, &[])?.is_empty())
+            .then_some(undo),
+    )
 }
 
 /// Undoes a link change for `restore_event`: recreates the removed link or
@@ -1243,11 +1307,10 @@ fn undo_link(
         }
     }
     let live = fingerprint(fs, &link)?;
-    let published = match imported.as_ref().map(|link| &link.undo) {
-        Some(LinkUndo::Finish(id)) => Some(id),
-        _ => None,
-    };
-    if published.is_some() {
+    let undo = imported.as_ref().map(|link| &link.undo);
+    let published = matches!(undo, Some(LinkUndo::Finish(_)));
+    let imported_folder = conversion && imported.is_some();
+    if published {
         if inverse["pre_fingerprint"] != live {
             return Err(CoreError::restore_conflict("The restored agent link changed.").at(&link));
         }
@@ -1306,10 +1369,14 @@ fn undo_link(
     // Bind before the restore row. A refusal must leave the original change
     // undoable; claiming first shows it as reverted until the next write.
     let (handle, entry) = bind_link(fs, rt, &link, inverse)?;
-    let restore_id = if let Some(id) = published {
+    let restore_id = if let Some(LinkUndo::Finish(id) | LinkUndo::Resume(id)) = undo {
         id.clone()
     } else {
         let restore_id = rt.ports.ids.next_event_id();
+        let mut payload = json!({ "target_event": target.id.0 });
+        if imported_folder {
+            payload["staged_restore_link"] = json!(conversion_stage(&link, &restore_id)?);
+        }
         store.record(
             guard,
             &restore_id,
@@ -1319,7 +1386,7 @@ fn undo_link(
                 harness: target.harness.clone(),
                 scope: target.scope.clone(),
                 project_path: target.project_path.clone(),
-                payload: json!({ "target_event": target.id.0 }),
+                payload,
                 inverse: mirror.clone(),
                 backup_dir: None,
             },
@@ -1333,8 +1400,21 @@ fn undo_link(
             "this event was already reverted",
         ));
     }
+    // An exchange can already have landed when a later step fails. Keep
+    // the attempt available for retry until both histories agree.
+    if imported_folder {
+        restore_shared_folder(
+            fs,
+            handle.writer(),
+            target,
+            &restore_id,
+            &entry,
+            &live,
+            published,
+        )?;
+    }
     let written = (|| {
-        if published.is_some() {
+        if published || imported_folder {
             return Ok(());
         }
         // Recording the claim takes time. The link we are about to remove
@@ -1367,7 +1447,7 @@ fn undo_link(
         store.finish(guard, &restore_id, EventStatus::Failed, None)?;
         return Err(error);
     }
-    if mirror.is_some() || published.is_some() {
+    if !conversion && (mirror.is_some() || published) {
         let post = fingerprint(fs, &link)?;
         if imported.is_some() && inverse["pre_fingerprint"] != post {
             return Err(CoreError::restore_conflict("The restored agent link changed.").at(&link));
@@ -1384,7 +1464,16 @@ fn undo_link(
             _ => None,
         }
     };
-    if let Some((root, name)) = skill_mark {
+    if imported_folder {
+        if let Some(active) = imported.as_mut() {
+            active
+                .store
+                .unregister_converted_root(active.guard, &link)?;
+        }
+        store.finish_conversion_undo(guard, &restore_id, &target.id, &link, &|| {
+            link_undo_crash("before_restore_commit")
+        })?;
+    } else if let Some((root, name)) = skill_mark {
         // The active choice must land first. If the app quits before the
         // old choice and receipt commit together, the pending mirror and
         // the actual link let a retry finish without replacing the link.
@@ -1404,7 +1493,7 @@ fn undo_link(
     } else {
         store.finish(guard, &restore_id, EventStatus::Done, None)?;
     }
-    if conversion {
+    if conversion && !imported_folder {
         if let Some(record) = store.converted_root(&link)? {
             // A later conversion of the same folder keeps its own record.
             if record.created_by.as_deref() == Some(target.id.0.as_str()) {
@@ -1421,6 +1510,47 @@ fn undo_link(
         also_reverted: Vec::new(),
         agent_switch: None,
     })
+}
+
+/// Both names share a parent, so the relative links keep their meaning
+/// throughout the exchange. A retry can finish removing the displaced links.
+fn restore_shared_folder(
+    fs: &dyn ScopeFs,
+    writer: &dyn ScopeFs,
+    target: &EventRecord,
+    id: &EventId,
+    root: &Path,
+    live: &str,
+    published: bool,
+) -> Result<(), CoreError> {
+    let stage = conversion_stage(root, id)?;
+    let literal = payload_path(target, "literal_root_target")?;
+    let changed =
+        || CoreError::restore_conflict("The converted folder changed during Undo.").at(root);
+    if !published {
+        if is_absent(fs, &stage) {
+            writer
+                .fsops_symlink(&literal, &stage)
+                .map_err(|e| CoreError::io(&stage, e))?;
+        }
+        if !planned_link_remains(fs, &stage, &literal)?
+            || !mirrors_shared_folder(fs, root, target)?
+            || fingerprint(fs, root)? != live
+        {
+            return Err(changed());
+        }
+        writer
+            .fsops_exchange(&stage, root)
+            .map_err(|e| CoreError::io(root, e))?;
+    }
+    if !planned_link_remains(fs, root, &literal)? {
+        return Err(changed());
+    }
+    if !is_absent(fs, &stage) {
+        let shared = payload_path(target, "shared_root")?;
+        remove_verified_links(fs, writer, &stage, Some(&shared))?;
+    }
+    Ok(())
 }
 
 fn recover_conversion(
@@ -1633,15 +1763,40 @@ fn remove_link_folder(
     writer: &dyn ScopeFs,
     folder: &Path,
 ) -> Result<(), CoreError> {
-    if !only_links(fs, folder)? {
-        return Err(CoreError::new(
-            ErrorCode::DriftConflict,
-            format!("{} holds more than skill links", folder.display()),
-        )
-        .at(folder));
+    remove_verified_links(fs, writer, folder, None)
+}
+
+fn remove_verified_links(
+    fs: &dyn ScopeFs,
+    writer: &dyn ScopeFs,
+    folder: &Path,
+    shared: Option<&Path>,
+) -> Result<(), CoreError> {
+    let changed = || {
+        CoreError::restore_conflict("The folder no longer holds the expected skill links.")
+            .at(folder)
+    };
+    if fs
+        .symlink_metadata(folder)
+        .map_err(|e| CoreError::io(folder, e))?
+        .kind
+        != FileKind::Dir
+    {
+        return Err(changed());
     }
+    let mut links = Vec::new();
     for entry in fs.read_dir(folder).map_err(|e| CoreError::io(folder, e))? {
         let path = folder.join(&entry.name);
+        let seen = read_link_entry(fs, &path)?;
+        if shared.is_some_and(|dir| !link_names_shared_skill(fs, folder, &entry.name, dir, &seen)) {
+            return Err(changed());
+        }
+        links.push((path, seen));
+    }
+    for (path, seen) in links {
+        if !planned_link_remains(fs, &path, &seen)? {
+            return Err(changed());
+        }
         writer
             .fsops_remove_file(&path)
             .map_err(|e| CoreError::io(&path, e))?;
