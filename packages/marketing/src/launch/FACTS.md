@@ -49,13 +49,9 @@ model such as Claude Fable 5.2 (measured with Skill Studio's `listing` on
 real packs measured below have a median of 196, so the fixture errs toward more
 skills keeping their description.
 
-The harness has no shortened Codex tier, so `capture/main.tsx` marks Codex's
-listed skills as shortened, which is what Codex does with this many skills (on
-the author's Mac, 559 skills are cut to about 57 characters each). The fixture
-does not compute its own cut length. Home's Codex row ("511 in skill list, 2 name
-only") counts only the two skills that have no description. The skill page shows
-a Codex length, so the camera frames that page on Locations and the length never
-appears on screen.
+The harness lists Codex's skills by name and path, which is what Codex 0.176 and
+later does. The launch video was captured before that change, so it shows Codex
+descriptions as shortened; a new capture shows names and paths.
 
 The fixture puts each agent's global copies in the folder Skill Studio registers
 for it (`register_agents!` in `crates/skill-studio-core/src/harness/registration.rs`):
