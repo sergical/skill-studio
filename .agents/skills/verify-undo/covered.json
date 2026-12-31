@@ -34,7 +34,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "cb6c3921d13d8219ff7ab7aa586857ab278eac66af6d57bdc2584b3afe5ab22a"
+      "sha256": "94f41d81cb437f4a9cd2cbc07ff37976292d7e2e589b30ad79cc338de18c6123"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -139,6 +139,18 @@
       "function": "restore_previous_repair",
       "mirrors": ["YouAskCoreToUndo"],
       "sha256": "d37fb7ce19c4cc9df0ba26f47bcb1310b17441a0b0a45e2e4241a017d6824947"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ops/previous_repair.rs",
+      "function": "previous_repair_refusal",
+      "mirrors": ["CoreChecks"],
+      "sha256": "84cbfb9e1711764c34e51a79151ebbae0751b437d3b6ead5d42ff82e0ea5d2da"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ops/previous_repair.rs",
+      "function": "check_previous",
+      "mirrors": ["CoreChecks"],
+      "sha256": "bfcf512a32c8a5cb9057ebf18c48b4c024fa5e37d739cb4ce5b1912d94b6bf1d"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_repair.rs",

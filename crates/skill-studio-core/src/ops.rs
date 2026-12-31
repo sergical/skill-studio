@@ -7562,6 +7562,13 @@ fn restore_event_body(
     // A review date has no files: `prepare` compared the date.
     if review.is_none() && !req.force {
         if let Some(conflict) = changed_since(&mut live, inverse)? {
+            if current.is_some() {
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "This file changed after the repair. Restore left it as it is.",
+                )
+                .at(&path));
+            }
             return Err(conflict);
         }
     }

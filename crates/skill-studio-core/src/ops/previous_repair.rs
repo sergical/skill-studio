@@ -38,7 +38,6 @@ pub fn previous_repair_refusal(
                         | "post_fingerprint"
                         | "physical_repair_file"
                         | "undo_linked_parents"
-                        | "repair_file_parent"
                 )
             })
         })
