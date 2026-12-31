@@ -1333,8 +1333,9 @@ fn local_edits(
     }
 }
 
-/// dotagents records a commit, not a folder hash. Compare the source
-/// trees at both commits, including file modes and excluding local edits.
+/// dotagents records a commit, not a folder hash. A matching Git tree
+/// (including file modes) saves a fetch when other parts of the repo change.
+/// A mismatch could be a local edit, so compare the two source trees.
 /// Without a readable base, only a non-fork can fall back to local content.
 fn differs_from(
     rt: &Runtime,
@@ -1344,8 +1345,16 @@ fn differs_from(
     now: &RemoteSkill,
     cancel: &dyn CancelToken,
 ) -> Option<bool> {
+    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     if let (Some(commit), Some(remote)) = (&entry.installed_commit, &rt.fork_remote) {
         let changed = crate::skill_update_check::source_changed(commit, latest, || {
+            if !entry.forked
+                && entry.path.as_deref().is_some_and(|path| {
+                    crate::tree_hash::tree_hash(&fs, path).is_ok_and(|hash| hash == now.tree_hash)
+                })
+            {
+                return Ok(true);
+            }
             remote
                 .trees_at(url, &[&now.dir], commit, cancel)
                 .map(|then| then.first() == Some(&now.tree_hash))
@@ -1357,7 +1366,6 @@ fn differs_from(
     if entry.forked {
         return None;
     }
-    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     let installed = skills_cli_folder_hash(&fs, entry.path.as_deref()?).ok()?;
     Some(installed != now.folder_hash)
 }
