@@ -147,18 +147,25 @@ pub fn read_lock_entry_value(
     path: &Path,
     skill_name: &str,
 ) -> Result<Option<serde_json::Value>, CoreError> {
+    Ok(read_lock_rows(fs, path)?.get(skill_name).cloned())
+}
+
+/// Every row of the lock file at `path`, as raw JSON. Null when the file is missing.
+pub(crate) fn read_lock_rows(
+    fs: &dyn ScopeFs,
+    path: &Path,
+) -> Result<serde_json::Value, CoreError> {
     let bytes = match fs.read_capped(path, LOCK_FILE_MAX_BYTES) {
         Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(serde_json::Value::Null),
         Err(e) => return Err(CoreError::io(path, e)),
     };
-    let doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
+    let mut doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
         CoreError::new(ErrorCode::Io, format!("failed to parse lock file: {e}")).at(path)
     })?;
     Ok(doc
-        .get("skills")
-        .and_then(|skills| skills.get(skill_name))
-        .cloned())
+        .get_mut("skills")
+        .map_or(serde_json::Value::Null, serde_json::Value::take))
 }
 
 /// Writes `entry` back into the lock file at `path` under `skill_name`,
@@ -276,18 +283,9 @@ impl LockRowUndo {
             .transpose()
     }
 
-    pub fn check(
-        &self,
-        fs: &dyn ScopeFs,
-        scope: &NormalizedScope,
-        force: bool,
-    ) -> Result<Option<serde_json::Value>, CoreError> {
-        crate::ports::confine_write_through(scope, fs, &self.path)?;
-        let current = read_lock_entry_value(fs, &self.path, &self.skill)?;
-        if !force && current != self.expected {
-            return Err(self.row_changed());
-        }
-        Ok(current)
+    /// The refusal when `current`, the row as it is now, is not the one the change left.
+    pub(crate) fn changed(&self, current: Option<&serde_json::Value>) -> Option<CoreError> {
+        (current != self.expected.as_ref()).then(|| self.row_changed())
     }
 
     fn row_changed(&self) -> CoreError {

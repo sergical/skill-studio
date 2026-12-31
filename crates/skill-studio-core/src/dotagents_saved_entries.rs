@@ -331,6 +331,17 @@ impl SavedEntries {
     }
 }
 
+/// The files whose saved Dotagents entries `inverse` puts back. Only the entry counts in
+/// such a file (see `saved_entries_changed`): a change elsewhere in it is not a change since.
+pub(crate) fn saved_entry_paths(inverse: &serde_json::Value) -> Vec<PathBuf> {
+    let saved = inverse.get("dotagents_saved_entries").cloned();
+    saved
+        .and_then(|saved| serde_json::from_value::<SavedEntries>(saved).ok())
+        .map_or_else(Vec::new, |saved| {
+            saved.files.into_iter().map(|entry| entry.path).collect()
+        })
+}
+
 /// This is the policy boundary for native saved-entry Undo. It makes no process calls.
 pub(crate) fn prepare_saved_entry_restore(
     rt: &Runtime,
@@ -347,6 +358,28 @@ pub(crate) fn prepare_saved_entry_restore(
     {
         return Err(CoreError::new(ErrorCode::Unsupported, "This older Dotagents Remove did not save its declaration and lock entry. Undo cannot restore the exact prior state."));
     }
+    prepare(rt.ports.fs.as_ref(), &rt.scope, inverse)
+}
+
+/// The refusal when a saved Dotagents entry of `inverse` no longer sits where the change left
+/// it. Undo refuses over it even when forced.
+pub(crate) fn saved_entries_changed(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    inverse: &serde_json::Value,
+) -> Result<Option<CoreError>, CoreError> {
+    match prepare(fs, scope, inverse) {
+        Ok(_) => Ok(None),
+        Err(error) if error.code == ErrorCode::DriftConflict => Ok(Some(error)),
+        Err(error) => Err(error),
+    }
+}
+
+fn prepare(
+    fs: &dyn ScopeFs,
+    scope: &crate::scope::NormalizedScope,
+    inverse: &serde_json::Value,
+) -> Result<PreparedEntries, CoreError> {
     let Some(saved) = inverse.get("dotagents_saved_entries") else {
         return Ok(PreparedEntries {
             files: Vec::new(),
@@ -357,19 +390,19 @@ pub(crate) fn prepare_saved_entry_restore(
         .map_err(|error| invalid(Path::new("agents.toml"), error.to_string()))?;
     let mut files = Vec::new();
     for entry in &mut saved.files {
-        let resolved = crate::ports::resolve_config_link(rt.ports.fs.as_ref(), &entry.source)
+        let resolved = crate::ports::resolve_config_link(fs, &entry.source)
             .map_err(|_| conflict(&entry.source))?;
         if resolved != entry.path {
             return Err(conflict(&entry.source));
         }
-        crate::ports::confine_write_through(&rt.scope, rt.ports.fs.as_ref(), &entry.path)?;
-        let current_absent = match rt.ports.fs.symlink_metadata(&entry.path) {
+        crate::ports::confine_write_through(scope, fs, &entry.path)?;
+        let current_absent = match fs.symlink_metadata(&entry.path) {
             Ok(facts) if facts.kind == crate::ports::FileKind::File => false,
             Ok(_) => return Err(conflict(&entry.path)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => true,
             Err(error) => return Err(CoreError::io(&entry.path, error)),
         };
-        let text = read_text(rt.ports.fs.as_ref(), &entry.path)?;
+        let text = read_text(fs, &entry.path)?;
         let headers = parse_headers(&text, &entry.path, entry.kind, &entry.skill)?;
         let range = owned_range(&headers, text.len(), &entry.path)?;
         let EntryPostState::Recorded(expected) = &entry.expected else {
