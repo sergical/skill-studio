@@ -23,6 +23,6 @@ Wrote 1 skill and a README to /Users/example/example-pack.
 
 ## MCP
 
-Call `pack_export` with `dir`, `skills` and `dry_run: true`. Repeat with `dry_run: false` to export. The optional `source` field fills in the repository in the README. Use `project_path` to export from a project.
+Call `export_pack` (`pack_export` on older servers) with `dir`, `skills` and `dry_run: true`. The preview lists paths relative to `dir`. Repeat with `dry_run: false` to export. The optional `source` field fills in the repository in the README. Use `project_path` to export from a project.
 
-Check that the folder contains `README.md` and one `skills/<name>/SKILL.md` for each skill. Use the README's install line after you publish. If the destination already has files, pick a new folder. To reverse a local export, delete the exported folder. No history event is created.
+Check that the folder contains `README.md` and one `skills/<name>/SKILL.md` for each skill. Use the README's install line after you publish. If the destination already has files, pick a new folder. Export creates no history event. To reverse it, check for later edits and remove only the exported files.

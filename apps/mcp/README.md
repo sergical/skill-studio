@@ -15,9 +15,9 @@ published by default and their input schemas:
 
 ```text
 check_updates  diagnose  diagnose_conflict  doctor
-extras  fix  fork  history  install  invocation
+export_pack  extras  fix  fork  history  install  invocation
 invocation_mismatches  library  list_events  listing
-outdated  overview  pack_export  pack_list
+outdated  overview  pack_list
 pack_restore  pack_show  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  remove_pack  report_problem  restore_event
@@ -39,7 +39,7 @@ agent writes; the privacy page lists what is scrubbed.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
-`review_set`, `review_clear`, `add`, `pack_add` and `pack_remove` tools.
+`review_set`, `review_clear`, `add`, `pack_add`, `pack_remove` and `pack_export` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -143,6 +143,18 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 `overview` and `check_updates`) and an `outputSchema`.
 
 ## Schema 2 writes
+
+`export_pack` replaces `pack_export` with the same inputs. Preview with
+`{"dir":"/tmp/team-pack","skills":["demo"],"source":"team/pack","dry_run":true}`.
+It takes live copies from home or the given `project_path`. Check the
+`changed` rows for the source folders and `files` for paths relative to
+`dir`. Omit `dry_run` to write the pack to a new or empty folder. With
+`source`, the result includes the README's `install_command` for use after
+publishing. Use `detail: "full"` for the command and file list on either call.
+`changed_total` and `files_total` count all skills and files even when the
+lists are cut. Export never publishes or changes the originals. It has no
+history event or Undo handle. Check for later edits before removing the
+exported files.
 
 `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`,
 `install`, `update`, `set_review`, `remove`, `remove_pack` and `undo` answer in schema 2 too.
