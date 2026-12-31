@@ -353,15 +353,19 @@ pub(crate) fn pack_add_with_limit(
                 }
             })
             .collect();
-        if bounded {
-            crate::ops::check_batch_size(
-                steps
+        if !req.dry_run {
+            if bounded {
+                let missing = steps
                     .iter()
                     .filter(|s| s.state == PackStepState::Planned)
-                    .count(),
-            )?;
-        }
-        if !req.dry_run {
+                    .count();
+                crate::ops::check_batch_size(missing).map_err(|mut error| {
+                    error.message.push_str(
+                        " Preview with dry_run to get names, then pass a subset in skills.",
+                    );
+                    error
+                })?;
+            }
             install_planned(rt, ctx, &mut steps, req);
         }
         let mut report = action_report(req.dry_run, PackStepAction::Install, steps);

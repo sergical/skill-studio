@@ -15,6 +15,7 @@ use crate::error::{CoreError, ErrorCode};
 use crate::harness::ScopeLevel;
 use crate::identity::{AgentId, EventId, RootScope, SkillDestination, SkillName};
 use crate::install_targets::{InstallPlan, StepAction};
+use crate::ops::MAX_BATCH_ITEMS;
 use crate::ops_install;
 use crate::pack::{self, PackRemote};
 use crate::pack_action::{pack_add_with_limit, PackAddRequest, PackStepState};
@@ -148,19 +149,36 @@ pub fn install(
         if let Some(note) = report.subagents_note {
             answer.warnings.push(format!("The pack {note}."));
         }
-        for step in report.steps {
-            match &step.state {
+        let missing = report
+            .steps
+            .iter()
+            .filter(|step| step.state == PackStepState::Planned)
+            .count();
+        if missing > MAX_BATCH_ITEMS {
+            answer.warnings.push(format!(
+                "{missing} missing skills. Install up to {MAX_BATCH_ITEMS} at a time. Pass names from changed in skills, then preview again."
+            ));
+        }
+        for mut step in report.steps {
+            if step.state == PackStepState::Planned {
+                if answer.changed.len() == MAX_BATCH_ITEMS {
+                    break;
+                }
+                let item = pack.install_request(&step);
+                match ops_install::preview_pack_skill(rt, &item) {
+                    Ok(plan) => preview_paths(rt, &item, &plan, &mut answer),
+                    Err(error) => {
+                        step.state = PackStepState::Failed {
+                            code: error.code,
+                            reason: error.text(),
+                        };
+                    }
+                }
+            }
+            match step.state {
                 PackStepState::Planned | PackStepState::Done { .. } => {
-                    if let PackStepState::Done { event_id } = &step.state {
-                        ids.push(event_id.clone());
-                    } else {
-                        let item = pack.install_request(&step);
-                        preview_paths(
-                            rt,
-                            &item,
-                            &ops_install::preview_pack_skill(rt, &item)?,
-                            &mut answer,
-                        );
+                    if let PackStepState::Done { event_id } = step.state {
+                        ids.push(event_id);
                     }
                     answer.changed.push(Change {
                         skill: step.skill,
@@ -169,13 +187,13 @@ pub fn install(
                 }
                 PackStepState::Skipped { reason } => answer.unchanged.push(Unchanged {
                     skill: step.skill,
-                    why: reason.clone(),
+                    why: reason,
                 }),
                 PackStepState::Failed { code, reason } if answer.failed.is_none() => {
                     answer.failed = Some(Failed {
                         skill: step.skill,
-                        code: *code,
-                        message: reason.clone(),
+                        code,
+                        message: reason,
                     });
                 }
                 PackStepState::Failed { reason, .. } => {

@@ -50,7 +50,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
 - **Everything else is the schema 1 surface.** With telemetry off, the server
-  publishes 29 schema 1 tools by default (`apps/mcp/README.md`).
+  publishes 27 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
   the schema 1 envelope. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is

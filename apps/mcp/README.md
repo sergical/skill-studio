@@ -198,7 +198,10 @@ names only).
   up to 100 missing skills. It always writes a shared copy, even if you
   choose only Claude Code. Preview first, for example
   `{"pack":"owner/repo","agents":["claude-code"],"dry_run":true}`.
-  Check the other readers before proceeding. Pass the returned `undo`
+  Check the other readers before proceeding. The preview still lists
+  installable skills when another skill fails. For a larger pack, pass
+  up to 100 names from `changed` as `skills`, install that batch and
+  preview again for the next names. Pass the returned `undo`
   handle to reverse the whole install, including a partial success.
   To migrate from `pack_add`, rename `source` to `pack`. For either old
   tool use `agents` for `harnesses` and omit `project_path` for home.

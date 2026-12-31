@@ -18,7 +18,7 @@ npx -y skill-studio@latest pack add sergical/skill-studio-fixtures --ref v1.0.0 
 npx -y skill-studio@latest pack list
 ```
 
-The install summary counts installed, skipped and failed skills.
+The install summary counts installed, skipped and failed skills. Use an installed skill’s event ID with `restore --event-id` to undo just that skill.
 
 ## MCP
 
@@ -26,4 +26,6 @@ Preview with `install {"pack":"owner/repo","agents":["claude-code"],"dry_run":tr
 
 Repeat the call without `dry_run` to install. Pass its `undo` value to `undo` as `handle` to reverse the whole install. If you supplied `project_path`, include it again for Undo and Redo.
 
-Each installed skill returns its own undo event ID. Restore it from **Activity**, use CLI `restore --event-id`, or call `restore_event`. If the preview can't read the repo, check the ref and Git credentials. If install fails, check the step's error and [installation requirements](/docs/requirements/).
+For more than 100 missing skills, pass up to 100 names from the preview’s `changed` list in `skills`. Preview again after installing each batch. To undo one skill, use **Activity**.
+
+If the preview can't read the repo, check the ref and Git credentials. If install fails, check the step's error and [installation requirements](/docs/requirements/).

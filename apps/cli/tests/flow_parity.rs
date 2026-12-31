@@ -249,6 +249,104 @@ cp "$HOME/owner-lock" skills-lock.json
     );
 }
 
+fn install_pack(f: &Fixture) {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = f.home.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+mkdir -p "$HOME/.agents/skills"
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = --skill ]; then
+    shift
+    cp -R "$HOME/sources/$1" "$HOME/.agents/skills/"
+  fi
+  shift
+done
+"#;
+    for (name, script) in [("npx", installer), ("node", "#!/bin/sh\necho v22.20.0\n")] {
+        let path = bin.join(name);
+        std::fs::write(&path, script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
+    let names = ["review", "triage"];
+    for name in names {
+        f.source(name, "Team instructions");
+    }
+    let install = |preview| {
+        let mut args = vec![
+            "pack",
+            "add",
+            "acme/team",
+            "--skill",
+            "review",
+            "--skill",
+            "triage",
+        ];
+        if preview {
+            args.push("--dry-run");
+        }
+        f.raw_with_env(
+            &args,
+            "install",
+            "pack_add",
+            &json!({"pack":"acme/team","skills":names,"dry_run":preview}),
+            &env,
+        )
+    };
+    let preview = install(true);
+    let planned = match f.surface {
+        Surface::Cli => &preview["data"]["steps"],
+        Surface::Mcp => &preview["changed"],
+    };
+    for name in names {
+        assert!(
+            planned
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["skill"] == name),
+            "{preview}"
+        );
+        assert!(!f.path(name).exists());
+    }
+    let installed = install(false);
+    for name in names {
+        assert_eq!(
+            std::fs::read_to_string(f.path(name)).unwrap(),
+            Fixture::md(name, "Team instructions")
+        );
+    }
+    match f.surface {
+        Surface::Mcp => {
+            f.write(
+                &[],
+                "undo",
+                "restore_event",
+                &json!({"handle":installed["undo"]}),
+            );
+        }
+        Surface::Cli => {
+            for step in installed["data"]["steps"].as_array().unwrap().iter().rev() {
+                let id = step["state"]["event_id"].as_str().unwrap();
+                f.call(
+                    &["restore", "--event-id", id],
+                    "restore_event",
+                    "restore_event",
+                    &json!({"event_id":id}),
+                );
+            }
+        }
+    }
+    for name in names {
+        assert!(
+            !f.path(name).parent().unwrap().exists(),
+            "Undo left {name} behind"
+        );
+    }
+}
+
 fn restore_project_packs(f: &Fixture) {
     use std::os::unix::fs::PermissionsExt;
     let home = f.home.path();
@@ -1516,6 +1614,9 @@ fn exercise(flow: &str, surface: Surface) {
     if flow == "Restore npm pack skills" {
         return restore_npm_pack(&f);
     }
+    if flow == "Install a pack" {
+        return install_pack(&f);
+    }
     if flow == "Restore project packs" {
         return restore_project_packs(&f);
     }
@@ -2576,6 +2677,7 @@ executable_coverage! {
     "Fork a wildcard skill" => (cli_fork_wildcard_keeps_edits_and_restores_the_owner, mcp_fork_wildcard_keeps_edits_and_restores_the_owner),
     "Share an installed pack" => (cli_shares_the_installed_pack_at_its_pin, mcp_shares_the_installed_pack_at_its_pin),
     "Restore npm pack skills" => (cli_restores_npm_pack_and_undo_keeps_the_dependency, mcp_restores_npm_pack_and_undo_keeps_the_dependency),
+    "Install a pack" => (cli_installs_and_undoes_a_pack, mcp_installs_and_undoes_a_pack),
     "Restore project packs" => (cli_restores_locked_packs_and_undo_keeps_the_lock, mcp_restores_locked_packs_and_undo_keeps_the_lock),
     "Library table" => (cli_library_reports_shared_skill, mcp_library_reports_shared_skill),
     "Library table with a project" => (cli_library_with_a_project_reports_its_skills_or_names_the_missing_one, mcp_library_with_a_project_reports_its_skills_or_names_the_missing_one),
