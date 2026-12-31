@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
+import type { PackReport } from "@skill-studio/lib";
 import { catchClipboard, copiedText, openApp } from "./app-harness";
 
 test.beforeEach(async ({ page }) => {
@@ -85,26 +86,53 @@ test("share an installed pack", async ({ page }) => {
     .toBe("npx skills add vitest-dev/vitest --skill test-flake-hunt");
 
   const source = "git.example.invalid/group/sub/repo";
+  const address =
+    "https://fixture:sample@git.example.invalid/group/sub/repo.git?key=sample#fragment";
   await page.evaluate(
-    (source) =>
-      window.__harness!.updateSkill("sentry-triage", (skill) => ({
+    async ({ source, address }) => {
+      await window.__harness!.updateSkill("sentry-triage", (skill) => ({
         ...skill,
         source,
-        source_url:
-          "https://fixture:sample@git.example.invalid/group/sub/repo.git?key=sample#fragment",
-      })),
-    source,
+        source_url: address,
+      }));
+      const invoke = window.__TAURI_INTERNALS__.invoke.bind(window.__TAURI_INTERNALS__);
+      const bridge: { invoke(...args: Parameters<typeof invoke>): ReturnType<typeof invoke> } =
+        window.__TAURI_INTERNALS__;
+      bridge.invoke = async (command, ...args) => {
+        if (command !== "pack_list") return invoke(command, ...args);
+        const report = await invoke<PackReport>(command, ...args);
+        const pack = report.packs.find((p) => p.source === source)!;
+        // Two installed plugins supply the same skill alongside a standalone skill.
+        pack.skills.push(
+          ...["toolbox", "companion"].map((plugin_name) => ({
+            ...pack.skills[0],
+            name: "review",
+            plugin_name,
+            path: `/private/home/.agents/plugins/${plugin_name}/skills/review`,
+          })),
+        );
+        report.packs.push({ ...pack, source: address });
+        return report;
+      };
+    },
+    { source, address },
   );
   await page.getByRole("button", { name: "Check upstream" }).click();
+  const raw = packRow(page, address);
+  await expect(raw).toBeVisible();
+  await expect(raw.getByRole("button", { name: /Copy/ })).toHaveCount(0);
   const dotagents = packRow(page, source);
   await dotagents.hover();
   await expect(dotagents.getByRole("button", { name: "Copy install command" })).toHaveCount(0);
   await dotagents.getByRole("button", { name: "Copy pack details" }).click();
   const details = await copiedText(page);
-  expect(JSON.parse(details).source).toBe(source);
-  expect(details).not.toMatch(/fixture|sample|fragment/);
-  expect(details).toContain("sentry-triage");
+  expect(details).not.toMatch(/fixture|sample|fragment|private|https:/);
   expect(details).not.toMatch(/dotagents\b.*\b(add|install)\b/i);
+  expect(JSON.parse(details)).toEqual({
+    source,
+    skills: ["review", "sentry-triage"],
+    plugins: ["companion", "toolbox"],
+  });
 });
 
 test("Check upstream offers the pack's new skills, and adding them installs them", async ({
