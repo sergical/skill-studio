@@ -223,14 +223,23 @@ Now: both commands run in the core
 (`apps/desktop/src-tauri/src/skills/event_commands.rs`). `list_skill_events`
 reads rows through the core history store. When the Mac app picks up
 `XDG_DATA_HOME` from the login shell, it also lists changes from the previous
-default history in place. Current IDs win before filtering and paging. The
-older rows are read-only. If their database cannot be read, Activity names
-its folder and keeps the current rows. It offers Undo on current rows only when the
+default history in place. Current IDs win before filtering and paging.
+If the earlier database cannot be read, Activity names its folder and keeps
+the current rows. It offers Undo on current rows only when the
 core's `restore_capability` is `Yes` and the row does not change an agent's
-own settings. `restore_skill_event` calls the core `restore_event` for every
-row, including rows the desktop wrote; the runtime it builds also reads
-backups from the desktop's `backups` folder, as the CLI and MCP do. The
-desktop has no restore code of its own.
+own settings. The core reads backups from the desktop's `backups` folder
+as well as the database's own history folder.
+
+For the previous default history, Activity offers Restore only for a completed
+single-file frontmatter repair with no newer change to that skill in either
+history. Other older changes stay read-only. The app resolves the event ID
+itself, locks both history folders in host order, then takes the active and
+previous write leases in that order. It checks both histories again before
+the core recovers unfinished claims and restores the file. Force is unavailable.
+The original database keeps the claim, backup and outcome. A retry can finish
+an interrupted exchange only if the file still matches the expected bytes.
+Restoring a repair leaves the inactive folder's retention and link maintenance
+alone. New actions continue to use the active database.
 
 Rows that no released build undoes list without Undo:
 

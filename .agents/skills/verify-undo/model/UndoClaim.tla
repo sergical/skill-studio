@@ -239,7 +239,9 @@ RecoveryEnds ==
 (***************************************************************************)
 
 \* A completed claim returns its receipt. Other claims refuse the request.
-\* Neither case writes. Drift still requires force.
+\* Neither case writes. Drift still requires force. The force branch also
+\* covers a verified retry of a previous repair when files = "restored":
+\* the original bytes are back and the same exchange is allowed again.
 CoreChecks ==
     /\ pc = "core_read"
     /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ ~force)
