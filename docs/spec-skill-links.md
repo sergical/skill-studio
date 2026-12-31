@@ -324,7 +324,7 @@ Planned (slice 2): `remove`, `park`, `turn-off` and `pack remove` take
 One tool, `skill_links`, with the same input and output as the CLI's
 `--json`. Its description tells the agent to call it before it removes,
 parks or turns off a skill, and to show the user what would break.
-The `remove`, `park`, `turn_off`, `pack_remove` and `pack_add` tools already
+The `remove`, `park`, `turn_off`, `remove_pack` and `install` tools already
 take `dry_run: true`. Slice 2 adds the link preview to those answers.
 Each tool's description will tell agents to preview first.
 

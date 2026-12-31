@@ -629,7 +629,7 @@ pub(crate) fn read_installed_in(
     installed_from(rt, ctx, scan(rt, ctx)?, scopes, None)
 }
 
-fn installed_from(
+pub(crate) fn installed_from(
     rt: &Runtime,
     ctx: &OpContext,
     inventory: Inventory,

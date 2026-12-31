@@ -38,7 +38,8 @@ use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::update_skills::UpdateSkillsRequest;
 use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
 use skill_studio_core::agent::writes::{
-    RemoveSkillsRequest, SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
+    RemovePackRequest, RemoveSkillsRequest, SkillsWriteRequest, UndoRequest, WriteAnswer,
+    WriteOptions,
 };
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
 use skill_studio_core::dry_run::run_write;
@@ -72,6 +73,9 @@ fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::
 /// matches every answer.
 fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Value>> {
     let mut schema = agent_output_schema::<WriteAnswer>();
+    // Each tool already describes the write. Omit the shared Rust type header.
+    schema.remove("title");
+    schema.remove("description");
     if let Some(properties) = schema
         .get_mut("properties")
         .and_then(serde_json::Value::as_object_mut)
@@ -123,13 +127,13 @@ fn install_input_schema() -> Arc<JsonObject> {
 
 /// Install and remove continue after a failed group. Only install
 /// reports already-present skills as unchanged.
-fn batch_schema(keep_unchanged: bool) -> Arc<JsonObject> {
-    let mut schema = write_schema(&["where", "warnings"]);
+fn batch_schema(included: &[&str]) -> Arc<JsonObject> {
+    let mut schema = write_schema(included);
     if let Some(fields) = Arc::make_mut(&mut schema)
         .get_mut("properties")
         .and_then(serde_json::Value::as_object_mut)
     {
-        if !keep_unchanged {
+        if !included.contains(&"unchanged") {
             fields.remove("unchanged");
         }
         fields.remove("not_tried");
@@ -644,7 +648,7 @@ impl SkillStudioServer {
         description = "Remove shared copies. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<RemoveSkillsRequest>(),
-        output_schema = batch_schema(false)
+        output_schema = batch_schema(&["where", "warnings"])
     )]
     async fn remove(
         &self,
@@ -658,6 +662,30 @@ impl SkillStudioServer {
                 &req,
                 None,
                 skill_studio_core::agent::writes::remove,
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Remove a pack",
+        description = "Remove up to 100 skills from one pack across home and tracked repos unless project_path limits it. Skips local edits, forks, plugins and npm packages. Preview affected folders and links with dry_run. One undo handle restores all changes.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        input_schema = input_schema::<RemovePackRequest>(),
+        output_schema = batch_schema(&["where", "warnings", "skipped", "skipped_total"])
+    )]
+    async fn remove_pack(
+        &self,
+        Parameters(req): Parameters<RemovePackRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_write_tool(
+                "remove_pack",
+                Operation::PackRemove,
+                &req,
+                req.project_path.as_deref(),
+                skill_studio_core::agent::writes::remove_pack,
             )
         })
         .await
@@ -812,7 +840,7 @@ impl SkillStudioServer {
         description = "Give skill and source (default skills_sh), method copy with skill and files, or pack with optional skills. Up to 100 new skills. Packs always add a shared copy. Use dry_run to check paths and readers first. One undo handle. Repeat project_path for Undo and Redo.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = install_input_schema(),
-        output_schema = batch_schema(true)
+        output_schema = batch_schema(&["where", "warnings", "unchanged"])
     )]
     async fn install(
         &self,

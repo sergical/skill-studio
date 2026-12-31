@@ -14,7 +14,7 @@
 //! runs for the CLI and desktop), and every other change through its
 //! recorded undo (`ops::restore_event`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -67,6 +67,23 @@ pub struct RemoveSkillsRequest {
     pub dry_run: bool,
 }
 
+/// Input of `remove_pack`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemovePackRequest {
+    /// Source from `packs`.
+    pub pack: String,
+    /// Limit to this repo. Repeat for Undo and Redo.
+    #[serde(default)]
+    pub project_path: Option<std::path::PathBuf>,
+    /// `full` shows more paths and skipped skills.
+    #[serde(default)]
+    pub detail: AnswerDetail,
+    /// Preview without writing.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
 /// Input of `undo`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -91,12 +108,12 @@ pub struct UndoRequest {
 /// The answer of every schema 2 write.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WriteAnswer {
-    /// What this call changed, in order.
+    /// Changes in order.
     pub changed: Vec<Change>,
-    /// How many changed, when `changed` was cut to fit the size limit.
+    /// Total if `changed` was cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed_total: Option<usize>,
-    /// Items that were already as asked; nothing was written for them.
+    /// Already as requested.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unchanged: Vec<Unchanged>,
     /// For `fix`: problems it could not fix, and why.
@@ -105,14 +122,13 @@ pub struct WriteAnswer {
     /// For `update`: skills left alone because their source has nothing newer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub up_to_date: Option<usize>,
-    /// For `update`: skills it did not update, by reason, most first.
+    /// Skipped by reason, largest group first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped: Vec<SkippedSkills>,
-    /// How many reasons, when `skipped` was cut to fit the size limit.
+    /// Total reasons if cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped_total: Option<usize>,
-    /// The item that failed after the call checked every item. The items
-    /// before it changed; `undo` reverses them.
+    /// Failed item. Undo covers earlier changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<Failed>,
     /// Items not tried after the failure.
@@ -123,21 +139,20 @@ pub struct WriteAnswer {
     /// are already open do now. Tell the person when they must do something.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_sessions: Option<OpenSessions>,
-    /// Things to tell the person, such as a moved folder that git tracks.
+    /// Tell the person.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub warnings: Vec<String>,
-    /// A dry run: nothing changed.
+    /// Preview only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub dry_run: bool,
-    /// Dry run only: the paths it would change.
+    /// Paths affected in preview.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileChange>,
-    /// How many paths, when `files` was cut to fit the size limit.
+    /// Total paths if cut.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files_total: Option<usize>,
-    /// Pass to `undo` to reverse everything this call changed. Absent when
-    /// it changed nothing.
+    /// Pass to `undo` to reverse all changes, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<String>,
     /// Some of the disk or history could not be read.
@@ -180,7 +195,7 @@ pub struct Change {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub to: Option<String>,
-    /// Where the change was, when it did not move a copy.
+    /// Where the change happened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub r#where: Option<String>,
@@ -238,6 +253,7 @@ macro_rules! write_options {
 }
 
 write_options!(
+    RemovePackRequest,
     RemoveSkillsRequest,
     SkillsWriteRequest,
     UndoRequest,
@@ -260,7 +276,7 @@ pub struct Left {
     pub why: String,
 }
 
-/// Skills `update` left alone for one reason.
+/// Skills skipped for one reason.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SkippedSkills {
     /// Why. It can quote names, paths and commands.
@@ -290,10 +306,10 @@ pub struct Failed {
     /// The skill.
     #[schemars(extend("x-untrusted" = true))]
     pub skill: String,
-    /// Stable code, the same as an error's.
+    /// Stable error code.
     #[schemars(with = "String")]
     pub code: ErrorCode,
-    /// What went wrong. It can quote names and paths.
+    /// Failure reason.
     #[schemars(extend("x-untrusted" = true))]
     pub message: String,
 }
@@ -556,7 +572,7 @@ pub fn remove(
         } else {
             Vec::new()
         };
-        let mut session = MutationSession::begin_for(rt, ctx, &names)?;
+        let session = MutationSession::begin_for(rt, ctx, &names)?;
         let inventory = &session.fresh;
         let projects = ProjectNames::for_inventory(inventory);
         let mut targets = Vec::new();
@@ -578,48 +594,124 @@ pub fn remove(
                 ..Change::default()
             });
         }
-        let results = crate::ops_remove::remove_in_session(rt, ctx, &mut session, &targets);
-        session.finish(rt, ctx);
-        let mut answer = WriteAnswer::default();
-        let mut ids = Vec::new();
-        let mut first_error = None;
-        for (change, result) in changes.into_iter().zip(results) {
-            match result {
-                Ok(removed) => {
-                    ids.push(removed.event_id);
-                    answer.changed.push(change);
-                }
-                Err(error) => {
-                    ids.extend_from_slice(error.completed_events());
-                    let message = error.sanitized(&rt.scope).to_string();
-                    if first_error.is_none() {
-                        answer.failed = Some(Failed {
-                            skill: change.skill,
-                            code: error.code,
-                            message,
-                        });
-                        first_error = Some(error);
-                    } else {
-                        answer.warnings.push(format!("{}: {message}", change.skill));
-                    }
-                }
-            }
-        }
-        if ids.is_empty() {
-            if let Some(mut error) = first_error {
-                if !answer.warnings.is_empty() {
-                    let mut details = error.detail.take().into_iter().collect::<Vec<_>>();
-                    details.extend(answer.warnings);
-                    error.detail = Some(details.join("\n"));
-                }
-                return Err(error);
-            }
-        }
-        // Groups run by scope. Undo reads the handle in reverse time order.
-        ids.sort();
-        answer.did_change = !ids.is_empty();
-        answer.finish(rt, ctx, &ids, req.detail)
+        remove_selected(
+            rt,
+            ctx,
+            session,
+            &targets,
+            changes,
+            WriteAnswer::default(),
+            req.detail,
+        )
     })
+}
+
+/// Plan against the inventory held by the removal lease. A dry run executes
+/// the same removal in memory so its file list also covers the installer.
+pub fn remove_pack(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &RemovePackRequest,
+) -> Result<WriteAnswer, CoreError> {
+    use crate::pack_action::{removal_plan, PackStepState};
+
+    rt.run(ops::Operation::PackRemove, ctx, || {
+        let scopes = crate::pack::selected_scopes(rt, req.project_path.as_deref())?;
+        let mut session = MutationSession::begin(rt, ctx)?;
+        let (report, inventory) =
+            crate::pack::installed_from(rt, ctx, session.fresh, scopes, Some(&req.pack))?
+                .report(rt, ctx, None, false)?;
+        session.fresh = inventory;
+        let (steps, targets) = removal_plan(rt, &req.pack, &report, &session.fresh)?;
+        ops::check_batch_size(targets.len()).map_err(|mut error| {
+            error.message.push_str(
+                " Limit the pack with project_path or use remove with copy refs from skill.",
+            );
+            error
+        })?;
+
+        let projects = ProjectNames::for_inventory(&session.fresh);
+        let mut changes = Vec::new();
+        let mut skipped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for step in steps {
+            let place = projects.scope_label(&step.scope);
+            if let PackStepState::Skipped { reason } = step.state {
+                skipped
+                    .entry(format!("{place}: {reason}"))
+                    .or_default()
+                    .push(step.skill);
+            } else {
+                changes.push(Change {
+                    skill: step.skill,
+                    r#where: Some(place),
+                    ..Default::default()
+                });
+            }
+        }
+        let mut answer = WriteAnswer::default();
+        for (why, mut skills) in skipped {
+            let total = skills.len();
+            if req.detail == AnswerDetail::Default {
+                skills.truncate(5);
+            }
+            answer.skipped.push(SkippedSkills { why, total, skills });
+        }
+        answer
+            .skipped
+            .sort_by_key(|group| std::cmp::Reverse(group.total));
+        remove_selected(rt, ctx, session, &targets, changes, answer, req.detail)
+    })
+}
+
+fn remove_selected(
+    rt: &Runtime,
+    ctx: &OpContext,
+    mut session: MutationSession,
+    targets: &[DeploymentId],
+    changes: Vec<Change>,
+    mut answer: WriteAnswer,
+    detail: AnswerDetail,
+) -> Result<WriteAnswer, CoreError> {
+    let results = crate::ops_remove::remove_in_session(rt, ctx, &mut session, targets);
+    session.finish(rt, ctx);
+    let mut ids = Vec::new();
+    let mut first_error = None;
+    for (change, result) in changes.into_iter().zip(results) {
+        match result {
+            Ok(removed) => {
+                ids.push(removed.event_id);
+                answer.changed.push(change);
+            }
+            Err(error) => {
+                ids.extend_from_slice(error.completed_events());
+                let message = error.sanitized(&rt.scope).to_string();
+                if first_error.is_none() {
+                    answer.failed = Some(Failed {
+                        skill: change.skill,
+                        code: error.code,
+                        message,
+                    });
+                    first_error = Some(error);
+                } else {
+                    answer.warnings.push(format!("{}: {message}", change.skill));
+                }
+            }
+        }
+    }
+    if ids.is_empty() {
+        if let Some(mut error) = first_error {
+            if !answer.warnings.is_empty() {
+                let mut details = error.detail.take().into_iter().collect::<Vec<_>>();
+                details.extend(answer.warnings);
+                error.detail = Some(details.join("\n"));
+            }
+            return Err(error);
+        }
+    }
+    // Groups run by scope. Undo reads the handle in reverse time order.
+    ids.sort();
+    answer.did_change = !ids.is_empty();
+    answer.finish(rt, ctx, &ids, detail)
 }
 
 /// Parks each skill (by name or copy ref) for every agent.

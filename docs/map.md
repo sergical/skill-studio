@@ -80,9 +80,9 @@ The 63 commands in `apps/cli/src/main.rs`: `add`, `apply-repair`, `capabilities`
 
 ## MCP tools
 
-The 49 tools `tools/list` publishes (`apps/mcp/src`): `check_updates`, `diagnose`, `diagnose_conflict`, `doctor`, `extras`, `fix`, `fork`, `history`, `install`, `invocation`, `invocation_mismatches`, `library`, `list_events`, `listing`, `outdated`, `overview`, `pack_export`, `pack_list`, `pack_remove`, `pack_restore`, `pack_show`, `pack_switch_source`, `packs`, `park`, `pull_upstream`, `recovery_drop`, `recovery_list`, `remove`, `report_problem`, `restore_event`, `review_due`, `scan`, `send_feedback`, `set_mode`, `set_review`, `skill`, `skill_links`, `skill_lists`, `skill_sessions`, `skill_usage`, `skills`, `split`, `turn_off`, `turn_on`, `undo`, `unfork`, `unpark`, `update`, `usage`.
+The 49 tools `tools/list` publishes (`apps/mcp/src`): `check_updates`, `diagnose`, `diagnose_conflict`, `doctor`, `extras`, `fix`, `fork`, `history`, `install`, `invocation`, `invocation_mismatches`, `library`, `list_events`, `listing`, `outdated`, `overview`, `pack_export`, `pack_list`, `pack_restore`, `pack_show`, `pack_switch_source`, `packs`, `park`, `pull_upstream`, `recovery_drop`, `recovery_list`, `remove`, `remove_pack`, `report_problem`, `restore_event`, `review_due`, `scan`, `send_feedback`, `set_mode`, `set_review`, `skill`, `skill_links`, `skill_lists`, `skill_sessions`, `skill_usage`, `skills`, `split`, `turn_off`, `turn_on`, `undo`, `unfork`, `unpark`, `update`, `usage`.
 
-Published only with `SKILL_STUDIO_MCP_DEV_TOOLS=1` (`DEV_TOOLS` in `apps/mcp/src/lib.rs`): `add`, `capabilities`, `harnesses`, `install_preferences`, `pack_add`, `review_clear`, `review_set`, `sweep_quarantine`.
+Published only with `SKILL_STUDIO_MCP_DEV_TOOLS=1` (`DEV_TOOLS` in `apps/mcp/src/lib.rs`): `add`, `capabilities`, `harnesses`, `install_preferences`, `pack_add`, `pack_remove`, `review_clear`, `review_set`, `sweep_quarantine`.
 
 ## Desktop commands
 

@@ -439,13 +439,14 @@ different names or expose a separate action for one operation:
 | `install`               | `install`, `pack_add`       |
 | `fix`                   | `fix_skill`, once per skill |
 | `invocation_mismatches` | `invocation`                |
+| `remove_pack`           | `pack_remove`               |
 | `set_review`            | `review`                    |
 | `turn_off`              | `turn_off_for_agent`        |
 
 `set_review` takes a date to set it or `"none"` to clear it. The older
 `review_set` and `review_clear` tools call the same `review` operation and
-require `SKILL_STUDIO_MCP_DEV_TOOLS=1`. The older `add` and `pack_add` calls
-also require that setting.
+require `SKILL_STUDIO_MCP_DEV_TOOLS=1`. The older `add`, `pack_add` and
+`pack_remove` calls also require that setting.
 
 These MCP tool names were removed: `turn_off_check`, `turn_off_for_agent`,
 `preview_frontmatter_repair` and `apply_frontmatter_repair`. `turn_off` and

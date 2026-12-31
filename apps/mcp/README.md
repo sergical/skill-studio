@@ -18,9 +18,9 @@ check_updates  diagnose  diagnose_conflict  doctor
 extras  fix  fork  history  install  invocation
 invocation_mismatches  library  list_events  listing
 outdated  overview  pack_export  pack_list
-pack_remove  pack_restore  pack_show  pack_switch_source
+pack_restore  pack_show  pack_switch_source
 packs  park  pull_upstream  recovery_drop
-recovery_list  remove  report_problem  restore_event
+recovery_list  remove  remove_pack  report_problem  restore_event
 review_due  scan  set_mode
 set_review  skill  skill_links  skill_lists
 skill_sessions  skill_usage  skills  split  turn_off
@@ -39,7 +39,7 @@ agent writes; the privacy page lists what is scrubbed.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
-`review_set`, `review_clear`, `add` and `pack_add` tools.
+`review_set`, `review_clear`, `add`, `pack_add` and `pack_remove` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -145,9 +145,9 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 ## Schema 2 writes
 
 `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`,
-`install`, `update`, `set_review`, `remove` and `undo` answer in schema 2 too. Each except `install` and `undo`
-takes `skills`: up to 100 skill names, copy refs or full ids (`update` takes
-names only).
+`install`, `update`, `set_review`, `remove`, `remove_pack` and `undo` answer in schema 2 too.
+Except for `install`, `remove_pack` and `undo`, they take up to 100 names,
+copy refs or full IDs in `skills` (`update` takes names only).
 
 - `remove` takes shared copy refs or full IDs from `skill` in `skills`.
   For names, include the exact `where` from `skill`, as in
@@ -157,6 +157,15 @@ names only).
   installer group. It reports the first failure in `failed` and later ones
   in `warnings`. Pass the returned `undo` to `undo` as `handle` to restore all
   changes, including partial removals. This replaces `deployment_id`.
+- `remove_pack` takes the source from `packs` in `pack` (formerly
+  `pack_remove` with `source`). By default it covers home and every tracked
+  repo. Pass `project_path` to limit it to one repo and repeat that path
+  for Undo and Redo. Preview with `{"pack":"owner/repo","dry_run":true}`.
+  Check the affected folders, links and installer records in `files`.
+  The `skipped` groups tell you which skills stay and why, including
+  local edits, forks, plugins and npm packages. Pass the returned `undo`
+  as the `handle` of `undo`, including on partial failure. For more than
+  100 eligible copies, narrow the scope or use `remove` with selected refs.
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
   it for the others. For a global skill, every agent but Cursor gets a line in
   its own settings (`to` is `off/<agent>`). A global copy can also be split
@@ -234,7 +243,7 @@ handle, such as one for a review date change. A call that changed nothing
 and failed answers as an error. These tools are destructive; `park`,
 `unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git
 whether it tracks a folder, and run dotagents for the skills it manages.
-`remove` is also open-world because it runs the tool that installed the skill.
+`remove` and `remove_pack` also run the tool that installed the skill.
 
 These writes, `undo` included, take `dry_run: true`. For `update`, that asks
 the sources and answers which skills would change, without `files`, because
