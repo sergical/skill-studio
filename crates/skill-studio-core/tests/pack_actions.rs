@@ -1420,12 +1420,13 @@ impl ProcessSpawner for SecondVersion {
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
         // dotagents updates every skill, the skills CLI the ones it names.
         let every = spec.args.iter().any(|arg| arg == "install");
+        let root = spec.cwd.as_ref().unwrap_or(&self.0);
         for skill in PUBLISHED {
             if every || spec.args.iter().any(|arg| arg == skill) {
-                publish(&self.0, skill, 2);
+                publish(root, skill, 2);
             }
         }
-        let lock = self.0.join(".agents/agents.lock");
+        let lock = root.join(".agents/agents.lock");
         if let Ok(text) = std::fs::read_to_string(&lock) {
             std::fs::write(&lock, text.replace("\"abc\"", "\"def\"")).unwrap();
         }

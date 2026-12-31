@@ -471,6 +471,23 @@ impl Journal for FsJournal {
     }
 }
 
+impl PlanRecord {
+    fn pending(id: PlanId, created_at: DateTime<Utc>, label: String, root: PathBuf) -> Self {
+        Self {
+            id,
+            created_at,
+            label,
+            root,
+            backups: Vec::new(),
+            expired_backups: Vec::new(),
+            steps: Vec::new(),
+            status: PlanStatus::Pending,
+            recovery_attempts: 0,
+            recovery_error: None,
+        }
+    }
+}
+
 /// A plan begun through [`Journal::begin`], held open while its steps run.
 ///
 /// Invariant: dropping a `PlanWriter` without calling [`Self::finish`]
@@ -495,20 +512,38 @@ impl<'a> PlanWriter<'a> {
         root: PathBuf,
         backups: Vec<PlanBackupEntry>,
     ) -> Result<Self, CoreError> {
-        let record = PlanRecord {
-            id: id.clone(),
-            created_at,
-            label: label.into(),
-            root,
-            backups,
-            expired_backups: Vec::new(),
-            steps: Vec::new(),
-            status: PlanStatus::Pending,
-            recovery_attempts: 0,
-            recovery_error: None,
-        };
+        let mut record = PlanRecord::pending(id, created_at, label.into(), root);
+        record.backups = backups;
+        Self::begin_record(journal, guard, record)
+    }
+
+    /// Persist the first cleanup path with the plan itself, before the
+    /// folder exists. Recovery sees exactly the same Stage step as usual.
+    pub(crate) fn begin_stage(
+        journal: &'a dyn Journal,
+        guard: &'a ExclusiveGuard,
+        id: PlanId,
+        created_at: DateTime<Utc>,
+        label: String,
+        root: PathBuf,
+        staged: PathBuf,
+    ) -> Result<Self, CoreError> {
+        let mut record = PlanRecord::pending(id, created_at, label, root);
+        record.steps.push(PlanStep::Stage { staged });
+        Self::begin_record(journal, guard, record)
+    }
+
+    fn begin_record(
+        journal: &'a dyn Journal,
+        guard: &'a ExclusiveGuard,
+        record: PlanRecord,
+    ) -> Result<Self, CoreError> {
         journal.begin(guard, &record)?;
-        Ok(PlanWriter { journal, guard, id })
+        Ok(PlanWriter {
+            journal,
+            guard,
+            id: record.id,
+        })
     }
 
     /// The plan's id.
