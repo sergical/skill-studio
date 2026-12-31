@@ -428,6 +428,22 @@ fn update(dry_run: bool) -> PackUpdateRequest {
 }
 
 #[test]
+fn pack_add_refuses_a_page_that_can_redirect_the_install_to_another_folder() {
+    let home = home("pack_add_page");
+    let cli = FakeSkillsCli::new(&home);
+    let rt = runtime(&home, cli.clone());
+    // skills 1.12.2 can follow a pointer from review to code-review even with --rename review.
+    let request = PackAddRequest {
+        source: "https://skills.sh/p/sample".into(),
+        ..add(&["review"], None, false)
+    };
+    let err = ops::pack_add(&rt, &ctx(), &request, None).unwrap_err();
+    assert_eq!(err.code, ErrorCode::InvalidRequest);
+    assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
+    std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
 fn pack_add_dry_run_skips_an_installed_skill_and_runs_no_process() {
     let home = home("pack_add_dry_run");
     write_skill(&home, "alpha");
