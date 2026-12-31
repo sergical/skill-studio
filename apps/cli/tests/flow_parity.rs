@@ -1230,21 +1230,63 @@ npm error network If you are behind a proxy, please make sure that the 'proxy' c
 npm error A complete log of this run can be found in: /tmp/home/.npm/_logs/2026-12-30T23_50_47_676Z-debug-0.log
 ";
 
+/// What `npx skills@1.12.2 add` printed on stdout, with nothing on stderr,
+/// for a GitHub source with no DNS and the tool in npm's cache, recorded for
+/// issue 1254 from the `Source:` line on. Only the temporary folder is changed.
+const SKILLS_WITH_NO_CONNECTION_TO_GITHUB: &str = "\
+\u{1b}[?25l\u{2502}
+\u{25c7}  Source: https://github.com/skill-studio-verify/no-such-pack.git
+\u{1b}[?25h\u{1b}[?25l\u{2502}
+\u{25d2}  Cloning repository\u{2026}\u{2502}
+\u{25a0}  Failed to clone repository
+\u{2502}
+\u{2502}  [SKILLS_GIT_CLONE_FAILED] Failed to clone https://github.com/skill-studio-verify/no-such-pack.git: Cloning into '/tmp/skills-w9DRUM'...
+\u{2502}  fatal: unable to access 'https://github.com/skill-studio-verify/no-such-pack.git/': Could not resolve host: github.com
+\u{2502}
+\u{2502}
+\u{2514}  Installation failed
+
+\u{1b}[1G\u{1b}[J\u{25a0}  Canceled
+\u{1b}[?25h";
+
+/// What `npx skills@1.12.2 add` printed for a skill name that a local pack
+/// lacks, when another skill of the pack has no description: the warning on
+/// stderr, the failure on stdout from the `Source:` line on. Only the pack's
+/// folder is changed.
+const SKILLS_WARNING_ON_STDERR: &str = "\
+\u{2502}
+\u{25b2}  [SKILLS_SKILL_SKIPPED] \u{26a0} Skipped /tmp/pack/skills/nodesc/SKILL.md \u{2014} missing required frontmatter field(s): description
+";
+const SKILLS_FAILURE_ON_STDOUT: &str = "\
+\u{1b}[?25l\u{2502}
+\u{25c7}  Source: /tmp/pack
+\u{1b}[?25h\u{1b}[?25l\u{2502}
+\u{25c7}  Local path validated
+\u{1b}[?25h\u{1b}[?25l\u{2502}
+\u{25c7}  Found 1 skill
+\u{1b}[?25h\u{2502}
+\u{25a0}  [SKILLS_NO_MATCHING_SKILLS] No matching skills found for: no-such-skill
+\u{2502}  \u{2570}\u{25b6} fix: Available skills:
+\u{2502}    - good
+";
+
 /// An add that `npx` could not download the tool for says so with its own
-/// code, and an add that fails for another reason keeps that reason.
+/// code, and an add that fails for another reason keeps that reason, on
+/// whichever stream the tool gave it.
 fn add_with_no_connection_to_npm(f: &Fixture) {
     use std::os::unix::fs::PermissionsExt;
     let bin = f.home.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
-    let npx = "#!/bin/sh\ncat \"$HOME/npx-says\" >&2\nexit 1\n";
+    let npx = "#!/bin/sh\ncat \"$HOME/npx-says\" >&2\ncat \"$HOME/npx-prints\"\nexit 1\n";
     for (name, body) in [("npx", npx), ("node", "#!/bin/sh\necho v22.20.0\n")] {
         let path = bin.join(name);
         std::fs::write(&path, body).unwrap();
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
     let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
-    let add = |npx_says: &str| {
+    let add = |npx_says: &str, npx_prints: &str| {
         std::fs::write(f.home.path().join("npx-says"), npx_says).unwrap();
+        std::fs::write(f.home.path().join("npx-prints"), npx_prints).unwrap();
         let args = ["add", "fixture/example", "--method", "skills-sh"];
         let input = json!({"skill":"first","method":"skills_sh","source":"fixture/example","scope":{"scope":"global"}});
         let answer = f.raw_with_env(
@@ -1257,7 +1299,7 @@ fn add_with_no_connection_to_npm(f: &Fixture) {
         answer["errors"][0].clone()
     };
 
-    let no_connection = add(NPX_WITH_NO_CONNECTION);
+    let no_connection = add(NPX_WITH_NO_CONNECTION, "");
     assert_eq!(
         no_connection["code"], "registry_unreachable",
         "{no_connection}"
@@ -1268,12 +1310,27 @@ fn add_with_no_connection_to_npm(f: &Fixture) {
         "{no_connection}"
     );
 
-    let other = add("error: could not fetch fixture/example\n");
+    let other = add("error: could not fetch fixture/example\n", "");
     assert_eq!(other["code"], "execution_failed", "{other}");
     let tool_said = other["detail"].as_str().unwrap();
     assert!(
         tool_said.contains("could not fetch fixture/example"),
         "{other}"
+    );
+
+    let on_stdout = add("", SKILLS_WITH_NO_CONNECTION_TO_GITHUB);
+    assert_eq!(on_stdout["code"], "execution_failed", "{on_stdout}");
+    let tool_printed = on_stdout["detail"].as_str().unwrap();
+    assert!(
+        tool_printed.contains("Could not resolve host: github.com"),
+        "{on_stdout}"
+    );
+
+    let with_warning = add(SKILLS_WARNING_ON_STDERR, SKILLS_FAILURE_ON_STDOUT);
+    let failure = with_warning["detail"].as_str().unwrap();
+    assert!(
+        failure.contains("No matching skills found for: no-such-skill"),
+        "{with_warning}"
     );
 }
 
