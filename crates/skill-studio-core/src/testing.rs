@@ -1892,15 +1892,54 @@ pub mod golden {
     use crate::scope::{ProjectSelection, RuntimeScope};
     use crate::testing::{FakeClock, FakeIds, NoHistory, RecordingSink};
 
+    const TEMP_DIR_PREFIX: &str = "skill-studio-core-golden-";
+
     /// A directory under `std::env::temp_dir()` unique to this process and
-    /// `name`, so parallel test runs never collide.
+    /// `name`, so parallel test runs never collide. Tests do not delete it,
+    /// so each process first deletes the ones earlier runs left.
     pub fn unique_temp_dir(name: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
+        static SWEEP: std::sync::Once = std::sync::Once::new();
+        SWEEP.call_once(delete_old_temp_dirs);
         let n = COUNTER.fetch_add(1, Ordering::SeqCst);
         std::env::temp_dir().join(format!(
-            "skill-studio-core-golden-{name}-{}-{n}",
+            "{TEMP_DIR_PREFIX}{name}-{}-{n}",
             std::process::id()
         ))
+    }
+
+    /// Whether `file_name` is `<prefix><test name>-<process id>-<count>`, the
+    /// name [`unique_temp_dir`] gives.
+    fn is_unique_temp_dir_name(file_name: &str) -> bool {
+        let number = |part: Option<&str>| {
+            part.is_some_and(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        };
+        file_name.strip_prefix(TEMP_DIR_PREFIX).is_some_and(|rest| {
+            let mut parts = rest.rsplitn(3, '-');
+            number(parts.next())
+                && number(parts.next())
+                && parts.next().is_some_and(|name| !name.is_empty())
+        })
+    }
+
+    /// Deletes the folders [`unique_temp_dir`] named more than two hours ago,
+    /// which is longer than any test run. It looks only at the entries of the
+    /// temp folder itself, and leaves links alone: neither the file type, the
+    /// age nor `remove_dir_all` follows one.
+    fn delete_old_temp_dirs() {
+        let two_hours = std::time::Duration::from_hours(2);
+        let entries = std::fs::read_dir(std::env::temp_dir());
+        for entry in entries.into_iter().flatten().flatten() {
+            let is_old_folder = || {
+                let metadata = entry.metadata().ok()?;
+                Some(metadata.is_dir() && metadata.modified().ok()?.elapsed().ok()? > two_hours)
+            };
+            if is_unique_temp_dir_name(&entry.file_name().to_string_lossy())
+                && is_old_folder() == Some(true)
+            {
+                std::fs::remove_dir_all(entry.path()).ok();
+            }
+        }
     }
 
     /// `Ports` wired to real adapters for a materialized fixture: caller
