@@ -68,7 +68,9 @@ $S/control-skill-studio track      # before pack list / pack update / outdated
 $S/control-skill-studio bump       # new upstream revision for an update to fetch
 $S/control-skill-studio cli -- pack update --all
 $S/control-skill-studio cli -- restore --event-id <id from a step's state.event_id>
-$S/control-skill-studio mcp remove "{\"deployment_id\":\"$($S/control-skill-studio dep bench-skill-01)\"}"
+$S/control-skill-studio mcp remove '{"skills":["bench-skill-01"],"where":"global","dry_run":true}'
+$S/control-skill-studio mcp remove '{"skills":["bench-skill-01"],"where":"global"}'
+$S/control-skill-studio mcp undo '{"handle":"<undo from remove>"}'
 ```
 
 `cli -- <args>` runs `skill-studio <args> --home <run home> --json` and prints

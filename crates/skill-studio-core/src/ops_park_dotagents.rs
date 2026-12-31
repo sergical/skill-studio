@@ -814,9 +814,9 @@ pub(crate) fn run_remove(
     verify_removed(rt, guard, plan, skill)
 }
 
-/// Model the remove on the overlay after the skill folder has moved. The
+/// Model the metadata changes of a removal on the overlay. The
 /// next skill in a batch must see the edited manifest and lock.
-fn preview_remove(
+pub(crate) fn preview_remove(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     plan: &DotagentsPark,

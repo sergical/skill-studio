@@ -310,7 +310,11 @@ fn verify_copy(fs: &dyn ScopeFs, from: &Path, to: &Path, tree: &[TreeEntry]) -> 
 }
 
 /// Deletes `root` and everything under it (files and directories only).
-fn remove_tree(rt: &Runtime, session: &MutationSession, root: &Path) -> Result<(), CoreError> {
+pub(crate) fn remove_tree(
+    rt: &Runtime,
+    session: &MutationSession,
+    root: &Path,
+) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
     let tree = walk(fs, root).map_err(|e| CoreError::io(root, e))?;
     for entry in tree.iter().rev() {

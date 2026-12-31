@@ -22,14 +22,15 @@ use serde::{Deserialize, Serialize};
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
 use crate::dto::{
-    AgentSwitched, DeploymentDto, Inventory, OpenSessions, RestoreRequest, SkillException,
+    AgentSwitched, DeploymentDto, InstalledSkillDto, Inventory, OpenSessions, RestoreRequest,
+    SkillException,
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventKind, EventRecord};
 use crate::identity::{DeploymentId, EventId, RootKind};
 use crate::ops::{self, Outcome, MAX_BATCH_ITEMS};
 use crate::ops_undo_move;
-use crate::ports::{HistoryAccess, OpContext, Runtime};
+use crate::ports::{HistoryAccess, MutationSession, OpContext, Runtime};
 
 /// Most changes one undo handle names.
 pub const MAX_UNDO_CHANGES: usize = 2 * MAX_BATCH_ITEMS;
@@ -45,6 +46,23 @@ pub struct SkillsWriteRequest {
     #[serde(default)]
     pub detail: AnswerDetail,
     /// Change nothing, not even history; answer what the call would do.
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+/// Input of `remove`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RemoveSkillsRequest {
+    /// Up to 100 copy refs or full ids from `skill`, or names with `where`.
+    pub skills: Vec<String>,
+    /// For names, the exact location from `skill`, e.g. `global` or `project:app`.
+    #[serde(default)]
+    pub r#where: Option<String>,
+    /// `full` raises the answer size limit to 32 KB.
+    #[serde(default)]
+    pub detail: AnswerDetail,
+    /// Preview the files the installer would remove or edit.
     #[serde(default)]
     pub dry_run: bool,
 }
@@ -217,6 +235,7 @@ macro_rules! write_options {
 }
 
 write_options!(
+    RemoveSkillsRequest,
     SkillsWriteRequest,
     UndoRequest,
     crate::agent::agent_writes::AgentWriteRequest,
@@ -466,6 +485,133 @@ pub(crate) fn parked_label(from: &DeploymentDto) -> String {
         RootKind::Harness(agent) | RootKind::Legacy(agent) => format!("parked/{agent}"),
         _ => "parked".to_owned(),
     }
+}
+
+fn remove_target<'a>(
+    inventory: &'a Inventory,
+    projects: &ProjectNames,
+    input: &str,
+    place: Option<&str>,
+) -> Result<(&'a InstalledSkillDto, &'a DeploymentDto), CoreError> {
+    if let Some(place) = place {
+        let mut matches = inventory
+            .skills
+            .iter()
+            .filter(|s| s.name.0 == input)
+            .flat_map(|s| s.deployments.iter().map(move |copy| (s, copy)))
+            .filter(|(_, copy)| projects.copy_label(copy) == place);
+        let target = matches
+            .next()
+            .ok_or_else(|| inventory.missing_target(format_args!("copy of {input} at {place}")))?;
+        if matches.next().is_some() {
+            return Err(CoreError::new(
+                ErrorCode::AmbiguousTarget,
+                format!("Several copies of {input} at {place}. Pass one ref from skill."),
+            ));
+        }
+        Ok(target)
+    } else {
+        if !crate::agent::copy_ref::looks_like_copy_ref(input)
+            && !input.starts_with(DeploymentId::PREFIX)
+        {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                "Pass a copy ref from skill, or a name with where.",
+            ));
+        }
+        crate::agent::resolve_copy(inventory, input)
+    }
+}
+
+/// Removes only explicitly selected shared copies. Validate every target
+/// before starting any group of installer calls.
+pub fn remove(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &RemoveSkillsRequest,
+) -> Result<WriteAnswer, CoreError> {
+    rt.run(ops::Operation::Remove, ctx, || {
+        ctx.checkpoint()?;
+        if !(1..=MAX_BATCH_ITEMS).contains(&req.skills.len()) {
+            return Err(CoreError::new(
+                ErrorCode::InvalidRequest,
+                format!("Pass 1 to {MAX_BATCH_ITEMS} copy refs or names with where."),
+            ));
+        }
+        // A ref must be unique across the inventory. Names can narrow the scan.
+        let names = if req.r#where.is_some() {
+            req.skills
+                .iter()
+                .map(|s| crate::identity::SkillName(s.trim().to_owned()))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut session = MutationSession::begin_for(rt, ctx, &names)?;
+        let inventory = &session.fresh;
+        let projects = ProjectNames::for_inventory(inventory);
+        let mut targets = Vec::new();
+        let mut changes = Vec::new();
+        for input in &req.skills {
+            let input = input.trim();
+            let (skill, copy) = remove_target(inventory, &projects, input, req.r#where.as_deref())?;
+            crate::ops_remove::check_removable(copy)?;
+            if targets.contains(&copy.id) {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    "Pass each copy only once.",
+                ));
+            }
+            targets.push(copy.id.clone());
+            changes.push(Change {
+                skill: skill.name.0.clone(),
+                r#where: Some(projects.copy_label(copy)),
+                ..Change::default()
+            });
+        }
+        let results = crate::ops_remove::remove_in_session(rt, ctx, &mut session, &targets);
+        session.finish(rt, ctx);
+        let mut answer = WriteAnswer::default();
+        let mut ids = Vec::new();
+        let mut first_error = None;
+        for (change, result) in changes.into_iter().zip(results) {
+            match result {
+                Ok(removed) => {
+                    ids.push(removed.event_id);
+                    answer.changed.push(change);
+                }
+                Err(error) => {
+                    ids.extend_from_slice(error.completed_events());
+                    if first_error.is_none() {
+                        answer.failed = Some(Failed {
+                            skill: change.skill,
+                            code: error.code,
+                            message: error.message.clone(),
+                        });
+                        first_error = Some(error);
+                    } else {
+                        answer
+                            .warnings
+                            .push(format!("{}: {}", change.skill, error.message));
+                    }
+                }
+            }
+        }
+        if ids.is_empty() {
+            if let Some(mut error) = first_error {
+                if !answer.warnings.is_empty() {
+                    let mut details = error.detail.take().into_iter().collect::<Vec<_>>();
+                    details.extend(answer.warnings);
+                    error.detail = Some(details.join("\n"));
+                }
+                return Err(error);
+            }
+        }
+        // Groups run by scope. Undo reads the handle in reverse time order.
+        ids.sort();
+        answer.did_change = !ids.is_empty();
+        answer.finish(rt, ctx, &ids, req.detail)
+    })
 }
 
 /// Parks each skill (by name or copy ref) for every agent.

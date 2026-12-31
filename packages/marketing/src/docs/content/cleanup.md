@@ -33,7 +33,7 @@ For an older change, run `npx -y skill-studio@latest events`. Pass the matching 
 
 ## MCP
 
-Use `overview` or `skill` to find a broken skill, then `fix` with `{"skills":["fixture-greeting"]}`; it repairs the header on every copy and answers one `undo` handle. Use `park` or `unpark` with `{"skills":["fixture-greeting"]}`, and pass the answer's `undo` handle to `undo` to reverse the whole call. Use `remove` with the deployment ID. Find the event in `list_events` and pass its ID as `event_id` to `restore_event`.
+Use `overview` or `skill` to find a broken skill, then `fix` with `{"skills":["fixture-greeting"]}`; it repairs the header on every copy and answers one `undo` handle. Use `park` or `unpark` with `{"skills":["fixture-greeting"]}`, and pass the answer's `undo` handle to `undo` to reverse the whole call. For removal, find the shared copy’s ref with `skill`. Preview `remove` with `{"skills":["<ref>"],"dry_run":true}`, then omit `dry_run` to apply. Pass the returned `undo` handle to `undo` to restore the copy.
 
 ## Check the result
 
