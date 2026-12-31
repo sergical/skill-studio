@@ -1,7 +1,7 @@
 # Export a new pack
 
 On Skills, select skills and choose **Pack**. The CLI command is
-`pack export DIR --skill NAME`. In MCP, use `export_pack`.
+`pack export DIR NAME`. In MCP, use `export_pack`.
 
 ## Driving it with control-skill-studio
 

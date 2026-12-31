@@ -253,9 +253,8 @@ def main():
         env = clean_env(root / "unused-home")
         env.update(PATH=f"{root / 'bin'}{os.pathsep}{env['PATH']}", SKILL_STUDIO_TELEMETRY="0")
 
-        skill_flags = [flag for name in names for flag in ("--skill", name)]
         jobs = {
-            "pack_add": ["pack", "add", source, *skill_flags],
+            "pack_add": ["pack", "add", source, *names],
             "pack_update": ["pack", "update", "--all"],
             "park": ["park", *names],
             "unpark": ["unpark", *names],

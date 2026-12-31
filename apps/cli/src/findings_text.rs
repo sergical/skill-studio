@@ -110,7 +110,7 @@ pub(super) fn diagnose_text(diagnosis: &Diagnosis, asked: &[SkillName], view: &V
         let _ = writeln!(
             out,
             "\nPaths and fixes for one skill: {}",
-            command(&format!("diagnose --skill {}", shell_word(name)))
+            command(&format!("diagnose {}", shell_word(name)))
         );
     }
     out

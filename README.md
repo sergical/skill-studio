@@ -75,7 +75,7 @@ npm install -g skill-studio
 | `usage`               | Show how often each skill is used                                        |
 | `fix`                 | Repair frontmatter and report remaining problems, including broken links |
 | `doctor`              | Check your skills, your tools and each agent's room for descriptions     |
-| `park` / `unpark`     | Turn a skill off or on for every agent (aliases: `disable` / `enable`)   |
+| `park` / `unpark`     | Turn a skill off or on for every agent                                   |
 | `turn-off`            | Turn a shared skill off for one agent                                    |
 | `invocation`          | Check or set how a skill can start                                       |
 | `review`              | Set, clear or list skill review dates                                    |

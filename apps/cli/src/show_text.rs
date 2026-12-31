@@ -298,16 +298,13 @@ fn next(shown: &ShownSkill, view: &View<'_>) -> String {
         rows.push([what.to_owned(), command(&format!("{args} {name}"))]);
     };
     if !skill.problems.is_empty() || skill.status.contains(&SkillStatus::Missing) {
-        row("Paths and fixes", "diagnose --skill");
+        row("Paths and fixes", "diagnose");
     }
     if skill.problems.iter().any(|problem| problem.fix.is_some()) {
         row("Repair what can be repaired", "fix");
     }
     if shown.compared {
-        row(
-            "What each agent sees, and advice",
-            "usage --compare --skill",
-        );
+        row("What each agent sees, and advice", "usage --compare");
     }
     // `park` and `unpark` take a name only when one copy matches.
     let parked = |copy: &&SkillCopy| copy.status.contains(&CopyState::Parked);
@@ -317,16 +314,16 @@ fn next(shown: &ShownSkill, view: &View<'_>) -> String {
     ) {
         (0, 0) => {}
         (0, 1) => row("Turn it on again", "unpark"),
-        (0, _) => row("Refs of its copies, for unpark --ref", "scan --skill"),
+        (0, _) => row("Refs of its copies, for unpark --ref", "scan"),
         (1, _) => row("Turn it off for all agents", "park"),
-        _ => row("Refs of its copies, for park --ref", "scan --skill"),
+        _ => row("Refs of its copies, for park --ref", "scan"),
     }
     if !skill.mentions.is_empty() || !skill.mentioned_by.is_empty() || !skill.dependents.is_empty()
     {
         row("Check links and source lines by agent", "links");
     }
     if !skill.changes.is_empty() {
-        row("Every change", "events --skill");
+        row("Every change", "events");
     }
     table(view.style, &rows)
 }

@@ -208,8 +208,8 @@ page sequence when you switch formats.
 
 `outdated --json` gives the counts, the skills and packs with an update, and
 the skills missing from disk. It asks each pack's source too, which the text
-output and `--json=full` leave to `pack list --remote`. With `--skill` it gives
-one verdict per named skill, and `--count-by currency --limit 0` counts the
+output and `--json=full` leave to `pack list --remote`. With skill names it
+gives one verdict per skill, and `--count-by currency --limit 0` counts the
 verdicts of all skills.
 
 `status --json` counts a skill whose script hides the code it runs under
@@ -222,7 +222,7 @@ count uses in the named projects only.
 
 `usage --json` lists the skills that were used. Add `--include-zero` for the
 rest, `--by agent` or `--by project` for other rows, `--sessions` for recent
-sessions, or `--skill` for one skill. It counts uses in one `--project`.
+sessions, or name one skill. It counts uses in one `--project`.
 Use `--json=full` to count several projects together or to keep the `--top` skills.
 
 `events --json` lists the last 7 days. Use `--since` and `--until` for others:
@@ -252,8 +252,8 @@ under `skipped` or `warnings`.
 `turn-off --json` asks for `--confirm` only for a shared settings file. It can
 split a shared skill without asking, as the MCP tool does, because `undo` puts
 it back. The text and `--json=full` ask first. `split --json` gives every agent
-that reads the skill its own copy; to choose the agents, use `--ref`
-and `--harness` with the text or `--json=full`. `fix --all` fixes every skill
+that reads the skill its own copy; to choose the agents, use
+`--agent` with the text or `--json=full`. `fix --all` fixes every skill
 that has a problem.
 
 `undo --json` without an ID reverses the last change, and all skills of it when

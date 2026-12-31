@@ -440,12 +440,12 @@ the per-agent link the install code already makes.
 **B. Install from the CLI or an agent.** Today a named-subset
 `pack add --dry-run` does not read upstream text, and `pack show --remote`
 keeps only metadata. Slice 3 makes the plan fetch the source once (the same
-shallow clone `pack add` without `--skill` already makes), keep the
+shallow clone `pack add` without skill names already makes), keep the
 checkout for the plan, and read the picked skills' Markdown. Offline,
 the preview's `status` is `not_known` with the reason "offline". Then
-`skill-studio pack add mattpocock/skills --skill grill-me --dry-run` lists
+`skill-studio pack add mattpocock/skills grill-me --dry-run` lists
 the plan with an `unmet` entry: "`grill-me` runs `grilling`, which is not
-installed. Add it with `--skill grilling`." A real run without it installs
+installed. Add `grilling` to the command." A real run without it installs
 `grill-me`, prints the same line, and exits 0: a missing link is a warning,
 not a failure. The MCP `pack_add` result carries the same `unmet` list, and
 the tool description tells the agent to ask the user before it adds more.

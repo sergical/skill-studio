@@ -13,8 +13,8 @@ Select skills on **Skills**, then choose **Pack** in the selection bar. Choose t
 Use an absolute path. Preview, then run again without `--dry-run` to write the files.
 
 ```sh
-npx -y skill-studio@latest pack export /Users/example/example-pack --skill fixture-greeting --dry-run
-npx -y skill-studio@latest pack export /Users/example/example-pack --skill fixture-greeting
+npx -y skill-studio@latest pack export /Users/example/example-pack fixture-greeting --dry-run
+npx -y skill-studio@latest pack export /Users/example/example-pack fixture-greeting
 ```
 
 ```text

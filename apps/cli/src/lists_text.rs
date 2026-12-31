@@ -113,7 +113,7 @@ pub(super) fn scan_text(inventory: &Inventory, asked: bool, view: &View<'_>) -> 
         let _ = writeln!(
             out,
             "\nWhere one skill is: {}",
-            command(&format!("scan --skill {}", shell_word(&skills[0].name.0)))
+            command(&format!("scan {}", shell_word(&skills[0].name.0)))
         );
     }
     let names: Vec<String> = inventory
@@ -182,7 +182,7 @@ pub(super) fn library_text(
         }
         let mut everywhere = "library --all".to_owned();
         for name in &request.skills {
-            let _ = write!(everywhere, " --skill {}", shell_word(name));
+            let _ = write!(everywhere, " {}", shell_word(name));
         }
         return format!(
             "{verdict}\n\nLook in every folder: {}\n",
@@ -289,7 +289,7 @@ fn library_skill(row: &LibraryRow, view: &View<'_>) -> String {
         let _ = writeln!(
             out,
             "\nIts folders: {}",
-            command(&format!("scan --skill {}", shell_word(&row.name)))
+            command(&format!("scan {}", shell_word(&row.name)))
         );
     }
     out
@@ -500,10 +500,7 @@ pub(super) fn compare_text(answer: &UsageAnswer, asked: bool, view: &View<'_>) -
             let _ = writeln!(
                 out,
                 "\nWhat each agent sees of one skill: {}",
-                command_keeping(
-                    &format!("usage --compare --skill {}", shell_word(skill)),
-                    DAYS
-                )
+                command_keeping(&format!("usage {} --compare", shell_word(skill)), DAYS)
             );
         }
     }
@@ -1107,7 +1104,7 @@ pub(super) fn events_text(
     events: &[EventDto],
     effects: &BTreeMap<EventId, UndoEffect>,
     after: bool,
-    drift: bool,
+    again: &str,
     view: &View<'_>,
 ) -> String {
     let shown = events.len().min(view.rows());
@@ -1215,13 +1212,12 @@ pub(super) fn events_text(
         );
     }
     if has_older {
-        let drift = if drift { " --check-drift" } else { "" };
         let _ = writeln!(
             out,
             "Older changes: {}",
             command_keeping(
-                &format!("events --cursor {}{drift}", last.id.0),
-                &["--skill", "--limit"]
+                &format!("events{again} --cursor {}", last.id.0),
+                &["--limit"]
             )
         );
     }

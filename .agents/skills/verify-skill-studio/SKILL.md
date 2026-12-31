@@ -62,7 +62,7 @@ launch again.
 
 ```bash
 url=$(cat "$(cat "${TMPDIR}/skill-studio-verify/current")/pack-url")
-$S/control-skill-studio cli -- pack add "$url" --skill bench-skill-00 --skill bench-skill-01
+$S/control-skill-studio cli -- pack add "$url" bench-skill-00 bench-skill-01
 $S/control-skill-studio state
 $S/control-skill-studio track      # before pack list / pack update / outdated
 $S/control-skill-studio bump       # new upstream revision for an update to fetch

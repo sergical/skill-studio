@@ -381,7 +381,7 @@ def cli_call(argv: list[str]) -> tuple[str, set[str], bool]:
     found, i = set(), 0
     while i < len(rest):
         word = rest[i]
-        if word in ("--skill", "--ref", "--event-id") and i + 1 < len(rest):
+        if word in ("--ref", "--event-id") and i + 1 < len(rest):
             found.add(rest[i + 1])
             i += 2
             continue

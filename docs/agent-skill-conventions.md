@@ -564,7 +564,7 @@ Undo Un-fork also stops before detaching an installed copy whose host the
 saved fork cannot confirm. Changing the default cannot redirect a reinstall.
 
 Undo Pull can still recover the local backup. To recover edits from an older
-Un-fork, run `skill-studio events --skill NAME --json=full` in the same scope.
+Un-fork, run `skill-studio events NAME --json=full` in the same scope.
 Find the install event by its time and ID. If the backup is still available,
 open its `backup_dir` under `scope.history_root`. Copy the edited files to
 a separate folder before comparing them with the installed skill.

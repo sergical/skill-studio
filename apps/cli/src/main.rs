@@ -58,7 +58,9 @@ use std::sync::Arc;
 
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
-use skill_studio_core::agent::agent_writes::{self, AgentWriteRequest, SetModeRequest, SkillMode};
+use skill_studio_core::agent::agent_writes::{
+    self, is_shared_folder_copy, AgentWriteRequest, SetModeRequest, SkillMode,
+};
 use skill_studio_core::agent::check_updates::{CheckUpdatesRequest, SkillCount};
 use skill_studio_core::agent::copy_ref::{copy_ref, looks_like_copy_ref, resolve_copy};
 use skill_studio_core::agent::export_pack::{export_pack, ExportPackRequest};
@@ -161,7 +163,7 @@ fn folders_also_read() -> String {
         (!owners.is_empty()).then(|| format!("\n  {:<12}{owners}", row.agent.cli_name()))
     });
     format!(
-        "Harnesses that also read another one's folder:{}",
+        "Agents that also read another one's folder:{}",
         lines.collect::<String>()
     )
 }
@@ -225,8 +227,8 @@ enum Command {
     },
     /// List installed skills with their source and number of copies.
     ///
-    /// Shows 10 skills; --limit shows more. Add --skill to see where each copy
-    /// of one skill is, with its ref.
+    /// Shows 10 skills; --limit shows more. Name a skill to see where each of
+    /// its copies is, with its ref.
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Scan {
@@ -242,8 +244,8 @@ enum Command {
         copy_status: Option<CopyStatus>,
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Only show this skill. Repeat for more than one.
-        #[arg(long = "skill")]
+        /// Only show these skills.
+        #[arg(value_name = "SKILL")]
         skills: Vec<String>,
         /// Include per-phase timings.
         #[arg(long, hide = true)]
@@ -258,8 +260,8 @@ enum Command {
     Diagnose {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Only check this skill. Repeat for more than one.
-        #[arg(long = "skill")]
+        /// Only check these skills.
+        #[arg(value_name = "SKILL")]
         skills: Vec<String>,
         /// Include per-phase timings.
         #[arg(long, hide = true)]
@@ -297,8 +299,8 @@ enum Command {
         /// Only show this owner/repo, plugin@marketplace, or manual.
         #[arg(long)]
         source: Option<String>,
-        /// Only show this skill. Repeat for more than one.
-        #[arg(long = "skill")]
+        /// Only show these skills.
+        #[arg(value_name = "SKILL")]
         skills: Vec<String>,
         /// Only show rows with this agent copy status: link, same, old, changed.
         #[arg(long, value_parser = parse_library_copy_status)]
@@ -376,7 +378,6 @@ enum Command {
         answer: AnswerArgs,
     },
     /// Turn skills off for all agents, until you unpark them.
-    #[command(alias = "disable")]
     Park {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -432,7 +433,6 @@ enum Command {
         write: WriteArgs,
     },
     /// Turn parked skills on again.
-    #[command(alias = "enable")]
     Unpark {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -495,7 +495,6 @@ enum Command {
         write: WriteArgs,
     },
     /// List your past changes, newest first.
-    #[command(visible_alias = "history")]
     Events {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -532,15 +531,12 @@ enum Command {
         method: AddMethod,
         /// Install target. Repeat for more than one agent. Defaults to the shared Universal folder.
         #[arg(help = format!("Install target. Repeat for more than one. Choices: {}. Default: universal.", skill_studio_core::install_targets::INSTALL_TARGET_IDS.join(", ")))]
-        #[arg(long = "agent", alias = "harness", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT")]
         harnesses: Vec<String>,
         /// Put a real copy in each agent's folder, not a link to the shared
         /// copy.
         #[arg(long)]
         copy: bool,
-        /// Install for your user account. This is the default.
-        #[arg(long, conflicts_with = "project_path")]
-        global: bool,
         /// Install into this project instead of for your user account.
         // Not `--project`: `ScopeArgs` already flattens a repeatable
         // `--project` for discovery.
@@ -565,8 +561,8 @@ enum Command {
     Outdated {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Only check this skill. Repeat for more than one.
-        #[arg(long = "skill")]
+        /// Only check these skills.
+        #[arg(value_name = "SKILL")]
         skills: Vec<String>,
         #[command(flatten)]
         answer: AnswerArgs,
@@ -706,29 +702,20 @@ enum Command {
         #[command(subcommand)]
         action: TelemetryCommand,
     },
-    /// Replace a Universal skill folder with one real copy per chosen
-    /// harness. Harnesses not named lose the skill, unless they have a
-    /// separate copy of their own or read another harness's folder with one.
-    #[command(hide = true, after_help = folders_also_read())]
+    /// Give each agent its own copy of a shared skill.
+    ///
+    /// Replaces the skill's folder in ~/.agents/skills with one copy per
+    /// agent. Agents you do not name with --agent lose the skill, unless they
+    /// have a copy of their own or read another agent's folder with one.
+    #[command(after_help = folders_also_read())]
     Split {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// With compact --json: skills to split. Each agent that reads the
-        /// shared copy gets its own.
-        #[arg(
-            value_name = "SKILL",
-            required_unless_present = "copy",
-            conflicts_with = "copy",
-            requires = "json"
-        )]
-        skills: Vec<String>,
-        /// Shared copy to split: its ref, as scan and show --json print it,
-        /// or its full ID.
-        #[arg(long = "ref", value_name = "REF")]
-        copy: Option<String>,
-        /// A harness that keeps the skill. Repeat for more than one. Needs
-        /// the text or --json=full.
-        #[arg(long = "harness", requires = "copy")]
+        #[command(flatten)]
+        target: BatchTargets,
+        /// Agent that keeps the skill. Repeat for more than one. Not with
+        /// compact --json, where each agent that reads the skill keeps it.
+        #[arg(long = "agent", value_name = "AGENT")]
         harnesses: Vec<String>,
         #[command(flatten)]
         write: WriteArgs,
@@ -738,8 +725,8 @@ enum Command {
     Capabilities {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Restrict to these harnesses.
-        #[arg(long = "harness")]
+        /// Restrict to these agents.
+        #[arg(long = "agent", value_name = "AGENT")]
         harnesses: Vec<String>,
         /// Also probe the machine (config presence, runner binary).
         #[arg(long)]
@@ -1016,7 +1003,7 @@ enum PackCommand {
     /// Restore this project's declared skills and pins through npx skills.
     Restore {
         /// Agent to restore for. Repeat to use more than one.
-        #[arg(long = "agent", alias = "harness", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT")]
         agents: Vec<String>,
         #[command(flatten)]
         args: PackWriteArgs,
@@ -1025,16 +1012,16 @@ enum PackCommand {
     Add {
         /// owner/repo or a git URL.
         source: String,
-        /// Skill to install. Repeat for more than one. Default: every skill
-        /// of the pack that is not installed yet, read with git.
-        #[arg(long = "skill", value_name = "SKILL")]
+        /// Skills to install. Default: every skill of the pack that is not
+        /// installed yet, read with git.
+        #[arg(value_name = "SKILL")]
         skills: Vec<String>,
         /// Branch, tag or commit to pin the pack to.
         #[arg(long = "ref", value_name = "REF")]
         ref_pin: Option<String>,
         /// Agent to install for, as in add. Repeat for more than one.
         /// Default: universal (the shared folder).
-        #[arg(long = "agent", alias = "harness", value_name = "AGENT")]
+        #[arg(long = "agent", value_name = "AGENT")]
         harnesses: Vec<String>,
         #[command(flatten)]
         args: PackChangeArgs,
@@ -1079,9 +1066,8 @@ enum PackCommand {
         /// owner/repo or a git URL to install from instead; add #ref to pin
         /// a branch or tag.
         to: String,
-        /// Skill to move. Repeat for more than one. Default: every skill of
-        /// the pack.
-        #[arg(long = "skill", value_name = "SKILL")]
+        /// Skills to move. Default: every skill of the pack.
+        #[arg(value_name = "SKILL")]
         skills: Vec<String>,
         #[command(flatten)]
         args: PackWriteArgs,
@@ -1094,8 +1080,8 @@ enum PackCommand {
     Export {
         /// New or empty folder to create the pack in.
         dir: PathBuf,
-        /// Skill to put in the pack. Repeat for more than one.
-        #[arg(long = "skill", value_name = "SKILL", required = true)]
+        /// Skills to put in the pack.
+        #[arg(value_name = "SKILL", required = true)]
         skills: Vec<String>,
         /// Where the pack will live, as owner/repo or a git URL, for the
         /// README's install lines. Default: <owner>/<repo>.
@@ -1222,7 +1208,7 @@ struct UsageArgs {
     #[arg(long, conflicts_with_all = ["since", "until", "top", "by", "include_zero", "sessions"])]
     compare: bool,
     /// With --compare or compact --json: this skill only.
-    #[arg(long, value_name = "NAME")]
+    #[arg(value_name = "SKILL")]
     skill: Option<String>,
     /// With --compare: only skills this agent did not use. Add
     /// --agent for skills one agent uses and another does not.
@@ -1307,7 +1293,7 @@ impl ForecastArgs {
 #[derive(clap::Args)]
 struct EventsArgs {
     /// Only show changes to this skill.
-    #[arg(long)]
+    #[arg(value_name = "SKILL")]
     skill: Option<String>,
     /// With compact --json: changes from this date (YYYY-MM-DD or RFC 3339).
     /// Default 7 days ago. Use 1970-01-01 for all of them.
@@ -1775,34 +1761,26 @@ fn dispatch(cli: Cli) -> ExitCode {
             method,
             harnesses,
             copy,
-            global,
             project_path,
             name,
             trust,
             allow_reported_source,
             write,
-        } => {
-            // `global` is `--project-path`'s own inverse for clap's help
-            // text and `conflicts_with`; the request's scope is derived
-            // from `project_path` alone (`None` means global), so this
-            // flag carries no further meaning once parsing is done.
-            let _ = global;
-            run_add(
-                &scope,
-                AddArgs {
-                    source,
-                    method,
-                    harnesses,
-                    copy,
-                    project: project_path,
-                    name,
-                    trust,
-                    allow_reported_source,
-                },
-                write,
-                time,
-            )
-        }
+        } => run_add(
+            &scope,
+            AddArgs {
+                source,
+                method,
+                harnesses,
+                copy,
+                project: project_path,
+                name,
+                trust,
+                allow_reported_source,
+            },
+            write,
+            time,
+        ),
         Command::Fix {
             scope,
             skills,
@@ -1998,11 +1976,10 @@ fn dispatch(cli: Cli) -> ExitCode {
         } => run_park_targets(&scope, target, write, time),
         Command::Split {
             scope,
-            skills,
-            copy,
+            target,
             harnesses,
             write,
-        } => run_split(&scope, skills, copy, &harnesses, write, time),
+        } => run_split(&scope, target, &harnesses, write, time),
         Command::Unpark {
             scope,
             target,
@@ -3006,6 +2983,13 @@ fn run_events(scope: &ScopeArgs, filter: EventsArgs, format: FormatArgs, time: b
         _ => limit,
     };
     let is_older = filter.cursor.is_some();
+    let mut again = String::new();
+    if let Some(skill) = &filter.skill {
+        again = format!(" {}", text::shell_word(skill));
+    }
+    if check_drift {
+        again.push_str(" --check-drift");
+    }
     let req = ListEventsRequest {
         skill: filter.skill.map(SkillName),
         limit: if json { limit } else { rows.saturating_add(1) },
@@ -3018,7 +3002,7 @@ fn run_events(scope: &ScopeArgs, filter: EventsArgs, format: FormatArgs, time: b
         output::print_data(envelope, usize::try_from(rows).ok(), |data, view| {
             let ids = data.iter().map(|event| &event.id);
             let effects = ops::undo_effects(&rt, ids).unwrap_or_default();
-            lists_text::events_text(data, &effects, is_older, check_drift, view)
+            lists_text::events_text(data, &effects, is_older, &again, view)
         });
     })
 }
@@ -3194,6 +3178,7 @@ enum TargetKind<'a> {
     TurnOn(&'a AgentId),
     Unpark,
     Remove,
+    Split,
 }
 
 impl TargetKind<'_> {
@@ -3222,6 +3207,11 @@ impl TargetKind<'_> {
                 .iter()
                 .filter(|copy| copy.root.kind == RootKind::Parked)
                 .collect(),
+            TargetKind::Split => skill
+                .deployments
+                .iter()
+                .filter(|copy| is_shared_folder_copy(copy))
+                .collect(),
         }
     }
 
@@ -3233,6 +3223,7 @@ impl TargetKind<'_> {
             TargetKind::TurnOn(_) => "turned on",
             TargetKind::Unpark => "unparked",
             TargetKind::Remove => "removed",
+            TargetKind::Split => "split",
         }
     }
 }
@@ -3438,11 +3429,10 @@ fn run_park(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) -> E
     finish_change(&rt, &ctx, &envelope, json, time, receipts_text::parked)
 }
 
-/// Splits a Universal deployment into per-harness copies, via `ops::split`.
+/// Splits a shared copy into one copy per agent, via `ops::split`.
 fn run_split(
     scope: &ScopeArgs,
-    skills: Vec<String>,
-    copy: Option<String>,
+    target: BatchTargets,
     harnesses: &[String],
     write: WriteArgs,
     time: bool,
@@ -3450,22 +3440,22 @@ fn run_split(
     if write.format.is_compact() {
         if !harnesses.is_empty() {
             refuse_arguments(
-                "--harness requires --json=full: compact --json gives every agent that reads the skill its own copy",
+                "--agent requires the text or --json=full: compact --json gives every agent that reads the skill its own copy",
             );
         }
         let request = SplitSkillsRequest {
-            skills: copy.map_or(skills, |copy| vec![copy]),
+            skills: target.skills(),
             detail: write.format.detail.unwrap_or_default(),
             dry_run: write.dry_run,
         };
         return CompactCall::write(scope, Operation::Split, write, time)
             .apply(&request, skill_writes::split);
     }
-    let json = write.envelope((!skills.is_empty()).then_some("Naming a skill to split"));
+    let json = write.envelope(None);
     if harnesses.is_empty() {
-        refuse_arguments("--ref requires --harness, or compact --json");
+        refuse_arguments("Name each agent that keeps the skill with --agent, or use compact --json to keep it for every agent that reads it");
     }
-    let copy = copy.unwrap_or_default();
+    let target = target.one();
     let rt = match build_runtime_write::<skill_studio_core::dto::SplitOutcome>(
         scope,
         Operation::Split,
@@ -3475,7 +3465,7 @@ fn run_split(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let parsed = copy_id(&rt, &ctx, &copy).and_then(|deployment_id| {
+    let parsed = resolve_target(&rt, &ctx, &target, TargetKind::Split).and_then(|deployment_id| {
         let harnesses = harnesses
             .iter()
             .map(|raw| AgentId::parse_harness(raw))
@@ -3602,7 +3592,7 @@ fn run_usage(scope: &ScopeArgs, args: UsageArgs, answer: AnswerArgs, time: bool)
         (args.sessions, "--sessions"),
         (
             args.skill.is_some() && !args.compare,
-            "--skill without --compare",
+            "Naming a skill without --compare",
         ),
     ];
     let compact_only = compact_only.iter().find(|(given, _)| *given);

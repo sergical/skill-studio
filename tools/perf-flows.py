@@ -212,7 +212,7 @@ class Run:
         self.samples = {}
 
     def prepare_cleanup(self, source):
-        self.cli_json(["pack", "add", source, *[f for n in self.names for f in ("--skill", n)]])
+        self.cli_json(["pack", "add", source, *self.names])
         pw.write_lock_rows(self.home, self.names, source, pw.skills_folder_hashes(self.home, self.names))
 
     def mcp_packs(self, server, root, source, revision, tools):
@@ -268,7 +268,7 @@ class Run:
         return envelope, done.stdout
 
     def deployment(self, skill):
-        envelope, _ = self.cli_json(["scan", "--skill", skill])
+        envelope, _ = self.cli_json(["scan", skill])
         ids = [d["id"] for s in envelope["data"]["skills"] if s["name"] == skill
                for d in s["deployments"] if d["root"]["kind"]["kind"] == "universal"
                and d["root"]["scope"]["scope"] == "global"]

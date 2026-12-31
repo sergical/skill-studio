@@ -19,7 +19,7 @@ The code every command shares is in [`text.rs`](../apps/cli/src/text.rs).
    it can be copied. Only suggest a command that does what the line says.
    Someone who started with `npx` gets `npx` commands.
 5. **Details on request.** Paths, ids and evidence appear when the user names
-   one skill: `diagnose --skill motion`, `conflicts motion`.
+   one skill: `diagnose motion`, `conflicts motion`.
 6. **Words from the app.** Use the names in
    [DESIGN.md](../apps/desktop/DESIGN.md): agents by their own names, Global
    and projects, `~` for the home folder. No internal ids, enum names or

@@ -28,7 +28,7 @@ for copy in json.load(sys.stdin)["copies"]:
 }
 skill=bench-skill-00
 installed="$run/home/.agents/skills/$skill/SKILL.md"
-check_cli pack add "$(cat "$run/pack-url")" --skill "$skill"
+check_cli pack add "$(cat "$run/pack-url")" "$skill"
 grep -F 'Revision 0.' "$installed"
 # npx omits tracking for loopback git URLs. Seed that fixture's baseline
 # before changing its upstream. The public install below checks real tracking.
@@ -61,7 +61,7 @@ check_cli turn-on "$skill" --agent codex
 [[ $(readers "$skill") == "$on" ]]
 check_cli remove "$skill"
 [[ ! -e "$installed" ]]
-check_cli pack add sergical/skill-studio-fixtures --ref v1.1.0 --skill fixture-greeting
+check_cli pack add sergical/skill-studio-fixtures fixture-greeting --ref v1.1.0
 [[ -s "$run/home/.agents/skills/fixture-greeting/SKILL.md" ]]
 python3 - "$run/home/.agents/.skill-lock.json" "$skill" <<'PY'
 import json, sys
