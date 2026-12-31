@@ -65,7 +65,7 @@ use crate::journal::{FsJournal, PlanWriter};
 use crate::lock_file::{read_lock_entry_value, LockRowUndo};
 use crate::ops::Operation;
 use crate::ops_install_cli::{
-    install_via_cli, install_via_cli_batch, may_be_a_website, validate_cli_project_path, CliTarget,
+    install_via_cli, install_via_cli_batch, may_be_a_website, validate_cli_install, CliTarget,
 };
 use crate::ports::{
     self, ExclusiveGuard, FileKind, MutationSession, OpContext, PlanStatus, Runtime, ScopeFs,
@@ -383,7 +383,7 @@ fn install_group(
     ctx.checkpoint()?;
     refuse_reported(first.source.as_deref(), first.allow_reported_source)?;
     install_targets::validate_harnesses(&first.harnesses)?;
-    validate_cli_project_path(rt, first)?;
+    validate_cli_install(rt, first)?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
@@ -548,7 +548,7 @@ fn install_body(
     // (further down, via `install_and_link`) `mkdir -p`s
     // `<project>/.agents/skills`, which would silently create a missing
     // project directory as a side effect and mask this exact fault.
-    validate_cli_project_path(rt, req)?;
+    validate_cli_install(rt, req)?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();

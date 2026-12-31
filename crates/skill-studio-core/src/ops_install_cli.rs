@@ -145,6 +145,35 @@ fn is_plainly_a_git_address(address: &str) -> bool {
     }
 }
 
+/// skills 1.12.2 follows a pack entry's repository pointer under the repository's
+/// skill name when --rename repeats the entry name. That folder was never checked
+/// or backed up. Match getSkillsShPackPath on the URL the CLI reads, before it
+/// fetches the page. Checking the index separately would race the installer's fetch.
+pub(crate) fn refuse_pack_page(source: &str) -> Result<(), CoreError> {
+    let source = source.trim_start_matches("github:");
+    let address = source.split('#').next().unwrap_or(source);
+    // The CLI's isWellKnownUrl excludes only this exact, lowercase suffix.
+    if address.strip_suffix(".git").is_some() {
+        return Ok(());
+    }
+    let Ok(url) = url::Url::parse(address) else {
+        return Ok(());
+    };
+    if matches!(url.scheme(), "http" | "https")
+        && matches!(url.host_str(), Some("skills.sh" | "www.skills.sh"))
+        && url
+            .path()
+            .strip_prefix("/p/")
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+    {
+        return Err(CoreError::new(
+            ErrorCode::InvalidRequest,
+            "A skills.sh pack page can replace a different skill. Use the skill's repository or a direct skill link instead.",
+        ));
+    }
+    Ok(())
+}
+
 /// A project scope becomes the spawned process's cwd (`cli_args_and_cwd`),
 /// so a missing or non-directory project path must fail before the spawn,
 /// with a message that names it - otherwise it surfaces later as an opaque
@@ -153,12 +182,12 @@ fn is_plainly_a_git_address(address: &str) -> bool {
 /// `mkdir -p` on `<project>/.agents/skills` would otherwise silently create
 /// a missing project directory as a side effect, masking the very fault
 /// this check exists to catch.
-pub(crate) fn validate_cli_project_path(
-    rt: &Runtime,
-    req: &InstallRequest,
-) -> Result<(), CoreError> {
+pub(crate) fn validate_cli_install(rt: &Runtime, req: &InstallRequest) -> Result<(), CoreError> {
     if cli_package(req.method).is_none() {
         return Ok(());
+    }
+    if let (InstallMethod::SkillsSh, Some(source)) = (req.method, req.source.as_deref()) {
+        refuse_pack_page(source)?;
     }
     let RootScope::Project(project) = &req.scope else {
         return Ok(());

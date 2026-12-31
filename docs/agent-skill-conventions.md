@@ -666,6 +666,11 @@ methods installs it: **dotagents** (`npx -y @sentry/dotagents add`, tracked in
 `agents.toml`/`agents.lock`), **skills.sh** (tracked in `.skill-lock.json`;
 GitHub sources only), or **Copy** (untracked, with no update ledger).
 
+For skills.sh installs and moves, use the underlying repository instead of a
+`https://skills.sh/p/<pack>` page. Even with `--rename`, skills 1.12.2 can
+follow a pack entry to a different skill name and replace that folder. Skill
+Studio refuses those pages before planning a move or starting an install.
+
 dotagents and skills.sh always install one Universal deployment. A skills.sh install
 uses its Universal target. It does not use a direct reader such as Codex as a proxy
 target. The install can also request a Claude Code link. Copy can install one

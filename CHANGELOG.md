@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 
+- On a network that takes connections and never answers, such as a Wi-Fi sign-in page or a VPN that is down, adding, updating or removing a skills.sh skill from the command line no longer waits 2 minutes and then fails with "timed out". Once the `skills` tool has been downloaded, it starts from npm's cache as fast as with internet. The first download still needs npm.
 - Update no longer asks about, or skips a skill for, an agent's separate copy that the update leaves alone. When a skills.sh skill is installed as links to the shared copy, the `skills` tool updates only the shared copy; a separate copy with other text in an agent's own folder, such as Claude Code's or Trae's, stays as it is. Skill Studio still asks when the skill was installed as copies, because then the tool rewrites them.
 - `skill-studio pack update` and the MCP `update` tool no longer replace an edit you save while they check for edits. They now look for edits after they record the folders, as the app does.
 - Pulling a fork's updates says "Already up to date" when only other skills in its repo changed. Before, it said it had pulled, with 0 changed, and added an entry to Activity.

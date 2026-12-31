@@ -120,14 +120,15 @@ medians: with `main` before #690, `pack add` 8.9 s (5 `npx` calls) and
 
 ## Many skills in one call
 
-`tools/perf-park.py` times `park`, `unpark` and the MCP preview (`park` with
+`tools/perf-park.py` times `park`, `unpark`, their Undo and the MCP preview (`park` with
 `dry_run`) of 100 skills named in one call, through a built CLI and one
 `skill-studio mcp` process. Each sample starts from a new home made by
 `tools/agent-bench/realistic_home.py` (140 global skills, 90 projects;
 `--global-only` removes the projects). Give `--cli` twice to compare two
 builds: the order alternates from run to run. The run stops when a call runs
 `npx`, writes another number of history events than one per skill, or leaves
-a skill where it was.
+a skill where it was. Each Undo must also restore the starting files and
+link targets. The second Park sets up Turn on and is excluded from the times.
 
 ```bash
 python3 tools/perf-park.py --cli base=/path/to/main/skill-studio \
@@ -139,8 +140,8 @@ medians, 90 projects, before and after one write session per call (#1006):
 the preview 13.0 s and 0.5 s, MCP `park` 2.8 s and 0.9 s, MCP `unpark` 3.3 s
 and 1.2 s. Release builds: 4.7 s and 0.2 s, 2.5 s and 0.8 s, 2.5 s and 1.1 s.
 
-`--desktop` in place of `--cli` times the app's bulk Park and bulk Turn on:
-what the `park_skills` and `unpark_skills` commands run for those skills,
+`--desktop` in place of `--cli` times the app's bulk Park, Turn on and Undo:
+what `park_skills`, `unpark_skills` and `restore_skill_events` run for those skills,
 called by the desktop crate's `perf_snapshot` example in a process of its
 own. The time includes the runtime each command builds and leaves out the
 list refresh that follows in the app. The example writes only to the home

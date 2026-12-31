@@ -265,6 +265,7 @@ pub fn pack_add(
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackAdd, ctx, || {
         crate::reported_sources::refuse_reported(Some(&req.source), false)?;
+        crate::ops_install_cli::refuse_pack_page(&req.source)?;
         let scope = match &req.project_path {
             Some(path) => pack::selected_scopes(rt, Some(path))?.remove(0).0,
             None => RootScope::Global,
@@ -1224,6 +1225,7 @@ pub fn pack_switch_source(
 ) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackSwitchSource, ctx, || {
         crate::reported_sources::refuse_reported(Some(&req.to), false)?;
+        crate::ops_install_cli::refuse_pack_page(&req.to)?;
         let base = req.to.split_once('#').map_or(req.to.as_str(), |(base, _)| base);
         if git_url(base).is_none() {
             return Err(CoreError::new(

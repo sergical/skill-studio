@@ -15,9 +15,11 @@ use crate::dto::{
 };
 use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventFilter, EventKind, EventRecord, EventStatus};
-use crate::identity::{EventId, RootKind};
+use crate::identity::{EventId, RootKind, SkillName};
 use crate::ops_agent_switch::{is_switch, reverses};
-use crate::ports::{HistoryAccess, HistoryStore, OpContext, Runtime};
+use crate::ports::{
+    BatchSession, HistoryAccess, HistoryStore, MutationSession, OpContext, Runtime, SharedSession,
+};
 
 /// Payload key of a `park` row a turn-off wrote for one agent's copy,
 /// naming the turn-off's split row. That park has no undo of its own: the
@@ -307,12 +309,14 @@ fn scan_skill(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Invent
 
 fn find_by_path<'a>(
     inventory: &'a Inventory,
+    name: &SkillName,
     path: &Path,
     parked: bool,
 ) -> Option<&'a DeploymentDto> {
     inventory
         .skills
         .iter()
+        .filter(|skill| &skill.name == name)
         .flat_map(|skill| &skill.deployments)
         .find(|copy| copy.path == path && (copy.root.kind == RootKind::Parked) == parked)
 }
@@ -336,9 +340,46 @@ fn switched_by_move(
     })
 }
 
+/// Switches and file restores acquire their own lease. Only share a lease
+/// when every row is a folder move, including rows already undone.
+pub(crate) fn move_batch<'a>(
+    rows: impl IntoIterator<Item = &'a EventRecord>,
+) -> Option<BatchSession> {
+    let mut skills = Vec::new();
+    for row in rows {
+        if !matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark)) {
+            return None;
+        }
+        skills.push(row.skill.clone());
+    }
+    (skills.len() > 1).then(|| BatchSession::for_skills(skills))
+}
+
 /// Moves the copy that the park or unpark `row` moved back where it came
 /// from. The caller checked [`undo_capability`] first.
 pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<MoveBack, CoreError> {
+    move_back_in(rt, ctx, row, None)
+}
+
+pub(crate) fn move_back_in_batch(
+    rt: &Runtime,
+    ctx: &OpContext,
+    row: &EventRecord,
+    batch: Option<&mut BatchSession>,
+) -> Result<MoveBack, CoreError> {
+    let Some(batch) = batch else {
+        return move_back(rt, ctx, row);
+    };
+    let session = batch.for_skill(rt, ctx, Some(row.skill.clone()))?;
+    move_back_in(rt, ctx, row, Some(session))
+}
+
+fn move_back_in(
+    rt: &Runtime,
+    ctx: &OpContext,
+    row: &EventRecord,
+    session: Option<&mut MutationSession>,
+) -> Result<MoveBack, CoreError> {
     if is_switch(row) {
         return Ok(match crate::ops_agent_switch::reverse(rt, ctx, row)? {
             Some((event, path, switched)) => MoveBack::Switched {
@@ -359,10 +400,16 @@ pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Mov
             ),
         )
     })?;
-    let inventory = scan_skill(rt, ctx, row)?;
-    let Some(copy) = find_by_path(&inventory, &to, parked) else {
+    let scanned;
+    let inventory = if let Some(session) = &session {
+        &session.fresh
+    } else {
+        scanned = scan_skill(rt, ctx, row)?;
+        &scanned
+    };
+    let Some(copy) = find_by_path(inventory, &row.skill, &to, parked).cloned() else {
         let back = path_of(row, "from")
-            .is_some_and(|from| find_by_path(&inventory, &from, !parked).is_some());
+            .is_some_and(|from| find_by_path(inventory, &row.skill, &from, !parked).is_some());
         return if back {
             Ok(MoveBack::AlreadyBack)
         } else {
@@ -378,14 +425,28 @@ pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Mov
     };
     let deployment_id = copy.id.clone();
     let moved = if parked {
-        let outcome = crate::ops::unpark(rt, ctx, &UnparkRequest { deployment_id })?;
+        let outcome = match session {
+            Some(session) => {
+                crate::ops::unpark_in_batch(rt, ctx, SharedSession::Ready(session), deployment_id)
+            }
+            None => crate::ops::unpark(rt, ctx, &UnparkRequest { deployment_id }),
+        }?;
         Some((
             outcome.event_id,
             outcome.restored_path,
             outcome.open_sessions,
         ))
     } else {
-        let outcome = crate::ops::park(rt, ctx, &ParkRequest { deployment_id })?;
+        let outcome = match session {
+            Some(session) => crate::ops::park_in_batch(
+                rt,
+                ctx,
+                SharedSession::Ready(session),
+                deployment_id,
+                false,
+            ),
+            None => crate::ops::park(rt, ctx, &ParkRequest { deployment_id }),
+        }?;
         outcome
             .event_id
             .map(|event| (event, outcome.parked_path, outcome.open_sessions))
@@ -400,7 +461,7 @@ pub fn move_back(rt: &Runtime, ctx: &OpContext, row: &EventRecord) -> Result<Mov
             MoveBack::Moved {
                 switched: folder
                     .and_then(|folder| switched_by_move(&folder.kind, parked, open_sessions)),
-                copy: Box::new(copy.clone()),
+                copy: Box::new(copy),
                 event,
                 path,
             }
@@ -414,16 +475,24 @@ pub(crate) fn restore_move(
     rt: &Runtime,
     ctx: &OpContext,
     req: &RestoreRequest,
+    session: Option<&mut MutationSession>,
 ) -> Result<Option<RestoreOutcome>, CoreError> {
     let row = {
-        // A store this read-only open cannot read goes on to
-        // `restore_event_body`, which opens it for writing and reports why.
-        let Ok(Some(store)) = rt
-            .ports
-            .history
-            .open(&rt.scope, HistoryAccess::ReadIfExists)
-        else {
-            return Ok(None);
+        // Recheck each row against the changes the preceding moves wrote.
+        let read;
+        let store = if let Some(held) = &session {
+            held.store.as_ref()
+        } else {
+            // Let restore_event_body open for writing and report any failure.
+            let Ok(Some(store)) = rt
+                .ports
+                .history
+                .open(&rt.scope, HistoryAccess::ReadIfExists)
+            else {
+                return Ok(None);
+            };
+            read = store;
+            read.as_ref()
         };
         let Some(row) = store.get(&req.event_id)? else {
             return Ok(None);
@@ -431,7 +500,7 @@ pub(crate) fn restore_move(
         if !is_move(&row) {
             return Ok(None);
         }
-        match undo_capability(store.as_ref(), &row)? {
+        match undo_capability(store, &row)? {
             RestoreCapability::Reverted { by } => {
                 return Ok(Some(RestoreOutcome {
                     pinned_commit: None,
@@ -453,7 +522,7 @@ pub(crate) fn restore_move(
                 ))
             }
             RestoreCapability::NoInverse | RestoreCapability::UnknownKind => {
-                if let Some(split_id) = turn_off_split_in(store.as_ref(), &row, None)? {
+                if let Some(split_id) = turn_off_split_in(store, &row, None)? {
                     return Err(CoreError::new(
                         ErrorCode::Unsupported,
                         format!(
@@ -478,7 +547,7 @@ pub(crate) fn restore_move(
             _ => row,
         }
     };
-    match move_back(rt, ctx, &row)? {
+    match move_back_in(rt, ctx, &row, session)? {
         MoveBack::Moved {
             event,
             path,
