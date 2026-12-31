@@ -2066,7 +2066,7 @@ impl WriteHold {
 #[derive(Clone, Copy)]
 enum BeginStep<'a> {
     /// Only recover claims and pending rows in the inactive log.
-    PreviousRepair,
+    PreviousHistory,
     /// Nothing more: `finish` runs the one converted-folder pass.
     RecoverOnly,
     /// Brings converted agent folders in step with the shared folder.
@@ -2285,14 +2285,13 @@ impl MutationSession {
         Self::begin_inner(rt, ctx, BeginStep::ReconcileLinks, hold)
     }
 
-    /// A repair only exchanges one file. Do not run retention or link
-    /// maintenance from an inactive store.
-    pub(crate) fn begin_previous_repair(
+    /// Do not run retention or link maintenance from an inactive store.
+    pub(crate) fn begin_previous_history(
         rt: &Runtime,
         ctx: &OpContext,
         hold: WriteHold,
     ) -> Result<Self, CoreError> {
-        Self::begin_inner(rt, ctx, BeginStep::PreviousRepair, hold)
+        Self::begin_inner(rt, ctx, BeginStep::PreviousHistory, hold)
     }
 
     /// Takes the lease and recovers like [`Self::begin`] but scans nothing.
@@ -2315,7 +2314,7 @@ impl MutationSession {
             &rt.scope,
             rt.ports.sink.as_ref(),
         )?;
-        if matches!(step, BeginStep::PreviousRepair) {
+        if matches!(step, BeginStep::PreviousHistory) {
             return Ok(Self::from_hold(hold, None));
         }
         let (converted, _left) = crate::ops_materialize::recover_interrupted_conversions(

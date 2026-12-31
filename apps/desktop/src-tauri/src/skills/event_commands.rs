@@ -218,12 +218,15 @@ pub fn activity_at(
     if let Some(folder) = &older_folder {
         let previous = skill_studio_host::SqliteHistoryOpener::new(folder.join("events.sqlite3"));
         let active = super::core_runtime::history_db_path(data_root);
+        let mut history = skill_studio_core::ops::PreviousHistory::default();
         match previous.previous_activity(
             store.as_ref().map(|_| active.as_path()),
             filter.skill.as_ref(),
             filter.limit,
             |previous, row| {
-                let reason = skill_studio_core::ops::previous_repair_refusal(
+                let reason = skill_studio_core::ops::previous_history_refusal(
+                    &rt,
+                    &mut history,
                     previous,
                     store.as_deref(),
                     &row,
@@ -424,11 +427,8 @@ fn previous_owner(
     else {
         return Ok(None);
     };
-    let Some(row) = history.get(id)? else {
+    if history.get(id)?.is_none() {
         return Ok(None);
-    };
-    if row.kind() != Some(skill_studio_core::events::EventKind::RepairSkillFrontmatter) {
-        return Err("This older change is read-only.".into());
     }
     Ok(Some((previous, root)))
 }
@@ -458,7 +458,7 @@ fn core_restore_event_at(
         ])?;
         let previous = with_desktop_backups(previous, &root, app_data);
         return core_restore_in(&previous, event_id, force, |old, ctx, request| {
-            skill_studio_core::ops::restore_previous_repair(old, &rt, ctx, &request)
+            skill_studio_core::ops::restore_previous_history(old, &rt, ctx, &request)
         });
     }
     core_restore_in(&rt, event_id, force, |rt, ctx, request| {

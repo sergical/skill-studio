@@ -1090,8 +1090,8 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
 /// a fresh process so neither HOME nor the cached shell answer can escape.
 #[cfg(target_os = "macos")]
 #[test]
-fn activity_can_retry_an_older_repair_after_the_file_was_put_back() {
-    if let Ok(id) = std::env::var("TEST_PREVIOUS_REPAIR") {
+fn activity_retries_an_older_repair_and_removal_and_can_redo_the_removal() {
+    if let Ok(id) = std::env::var("TEST_PREVIOUS_CHANGE") {
         let home = std::env::current_dir().unwrap();
         assert_eq!(dirs::home_dir().unwrap(), home);
         skill_studio_host::fill_folder_variables_from_login_shell();
@@ -1111,33 +1111,63 @@ fn activity_can_retry_an_older_repair_after_the_file_was_put_back() {
     std::fs::write(home.join(".zshenv"), "export XDG_DATA_HOME=$HOME/new\n").unwrap();
     let previous = desktop_store(&home, &skill_studio_host::default_data_root(&home));
     let (id, file, original) = write_desktop_frontmatter_repair(&home, &previous);
-    let restore = || {
+    let restore = |id: &str| {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .env_clear()
             .env("HOME", &home)
             .env("PATH", "/usr/bin:/bin")
             .env("SHELL", "/bin/zsh")
             .env("SKILL_STUDIO_TELEMETRY", "0")
-            .env("TEST_PREVIOUS_REPAIR", &id)
+            .env("TEST_PREVIOUS_CHANGE", id)
             .current_dir(&home)
             .args(["--exact", std::thread::current().name().unwrap()])
             .status()
             .unwrap();
         assert!(status.success());
-        assert_eq!(std::fs::read(&file).unwrap(), original);
-        previous.get(&id).unwrap().unwrap().reverted_by.unwrap()
+        previous.get(id).unwrap().unwrap().reverted_by.unwrap()
     };
-    let first = restore();
+    let first = restore(&id);
+    assert_eq!(std::fs::read(&file).unwrap(), original);
     // Replay a crash after the exchange but before the final status write.
     previous
         .conn
         .execute("UPDATE events SET status='pending' WHERE id=?1", [&first])
         .unwrap();
-    let retry = restore();
+    let retry = restore(&id);
+    assert_eq!(std::fs::read(&file).unwrap(), original);
     assert_eq!(
         previous.get(&retry).unwrap().unwrap().backup_dir,
         Some(format!("backups/{first}"))
     );
+
+    let name = "older-removal";
+    write_manual_universal_skill(&home, name);
+    mark_skills_sh(&home, name);
+    let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+    let link = home.join(CLAUDE_ROOT_RELATIVE).join(name);
+    std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&folder, &link).unwrap();
+    let rt = runtime_with_fake_spawner(&home, &skill_studio_host::default_data_root(&home));
+    let removal = ops::remove(
+        &rt,
+        &ctx(),
+        &skill_studio_core::dto::RemoveRequest {
+            deployment_id: resolve_universal_deployment_id(&rt, name),
+        },
+    )
+    .unwrap()
+    .event_id
+    .0;
+    let first = restore(&removal);
+    previous
+        .conn
+        .execute("UPDATE events SET status='pending' WHERE id=?1", [&first])
+        .unwrap();
+    let retry = restore(&removal);
+    assert_eq!(std::fs::read_link(&link).unwrap(), folder);
+    assert!(folder.join("SKILL.md").exists() && lock_has_skill(&home, name));
+    restore(&retry);
+    assert!(!folder.exists() && !link.is_symlink() && !lock_has_skill(&home, name));
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the
