@@ -4873,12 +4873,29 @@ fn outdated_body(
         plugin_lookup,
     );
     ctx.checkpoint()?;
-    let updated_elsewhere = updated_elsewhere(rt, &inventory, &targets, &found);
+    let mut updated_elsewhere = updated_elsewhere(rt, &inventory, &targets, &found);
     let mut result: BTreeMap<_, _> = found
         .into_iter()
         .map(|(name, (_, record))| (name, record))
         .collect();
     let together = updated_together(rt, &inventory, &result);
+    // A dotagents update also refreshes these, so it stops when one is marked.
+    let marked = |name: &String| {
+        let copies = inventory
+            .skills
+            .iter()
+            .filter(|skill| skill.name.0 == *name);
+        copies
+            .flat_map(|skill| &skill.deployments)
+            .any(|copy| copy.reported_source)
+    };
+    for (name, siblings) in &together {
+        if siblings.iter().any(marked) {
+            let why = crate::reported_sources::UPDATE_SKIPPED_TOGETHER;
+            let skipped = UpdatedElsewhere::Skipped(why);
+            updated_elsewhere.entry(name.clone()).or_insert(skipped);
+        }
+    }
     for entry in inventory.lock_only {
         result.entry(entry.name.0).or_insert_with(|| {
             use crate::skill_update_check::{Currency, OutdatedRecord};

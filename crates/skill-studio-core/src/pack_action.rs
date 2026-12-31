@@ -356,10 +356,18 @@ fn pack_update_with_limit(
         let only_newer = req.all && !req.overwrite_edits;
         let sources = rt.pack_remote.as_deref().map(|remote| {
             if only_newer {
-                pack::Sources::Updates(remote)
+                pack::Sources::Updates(remote, req.allow_reported_source)
             } else {
                 let skills = &req.skills;
-                pack::Sources::MovedPins(remote, pack::Asked { source, skills })
+                let listed = req.allow_reported_source;
+                pack::Sources::MovedPins(
+                    remote,
+                    pack::Asked {
+                        source,
+                        skills,
+                        listed,
+                    },
+                )
             }
         });
         let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
@@ -429,7 +437,6 @@ fn pack_update_with_limit(
                     .then(|| listed_reason(&inventory, skill, replaced.as_ref()))
                     .flatten();
                 if let (Some((own, _)), false) = (&listed, req.all) {
-                    // Asked for by name: nothing is updated, as for `add`.
                     let mut refused = crate::reported_sources::update_refused(*own);
                     if let Some(path) = &skill.path {
                         refused = refused.at(path);

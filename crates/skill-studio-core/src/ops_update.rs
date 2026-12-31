@@ -143,6 +143,10 @@ struct DotagentsPlan {
     dir: PathBuf,
     /// Named entries and locked wildcard members that the same install refreshes.
     declared: Vec<String>,
+    /// The name of a `[[skills]]` row whose source is reported for malware.
+    /// The install fetches every row's source, also one added since the last
+    /// install, which `agents.lock` does not have yet.
+    declares_listed: Option<String>,
     /// Shared folders that a park or split deliberately removed.
     folders_to_keep_absent: Vec<PathBuf>,
     /// `agents.toml` as read, written back when the install fails.
@@ -206,6 +210,18 @@ fn plan_dotagents_update(
         .filter_map(|row| row.get("name").and_then(toml_edit::Item::as_str))
         .map(str::to_string)
         .collect();
+    let rows = doc
+        .get("skills")
+        .and_then(toml_edit::Item::as_array_of_tables);
+    let listed = |row: &&toml_edit::Table| {
+        let source = row.get("source").and_then(toml_edit::Item::as_str);
+        source.is_some_and(crate::reported_sources::reported)
+    };
+    let declares_listed = rows
+        .into_iter()
+        .flatten()
+        .find(listed)
+        .and_then(|row| row.get("name")?.as_str().map(str::to_string));
     if declared.iter().any(|name| name == "*") {
         declared.retain(|name| name != "*");
         let wildcard_skills = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?
@@ -253,6 +269,7 @@ fn plan_dotagents_update(
         lock: crate::ports::resolve_config_link(fs, &dir.join("agents.lock"))?,
         dir,
         declared,
+        declares_listed,
         folders_to_keep_absent: Vec::new(),
         files_when_listed: read_dotagents_files(rt, &req.scope),
         original_config: text,
@@ -1475,14 +1492,16 @@ fn prepare_update(
         InstallMethod::Copy | InstallMethod::SkillsSh => None,
     };
     if let (Some(plan), false) = (&dotagents, req.allow_reported_source) {
-        // One `dotagents install` also fetches every other declared skill.
+        // One `dotagents install` fetches every declared source and
+        // refreshes every locked skill.
         let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &plan.dir);
-        let listed = ledger.into_iter().flatten().find(|entry| {
+        let locked = ledger.into_iter().flatten().find(|entry| {
             entry.name != req.skill.0 && crate::reported_sources::reported(&entry.source)
         });
-        if let Some(entry) = listed {
-            let folder = universal_root.join(entry.name);
-            return Err(crate::reported_sources::update_refused(false).at(&folder));
+        let listed = plan.declares_listed.clone();
+        if let Some(name) = listed.or(locked.map(|entry| entry.name)) {
+            let own = name == req.skill.0;
+            return Err(crate::reported_sources::update_refused(own).at(&plan.config));
         }
     }
     if let Some(plan) = &dotagents {

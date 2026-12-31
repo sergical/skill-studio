@@ -106,6 +106,10 @@ pub(crate) fn marked(inventory: &Inventory, skill: &str, scope: &RootScope) -> b
         .any(|copy| copy.reported_source)
 }
 
+/// Why `outdated` leaves a dotagents skill out of its update command: one
+/// `dotagents install` refreshes every skill of its `agents.toml`.
+pub const UPDATE_SKIPPED_TOGETHER: &str = "dotagents updates all its skills at once, and one of them is from a source on the list of sources reported for malware";
+
 /// The answer of an update that the list stopped: of the skill itself
 /// (`own`), or of a dotagents skill whose install also refreshes one from a
 /// source on the list. Like [`refuse_reported`], it names neither the source
@@ -114,9 +118,9 @@ pub(crate) fn update_refused(own: bool) -> CoreError {
     CoreError::new(
         ErrorCode::ReportedSource,
         if own {
-            "This skill's source is on the list of sources reported for malware, so nothing was updated."
+            "This skill's source is on the list of sources reported for malware, so nothing was updated.".to_string()
         } else {
-            "dotagents updates all its skills at once, and one of them is from a source on the list of sources reported for malware, so nothing was updated."
+            format!("{UPDATE_SKIPPED_TOGETHER}, so nothing was updated.")
         },
     )
 }
