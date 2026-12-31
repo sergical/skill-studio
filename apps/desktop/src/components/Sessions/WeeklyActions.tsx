@@ -1,13 +1,15 @@
 import { useState } from "react";
-import { agentDisplayName } from "@skill-studio/lib";
+import { agentDisplayName, agentIdFromDeploymentLabel } from "@skill-studio/lib";
 import { Button } from "@skill-studio/ui";
 import { useAppStore } from "../../store/appStore";
 import { PageSection } from "../Shell/PageSection";
-import type { SessionActionReport } from "@skill-studio/lib";
+import { SelectControl } from "../ui/SelectControl";
+import type { PluginInfo, SessionActionReport } from "@skill-studio/lib";
 
 interface WeeklyActionsProps {
   harness: string;
   sessions: number;
+  skill?: { name: string; project: string | null; agents: string[]; plugins: PluginInfo[] };
 }
 
 const OUTCOME = {
@@ -64,12 +66,22 @@ function Attempts({ attempts }: Pick<SessionActionReport, "attempts">) {
   );
 }
 
+function countNote(report: SessionActionReport, hasRows: boolean, singleSkill: boolean) {
+  if (!report.confirmed && !report.pushes.confirmed) return "No PRs or pushes were confirmed.";
+  if (!hasRows) return "No skill use recorded before a confirmed action.";
+  const basis = singleSkill
+    ? "Counts match the recorded skill name across copies."
+    : "Each skill counts once per confirmed action.";
+  return `${basis} Earlier use doesn’t show whether the agent followed the skill.`;
+}
+
 interface ActionResultsProps {
   report: SessionActionReport;
   harness: string;
+  skill?: WeeklyActionsProps["skill"];
 }
 
-function ActionResults({ report, harness }: ActionResultsProps) {
+function ActionResults({ report, harness, skill }: ActionResultsProps) {
   const [limit, setLimit] = useState(10);
   const [expanded, setExpanded] = useState(false);
   const { attempts, history_days, limit_per_agent, pushes } = report;
@@ -77,7 +89,19 @@ function ActionResults({ report, harness }: ActionResultsProps) {
   const undated = report.window?.undated ?? 0;
   const prs = new Map(Object.entries(report.confirmed_by_skill));
   const updates = new Map(Object.entries(pushes.confirmed_by_skill));
-  const names = new Set([...prs.keys(), ...updates.keys()]);
+  // One action can mention both names. Keep the reader’s rows separate to avoid counting it twice.
+  const names = new Set<string>();
+  if (skill) {
+    for (const plugin of skill.plugins) {
+      if (agentIdFromDeploymentLabel(plugin.harness) !== harness) continue;
+      const qualified = `${plugin.name}:${skill.name}`;
+      if (prs.has(qualified) || updates.has(qualified)) names.add(qualified);
+    }
+    if (!names.size || prs.has(skill.name) || updates.has(skill.name)) names.add(skill.name);
+  } else {
+    for (const name of prs.keys()) names.add(name);
+    for (const name of updates.keys()) names.add(name);
+  }
   const rows = [...names]
     .map((name) => ({ name, prs: prs.get(name) ?? 0, pushes: updates.get(name) ?? 0 }))
     .sort((a, b) => b.prs - a.prs || b.pushes - a.pushes);
@@ -85,8 +109,9 @@ function ActionResults({ report, harness }: ActionResultsProps) {
   return (
     <div className="flex flex-col gap-3 text-small">
       <p className="text-text-secondary">
-        Read {read} local {agentDisplayName(harness)} {read === 1 ? "session" : "sessions"} from the
-        newest {limit_per_agent} updated in {history_days} days. {report.coverage}
+        Read {read} local {agentDisplayName(harness)} {read === 1 ? "session" : "sessions"}{" "}
+        {skill && (skill.project ? "in this project " : "across all projects ")}from the newest{" "}
+        {limit_per_agent} updated in {history_days} days. {report.coverage}
         {undated > 0 && ` Skipped ${undated} undated ${undated === 1 ? "attempt" : "attempts"}.`}
       </p>
       {read === 0 ? (
@@ -131,24 +156,23 @@ function ActionResults({ report, harness }: ActionResultsProps) {
               Show more skills ({limit} of {rows.length})
             </Button>
           )}
-          <p className="text-text-secondary">
-            {rows.length === 0
-              ? "No skill use recorded before a confirmed action."
-              : "Each skill counts once per confirmed action. Earlier use doesn’t show whether the agent followed the skill."}
-          </p>
-          <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
-            <summary className="cursor-pointer font-medium">
-              Attempts by session · {attempts.length}
-            </summary>
-            {expanded && <Attempts attempts={attempts} />}
-          </details>
+          <p className="text-text-secondary">{countNote(report, rows.length > 0, !!skill)}</p>
+          {!skill && (
+            <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
+              <summary className="cursor-pointer font-medium">
+                Attempts by session · {attempts.length}
+              </summary>
+              {expanded && <Attempts attempts={attempts} />}
+            </details>
+          )}
         </>
       )}
     </div>
   );
 }
 
-export function WeeklyActions({ harness, sessions }: WeeklyActionsProps) {
+export function WeeklyActions({ harness: initial, sessions, skill }: WeeklyActionsProps) {
+  const [harness, setHarness] = useState(initial);
   const [report, setReport] = useState<SessionActionReport>();
   const [reading, setReading] = useState(false);
   const readActions = useAppStore((s) => s.readSessionActions);
@@ -157,7 +181,7 @@ export function WeeklyActions({ harness, sessions }: WeeklyActionsProps) {
     setReading(true);
     setReport(undefined);
     try {
-      setReport(await readActions(harness, { project_path: null, sessions }));
+      setReport(await readActions(harness, { project_path: skill?.project ?? null, sessions }));
     } catch {
       addToast({ type: "error", title: "Couldn’t check local sessions" });
     }
@@ -168,16 +192,32 @@ export function WeeklyActions({ harness, sessions }: WeeklyActionsProps) {
     <PageSection
       title="PRs and pushes in the last 7 days"
       meta={
-        <Button variant="outline" size="sm" disabled={reading} onClick={check}>
-          {reading ? "Checking…" : report ? "Check again" : "Check local sessions"}
-        </Button>
+        <>
+          {skill && skill.agents.length > 1 && (
+            <SelectControl
+              ariaLabel="Agent for PRs and pushes"
+              value={harness}
+              items={skill.agents.map((value) => ({ value, label: agentDisplayName(value) }))}
+              disabled={reading}
+              onValueChange={(value) => {
+                setHarness(value);
+                setReport(undefined);
+              }}
+            />
+          )}
+          <Button variant="outline" size="sm" disabled={reading} onClick={check}>
+            {reading ? "Checking…" : report ? "Check again" : "Check local sessions"}
+          </Button>
+        </>
       }
     >
       {report ? (
-        <ActionResults report={report} harness={harness} />
+        <ActionResults report={report} harness={harness} skill={skill} />
       ) : (
         <p className="text-small text-text-secondary">
-          See which skills {agentDisplayName(harness)} used before opening a PR or pushing changes.
+          {skill
+            ? `See how often ${agentDisplayName(harness)} used this skill before opening a PR or pushing changes ${skill.project ? "in this project" : "across all projects"}.`
+            : `See which skills ${agentDisplayName(harness)} used before opening a PR or pushing changes.`}
         </p>
       )}
     </PageSection>
