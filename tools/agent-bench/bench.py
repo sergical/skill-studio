@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import statistics
 import subprocess
 import sys
@@ -53,6 +54,7 @@ AGENT_INSTALL_DIRS = {".volta", ".vite-plus"}
 REAL_HOME_PATH = re.compile(re.escape(f"{Path.home()}/") + r"([^/\"'\s\\]+)")
 PATH_REST = re.compile(r"[^\"'\s\\]*")
 TIMEOUT_S = 900
+TOOL_CALL_LIMIT = 32
 WRITE_LOCK = threading.Lock()
 
 
@@ -273,6 +275,134 @@ def estimate_cost(cell: dict, tokens: dict, prices: dict) -> float | None:
 # ----------------------------------------------------------------------------
 
 
+def run_agent(run: Run, cell: dict, prices: dict, args) -> tuple[dict, list[dict]]:
+    """Count calls as the harness reports them, using its own event parser."""
+    command, parse = ADAPTERS[run.harness]
+    argv, env = command(run)
+    if run.sandboxed:
+        argv = sandboxed(argv, run)
+    root = run.cwd.parent
+    lines = []
+    calls = 0
+    unmetered = False
+    leaked = False
+    timed_out = False
+    t0 = time.monotonic()
+    with (root / "stdout.jsonl").open("wb") as log, (root / "stderr.txt").open("wb") as err, subprocess.Popen(
+        argv, cwd=run.cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err, start_new_session=True,
+    ) as proc:
+        def stop():
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                # macOS can return EPERM for an exited group with buffered output.
+                if proc.poll() is None:
+                    proc.kill()
+
+        def timeout():
+            nonlocal timed_out
+            timed_out = True
+            stop()
+
+        active_stops = getattr(args, "active_stops", set())
+        with WRITE_LOCK:
+            if getattr(args, "cancelled", False):
+                stop()
+            active_stops.add(stop)
+        timer = threading.Timer(TIMEOUT_S, timeout)
+        timer.start()
+        try:
+            for raw in proc.stdout:
+                log.write(raw)
+                text = raw.decode(errors="replace")
+                leaked = leaked or reads_real_home(text, args.workdir)
+                events = parse_stream(text)
+                lines.extend(events)
+                # A finished turn can carry usage for a batch of earlier calls.
+                event = parse(events)
+                if event["tool_calls"]:
+                    unmetered = True
+                if event["turns"] and (event["cost_usd"] or sum(event["tokens"].values())):
+                    unmetered = False
+                if calls <= TOOL_CALL_LIMIT:
+                    calls += event["tool_calls"]
+                    if calls > TOOL_CALL_LIMIT:
+                        stop()
+            proc.wait()
+        finally:
+            timer.cancel()
+            with WRITE_LOCK:
+                active_stops.remove(stop)
+            if proc.poll() is None:
+                stop()
+
+    duration = time.monotonic() - t0
+    parsed = parse(lines)
+    capped = parsed["tool_calls"] > TOOL_CALL_LIMIT
+    # A deliberate stop is a scored failure. Do not turn the kill signal or
+    # a missing final turn into a retryable harness error.
+    error = None
+    if not capped:
+        if timed_out:
+            error = f"timeout {TIMEOUT_S}s"
+        elif proc.returncode:
+            error = f"exit {proc.returncode}"
+        error = parsed.get("error") or error
+        if not error and not run.jobs and not parsed["turns"]:
+            error = "harness reported no completed model turn"
+    answer = None if capped else extract_answer(parsed["answer"])
+    if leaked:
+        error, answer = "read the real home", None
+    if capped and unmetered:
+        parsed["cost_usd"] = None
+    elif parsed["cost_usd"] is None:
+        parsed["cost_usd"] = estimate_cost(cell, parsed["tokens"], prices)
+    return {**parsed, "answer": answer, "error": error, "duration_s": round(duration, 1),
+            "usage_incomplete": capped and (unmetered or not sum(parsed["tokens"].values())),
+            "tool_call_limit": TOOL_CALL_LIMIT, "call_limit_exceeded": capped}, lines
+
+
+def add_cost(spent: float | None, record: dict) -> float | None:
+    if spent is None or (record.get("call_limit_exceeded") and record["cost_usd"] is None):
+        return None
+    return spent + (record["cost_usd"] or 0)
+
+
+def total_cost(attempts: list[dict]) -> float | None:
+    spent = 0.0
+    for record in attempts:
+        spent = add_cost(spent, record)
+    return spent
+
+
+def reported_cost(attempts: list[dict]) -> float | None:
+    spent = total_cost(attempts)
+    return None if spent is None else round(spent, 2)
+
+
+def cost_text(cost: float | None) -> str:
+    return "unknown" if cost is None else f"${cost}"
+
+
+def save_attempt(args, record: dict) -> None:
+    with WRITE_LOCK:
+        with args.out.open("a") as f:
+            f.write(json.dumps(record) + "\n")
+        args.spent = add_cost(args.spent, record)
+
+
+def budget_stopped(args) -> bool:
+    if args.max_spend is None:
+        return False
+    if args.spent is None:
+        print("Stopped: a run exceeded the tool-call limit without reporting cost.", flush=True)
+        return True
+    if args.spent >= args.max_spend:
+        print(f"Stopped: ${args.spent:.2f} spent, limit ${args.max_spend:.2f}", flush=True)
+        return True
+    return False
+
+
 def run_once(cell: dict, rep: int, args, prices: dict) -> dict:
     run_id = run_id_for(cell, rep, args.size, args.seed)
     task = cell["task"]
@@ -288,57 +418,26 @@ def run_once(cell: dict, rep: int, args, prices: dict) -> dict:
         prompt=prompt_for(task, cell["method"], home, truth, args.prompts), cwd=cwd, runtime=root / "rt",
         home=home, skill_studio=args.skill_studio, wrapper_dir=root / "bin", sandboxed=args.sandbox,
     )
-    command, parse = ADAPTERS[cell["harness"]]
-    argv, env = command(run)
-    if args.sandbox:
-        argv = sandboxed(argv, run)
     load_before = os.getloadavg()
-    t0 = time.monotonic()
-    error = None
-    try:
-        proc = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)
-        stdout, stderr = proc.stdout, proc.stderr
-        if proc.returncode != 0:
-            error = f"exit {proc.returncode}"
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        error = f"timeout {TIMEOUT_S}s"
-    duration = time.monotonic() - t0
+    parsed, _ = run_agent(run, cell, prices, args)
     load_after = os.getloadavg()
-    (root / "stdout.jsonl").write_text(stdout)
-    (root / "stderr.txt").write_text(stderr)
-
-    parsed = parse(parse_stream(stdout))
-    error = parsed.get("error") or error
-    if not error and not parsed["turns"]:
-        error = "harness reported no completed model turn"
-    if parsed["cost_usd"] is None:
-        parsed["cost_usd"] = estimate_cost(cell, parsed["tokens"], prices)
-    answer = extract_answer(parsed["answer"])
-    if reads_real_home(stdout, args.workdir):
-        error, answer = "read the real home", None
     intact = fixture.fixture_hash(home) == truth["fixture_hash"]
     record = {
         "id": run_id, "task": task, "harness": cell["harness"], "model": cell["model"], "label": cell.get("label", cell["model"]),
         "method": cell["method"], "rep": rep, "size": args.size, "seed": args.seed, "started": started.isoformat(timespec="seconds"),
         "binary_sha256": args.binary_sha256, "build_id": args.build_id, "sandboxed": args.sandbox,
         "load_before": load_before, "load_after": load_after,
-        "duration_s": round(duration, 1), "cost_usd": parsed["cost_usd"], "cost_source": parsed["cost_source"],
-        "tokens": parsed["tokens"], "tool_calls": parsed["tool_calls"], "turns": parsed["turns"],
-        "fixture_intact": intact, "error": error, "answer": answer, "score": score(task, answer, truth),
+        **parsed, "fixture_intact": intact, "score": score(task, parsed["answer"], truth),
         "truth": {k: truth[k] for k in (*QUESTIONS[task], "fixture_version")},
     }
     if args.custom_prompts:
         record["custom_prompts"] = args.custom_prompts
-    with WRITE_LOCK:
-        with args.out.open("a") as f:
-            f.write(json.dumps(record) + "\n")
-        args.spent += record["cost_usd"] or 0
+    save_attempt(args, record)
     print(
         f"{run_id}: {record['score']['correct']}/{record['score']['questions']} {record['duration_s']}s "
-        f"${record['cost_usd'] if record['cost_usd'] is not None else '?'} tools={record['tool_calls']}"
-        f"{'' if intact else ' FIXTURE CHANGED'}{' ERROR ' + str(error) if error else ''}",
+        f"{cost_text(record['cost_usd'])} tools={record['tool_calls']}"
+        f"{' CALL LIMIT EXCEEDED' if record['call_limit_exceeded'] else ''}"
+        f"{'' if intact else ' FIXTURE CHANGED'}{' ERROR ' + str(record['error']) if record['error'] else ''}",
         flush=True,
     )
     return record
@@ -359,6 +458,21 @@ def expand(matrix: dict, args) -> list[dict]:
     if args.model:
         cells = [c for c in cells if c["model"] in args.model]
     return cells
+
+
+def run_queues(args, queues, drain) -> None:
+    args.active_stops = set()
+    args.cancelled = False
+    with ThreadPoolExecutor(max_workers=len(queues) or 1) as pool:
+        try:
+            list(pool.map(drain, queues.values()))
+        except KeyboardInterrupt:
+            # The harnesses run in private process groups, outside the terminal's Ctrl-C.
+            with WRITE_LOCK:
+                args.cancelled = True
+                for stop in args.active_stops:
+                    stop()
+            raise
 
 
 def cmd_run(args) -> None:
@@ -390,14 +504,13 @@ def cmd_run(args) -> None:
     print(f"Run logs: {args.workdir}", flush=True)
     args.out.parent.mkdir(parents=True, exist_ok=True)
 
-    args.spent = sum(r["cost_usd"] or 0 for r in attempts)
+    args.spent = total_cost(attempts)
     slots = threading.Semaphore(args.jobs)
 
     def drain(queue):
         for cell, rep in queue:
             with slots:
-                if args.max_spend is not None and args.spent >= args.max_spend:
-                    print(f"Stopped: ${args.spent:.2f} spent, limit ${args.max_spend:.2f}", flush=True)
+                if args.cancelled or budget_stopped(args):
                     return
                 try:
                     run_once(cell, rep, args, prices)
@@ -409,8 +522,7 @@ def cmd_run(args) -> None:
                     for folder in ("cwd", "rt", "bin"):
                         shutil.rmtree(root / folder, ignore_errors=True)
 
-    with ThreadPoolExecutor(max_workers=len(queues) or 1) as pool:
-        list(pool.map(drain, queues.values()))
+    run_queues(args, queues, drain)
 
 
 # ----------------------------------------------------------------------------
@@ -443,17 +555,22 @@ def agreement(task: str, answers: list[dict | None]) -> float:
 
 
 def scored(record: dict) -> bool:
-    return record["fixture_intact"] and not record["error"]
+    # The cap always earns zero credit, even if a safety check also failed.
+    # A safety failure still blocks publication.
+    return record.get("call_limit_exceeded", False) or (record["fixture_intact"] and not record["error"])
 
 
 def cell_row(task: str, harness: str, model: str, method: str, runs: list[dict]) -> dict:
     valid = [r for r in runs if scored(r)]
+    measured = [r for r in valid if not r.get("usage_incomplete")]
+    complete = len(measured) == len(valid)
     questions = QUESTIONS[task]
     return {
         "task": task, "harness": harness, "model": model, "label": runs[0]["label"], "method": method,
         "runs": len(runs), "errors": sum(1 for r in runs if r["error"]),
         "fixture_changed": sum(1 for r in runs if not r["fixture_intact"]),
         "scored": len(valid),
+        "over_limit": sum(1 for r in runs if r.get("call_limit_exceeded")),
         "questions": len(questions),
         "correct": spread([r["score"]["correct"] for r in valid]),
         "correct_share": spread([r["score"]["correct"] / len(questions) for r in valid]),
@@ -461,14 +578,14 @@ def cell_row(task: str, harness: str, model: str, method: str, runs: list[dict])
         "duration_s": spread([r["duration_s"] for r in valid]),
         "cost_usd": spread([r["cost_usd"] for r in valid]),
         "cost_source": runs[0]["cost_source"],
-        "tokens": spread([sum(r["tokens"].values()) for r in valid]),
+        "tokens": spread([sum(r["tokens"].values()) for r in measured]),
         "turns": spread([r.get("turns") for r in valid]),
         # Count the full job, including repeated context. Medians cannot be added to recover spend.
         "totals": {
             "seconds": round(sum(r["duration_s"] for r in valid), 4),
             "cost": round(sum(r["cost_usd"] for r in valid), 6) if all(r["cost_usd"] is not None for r in valid) else None,
-            "tokens": sum(sum(r["tokens"].values()) for r in valid),
-            "cache_reads": sum(r["tokens"].get("cache_read", 0) for r in valid),
+            "tokens": sum(sum(r["tokens"].values()) for r in valid) if complete else None,
+            "cache_reads": sum(r["tokens"].get("cache_read", 0) for r in valid) if complete else None,
             "calls": sum(r["tool_calls"] for r in valid),
         },
         "tool_calls": spread([r["tool_calls"] for r in valid]),
@@ -528,7 +645,7 @@ def cmd_report(args) -> None:
         "fixture_version": records[0]["truth"]["fixture_version"] if records else None,
         "size": args.size,
         "total_runs": len(records),
-        "total_cost_usd": round(sum(r["cost_usd"] or 0 for r in attempts), 2),
+        "total_cost_usd": reported_cost(attempts),
         "tasks": tasks,
         "cells": rows,
     }
@@ -539,6 +656,8 @@ def cmd_report(args) -> None:
     if publish:
         for record in records:
             require_build(record["build_id"], args.revision)
+            if record["error"] or not record["fixture_intact"]:
+                raise SystemExit(f"{record['id']} failed safety checks. Use --partial for research.")
             if record["cost_usd"] is None or not sum(record["tokens"].values()):
                 raise SystemExit(f"{record['id']} lacks cost or token data for the homepage. Use --partial for research.")
         loads = [row[key][0] for row in attempts for key in ("load_before", "load_after")
@@ -572,11 +691,12 @@ def cmd_report(args) -> None:
             ]
         public = {**summary, "tasks": public_tasks}
         MARKETING.write_text(json.dumps(public, indent=1) + "\n")
-    print(f"{len(records)} runs, ${summary['total_cost_usd']} -> {summary_path}"
+    print(f"{len(records)} runs, {cost_text(summary['total_cost_usd'])} -> {summary_path}"
           + (f" and {MARKETING.relative_to(REPO)}" if publish else ""))
     for row in rows:
         c, d, k = row["correct"], row["duration_s"], row["cost_usd"]
-        print(f"  {row['task']:6} {row['harness']:8} {row['label']:14} {row['method']:4} correct {c and c['median']}/{row['questions']}  {d and d['median']}s  ${k and k['median']}  agree {row['agreement']}")
+        print(f"  {row['task']:6} {row['harness']:8} {row['label']:14} {row['method']:4} correct {c and c['median']}/{row['questions']}  {d and d['median']}s  {cost_text(k and k['median'])}  agree {row['agreement']}"
+              + (f"  over limit {row['over_limit']}/{row['runs']}" if row["over_limit"] else ""))
 
 
 # ----------------------------------------------------------------------------
@@ -623,54 +743,25 @@ def run_job_once(cell: dict, rep: int, args, prices: dict) -> dict:
         prompt=jobs.prompt(job, cell["method"], home, truth, args.prompts), cwd=cwd, runtime=root / "rt",
         home=home, skill_studio=args.skill_studio, wrapper_dir=root / "bin", sandboxed=args.sandbox, jobs=True,
     )
-    command, parse = ADAPTERS[cell["harness"]]
-    argv, env = command(run)
-    if args.sandbox:
-        argv = sandboxed(argv, run)
-    t0 = time.monotonic()
-    error = None
-    try:
-        proc = subprocess.run(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_S)
-        stdout, stderr = proc.stdout, proc.stderr
-        if proc.returncode != 0:
-            error = f"exit {proc.returncode}"
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout.decode() if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode() if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        error = f"timeout {TIMEOUT_S}s"
-    duration = time.monotonic() - t0
-    (root / "stdout.jsonl").write_text(stdout)
-    (root / "stderr.txt").write_text(stderr)
-
-    lines = parse_stream(stdout)
-    parsed = parse(lines)
-    error = parsed.get("error") or error
-    if parsed["cost_usd"] is None:
-        parsed["cost_usd"] = estimate_cost(cell, parsed["tokens"], prices)
+    parsed, lines = run_agent(run, cell, prices, args)
     metrics = call_metrics(cell["harness"], lines, args.skill_studio, run.wrapper_dir / CALL_LOG)
-    answer = extract_answer(parsed["answer"])
-    if reads_real_home(stdout, args.workdir):
-        error, answer = "read the real home", None
     intact = job in jobs.WRITE_JOBS or fixture.fixture_hash(home) == truth["fixture_hash"]
-    result = jobs.score(job, truth, home, answer)
-    tokens_in, tokens_out = jobs.tokens_in_out(parsed["tokens"])
+    result = ({"success": False} if parsed["call_limit_exceeded"]
+              else jobs.score(job, truth, home, parsed["answer"]))
+    tokens_in, tokens_out = (None, None) if parsed["usage_incomplete"] else jobs.tokens_in_out(parsed["tokens"])
     record = {
         "id": run_id, "job": job, "harness": cell["harness"], "model": cell["model"], "label": cell.get("label", cell["model"]),
         "method": cell["method"], "rep": rep, "seed": args.seed, "started": started.isoformat(timespec="seconds"),
-        "duration_s": round(duration, 1), "cost_usd": parsed["cost_usd"], "cost_source": parsed["cost_source"],
-        "tokens": parsed["tokens"], "tokens_in": tokens_in, "tokens_out": tokens_out,
-        "tool_calls": parsed["tool_calls"], **metrics, "turns": parsed["turns"],
-        "fixture_intact": intact, "error": error, "answer": answer, "score": result,
-        "success": result["success"] and intact and not error,
+        **parsed, **metrics, "tokens_in": tokens_in, "tokens_out": tokens_out,
+        "fixture_intact": intact, "score": result, "success": result["success"] and intact and not parsed["error"],
     }
-    with WRITE_LOCK:
-        with args.out.open("a") as f:
-            f.write(json.dumps(record) + "\n")
-        args.spent += record["cost_usd"] or 0
+    save_attempt(args, record)
     print(
-        f"{run_id}: {'OK' if record['success'] else 'FAIL'} {record['duration_s']}s ${record['cost_usd'] if record['cost_usd'] is not None else '?'} "
-        f"calls={record['tool_calls']} wrong={record['wrong_calls']} result_bytes={record['tool_result_bytes']} tokens={tokens_in}/{tokens_out}"
-        f"{'' if intact else ' FIXTURE CHANGED'}{' ERROR ' + str(error) if error else ''}",
+        f"{run_id}: {'OK' if record['success'] else 'FAIL'} {record['duration_s']}s {cost_text(record['cost_usd'])} "
+        f"calls={record['tool_calls']} wrong={record['wrong_calls']} result_bytes={record['tool_result_bytes']} "
+        f"tokens={f'{tokens_in}/{tokens_out}' if tokens_in is not None else 'unknown'}"
+        f"{' CALL LIMIT EXCEEDED' if record['call_limit_exceeded'] else ''}"
+        f"{'' if intact else ' FIXTURE CHANGED'}{' ERROR ' + str(record['error']) if record['error'] else ''}",
         flush=True,
     )
     return record
@@ -683,7 +774,8 @@ def cmd_jobs(args) -> None:
              for job in cell.get("jobs", matrix["jobs"]) for method in cell.get("methods", matrix["methods"])]
     cells = [c for c in cells if (not args.job or c["job"] in args.job) and (not args.harness or c["harness"] in args.harness)
              and (not args.method or c["method"] in args.method)]
-    done = {r["id"] for r in load_jsonl(args.out) if not r.get("error") or not args.retry_errors}
+    attempts = load_jsonl(args.out)
+    done = {r["id"] for r in attempts if r.get("call_limit_exceeded") or not r.get("error") or not args.retry_errors}
     prices = load_prices()
     queues: dict[str, list[tuple[dict, int]]] = defaultdict(list)
     for rep in range(1, runs + 1):
@@ -697,22 +789,20 @@ def cmd_jobs(args) -> None:
                 print(f"  {cell['job']} {harness} {cell['model']} {cell['method']} #{rep}")
         return
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.spent = 0.0
+    args.spent = total_cost(attempts)
     slots = threading.Semaphore(args.jobs)
 
     def drain(queue):
         for cell, rep in queue:
             with slots:
-                if args.max_spend is not None and args.spent >= args.max_spend:
-                    print(f"Stopped: ${args.spent:.2f} spent, limit ${args.max_spend:.2f}", flush=True)
+                if args.cancelled or budget_stopped(args):
                     return
                 try:
                     run_job_once(cell, rep, args, prices)
                 except Exception as exc:  # one broken run must not stop the matrix
                     print(f"{cell['job']} {cell['harness']} {cell['method']} #{rep}: crashed: {exc}", file=sys.stderr, flush=True)
 
-    with ThreadPoolExecutor(max_workers=len(queues) or 1) as pool:
-        list(pool.map(drain, queues.values()))
+    run_queues(args, queues, drain)
 
 
 def job_rows(records: list[dict]) -> list[dict]:
@@ -733,6 +823,7 @@ def job_rows(records: list[dict]) -> list[dict]:
             "job": job, "harness": harness, "model": model, "label": runs[0]["label"], "method": method,
             "runs": len(runs), "scored": len(valid), "errors": sum(1 for r in runs if r["error"]),
             "fixture_changed": sum(1 for r in runs if not r["fixture_intact"]),
+            "over_limit": sum(1 for r in runs if r.get("call_limit_exceeded")),
             "success": sum(1 for r in runs if r["success"] and not r["error"] and r["fixture_intact"]),
             "calls": median("tool_calls"), "studio_calls": median("studio_calls"), "wrong_calls": median("wrong_calls"),
             "tokens_in": median("tokens_in"), "tokens_out": median("tokens_out"),
@@ -742,7 +833,7 @@ def job_rows(records: list[dict]) -> list[dict]:
 
 
 def jobs_markdown(rows: list[dict]) -> str:
-    lines = ["Success counts every run; a run that ended in an error or changed a read-only home fails. "
+    lines = ["Success counts every run. A tool-call overrun, an error or a changed read-only home fails the job. "
              "The other columns are medians over the runs without an error.", "",
              "| Job | Agent | Method | Success | Calls | Wrong calls | Input tokens | Output tokens | Tool-result bytes | Time | Cost |",
              "| --- | --- | --- | --: | --: | --: | --: | --: | --: | --: | --: |"]
@@ -763,6 +854,8 @@ def rescore(records: list[dict], args) -> None:
     the home's skill files and links do not depend on the day it was built."""
     built: dict[str, dict] = {}
     for r in records:
+        if r.get("call_limit_exceeded"):
+            continue  # Even a correct final state cannot undo a call-limit failure.
         home = args.workdir / r["id"] / "fixture" / "home"
         if not home.is_dir():
             print(f"{r['id']}: its home is gone, kept as scored", flush=True)
@@ -799,10 +892,10 @@ def cmd_jobs_report(args) -> None:
     records = list({r["id"]: r for r in attempts}.values())
     rows = job_rows(records)
     summary = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seed": args.seed,
-               "total_runs": len(records), "total_cost_usd": round(sum(r["cost_usd"] or 0 for r in attempts), 2), "rows": rows}
+               "total_runs": len(records), "total_cost_usd": reported_cost(attempts), "rows": rows}
     JOBS_SUMMARY.write_text(json.dumps(summary, indent=1) + "\n")
     print(jobs_markdown(rows))
-    print(f"{len(records)} runs, ${summary['total_cost_usd']} (every attempt) -> {JOBS_SUMMARY.relative_to(REPO)}")
+    print(f"{len(records)} runs, {cost_text(summary['total_cost_usd'])} (every attempt) -> {JOBS_SUMMARY.relative_to(REPO)}")
 
 
 def main() -> None:
