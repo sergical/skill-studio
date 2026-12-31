@@ -888,6 +888,16 @@ pub(crate) fn write_file_unjournaled(
     bytes: &[u8],
     expected: &ReadStamp,
 ) -> Result<(), FsOpsError> {
+    write_file_unjournaled_with_create_mode(root, name, bytes, expected, 0o644)
+}
+
+pub(crate) fn write_file_unjournaled_with_create_mode(
+    root: &Root,
+    name: &Path,
+    bytes: &[u8],
+    expected: &ReadStamp,
+    create_mode: u32,
+) -> Result<(), FsOpsError> {
     root.revalidate()?;
     let target = root.confine(name)?;
     let facts = match root.fs.symlink_metadata(&target) {
@@ -905,7 +915,7 @@ pub(crate) fn write_file_unjournaled(
         &target,
         &temporary,
         bytes,
-        mode.unwrap_or(0o644),
+        mode.unwrap_or(create_mode),
         facts.map(|facts| facts.kind),
         expected,
     )?;

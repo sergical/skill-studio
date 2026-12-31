@@ -251,6 +251,11 @@ recorded file and its backup before writing any of them. On retry each
 file must match either the recorded change or the bytes already restored.
 Redo uses the first attempt’s backup.
 
+A global listing limit needs the same editable personal settings file and
+the original pair of file hashes. A first save records that the file was
+absent. Undo removes it only if unchanged and Redo recreates it privately.
+A later save to either Claude limit counts as a change to their shared file.
+
 Activity can also undo and redo a global removal or update
 with known skill folders and a saved skills.sh lock entry or Skill Studio
 copy record. An update needs both versions of the entry, the Universal
@@ -262,7 +267,7 @@ Older removals saved only the global lock entry. Restore expects its slot
 to be empty and records the row for Redo. Redo of a removal moves each
 folder whole into the usual quarantine so an interruption cannot leave
 half a folder.
-An installer, a project selection, fork ownership or whole config files need
+An installer, a project selection, fork ownership or unverified config files need
 information the old history cannot verify, so those rows stay read-only.
 
 The app resolves the event ID itself, locks both history folders in host order,
