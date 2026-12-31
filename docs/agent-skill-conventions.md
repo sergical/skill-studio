@@ -473,10 +473,10 @@ has a known gap. An absent agent with no local history does not veto another
 agent's evidence. Unreadable inventory and dependency links still block parking
 across the library.
 
-CLI `usage --harness codex --project /absolute/project` and MCP
+CLI `usage --agent codex --project /absolute/project` and MCP
 `usage({"agent":"codex","project":"/absolute/project"})` select exact
-recorded values before counting. CLI `--project` can repeat to include several
-paths. Home shows the agents selected during setup. An unfiltered CLI or MCP
+recorded values before counting. In the text and `--json=full`, CLI `--project`
+can repeat to include several paths. Home shows the agents selected during setup. An unfiltered CLI or MCP
 report checks every agent with discovery enabled, including agents added
 after setup, because parking affects shared copies. Records with no project path
 do not match a project filter. Existing file-read deduplication still applies.

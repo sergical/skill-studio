@@ -76,9 +76,9 @@ with tempfile.TemporaryDirectory() as home:
     session.write_text("".join(json.dumps({**row, "timestamp": now}) + "\n" for row in records))
 
     def local_uses():
-        result = subprocess.check_output([sys.argv[1], "usage", "--harness", "pi", "--home", home, "--json"],
+        result = subprocess.check_output([sys.argv[1], "usage", "--agent", "pi", "--include-zero", "--home", home, "--json"],
                                          env={"HOME": home, "PATH": os.defpath, "SKILL_STUDIO_TELEMETRY": "0"})
-        return [(row["skill"], row["recent_uses"]) for row in json.loads(result)["data"]["rows"]]
+        return [(row["skill"], row["uses"]) for row in json.loads(result)["rows"]]
 
     assert local_uses() == [("served-check", 0)]
     with session.open("a") as out:

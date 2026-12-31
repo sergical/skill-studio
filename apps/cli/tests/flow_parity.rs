@@ -2018,31 +2018,20 @@ fn exercise(flow: &str, surface: Surface) {
                 format!("{{\"output\":\"{}\"}}\n{{\"active\":", "x".repeat(300_000)),
             )
             .unwrap();
-            let report = f.call(&["usage"], "skill_usage", "skill_usage", &json!({}));
-            let row = &report["data"]["rows"][0];
+            let report = f.raw(
+                &["usage", "--detail", "full"],
+                "usage",
+                "skill_usage",
+                &json!({"detail":"full"}),
+            );
+            assert!(report.get("error").is_none(), "{report}");
+            assert!(report.get("partial").is_none(), "{report}");
+            assert!(report.get("observations").is_none(), "{report}");
+            let row = &report["rows"][0];
             assert_eq!(row["skill"], "gamma", "{report}");
-            assert_eq!(row["recent_uses"], 1, "{report}");
-            assert!(row.get("sessions").is_none(), "{report}");
+            assert_eq!(row["uses"], 1, "{report}");
             assert_eq!(row["triggers"]["agent"], 1, "{report}");
-            assert_eq!(report["data"]["observations"], json!([]), "{report}");
-            if matches!(f.surface, Surface::Mcp) {
-                let usage = f.raw(
-                    &["usage"],
-                    "usage",
-                    "skill_usage",
-                    &json!({"detail":"full"}),
-                );
-                assert!(usage.get("partial").is_none(), "{usage}");
-                assert!(usage.get("observations").is_none(), "{usage}");
-                let skill = &usage["rows"][0];
-                assert_eq!(skill["skill"], row["skill"], "{usage}");
-                assert_eq!(skill["uses"], row["recent_uses"], "{usage}");
-                assert_eq!(
-                    skill["triggers"]["agent"], row["triggers"]["agent"],
-                    "{usage}"
-                );
-                assert!(skill.get("sessions").is_none(), "{usage}");
-            }
+            assert!(row.get("sessions").is_none(), "{report}");
         }
         // Claude Code uses `gamma`; Codex runs too, but its one-token skill
         // list leaves out `gamma` and the unused `delta`. `manual` is hidden by policy.
@@ -2084,10 +2073,7 @@ fn exercise(flow: &str, surface: Surface) {
                 "skill_usage",
                 &json!({"compare": true}),
             );
-            let rows = |answer: &Value| match f.surface {
-                Surface::Cli => answer["data"]["rows"].as_array().unwrap().clone(),
-                Surface::Mcp => answer["rows"].as_array().unwrap().clone(),
-            };
+            let rows = |answer: &Value| answer["rows"].as_array().unwrap().clone();
             let all = rows(&answer);
             let row = |name: &str| &all.iter().find(|r| r["skill"] == name).unwrap()["compare"];
             let gamma = row("gamma");
@@ -2114,7 +2100,7 @@ fn exercise(flow: &str, surface: Surface) {
                 &[
                     "usage",
                     "--compare",
-                    "--harness",
+                    "--agent",
                     "claude-code",
                     "--not-used-by",
                     "codex",
