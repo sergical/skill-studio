@@ -7390,12 +7390,7 @@ fn restore_event_body(
         .store
         .get(&req.event_id)?
         .ok_or_else(|| CoreError::missing_event(&req.event_id.0))?;
-    if current.is_some()
-        && matches!(
-            target.kind(),
-            Some(crate::events::EventKind::Park | crate::events::EventKind::Unpark)
-        )
-    {
+    if current.is_some() && crate::ops_undo_move::is_move(&target) {
         return previous_history::move_back(rt, ctx, req, &target, session);
     }
     if let Some(receipt) = completed_restore_receipt(session.store.as_ref(), &target)? {

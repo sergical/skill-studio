@@ -218,17 +218,21 @@ pub(crate) struct Replaced {
 
 /// What the change `id` replaced; `None` when the journal does not hold it
 /// any more.
-pub(crate) fn replaced(rt: &Runtime, id: &EventId) -> Option<Replaced> {
+pub(crate) fn replaced(rt: &Runtime, id: &EventId, file: &Path) -> Option<Replaced> {
     let journal = journal(rt);
     let id = PlanId(id.0.clone());
     let plan = journal.plan(&id).ok()?;
+    if plan.id != id || plan.status != PlanStatus::Done || plan.label != "agent_settings" {
+        return None;
+    }
     plan.steps.into_iter().find_map(|step| match step {
         PlanStep::WriteFile {
+            path,
             backup,
             written: Some(written),
             previous_link: None,
             ..
-        } => Some(Replaced {
+        } if path == file && backup.as_ref().is_none_or(|b| b.original == file) => Some(Replaced {
             before: match backup {
                 Some(entry) => Some(journal.read_backup(&id, &entry.relative).ok()?),
                 None => None,

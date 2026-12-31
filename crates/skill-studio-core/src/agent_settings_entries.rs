@@ -295,6 +295,28 @@ impl<'a> SettingsEntries<'a> {
         Ok(taken)
     }
 
+    /// History omits comments and other keys on a Codex row. Removing the
+    /// whole row is safe only while it still contains just the saved rule.
+    pub(crate) fn has_plain_codex_row(&self, added: &[Entry]) -> bool {
+        let (Settings::Toml(doc), [Entry::Row(rule)]) = (&self.settings, added) else {
+            return false;
+        };
+        let rows = doc
+            .get("skills")
+            .and_then(|skills| skills.get("config"))
+            .and_then(Item::as_array_of_tables);
+        let expected = rule.table();
+        rows.into_iter().flatten().any(|row| {
+            row.get("path").and_then(Item::as_str) == rule.path.as_deref()
+                && row.len() == expected.len()
+                && row.to_string() == expected.to_string()
+                && [row.decor().prefix(), row.decor().suffix()]
+                    .into_iter()
+                    .flatten()
+                    .all(|text| text.as_str().is_some_and(|s| s.trim().is_empty()))
+        })
+    }
+
     /// Fails when something else stands where the list of entries goes, such
     /// as one word for every skill: that is not a list without this entry.
     fn can_hold_list(&self) -> Result<(), &'static str> {

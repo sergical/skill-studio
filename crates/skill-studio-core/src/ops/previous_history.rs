@@ -721,12 +721,21 @@ pub(super) fn move_back(
     row: &EventRecord,
     mut session: crate::ports::MutationSession,
 ) -> Result<RestoreOutcome, CoreError> {
-    let changed = || {
-        CoreError::new(
-            ErrorCode::DriftConflict,
-            "The copy or its links changed. Refresh Activity before restoring this move.",
-        )
-    };
+    if !crate::ops_agent_switch::is_switch(row) {
+        check_folder_move(rt, ctx, row, &mut session)?;
+    }
+    let outcome = crate::ops_undo_move::restore_move(rt, ctx, req, Some(&mut session))?
+        .ok_or_else(move_changed)?;
+    session.finish(rt, ctx);
+    Ok(outcome)
+}
+
+fn check_folder_move(
+    rt: &Runtime,
+    ctx: &OpContext,
+    row: &EventRecord,
+    session: &mut crate::ports::MutationSession,
+) -> Result<(), CoreError> {
     session.fresh = super::scan_inner(
         rt,
         ctx,
@@ -736,17 +745,17 @@ pub(super) fn move_back(
         },
     )?;
     let parked = row.kind() == Some(EventKind::Park);
-    let path = Path::new(row.payload["to"].as_str().ok_or_else(changed)?);
+    let path = Path::new(row.payload["to"].as_str().ok_or_else(move_changed)?);
     let copy = crate::ops_undo_move::find_by_path(&session.fresh, &row.skill, path, parked)
-        .ok_or_else(changed)?;
+        .ok_or_else(move_changed)?;
     let fs = rt.ports.fs.as_ref();
     if !move_matches(rt, row) || copy.is_symlink || copy.plugin.is_some() {
-        return Err(changed());
+        return Err(move_changed());
     }
     if parked {
         let source = super::find_active_park_row(session.store.as_ref(), &row.skill, path, fs)?;
         if source.is_none_or(|source| source.id != row.id) {
-            return Err(changed());
+            return Err(move_changed());
         }
     } else {
         let skill = super::resolve_skill(&session.fresh, &copy.id)?;
@@ -756,15 +765,19 @@ pub(super) fn move_back(
             || links.iter().any(|path| !recorded.contains(path))
             || crate::ops_park_dotagents::plan_park(rt, copy, &row.skill)?.is_some()
             || super::park_destination(rt, copy, &row.skill)?.1
-                != Path::new(row.payload["from"].as_str().ok_or_else(changed)?)
+                != Path::new(row.payload["from"].as_str().ok_or_else(move_changed)?)
         {
-            return Err(changed());
+            return Err(move_changed());
         }
     }
-    let outcome = crate::ops_undo_move::restore_move(rt, ctx, req, Some(&mut session))?
-        .ok_or_else(changed)?;
-    session.finish(rt, ctx);
-    Ok(outcome)
+    Ok(())
+}
+
+fn move_changed() -> CoreError {
+    CoreError::new(
+        ErrorCode::DriftConflict,
+        "The skill changed. Refresh Activity before restoring it.",
+    )
 }
 
 /// Newest-first pages shared by the rows of one Activity request.
@@ -785,7 +798,7 @@ pub fn previous_history_refusal(
     current: Option<&dyn HistoryStore>,
     row: &EventRecord,
 ) -> Result<Option<&'static str>, CoreError> {
-    if matches!(row.kind(), Some(EventKind::Park | EventKind::Unpark)) {
+    if crate::ops_undo_move::is_move(row) {
         if row.status != EventStatus::Done {
             return Ok(Some(READ_ONLY));
         }
@@ -794,6 +807,13 @@ pub fn previous_history_refusal(
         }
         if let Some(reason) = newer_change(history, previous, current, row, None)? {
             return Ok(Some(reason));
+        }
+        if crate::ops_agent_switch::is_switch(row) {
+            return Ok(
+                (!crate::ops_agent_switch::previous_switch_matches(rt, row)).then_some(
+                    "The original skill or its personal agent setting could not be verified.",
+                ),
+            );
         }
         if crate::ops_undo_move::turn_off_split_id(previous, row)?.is_some() {
             return Ok(Some(crate::ops_undo_move::TURN_OFF_PARK_UNDO_REASON));
@@ -997,6 +1017,11 @@ fn newer_change(
             }
             if active {
                 return Ok(Some(NEWER));
+            }
+            if newer.status != EventStatus::Done
+                && crate::ops_agent_switch::attempted_reversal(row, newer)
+            {
+                continue;
             }
             // The writer records the opposite move before touching the folder.
             // A retry still has to pass move_matches, including every link.

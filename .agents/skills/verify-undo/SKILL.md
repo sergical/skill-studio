@@ -247,9 +247,11 @@ bounds are written in `check` itself, so a run cannot check fewer of them.
   test `an_undo_cut_short_is_finished_by_the_next_write` covers it.
 - Backup expiry, `recovery drop`, and a journal plan that recovery cannot
   reverse.
-- Park and Unpark, including moves in a previous Mac history. They run the
-  opposite move outside the backup restore sequence. Unpark writes
-  `reverted_by` on a park row after the move (`ops.rs`, `unpark_body`).
+- Park, Unpark and per-agent switches, including changes in a previous Mac
+  history. Each records the opposite operation outside the backup restore
+  sequence. Unpark writes `reverted_by` on a park row after the move
+  (`ops.rs`, `unpark_body`). A switch uses the opposite completed event
+  as its receipt and makes no claim.
 
 ## Files
 

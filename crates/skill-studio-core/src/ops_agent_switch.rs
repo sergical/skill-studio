@@ -26,7 +26,7 @@ use crate::harness::{deployment_visible_to, root_visible_to, HarnessFacts};
 use crate::harness_switch::{self, AgentSettings, SkillCopy};
 use crate::identity::{AgentId, EventId, RootKind, RootScope, SkillName};
 use crate::listing_setting_edit as settings;
-use crate::ports::{MutationSession, OpContext, Runtime};
+use crate::ports::{FileKind, ItemSession, MutationSession, OpContext, Runtime};
 
 /// The `permission.skill` value that hides a skill from `OpenCode`.
 const OPENCODE_DENY: &str = "deny";
@@ -669,7 +669,16 @@ impl Switch {
             inverse: None,
             backup_dir: None,
         };
-        write_change(rt, ctx, session, &draft, &file, old.as_deref(), Some(&next)).map(Some)
+        write_change(
+            rt,
+            ctx,
+            ItemSession::Own(session),
+            &draft,
+            &file,
+            old.as_deref(),
+            Some(&next),
+        )
+        .map(Some)
     }
 }
 
@@ -758,17 +767,18 @@ fn closed_file(rt: &Runtime, file: &Path, by_hand: &str) -> Option<CoreError> {
 fn write_change(
     rt: &Runtime,
     ctx: &OpContext,
-    mut session: MutationSession,
+    mut session: ItemSession<'_>,
     draft: &EventDraft,
     file: &Path,
     old: Option<&[u8]>,
     next: Option<&[u8]>,
 ) -> Result<(EventId, OpenSessions), CoreError> {
     let id = rt.ports.ids.next_event_id();
-    session.store.record(&session.guard, &id, draft)?;
+    let held = &mut *session;
+    held.store.record(&held.guard, &id, draft)?;
     match (next, old) {
-        (Some(next), _) => settings::write(rt, &mut session, &id, file, old, next)?,
-        (None, old) => settings::remove(rt, &mut session, &id, file, old.unwrap_or_default())?,
+        (Some(next), _) => settings::write(rt, held, &id, file, old, next)?,
+        (None, old) => settings::remove(rt, held, &id, file, old.unwrap_or_default())?,
     }
     session.finish(rt, ctx);
     Ok((id, reach_open_sessions(rt, draft.harness.as_ref(), file)))
@@ -809,14 +819,7 @@ fn recorded(row: &EventRecord) -> Option<(&AgentId, PathBuf, Edits)> {
         return Some((agent, file, serde_json::from_value(edits.clone()).ok()?));
     }
     let choice = |value: Value| Entry::Choice(row.skill.0.clone(), value);
-    let rule = match agent.as_str() {
-        AgentId::CODEX => Entry::Row(CodexRow::path_off(
-            row.payload["skill_md"].as_str()?.to_owned(),
-        )),
-        AgentId::CLAUDE_CODE => choice(harness_switch::CLAUDE_SKILL_OVERRIDE_OFF.into()),
-        AgentId::OPEN_CODE => choice(OPENCODE_DENY.into()),
-        _ => return None,
-    };
+    let rule = released_rule(row)?;
     let before = Some(&row.payload["before"])
         .filter(|value| value.is_string())
         .map(|value| choice(value.clone()));
@@ -832,6 +835,111 @@ fn recorded(row: &EventRecord) -> Option<(&AgentId, PathBuf, Edits)> {
         }
     };
     Some((agent, file, edits))
+}
+
+/// Releases with a single switch per change used the real file path for
+/// Codex and the folder name for Claude Code and `OpenCode`.
+fn released_rule(row: &EventRecord) -> Option<Entry> {
+    let choice = |value: Value| Entry::Choice(row.skill.0.clone(), value);
+    Some(match row.harness.as_ref()?.as_str() {
+        AgentId::CODEX => Entry::Row(CodexRow::path_off(
+            row.payload["skill_md"].as_str()?.to_owned(),
+        )),
+        AgentId::CLAUDE_CODE => choice(harness_switch::CLAUDE_SKILL_OVERRIDE_OFF.into()),
+        AgentId::OPEN_CODE => choice(OPENCODE_DENY.into()),
+        _ => return None,
+    })
+}
+
+/// Only a single released switch or its exact reversal. Never apply
+/// multiple edits, a pattern or a different selector from the old store.
+fn single_switch(row: &EventRecord, agent: &AgentId, made: &Edits) -> bool {
+    let Some(rule) = released_rule(row) else {
+        return false;
+    };
+    let off = row.kind() == Some(EventKind::AgentSwitchOff);
+    let (hidden, visible) = if off {
+        (&made.added, &made.removed)
+    } else {
+        (&made.removed, &made.added)
+    };
+    if hidden.as_slice() != [rule]
+        || (agent.as_str() == AgentId::OPEN_CODE && row.skill.0.contains(['*', '?']))
+    {
+        return false;
+    }
+    // The decoder for ordinary history tolerates a missing previous
+    // choice. Here only an explicit null proves there was no choice.
+    if row.payload.get("edits").is_none() {
+        match row.payload.get("before") {
+            Some(Value::Null) if off || agent.as_str() == AgentId::CODEX => {}
+            Some(Value::String(_)) => {}
+            _ => return false,
+        }
+    }
+    match visible.as_slice() {
+        [] => true,
+        [Entry::Choice(name, value)] if *name == row.skill.0 => matches!(
+            (agent.as_str(), value.as_str()),
+            (
+                AgentId::CLAUDE_CODE,
+                Some("on" | "name-only" | "user-invocable-only")
+            ) | (AgentId::OPEN_CODE, Some("ask" | "allow"))
+        ),
+        _ => false,
+    }
+}
+
+/// The recorded real folder must still hold this skill, and the agent
+/// must still read it, either directly or through its per-skill link.
+fn previous_binding(rt: &Runtime, row: &EventRecord, agent: &AgentId, file: &Path) -> bool {
+    let Some(md) = row.payload["skill_md"].as_str().map(Path::new) else {
+        return false;
+    };
+    let Some(dir) = md.parent() else { return false };
+    let Some(facts) = rt.ports.catalog.get(agent) else {
+        return false;
+    };
+    let fs = rt.ports.fs.as_ref();
+    if row.scope.as_deref() != Some("global")
+        || row.project_path.is_some()
+        || row.inverse.is_some()
+        || row.backup_dir.is_some()
+        || !row.payload["plugin"].is_null()
+        || harness_switch::settings_file(agent)
+            .is_none_or(|path| rt.scope.global_root_path(Path::new(path)) != file)
+        || md != dir.join("SKILL.md")
+        || dir.file_name().and_then(|n| n.to_str()) != Some(&row.skill.0)
+    {
+        return false;
+    }
+    let roots = crate::ops::skills_folders(rt);
+    let global = |scope: &RootScope, kind: &RootKind| {
+        *scope == RootScope::Global
+            && matches!(
+                kind,
+                RootKind::Universal | RootKind::Harness(_) | RootKind::Legacy(_)
+            )
+    };
+    roots
+        .iter()
+        .any(|(scope, kind, root)| global(scope, kind) && dir.parent() == Some(root))
+        && fs.canonicalize(md).is_ok_and(|path| path == md)
+        && fs
+            .symlink_metadata(md)
+            .is_ok_and(|f| f.kind == FileKind::File)
+        && !crate::ops::plugin_owns_path(rt, dir)
+        && roots.iter().any(|(scope, kind, root)| {
+            global(scope, kind)
+                && root_visible_to(kind, facts)
+                && fs
+                    .canonicalize(&root.join(&row.skill.0))
+                    .is_ok_and(|path| path == dir)
+        })
+}
+
+pub(crate) fn previous_switch_matches(rt: &Runtime, row: &EventRecord) -> bool {
+    reversal(rt, row, true).is_ok_and(|change| change.is_some())
 }
 
 /// Whether `newer` set the same entry as `row` the other way.
@@ -850,6 +958,76 @@ pub(crate) fn reverses(row: &EventRecord, newer: &EventRecord) -> bool {
         )
 }
 
+/// A stopped reversal can be retried only while its original entry still
+/// passes the same checks as a fresh Undo.
+pub(crate) fn attempted_reversal(row: &EventRecord, newer: &EventRecord) -> bool {
+    reverses(row, newer)
+        && newer.scope == row.scope
+        && newer.payload["skill_md"] == row.payload["skill_md"]
+        && recorded(row).is_some_and(|(_, _, edits)| {
+            newer.payload["edits"] == serde_json::json!(edits.inverse())
+        })
+}
+
+struct Reversal<'a> {
+    agent: &'a AgentId,
+    file: PathBuf,
+    made: Edits,
+    old: Option<Vec<u8>>,
+    next: Option<Vec<u8>>,
+}
+
+fn reversal<'a>(
+    rt: &Runtime,
+    row: &'a EventRecord,
+    previous: bool,
+) -> Result<Option<Reversal<'a>>, CoreError> {
+    let (agent, file, made) = recorded(row).ok_or_else(|| {
+        CoreError::new(
+            ErrorCode::Unsupported,
+            format!("The {} of {} names no agent setting.", row.kind, row.skill),
+        )
+    })?;
+    if previous && (!single_switch(row, agent, &made) || !previous_binding(rt, row, agent, &file)) {
+        return Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "The original skill or setting changed.",
+        ));
+    }
+    let by_hand = made.reverse_by_hand(agent.as_str());
+    if previous && settings::editable_path(rt, &file).is_none() {
+        return Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "The original settings file is not editable.",
+        ));
+    }
+    let old = settings::file_contents(rt, &file)?;
+    let journal = settings::replaced(rt, &row.id, &file);
+    let undone =
+        undone(rt, agent, row, &made, old.as_deref(), journal, previous).map_err(|why| {
+            CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{why} in {}, so nothing changed. To undo it by hand: {by_hand}",
+                    file.display()
+                ),
+            )
+        })?;
+    let Undone::To(next) = undone else {
+        return Ok(None);
+    };
+    if let Some(closed) = closed_file(rt, &file, &by_hand) {
+        return Err(closed);
+    }
+    Ok(Some(Reversal {
+        agent,
+        file,
+        made,
+        old,
+        next,
+    }))
+}
+
 /// Undoes the switch `row`, in the file it recorded: the process that made
 /// it may have had another home for the agent than this one. `None` when it
 /// is undone already.
@@ -857,32 +1035,25 @@ pub(crate) fn reverse(
     rt: &Runtime,
     ctx: &OpContext,
     row: &EventRecord,
+    held: Option<&mut MutationSession>,
 ) -> Result<Option<(EventId, PathBuf, AgentSwitched)>, CoreError> {
-    let (agent, file, made) = recorded(row).ok_or_else(|| {
-        CoreError::new(
-            ErrorCode::Unsupported,
-            format!("The {} of {} names no agent setting.", row.kind, row.skill),
-        )
-    })?;
-    let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&row.skill))?;
-    let old = settings::file_contents(rt, &file)?;
-    let by_hand = made.reverse_by_hand(agent.as_str());
-    let undone = undone(rt, agent, row, &made, old.as_deref()).map_err(|why| {
-        CoreError::new(
-            ErrorCode::Unsupported,
-            format!(
-                "{why} in {}, so nothing changed. To undo it by hand: {by_hand}",
-                file.display()
-            ),
-        )
-    })?;
-    if undone == Undone::Already {
-        return Ok(None);
-    }
-    if let Some(closed) = closed_file(rt, &file, &by_hand) {
-        return Err(closed);
-    }
-    let Undone::To(next) = undone else {
+    let previous = held.is_some();
+    let session = match held {
+        Some(held) => ItemSession::Shared(held),
+        None => ItemSession::Own(MutationSession::begin_for(
+            rt,
+            ctx,
+            std::slice::from_ref(&row.skill),
+        )?),
+    };
+    let Some(Reversal {
+        agent,
+        file,
+        made,
+        old,
+        next,
+    }) = reversal(rt, row, previous)?
+    else {
         return Ok(None);
     };
     let draft = EventDraft {
@@ -957,6 +1128,16 @@ fn recorded_copies(rt: &Runtime, row: &EventRecord) -> Vec<SwitchCopy> {
         .collect()
 }
 
+fn reproduces(
+    agent: &AgentId,
+    made: &Edits,
+    before: Option<&[u8]>,
+    old: Option<&[u8]>,
+) -> Result<bool, String> {
+    let mut prior = SettingsEntries::parse(agent.as_str(), before.unwrap_or_default())?;
+    Ok(made.inverse().take_back(&mut prior)? && Some(prior.into_bytes()?.as_slice()) == old)
+}
+
 /// `old`, the settings of `agent` now, without the switch `row`, which made
 /// `made`. The error says what changed since.
 fn undone(
@@ -965,15 +1146,38 @@ fn undone(
     row: &EventRecord,
     made: &Edits,
     old: Option<&[u8]>,
+    journal: Option<settings::Replaced>,
+    previous: bool,
 ) -> Result<Undone, String> {
-    let journal = settings::replaced(rt, &row.id);
-    if let Some(replaced) = &journal {
-        if old.map(crate::events::regular_file_fingerprint).as_ref() == Some(&replaced.written) {
-            return Ok(Undone::To(replaced.before.clone()));
+    // Released switches always wrote a file. Reversing the first edit
+    // can remove it, in which case there is no write plan for that reversal.
+    if previous && old.is_none() && (row.payload.get("edits").is_none() || journal.is_some()) {
+        return Err("The original settings file is missing".to_owned());
+    }
+    if let Some(saved) = &journal {
+        if old.map(crate::events::regular_file_fingerprint).as_ref() == Some(&saved.written) {
+            // Before using an inactive history's whole file, reproduce the
+            // live bytes by applying exactly this edit to the saved file.
+            if !previous || reproduces(agent, made, saved.before.as_deref(), old)? {
+                return Ok(Undone::To(saved.before.clone()));
+            }
         }
     }
-    let before = journal.map(|replaced| replaced.before.unwrap_or_default());
     let mut entries = SettingsEntries::parse(agent.as_str(), old.unwrap_or_default())?;
+    // A released Codex Off omitted the rule it replaced. A reversal with
+    // explicit edits can prove it added just this row.
+    if previous
+        && agent.as_str() == AgentId::CODEX
+        && row.kind() == Some(EventKind::AgentSwitchOff)
+        && (row.payload.get("edits").is_none() || !entries.has_plain_codex_row(&made.added))
+    {
+        return Err("The original Codex settings could not be verified".to_owned());
+    }
+    // A partial match in the older history authorizes only the named
+    // entry. Never replace an entire list from an unverified snapshot.
+    let before = journal
+        .filter(|_| !previous)
+        .map(|saved| saved.before.unwrap_or_default());
     if let Some(before) = &before {
         if let Ok(before) = SettingsEntries::parse(agent.as_str(), before) {
             if entries.put_list_back(&before, made)? {
