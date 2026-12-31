@@ -174,7 +174,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "original_global_copy",
       "mirrors": ["CoreChecks"],
-      "sha256": "8684368975c2c3ad8464f90e0d3909682e58b07739694854acf0df4a28f9bccb"
+      "sha256": "053967fb7ba01824a303b0a14d23f1b8512410aa37bff8c80c6c7cbe76ab20ba"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
@@ -210,7 +210,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "published_retry",
       "mirrors": ["CoreChecks"],
-      "sha256": "1d2a397b813fe6543dc637e7cf6df826332449bd18300965cd62ccacd00aa24f"
+      "sha256": "d7708217fa8db9dd967b4a0f808e0e7e10feb7ce4de68d12b6ffd5e96167fa20"
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",

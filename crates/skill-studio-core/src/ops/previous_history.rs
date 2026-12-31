@@ -281,7 +281,6 @@ fn original_global_copy(rt: &Runtime, origin: &EventRecord, dir: &Path) -> bool 
     // Earlier releases stored the scope only in the deployment ID.
     if !matches!(origin.scope.as_deref(), None | Some("global"))
         || origin.project_path.is_some()
-        || dir.file_name().and_then(|s| s.to_str()) != Some(&origin.skill.0)
         || super::plugin_owns_path(rt, dir)
     {
         return false;
@@ -689,7 +688,8 @@ pub(super) fn check_previous(
 }
 
 /// A retry must belong to this change. Repairs also require proof that
-/// the exchange landed. Activity sees pending attempts before recovery.
+/// the exchange landed. Recovery can stop after releasing the claim but
+/// before marking the attempt interrupted. The saved retry ID survives.
 pub(super) fn published_retry(
     store: &dyn HistoryStore,
     target: &EventRecord,
@@ -700,11 +700,10 @@ pub(super) fn published_retry(
     };
     Ok(store.get(&EventId(id.to_owned()))?.is_some_and(|attempt| {
         attempt.kind() == Some(EventKind::Restore)
-            && (matches!(
+            && matches!(
                 attempt.status,
-                EventStatus::Interrupted | EventStatus::Failed
-            ) || (attempt.status == EventStatus::Pending
-                && target.reverted_by.as_ref() == Some(&attempt.id)))
+                EventStatus::Pending | EventStatus::Interrupted | EventStatus::Failed
+            )
             && attempt.payload["target_event"] == target.id.0
             && attempt.backup_dir.as_deref() == Some(format!("backups/{id}").as_str())
             && (!repair
