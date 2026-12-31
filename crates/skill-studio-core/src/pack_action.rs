@@ -433,8 +433,11 @@ fn pack_update_with_limit(
                     )),
                     PackKind::Plugin | PackKind::Npm => None,
                 };
+                let (name, scope) = (&skill.name, &skill.scope);
                 let listed = (!req.allow_reported_source)
-                    .then(|| listed_reason(&inventory, skill, replaced.as_ref()))
+                    .then(|| {
+                        crate::reported_sources::update_skipped(rt, &inventory, method, name, scope)
+                    })
                     .flatten();
                 if let (Some((own, _)), false) = (&listed, req.all) {
                     let mut refused = crate::reported_sources::update_refused(*own);
@@ -443,7 +446,7 @@ fn pack_update_with_limit(
                     }
                     return Err(refused);
                 }
-                let unnamed = listed.map(|(_, reason)| reason).or_else(|| {
+                let unnamed = listed.map(|(_, why)| why.to_string()).or_else(|| {
                     let folders = replaced.as_ref()?;
                     folders.changes_unnamed(&req.skills)
                 });
@@ -1447,26 +1450,6 @@ pub const EDITED: &str = "has local edits that this would overwrite or delete";
 
 fn edited_reason(skill: &PackSkill) -> Option<String> {
     (skill.edited == Some(true)).then(|| EDITED.to_string())
-}
-
-/// Why the list of sources reported for malware stops an update of `skill`,
-/// and whether the listed source is its own: the scan marked it, or one that
-/// the same `dotagents install` refreshes.
-fn listed_reason(
-    inventory: &crate::dto::Inventory,
-    skill: &PackSkill,
-    replaced: Option<&ReplacedFolders>,
-) -> Option<(bool, String)> {
-    use crate::reported_sources::{marked, UPDATE_SKIPPED};
-    if marked(inventory, &skill.name, &skill.scope) {
-        return Some((true, UPDATE_SKIPPED.to_string()));
-    }
-    let siblings = replaced.map(|folders| folders.siblings.iter());
-    let sibling = siblings?.find(|name| marked(inventory, name, &skill.scope))?;
-    Some((
-        false,
-        format!("dotagents updates all its skills at once, and {sibling} is {UPDATE_SKIPPED}"),
-    ))
 }
 
 /// Why an update leaves the skill as it is, so its step is skipped and

@@ -143,10 +143,6 @@ struct DotagentsPlan {
     dir: PathBuf,
     /// Named entries and locked wildcard members that the same install refreshes.
     declared: Vec<String>,
-    /// The name of a `[[skills]]` row whose source is reported for malware.
-    /// The install fetches every row's source, also one added since the last
-    /// install, which `agents.lock` does not have yet.
-    declares_listed: Option<String>,
     /// Shared folders that a park or split deliberately removed.
     folders_to_keep_absent: Vec<PathBuf>,
     /// `agents.toml` as read, written back when the install fails.
@@ -210,18 +206,6 @@ fn plan_dotagents_update(
         .filter_map(|row| row.get("name").and_then(toml_edit::Item::as_str))
         .map(str::to_string)
         .collect();
-    let rows = doc
-        .get("skills")
-        .and_then(toml_edit::Item::as_array_of_tables);
-    let listed = |row: &&toml_edit::Table| {
-        let source = row.get("source").and_then(toml_edit::Item::as_str);
-        source.is_some_and(crate::reported_sources::reported)
-    };
-    let declares_listed = rows
-        .into_iter()
-        .flatten()
-        .find(listed)
-        .and_then(|row| row.get("name")?.as_str().map(str::to_string));
     if declared.iter().any(|name| name == "*") {
         declared.retain(|name| name != "*");
         let wildcard_skills = crate::dotagents_ledger::read_dotagents_ledger(fs, &dir)?
@@ -269,7 +253,6 @@ fn plan_dotagents_update(
         lock: crate::ports::resolve_config_link(fs, &dir.join("agents.lock"))?,
         dir,
         declared,
-        declares_listed,
         folders_to_keep_absent: Vec::new(),
         files_when_listed: read_dotagents_files(rt, &req.scope),
         original_config: text,
@@ -1466,13 +1449,14 @@ fn prepare_update(
         .at(&destination));
     }
     let tree_hash_before = crate::tree_hash::tree_hash(fs, &destination)?;
-    // The scan under this lease marked the copy when its recorded source is on
-    // the list. `pack_switch_source` checks the new source it gives.
-    if from_source.is_none()
-        && !req.allow_reported_source
-        && crate::reported_sources::marked(&session.fresh, &req.skill.0, &req.scope)
-    {
-        return Err(crate::reported_sources::update_refused(true).at(&destination));
+    // `pack_switch_source` checks the new source it gives.
+    if from_source.is_none() && !req.allow_reported_source {
+        let (skill, scope) = (&req.skill.0, &req.scope);
+        let listed =
+            crate::reported_sources::update_skipped(rt, &session.fresh, req.method, skill, scope);
+        if let Some((own, _)) = listed {
+            return Err(crate::reported_sources::update_refused(own).at(&destination));
+        }
     }
 
     // U5: both checks run before `backup_paths`, so a missing source or a
@@ -1491,19 +1475,6 @@ fn prepare_update(
         InstallMethod::Dotagents => Some(plan_dotagents_update(rt, fs, req)?),
         InstallMethod::Copy | InstallMethod::SkillsSh => None,
     };
-    if let (Some(plan), false) = (&dotagents, req.allow_reported_source) {
-        // One `dotagents install` fetches every declared source and
-        // refreshes every locked skill.
-        let ledger = crate::dotagents_ledger::read_dotagents_ledger(fs, &plan.dir);
-        let locked = ledger.into_iter().flatten().find(|entry| {
-            entry.name != req.skill.0 && crate::reported_sources::reported(&entry.source)
-        });
-        let listed = plan.declares_listed.clone();
-        if let Some(name) = listed.or(locked.map(|entry| entry.name)) {
-            let own = name == req.skill.0;
-            return Err(crate::reported_sources::update_refused(own).at(&plan.config));
-        }
-    }
     if let Some(plan) = &dotagents {
         on_stage(UpdateStage::DotagentsPlanned(plan));
     }
