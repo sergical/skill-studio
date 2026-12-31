@@ -799,13 +799,14 @@ pub(crate) fn run_remove(
         let (name, value) = crate::skills_cli_agents::NPX_REGISTRY_RETRIES;
         env.push((name.to_string(), value.to_string()));
     }
-    let spec = ProcessSpec {
+    let mut spec = ProcessSpec {
         program: plan.program.display().to_string(),
         args,
         cwd: Some(cwd),
         env,
         timeout_ms: 120_000,
     };
+    crate::skills_cli_agents::prefer_cached_dotagents(rt, ctx, &mut spec);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         return Err(crate::ops_update::cli_failure("dotagents remove", &output));

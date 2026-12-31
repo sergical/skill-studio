@@ -23,6 +23,7 @@ workspace = true
 memchr = "2"
 percent-encoding = "2"
 regex = "1"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { workspace = true }
 schemars = { version = "1", features = ["chrono04"] }

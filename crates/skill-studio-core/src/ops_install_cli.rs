@@ -305,7 +305,7 @@ pub(crate) fn install_via_cli_batch(
             RootScope::Global => None,
         })
         .collect();
-    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     // skills prints one of these codes, on stdout, when access is denied or
     // the repository does not exist.

@@ -589,7 +589,7 @@ fn stdout_reason(stdout: &str, uncoded: bool) -> Vec<String> {
 }
 
 /// The codes npm gives a request that never reached its registry.
-const NPM_NO_CONNECTION: [&str; 5] = [
+pub(crate) const NPM_NO_CONNECTION: [&str; 5] = [
     "ENOTFOUND",
     "EAI_AGAIN",
     "ECONNREFUSED",
@@ -685,7 +685,7 @@ fn update_via_cli(
     };
     let cwd = cwd
         .or_else(|| (req.method == InstallMethod::SkillsSh).then(|| rt.scope.home.lexical.clone()));
-    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         let command = match (req.method, from_source) {
@@ -2599,7 +2599,7 @@ fn run_skills_update(
     })?;
     let (args, cwd) = update_cli_args_and_cwd(InstallMethod::SkillsSh, skills, scope);
     let cwd = cwd.or_else(|| Some(rt.scope.home.lexical.clone()));
-    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         return Err(cli_failure("skills update", &output));

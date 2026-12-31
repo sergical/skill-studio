@@ -433,7 +433,7 @@ fn run_owner(
         ]);
     }
     let output = spawner.run(
-        &crate::skills_cli_agents::owner_tool_process(rt, args, Some(project.to_owned())),
+        &crate::skills_cli_agents::owner_tool_process(rt, ctx, args, Some(project.to_owned())),
         ctx.cancel.as_ref(),
     )?;
     if output.status != Some(0) || output.timed_out {
