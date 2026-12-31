@@ -925,13 +925,55 @@ esac
         return;
     }
     let event = fork["event_id"].as_str().unwrap();
-    let restored = f.raw_with_env(
-        &["restore", "--event-id", event],
-        "restore_event",
-        "restore_event",
-        &json!({"event_id":event}),
-        &env,
-    );
+    let restore = || {
+        f.raw_with_env(
+            &["restore", "--event-id", event],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":event}),
+            &env,
+        )
+    };
+    if flow == "Fork" {
+        // Restore reads the original event, not today's note in the fork.
+        let db =
+            rusqlite::Connection::open(home.join(".skill-studio/history/events.sqlite3")).unwrap();
+        let saved: String = db
+            .query_row("SELECT inverse FROM events WHERE id = ?1", [event], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let set_inverse = |inverse: &str| {
+            db.execute(
+                "UPDATE events SET inverse = ?1 WHERE id = ?2",
+                [inverse, event],
+            )
+            .unwrap();
+        };
+        let git = bin.join("git");
+        std::fs::write(&git, "#!/bin/sh\ntouch \"$HOME/git-started\"\nexit 1\n").unwrap();
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let listed = skill_studio_core::reported_sources::EXAMPLE_REPORTED_SOURCE;
+        for pinned in [false, true] {
+            let mut inverse: Value = serde_json::from_str(&saved).unwrap();
+            let record = &mut inverse["fork_owner"]["record"];
+            if pinned {
+                record["declared_ref"] = record["base_commit"].clone();
+                record["origin_source"] = json!(listed);
+            } else {
+                record["repo"] = json!(format!("https://{listed}/pack.git"));
+            }
+            set_inverse(&inverse.to_string());
+            let refused = restore();
+            assert!(!home.join("git-started").exists());
+            assert!(!home.join("reinstalled").exists());
+            assert_eq!(refused["errors"][0]["code"], "reported_source", "{refused}");
+            assert_eq!(std::fs::read_to_string(f.path("editable")).unwrap(), edits);
+        }
+        std::fs::remove_file(git).unwrap();
+        set_inverse(&saved);
+    }
+    let restored = restore();
     assert_eq!(restored["status"], "ok", "{restored}");
     assert!(restored["data"]["pinned_commit"].is_null(), "{restored}");
     assert!(!std::fs::read_to_string(agents.join("agents.toml"))
