@@ -29,7 +29,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   that meets a running change answers `partial: true` (rule 7), and no read
   changes a file in the home (rule 9).
 - **Writes with the schema 2 answer:** `park`, `unpark`, `turn_off`,
-  `turn_on`, `set_mode`, `fix`, `split`, `update`, `set_review` and `undo`
+  `turn_on`, `set_mode`, `fix`, `split`, `update`, `set_review`, `remove` and `undo`
   (`crates/skill-studio-core/src/agent/writes.rs`, `agent_writes.rs`,
   `skill_writes.rs` and `update_skills.rs`). `turn_off` replaced `turn_off_check` and
   `turn_off_for_agent`; `fix` replaced `preview_frontmatter_repair`,
@@ -49,8 +49,8 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
 - **Everything else is the schema 1 surface.** With telemetry off, the server
-  publishes 30 schema 1 tools by default (`apps/mcp/README.md`). Some share
-  a name with a tool below (`remove`). They take schema 1 inputs and return
+  publishes 29 schema 1 tools by default (`apps/mcp/README.md`).
+  They take schema 1 inputs and return
   the schema 1 envelope. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
   planned (slice 6).
@@ -87,7 +87,7 @@ change more than the person asked for.
    as they are.
 5. **Writes apply at once, and any write can be previewed with `dry_run`.**
    Built for `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`,
-   `split`, `update`, `set_review` and `undo`; the other writes are planned (slice 4).
+   `split`, `update`, `set_review`, `remove` and `undo`; the other writes are planned (slice 4).
    - A write names its targets, applies in one call and returns its undo
      handle.
    - Every write takes `dry_run: true` (#952). The same write runs against
@@ -101,10 +101,10 @@ change more than the person asked for.
      A dry run is optional;
      tool descriptions suggest it for a large or unfamiliar change.
    - A dotagents-managed park previews the move and ledger edits in memory.
-     A dry run starts no process that writes. A write that needs another
-     external command refuses a dry run with `unsupported` until
-     Skill Studio can say what that process changes (planned with `remove`
-     and `install`).
+     Removal previews the folders and links it backs up and the installer
+     records it would edit. A dry run starts no process that writes. A write
+     that needs another external command refuses a dry run with `unsupported` until
+     Skill Studio can say what that process changes (planned with `install`).
    - There are no plan tokens. A dry run shows what the write would do
      now. The real write reads its targets again under the exclusive lease
      and acts on what it finds then, which can differ when something changed
@@ -116,7 +116,7 @@ change more than the person asked for.
      cut to fit the answer, `files_total` says how many there were.
    - MCP clients may auto-approve tools, and the CLI has no client, so
      Skill Studio never relies on a client prompt for safety.
-6. **Undo is exact.** Built for `park`, `unpark`, `turn_off`, `turn_on` and `set_mode`. Every write returns `undo`: one handle that reverses
+6. **Undo is exact.** Built for `park`, `unpark`, `turn_off`, `turn_on`, `set_mode` and `remove`. Every write returns `undo`: one handle that reverses
    everything the call changed, also when a batch finished only part of its
    items (the answer then lists what changed and what did not).
    `undo {handle}` takes it. A tool that cannot be undone says so in its
@@ -254,7 +254,7 @@ tracks a folder, and run dotagents for the skills it manages). `overview` takes 
 | `set_mode`    | Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                                                  | yes                         | no         | `invocation` (set)                                              |
 | `fix`         | Fix skills, or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                                                         | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
 | `split`       | Give every agent that reads a shared copy its own real copy. To drop an agent, use `turn_off`.                                                                                                                                                      | yes                         | no         | `split`                                                         |
-| `remove`      | Planned (slice 4). Remove copies (refs) or skills with `where`. `dry_run` previews it. The copy goes to quarantine; `undo` brings it back.                                                                                                          | yes                         | no         | `remove`                                                        |
+| `remove`      | Remove shared copies by ref or full ID, or names with `where`. Preview affected folders, links and installer records with `dry_run`. Run the owning installer or quarantine a Copy or Fork. One `undo` restores all changes.                        | yes                         | yes        | `remove`                                                        |
 | `undo`        | Reverse a change by its undo handle, every change the call made. Its answer's `undo` redoes it.                                                                                                                                                     | yes                         | yes        | `restore_event`                                                 |
 | `install`     | Planned (slice 4). Install skills or a pack from a source, for chosen agents. `dry_run` previews source, revision, destination, and which agents will read it; if the person asked for one agent and others would also read it, the answer says so. | yes                         | yes        | `add`, `pack_add`                                               |
 | `update`      | Update `skills` by name, one `pack` by its source, or `all` with a newer version. Skips local edits unless `overwrite_edits`, skills from a source reported for malware unless `allow_reported_source`, and plugin skills.                          | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
