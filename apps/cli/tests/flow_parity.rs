@@ -1677,14 +1677,22 @@ fn share_installed_pack(f: &Fixture) {
         false,
         &[("PATH".into(), "/usr/bin:/bin".into())],
     );
-    let install = match f.surface {
-        Surface::Cli => "install_command",
-        Surface::Mcp => "install",
+    let (install, pin) = match f.surface {
+        Surface::Cli => ("install_command", "ref_pin"),
+        Surface::Mcp => ("install", "pin"),
     };
-    assert_eq!(
-        pack[install], "npx @sentry/dotagents --project add acme/tools toolkit --ref team-v1",
-        "{pack}"
-    );
+    assert!(pack.get(install).is_none(), "{pack}");
+    assert_eq!(pack[pin], "team-v1", "{pack}");
+    let skills = pack["skills"].as_array().unwrap();
+    for name in ["review", "triage"] {
+        assert!(
+            skills.iter().any(|skill| match f.surface {
+                Surface::Cli => skill["name"] == name,
+                Surface::Mcp => skill == name,
+            }),
+            "{pack}"
+        );
+    }
     assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
 }
 

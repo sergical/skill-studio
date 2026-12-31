@@ -65,7 +65,8 @@ test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches
 
   // The copy button shows on keyboard focus, not only on hover.
   await page.getByRole("button", { name: "Add from a repo" }).focus();
-  for (let presses = 0; presses < 80; presses++) {
+  const buttons = await page.getByRole("main").getByRole("button").count();
+  for (let presses = 0; presses < buttons; presses++) {
     if (await copy.evaluate((button) => button === document.activeElement)) break;
     await page.keyboard.press("Tab");
   }
@@ -75,13 +76,30 @@ test("a plugin pack sits under Plugins with no Update or Remove, and Tab reaches
   await expect.poll(() => copiedText(page)).toBe(command);
 });
 
-test("copy an installed pack's install command", async ({ page }) => {
+test("share an installed pack", async ({ page }) => {
   const row = packRow(page, "vitest-dev/vitest");
   await row.hover();
   await row.getByRole("button", { name: "Copy install command" }).click();
   await expect
     .poll(() => copiedText(page))
     .toBe("npx skills add vitest-dev/vitest --skill test-flake-hunt");
+
+  const source =
+    "git:https://fixture:sample@git.example.invalid/group/sub/repo.git?key=sample#fragment";
+  await page.evaluate(
+    (source) => window.__harness!.updateSkill("sentry-triage", (skill) => ({ ...skill, source })),
+    source,
+  );
+  await page.getByRole("button", { name: "Check upstream" }).click();
+  const dotagents = packRow(page, source);
+  await dotagents.hover();
+  await expect(dotagents.getByRole("button", { name: "Copy install command" })).toHaveCount(0);
+  await dotagents.getByRole("button", { name: "Copy pack details" }).click();
+  const details = await copiedText(page);
+  expect(details).toContain("git:https://git.example.invalid/group/sub/repo.git");
+  expect(details).not.toMatch(/fixture|sample|fragment/);
+  expect(details).toContain("sentry-triage");
+  expect(details).not.toMatch(/dotagents\b.*\b(add|install)\b/i);
 });
 
 test("Check upstream offers the pack's new skills, and adding them installs them", async ({
@@ -107,9 +125,10 @@ test("Check upstream offers the pack's new skills, and adding them installs them
 test("Check upstream shows which subagents need a separate install", async ({ page }) => {
   const row = packRow(page, "vitest-dev/vitest");
   await page.getByRole("button", { name: "Check upstream" }).click();
-  await row.getByText("1 subagent outside the skills.sh install").click();
+  await row.getByText(/1 subagent/).click();
   await expect(row.getByRole("list", { name: "Subagents" })).toHaveText("triage-reviewer");
-  await expect(row.getByText("npx @sentry/dotagents install", { exact: true })).toBeVisible();
+  await expect(row).toContainText("[[subagents]]");
+  await expect(row).not.toContainText(/dotagents\b.*\b(add|install)\b/i);
 });
 
 test("a pack's added skill reaches Claude Code, not only the shared folder", async ({ page }) => {

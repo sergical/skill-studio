@@ -188,7 +188,7 @@ fn install_command(
     let names: BTreeSet<&str> = entries
         .iter()
         .filter(|entry| !entry.forked)
-        .map(|e| e.plugin_name.as_deref().unwrap_or(&e.name))
+        .map(|e| e.name.as_str())
         .collect();
     if names.is_empty()
         || names
@@ -213,20 +213,6 @@ fn install_command(
                 &pinned,
                 &names.into_iter().map(String::from).collect::<Vec<_>>(),
             ))
-        }
-        PackKind::Dotagents => {
-            use std::fmt::Write as _;
-            let mut command = format!(
-                "npx @sentry/dotagents --project add {}",
-                shell_word(&share_git_url(source)?)
-            );
-            for name in names {
-                let _ = write!(command, " {}", shell_word(name));
-            }
-            if let Some(reference) = reference {
-                let _ = write!(command, " --ref {}", shell_word(reference));
-            }
-            Some(command)
         }
         PackKind::Npm => {
             let valid_part = |part: &str| {
@@ -281,7 +267,9 @@ fn install_command(
                 shell_word(&package)
             ))
         }
-        PackKind::Plugin => None,
+        // Even a named dotagents add can refresh wildcard sources and overwrite
+        // unrelated handwritten skills. We cannot inspect a teammate's scope.
+        PackKind::Dotagents | PackKind::Plugin => None,
     }
 }
 
@@ -1611,7 +1599,7 @@ fn pack(
 pub(crate) fn subagents_note(subagents: &[String]) -> Option<String> {
     (!subagents.is_empty()).then(|| {
         format!(
-            "ships {} outside the npx skills install. To install one, add [[subagents]] to agents.toml with its name and this pack's source, then run dotagents install in that scope",
+            "ships {} that skills.sh skips. Look for agents/<name>.md in the pack. dotagents manages these through [[subagents]] in agents.toml",
             plural(subagents.len(), "subagent"),
         )
     })
