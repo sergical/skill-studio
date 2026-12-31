@@ -125,9 +125,11 @@ tools keep the schema 1 envelope until later slices replace them.
   change shown; the next page holds the older ones, so a new change never
   stales the cursor.
 - `packs` reads local files only. Pass `{"source":"owner/repo","detail":"full"}`
-  for the install command, the readers and path of each copy and any update
-  commands. A name in `missing` has a lock entry without a folder in at
-  least one place.
+  for the readers and path of each copy and any available commands. For
+  dotagents, share the source, pin and skill names. A wildcard source on the
+  receiving machine can overwrite a handwritten skill, so there is no install
+  command. A name in `missing` has a lock entry without a folder in at least
+  one place.
 - `check_updates` lists skill and pack updates. GitHub skills need `gh` and
   packs need `git`. Pass `{"pack":"owner/repo","detail":"full"}` to check
   only that pack, including new upstream skills, separate subagents, each

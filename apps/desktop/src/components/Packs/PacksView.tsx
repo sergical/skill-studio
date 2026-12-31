@@ -211,7 +211,21 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
   );
 }
 
+/** Only copy a plain repository name. A raw Git URL can contain credentials. */
+function packShare(pack: Pack) {
+  if (pack.kind !== "dotagents") {
+    return pack.install_command && { label: "Copy install command", text: pack.install_command };
+  }
+  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_.-]+$/.test(pack.source)) return null;
+  const skills = [...new Set(pack.skills.map((skill) => skill.name))].sort();
+  return {
+    label: "Copy pack details",
+    text: JSON.stringify({ source: pack.source, ref: pack.ref_pin ?? undefined, skills }),
+  };
+}
+
 function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => void }) {
+  const share = packShare(pack);
   const changes = pack.skills.filter((skill) => skill.invocation_change);
   const projects = distinctProjectNames(
     changes.flatMap(({ scope }) => (scope.scope === "project" ? [scope.project] : [])),
@@ -234,11 +248,11 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
       </ClippedTooltip>
       <PackDetails pack={pack} />
       <span className="flex items-center justify-end gap-1.5">
-        {pack.install_command && (
+        {share && (
           <span className={REVEAL}>
             <CopyTextButton
-              text={pack.install_command}
-              label="Copy install command"
+              text={share.text}
+              label={share.label}
               variant="ghost"
               className="rounded-sm px-2 text-text-secondary"
             />
@@ -261,17 +275,15 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
         <details className="col-span-full text-small text-text-secondary">
           <summary>{plural(subagents.length, "subagent")} outside the skills.sh install</summary>
           <p className="my-1">
-            Add a <code>[[subagents]]</code> entry to <code>agents.toml</code> for each name below.
-            Set <code>source</code> to{" "}
-            <code>{pack.git_url ? `git:${pack.git_url}` : pack.source}</code>
+            Look for <code>agents/&lt;name&gt;.md</code> in <code>{pack.source}</code>
             {pack.ref_pin && (
               <>
                 {" "}
-                and <code>ref</code> to <code>{pack.ref_pin}</code>
+                at <code>{pack.ref_pin}</code>
               </>
             )}
-            . Run <code>npx @sentry/dotagents install</code> for a global install or{" "}
-            <code>npx @sentry/dotagents --project install</code> in the project.
+            . dotagents manages these subagents through <code>[[subagents]]</code> in{" "}
+            <code>agents.toml</code>.
           </p>
           <ul aria-label="Subagents">
             {subagents.map((name) => (
