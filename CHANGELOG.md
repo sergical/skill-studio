@@ -42,6 +42,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - Undo of a park, unpark or pack remove goes on when one skill cannot be brought back, and says which one and why.
 - Undo of a removed project skill brings back its row in the project's `skills-lock.json` and leaves the global lock file alone. Redo of a removal takes the lock row away again.
 - Undo of a dotagents update keeps the skills that dotagents moved from an agent's own folder to the shared one. Before, Undo deleted them, and only Redo brought them back. When dotagents moved one to the place of an old skill that it deleted, Undo now stops and asks you to move or rename yours first. Before, it wrote the old skill over it.
+- `skill-studio update --all` and the MCP `update` tool now install a dotagents update that only makes a script executable. An update by name also moves a pinned commit for that change. `pack list --remote` reports the update and no longer counts your own edits as upstream changes.
 
 ## v0.5.6
 
