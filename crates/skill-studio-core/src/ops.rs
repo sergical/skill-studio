@@ -4,7 +4,7 @@
 //! [`OpContext`]. Adapters wrap the result in a [`ResultEnvelope`] with
 //! [`ResultEnvelope::from_result`]; the exit status is derived, never chosen.
 
-mod previous_history;
+pub(crate) mod previous_history;
 pub use previous_history::{previous_history_refusal, restore_previous_history, PreviousHistory};
 mod watched_roots;
 pub use watched_roots::WatchedRoots;
@@ -8283,7 +8283,7 @@ fn restore_event_body(
                 remove_invocation_file(fs, &session.guard, &scoped)
             }
             (None, None, _) if older_folder => {
-                previous_history::quarantine_folder(rt, &session.guard, &path, &manifest)
+                previous_history::quarantine_folder(rt, &session.guard, &path, &manifest, target.ts)
             }
             (None, None, _) => match fs.symlink_metadata(&path) {
                 // An install's folder: the drift check above already matched
@@ -8384,7 +8384,7 @@ fn restore_event_body(
         let written = written.and_then(|()| match copy_plan {
             RestorePlan::Restore(content) => {
                 if older_folder
-                    && (!previous_history::original_parent(rt, copy)
+                    && (!previous_history::original_parent(rt, copy, target.ts)
                         || crate::events::fingerprint_path(fs, copy)?.is_some())
                 {
                     return Err(CoreError::restore_conflict(
@@ -8409,7 +8409,9 @@ fn restore_event_body(
     // a user folder a forced restore backed up, which goes back last.
     for (copy, _) in &remove_copies {
         if older_folder {
-            if previous_history::quarantine_folder(rt, &session.guard, copy, &manifest).is_err() {
+            if previous_history::quarantine_folder(rt, &session.guard, copy, &manifest, target.ts)
+                .is_err()
+            {
                 unrestored.push(copy.clone());
             }
             continue;
@@ -8505,8 +8507,14 @@ fn restore_event_body(
         // Removing takes down the path itself, never what a link there points at.
         let RestorePlan::Restore(content) = other_plan else {
             if older_folder {
-                if previous_history::quarantine_folder(rt, &session.guard, other_path, &manifest)
-                    .is_err()
+                if previous_history::quarantine_folder(
+                    rt,
+                    &session.guard,
+                    other_path,
+                    &manifest,
+                    target.ts,
+                )
+                .is_err()
                 {
                     unrestored.push(other_path.clone());
                 }

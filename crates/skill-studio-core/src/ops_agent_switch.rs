@@ -921,10 +921,9 @@ fn previous_binding(rt: &Runtime, row: &EventRecord, agent: &AgentId, file: &Pat
                 RootKind::Universal | RootKind::Harness(_) | RootKind::Legacy(_)
             )
     };
-    roots
-        .iter()
-        .any(|(scope, kind, root)| global(scope, kind) && dir.parent() == Some(root))
-        && fs.canonicalize(md).is_ok_and(|path| path == md)
+    roots.iter().any(|(scope, kind, root)| {
+        global(scope, kind) && crate::ops::previous_history::in_original_root(rt, dir, root, row.ts)
+    }) && fs.canonicalize(md).is_ok_and(|path| path == md)
         && fs
             .symlink_metadata(md)
             .is_ok_and(|f| f.kind == FileKind::File)
