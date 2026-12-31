@@ -102,6 +102,9 @@ pub struct PackSkill {
     /// Upstream has a different version, or the pack is pinned to a commit
     /// that is not the installed one. Absent: no remote check, or no answer.
     pub behind: Option<bool>,
+    /// How the source changed automatic invocation in SKILL.md.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation_change: Option<String>,
     /// This local skill follows the pack through a three-way Pull.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub forked: bool,
@@ -339,6 +342,8 @@ pub struct RemoteSkill {
     pub name: String,
     /// Git tree SHA of the folder, as GitHub reports it.
     pub tree_hash: String,
+    /// SKILL.md disables automatic invocation. Unknown for unreadable headers.
+    pub manual: Option<bool>,
     /// [`skills_cli_folder_hash`] of the folder.
     pub folder_hash: String,
 }
@@ -500,6 +505,7 @@ struct Entry {
     agents: Vec<String>,
     update_command: Option<String>,
     edited: Option<bool>,
+    manual: Option<bool>,
     forked: bool,
 }
 
@@ -970,6 +976,7 @@ fn ledger_entries(
             agents: Vec::new(),
             update_command: None,
             edited: None,
+            manual: None,
             forked: false,
         });
     }
@@ -1145,6 +1152,7 @@ fn dotagents_entry(
         agents: Vec::new(),
         update_command: None,
         edited: None,
+        manual: None,
         forked: false,
     }
 }
@@ -1230,6 +1238,7 @@ fn local_forks(
             agents: vec![],
             update_command: None,
             edited: None,
+            manual: None,
             forked: true,
         });
     }
@@ -1259,11 +1268,14 @@ fn locate(rt: &Runtime, inventory: &Inventory, entry: &mut Entry) {
         .map(|facts| facts.id.to_string())
         .collect();
     entry.agents = agents.into_iter().collect();
-    entry.path = deployments
+    let selected = deployments
         .iter()
         .find(|d| d.root.kind == RootKind::Universal)
-        .or_else(|| deployments.iter().find(|d| !d.is_symlink))
-        .map(|d| d.resolved_path.clone().unwrap_or_else(|| d.path.clone()));
+        .or_else(|| deployments.iter().find(|d| !d.is_symlink));
+    entry.path = selected.map(|d| d.resolved_path.clone().unwrap_or_else(|| d.path.clone()));
+    entry.manual = selected
+        .and_then(|d| d.frontmatter.as_ref())
+        .map(|header| header.disable_model_invocation.unwrap_or(false));
 }
 
 fn plugin_entries(
@@ -1307,6 +1319,7 @@ fn plugin_entries(
                     .collect(),
                 update_command,
                 edited: None,
+                manual: None,
                 forked: false,
             });
         }
@@ -1333,10 +1346,26 @@ fn local_edits(
     }
 }
 
+/// Report a change only when the installed files match their source. The
+/// edit check alone also accepts a personal setting that Update preserves.
+fn matches_recorded(rt: &Runtime, entry: &Entry, recorded: &str) -> bool {
+    let Some(path) = &entry.path else {
+        return false;
+    };
+    let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
+    let hash = match recorded.len() {
+        40 => crate::tree_hash::tree_hash(&fs, path),
+        64 => skills_cli_folder_hash(&fs, path),
+        _ => return false,
+    };
+    hash.is_ok_and(|hash| hash == recorded)
+}
+
 /// dotagents records a commit, not a folder hash. A matching Git tree
 /// (including file modes) saves a fetch when other parts of the repo change.
 /// A mismatch could be a local edit, so compare the two source trees.
-/// Without a readable base, only a non-fork can fall back to local content.
+/// Returns whether upstream changed and whether the local copy matches
+/// the old tree. A fallback comparison cannot establish the latter.
 fn differs_from(
     rt: &Runtime,
     entry: &Entry,
@@ -1344,30 +1373,35 @@ fn differs_from(
     latest: &str,
     now: &RemoteSkill,
     cancel: &dyn CancelToken,
-) -> Option<bool> {
+) -> Option<(bool, bool)> {
     let fs = ScopedReads::new(rt.ports.fs.as_ref(), &rt.scope);
     if let (Some(commit), Some(remote)) = (&entry.installed_commit, &rt.fork_remote) {
+        let mut matches_base = false;
         let changed = crate::skill_update_check::source_changed(commit, latest, || {
-            if !entry.forked
-                && entry.path.as_deref().is_some_and(|path| {
-                    crate::tree_hash::tree_hash(&fs, path).is_ok_and(|hash| hash == now.tree_hash)
-                })
-            {
+            let local = entry
+                .path
+                .as_deref()
+                .filter(|_| !entry.forked)
+                .and_then(|path| crate::tree_hash::tree_hash(&fs, path).ok());
+            if local.as_ref() == Some(&now.tree_hash) {
                 return Ok(true);
             }
             remote
                 .trees_at(url, &[&now.dir], commit, cancel)
-                .map(|then| then.first() == Some(&now.tree_hash))
+                .map(|then| {
+                    matches_base = local.is_some() && local.as_ref() == then.first();
+                    then.first() == Some(&now.tree_hash)
+                })
         });
         if let Ok(changed) = changed {
-            return Some(changed);
+            return Some((changed, matches_base));
         }
     }
     if entry.forked {
         return None;
     }
     let installed = skills_cli_folder_hash(&fs, entry.path.as_deref()?).ok()?;
-    Some(installed != now.folder_hash)
+    Some((installed != now.folder_hash, false))
 }
 
 fn pack(
@@ -1431,6 +1465,7 @@ fn pack(
             let installed = entry.installed_commit.as_deref().filter(|_| pinned)?;
             remote.map(|_| Some(installed) != key.ref_pin.as_deref())
         };
+        let mut invocation_change = None;
         let from_upstream = upstream.as_ref().map_or_else(
             |_| behind_pin(),
             |up| {
@@ -1442,18 +1477,41 @@ fn pack(
                 })?;
                 matched.insert(found);
                 let upstream = &up.skills[found];
-                Some(match recorded.map(str::len) {
-                    Some(40) => recorded != Some(upstream.tree_hash.as_str()),
-                    Some(_) => recorded != Some(upstream.folder_hash.as_str()),
-                    None => differs_from(
+                let changed_mode = !entry.forked
+                    && !entry.source_changed
+                    && matches!((entry.manual, upstream.manual), (Some(a), Some(b)) if a != b);
+                let (behind, matches_base) = if let Some(hash) = recorded {
+                    let current = if hash.len() == 40 {
+                        &upstream.tree_hash
+                    } else {
+                        &upstream.folder_hash
+                    };
+                    let behind = hash != current;
+                    (
+                        behind,
+                        behind && changed_mode && matches_recorded(rt, &entry, hash),
+                    )
+                } else {
+                    differs_from(
                         rt,
                         &entry,
                         git_url.as_deref()?,
                         &up.commit,
                         upstream,
                         cancel,
-                    )?,
-                })
+                    )?
+                };
+                if behind && matches_base && changed_mode {
+                    invocation_change = Some(
+                        if upstream.manual == Some(true) {
+                            "SKILL.md changes from automatic to manual."
+                        } else {
+                            "SKILL.md changes from manual to automatic."
+                        }
+                        .to_owned(),
+                    );
+                }
+                Some(behind)
             },
         );
         let behind = if entry.source_changed && remote.is_some() {
@@ -1469,6 +1527,7 @@ fn pack(
             edited: entry.edited,
             forked: entry.forked,
             behind,
+            invocation_change,
         });
     }
     skills.sort_by(|a, b| (&a.scope, &a.name).cmp(&(&b.scope, &b.name)));

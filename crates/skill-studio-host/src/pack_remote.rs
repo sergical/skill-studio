@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use skill_studio_core::frontmatter::frontmatter_fields;
+use skill_studio_core::frontmatter::{frontmatter_fields, parse_frontmatter};
 use skill_studio_core::pack::{
     skills_cli_folder_hash, PackRemote, RemoteError, RemotePack, RemoteSkill,
 };
@@ -155,9 +155,11 @@ impl PackRemote for GitPackRemote {
                 .filter_map(|folder| {
                     let path = dir.join(folder);
                     let stem = folder.rsplit('/').next().filter(|stem| !stem.is_empty());
+                    let (name, manual) = skill_header(&path, stem.unwrap_or_else(|| url_stem(url)));
                     Some(RemoteSkill {
                         dir: folder.to_string(),
-                        name: skill_name(&path, stem.unwrap_or_else(|| url_stem(url))),
+                        name,
+                        manual,
                         tree_hash: tree.folders.get(folder)?.clone(),
                         folder_hash: skills_cli_folder_hash(&RealFs::new(), &path).ok()?,
                     })
@@ -285,12 +287,19 @@ fn url_stem(url: &str) -> &str {
     tail.strip_suffix(".git").unwrap_or(tail)
 }
 
-/// The skill name the skills CLI installs a folder under: its `SKILL.md`
-/// frontmatter `name`, else the folder name.
-fn skill_name(dir: &Path, folder: &str) -> String {
-    std::fs::read_to_string(dir.join("SKILL.md"))
-        .ok()
-        .and_then(|text| frontmatter_fields(&text).remove("name"))
-        .filter(|name| !name.trim().is_empty())
-        .unwrap_or_else(|| folder.to_string())
+/// Read the name and invocation setting from the same checkout.
+fn skill_header(dir: &Path, folder: &str) -> (String, Option<bool>) {
+    let Ok(text) = std::fs::read_to_string(dir.join("SKILL.md")) else {
+        return (folder.to_owned(), None);
+    };
+    let parsed = parse_frontmatter(&text);
+    let header = parsed.as_frontmatter();
+    let name = match header {
+        Some(header) => header.name.clone(),
+        None => frontmatter_fields(&text).remove("name"),
+    }
+    .filter(|name| !name.trim().is_empty())
+    .unwrap_or_else(|| folder.to_owned());
+    let manual = header.map(|header| header.disable_model_invocation.unwrap_or(false));
+    (name, manual)
 }

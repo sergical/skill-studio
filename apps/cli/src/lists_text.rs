@@ -1269,6 +1269,7 @@ pub(super) fn packs_text(report: &PackReport, asked: bool, view: &View<'_>) -> S
             if skill.behind == Some(true) {
                 state.push("update available");
             }
+            state.extend(skill.invocation_change.as_deref());
             [
                 skill.name.clone(),
                 if state.is_empty() {

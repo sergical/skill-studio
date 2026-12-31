@@ -166,6 +166,9 @@ pub struct PackStep {
     pub scope: RootScope,
     /// What the step does.
     pub action: PackStepAction,
+    /// How this planned update changes automatic invocation in SKILL.md.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invocation_change: Option<String>,
     /// Where the step is.
     pub state: PackStepState,
     /// Relative paths to resolve in a skipped fork's draft, or that both
@@ -284,6 +287,7 @@ pub fn pack_add(
                     skill.name.0 == name && skill.deployments.iter().any(|d| d.root.scope == scope)
                 });
                 PackStep {
+                    invocation_change: None,
                     unchanged_by: None,
                     failed_after: None,
                     conflicts: Vec::new(),
@@ -509,7 +513,13 @@ fn pack_update_with_limit(
                 refreshed.extend(folders.siblings);
                 expected = folders.seen;
             }
-            steps.push(step(pack, skill, PackStepAction::Update, skip));
+            let mut update = step(pack, skill, PackStepAction::Update, skip);
+            if req.dry_run && update.state == PackStepState::Planned {
+                update
+                    .invocation_change
+                    .clone_from(&skill.invocation_change);
+            }
+            steps.push(update);
             owners.push(StepOwner {
                 method,
                 pin,
@@ -1490,6 +1500,7 @@ fn planned_or_skipped(skip: Option<String>) -> PackStepState {
 fn step(pack: &Pack, skill: &PackSkill, action: PackStepAction, skip: Option<String>) -> PackStep {
     PackStep {
         conflicts: Vec::new(),
+        invocation_change: None,
         unchanged_by: None,
         failed_after: None,
         source: pack.source.clone(),

@@ -54,6 +54,13 @@
           "description": "What the step does.",
           "$ref": "#/$defs/PackStepAction"
         },
+        "invocation_change": {
+          "description": "How this planned update changes automatic invocation in SKILL.md.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "state": {
           "description": "Where the step is.",
           "$ref": "#/$defs/PackStepState"

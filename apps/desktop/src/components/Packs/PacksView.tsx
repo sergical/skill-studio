@@ -9,6 +9,7 @@
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
 import { Plus, RefreshCw } from "lucide-react";
 import { Button, cn } from "@skill-studio/ui";
@@ -211,6 +212,10 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
 }
 
 function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => void }) {
+  const changes = pack.skills.filter((skill) => skill.invocation_change);
+  const projects = distinctProjectNames(
+    changes.flatMap(({ scope }) => (scope.scope === "project" ? [scope.project] : [])),
+  );
   const subagents = pack.subagents_not_installed ?? [];
   const comparison = pack.original?.remote.state === "checked" ? pack.original : null;
   const changed =
@@ -220,7 +225,7 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
       className={cn(
         ROW_CLASS,
         PACK_ROW_GRID,
-        (changed || subagents.length > 0) && "h-auto min-h-8 gap-y-1 py-1",
+        (changed || subagents.length > 0 || changes.length > 0) && "h-auto min-h-8 gap-y-1 py-1",
       )}
       aria-label={pack.source}
     >
@@ -241,6 +246,17 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
         )}
         <PackActions pack={pack} onAct={onAct} />
       </span>
+      {changes.map(({ name, scope, invocation_change }) => (
+        <span
+          key={JSON.stringify([name, scope])}
+          className="col-span-full break-words text-small text-warning"
+        >
+          {name}
+          {pack.scopes.length > 1 &&
+            ` · ${scope.scope === "global" ? "Global" : projects.get(scope.project)}`}{" "}
+          · {invocation_change}
+        </span>
+      ))}
       {subagents.length > 0 && (
         <details className="col-span-full text-small text-text-secondary">
           <summary>{plural(subagents.length, "subagent")} outside the skills.sh install</summary>
@@ -448,7 +464,7 @@ export function PacksView() {
           onPlan={(to) => setIntent({ kind: "move", source: intent.source, to })}
         />
       ) : (
-        intent && <PackPlanDialog intent={intent} onClose={closeDialog} />
+        intent && <PackPlanDialog intent={intent} onClose={closeDialog} checkedPacks={packs} />
       )}
     </PageShell>
   );

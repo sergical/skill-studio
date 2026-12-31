@@ -362,8 +362,8 @@ fn update_moves_commit_pin(f: &Fixture) {
     for dir in [&package, &bin, &agents.join("skills/deploy")] {
         std::fs::create_dir_all(dir).unwrap();
     }
-    let commit = |body: &str| {
-        std::fs::write(package.join("SKILL.md"), Fixture::md("deploy", body)).unwrap();
+    let commit = |body: &str, contents: &str| {
+        std::fs::write(package.join("SKILL.md"), contents).unwrap();
         for args in [
             &["init", "-q"][..],
             &["add", "."],
@@ -390,7 +390,7 @@ fn update_moves_commit_pin(f: &Fixture) {
             .unwrap();
         String::from_utf8(head.stdout).unwrap().trim().to_owned()
     };
-    let installed = commit("Installed");
+    let installed = commit("Installed", &Fixture::md("deploy", "Installed"));
     let manifest_path = agents.join("agents.toml");
     let manifest = format!(
         "[[skills]]\nname = \"deploy\"\nsource = \"fixture/pack\"\nref = \"{installed}\"\n"
@@ -402,7 +402,12 @@ fn update_moves_commit_pin(f: &Fixture) {
     )
     .unwrap();
     std::fs::write(f.path("deploy"), Fixture::md("deploy", "Installed")).unwrap();
-    let newest = commit("Newest");
+    let manual = Fixture::md("deploy", "Newest").replacen(
+        "---\n",
+        "---\ndisable-model-invocation: true\n",
+        1,
+    );
+    let newest = commit("Newest", &manual);
     std::fs::write(
         home.join(".gitconfig"),
         format!(
@@ -437,6 +442,13 @@ printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_commit = "%s"\nresolv
             Surface::Cli => answer["data"]["summary"].to_string(),
             Surface::Mcp => answer["warnings"].to_string(),
         };
+        if dry_run {
+            let notice = match f.surface {
+                Surface::Cli => answer["data"]["steps"][0]["invocation_change"].to_string(),
+                Surface::Mcp => told.clone(),
+            };
+            assert!(notice.contains("manual"), "{answer}");
+        }
         let names = |commit: &str| told.contains(&commit[..7]);
         assert!(names(&installed) && names(&newest), "{answer}");
     };
@@ -448,10 +460,7 @@ printf '[skills.deploy]\nsource = "fixture/pack"\nresolved_commit = "%s"\nresolv
         std::fs::read_to_string(&manifest_path).unwrap(),
         manifest.replace(&installed, &newest)
     );
-    assert_eq!(
-        std::fs::read_to_string(f.path("deploy")).unwrap(),
-        Fixture::md("deploy", "Newest")
-    );
+    assert_eq!(std::fs::read_to_string(f.path("deploy")).unwrap(), manual);
 }
 
 /// The fake install tool owns the manifest and can delete the entire live folder, as
