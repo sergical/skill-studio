@@ -116,6 +116,7 @@ impl InstallSkillsRequest {
         {
             return Err(invalid("For a pack give pack, optional skills, ref_pin, agents and project_path. Packs always install a shared copy."));
         }
+        crate::install_targets::validate_harnesses(&self.agents)?;
         Ok(PackAddRequest {
             source: source.to_owned(),
             skills: self.skills.clone(),
