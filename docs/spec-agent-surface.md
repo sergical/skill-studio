@@ -48,11 +48,10 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   arguments it takes. It has a `fix` only when the call named its skill
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
-- **Everything else is the schema 1 surface.** The server still publishes its
-  32 schema 1 tools (`apps/mcp/README.md`). Some share a name with a tool
-  below (`remove`), but they
-  answer with the schema 1 envelope and take the schema 1 inputs, not the
-  ones in this document. CLI `extras` keeps schema 1 until slice 6.
+- **Everything else is the schema 1 surface.** With telemetry off, the server
+  publishes 30 schema 1 tools by default (`apps/mcp/README.md`). Some share
+  a name with a tool below (`remove`). They take schema 1 inputs and return
+  the schema 1 envelope. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
   planned (slice 6).
 
@@ -264,8 +263,9 @@ tracks a folder, and run dotagents for the skills it manages). `overview` takes 
 | `set_review`  | Set a skill's review date, or clear it with `none`.                                                                                                                                                                                                 | yes                         | no         | `review_set`, `review_clear`                                    |
 
 Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1` today (`DEV_TOOLS` in
-`apps/mcp/src/lib.rs`): `capabilities`, `harnesses`, `sweep_quarantine` and
-`install_preferences`. Planned (slice 5): also hide `doctor`, `scan`,
+`apps/mcp/src/lib.rs`): `capabilities`, `harnesses`, `sweep_quarantine`,
+`install_preferences`, `review_set` and `review_clear`.
+Planned (slice 5): also hide `doctor`, `scan`,
 `recovery_drop`, `pack_switch_source` and the other schema 1 tools.
 
 ## Jobs, in calls

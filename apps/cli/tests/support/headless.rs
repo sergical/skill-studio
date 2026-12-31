@@ -71,13 +71,18 @@ pub fn mcp_with_env(
         .env("HOME", home)
         .env("SKILL_STUDIO_TELEMETRY", "0")
         // Exercise the default server unless the scenario explicitly calls
-        // one of the four developer-only tools. Keep this expectation
-        // independent of the server's router so hiding a public tool fails.
+        // a developer-only tool. Keep this list independent of the server's
+        // router so hiding a public tool fails.
         .env(
             "SKILL_STUDIO_MCP_DEV_TOOLS",
             if matches!(
                 tool,
-                "capabilities" | "harnesses" | "install_preferences" | "sweep_quarantine"
+                "capabilities"
+                    | "harnesses"
+                    | "install_preferences"
+                    | "sweep_quarantine"
+                    | "review_set"
+                    | "review_clear"
             ) {
                 "1"
             } else {

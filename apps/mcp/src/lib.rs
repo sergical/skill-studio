@@ -84,13 +84,15 @@ fn untrusted_paths<T: schemars::JsonSchema + 'static>() -> &'static [String] {
 }
 
 /// Tools left out of `tools/list` unless `SKILL_STUDIO_MCP_DEV_TOOLS=1`:
-/// Each tool's description costs the client context on every turn, and an
-/// agent tidying skills never needs these.
+/// Keep diagnostics and older alternatives to default tools out of the
+/// context an agent loads to tidy skills.
 pub const DEV_TOOLS: &[&str] = &[
     "capabilities",
     "harnesses",
     "sweep_quarantine",
     "install_preferences",
+    "review_set",
+    "review_clear",
 ];
 
 fn dev_tools_enabled() -> bool {

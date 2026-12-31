@@ -1748,47 +1748,10 @@
   {
     "inputSchema": {
       "additionalProperties": false,
-      "properties": {
-        "skill": {
-          "description": "Installed skill name.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "skill"
-      ],
-      "type": "object"
-    },
-    "name": "review_clear"
-  },
-  {
-    "inputSchema": {
-      "additionalProperties": false,
       "properties": {},
       "type": "object"
     },
     "name": "review_due"
-  },
-  {
-    "inputSchema": {
-      "additionalProperties": false,
-      "properties": {
-        "date": {
-          "description": "Calendar date in YYYY-MM-DD form.",
-          "type": "string"
-        },
-        "skill": {
-          "description": "Installed skill name.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "skill",
-        "date"
-      ],
-      "type": "object"
-    },
-    "name": "review_set"
   },
   {
     "inputSchema": {

@@ -331,12 +331,12 @@ over an existing copy.
 
 ## Skill review dates
 
-| Flow                               | Desktop entry      | CLI                                                     | MCP tool                                    | Flow tests                                                  |
-| ---------------------------------- | ------------------ | ------------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------- |
-| Set a skill review date            | CLI/MCP-only       | `skill-studio review set <skill> <YYYY-MM-DD> [--json]` | `review_set`; `set_review` (schema 2; undo) | `schema_2_fix_split_and_set_review_answer_exactly_and_undo` |
-| Clear a review date                | CLI/MCP-only       | `skill-studio review clear <skill> [--json]`            | `review_clear`; `set_review` with `none`    |                                                             |
-| List skills past their review date | CLI/MCP-only       | `skill-studio review due [--json]`                      | `review_due`                                |                                                             |
-| Undo a change to a review date     | Activity → Restore | `skill-studio restore --event-id <id>`                  | `restore_event`                             |                                                             |
+| Flow                               | Desktop entry      | CLI                                                     | MCP tool                                                                                   | Flow tests                                                  |
+| ---------------------------------- | ------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| Set a skill review date            | CLI/MCP-only       | `skill-studio review set <skill> <YYYY-MM-DD> [--json]` | `set_review` with a date, `review_set` (developer tool)                                    | `schema_2_fix_split_and_set_review_answer_exactly_and_undo` |
+| Clear a review date                | CLI/MCP-only       | `skill-studio review clear <skill> [--json]`            | `set_review` with `"none"`, `review_clear` (developer tool)                                |                                                             |
+| List skills past their review date | CLI/MCP-only       | `skill-studio review due [--json]`                      | `review_due`                                                                               |                                                             |
+| Undo a change to a review date     | Activity → Restore | `skill-studio restore --event-id <id>`                  | `undo` with the handle from `set_review` or `history`, or `restore_event` with an event ID |                                                             |
 
 Dates use UTC. A date becomes due on the next day. Counts cover distinct
 sessions in the last 30 days, the `usage` default window. The due list refreshes the same usage cache as
