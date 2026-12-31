@@ -15,6 +15,7 @@ use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::usage_compare::{SkillCompare, UsageAdvice};
 use crate::identity::AgentId;
 use crate::ops::{OpStatus, Outcome};
+use crate::skill_sessions::actions;
 use crate::skill_uses::UsageObservation;
 use crate::view::{ViewList, ViewRequest};
 
@@ -35,8 +36,12 @@ pub enum UsageBy {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct UsageRequest {
-    /// Days back from now, 1 to 30. Default 30.
+    /// Days back from now, 1 to 30. Default 30 for usage. Omit for all calls in selected files with actions.
     pub days: Option<u32>,
+    /// Local PR attempts and skills loaded before them, with separate push counts.
+    /// Accepts days, an in-scope project, paging and detail. Sessions are numbered newest first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub actions: bool,
     /// Start of the window, RFC 3339 or a date. Replaces `days`.
     pub since: Option<String>,
     /// End of the window, not included. Default now.
@@ -66,7 +71,7 @@ pub struct UsageRequest {
     pub cursor: Option<String>,
     /// Row fields to keep; empty keeps every field.
     pub fields: Vec<String>,
-    /// `full` allows 32 KB. Outside `compare`, it adds history gaps and per-skill triggers.
+    /// `full` allows 32 KB and adds history gaps and triggers to regular usage counts.
     pub detail: AnswerDetail,
 }
 
@@ -104,6 +109,30 @@ pub struct UsageWindow {
     /// End, RFC 3339, when one was given.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub until: Option<String>,
+}
+
+/// Skills used before local PR and push attempts.
+#[derive(Default, Serialize, JsonSchema)]
+pub struct UsageActions {
+    /// The same attempts and counts as `sessions --actions`.
+    #[serde(flatten)]
+    pub report: actions::Report,
+    /// Another change was in progress.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partial: bool,
+    /// Why the read was partial.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub notes: Vec<String>,
+}
+
+impl AnswerPayload for UsageActions {
+    const LISTS: &'static [ViewList<'static>] = actions::Report::LISTS;
+
+    fn mark_partial(&mut self, note: String) {
+        self.partial = true;
+        self.notes.push(note);
+    }
 }
 
 /// The `usage` answer.

@@ -23,7 +23,8 @@ use skill_studio_core::agent::skill_lists::{
     build_skill_lists, SkillListsAnswer, SkillListsRequest,
 };
 use skill_studio_core::agent::usage::{
-    build_usage, UsageAnswer, UsageBy, UsageRequest, UsageSession, UsageTally, UsageWindow,
+    build_usage, UsageActions, UsageAnswer, UsageBy, UsageRequest, UsageSession, UsageTally,
+    UsageWindow,
 };
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload, ProjectNames};
 use skill_studio_core::dto::{Completeness, ListEventsRequest, ScanRequest};
@@ -95,6 +96,47 @@ pub fn extras_answer(
     Ok(build_extras(&report, request, &names, |path| {
         rt.scope.display_path(path)
     }))
+}
+
+/// Read local actions without scanning the library or the use index.
+pub fn usage_actions(
+    rt: &Runtime,
+    ctx: &OpContext,
+    request: &UsageRequest,
+) -> Result<UsageActions, CoreError> {
+    if request
+        .days
+        .is_some_and(|days| !(1..=DEFAULT_USAGE_DAYS).contains(&days))
+    {
+        return Err(invalid("days must be between 1 and 30."));
+    }
+    if request.since.is_some()
+        || request.until.is_some()
+        || request.agent.is_some()
+        || request.skill.is_some()
+        || request.by != UsageBy::Skill
+        || request.include_zero
+        || request.compare
+        || request.not_used_by.is_some()
+        || request.sessions
+    {
+        return Err(invalid(
+            "actions accepts only days, project, limit, cursor, fields and detail.",
+        ));
+    }
+    let report = skill_studio_core::skill_sessions::actions::report(
+        rt,
+        ctx,
+        &skill_studio_core::skill_sessions::SkillSessionsRequest {
+            project_path: request.project.clone(),
+            sessions: None,
+        },
+        request.days,
+    )?;
+    Ok(UsageActions {
+        report,
+        ..UsageActions::default()
+    })
 }
 
 /// The `usage` answer over the use index, plus recent sessions on request.

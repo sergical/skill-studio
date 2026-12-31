@@ -120,12 +120,22 @@ tools keep the schema 1 envelope until later slices replace them.
 - `usage` counts uses by `skill`, `agent` or `project` in the last 30 days
   or a shorter window. For the old `skill_usage` report, pass `detail: "full"`.
   Use `agent` for `harness` and `limit` for the most used skills first.
-  Outside comparison mode, full detail lists skipped files or roots in
+  For ordinary counts, full detail lists skipped files or roots in
   `observations` and nonzero `triggers` on skill rows. Add `include_zero: true` to see
   skills with zero uses. Only `unused: true` confirms non-use.
   `last_used` looks back 30 days even for shorter windows. Pass `sessions: true` to
   include recent sessions. Use `compare: true` for advice based on how
   each agent uses and lists each skill.
+  To see which skills loaded before pull requests and pushes, call
+  `usage({"actions":true,"days":7})`. This reads up to 100 local sessions
+  each for Claude Code and Codex, from files modified in the last 30 days.
+  `sessions_read` shows coverage. Only confirmed actions count toward
+  `confirmed_by_skill` for PRs and `pushes.confirmed_by_skill` for pushes.
+  The window uses the time of each call. Earlier skill loads still count.
+  `window.undated` counts excluded attempts. Omit `days` to include every
+  attempt in those files. You can filter by an in-scope `project`.
+  Page `attempts` with `page.next` and the two skill maps with `page.also`.
+  See [local evidence and limits](../cli/README.md#L257-L309).
 - `history`: changes between `since` and `until` (default 7 days), newest
   first, with undo handles and interrupted changes. `page.next` is the last
   change shown; the next page holds the older ones, so a new change never

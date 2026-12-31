@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 
 use chrono::{DateTime, Duration, Utc};
 use regex::Regex;
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -20,7 +21,8 @@ use crate::skill_uses::{
 };
 use crate::view::ViewList;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, JsonSchema)]
+#[schemars(rename = "SessionActionStatus")]
 #[serde(rename_all = "snake_case")]
 /// What the matched tool result establishes.
 pub enum Status {
@@ -36,7 +38,8 @@ pub enum Status {
 }
 
 /// One shell call may push and then create a PR.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, JsonSchema)]
+#[schemars(rename = "SessionAction")]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
     /// Create a pull request.
@@ -45,7 +48,8 @@ pub enum Action {
     Push,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
+#[schemars(rename = "SessionActionAttempt")]
 /// One action in a local transcript.
 pub struct Attempt {
     /// Agent that made the call.
@@ -57,10 +61,12 @@ pub struct Attempt {
     /// Evidence from this call only.
     pub status: Status,
     /// First uses in file order, stopping at the call, not its result.
+    #[schemars(extend("x-untrusted" = true))]
     pub skills_before: Vec<String>,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, JsonSchema)]
+#[schemars(rename = "SessionActionWindow")]
 /// Coverage of an optional rolling window, independent of file selection.
 pub struct Window {
     /// Number of 24-hour periods ending now.
@@ -69,7 +75,8 @@ pub struct Window {
     pub undated: usize,
 }
 
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, JsonSchema)]
+#[schemars(rename = "SessionActionReport")]
 /// Local PR and push attempts and the files covered by this read.
 pub struct Report {
     /// Forms of local evidence recognized.
@@ -93,7 +100,8 @@ pub struct Report {
 }
 
 /// Totals for one kind of action before paging.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, JsonSchema)]
+#[schemars(rename = "SessionActionCounts")]
 pub struct Counts {
     /// Confirmed changes.
     pub confirmed: usize,
@@ -102,11 +110,13 @@ pub struct Counts {
     /// Attempts without a conclusive result.
     pub unknown: usize,
     /// Confirmed changes preceded by each skill, across both agents.
+    #[schemars(extend("x-untrusted" = true))]
     pub confirmed_by_skill: BTreeMap<String, usize>,
 }
 
 /// Git can also report a successful push that changed nothing.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Serialize, JsonSchema)]
+#[schemars(rename = "SessionPushCounts")]
 pub struct PushCounts {
     /// Totals shared with PR creation.
     #[serde(flatten)]
