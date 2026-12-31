@@ -1112,6 +1112,7 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     std::fs::write(home.join(".zshenv"), "export XDG_DATA_HOME=$HOME/new\n").unwrap();
     let previous = desktop_store(&home, &skill_studio_host::default_data_root(&home));
     let (id, file, original) = write_desktop_frontmatter_repair(&home, &previous);
+    let repaired = std::fs::read(&file).unwrap();
     let restore = |id: &str| {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .env_clear()
@@ -1140,6 +1141,8 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         previous.get(&retry).unwrap().unwrap().backup_dir,
         Some(format!("backups/{first}"))
     );
+    restore(&retry);
+    assert_eq!(std::fs::read(&file).unwrap(), repaired);
 
     let name = "older-removal";
     write_manual_universal_skill(&home, name);

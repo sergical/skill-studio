@@ -7544,10 +7544,15 @@ fn restore_event_body(
         &unrecovered_inverse,
     )?
     .unwrap_or(unrecovered_inverse);
-    let published_retry =
-        current.is_some() && previous_history::published_retry(session.store.as_ref(), &target)?;
-    let older_folder = current.is_some()
-        && target.kind() != Some(crate::events::EventKind::RepairSkillFrontmatter);
+    // Reversing an Undo uses that Undo's backup, but the original change
+    // determines whether to verify one file exchange or a set of folders.
+    let origin = restore_chain_origin(&*session.store, &target)?;
+    let repair = origin
+        .as_ref()
+        .is_some_and(|row| row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter));
+    let published_retry = current.is_some()
+        && previous_history::published_retry(session.store.as_ref(), &target, repair)?;
+    let older_folder = current.is_some() && !repair;
     if older_folder {
         previous_history::verify_folders(rt, session.store.as_ref(), &target, published_retry)?;
         if published_retry {
@@ -7583,22 +7588,16 @@ fn restore_event_body(
             "this interrupted update did not record which copies changed; keep its backups and inspect the copies"));
     }
     crate::ops_update::refuse_undo_over_a_moved_in_skill(fs, inverse)?;
-    let repair_kind = target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter);
-    let origin = restore_chain_origin(&*session.store, &target)?;
     // Desktop 0.4.2 and older kept the backup of each Undo in a repair's
     // chain in its app-data folder too, so those rows bind it the same way.
-    let redo_of_repair = target.kind() == Some(crate::events::EventKind::Restore)
-        && origin.as_ref().is_some_and(|row| {
-            row.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter)
-        });
     let (repair_file, physical_repair) = if inverse["physical_repair_file"] == true {
         let bound = crate::events::bind_physical_repair_file(fs, &rt.scope, &path)?;
         (Some(bound), true)
-    } else if ((repair_kind || redo_of_repair) && session.store.bind_original_backup(&target)?)
+    } else if (repair && session.store.bind_original_backup(&target)?)
         || inverse.get("repair_file_parent").is_some()
     {
         (Some(bind_repair_file(rt, &path, inverse)?), false)
-    } else if repair_kind {
+    } else if target.kind() == Some(crate::events::EventKind::RepairSkillFrontmatter) {
         // A CLI or MCP repair from before the marker wrote this same file in
         // place; Undo it with the same exchange when the path is still physical.
         let bound = crate::events::bind_physical_repair_file(fs, &rt.scope, &path).ok();
@@ -7607,7 +7606,7 @@ fn restore_event_body(
     } else {
         (None, false)
     };
-    if current.is_some() && repair_kind && repair_file.is_none() {
+    if current.is_some() && repair && repair_file.is_none() {
         return Err(CoreError::new(
             ErrorCode::DriftConflict,
             "The original skill file could not be verified.",
@@ -7766,7 +7765,7 @@ fn restore_event_body(
         )?)
     };
     if current.is_some()
-        && repair_kind
+        && repair
         && !matches!(&original_content, Some(BackupContent::File(bytes))
         if Some(crate::events::regular_file_fingerprint(bytes).bare_hex()) == pre.as_deref())
     {
@@ -7776,7 +7775,7 @@ fn restore_event_body(
         ));
     }
     if current.is_some()
-        && repair_kind
+        && repair
         && original_manifest
             .as_ref()
             .is_none_or(|m| m.entries.len() != 1)
