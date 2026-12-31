@@ -304,13 +304,13 @@ CoreRestoresAgentLinks ==
     /\ GoTo(AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
-\* The write lands at once: `write_atomic`, `remove_file`, or the folder
-\* exchange of a swap.
 CorePreparesInvocationParent ==
     /\ pc = "core_write" /\ shape = "plain"
     /\ GoTo("core_policy_ready")
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>
 
+\* A single write, file removal, folder exchange or the rename into
+\* quarantine that redoes an older removal.
 CoreWritesAtOnce ==
     /\ \/ pc \in {"core_write", "core_policy_ready"} /\ shape = "plain"
        \/ pc = "core_swap"

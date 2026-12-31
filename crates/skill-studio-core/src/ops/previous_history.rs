@@ -7,7 +7,9 @@ use crate::events::{
 };
 use crate::identity::{EventId, Fingerprint, RootScope, SkillName};
 use crate::ports::{acquire_exclusive, HistoryAccess, HistoryStore, OpContext, Runtime};
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 const NEWER: &str = "This skill has a newer change.";
 const READ_ONLY: &str = "This older change is read-only.";
@@ -34,11 +36,51 @@ fn owns_backup(store: &dyn HistoryStore, row: &EventRecord) -> Result<bool, Core
         }))
 }
 
+// Released versions saved only the global lock entry. A completed removal
+// left that slot empty. Give it the same drift check and Redo as today's
+// removals without rewriting the original event or using best-effort Undo.
+pub(super) fn guarded_inverse<'a>(
+    rt: &Runtime,
+    row: &'a EventRecord,
+) -> Option<Cow<'a, serde_json::Value>> {
+    let inverse = row.inverse.as_ref()?;
+    if inverse.get("lock_entry").is_none() {
+        return Some(Cow::Borrowed(inverse));
+    }
+    let (skill, value) = crate::events::parse_restore_lock_entry(inverse)?;
+    if row.kind() != Some(EventKind::Remove)
+        || row.payload["owner_kind"] != "skills_sh"
+        || inverse.get("lock_row_undo").is_some()
+        || inverse["lock_entry"].as_object()?.len() != 2
+        || skill != row.skill.0
+        || value["source"].as_str()?.is_empty()
+    {
+        return None;
+    }
+    let lock = crate::lock_file::LockRowUndo {
+        path: crate::lock_file::global_lock_file_path(&rt.scope),
+        version: 3,
+        skill,
+        previous: Some(value),
+        expected: None,
+    };
+    let mut guarded = inverse.clone();
+    guarded.as_object_mut()?.remove("lock_entry");
+    crate::lock_file::LockRowUndo::record(&mut guarded, &[lock]);
+    Some(Cow::Owned(guarded))
+}
+
+// A linked parent could now route the same name to a different installation.
+fn original_parent(rt: &Runtime, path: &Path) -> bool {
+    crate::ports::confine(&rt.scope, rt.ports.fs.as_ref(), path)
+        .is_ok_and(|bound| bound.root().join(bound.in_root()) == path)
+}
+
 // A removal and its reversals exchange a folder and an empty slot. Only
 // accept known skill locations, link targets and individually guarded rows.
 // A whole config, installer, conversion or fork needs its own live owner.
 fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool {
-    let Some(inverse) = &row.inverse else {
+    let Some(ref inverse) = guarded_inverse(rt, row) else {
         return false;
     };
     let Some((path, pre, post)) = parse_restore_backup_inverse(inverse) else {
@@ -48,7 +90,10 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
     if origin.kind() != Some(EventKind::Remove)
         || origin.status != EventStatus::Done
         || origin.skill != row.skill
+        || origin.scope.as_deref() != Some("global")
         || origin.project_path.is_some()
+        || row.scope.as_deref() != Some("global")
+        || row.project_path.is_some()
         || origin.payload["from"] != inverse["path"]
         || inverse["op"] != "restore_backup"
         || path.file_name().and_then(|s| s.to_str()) != Some(name)
@@ -101,21 +146,20 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
         .chain(links.iter().chain(&remove).map(|(p, _)| p))
         .collect();
     if distinct.len() != 1 + copies.len() + links.len() + remove.len()
-        || !targets.contains(&path)
+        || distinct
+            .iter()
+            .any(|p| !targets.contains(*p) || !original_parent(rt, p))
         || (pre.is_some() && !remove.is_empty())
         || (post.is_some() && !links.is_empty())
         || count("links") != Some(links.len())
         || count("remove_links") != Some(remove.len())
         || count("secondary_post") != Some(copies.len())
         || links.iter().chain(&remove).any(|(link, to)| {
-            !targets.contains(link)
-                || link
-                    .parent()
-                    .is_none_or(|dir| crate::fsops::join_lexical(dir, to) != path)
+            link.parent()
+                .is_none_or(|dir| crate::fsops::join_lexical(dir, to) != path)
         })
-        || copies.iter().any(|(p, fingerprint)| {
-            !targets.contains(p)
-                || (fingerprint == "absent") != pre.is_some()
+        || copies.iter().any(|(_, fingerprint)| {
+            (fingerprint == "absent") != pre.is_some()
                 || fingerprint == crate::events::UNREADABLE_FINGERPRINT
         })
     {
@@ -133,7 +177,11 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
             };
             inverse.get("registry_undo").is_none()
                 && lock.path == crate::lock_file::global_lock_file_path(&rt.scope)
+                && original_parent(rt, &lock.path)
+                && lock.version == 3
                 && lock.skill == *name
+                && crate::ports::resolve_config_link(rt.ports.fs.as_ref(), &lock.path)
+                    .is_ok_and(|path| path == lock.path)
                 && lock.previous.is_some() == restoring
                 && lock.expected.is_some() != restoring
         }
@@ -259,6 +307,13 @@ pub fn previous_history_refusal(
                 return Ok((!cancelled.is_empty()).then_some(NEWER));
             }
             if newer.skill != row.skill && !also.contains(&row.skill) {
+                continue;
+            }
+            // A failed Add can have put everything back. A pending or
+            // partially applied change still owns the skill.
+            if newer.status == EventStatus::Failed
+                && newer.payload[crate::events::ROLLED_BACK_PAYLOAD_KEY] == true
+            {
                 continue;
             }
             if active {
@@ -393,13 +448,7 @@ pub(super) fn verify_folders(
     let (path, pre, _) = parse_restore_backup_inverse(inverse).ok_or_else(refused)?;
     let copies = crate::events::parse_restore_secondary_post(inverse);
     let fs = rt.ports.fs.as_ref();
-    let bind = |p: &std::path::Path| {
-        let bound = crate::ports::confine(&rt.scope, fs, p)?;
-        if bound.root().join(bound.in_root()) != p {
-            return Err(refused());
-        }
-        Ok(())
-    };
+    let bind = |p: &Path| original_parent(rt, p).then_some(()).ok_or_else(refused);
     if manifest.entries.len() != copies.len() + 1 {
         return Err(refused());
     }
@@ -438,4 +487,51 @@ pub(super) fn verify_folders(
         }
     }
     Ok(())
+}
+
+// Redo must leave either the whole folder or an empty slot if the app
+// quits. Deleting files one at a time would strand an unrecognizable tree.
+pub(super) fn quarantine_folder(
+    rt: &Runtime,
+    guard: &crate::ports::ExclusiveGuard,
+    path: &Path,
+    backup: &crate::events::BackupManifest,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let changed = || {
+        CoreError::new(
+            ErrorCode::DriftConflict,
+            "The skill folder changed during Redo.",
+        )
+        .at(path)
+    };
+    let entry = backup
+        .entries
+        .iter()
+        .find(|e| e.original == path)
+        .ok_or_else(changed)?;
+    if crate::events::fingerprint_path(fs, path)? != entry.fingerprint {
+        return Err(changed());
+    }
+    if entry.fingerprint.is_none() {
+        return Ok(());
+    }
+    let parent = path.parent().ok_or_else(changed)?;
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(changed)?;
+    let dir = parent.join(crate::doctor::QUARANTINE_DIR_NAME);
+    let target = dir.join(format!("{name}-{}", backup.event_id.0));
+    super::ensure_dir_all_locked(rt, guard, fs, &dir)?;
+    let from = crate::ports::confine(&rt.scope, fs, path)?;
+    let to = crate::ports::confine(&rt.scope, fs, &target)?;
+    if from.root().join(from.in_root()) != path
+        || to.root().join(to.in_root()) != target
+        || !entry.is_dir
+    {
+        return Err(changed());
+    }
+    fs.rename(guard, &from, &to)
+        .map_err(|error| CoreError::io(path, error))
 }

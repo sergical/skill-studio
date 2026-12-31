@@ -7380,8 +7380,10 @@ fn recover_saved_entries(
                 live.fs,
                 Path::new(edit["root"].as_str().unwrap_or_default()),
             )?;
-            let live = &document[edit["key"].as_str().unwrap_or_default()]
-                [edit["id"].as_str().unwrap_or_default()];
+            let live = document
+                .get(edit["key"].as_str().unwrap_or_default())
+                .and_then(|rows| rows.get(edit["id"].as_str().unwrap_or_default()))
+                .unwrap_or(&serde_json::Value::Null);
             // Before the copy update records its new hash, a different
             // row can belong to a later retry, even with identical files.
             let unrecorded_copy = target.kind() == Some(crate::events::EventKind::Update)
@@ -7511,6 +7513,13 @@ fn restore_event_body(
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let unrecovered_inverse =
         match ops_install::stopped_add_inverse(fs, session.store.as_ref(), &target)? {
+            ops_install::StoppedAdd::Other if current.is_some() => {
+                previous_history::guarded_inverse(rt, &target)
+                    .ok_or_else(|| {
+                        CoreError::new(ErrorCode::Unsupported, "Invalid older undo data.")
+                    })?
+                    .into_owned()
+            }
             ops_install::StoppedAdd::Other => inverse.clone(),
             ops_install::StoppedAdd::Empty => {
                 return Err(CoreError::new(
@@ -7870,7 +7879,8 @@ fn restore_event_body(
                 continue;
             };
             let document = ops_install::read_registry_document(fs, Path::new(root))?;
-            if older_folder && document[key][id] != edit["expected"] {
+            let saved = document.get(key).and_then(|rows| rows.get(id));
+            if older_folder && saved.unwrap_or(&serde_json::Value::Null) != &edit["expected"] {
                 return Err(CoreError::new(
                     ErrorCode::DriftConflict,
                     "This skill’s registry entry changed during Restore.",
@@ -7880,7 +7890,7 @@ fn restore_event_body(
                 Path::new(root),
                 key,
                 id,
-                document.get(key).and_then(|rows| rows.get(id)),
+                saved,
                 edit.get("previous"),
             ));
         }
@@ -8205,6 +8215,9 @@ fn restore_event_body(
             (None, None, _) if invocation_files => {
                 remove_invocation_file(fs, &session.guard, &scoped)
             }
+            (None, None, _) if older_folder => {
+                previous_history::quarantine_folder(rt, &session.guard, &path, &manifest)
+            }
             (None, None, _) => match fs.symlink_metadata(&path) {
                 // An install's folder: the drift check above already matched
                 // its whole tree, or `force` was given and the backup holds it.
@@ -8382,6 +8395,14 @@ fn restore_event_body(
                 && !matches!(other_plan, RestorePlan::RemoveIfPresent));
         // Removing takes down the path itself, never what a link there points at.
         let RestorePlan::Restore(content) = other_plan else {
+            if older_folder {
+                if previous_history::quarantine_folder(rt, &session.guard, other_path, &manifest)
+                    .is_err()
+                {
+                    unrestored.push(other_path.clone());
+                }
+                continue;
+            }
             if let Ok(facts) = fs.symlink_metadata(other_path) {
                 match crate::ports::confine(&rt.scope, fs, other_path) {
                     Ok(_) if facts.kind == FileKind::Dir => {

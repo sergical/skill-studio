@@ -1148,16 +1148,39 @@ fn activity_retries_an_older_repair_and_removal_and_can_redo_the_removal() {
     std::fs::create_dir_all(link.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&folder, &link).unwrap();
     let rt = runtime_with_fake_spawner(&home, &skill_studio_host::default_data_root(&home));
+    let deployment = resolve_universal_deployment_id(&rt, name);
+    let lock: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(home.join(".agents/.skill-lock.json")).unwrap())
+            .unwrap();
+    // Keep the real backup and use the payload and inverse from v0.5.6.
+    let payload = serde_json::json!({
+        "deployment_id": deployment.as_str(), "owner_kind": "skills_sh",
+        "from": folder, "to": null, "links": [link],
+    });
+    let inverse = serde_json::json!({
+        "op": "restore_backup", "path": folder,
+        "pre_fingerprint": fingerprint_path(&folder), "post_fingerprint": "absent",
+        "links": [{"path": link, "target": folder}],
+        "lock_entry": {"skill": name, "value": lock["skills"][name]},
+    });
     let removal = ops::remove(
         &rt,
         &ctx(),
         &skill_studio_core::dto::RemoveRequest {
-            deployment_id: resolve_universal_deployment_id(&rt, name),
+            deployment_id: deployment,
         },
     )
     .unwrap()
     .event_id
     .0;
+    previous
+        .conn
+        .execute(
+            "UPDATE events SET scope='global', project_path=NULL, harness=NULL,
+             payload=?1, inverse=?2 WHERE id=?3",
+            [payload.to_string(), inverse.to_string(), removal.clone()],
+        )
+        .unwrap();
     let first = restore(&removal);
     previous
         .conn
