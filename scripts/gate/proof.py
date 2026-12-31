@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+import subprocess
 from gate import gh, git, matches, state_path
 
 # "Weaken" means that a break which a check, a test or a merge rule stops today
@@ -59,20 +60,23 @@ def review(args, cfg):
     print(json.dumps(record, indent=2))
 
 
-# Markdown that agents act on: a change to it gets a review like code.
-AGENT_DOCS = ['AGENTS.md', '*/AGENTS.md', 'CLAUDE.md', '*/CLAUDE.md', 'CONTRIBUTING.md', '*/CONTRIBUTING.md',
-              'SKILL.md', '*/SKILL.md', '.agents/*', '.claude/*', '.github/*', 'scripts/gate/*']
+# Prose for people. Other Markdown (AGENTS.md, CLAUDE.md, CONTRIBUTING.md,
+# skill files, prompts, the gate README) is text agents act on, and gets a
+# review like code.
+PROSE = ['docs/*.md', 'README.md', '*/README.md', 'CHANGELOG.md']
+NOT_PROSE = ['.agents/*', '*/.agents/*', '.claude/*', '*/.claude/*', '.github/*', 'scripts/gate/*']
 
 
 def docs_only(cfg):
     """Passes gate/review without a reviewer when the PR changes only prose."""
     sha = git('rev-parse', 'HEAD')
-    files = git('diff', '--name-only', '--no-renames', git('merge-base', cfg['base'], sha), sha).splitlines()
-    needs_review = [f for f in files if not f.endswith('.md') or matches(f, AGENT_DOCS)]
+    changed = subprocess.check_output(['git', 'diff', '--name-only', '--no-renames', '-z', git('merge-base', cfg['base'], sha), sha], text=True)
+    files = [f for f in changed.split('\0') if f]
+    needs_review = [f for f in files if not matches(f, PROSE) or matches(f, NOT_PROSE)]
     if not files or needs_review:
         raise ValueError('Not a docs-only PR, get a review: ' + (', '.join(needs_review[:5]) or 'no changed files'))
     gh(f"repos/{cfg['repository']}/statuses/{sha}", 'POST', {'state': 'success', 'context': 'gate/review', 'description': f'docs only, no review: {len(files)} Markdown file(s)'})
-    print(f'gate/review passes without a review: {len(files)} Markdown file(s), none that agents act on')
+    print(f'gate/review passes without a review: {len(files)} Markdown file(s) under docs/, README or CHANGELOG')
 
 
 def arguments(sub):

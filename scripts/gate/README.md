@@ -110,11 +110,12 @@ Unknown authors are permitted and are not
 proof of model independence. Statuses belong to the head SHA; pushes need a new
 review. Run review-status only after the review is complete.
 
-A PR that changes only Markdown needs no review: `gate docs-only` posts
-`gate/review` as success for the head commit. It refuses when the PR changes any
-other file, or Markdown that agents act on: `AGENTS.md`, `CLAUDE.md`,
-`CONTRIBUTING.md`, a `SKILL.md`, or anything under `.agents/`, `.claude/`,
-`.github/` or `scripts/gate/`.
+A PR that changes only prose for people needs no review: `gate docs-only` posts
+`gate/review` as success for the head commit. Prose is Markdown under `docs/`,
+a `README.md` and `CHANGELOG.md`. It refuses when the PR, compared with
+`origin/main`, changes any other file. That includes Markdown that agents act
+on: `AGENTS.md`, `CLAUDE.md`, `CONTRIBUTING.md`, skill files, prompts, and
+anything under `.agents/`, `.claude/`, `.github/` or `scripts/gate/`.
 
 ## Workflows and metrics
 
