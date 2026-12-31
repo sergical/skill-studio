@@ -52,6 +52,10 @@ pub(crate) struct ClaudeCommands {
 }
 
 impl ClaudeCommands {
+    pub(crate) fn retained(&self, prefix: usize) -> usize {
+        prefix - self.local.range(..prefix).count()
+    }
+
     pub(crate) fn finish(self, uses: &mut Vec<SkillInvocation>) {
         if self.local.is_empty() {
             return;
@@ -78,9 +82,28 @@ pub fn parse_claude_code_uses(text: &str) -> Vec<SkillInvocation> {
 pub fn parse_claude_code_uses_checked(text: &str, invalid: &mut usize) -> Vec<SkillInvocation> {
     let mut out = Vec::new();
     let mut commands = ClaudeCommands::default();
-    append_uses(text, &mut out, invalid, &mut commands);
+    append_uses(text, &mut out, invalid, &mut commands, None);
     commands.finish(&mut out);
     out
+}
+
+pub(crate) fn markers(actions: bool) -> &'static [&'static str] {
+    const SKILLS: &[&str] = &[
+        SKILL_TOOL_MARKER,
+        COMMAND_MARKER,
+        SKILL_MD_MARKER,
+        LOCAL_COMMAND_MARKER,
+    ];
+    if actions {
+        &[
+            "\"tool_use\"",
+            "\"tool_result\"",
+            COMMAND_MARKER,
+            LOCAL_COMMAND_MARKER,
+        ]
+    } else {
+        SKILLS
+    }
 }
 
 pub(crate) fn append_uses(
@@ -88,18 +111,11 @@ pub(crate) fn append_uses(
     out: &mut Vec<SkillInvocation>,
     invalid: &mut usize,
     commands: &mut ClaudeCommands,
+    mut calls: Option<&mut crate::skill_sessions::actions::Calls>,
 ) {
+    let markers = markers(calls.is_some());
     for line in text.lines() {
-        let Some(record) = super::checked_history_line(
-            line,
-            &[
-                SKILL_TOOL_MARKER,
-                COMMAND_MARKER,
-                SKILL_MD_MARKER,
-                LOCAL_COMMAND_MARKER,
-            ],
-            invalid,
-        ) else {
+        let Some(record) = super::checked_history_line(line, markers, invalid) else {
             continue;
         };
         if let Some(parent) = local_command_parent(&record) {
@@ -120,7 +136,7 @@ pub(crate) fn append_uses(
             .map(std::string::ToString::to_string);
 
         let record_type = record.get("type").and_then(|v| v.as_str());
-        let mut push = |skill: &str, trigger: SkillTrigger| {
+        let push = |out: &mut Vec<SkillInvocation>, skill: &str, trigger: SkillTrigger| {
             out.push(SkillInvocation {
                 skill: skill.to_string(),
                 harness: crate::identity::AgentId::CLAUDE_CODE.to_string(),
@@ -144,6 +160,9 @@ pub(crate) fn append_uses(
                 if block.get("type").and_then(|v| v.as_str()) != Some("tool_use") {
                     continue;
                 }
+                if let Some(calls) = calls.as_deref_mut() {
+                    calls.claude_call(block, out.len());
+                }
                 let tool_name = block.get("name").and_then(|v| v.as_str());
                 let input = block.get("input");
                 match tool_name {
@@ -156,7 +175,7 @@ pub(crate) fn append_uses(
                             *invalid += 1;
                             continue;
                         };
-                        push(skill, SkillTrigger::Agent);
+                        push(out, skill, SkillTrigger::Agent);
                     }
                     Some("Read") => {
                         let Some(file_path) = input
@@ -168,7 +187,7 @@ pub(crate) fn append_uses(
                         let Some(name) = skill_name_from_skill_md_path(file_path) else {
                             continue;
                         };
-                        push(name, SkillTrigger::FileRead);
+                        push(out, name, SkillTrigger::FileRead);
                     }
                     Some("Bash") => {
                         let Some(command) = input
@@ -178,13 +197,28 @@ pub(crate) fn append_uses(
                             continue;
                         };
                         for name in skill_names_read_by_shell(command) {
-                            push(name, SkillTrigger::FileRead);
+                            push(out, name, SkillTrigger::FileRead);
                         }
                     }
                     _ => {}
                 }
             }
         } else if record_type == Some("user") {
+            if let Some(calls) = calls.as_deref_mut() {
+                for block in record["message"]["content"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                {
+                    if block["type"] == "tool_result" {
+                        calls.result(
+                            &block["tool_use_id"],
+                            &block["content"],
+                            block["is_error"] == true,
+                        );
+                    }
+                }
+            }
             if record.get("isMeta").and_then(serde_json::Value::as_bool) == Some(true) {
                 continue;
             }
@@ -213,7 +247,7 @@ pub(crate) fn append_uses(
             if name.is_empty() {
                 continue;
             }
-            push(name, SkillTrigger::User);
+            push(out, name, SkillTrigger::User);
         }
         super::validate_invocation_timestamp(out, before, &record, invalid);
         if record_type == Some("user") && out.len() > before {

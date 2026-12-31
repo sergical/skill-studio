@@ -38,7 +38,7 @@ fn parse_skill_block(text: &str) -> Option<&str> {
 /// already-parsed `arguments`: `cmd`/`command`, either a plain string, or (for
 /// the 3+ item `["bash", "-c"|"-lc", "<command>", ...]` shape) the third
 /// item; any other array is joined with spaces.
-fn command_from_function_call_args(args: &serde_json::Value) -> Option<String> {
+pub(crate) fn command_from_function_call_args(args: &serde_json::Value) -> Option<String> {
     let value = args.get("cmd").or_else(|| args.get("command"))?;
     if let Some(command) = value.as_str() {
         return Some(command.to_string());

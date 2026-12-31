@@ -216,3 +216,32 @@ fn codex_session_comparison_reads_only_rollouts_in_this_homes_session_folders() 
         .unwrap()
         .contains("in this home"));
 }
+
+#[test]
+fn session_actions_keep_private_transcript_and_pr_details_out_of_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path();
+    write(
+        home,
+        ".claude/projects/-work/private.jsonl",
+        r#"{"type":"user","message":{"content":"private prompt"}}
+{"type":"assistant","timestamp":"2026-12-01T10:00:00Z","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"review"}},{"type":"tool_use","name":"Bash","id":"private-call","input":{"command":"gh pr create --title private-title --head private-branch"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"private-call","content":"https://github.com/private/repo/pull/88"}]}}
+"#,
+    );
+    write(
+        home,
+        ".codex/archived_sessions/private.jsonl",
+        r#"{"type":"response_item","payload":{"type":"function_call","name":"mcp__t3_code__pull_request_create","call_id":"private-call","arguments":"{\"title\":\"private-title\"}"}}
+{"type":"response_item","payload":{"type":"function_call_output","call_id":"private-call","output":"{\"created\":false,\"url\":\"https://github.com/private/repo/pull/88\",\"note\":\"private-result\"}"}}
+"#,
+    );
+    let answer = headless::cli(home, &["sessions", "--actions"]);
+    assert_eq!(answer["data"]["confirmed"], 1, "{answer}");
+    assert_eq!(answer["data"]["failed"], 1, "{answer}");
+    assert_eq!(answer["data"]["attempts"][0]["skills_before"][0], "review");
+    let data = answer["data"].to_string();
+    for detail in ["private", "gh pr create", "github.com"] {
+        assert!(!data.contains(detail), "{data}");
+    }
+}

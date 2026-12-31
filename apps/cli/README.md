@@ -206,6 +206,23 @@ agent's reach. `--sessions N` reads up to 500 sessions per agent;
 count of zero means the listing was empty. OpenCode reports the latest saved
 guidance for the session’s agent. pi reports the skills section on the saved branch.
 
+Run `skill-studio sessions --actions` to see which skills were used before
+each local pull request attempt. Session 1 is the newest file for that agent.
+The report covers Claude Code and Codex files modified in the last 30 days,
+including older calls in those files. It shows how many sessions it read
+per agent and the `--sessions` cap. Copies of a call with the same tool ID
+count once per agent in the selected files. Skills appear once in order of
+first use. A skill used after the call cannot count toward it.
+
+A direct `gh pr create` call needs a GitHub pull request URL alone in its
+output. T3 Code’s `pull_request_create` must report that it created the PR
+and return its URL. Errors and existing PRs reported by T3 count as failed.
+Missing or inconclusive results count as unknown. Only confirmed calls count
+as new PRs. The reader skips compound shell commands, browser and dry runs,
+and arbitrary scripts. It recognizes direct T3 tools and Codex’s
+`text(await tools.mcp__t3_code__pull_request_create(…))` form. This is local
+evidence only. It does not check GitHub or show prompts, commands or URLs.
+
 This reads declarations only. It does not show config values or instruction
 contents. Unreadable files have an `unreadable` row. Agent trust and enable
 settings can prevent a declaration from loading.
