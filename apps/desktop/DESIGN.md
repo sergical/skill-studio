@@ -136,6 +136,14 @@ in the line under it ("Budget 300 characters · 0.01% of context").
   `list-none` or a marker of your own unless the summary is a row with its own
   chevron, and then set `data-own-marker`.
 
+## Toasts
+
+A toast sits in the sidebar's empty space, between Parked and the Sync row, and
+is never wider than the sidebar. Every place over the page covers controls: at the
+default window size (1200x800) a toast at the bottom right lay on the switch
+that had just been used, so a second click on it did nothing. A toast's buttons
+have their own row, and a long error scrolls inside it.
+
 ## Places
 
 Home, Skills, Plugins, Packs, Agents, Activity, then Parked. Agents has two

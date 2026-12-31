@@ -234,8 +234,11 @@ test("a skill only in Claude Code's folder goes off and on for Grok Build Termin
   await expect(grok).not.toBeChecked();
   await expect(claude).toBeChecked();
 
-  // Not a click: the turn-off toast slides in over this switch and can take the click.
-  await grok.press("Space");
+  // The pointer is still where the switch is, and the toast is up. `grok.click()` would scroll
+  // the switch out from under a toast that covers it, which hides the fault from the test.
+  await expect(toasts(page).getByRole("listitem")).toBeInViewport({ ratio: 1 });
+  const { x, y, width, height } = (await grok.boundingBox())!;
+  await page.mouse.click(x + width / 2, y + height / 2);
   await expect(grok).toBeChecked();
 });
 
