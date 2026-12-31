@@ -685,6 +685,9 @@ fn remove_selected(
     session.finish(rt, ctx);
     let mut ids = Vec::new();
     let mut first_error = None;
+    // One installer run removes many skills, and its command line names them
+    // all. Say each reason once, so the names still fit in the answer.
+    let mut reasons: Vec<(String, Vec<String>)> = Vec::new();
     for (change, result) in changes.into_iter().zip(results) {
         match result {
             Ok(removed) => {
@@ -698,13 +701,27 @@ fn remove_selected(
                     answer.failed = Some(Failed {
                         skill: change.skill,
                         code: error.code,
-                        message,
+                        message: message.clone(),
                     });
+                    reasons.push((message, Vec::new()));
                     first_error = Some(error);
                 } else {
-                    answer.warnings.push(format!("{}: {message}", change.skill));
+                    match reasons.iter_mut().find(|(reason, _)| *reason == message) {
+                        Some((_, skills)) => skills.push(change.skill),
+                        None => reasons.push((message, vec![change.skill])),
+                    }
                 }
             }
+        }
+    }
+    for (index, (reason, skills)) in reasons.into_iter().enumerate() {
+        let skills = skills.join(", ");
+        match (index, skills.as_str()) {
+            (0, "") => {}
+            (0, _) => answer
+                .warnings
+                .push(format!("{skills}: failed for the same reason.")),
+            _ => answer.warnings.push(format!("{skills}: {reason}")),
         }
     }
     if ids.is_empty() {
