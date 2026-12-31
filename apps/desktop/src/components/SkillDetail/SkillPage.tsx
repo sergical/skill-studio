@@ -38,6 +38,7 @@ import { useSkillFrontmatterRepair } from "./useSkillFrontmatterRepair";
 import { useSkillMdEditorState } from "./useSkillMdEditorState";
 
 interface SkillPageProps {
+  projects?: string[];
   /** `null` when the skill named by the route was removed since the page opened. */
   skill: InstalledSkill | null;
   /** The snapshot's forks whose original repo is ahead. */
@@ -196,6 +197,7 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
  */
 export function SkillPage({
   skill,
+  projects,
   upstreamAhead,
   history,
   deploymentPath,
@@ -349,6 +351,7 @@ export function SkillPage({
 
             {visibility}
             <SkillLocationsCard
+              projects={projects}
               skill={skill}
               onCompareCopies={() => setIsCompareOpen(true)}
               page={removalPage}

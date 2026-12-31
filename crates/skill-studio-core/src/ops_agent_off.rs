@@ -261,7 +261,7 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
             .deployments
             .iter()
             .find(|copy| copy.id == req.deployment_id && parked_from(copy, &req.agent));
-        if let Some(copy) = parked {
+        if let Some(copy) = parked.filter(|_| req.project_path.is_none()) {
             refuse_shared_unpark(rt, &targets, skill, copy, &req.agent)?;
             let back = ops::unpark(
                 rt,
@@ -412,6 +412,10 @@ fn switch_in(
     req: &AgentOffRequest,
 ) -> Result<Option<Switch>, CoreError> {
     let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
+    if let Some(project) = &req.project_path {
+        return Switch::for_home_skill(rt, skill, Some(&req.deployment_id), &req.agent, project)
+            .map(Some);
+    }
     let copy = skill.deployments.iter().find(|d| d.id == req.deployment_id);
     if let Some(copy) = copy {
         check_project_agent(rt, copy, &req.agent)?;
@@ -428,6 +432,20 @@ fn switch_in(
         return Ok(switch);
     }
     Ok(None)
+}
+
+/// Whether a repo setting can apply to a skill installed at home.
+pub fn check_home_agent(rt: &Runtime, agent: &AgentId) -> Result<(), CoreError> {
+    if matches!(agent.as_str(), AgentId::CLAUDE_CODE | AgentId::OPEN_CODE) {
+        return Ok(());
+    }
+    Err(CoreError::new(
+        ErrorCode::Unsupported,
+        format!(
+            "{} has no setting for a global skill in just one repo.",
+            harness_label(rt, agent)
+        ),
+    ))
 }
 
 pub(crate) fn check_project_agent(
@@ -885,6 +903,7 @@ pub(crate) fn plan_under_lease(
         rt,
         inventory,
         &AgentOffRequest {
+            project_path: None,
             deployment_id: deployment_id.clone(),
             agent: agent.clone(),
         },

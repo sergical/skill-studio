@@ -29,16 +29,17 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   that meets a running change answers `partial: true` (rule 7), and no read
   changes a file in the home (rule 9).
 - **Writes with the schema 2 answer:** `park`, `unpark`, `turn_off`,
-  `turn_on`, `set_mode`, `fix`, `split`, `update`, `set_review`, `remove` and `undo`
+  `turn_on`, `set_mode`, `fix`, `split`, `install`, `update`, `set_review`, `remove` and `undo`
   (`crates/skill-studio-core/src/agent/writes.rs`, `agent_writes.rs`,
-  `skill_writes.rs` and `update_skills.rs`). `turn_off` replaced `turn_off_check` and
+  `skill_writes.rs`, `install_skills.rs` and `update_skills.rs`). `turn_off` replaced `turn_off_check` and
   `turn_off_for_agent`; `fix` replaced `preview_frontmatter_repair`,
   `apply_frontmatter_repair` and the schema 1 `fix`; `split` replaced the
   schema 1 `split`; `update` replaced the schema 1 `update`, `update_all` and
   `pack_update`. `update` also answers `up_to_date`, a count, and `skipped`:
   the skills it left alone, grouped by reason. `fix` also answers `left`: what it could not fix and
-  why. They take `skills`
-  (names, refs or full ids, up to 100) or an undo `handle`, and answer
+  why. `install` takes a `skill` or `pack` and replaces `add` and `pack_add`.
+  The other tools take `skills` (names, refs or full ids, up to 100)
+  or an undo `handle`. The writes answer
   `changed`, `unchanged`, `failed`, `not_tried` and one `undo` handle for
   the whole call (rules 5 and 6). `undo` also takes any `history` handle.
   A call that changed nothing and failed answers as an error.
@@ -49,7 +50,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   under another tool's name for it (`skill`, `name`, `skills`); a call that
   would lose an argument could change more than the agent asked for.
 - **Everything else is the schema 1 surface.** With telemetry off, the server
-  publishes 29 schema 1 tools by default (`apps/mcp/README.md`).
+  publishes 27 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
   the schema 1 envelope. CLI `extras` keeps schema 1 until slice 6.
 - **CLI:** `--json` still prints the schema 1 envelope. Schema 2 output is
@@ -87,7 +88,7 @@ change more than the person asked for.
    as they are.
 5. **Writes apply at once, and any write can be previewed with `dry_run`.**
    Built for `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`,
-   `split`, `update`, `set_review`, `remove` and `undo`; the other writes are planned (slice 4).
+   `split`, `install`, `update`, `set_review`, `remove` and `undo`; the other writes are planned (slice 4).
    - A write names its targets, applies in one call and returns its undo
      handle.
    - Every write takes `dry_run: true` (#952). The same write runs against
@@ -102,9 +103,10 @@ change more than the person asked for.
      tool descriptions suggest it for a large or unfamiliar change.
    - A dotagents-managed park previews the move and ledger edits in memory.
      Removal previews the folders and links it backs up and the installer
-     records it would edit. A dry run starts no process that writes. A write
-     that needs another external command refuses a dry run with `unsupported` until
-     Skill Studio can say what that process changes (planned with `install`).
+     records it would edit. Install previews destination folders and links
+     without running an installer. It reads the Git source when listing
+     a whole pack. A write that cannot predict an external command's
+     changes refuses a dry run with `unsupported`.
    - There are no plan tokens. A dry run shows what the write would do
      now. The real write reads its targets again under the exclusive lease
      and acts on what it finds then, which can differ when something changed
@@ -245,26 +247,26 @@ tracks a folder, and run dotagents for the skills it manages). `overview` takes 
 
 **Writes** (`readOnlyHint: false`):
 
-| Tool          | Does                                                                                                                                                                                                                                                | Destructive                 | Open world | Replaces                                                        |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ---------- | --------------------------------------------------------------- |
-| `park`        | Park skills (up to 100) for every agent.                                                                                                                                                                                                            | yes                         | yes        | `park`                                                          |
-| `unpark`      | Bring parked skills back for every agent.                                                                                                                                                                                                           | yes                         | yes        | `unpark`                                                        |
-| `turn_off`    | Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it, and in `open_sessions` what sessions already open do. Refuses when that is impossible.                                              | yes                         | yes        | `turn_off_check`, `turn_off_for_agent`                          |
-| `turn_on`     | Turn skills back on for one `agent`. Answers `open_sessions` too.                                                                                                                                                                                   | yes                         | yes        | `unpark` of an agent copy                                       |
-| `set_mode`    | Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                                                  | yes                         | no         | `invocation` (set)                                              |
-| `fix`         | Fix skills, or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                                                         | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
-| `split`       | Give every agent that reads a shared copy its own real copy. To drop an agent, use `turn_off`.                                                                                                                                                      | yes                         | no         | `split`                                                         |
-| `remove`      | Remove shared copies by ref or full ID, or names with `where`. Preview affected folders, links and installer records with `dry_run`. Run the owning installer or quarantine a Copy or Fork. One `undo` restores all changes.                        | yes                         | yes        | `remove`                                                        |
-| `undo`        | Reverse a change by its undo handle, every change the call made. Its answer's `undo` redoes it.                                                                                                                                                     | yes                         | yes        | `restore_event`                                                 |
-| `install`     | Planned (slice 4). Install skills or a pack from a source, for chosen agents. `dry_run` previews source, revision, destination, and which agents will read it; if the person asked for one agent and others would also read it, the answer says so. | yes                         | yes        | `add`, `pack_add`                                               |
-| `update`      | Update `skills` by name, one `pack` by its source, or `all` with a newer version. Skips local edits unless `overwrite_edits`, skills from a source reported for malware unless `allow_reported_source`, and plugin skills.                          | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
-| `remove_pack` | Planned (slice 4). Remove a pack and its skills. `dry_run` previews it.                                                                                                                                                                             | yes                         | yes        | `pack_remove`                                                   |
-| `export_pack` | Planned (slice 4). Write the current skills as a new pack folder. Cannot be undone; refuses a folder that is not empty.                                                                                                                             | no (`idempotentHint: true`) | no         | `pack_export`                                                   |
-| `set_review`  | Set a skill's review date, or clear it with `none`.                                                                                                                                                                                                 | yes                         | no         | `review_set`, `review_clear`                                    |
+| Tool          | Does                                                                                                                                                                                                                         | Destructive                 | Open world | Replaces                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- | ---------- | --------------------------------------------------------------- |
+| `park`        | Park skills (up to 100) for every agent.                                                                                                                                                                                     | yes                         | yes        | `park`                                                          |
+| `unpark`      | Bring parked skills back for every agent.                                                                                                                                                                                    | yes                         | yes        | `unpark`                                                        |
+| `turn_off`    | Turn skills off for one required `agent`; other agents keep reading them. Answer lists the agents that keep it, and in `open_sessions` what sessions already open do. Refuses when that is impossible.                       | yes                         | yes        | `turn_off_check`, `turn_off_for_agent`                          |
+| `turn_on`     | Turn skills back on for one `agent`. Answers `open_sessions` too.                                                                                                                                                            | yes                         | yes        | `unpark` of an agent copy                                       |
+| `set_mode`    | Set a skill to `manual` or `auto`, for every agent or one `agent`.                                                                                                                                                           | yes                         | no         | `invocation` (set)                                              |
+| `fix`         | Fix skills, or `all` Broken and Warning skills. Answer: what was wrong, what changed, what is left and why.                                                                                                                  | yes                         | no         | `fix`, `preview_frontmatter_repair`, `apply_frontmatter_repair` |
+| `split`       | Give every agent that reads a shared copy its own real copy. To drop an agent, use `turn_off`.                                                                                                                               | yes                         | no         | `split`                                                         |
+| `remove`      | Remove shared copies by ref or full ID, or names with `where`. Preview affected folders, links and installer records with `dry_run`. Run the owning installer or quarantine a Copy or Fork. One `undo` restores all changes. | yes                         | yes        | `remove`                                                        |
+| `undo`        | Reverse a change by its undo handle, every change the call made. Its answer's `undo` redoes it.                                                                                                                              | yes                         | yes        | `restore_event`                                                 |
+| `install`     | Install a `skill` or a `pack` for selected `agents`. Preview the source, revision if known, destination folders and their readers with `dry_run`. A pack always writes a shared copy. One `undo` reverses all new installs.  | yes                         | yes        | `add`, `pack_add`                                               |
+| `update`      | Update `skills` by name, one `pack` by its source, or `all` with a newer version. Skips local edits unless `overwrite_edits`, skills from a source reported for malware unless `allow_reported_source`, and plugin skills.   | yes                         | yes        | `update`, `update_all`, `pack_update`                           |
+| `remove_pack` | Planned (slice 4). Remove a pack and its skills. `dry_run` previews it.                                                                                                                                                      | yes                         | yes        | `pack_remove`                                                   |
+| `export_pack` | Planned (slice 4). Write the current skills as a new pack folder. Cannot be undone; refuses a folder that is not empty.                                                                                                      | no (`idempotentHint: true`) | no         | `pack_export`                                                   |
+| `set_review`  | Set a skill's review date, or clear it with `none`.                                                                                                                                                                          | yes                         | no         | `review_set`, `review_clear`                                    |
 
 Hidden unless `SKILL_STUDIO_MCP_DEV_TOOLS=1` today (`DEV_TOOLS` in
 `apps/mcp/src/lib.rs`): `capabilities`, `harnesses`, `sweep_quarantine`,
-`install_preferences`, `review_set` and `review_clear`.
+`install_preferences`, `review_set`, `review_clear`, `add` and `pack_add`.
 Planned (slice 5): also hide `doctor`, `scan`,
 `recovery_drop`, `pack_switch_source` and the other schema 1 tools.
 
@@ -276,7 +278,7 @@ Planned (slice 5): also hide `doctor`, `scan`,
 | Turn pdf off for Codex only                | `turn_off {skills:["pdf"], agent:"codex"}`                                                                                             |
 | Why is X broken, and fix it                | `fix {skills:["X"]}`                                                                                                                   |
 | Undo what you just did                     | `undo {handle}`                                                                                                                        |
-| Install the acme pack for Claude Code only | `install {dry_run: true}` → `install`                                                                                                  |
+| Install the acme pack for Claude Code only | `install {pack:"acme/skills",agents:["claude-code"],dry_run:true}` → report other readers and wait for agreement before installing     |
 | What changed this week                     | `history`                                                                                                                              |
 
 agent-bench (`tools/agent-bench/jobs.py`) measures the first four jobs on

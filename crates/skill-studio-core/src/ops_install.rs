@@ -45,6 +45,7 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -535,12 +536,20 @@ fn install_group(
         .collect())
 }
 
-fn install_body(
+struct PendingInstall {
+    session: MutationSession,
+    prepared: Box<PreparedInstall>,
+    documents: RegistryDocuments,
+    begin_step: crate::timing::StepTiming,
+    step_start: std::time::Duration,
+}
+
+fn start_install(
     rt: &Runtime,
     ctx: &OpContext,
     req: &InstallRequest,
     verified_revision: bool,
-) -> Result<InstallOutcome, CoreError> {
+) -> Result<ControlFlow<InstallOutcome, PendingInstall>, CoreError> {
     ctx.checkpoint()?;
     refuse_reported(req.source.as_deref(), req.allow_reported_source)?;
     install_targets::validate_harnesses(&req.harnesses)?;
@@ -550,7 +559,6 @@ fn install_body(
     // project directory as a side effect and mask this exact fault.
     validate_cli_install(rt, req)?;
     let clock = rt.ports.clock.as_ref();
-    let op_start = clock.monotonic();
     let step_start = clock.monotonic();
     let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&req.skill));
     ctx.take_timing();
@@ -588,9 +596,9 @@ fn install_body(
     if let Some(identity) = &trust_identity {
         let home_doc = home_document.as_mut().unwrap_or(&mut document);
         if !req.trust_confirmed && !is_trusted(home_doc, identity) {
-            return Ok(InstallOutcome::NeedsTrust {
+            return Ok(ControlFlow::Break(InstallOutcome::NeedsTrust {
                 identity: identity.clone(),
-            });
+            }));
         }
         if req.trust_confirmed {
             record_trusted(home_doc, identity);
@@ -598,7 +606,7 @@ fn install_body(
     }
 
     let step_start = clock.monotonic();
-    let mut prepared = match prepare_install(
+    let prepared = match prepare_install(
         rt,
         &mut session,
         fs,
@@ -607,22 +615,97 @@ fn install_body(
         &InstallChecks::default(),
         verified_revision,
     )? {
-        InstallPreparation::Ready(ready) => *ready,
+        InstallPreparation::Ready(ready) => ready,
         InstallPreparation::AlreadyInstalled(deployment_path) => {
-            return Ok(InstallOutcome::AlreadyInstalled {
+            return Ok(ControlFlow::Break(InstallOutcome::AlreadyInstalled {
                 skill: req.skill.clone(),
                 deployment_path,
-            })
+            }))
         }
     };
-    // F9: `ensure_dir_all`, the writes, the links, and the registry write
-    // all share this one fallible step, so any of their failures - not just
-    // the first write's - marks the row `Failed` instead of leaving it
-    // `Pending`.
     let documents = RegistryDocuments {
         scope: document,
         home: home_document,
     };
+    Ok(ControlFlow::Continue(PendingInstall {
+        session,
+        prepared,
+        documents,
+        begin_step,
+        step_start,
+    }))
+}
+
+/// The pack inventory already excluded existing skills. Resolve the
+/// destinations without opening a new mutation session per skill.
+pub(crate) fn preview_pack_skill(
+    rt: &Runtime,
+    req: &InstallRequest,
+) -> Result<InstallPlan, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let plan = plan_install_request(rt, fs, &scope_root(rt, &req.scope), req)?;
+    let (_, paths) = checked_install_paths(rt, fs, &plan)?;
+    if let Some(existing) = paths.iter().find(|path| fs.symlink_metadata(path).is_ok()) {
+        return Err(a_copy_exists(existing));
+    }
+    if let Some(existing) = folder_the_cli_takes_for(fs, &paths, &req.skill)? {
+        return Err(a_copy_exists(&existing));
+    }
+    Ok(plan)
+}
+
+/// Runs the same checks, including trust and matching receipts, with a
+/// memory-only journal. Stop before starting either external installer.
+pub(crate) fn preview_install(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &InstallRequest,
+) -> Result<ControlFlow<InstallOutcome, InstallPlan>, CoreError> {
+    assert!(rt.ports.fs.is_dry_run());
+    let mut pending = match start_install(rt, ctx, req, false)? {
+        ControlFlow::Break(outcome) => return Ok(ControlFlow::Break(outcome)),
+        ControlFlow::Continue(pending) => pending,
+    };
+    if req.method == InstallMethod::Copy {
+        // Check the actual file writes in memory, including confinement.
+        install_and_link(
+            rt,
+            ctx,
+            &mut pending.session,
+            rt.ports.fs.as_ref(),
+            req,
+            &mut pending.prepared,
+            pending.documents,
+        )?;
+    }
+    Ok(ControlFlow::Continue(pending.prepared.plan))
+}
+
+fn install_body(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &InstallRequest,
+    verified_revision: bool,
+) -> Result<InstallOutcome, CoreError> {
+    let clock = rt.ports.clock.as_ref();
+    let op_start = clock.monotonic();
+    let pending = match start_install(rt, ctx, req, verified_revision)? {
+        ControlFlow::Break(outcome) => return Ok(outcome),
+        ControlFlow::Continue(pending) => pending,
+    };
+    let PendingInstall {
+        mut session,
+        prepared,
+        documents,
+        begin_step,
+        step_start,
+    } = pending;
+    let mut prepared = *prepared;
+    let fs = rt.ports.fs.as_ref();
+    // F9: `ensure_dir_all`, the writes, the links, and the registry write
+    // all share this one fallible step, so any of their failures - not just
+    // the first write's - marks the row `Failed` instead of leaving it
+    // `Pending`.
     let linked = install_and_link(rt, ctx, &mut session, fs, req, &mut prepared, documents);
     let outcome = finish_install(
         rt,
@@ -1034,10 +1117,6 @@ fn prepare_install(
     checks: &InstallChecks,
     verified_revision: bool,
 ) -> Result<InstallPreparation, CoreError> {
-    if req.method == InstallMethod::SkillsSh {
-        refuse_a_name_the_cli_changes(&req.skill)?;
-        refuse_another_skill_in_the_source(req)?;
-    }
     let plan = plan_install_request(rt, fs, root, req)?;
     let mode = plan.mode;
     let (destination, written_paths) = checked_install_paths(rt, fs, &plan)?;
@@ -1173,6 +1252,10 @@ fn plan_install_request(
     root: &Path,
     req: &InstallRequest,
 ) -> Result<InstallPlan, CoreError> {
+    if req.method == InstallMethod::SkillsSh {
+        refuse_a_name_the_cli_changes(&req.skill)?;
+        refuse_another_skill_in_the_source(req)?;
+    }
     let per_harness = req.destination == SkillDestination::PerHarness;
     if per_harness && req.method != InstallMethod::Copy {
         return Err(CoreError::new(

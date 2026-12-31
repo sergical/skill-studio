@@ -269,9 +269,14 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   outside it, so it is named too. A change is refused only when it would hold
   nowhere, and the message names each file and agent to edit. They say
   what the settings do after the change, not what the change meant to do.
-- **Global copies only.** A name also hides a project's skill of the same name
+- **Global settings.** A name also hides a project's skill of the same name
   in Claude Code, Codex, OpenCode and Grok Build. pi's own file leaves project
   copies alone.
+- **Global skill in one project.** In Locations, choose a project under
+  Global. The CLI takes `--project-path` on `turn-off` and `turn-on` and MCP
+  takes `project_path`. The setting applies to a name in that repo, so this
+  works for Claude Code and OpenCode. If the agent has a copy in the repo,
+  use its switch instead. The same Git warning applies in both cases.
 - **Project copies.** Codex can hide one copy by its canonical SKILL.md path
   (`path = "…/SKILL.md"`), so one project's copy has its own switch. Earlier
   versions wrote such rows for global copies too; they still count as off, and
@@ -1057,7 +1062,11 @@ The host resolves these roots in one place, `agent_home_override` in [discovery.
 
 On macOS, an app opened from Finder or the Dock can start without shell variables. The desktop app asks the login shell for folders once at launch, along with `PATH`. The [MCP server](../apps/mcp/README.md#environment-variables) uses the same lookup on its first tool call when it has the default home and no `XDG_DATA_HOME`.
 
-The list is `FOLDER_VARIABLES` in [tools.rs](../crates/skill-studio-host/src/tools.rs): the variables in this table, `XDG_DATA_HOME`, `COPILOT_HOME` and `CURSOR_CONFIG_DIR`. A variable exported only in a shell profile then moves these folders for the app as it does for the CLI and the MCP server, and the tools the app starts (`npx skills`, `npx @sentry/dotagents`, `gh`) get the same values. Skill Studio's own data folder follows `XDG_DATA_HOME` by the same rule (`data_root` in the same file), so the app, the CLI and the MCP server keep one history and one `leases` folder; a history the app wrote in `~/.local/share/skill-studio` before that stays there. When the Mac app gets `XDG_DATA_HOME` from the login shell, Activity lists those older changes and can undo a completed frontmatter repair or restore a removed global skill with a verified skills.sh lock entry or Skill Studio copy record. The same checks apply to Redo of the removal. A later change in the active history blocks Restore, even when the bytes still match. Other older changes stay read-only. If the read fails, it names the folder and still shows current changes. A variable that Skill Studio sets itself for an installer stays as set: `XDG_CONFIG_HOME` is always `~/.config` there (`cli_env_pins` in [skills_cli_agents.rs](../crates/skill-studio-core/src/skills_cli_agents.rs)). That does not move an install: `skills@1.12.2` and dotagents 3.5.0 put a skill for Codex or OpenCode in `~/.agents/skills`, which both agents read wherever their own folder is, and never in the agent's own folder (checked on 2026-12-30).
+The list is `FOLDER_VARIABLES` in [tools.rs](../crates/skill-studio-host/src/tools.rs): the variables in this table, `XDG_DATA_HOME`, `COPILOT_HOME` and `CURSOR_CONFIG_DIR`. A variable exported only in a shell profile then moves these folders for the app as it does for the CLI and the MCP server, and the tools the app starts (`npx skills`, `npx @sentry/dotagents`, `gh`) get the same values. Skill Studio's own data folder follows `XDG_DATA_HOME` by the same rule (`data_root` in the same file), so the app, the CLI and the MCP server keep one history and one `leases` folder. History the app wrote in `~/.local/share/skill-studio` before that stays there.
+
+When the Mac app gets `XDG_DATA_HOME` from the login shell, Activity lists those older changes and can undo a completed frontmatter repair. It can also undo and redo global removals and updates with a verified skills.sh lock entry or Skill Studio copy record. An update needs both versions of that entry and each affected folder. Updates that replaced an agent folder with a link stay read-only in both directions. A later change in the active history blocks Restore, even when the bytes still match. Other older changes stay read-only. If the read fails, it names the folder and still shows current changes.
+
+A variable that Skill Studio sets itself for an installer stays as set: `XDG_CONFIG_HOME` is always `~/.config` there (`cli_env_pins` in [skills_cli_agents.rs](../crates/skill-studio-core/src/skills_cli_agents.rs)). That does not move an install: `skills@1.12.2` and dotagents 3.5.0 put a skill for Codex or OpenCode in `~/.agents/skills`, which both agents read wherever their own folder is, and never in the agent's own folder (checked on 2026-12-30).
 
 - A value the app or server inherited wins, even an empty one. The shell fills only a variable the process lacks.
 - A shell profile can print anything. Only a listed variable that the shell exports, with an absolute path, counts. When the shell does not answer in time, missing values fall back to the default folders.

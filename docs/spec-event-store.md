@@ -238,11 +238,17 @@ own settings. The core reads backups from the desktop's `backups` folder
 as well as the database's own history folder.
 
 For the previous default history, Activity can reverse a completed single-file
-frontmatter repair or a global removal with known skill folders and a saved
-skills.sh lock entry or Skill Studio copy record. Older removals saved only
-the global lock entry. Restore expects its slot to be empty and records the
-row for Redo. Redo moves each folder whole into the usual quarantine so an
-interruption cannot leave half a folder.
+frontmatter repair. It can also undo and redo a global removal or update
+with known skill folders and a saved skills.sh lock entry or Skill Studio
+copy record. An update needs both versions of the entry, the Universal
+folder and every agent copy it replaced. A folder that became a link stays
+read-only in both directions because Redo cannot restore a link from a
+folder backup.
+
+Older removals saved only the global lock entry. Restore expects its slot
+to be empty and records the row for Redo. Redo of a removal moves each
+folder whole into the usual quarantine so an interruption cannot leave
+half a folder.
 An installer, a project selection, fork ownership or whole config files need
 information the old history cannot verify, so those rows stay read-only.
 

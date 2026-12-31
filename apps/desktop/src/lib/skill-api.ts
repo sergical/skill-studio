@@ -873,16 +873,18 @@ export async function splitSkillTargets(
 export async function turnOffForAgent(
   target: LifecycleTarget,
   agent: AgentId,
+  projectPath?: string,
 ): Promise<AgentOffOutcome> {
-  return callCommand("turn_off_for_agent", { target, agent });
+  return callCommand("turn_off_for_agent", { target, agent, projectPath });
 }
 
 /** Take out the line in the agent's own settings that turned the skill off. */
 export async function turnOnForAgent(
   target: LifecycleTarget,
   agent: AgentId,
+  projectPath?: string,
 ): Promise<AgentOnOutcome> {
-  return callCommand("turn_on_for_agent", { target, agent });
+  return callCommand("turn_on_for_agent", { target, agent, projectPath });
 }
 
 /**
@@ -894,8 +896,9 @@ export async function turnOffCheck(
   target: LifecycleTarget,
   agent: AgentId,
   turnOn = false,
+  projectPath?: string,
 ): Promise<AgentOffCheck> {
-  return callCommand("turn_off_check", { target, agent, turnOn });
+  return callCommand("turn_off_check", { target, agent, projectPath, turnOn });
 }
 
 /**

@@ -43,7 +43,7 @@ pub(crate) struct Switch {
     /// The rule names the copy's `SKILL.md`, not the skill: Codex, for a
     /// project copy.
     by_path: bool,
-    /// The project of a project copy.
+    /// Where the setting applies, independent of where the skill lives.
     pub(crate) project: Option<PathBuf>,
 }
 
@@ -287,6 +287,66 @@ impl Switch {
                 RootScope::Project(project) => Some(project.0.clone()),
             },
         })
+    }
+
+    /// The two agents whose repo rules also apply to skills installed at home.
+    /// A project copy has its own switch. Never silently choose that copy,
+    /// fall back to a global edit or move a folder.
+    pub(crate) fn for_home_skill(
+        rt: &Runtime,
+        skill: &InstalledSkillDto,
+        only: Option<&crate::identity::DeploymentId>,
+        agent: &AgentId,
+        project: &Path,
+    ) -> Result<Self, CoreError> {
+        let root = rt
+            .scope
+            .projects
+            .iter()
+            .find(|p| p.lexical == project || p.canonical == project)
+            .ok_or_else(|| {
+                CoreError::new(ErrorCode::InvalidRequest, "Choose a project in this scan.")
+            })?;
+        crate::ops_agent_off::check_home_agent(rt, agent)?;
+        let mut switch = skill
+            .deployments
+            .iter()
+            .filter(|d| {
+                d.root.scope == RootScope::Global
+                    && d.plugin.is_none()
+                    && only.is_none_or(|id| *id == d.id)
+            })
+            .find_map(|d| Self::find(rt, skill, d, agent))
+            .ok_or_else(|| {
+                CoreError::new(
+                    ErrorCode::Unsupported,
+                    format!(
+                        "Choose a global copy of {} that {} reads.",
+                        skill.name,
+                        label(rt, agent)
+                    ),
+                )
+            })?;
+        if switch.in_projects.iter().any(|c| {
+            c.project
+                .as_ref()
+                .is_some_and(|p| p == &root.lexical || p == &root.canonical)
+        }) {
+            return Err(CoreError::new(
+                ErrorCode::Unsupported,
+                format!(
+                    "{} has a copy of {} in this repo. Use that copy's switch.",
+                    label(rt, agent),
+                    skill.name
+                ),
+            ));
+        }
+        switch.in_projects.clear();
+        switch.project = Some(root.lexical.clone());
+        for copy in &mut switch.copies {
+            copy.project.clone_from(&switch.project);
+        }
+        Ok(switch)
     }
 
     /// The settings file this switch edits.

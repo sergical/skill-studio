@@ -22,6 +22,10 @@ Run `skill-studio <command> --help` for each command's flags.
   Both directions require `--confirm` if Git tracks the settings file or
   Skill Studio cannot check. Sharing the change affects everyone using that
   agent in this repo.
+- For a skill installed at home, use `turn-off blue --agent claude-code
+  --project-path .` to change only this repo. Use the same arguments with
+  `turn-on`. Claude Code and OpenCode support this. The same confirmation
+  applies to a shared setting.
 - `usage` lists skills not used in the last `--days` (default and maximum 30) when an agent that loads them has readable history. With no such
   history, the skill stays in the report under “Usage unknown.”
 - `usage --compare` shows each skill agent by agent: uses, whether you asked

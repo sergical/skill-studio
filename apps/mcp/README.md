@@ -10,14 +10,14 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 49 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 48 tools
 published by default and their input schemas:
 
 ```text
-add  check_updates  diagnose  diagnose_conflict  doctor
-extras  fix  fork  history  invocation
+check_updates  diagnose  diagnose_conflict  doctor
+extras  fix  fork  history  install  invocation
 invocation_mismatches  library  list_events  listing
-outdated  overview  pack_add  pack_export  pack_list
+outdated  overview  pack_export  pack_list
 pack_remove  pack_restore  pack_show  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  report_problem  restore_event
@@ -39,7 +39,7 @@ agent writes; the privacy page lists what is scrubbed.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
-`review_set` and `review_clear` tools.
+`review_set`, `review_clear`, `add` and `pack_add` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -145,7 +145,7 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 ## Schema 2 writes
 
 `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`,
-`update`, `set_review`, `remove` and `undo` answer in schema 2 too. Each but `undo`
+`install`, `update`, `set_review`, `remove` and `undo` answer in schema 2 too. Each except `install` and `undo`
 takes `skills`: up to 100 skill names, copy refs or full ids (`update` takes
 names only).
 
@@ -161,6 +161,10 @@ names only).
   it for the others. For a global skill, every agent but Cursor gets a line in
   its own settings (`to` is `off/<agent>`). A global copy can also be split
   or parked. The `changed` row names the agents that keep it in `kept_by`.
+- To change a global skill in just one repo, pass its absolute folder as
+  `project_path` to `turn_off` or `turn_on` with `agent: "claude-code"` or
+  `agent: "opencode"`. Only the repo setting changes. If the agent reads
+  a copy in that repo, use that copy's ref instead.
 - For a skill in a repo, use its copy ref from `skill` when the name matches
   more than one place. Both directions leave the files in place and use a
   repo setting or a Codex path rule. The tool stops before writing if Git
@@ -189,6 +193,22 @@ names only).
 - `split {skills}` gives every agent that reads a skill's shared folder its
   own copy, so no agent loses it; `warnings` says how updates reach the
   copies. To stop one agent loading it, use `turn_off`.
+- `install` takes one `skill` and its `source` (default method `skills_sh`),
+  or a `pack` source with optional `skills` and `ref_pin`. A pack installs
+  up to 100 missing skills. It always writes a shared copy, even if you
+  choose only Claude Code. Preview first, for example
+  `{"pack":"owner/repo","agents":["claude-code"],"dry_run":true}`.
+  Check the other readers before proceeding. The preview still lists
+  installable skills when another skill fails. For a larger pack, pass
+  up to 100 names from `changed` as `skills`, install that batch and
+  preview again for the next names. Pass the returned `undo`
+  handle to reverse the whole install, including a partial success.
+  To migrate from `pack_add`, rename `source` to `pack`. For either old
+  tool use `agents` for `harnesses` and omit `project_path` for home.
+  For `add` in a project, use `project_path` in place of `scope.project`.
+  For a single skill, `method: "copy"` takes inline `files` and supports
+  `destination: "per_harness"`. A new dotagents source requires the
+  person's confirmation before setting `trust_confirmed`.
 - `update {skills}`, `update {pack}` or `update {all: true}` updates skills to
   their source's latest with the tool that installed them, up to 100 at once.
   `up_to_date` counts the skills with nothing newer, and `skipped` groups the
@@ -207,7 +227,9 @@ values, such as `global` to `parked`), `unchanged` rows with a `why`
 (`already parked`), and, when a batch stopped, the `failed` item and the
 items `not_tried`. `undo` is one handle for every change the call made.
 `undo {handle}` reverses them newest first and answers `undid` rows and
-its own `undo` handle, which redoes them. `undo` also takes a `history`
+its own `undo` handle, which redoes them. When a change used `project_path`,
+pass it again on undo and redo so the server can reach the repo even outside
+the home folder. `undo` also takes a `history`
 handle, such as one for a review date change. A call that changed nothing
 and failed answers as an error. These tools are destructive; `park`,
 `unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git
@@ -216,7 +238,10 @@ whether it tracks a folder, and run dotagents for the skills it manages.
 
 These writes, `undo` included, take `dry_run: true`. For `update`, that asks
 the sources and answers which skills would change, without `files`, because
-only the installing tool knows them. Every other call runs as usual
+only the installing tool knows them. For `install`, the preview names the
+source, revision if known, destination folders and their readers. Listing
+a whole pack fetches its Git revision. A named subset needs no source
+lookup. The installer runs only on the real call. Other calls run as usual
 against a view of the disk that keeps its changes in memory, and answers what
 it would answer with `dry_run: true`, no `undo`, and `files`: each path it
 would add, remove, move or change, as `{change, path, to?}` with the home
