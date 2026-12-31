@@ -51,6 +51,8 @@ const ISSUE_MEANING = {
   "lock-only": ".skill-lock.json lists the skill, but it has no folder on disk.",
   "hidden-code":
     "A script in the skill unpacks hidden text and runs it, so you can’t read what it does. Malicious skills do this.",
+  "reported-source":
+    "The source the skill was installed from is on the list of sources reported for malware.",
 } as const satisfies Record<HealthIssueKind, string>;
 
 const EXAMPLE_SKILL = "pdf-tools";

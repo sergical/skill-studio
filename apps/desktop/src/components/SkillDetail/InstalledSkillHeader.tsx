@@ -21,6 +21,7 @@ import {
   hiddenCodeScripts,
   HIDDEN_CODE_FIX,
   HIDDEN_CODE_WHAT,
+  reportedSourceWarning,
 } from "@skill-studio/lib";
 import type {
   Deployment,
@@ -70,6 +71,16 @@ function parkedChipLabel(parkedAt: string | null | undefined): string {
   return `Parked · ${date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`;
 }
 
+/** " It is the copy in agent-studio." when the skill has copies in more than one place: the source
+ * under the title can be another copy's. */
+function reportedCopyPlace(skill: InstalledSkill, copy: Deployment | undefined): string {
+  const project = (d: Deployment) => (d.scope === "project" && d.project_path) || "";
+  if (!copy || skill.deployments.every((d) => project(d) === project(copy))) return "";
+  return project(copy)
+    ? ` It is the copy in ${basename(project(copy))}.`
+    : " It is the global copy.";
+}
+
 /** "Claude Code does not load it in agent-studio: its link is broken." A Universal folder link
  * stops every agent that reads that folder. */
 function brokenLinkLine(deployment: Deployment): string {
@@ -111,6 +122,7 @@ export function InstalledSkillHeader({
   ];
   const nonBlockingCount = nonBlockingNotes.length;
   const hiddenScripts = [...new Set(hiddenCodeScripts(skill).map(({ script }) => script))];
+  const reportedSource = reportedSourceWarning(skill);
   // A broken link is what puts the skill under Broken on Home and Skills; say so at the top.
   const brokenLinks = own.filter((d) => d.symlink_is_broken);
   // The red violation line names only the deployment whose SKILL.md the page
@@ -264,6 +276,15 @@ export function InstalledSkillHeader({
           </span>
         </p>
       ))}
+      {reportedSource && (
+        <p className="m-0 flex items-start gap-2 text-small text-warning">
+          <AlertTriangle size={13} className="mt-1 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 break-words">
+            {reportedSource.message}
+            {reportedCopyPlace(skill, reportedSource.copy)}
+          </span>
+        </p>
+      )}
       {brokenLinks.map((d) => (
         <p key={d.id} className="m-0 flex items-center gap-2 text-small text-error">
           <AlertTriangle size={13} aria-hidden="true" />

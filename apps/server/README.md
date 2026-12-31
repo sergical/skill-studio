@@ -71,7 +71,9 @@ The app, the CLI and the MCP server build the same file in
 An install that names a listed source installs nothing and says why, until the
 person allows it (`add --allow-reported-source`, or `allow_reported_source` on
 the MCP `add` tool). That check uses no network, so a new entry reaches them
-with the next release. `reported-source.example` is always listed there: it
+with the next release. A skill that is already installed from a listed source
+gets a warning (`diagnose` in the CLI and MCP, Warnings in the app).
+`reported-source.example` is always listed there: it
 shows the warning without naming a real account.
 
 A skills.sh answer over 8 MiB is a `502` with

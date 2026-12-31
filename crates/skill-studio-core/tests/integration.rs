@@ -56,6 +56,7 @@ mod tree_hash_git_parity;
 mod update;
 mod usage_stats_properties;
 mod view_paging_properties;
+mod write_spawn_count;
 
 /// A file without a `mod` line is not compiled, so its tests never run.
 #[test]

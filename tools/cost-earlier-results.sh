@@ -1,7 +1,7 @@
 #!/bin/sh
 # cost-earlier-results.sh <main|schedule> <artifact> <folder> [count]
 # Downloads <artifact> from the latest completed Cost workflow run on main,
-# other than this one, that has it: a push run for "main" (what a PR compares
+# started before this one, that has it: a push run for "main" (what a PR compares
 # with), a scheduled run for "schedule" (last week's report). A run whose
 # check failed still counts when it uploaded the artifact. Prints the run's
 # URL. With a count, downloads it from up to that many runs, each into
@@ -14,7 +14,7 @@ set -u
 event=$1 artifact=$2 folder=$3 count=${4:-}
 [ "$event" = main ] && event=push
 ids=$(gh run list --workflow cost.yml --branch main --event "$event" --status completed \
-  --limit 40 --json databaseId --jq ".[] | select(.databaseId != ${GITHUB_RUN_ID:-0}) | .databaseId") || exit 2
+  --limit 40 --json databaseId --jq ".[] | select(.databaseId < ${GITHUB_RUN_ID:-99999999999999}) | .databaseId") || exit 2
 fetched=0
 for id in $ids; do
   found=$(gh api "repos/{owner}/{repo}/actions/runs/$id/artifacts" \

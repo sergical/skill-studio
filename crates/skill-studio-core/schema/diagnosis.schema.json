@@ -411,6 +411,10 @@
             "null"
           ]
         },
+        "reported_source": {
+          "description": "True when a lock entry for this skill, in the place this copy is in,\nnames a source on the list of sources reported for malware.",
+          "type": "boolean"
+        },
         "in_git_repo": {
           "description": "True when the skill's directory sits inside a git working tree (a\n`.git` file or directory on some ancestor). Distinguishes a\nversion-controlled directory from a genuinely unmanaged one - see\n[`SourceKind::InRepo`].",
           "type": "boolean"
@@ -1151,6 +1155,11 @@
           "description": "A script in the skill unpacks hidden text and runs it as code.",
           "type": "string",
           "const": "hidden_code"
+        },
+        {
+          "description": "The skill's source is on the list of sources reported for malware.",
+          "type": "string",
+          "const": "reported_source"
         }
       ]
     },
