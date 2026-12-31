@@ -37,6 +37,17 @@ pub fn no_access(source: &str) -> String {
     )
 }
 
+/// Shown when `npx` could not download the tool that `command` runs, because
+/// npm could not connect to its registry. npm keeps a downloaded tool, so
+/// `npx` starts it later with no connection.
+pub fn registry_unreachable(command: &str) -> String {
+    format!(
+        "{command} did not start: npm could not reach its registry to download the tool. \
+         Check your connection, then try again. After one run with a connection, the tool \
+         starts without one."
+    )
+}
+
 /// True when the host's tool lookup finds `npx`, which Node.js installs.
 /// False when the host has no tool lookup.
 pub(crate) fn node_on_path(rt: &Runtime) -> bool {

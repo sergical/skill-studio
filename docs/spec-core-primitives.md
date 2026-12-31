@@ -329,26 +329,27 @@ plan; the shipped names differ where noted.
 
 ## 7. Error codes and exit status
 
-| Code                | Meaning                                                    | Exit |
-| ------------------- | ---------------------------------------------------------- | ---- |
-| `invalid_request`   | Malformed request, path outside scope, mode not allowed    | 2    |
-| `not_found`         | Skill, deployment, pack or event could not be found        | 2    |
-| `internal`          | Operation encountered inconsistent internal state          | 70   |
-| `invalid_scope`     | Relative home, override outside fixture mode, missing root | 2    |
-| `ambiguous_target`  | Target resolves to more than one deployment                | 2    |
-| `unsupported`       | The harness fact is `No` or `Unknown` for this action      | 2    |
-| `backup_expired`    | Retention deleted the backup Undo needs                    | 2    |
-| `execution_failed`  | A child process failed                                     | 5    |
-| `io`                | Filesystem or database failure                             | 74   |
-| `scope_busy`        | Lease wait ran out                                         | 3    |
-| `stale_proposal`    | File changed since the preview                             | 3    |
-| `drift_conflict`    | Live bytes differ from the recorded fingerprint            | 3    |
-| `ownership_changed` | Owner id or kind changed since the preview                 | 3    |
-| `already_reverted`  | Another restore claimed the event                          | 3    |
-| `recovery_pending`  | An interrupted write is not undone; no new write ran       | 3    |
-| `incomplete`        | A root was not read; result is partial                     | 4    |
-| `cancelled`         | The caller cancelled                                       | 130  |
-| `reported_source`   | The source is on the list of sources reported for malware  | 2    |
+| Code                   | Meaning                                                    | Exit |
+| ---------------------- | ---------------------------------------------------------- | ---- |
+| `invalid_request`      | Malformed request, path outside scope, mode not allowed    | 2    |
+| `not_found`            | Skill, deployment, pack or event could not be found        | 2    |
+| `internal`             | Operation encountered inconsistent internal state          | 70   |
+| `invalid_scope`        | Relative home, override outside fixture mode, missing root | 2    |
+| `ambiguous_target`     | Target resolves to more than one deployment                | 2    |
+| `unsupported`          | The harness fact is `No` or `Unknown` for this action      | 2    |
+| `backup_expired`       | Retention deleted the backup Undo needs                    | 2    |
+| `execution_failed`     | A child process failed                                     | 5    |
+| `io`                   | Filesystem or database failure                             | 74   |
+| `scope_busy`           | Lease wait ran out                                         | 3    |
+| `stale_proposal`       | File changed since the preview                             | 3    |
+| `drift_conflict`       | Live bytes differ from the recorded fingerprint            | 3    |
+| `ownership_changed`    | Owner id or kind changed since the preview                 | 3    |
+| `already_reverted`     | Another restore claimed the event                          | 3    |
+| `recovery_pending`     | An interrupted write is not undone; no new write ran       | 3    |
+| `incomplete`           | A root was not read; result is partial                     | 4    |
+| `cancelled`            | The caller cancelled                                       | 130  |
+| `reported_source`      | The source is on the list of sources reported for malware  | 2    |
+| `registry_unreachable` | `npx` could not download a tool: no connection to npm      | 5    |
 
 Exit 0 is a full result. Exit 1 is a full `diagnose` that found at least
 one warning or error. `Partial` wins over issues. `ResultEnvelope::exit_status`
