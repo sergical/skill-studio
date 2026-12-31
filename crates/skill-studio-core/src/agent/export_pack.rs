@@ -104,7 +104,9 @@ pub fn export_pack(
         || (show_files && answer.files.len() < answer.files_total)
         || (show_command && answer.install_command.is_none())
     {
-        answer.notes.push(if report.dry_run {
+        answer.notes.push(if report.dry_run && full {
+            "Some details did not fit. Totals cover the whole selection."
+        } else if report.dry_run {
             "Some details did not fit. Preview fewer skills or use detail: \"full\"."
         } else {
             "Some details did not fit. See the exported folder and its README for the install line."
