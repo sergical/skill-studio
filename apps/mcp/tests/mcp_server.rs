@@ -1282,7 +1282,7 @@ const WRITE_TOOLS: &[&str] = &[
     "fix",
     "update",
     "remove",
-    "add",
+    "install",
     "park",
     "turn_off",
     "turn_on",
@@ -1292,7 +1292,6 @@ const WRITE_TOOLS: &[&str] = &[
     "undo",
     "set_review",
     "report_problem",
-    "pack_add",
     "pack_remove",
     "pack_switch_source",
     "pack_restore",
@@ -1300,7 +1299,7 @@ const WRITE_TOOLS: &[&str] = &[
     "recovery_drop",
 ];
 
-/// Flow: list tools by default and opt in to the older review writes.
+/// Flow: list tools by default and opt in to the older review and install writes.
 /// Expectation: exactly the read and write tools above; each read tool has
 /// `readOnlyHint: true`; each write tool has `readOnlyHint: false` and a
 /// description that says how to undo it; only `remove`, `pack_remove`,
@@ -1321,7 +1320,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     expected.sort_unstable();
     assert_eq!(listed, expected, "dev tools leaked or a tool went missing");
 
-    // The older review tools still need write hints and Undo instructions.
+    // The older review and install tools still need write hints and Undo instructions.
     let (dev, _) = connect(&[
         ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
         ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
@@ -1329,7 +1328,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     .await;
     let dev_tools = dev.list_all_tools().await.unwrap();
     dev.cancel().await.ok();
-    let review_writes = ["review_set", "review_clear"].map(|name| {
+    let dev_writes = ["review_set", "review_clear", "add", "pack_add"].map(|name| {
         dev_tools
             .iter()
             .find(|tool| tool.name == name)
@@ -1346,7 +1345,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         .lines()
         .last()
         .unwrap();
-    for tool in tools.iter().chain(review_writes) {
+    for tool in tools.iter().chain(dev_writes) {
         let name = tool.name.as_ref();
         let annotations = tool
             .annotations
@@ -1387,6 +1386,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
                 Some(matches!(
                     name,
                     "remove"
+                        | "install"
                         | "pack_remove"
                         | "recovery_drop"
                         | "unfork"
@@ -1511,6 +1511,7 @@ async fn third_party_text_is_labelled_in_tool_results_and_instructions() {
     std::fs::set_permissions(&npx, std::fs::Permissions::from_mode(0o755)).unwrap();
     let (client, _) = connect(&[
         ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
         ("PATH", bin.to_str().unwrap()),
     ])
     .await;
