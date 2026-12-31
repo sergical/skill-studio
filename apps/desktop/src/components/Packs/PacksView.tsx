@@ -249,12 +249,18 @@ function packShare(pack: Pack) {
   }
   // Only the core's verified host and repository are shareable. A Git
   // address may also contain credentials, signed queries or private paths.
-  const [source, pin] = pack.source.split("@");
+  // The ref after the first @ can contain more, as the tag kit@1.2.0 does.
+  const [source, ...ref] = pack.source.split("@");
+  const pin = ref.length ? ref.join("@") : undefined;
   if (!pack.git_url || pin !== (pack.ref_pin ?? undefined) || pack.skills.every((s) => s.forked))
     return null;
-  if (!/^[a-z0-9.-]+\.[a-z0-9-]+(?::[0-9]+)?(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*){2,}$/.test(source))
+  if (
+    !/^[a-z0-9.-]+\.[a-z0-9-]+(?::[0-9]+)?(?:\/[a-zA-Z0-9][a-zA-Z0-9._-]*)+\/[a-zA-Z0-9._][a-zA-Z0-9._-]*$/.test(
+      source,
+    )
+  )
     return null;
-  if (pin && (!/^[a-zA-Z0-9._-]+(?:\/[a-zA-Z0-9._-]+)*$/.test(pin) || pin.includes("..")))
+  if (pin && (!/^[a-zA-Z0-9._@-]+(?:\/[a-zA-Z0-9._@-]+)*$/.test(pin) || pin.includes("..")))
     return null;
   // Two plugins can supply the same skill. Collect their names before deduplicating.
   const plugins = [...new Set(pack.skills.flatMap((skill) => skill.plugin_name ?? []))].sort();
