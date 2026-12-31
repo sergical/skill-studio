@@ -168,6 +168,7 @@ export function SkillLocationsCard({
                       <SkillLocationExceptions exceptions={skill.exceptions ?? []} />
                       <HomeProjectSwitches
                         group={group}
+                        groups={groups}
                         projects={projects}
                         exceptions={skill.exceptions ?? []}
                         onAction={actions.run}

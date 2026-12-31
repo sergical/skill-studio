@@ -819,7 +819,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Undo a change",
-        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone, open_sessions as in turn_off when that changed, and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Pass the undo handle from a write or history. Repeat project_path for repo changes. Reverses the batch newest first. Refuses before writing if any change cannot be undone. Returns open_sessions and an undo handle for redo when possible. Preview with dry_run: true.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
         output_schema = write_schema(&["from", "to", "where", "undid", "open_sessions"])
@@ -834,7 +834,7 @@ impl SkillStudioServer {
                 "undo",
                 Operation::RestoreEvent,
                 &req,
-                None,
+                req.project_path.as_deref(),
                 skill_studio_core::agent::writes::undo,
             )
         })

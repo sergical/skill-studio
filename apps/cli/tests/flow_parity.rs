@@ -2127,9 +2127,19 @@ esac
                     true,
                 ),
             ] {
-                let project = f.home.path().join(format!("{agent}-{global}"));
+                let outside = tempfile::tempdir().unwrap();
+                let project = if global {
+                    outside.path()
+                } else {
+                    f.home.path()
+                }
+                .join(agent);
                 let path = project.to_str().unwrap();
-                let env = [("SKILL_STUDIO_PROJECT".into(), path.into())];
+                let env = if global {
+                    vec![]
+                } else {
+                    vec![("SKILL_STUDIO_PROJECT".into(), path.into())]
+                };
                 let md = if global {
                     f.home.path()
                 } else {
@@ -2195,11 +2205,15 @@ esac
                     assert_eq!(std::fs::read_to_string(&md).unwrap(), original);
                     if off {
                         let event = answer["event_id"].as_str().unwrap_or_default();
+                        let mut undo = json!({"handle":answer["undo"]});
+                        if global {
+                            undo["project_path"] = json!(path);
+                        }
                         let undone = f.raw_with_env(
                             &["undo", event, "--project", path],
                             "undo",
                             "undo",
-                            &json!({"handle":answer["undo"]}),
+                            &undo,
                             &env,
                         );
                         assert_eq!(std::fs::read(&file).unwrap(), before, "{agent}: {undone}");

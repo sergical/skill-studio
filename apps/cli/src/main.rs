@@ -1847,9 +1847,7 @@ fn build_runtime_write<T: ops::Outcome + serde::Serialize>(
 }
 
 /// Like [`build_runtime_write`], but folds `extra_project` into the scope
-/// before it resolves. Only `add --project-path` needs this: it installs
-/// into a project the scope was never otherwise told about (see
-/// [`crate::scope::ScopeArgs::resolve_with_extra_project`]).
+/// before it resolves, for commands that take `--project-path`.
 fn build_runtime_write_with_project<T: ops::Outcome + serde::Serialize>(
     scope: &ScopeArgs,
     operation: Operation,
@@ -4019,7 +4017,7 @@ fn run_turn_off(
     });
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
     finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {
-        receipts_text::turned_off(outcome, in_project, view)
+        receipts_text::turned_off(outcome, in_project, project, view)
     })
 }
 
@@ -4068,7 +4066,7 @@ fn run_turn_on(
     let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
     finish_change(&rt, &ctx, &envelope, json, time, |outcome, view| {
         let in_project = project.is_none() && !scope.project_paths().is_empty();
-        receipts_text::turned_on(outcome, &copy, in_project, view)
+        receipts_text::turned_on(outcome, &copy, in_project, project, view)
     })
 }
 

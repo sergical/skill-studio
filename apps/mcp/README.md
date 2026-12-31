@@ -203,7 +203,9 @@ values, such as `global` to `parked`), `unchanged` rows with a `why`
 (`already parked`), and, when a batch stopped, the `failed` item and the
 items `not_tried`. `undo` is one handle for every change the call made.
 `undo {handle}` reverses them newest first and answers `undid` rows and
-its own `undo` handle, which redoes them. `undo` also takes a `history`
+its own `undo` handle, which redoes them. When a change used `project_path`,
+pass it again on undo and redo so the server can reach the repo even outside
+the home folder. `undo` also takes a `history`
 handle, such as one for a review date change. A call that changed nothing
 and failed answers as an error. These tools are destructive; `park`,
 `unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git

@@ -40,6 +40,7 @@ export function SkillLocationExceptions({ exceptions }: { exceptions: SkillExcep
 
 interface HomeProjectSwitchesProps {
   group: ScopeGroup;
+  groups: ScopeGroup[];
   projects: string[];
   exceptions: SkillException[];
   onAction: (action: LocationAction) => Promise<boolean>;
@@ -48,6 +49,7 @@ interface HomeProjectSwitchesProps {
 /** The skill stays global. Only the chosen project's agent setting changes. */
 export function HomeProjectSwitches({
   group,
+  groups,
   projects,
   exceptions,
   onAction,
@@ -55,37 +57,49 @@ export function HomeProjectSwitches({
   const [selected, setSelected] = useState("");
   const names = distinctProjectNames(projects);
   const project = names.has(selected) ? selected : "";
-  const agents = (["claude-code", "opencode"] as const).flatMap((agent) => {
-    const row = group.rows.find(
-      (r) =>
-        r.harness === agent &&
-        r.kind !== "plugin" &&
-        !r.leftBehindLive &&
-        (r.switchOn || r.conditions.some((c) => c.agentSetting)),
-    );
-    const shared = row?.readsFrom ?? row?.deployment ?? group.shared?.deployment;
-    if (
-      !row ||
-      !shared ||
-      (shared.disabled && !row.conditions.some((c) => c.agentSetting)) ||
-      shared.symlink_is_broken
-    )
+  const local = groups.find((g) => g.projectPath === project);
+  const readers = group.rows.filter(
+    (r) =>
+      r.kind !== "shared" &&
+      r.kind !== "plugin" &&
+      !r.leftBehindLive &&
+      (r.switchOn || r.conditions.some((c) => c.agentSetting)),
+  );
+  if (!projects.length || !readers.length) return null;
+  const unsupported = new Set<string>();
+  const reasons = new Set<string>();
+  const agents = readers.flatMap((row) => {
+    const agent = row.harness;
+    const agentLabel = row.harnessLabel;
+    if (agent !== "claude-code" && agent !== "opencode") {
+      unsupported.add(agentLabel);
       return [];
+    }
+    if (
+      local?.rows.some(
+        (r) => r.harness === agent && r.kind !== "plugin" && !r.deployment?.symlink_is_broken,
+      )
+    ) {
+      reasons.add(`For ${agentLabel}, use the switch on this project's copy.`);
+      return [];
+    }
+    const shared = row.readsFrom ?? row.deployment ?? group.shared?.deployment;
+    if (!shared || shared.symlink_is_broken) return [];
     const by = exceptions.find(
       (e) => e.agent === agent && e.project === project && !e.own_agents?.length,
     );
-    if (by?.own_copy || by?.unread) return [];
-    return [
-      {
-        agent,
-        agentLabel: row.harnessLabel,
-        target: row.lifecycleTarget,
-        shared,
-        on: by?.on ?? row.switchOn,
-      },
-    ];
+    if (by?.unread) {
+      reasons.add(`Could not read ${agentLabel} settings for this project.`);
+      return [];
+    }
+    return [{ agent, agentLabel, target: row.lifecycleTarget, shared, on: by?.on ?? row.switchOn }];
   });
-  if (!projects.length || (!agents.length && !project)) return null;
+  if (unsupported.size) {
+    const list = new Intl.ListFormat("en").format(unsupported);
+    reasons.add(
+      `${list} ${unsupported.size === 1 ? "has" : "have"} no setting for a global skill in just one project.`,
+    );
+  }
   const items = Array.from(names, ([value, label]) => ({ value, label }));
   return (
     <div className="flex flex-col gap-1 px-2 py-1">
@@ -96,10 +110,8 @@ export function HomeProjectSwitches({
         ariaLabel="Change in one project"
         placeholder="Change in one project…"
       />
-      {project && !agents.length && (
-        <span className="text-small text-text-secondary">
-          No global switch is available in this project.
-        </span>
+      {project && reasons.size > 0 && (
+        <span className="pl-8 text-small text-text-secondary">{Array.from(reasons).join(" ")}</span>
       )}
       {project &&
         agents.map(({ agent, agentLabel, target, shared, on }) => {

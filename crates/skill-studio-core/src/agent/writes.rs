@@ -53,6 +53,9 @@ pub struct SkillsWriteRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UndoRequest {
+    /// Repeat the absolute repo path for a project change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_path: Option<std::path::PathBuf>,
     /// The `undo` of a write's answer, or of a change in `history`.
     pub handle: String,
     /// Undo even when the files changed since; the current files are kept
