@@ -20,7 +20,9 @@ invocation change or a frontmatter repair made in the app. This chart
 is the undo that swaps a whole folder back, as for an update, with the swap
 landing at once. The full check also covers Undo of a local fork, where the installer can change the folder before Skill Studio restores the saved files and agent links.
 It also checks an agent link restored from older Mac history. A refresh can
-reverse the link change until the active history saves the choice. Every rule holds.
+reverse the link change until the active history saves the choice.
+For a whole-folder conversion, the check follows the original link and the
+displaced folder through their exchange and cleanup. Every rule holds.
 
 ```mermaid
 ---

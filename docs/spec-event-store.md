@@ -271,6 +271,14 @@ choice and the finished Undo together. If the app quits between steps,
 refresh follows the active choice. Retry can finish the matching attempt
 when its link is already in place. A later user change still blocks Undo.
 
+For a whole-folder conversion, both histories must allow every skill
+back and the converted folder must mirror the shared folder. Undo stages
+the original link beside the folder and exchanges them in one step.
+It checks the displaced links before removing them. The active history
+stops maintaining that folder first. The original history removes its
+folder settings and finishes Undo together. Retry verifies both names
+against the recorded attempt. To reverse this Undo, run Convert again.
+
 An ordinary global Park or Unpark records the opposite move in the same
 history. It moves the live copy with its edits. The original folder,
 parked slot, origin note and agent links must agree with the move.

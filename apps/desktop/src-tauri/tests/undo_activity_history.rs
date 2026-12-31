@@ -1472,7 +1472,8 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     let root = home.join(".cursor/skills");
     std::fs::create_dir_all(root.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink("../.agents/skills", &root).unwrap();
-    let (_, off) = record_legacy_conversion_and_turn_off(&previous, &root, name, "cursor").unwrap();
+    let (converted, off) =
+        record_legacy_conversion_and_turn_off(&previous, &root, name, "cursor").unwrap();
     let current = desktop_store(&home, &home.join("new/skill-studio"));
     let on = restore(&off);
     assert_eq!(
@@ -1480,9 +1481,20 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         PathBuf::from(format!("../../.agents/skills/{name}"))
     );
     assert!(current.materialized_disabled(&root).unwrap().is_empty());
-    apply(&on);
+    let off_again = restore(&on);
     assert!(!root.join(name).is_symlink());
     assert_eq!(current.materialized_disabled(&root).unwrap(), [name]);
+
+    // Once every skill is on, restore the original whole-folder link.
+    apply(&off_again);
+    let undone = restore(&converted);
+    assert_eq!(
+        std::fs::read_link(&root).unwrap(),
+        Path::new("../.agents/skills")
+    );
+    assert!(current.materialized_root(&root).unwrap().is_none());
+    assert!(previous.materialized_root(&root).unwrap().is_none());
+    assert!(previous.get(&undone).unwrap().unwrap().inverse.is_none());
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

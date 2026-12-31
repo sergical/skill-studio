@@ -475,6 +475,17 @@ fn file_inverse(
     Ok(super::changed_since(&mut live, edit)?.is_none())
 }
 
+fn original_agent_folder(
+    roots: &[(RootScope, RootKind, PathBuf)],
+    row: &EventRecord,
+    folder: &Path,
+) -> bool {
+    roots.iter().any(|(scope, kind, dir)| {
+        *scope == RootScope::Global && dir == folder
+            && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if Some(id) == row.harness.as_ref())
+    })
+}
+
 fn original_agent_link(
     rt: &Runtime,
     roots: &[(RootScope, RootKind, PathBuf)],
@@ -482,10 +493,9 @@ fn original_agent_link(
     link: &Path,
 ) -> bool {
     link.file_name().and_then(|s| s.to_str()) == Some(row.skill.0.as_str())
-        && roots.iter().any(|(scope, kind, dir)| {
-            *scope == RootScope::Global && Some(dir.as_path()) == link.parent()
-                && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if Some(id) == row.harness.as_ref())
-        })
+        && link
+            .parent()
+            .is_some_and(|dir| original_agent_folder(roots, row, dir))
         && original_parent(rt, link)
         && !super::plugin_owns_path(rt, link)
 }
@@ -512,10 +522,7 @@ fn converted_link(
         return Ok(None);
     };
     let fs = rt.ports.fs.as_ref();
-    let name = &row.skill.0;
-    let link = root.join(name);
     let shared = rt.scope.home.lexical.join(UNIVERSAL_ROOT_RELATIVE);
-    let source = shared.join(name);
     let belongs = |event: &EventRecord| {
         event.harness == origin.harness
             && event.skill == origin.skill
@@ -523,22 +530,10 @@ fn converted_link(
             && event.scope.is_none()
             && event.project_path.is_none()
     };
-    if !belongs(origin)
-        || !belongs(row)
-        || !original_agent_link(rt, &super::skills_folders(rt), row, &link)
-        || fs.canonicalize(root).as_deref().ok() != Some(root)
-        || fs.canonicalize(&source).as_ref().ok() != Some(&source)
-        || !fs
-            .symlink_metadata(&source.join("SKILL.md"))
-            .is_ok_and(|m| m.kind == FileKind::File)
-        || parked_skills_from_root(fs, &rt.scope, root, agent.as_str()).contains(name)
-    {
+    if !belongs(origin) || !belongs(row) {
         return Ok(None);
     }
-    let (Some(old), Some(active)) = (
-        previous.converted_root(root)?,
-        current.converted_root(root)?,
-    ) else {
+    let Some(old) = previous.converted_root(root)? else {
         return Ok(None);
     };
     // Converting the same folder again starts a new set of choices.
@@ -550,16 +545,59 @@ fn converted_link(
     };
     if conversion.kind() != Some(EventKind::ExplodeSharedDir)
         || conversion.status != EventStatus::Done
-        || conversion.reverted_by.is_some()
+        || (conversion.reverted_by.is_some() && conversion.id != row.id)
         || conversion.harness != origin.harness
         || conversion.ts > origin.ts
         || conversion.payload["root"] != origin.payload["root"]
         || conversion.payload["shared_root"] != serde_json::json!(shared)
         || old.harness != agent.as_str()
-        || active.harness != old.harness
         || old.shared_root != shared
-        || active.shared_root != shared
-        || active.created_by.is_some()
+    {
+        return Ok(None);
+    }
+    let active = current.converted_root(root)?;
+    if active.as_ref().is_some_and(|record| {
+        record.harness != old.harness || record.shared_root != shared || record.created_by.is_some()
+    }) {
+        return Ok(None);
+    }
+    if retry.is_some_and(|attempt| {
+        !belongs(attempt) || row.reverted_by.as_ref().is_some_and(|id| id != &attempt.id)
+    }) {
+        return Ok(None);
+    }
+    let roots = super::skills_folders(rt);
+    if origin.kind() == Some(EventKind::ExplodeSharedDir) {
+        if row.id != conversion.id
+            || (row.reverted_by.is_some() && retry.is_none())
+            || !row.skill.0.is_empty()
+            || !original_agent_folder(&roots, row, root)
+            || !original_parent(rt, root)
+            || super::plugin_owns_path(rt, root)
+            || fs.canonicalize(&shared).as_ref().ok() != Some(&shared)
+        {
+            return Ok(None);
+        }
+        return crate::ops_materialize::previous_conversion(
+            rt,
+            previous,
+            current,
+            row,
+            retry,
+            active.as_ref(),
+        );
+    }
+    let name = &row.skill.0;
+    let link = root.join(name);
+    let source = shared.join(name);
+    if active.is_none()
+        || !original_agent_link(rt, &roots, row, &link)
+        || fs.canonicalize(root).as_deref().ok() != Some(root)
+        || fs.canonicalize(&source).as_ref().ok() != Some(&source)
+        || !fs
+            .symlink_metadata(&source.join("SKILL.md"))
+            .is_ok_and(|m| m.kind == FileKind::File)
+        || parked_skills_from_root(fs, &rt.scope, root, agent.as_str()).contains(name)
     {
         return Ok(None);
     }
@@ -596,11 +634,10 @@ fn converted_link(
     {
         mirror["post_fingerprint"] = serde_json::Value::Null;
     }
-    Ok((belongs(attempt)
-        && row.reverted_by.as_ref().is_none_or(|id| id == &attempt.id)
-        && attempt.inverse.as_ref() == Some(&mirror)
-        && inverse["pre_fingerprint"] == live)
-        .then(|| LinkUndo::Finish(attempt.id.clone())))
+    Ok(
+        (attempt.inverse.as_ref() == Some(&mirror) && inverse["pre_fingerprint"] == live)
+            .then(|| LinkUndo::Finish(attempt.id.clone())),
+    )
 }
 
 // Link repairs save the link itself, not a copy of the skill. Never revive a
@@ -1021,7 +1058,7 @@ pub fn previous_history_refusal(
     }
     if matches!(
         origin.kind(),
-        Some(EventKind::UnlinkHarness | EventKind::RelinkHarness)
+        Some(EventKind::UnlinkHarness | EventKind::RelinkHarness | EventKind::ExplodeSharedDir)
     ) {
         let Some(active) = current else {
             return Ok(Some(READ_ONLY));
@@ -1045,7 +1082,11 @@ pub fn previous_history_refusal(
         )
         .unwrap_or_default();
         return Ok(history.link.is_none().then_some(
-            "The shared skill, agent link or imported folder settings no longer match this change.",
+            if origin.kind() == Some(EventKind::ExplodeSharedDir) {
+                "The converted folder must still mirror the shared folder, with no skills turned off, parked or copied."
+            } else {
+                "The shared skill, agent link or imported folder settings no longer match this change."
+            },
         ));
     }
     if matches!(

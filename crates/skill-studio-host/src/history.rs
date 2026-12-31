@@ -1588,6 +1588,32 @@ impl HistoryStore for SqliteHistoryStore {
         Ok(())
     }
 
+    fn finish_conversion_undo(
+        &mut self,
+        _guard: &ExclusiveGuard,
+        id: &EventId,
+        conversion: &EventId,
+        root: &Path,
+        before_commit: &dyn Fn() -> Result<(), CoreError>,
+    ) -> Result<(), CoreError> {
+        let tx = self.conn.transaction().map_err(sql_err)?;
+        let removed = tx
+            .execute(
+                "DELETE FROM materialized_roots WHERE root_path = ?1 AND created_by = ?2
+               AND NOT EXISTS (SELECT 1 FROM materialized_disabled WHERE root_path = ?1)",
+                params![root.to_string_lossy(), conversion.0],
+            )
+            .map_err(sql_err)?;
+        if removed != 1 {
+            return Err(
+                CoreError::restore_conflict("The converted folder settings changed.").at(root),
+            );
+        }
+        settle_event_status(&tx, id, EventStatus::Done)?;
+        before_commit()?;
+        tx.commit().map_err(sql_err)
+    }
+
     fn finish_setting_converted_skill_off(
         &mut self,
         guard: &ExclusiveGuard,
