@@ -267,7 +267,7 @@ type JsChars<'a> = std::iter::Peekable<std::str::Chars<'a>>;
 /// and `/* */` comments are skipped. A quoted literal ends at a raw newline
 /// (invalid JS, so a quote was misread) and is dropped; an unterminated
 /// template ends the scan.
-fn exec_input_literals(input: &str) -> Vec<String> {
+pub(crate) fn exec_input_literals(input: &str) -> Vec<String> {
     let mut out = Vec::new();
     read_js_code(&mut input.chars().peekable(), &mut out, 0);
     out

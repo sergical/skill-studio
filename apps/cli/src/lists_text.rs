@@ -807,6 +807,7 @@ pub(super) fn actions_text(report: &actions::Report, view: &View<'_>) -> String 
         "Pull requests: {} confirmed, {} failed, {} unknown.\nLocal sessions modified in the last {} days, up to {} per agent.\n",
         report.confirmed, report.failed, report.unknown, report.history_days, report.limit_per_agent
     );
+    let _ = writeln!(out, "{}", report.coverage);
     for (agent, count) in &report.sessions_read {
         let _ = writeln!(
             out,

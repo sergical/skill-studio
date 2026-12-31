@@ -214,14 +214,16 @@ per agent and the `--sessions` cap. Copies of a call with the same tool ID
 count once per agent in the selected files. Skills appear once in order of
 first use. A skill used after the call cannot count toward it.
 
-A direct `gh pr create` call needs a GitHub pull request URL alone in its
-output. T3 Code’s `pull_request_create` must report that it created the PR
-and return its URL. Errors and existing PRs reported by T3 count as failed.
+A direct `gh pr create` call needs a GitHub pull request URL on its
+own line. Warnings and the GitHub CLI hint can accompany it. T3 Code’s
+`pull_request_create` must report that it created the PR and return its URL.
+Errors and existing PRs reported by T3 count as failed.
 Missing or inconclusive results count as unknown. Only confirmed calls count
-as new PRs. The reader skips compound shell commands, browser and dry runs,
-and arbitrary scripts. It recognizes direct T3 tools and Codex’s
-`text(await tools.mcp__t3_code__pull_request_create(…))` form. This is local
-evidence only. It does not check GitHub or show prompts, commands or URLs.
+as new PRs. It recognizes a final create after `cd` or `git push` joined by `&&`,
+direct T3 tools and simple Codex scripts that await a single T3 or
+`exec_command` call. It skips browser and dry runs. More complex shell
+chains and scripts can be missed. The report uses only local evidence.
+It does not check GitHub or show prompts, commands or URLs.
 
 This reads declarations only. It does not show config values or instruction
 contents. Unreadable files have an `unreadable` row. Agent trust and enable

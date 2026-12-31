@@ -2,7 +2,9 @@
 //! The opt-in answer omits even the ordinary session prompt and file path.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -11,7 +13,10 @@ use super::{
     AgentId, CoreError, ListingRequest, OpContext, Operation, ParsedSession, RootScope, Runtime,
     SkillSessionsRequest, DEFAULT_SESSIONS, MAX_SESSIONS,
 };
-use crate::skill_uses::{codex::command_from_function_call_args, shell_segments, HISTORY_DAYS};
+use crate::skill_uses::{
+    codex::{command_from_function_call_args, exec_input_literals},
+    shell_segments, HISTORY_DAYS,
+};
 use crate::view::ViewList;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -43,6 +48,8 @@ pub struct Attempt {
 #[derive(Debug, Default, Serialize)]
 /// Local PR attempts and the files covered by this read.
 pub struct Report {
+    /// Forms of local evidence recognized.
+    pub coverage: &'static str,
     /// File modification window in days.
     pub history_days: u32,
     /// Maximum sessions selected per agent.
@@ -88,6 +95,8 @@ pub fn report(
             .unwrap_or(DEFAULT_SESSIONS)
             .clamp(1, MAX_SESSIONS);
         let mut report = Report {
+            coverage:
+                "Reads GitHub CLI and T3 calls. Complex scripts and shell chains can be missed.",
             history_days: HISTORY_DAYS,
             limit_per_agent: limit,
             ..Report::default()
@@ -205,7 +214,9 @@ impl Calls {
             Some("Bash") if block["input"]["command"].as_str().is_some_and(gh_create) => {
                 self.start(id, Tool::Gh, prefix);
             }
-            Some("mcp__t3_code__pull_request_create") => self.start(id, Tool::T3, prefix),
+            Some("mcp__t3_code__pull_request_create" | "mcp__t3-code__pull_request_create") => {
+                self.start(id, Tool::T3, prefix);
+            }
             _ => {}
         }
     }
@@ -230,7 +241,9 @@ impl Calls {
                         self.start(id, Tool::Gh, prefix);
                     }
                 }
-                Some("mcp__t3_code__pull_request_create") => self.start(id, Tool::T3, prefix),
+                Some("mcp__t3_code__pull_request_create" | "mcp__t3-code__pull_request_create") => {
+                    self.start(id, Tool::T3, prefix);
+                }
                 Some("pull_request_create") if p["namespace"] == "mcp__t3_code" => {
                     self.start(id, Tool::T3, prefix);
                 }
@@ -238,8 +251,8 @@ impl Calls {
             },
             Some("custom_tool_call") if p["name"] == "exec" => {
                 let input = p["input"].as_str().unwrap_or_default().trim();
-                if input.starts_with("text(await tools.mcp__t3_code__pull_request_create(") {
-                    self.start(id, Tool::T3, prefix);
+                if let Some(tool) = script_tool(input) {
+                    self.start(id, tool, prefix);
                 }
             }
             _ => {}
@@ -251,11 +264,29 @@ impl Calls {
             return;
         };
         let call = &mut self.ordered[index];
-        let text = content
+        // Code mode sends a separate header before the printed result.
+        let mut pieces = content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|item| item["text"].as_str().or_else(|| item.as_str()));
+        let first = content
             .as_str()
-            .or_else(|| content[0]["text"].as_str())
+            .or_else(|| pieces.next())
             .unwrap_or_default()
             .trim();
+        let text = if first.starts_with("Script completed")
+            || (first.starts_with("Wall time: ") && first.lines().nth(1) == Some("Output:"))
+        {
+            first
+                .split_once("\nOutput:")
+                .map(|(_, body)| body.trim())
+                .filter(|s| !s.is_empty())
+                .or_else(|| pieces.next())
+                .unwrap_or_default()
+        } else {
+            first
+        };
         call.status = if error {
             Status::Failed
         } else {
@@ -267,14 +298,101 @@ impl Calls {
     }
 }
 
+// Only attribute a script's result to a single awaited tool. A literal
+// mentioning the command elsewhere (for example in a PR body) is not a call.
+fn script_tool(input: &str) -> Option<Tool> {
+    #[allow(clippy::expect_used)]
+    static CALL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:// @exec:[^\n]*\n\s*)?",
+            r"(?:text\(\s*\(?|(?:const|let|var)\s+\w+\s*=\s*)?",
+            r"await\s+tools\.(mcp__t3_code__pull_request_create|exec_command)\(\s*\{\s*"
+        ))
+        .expect("fixed tool call pattern")
+    });
+    let capture = CALL.captures(input)?;
+    let args = &input[capture.get(0)?.end()..];
+    if args.contains("tools.") {
+        return None;
+    }
+    if &capture[1] == "mcp__t3_code__pull_request_create" {
+        return Some(Tool::T3);
+    }
+    let cmd = args
+        .strip_prefix("cmd")
+        .or_else(|| args.strip_prefix("\"cmd\""))?
+        .trim_start()
+        .strip_prefix(':')?
+        .trim_start();
+    if !cmd.starts_with(['\'', '"', '`']) {
+        return None;
+    }
+    exec_input_literals(cmd)
+        .first()
+        .filter(|s| gh_create(s))
+        .map(|_| Tool::Gh)
+}
+
 fn gh_create(command: &str) -> bool {
+    // A here-document is input, so never search its body for commands.
     let command = command.trim();
-    let mut words = command.split_ascii_whitespace();
+    let command = match command.split_once('\n') {
+        Some((first, _)) if first.contains("<<") => first,
+        _ => command,
+    };
+    let command = command.strip_suffix("2>&1").unwrap_or(command);
+    let segments = shell_segments(command);
+    let Some((last, before)) = segments.split_last() else {
+        return false;
+    };
+    // Allow a working directory change or push before the final create.
+    // A command after it could supply a different exit status or URL.
+    let mut rest = command;
+    for pair in before.chunks(2) {
+        let [prefix, ""] = pair else { return false };
+        if !prefix.trim_start().starts_with("cd ") && !prefix.trim_start().starts_with("git push ")
+        {
+            return false;
+        }
+        let Some(next) = rest[prefix.len()..].strip_prefix("&&") else {
+            return false;
+        };
+        rest = next;
+    }
+    let mut words = last.split_ascii_whitespace();
     words.next().and_then(|s| s.rsplit('/').next()) == Some("gh")
         && words.next() == Some("pr")
         && words.next() == Some("create")
         && !words.any(|w| matches!(w, "--dry-run" | "--web" | "-w"))
-        && shell_segments(command).len() == 1
+}
+
+// gh can mix warnings and an agent hint into the output. The hint repeats
+// the URL in a command. Only the line printed for the new PR counts.
+fn gh_created(output: &str) -> bool {
+    let mut found = false;
+    let mut hint = false;
+    for line in output.lines().map(str::trim).filter(|s| !s.is_empty()) {
+        if pr_url(line) && !found {
+            found = true;
+        } else if line.starts_with("hint:") {
+            hint = true;
+        } else if !(hint
+            && (line.starts_with("gh event listen --resource ") || line.starts_with("- "))
+            || [
+                "Warning: ",
+                "To ",
+                "remote:",
+                "branch ",
+                "Everything up-to-date",
+            ]
+            .iter()
+            .any(|prefix| line.starts_with(prefix))
+            || line.contains(" -> "))
+        {
+            return false;
+        }
+    }
+    found
 }
 
 fn pr_url(text: &str) -> bool {
@@ -303,9 +421,7 @@ fn gh_status(text: &str) -> Status {
             .get("exit_code")
             .unwrap_or(&result["metadata"]["exit_code"]);
         return match exit.as_i64() {
-            Some(0) if result["output"].as_str().is_some_and(|s| pr_url(s.trim())) => {
-                Status::Confirmed
-            }
+            Some(0) if result["output"].as_str().is_some_and(gh_created) => Status::Confirmed,
             Some(n) if n != 0 => Status::Failed,
             _ => Status::Unknown,
         };
@@ -324,7 +440,7 @@ fn gh_status(text: &str) -> Status {
     } else {
         text
     };
-    if pr_url(stdout) {
+    if gh_created(stdout) {
         Status::Confirmed
     } else {
         Status::Unknown
@@ -332,10 +448,6 @@ fn gh_status(text: &str) -> Status {
 }
 
 fn t3_status(text: &str) -> Status {
-    let text = text
-        .strip_prefix("Wall time: ")
-        .and_then(|s| s.split_once(" seconds\nOutput:\n"))
-        .map_or(text, |(_, body)| body);
     let Ok(result) = serde_json::from_str::<Value>(text) else {
         return Status::Unknown;
     };
