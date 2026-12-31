@@ -336,8 +336,11 @@ impl Switch {
 
     /// Whether Git tracks this setting. Codex keeps a path in the user's own file.
     pub(crate) fn tracked(&self, rt: &Runtime, ctx: &OpContext) -> Option<bool> {
-        let file = harness_switch::project_file(&self.agent, self.project.as_deref()?)?;
-        crate::ops::git_tracks_folder(rt, ctx, &file)
+        let project = self.project.as_deref()?;
+        let Some(file) = harness_switch::project_file(&self.agent, project) else {
+            return Some(false);
+        };
+        crate::ops::git_tracks_path(rt, ctx, project, file.strip_prefix(project).ok()?)
     }
 
     pub(crate) fn require_confirmation(
@@ -346,12 +349,14 @@ impl Switch {
         ctx: &OpContext,
         flag: &str,
     ) -> Result<(), CoreError> {
-        if self.tracked(rt, ctx) == Some(true) {
-            return Err(CoreError::new(ErrorCode::InvalidRequest, format!(
-                "Git tracks {}. Sharing this change affects everyone using {} in this repo. Confirm with {flag}.",
-                self.file(rt).display(), label(rt, &self.agent))));
-        }
-        Ok(())
+        let why = match self.tracked(rt, ctx) {
+            Some(true) => "Git tracks",
+            None if self.project.is_some() => "Could not check whether Git tracks",
+            _ => return Ok(()),
+        };
+        Err(CoreError::new(ErrorCode::InvalidRequest, format!(
+            "{why} {}. Sharing this change affects everyone using {} in this repo. Confirm with {flag}.",
+            self.file(rt).display(), label(rt, &self.agent))))
     }
 
     /// Whether the settings in `text` leave the skill `off`, or on. It is off

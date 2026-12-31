@@ -154,8 +154,8 @@ names only).
   or parked. The `changed` row names the agents that keep it in `kept_by`.
 - For a skill in a repo, use its copy ref from `skill` when the name matches
   more than one place. Both directions leave the files in place and use a
-  repo setting or a Codex path rule. If Git tracks the setting, the tool
-  stops before writing. Ask the person before repeating with
+  repo setting or a Codex path rule. The tool stops before writing if Git
+  tracks the setting or the check fails. Ask the person before repeating with
   `confirm_shared: true`. An agent without a repo switch gets a refusal.
 - `turn_on {skills, agent}` takes the line out again, or unparks the copies a `turn_off` (or a park
   from that agent's folder) put away. It refuses when another agent that

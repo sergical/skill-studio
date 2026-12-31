@@ -277,8 +277,9 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   versions wrote such rows for global copies too; they still count as off, and
   turning the skill on removes them. Claude Code uses the personal override
   `.claude/settings.local.json`. OpenCode uses `opencode.json` and pi uses
-  `.pi/settings.json`. When Git tracks the setting, the skill page warns before
-  either change, the CLI requires `--confirm` and MCP requires `confirm_shared: true`.
+  `.pi/settings.json`. If Git tracks the setting or the check fails, the skill
+  page warns before either change, the CLI requires `--confirm` and MCP
+  requires `confirm_shared: true`.
   Agents without a repo switch leave the skill in place and explain why.
 - **Plugin skills.** Only Codex can hide one skill of a plugin, as
   `name = "plugin:skill"` (`plugin:` plus the header name, or the folder

@@ -600,10 +600,10 @@ pub(super) fn turn_off_check(
         return out;
     }
     if let Some(file) = &check.settings_file {
-        let (warning, confirm) = if check.git_tracked == Some(true) {
-            (format!("Git tracks this file. Sharing the change affects everyone using {agent} in this repo.\n"), " --confirm")
-        } else {
-            (String::new(), "")
+        let (warning, confirm) = match check.git_tracked {
+            Some(true) => (format!("Git tracks this file. Sharing the change affects everyone using {agent} in this repo.\n"), " --confirm"),
+            None if check.project.is_some() => (format!("Could not check whether Git tracks this file. Sharing the change affects everyone using {agent} in this repo.\n"), " --confirm"),
+            _ => (String::new(), ""),
         };
         return format!(
             "This would turn off {skill} for {agent} in its settings: {}\n{beyond}{warning}{}Do it: {}{confirm}\n",

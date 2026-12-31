@@ -611,7 +611,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills off for one agent",
-        description = "Turn skills off for one agent: the agent you name stops reading them; every other agent keeps them as they are. Takes up to 100 skill names, or copy refs from skill, and a required agent. Every agent but Cursor hides a global skill by name in its own settings; all but pi hide it in projects too. Only Codex can hide one skill of a plugin. Use a copy ref for one repo. Repo skills stay in place. If Git tracks the settings, ask the user before repeating with confirm_shared: true. Refuses before changing anything when another agent would lose the skill too. Answer: what changed, the agents that keep each skill, open_sessions (whether sessions already open use the change, or need a command or a restart first), and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Hide skills from one agent. Refuses if another agent would lose one. Use a copy ref for one repo. Repo skills stay in place. Global skills may split or park. Only Codex can hide one plugin skill. Ask before retrying a shared setting with confirm_shared: true. Returns changes, remaining agents, open_sessions and one Undo.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "kept_by", "open_sessions", "warnings"])
@@ -634,7 +634,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills back on for one agent",
-        description = "Turn skills back on for one agent: brings back what turn_off hid in that agent's settings or parked from its folder. Takes up to 100 skill names, or copy refs, and a required agent. If Git tracks the settings, ask the user before repeating with confirm_shared: true. A skill parked for every agent comes back with unpark. Answer: what changed, open_sessions as in turn_off, and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Reverse turn_off for one agent. Use a copy ref for one repo and unpark for skills parked everywhere. Ask before retrying a shared setting with confirm_shared: true. Returns changes, open_sessions and one Undo.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "open_sessions"])

@@ -76,8 +76,9 @@ export function TurnOffForAgentDialog({
   const way = check?.way ?? "setting";
   const except = exceptionsText(agentLabel, check?.exceptions);
   const gitWarning = check?.settings_file
-    ? check.git_tracked &&
-      `Git tracks this file. Sharing the change affects everyone using ${agentLabel} in this repo.`
+    ? check.project &&
+      check.git_tracked !== false &&
+      `${check.git_tracked ? "Git tracks this file." : "Could not check whether Git tracks this file."} Sharing the change affects everyone using ${agentLabel} in this repo.`
     : check?.project && gitWarningText(check.git_tracked, "parking");
 
   return (
@@ -97,13 +98,13 @@ export function TurnOffForAgentDialog({
                   : on
                     ? "Other agents keep their settings."
                     : turnOffConfirmText(skillName, request, way)}
+            {view?.kind === "confirm" && except && (
+              <span className="mt-2 block text-small text-text-secondary">{except}</span>
+            )}
+            {view?.kind === "confirm" && gitWarning && (
+              <span className="mt-2 block text-small text-text-secondary">{gitWarning}</span>
+            )}
           </DialogDescription>
-          {view?.kind === "confirm" && except && (
-            <p className="m-0 text-small text-text-secondary">{except}</p>
-          )}
-          {view?.kind === "confirm" && gitWarning && (
-            <p className="m-0 text-small text-text-secondary">{gitWarning}</p>
-          )}
         </DialogHeader>
         <DialogFooter>
           <Button variant="outline" onClick={onClose} disabled={isRunning}>

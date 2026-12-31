@@ -10402,16 +10402,23 @@ fn git_tracking_warning(tracked: Option<bool>) -> Option<String> {
 /// A batch checks many folders with one parent, so the tools check runs once
 /// per request, and once git says a parent is not in a repository, its other
 /// folders are not asked about again.
-pub(crate) fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<bool> {
+fn git_tracks_folder(rt: &Runtime, ctx: &OpContext, folder: &Path) -> Option<bool> {
+    git_tracks_path(rt, ctx, folder.parent()?, Path::new(folder.file_name()?))
+}
+
+/// Run from an existing directory even when a settings folder is still missing.
+pub(crate) fn git_tracks_path(
+    rt: &Runtime,
+    ctx: &OpContext,
+    parent: &Path,
+    name: &Path,
+) -> Option<bool> {
     let Some(spawner) = rt.ports.spawner.as_ref() else {
         return Some(false);
     };
     if cfg!(target_os = "macos") && !command_line_tools_installed(spawner.as_ref(), ctx) {
         return None;
     }
-    let (Some(parent), Some(name)) = (folder.parent(), folder.file_name()) else {
-        return Some(false);
-    };
     if ctx.git_probe().outside_repository.contains(parent) {
         return Some(false);
     }
