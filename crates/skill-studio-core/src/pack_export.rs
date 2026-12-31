@@ -6,10 +6,12 @@
 //! The folder is the user's: the op writes no file that `npx skills`,
 //! dotagents or an agent owns, no lock or registry row, and no journal
 //! event, since it changes nothing Skill Studio manages and removing the
-//! folder undoes it. It is the one op that writes outside the managed roots,
+//! folder undoes it. Like eval preparation it writes outside the managed roots,
 //! and only into the folder the request names: that folder must be new or
 //! empty, and every file is created with create-new, so nothing is ever
 //! overwritten.
+pub mod eval;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
@@ -575,14 +577,17 @@ impl PackTarget {
     /// failure the error lists what was written and what to remove: the
     /// folder when this export created it, else only the listed files.
     fn write(&self, planned: &[PlannedFile]) -> Result<(), CoreError> {
-        let dir = &self.dir;
-        let Some(PackFolder {
+        let folder = self.folder(true)?.ok_or_else(|| changed(&self.dir))?;
+        folder.write(&self.dir, planned)
+    }
+}
+
+impl PackFolder {
+    fn write(self, dir: &Path, planned: &[PlannedFile]) -> Result<(), CoreError> {
+        let Self {
             folder: root,
             created,
-        }) = self.folder(true)?
-        else {
-            return Err(changed(dir));
-        };
+        } = self;
         let mut written: Vec<PathBuf> = Vec::new();
         let stopped = |path: &Path, e: std::io::Error, written: &[PathBuf]| {
             let undo = if created {

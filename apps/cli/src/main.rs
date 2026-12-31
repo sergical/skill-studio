@@ -39,6 +39,7 @@ macro_rules! eprintln {
 }
 
 mod doctor_text;
+mod eval;
 mod findings_text;
 mod help;
 mod lists_text;
@@ -151,6 +152,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Prepare a local Claude Code comparison without starting any runs.
+    ///
+    /// Copies a skill and Markdown cases into a new plugin folder. Model names
+    /// and repetitions describe the plan only. No Claude installation needed.
+    Eval(eval::Args),
     /// Show everything about one skill.
     ///
     /// Its uses, copies, problems, the skills it mentions and its last
@@ -1217,6 +1223,15 @@ fn main() -> ExitCode {
     let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
     let isolated_home = command_uses_isolated_home(&matches);
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
+    // Preparing a local plugin never starts telemetry or opens history.
+    if let Command::Eval(args) = &cli.command {
+        let start = std::time::Instant::now();
+        let status = eval::run(args);
+        if cli.time {
+            eprintln!("eval .... {} ms", start.elapsed().as_millis());
+        }
+        return status;
+    }
     if matches!(cli.command, Command::Mcp) {
         return match skill_studio_mcp::run_stdio() {
             Ok(stopped) => stopped.exit_code(),
@@ -1499,7 +1514,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             };
             run_usage(&scope, days, &view.into(), json, time, &filter)
         }
-        Command::Mcp => unreachable!("handled before telemetry starts"),
+        Command::Eval(_) | Command::Mcp => unreachable!("handled before telemetry starts"),
         Command::Add {
             scope,
             source,

@@ -38,7 +38,7 @@ const GROUPS: &[(&str, &[&str])] = &[
     ("Go back", &["undo", "events", "restore", "recovery"]),
     (
         "See what agents see",
-        &["sessions", "listing", "extras", "served-skills"],
+        &["sessions", "listing", "extras", "served-skills", "eval"],
     ),
     (
         "Skill Studio itself",
