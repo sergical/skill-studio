@@ -211,16 +211,36 @@ function PackActions({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) 
   );
 }
 
-/** Only copy a plain repository name. A raw Git URL can contain credentials. */
+/** Share remote locations without local paths, URL credentials or signed queries. */
+function shareSource(source: string) {
+  const prefix = source.startsWith("git:") ? "git:" : "";
+  const remote = source.slice(prefix.length);
+  if (/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_.-]+$/.test(remote)) return source;
+  if (/^git@[a-zA-Z0-9.-]+:[^?#\s]+$/.test(remote)) return source;
+  let url: URL;
+  try {
+    url = new URL(remote);
+  } catch {
+    return null;
+  }
+  if (!["https:", "http:", "ssh:"].includes(url.protocol) || !url.host) return null;
+  url.username = url.protocol === "ssh:" && url.username === "git" ? "git" : "";
+  url.password = "";
+  url.search = "";
+  url.hash = "";
+  return prefix + url.href;
+}
+
 function packShare(pack: Pack) {
   if (pack.kind !== "dotagents") {
     return pack.install_command && { label: "Copy install command", text: pack.install_command };
   }
-  if (!/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_.-]+$/.test(pack.source)) return null;
+  const source = shareSource(pack.source);
+  if (!source) return null;
   const skills = [...new Set(pack.skills.map((skill) => skill.name))].sort();
   return {
     label: "Copy pack details",
-    text: JSON.stringify({ source: pack.source, ref: pack.ref_pin ?? undefined, skills }),
+    text: JSON.stringify({ source, ref: pack.ref_pin ?? undefined, skills }),
   };
 }
 
@@ -275,7 +295,8 @@ function PackRow({ pack, onAct }: { pack: Pack; onAct: (intent: PackChoice) => v
         <details className="col-span-full text-small text-text-secondary">
           <summary>{plural(subagents.length, "subagent")} outside the skills.sh install</summary>
           <p className="my-1">
-            Look for <code>agents/&lt;name&gt;.md</code> in <code>{pack.source}</code>
+            Look for <code>agents/&lt;name&gt;.md</code> in{" "}
+            <code>{shareSource(pack.git_url ?? pack.source) ?? "this pack"}</code>
             {pack.ref_pin && (
               <>
                 {" "}
