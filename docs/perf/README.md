@@ -288,6 +288,23 @@ macOS) and Chromium:
 | `agent-switch-off`  | confirm Turn off for pi                     | pi's switch is off                        |
 | `plugin-switch-off` | confirm Turn off for a Codex plugin's skill | that row's switch is off                  |
 
+The **Flow** column in the summary and comparisons uses the names in the
+[flow map](../flows.md). **Timed step** gives the action and the result that
+ends the measurement. For example, **Remove + undo** has four timings for
+Remove (1 or 10 skills, rows gone or toast shown). **Undo from Activity**
+times Restore separately. Both switches measure **Turn off for one agent**.
+The Codex switch hides one skill and leaves the rest of the plugin on.
+
+A dash marks a step without a matching flow. Returning to Home, opening
+Skills, filtering the installed list and opening an installed skill from
+that list are local navigation steps. The store search and detail rows
+cover a different screen.
+
+In JSON, each entry under `browsers.<browser>.interactions` adds `flow`
+(`null` for a dash) and `step`. The interaction IDs above stay the keys for
+comparisons, the timing gate and the weekly report. Older files without
+these fields still compare by ID.
+
 The app opens as a returning user (`?returning=1`, a saved agent choice), so
 `app-open` is one interval from navigation start to Home, with no first-run
 screen in it.
