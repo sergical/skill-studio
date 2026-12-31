@@ -97,7 +97,7 @@ impl ProcessSpawner for FakeSkillsCli {
         };
         let cwd = spec.cwd.clone().unwrap_or_else(|| self.home.clone());
         if let Some(code) = *self.fail_auth.lock().unwrap() {
-            // skills@1.12.2 prints its diagnostic code on stdout.
+            // skills@1.13.1 prints its diagnostic code on stdout.
             return Ok(ProcessOutput {
                 status: Some(1),
                 stdout: format!("Failed to clone repository\n[{code}] Access denied.\n"),
@@ -238,16 +238,6 @@ fn installed_from_pack(home: &Path, skill: &str, hash: &str) {
         "updatedAt": "2026-01-01T00:00:00Z",
     });
     std::fs::write(&lock, serde_json::to_vec(&doc).unwrap()).unwrap();
-}
-
-/// Marks `skill`'s lock row as an install by copy: an update then rewrites
-/// each agent's real copy too. Without the mark it writes the shared copy alone.
-fn installed_by_copy(home: &Path, skill: &str) {
-    let lock = home.join(".agents/.skill-lock.json");
-    let mut doc: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
-    doc["skills"][skill]["installMode"] = "copy".into();
-    std::fs::write(&lock, doc.to_string()).unwrap();
 }
 
 /// A source whose installed commit has each skill as [`write_skill`] writes it.
@@ -461,7 +451,7 @@ fn pack_add_refuses_a_page_that_can_redirect_the_install_to_another_folder() {
     let home = home("pack_add_page");
     let cli = FakeSkillsCli::new(&home);
     let rt = runtime(&home, cli.clone());
-    // skills 1.12.2 can follow a pointer from review to code-review even with --rename review.
+    // skills 1.13.1 can follow a pointer from review to code-review even with --rename review.
     let request = PackAddRequest {
         source: "https://skills.sh/p/sample".into(),
         ..add(&["review"], None, false)
@@ -622,15 +612,14 @@ fn pack_update_by_name_updates_only_that_skill_and_refuses_one_without_a_source(
 }
 
 /// Flow: `skill-studio update` on a home where Claude Code has its own,
-/// edited copy of `alpha`, installed by copy, and where skills.sh knows that `bar` has local
-/// edits while dotagents also declares it beside `foo`.
+/// edited copy of `alpha` beside a linked install, and where skills.sh knows that `bar`
+/// has local edits while dotagents also declares it beside `foo`.
 /// Expectation: only the clean skill updates.
 /// Failure means Update destroys a person's edits without saying so.
 #[test]
 fn pack_update_skips_a_skill_whose_update_would_replace_edits_in_another_folder() {
     let home = home("pack_update_other_edits");
     installed_from_pack(&home, "alpha", "deadbeef");
-    installed_by_copy(&home, "alpha");
     installed_from_pack(&home, "bar", EDITED_TREE);
     write_skill(&home, "foo");
     let claude = home.join(".claude/skills/alpha");

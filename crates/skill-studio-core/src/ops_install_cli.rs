@@ -30,7 +30,7 @@ fn cli_package(method: InstallMethod) -> Option<&'static str> {
 /// `skill_install_plan.rs`'s `skills_sh_universal_add_args` (`npx skills add
 /// <source> --yes --global [--skill <n>] --agent <id>... [--copy]`, one
 /// `--agent` per requested harness in the CLI's own spelling, `universal`
-/// when none is named; `skills@1.12.2` has no
+/// when none is named; `skills@1.13.1` has no
 /// `--cwd` flag, so a project scope runs the process itself with its cwd set
 /// to the project path instead - PR #101's fix, ported here), and dotagents
 /// from `skill_add.rs`'s `add_via_dotagents` (`npx -y @sentry/dotagents
@@ -145,7 +145,7 @@ fn is_plainly_a_git_address(address: &str) -> bool {
     }
 }
 
-/// skills 1.12.2 follows a pack entry's repository pointer under the repository's
+/// skills 1.13.1 follows a pack entry's repository pointer under the repository's
 /// skill name when --rename repeats the entry name. That folder was never checked
 /// or backed up. Match getSkillsShPackPath on the URL the CLI reads, before it
 /// fetches the page. Checking the index separately would race the installer's fetch.
