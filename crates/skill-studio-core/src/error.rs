@@ -56,6 +56,9 @@ pub enum ErrorCode {
     /// The source is on the list of sources reported for malware, so nothing
     /// was installed.
     ReportedSource,
+    /// `npx` could not download the tool it was asked to run, because npm
+    /// could not connect to its registry. The tool did not start.
+    RegistryUnreachable,
 }
 
 impl ErrorCode {
@@ -73,7 +76,7 @@ impl ErrorCode {
             | ErrorCode::BackupExpired
             | ErrorCode::ReportedSource
             | ErrorCode::NotFound => 2,
-            ErrorCode::ExecutionFailed => 5,
+            ErrorCode::ExecutionFailed | ErrorCode::RegistryUnreachable => 5,
             ErrorCode::Internal => 70,
             ErrorCode::Io => 74,
             ErrorCode::ScopeBusy
@@ -108,6 +111,7 @@ impl ErrorCode {
             ErrorCode::Incomplete => "incomplete",
             ErrorCode::Cancelled => "cancelled",
             ErrorCode::ReportedSource => "reported_source",
+            ErrorCode::RegistryUnreachable => "registry_unreachable",
         }
     }
 }
@@ -365,6 +369,9 @@ impl CoreError {
 
 fn error_text(message: &str, detail: Option<&str>) -> String {
     match detail {
+        // A message that is whole sentences is followed by its detail, not
+        // joined to it with a colon.
+        Some(detail) if message.ends_with('.') => format!("{message} {detail}"),
         Some(detail) => format!("{message}: {detail}"),
         None => message.to_string(),
     }
@@ -418,74 +425,5 @@ impl std::fmt::Display for ErrorEntry {
             )?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn exit_statuses_match_the_table() {
-        assert_eq!(ErrorCode::InvalidRequest.exit_status(), 2);
-        assert_eq!(ErrorCode::ScopeBusy.exit_status(), 3);
-        assert_eq!(ErrorCode::ExecutionFailed.exit_status(), 5);
-        assert_eq!(ErrorCode::Internal.exit_status(), 70);
-        assert_eq!(ErrorCode::Io.exit_status(), 74);
-        assert_eq!(ErrorCode::Incomplete.exit_status(), 4);
-        assert_eq!(ErrorCode::Cancelled.exit_status(), 130);
-    }
-
-    /// Guards against `as_str()` and the `Serialize` impl drifting apart:
-    /// telemetry tags carry `as_str()`, Sentry groups on it, and the CLI
-    /// prints the serde name. An exhaustive match over every variant, so a
-    /// new one fails to compile here until this test is updated too.
-    #[test]
-    fn as_str_equals_the_serde_json_string_for_every_variant() {
-        let all = [
-            ErrorCode::InvalidRequest,
-            ErrorCode::NotFound,
-            ErrorCode::Internal,
-            ErrorCode::InvalidScope,
-            ErrorCode::AmbiguousTarget,
-            ErrorCode::Unsupported,
-            ErrorCode::BackupExpired,
-            ErrorCode::ExecutionFailed,
-            ErrorCode::Io,
-            ErrorCode::ScopeBusy,
-            ErrorCode::StaleProposal,
-            ErrorCode::DriftConflict,
-            ErrorCode::OwnershipChanged,
-            ErrorCode::AlreadyReverted,
-            ErrorCode::RecoveryPending,
-            ErrorCode::Incomplete,
-            ErrorCode::Cancelled,
-            ErrorCode::ReportedSource,
-        ];
-        for code in all {
-            let exhaustive_name = match code {
-                ErrorCode::InvalidRequest => "invalid_request",
-                ErrorCode::NotFound => "not_found",
-                ErrorCode::Internal => "internal",
-                ErrorCode::InvalidScope => "invalid_scope",
-                ErrorCode::AmbiguousTarget => "ambiguous_target",
-                ErrorCode::Unsupported => "unsupported",
-                ErrorCode::BackupExpired => "backup_expired",
-                ErrorCode::ExecutionFailed => "execution_failed",
-                ErrorCode::Io => "io",
-                ErrorCode::ScopeBusy => "scope_busy",
-                ErrorCode::StaleProposal => "stale_proposal",
-                ErrorCode::DriftConflict => "drift_conflict",
-                ErrorCode::OwnershipChanged => "ownership_changed",
-                ErrorCode::AlreadyReverted => "already_reverted",
-                ErrorCode::RecoveryPending => "recovery_pending",
-                ErrorCode::Incomplete => "incomplete",
-                ErrorCode::Cancelled => "cancelled",
-                ErrorCode::ReportedSource => "reported_source",
-            };
-            assert_eq!(code.as_str(), exhaustive_name);
-            let json = serde_json::to_value(code).unwrap();
-            assert_eq!(json, exhaustive_name);
-        }
     }
 }

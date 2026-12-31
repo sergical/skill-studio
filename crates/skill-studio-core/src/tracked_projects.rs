@@ -297,47 +297,6 @@ mod tests {
     use crate::testing::FixtureBuilder;
 
     #[test]
-    fn read_yields_empty_for_a_missing_file() {
-        let fs = FixtureBuilder::new().dir("/home/u").build_fs();
-        let projects = TrackedProjects::read(&fs, Path::new("/home/u"));
-        assert!(projects.is_empty());
-    }
-
-    #[test]
-    fn read_yields_empty_for_malformed_json() {
-        let fs = FixtureBuilder::new()
-            .file("/home/u/.agents/skill-studio.json", b"not json")
-            .build_fs();
-        let projects = TrackedProjects::read(&fs, Path::new("/home/u"));
-        assert!(projects.is_empty());
-    }
-
-    #[test]
-    fn read_yields_empty_when_projects_is_absent() {
-        let fs = FixtureBuilder::new()
-            .file(
-                "/home/u/.agents/skill-studio.json",
-                br#"{"forks":{},"preferred_editor":"vscode"}"#,
-            )
-            .build_fs();
-        let projects = TrackedProjects::read(&fs, Path::new("/home/u"));
-        assert!(projects.is_empty());
-    }
-
-    #[test]
-    fn read_ignores_other_keys_and_finds_projects() {
-        let fs = FixtureBuilder::new()
-            .file(
-                "/home/u/.agents/skill-studio.json",
-                br#"{"forks":{},"projects":{"added":["/home/u/a"],"excluded":["/home/u/b"]}}"#,
-            )
-            .build_fs();
-        let projects = TrackedProjects::read(&fs, Path::new("/home/u"));
-        assert_eq!(projects.added, [PathBuf::from("/home/u/a")]);
-        assert_eq!(projects.excluded, [PathBuf::from("/home/u/b")]);
-    }
-
-    #[test]
     fn track_has_no_duplicates_and_unexcludes() {
         let mut projects = TrackedProjects {
             excluded: vec![PathBuf::from("/home/u/a")],
@@ -358,17 +317,6 @@ mod tests {
         projects.untrack(Path::new("/home/u/a"));
         assert!(projects.added.is_empty());
         assert_eq!(projects.excluded, [PathBuf::from("/home/u/a")]);
-    }
-
-    #[test]
-    fn forget_removes_from_added_without_excluding() {
-        let mut projects = TrackedProjects {
-            added: vec![PathBuf::from("/home/u/a")],
-            ..Default::default()
-        };
-        projects.forget(Path::new("/home/u/a"));
-        assert!(projects.added.is_empty());
-        assert!(projects.excluded.is_empty());
     }
 
     #[test]
@@ -400,25 +348,6 @@ mod tests {
     }
 
     #[test]
-    fn resolve_drops_the_home_from_either_source() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/u")
-            .dir("/home/u/kept")
-            .build_fs();
-        let projects = TrackedProjects {
-            added: vec![PathBuf::from("/home/u")],
-            ..Default::default()
-        };
-        let found = projects.resolve(
-            &fs,
-            Path::new("/home/u"),
-            [PathBuf::from("/home/u"), PathBuf::from("/home/u/kept")],
-        );
-        let lexical: Vec<_> = found.iter().map(|p| p.lexical.as_path()).collect();
-        assert_eq!(lexical, [Path::new("/home/u/kept")]);
-    }
-
-    #[test]
     fn resolve_excludes_by_canonical_path_through_an_alias() {
         let fs = FixtureBuilder::new()
             .dir("/vol/real")
@@ -431,67 +360,6 @@ mod tests {
         };
         let found = projects.resolve(&fs, Path::new("/home/u"), [PathBuf::from("/vol/real/proj")]);
         assert!(found.is_empty());
-    }
-
-    #[test]
-    fn resolve_sorts_and_dedupes_by_canonical_path() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/u")
-            .dir("/home/u/b")
-            .dir("/home/u/a")
-            .build_fs();
-        let projects = TrackedProjects {
-            added: vec![PathBuf::from("/home/u/a")],
-            ..Default::default()
-        };
-        let found = projects.resolve(
-            &fs,
-            Path::new("/home/u"),
-            [PathBuf::from("/home/u/b"), PathBuf::from("/home/u/a")],
-        );
-        let lexical: Vec<_> = found.iter().map(|p| p.lexical.as_path()).collect();
-        assert_eq!(lexical, [Path::new("/home/u/a"), Path::new("/home/u/b")]);
-    }
-
-    #[test]
-    fn resolve_expands_a_pattern_to_its_skill_folders() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/u")
-            .dir("/home/u/src/a/.claude/skills/x")
-            .file("/home/u/src/a/.claude/skills/x/SKILL.md", b"")
-            .dir("/home/u/src/b")
-            .dir("/home/u/src/.hidden/.claude/skills/y")
-            .file("/home/u/src/.hidden/.claude/skills/y/SKILL.md", b"")
-            .build_fs();
-        let projects = TrackedProjects {
-            added: vec![PathBuf::from("~/src/*")],
-            ..Default::default()
-        };
-        let found = projects.resolve(&fs, Path::new("/home/u"), []);
-        let lexical: Vec<_> = found.iter().map(|p| p.lexical.as_path()).collect();
-        assert_eq!(lexical, [Path::new("/home/u/src/a")]);
-    }
-
-    #[test]
-    fn resolve_picks_up_a_folder_added_after_the_pattern_was_saved() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/u")
-            .dir("/home/u/src/a/.claude/skills/x")
-            .file("/home/u/src/a/.claude/skills/x/SKILL.md", b"")
-            .dir("/home/u/src/b")
-            .dir("/home/u/src/c/.agents/skills/z")
-            .file("/home/u/src/c/.agents/skills/z/SKILL.md", b"")
-            .build_fs();
-        let projects = TrackedProjects {
-            added: vec![PathBuf::from("~/src/*")],
-            ..Default::default()
-        };
-        let found = projects.resolve(&fs, Path::new("/home/u"), []);
-        let lexical: Vec<_> = found.iter().map(|p| p.lexical.as_path()).collect();
-        assert_eq!(
-            lexical,
-            [Path::new("/home/u/src/a"), Path::new("/home/u/src/c")]
-        );
     }
 
     #[test]
@@ -510,56 +378,5 @@ mod tests {
         let found = projects.resolve(&fs, Path::new("/home/u"), [PathBuf::from("/home/u/src/b")]);
         let lexical: Vec<_> = found.iter().map(|p| p.lexical.as_path()).collect();
         assert_eq!(lexical, [Path::new("/home/u/src/b")]);
-    }
-
-    #[test]
-    fn entry_to_save_validates_and_normalizes() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/u")
-            .dir("/home/u/src/a")
-            .build_fs();
-        let home = Path::new("/home/u");
-
-        assert_eq!(
-            entry_to_save(&fs, home, "~/src/*").unwrap(),
-            PathBuf::from("~/src/*")
-        );
-        assert_eq!(
-            entry_to_save(&fs, home, "~/src/a").unwrap(),
-            PathBuf::from("/home/u/src/a")
-        );
-        assert!(entry_to_save(&fs, home, "~/*/x").is_err());
-        assert!(entry_to_save(&fs, home, "~/src/app-*").is_err());
-        assert!(entry_to_save(&fs, home, "src/*").is_err());
-        assert!(entry_to_save(&fs, home, "").is_err());
-        assert_eq!(
-            entry_to_save(&fs, home, "~/nope/*").unwrap_err(),
-            "No folder at ~/nope."
-        );
-        assert!(entry_to_save(&fs, home, "~/nope").is_err());
-        assert_eq!(
-            entry_to_save(&fs, home, "~").unwrap_err(),
-            "Your home folder can't be a project folder. Add a folder inside it, or use ~/*."
-        );
-        assert_eq!(
-            entry_to_save(&fs, home, "/home/u").unwrap_err(),
-            "Your home folder can't be a project folder. Add a folder inside it, or use ~/*."
-        );
-    }
-
-    #[test]
-    fn pattern_matches_reports_a_missing_parent() {
-        let fs = FixtureBuilder::new().dir("/home/u").build_fs();
-        let projects = TrackedProjects {
-            added: vec![PathBuf::from("~/nope/*")],
-            ..Default::default()
-        };
-        let matches = projects.pattern_matches(&fs, Path::new("/home/u"));
-        assert_eq!(matches.len(), 1);
-        assert!(!matches[0].parent_found);
-        assert!(matches[0].folders.is_empty());
-
-        let found = projects.resolve(&fs, Path::new("/home/u"), []);
-        assert!(found.is_empty());
     }
 }

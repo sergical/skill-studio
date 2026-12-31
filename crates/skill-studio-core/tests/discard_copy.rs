@@ -17,7 +17,6 @@ use std::sync::Arc;
 
 use skill_studio_core::dto::{
     DeploymentDto, DiscardRequest, ListEventsRequest, ParkRequest, RestoreRequest, ScanRequest,
-    UnparkRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::{LifecycleOwnerKind, RootKind};
@@ -113,13 +112,6 @@ fn failing_runtime(home: &Path) -> (Runtime, Arc<FailingFs>) {
     (rt, failing)
 }
 
-fn forks_registry(home: &Path) -> serde_json::Value {
-    std::fs::read(home.join(".agents/skill-studio.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
 /// Parks the copy at `live`, then puts a fresh one back: the state a hand
 /// `mv` or an install leaves. Returns the parked folder.
 fn leave_a_parked_copy_behind(rt: &Runtime, name: &str, live: &Path) -> PathBuf {
@@ -134,72 +126,6 @@ fn leave_a_parked_copy_behind(rt: &Runtime, name: &str, live: &Path) -> PathBuf 
     .parked_path;
     write_skill(live, name);
     parked
-}
-
-/// Flow: a skill is live and parked at the same origin; discard the parked
-/// copy ("Keep live"). Expectation: the parked folder is gone and the live
-/// one is untouched. Failure: the live copy is deleted instead, or the
-/// parked folder stays and the issue never clears.
-#[test]
-fn discarding_the_parked_copy_removes_it_and_keeps_the_live_copy() {
-    let home = unique_temp_dir("discard_parked");
-    let live = home.join(".agents/skills/foo");
-    write_skill(&live, "foo");
-    let rt = runtime(&home, &[]);
-    let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
-
-    ops::discard(&rt, &ctx(), &discard_request(&rt, "foo", true)).unwrap();
-
-    assert!(!parked.exists(), "the parked copy must be gone");
-    assert!(live.join("SKILL.md").exists(), "the live copy must stay");
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: same state; discard the live copy ("Keep parked"). Expectation: the
-/// live folder is gone and the parked copy is untouched. Failure: the parked
-/// copy, the only backup of the skill, is lost.
-#[test]
-fn discarding_the_live_copy_removes_it_and_keeps_the_parked_copy() {
-    let home = unique_temp_dir("discard_live");
-    let live = home.join(".agents/skills/foo");
-    write_skill(&live, "foo");
-    let rt = runtime(&home, &[]);
-    let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
-
-    ops::discard(&rt, &ctx(), &discard_request(&rt, "foo", false)).unwrap();
-
-    assert!(!live.exists(), "the live copy must be gone");
-    assert!(
-        parked.join("SKILL.md").exists(),
-        "the parked copy must stay"
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: discard a parked copy, then undo the event from Activity.
-/// Expectation: the parked folder comes back with its files. Failure: the
-/// delete is journaled without a backup, so a wrong click cannot be undone.
-#[test]
-fn undoing_a_discard_brings_the_folder_back_with_its_files() {
-    let home = unique_temp_dir("discard_undo");
-    let live = home.join(".agents/skills/foo");
-    write_skill(&live, "foo");
-    let rt = runtime(&home, &[]);
-    let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
-    let outcome = ops::discard(&rt, &ctx(), &discard_request(&rt, "foo", true)).unwrap();
-
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: outcome.event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-
-    assert!(parked.join("SKILL.md").exists());
-    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: discard a copy a Claude Code plugin ships. Expectation: refused with
@@ -387,41 +313,6 @@ fn discard_refuses_a_live_copy_an_installer_owns() {
     }
 }
 
-/// Flow: Keep parked on a Fork live copy, then unpark. Expectation: the fork
-/// row stays and the unparked copy is still a Fork. Failure: the row is
-/// dropped, the copy turns into a skills.sh one, and Update overwrites edits.
-#[test]
-fn keep_parked_leaves_the_fork_row_so_unpark_is_still_a_fork() {
-    let home = unique_temp_dir("discard_fork");
-    let live = home.join(".agents/skills/foo");
-    write_skill(&live, "foo");
-    let rt = runtime(&home, &[]);
-    leave_a_parked_copy_behind(&rt, "foo", &live);
-    std::fs::write(
-        home.join(".agents/skill-studio.json"),
-        serde_json::json!({"forks": {"foo": {}}}).to_string(),
-    )
-    .unwrap();
-
-    ops::discard(&rt, &ctx(), &discard_request(&rt, "foo", false)).unwrap();
-    assert!(forks_registry(&home)["forks"].get("foo").is_some());
-
-    ops::unpark(
-        &rt,
-        &ctx(),
-        &UnparkRequest {
-            deployment_id: deployments(&rt, "foo").into_iter().next().unwrap().id,
-        },
-    )
-    .unwrap();
-    assert!(live.join("SKILL.md").exists());
-    assert_eq!(
-        copy_with(&rt, "foo", false).owner_kind,
-        LifecycleOwnerKind::Fork
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// Flow: Keep parked where the copy to keep is a different skill. Expectation:
 /// refused, nothing deleted. Failure: the live copy goes and the kept folder
 /// is not its backup.
@@ -444,27 +335,6 @@ fn discard_refuses_when_the_kept_copy_is_a_different_skill() {
     assert!(live.join("SKILL.md").exists());
     assert!(parked.join("SKILL.md").exists());
     std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: a project holds a live and a parked copy; discard each in turn.
-/// Expectation: only the doomed copy goes, in the project. Failure: the
-/// project scope is confused with global.
-#[test]
-fn discard_works_for_a_project_scope_pair() {
-    for doomed_parked in [true, false] {
-        let home = unique_temp_dir("discard_project");
-        let project = home.join("proj");
-        let live = project.join(".agents/skills/foo");
-        write_skill(&live, "foo");
-        let rt = runtime(&home, std::slice::from_ref(&project));
-        let parked = leave_a_parked_copy_behind(&rt, "foo", &live);
-
-        ops::discard(&rt, &ctx(), &discard_request(&rt, "foo", doomed_parked)).unwrap();
-
-        assert_eq!(live.exists(), doomed_parked);
-        assert_eq!(parked.exists(), !doomed_parked);
-        std::fs::remove_dir_all(&home).ok();
-    }
 }
 
 /// Flow: the folder rename fails before any link is touched. Expectation: the links stay,

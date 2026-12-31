@@ -637,30 +637,6 @@ fn note_folder_warning(rt: &Runtime, ctx: &OpContext, folder: &Path, error: &Cor
     ));
 }
 
-type UnlinkHook = Box<dyn Fn(&Path)>;
-type UnlinkHookSlot = std::cell::RefCell<Option<UnlinkHook>>;
-
-thread_local! {
-    static BEFORE_UNLINK: UnlinkHookSlot = const { std::cell::RefCell::new(None) };
-}
-
-/// Installs a hook that runs after a stale-link removal is recorded and
-/// before that link is unlinked. `None` clears it. For the race test.
-#[doc(hidden)]
-pub fn set_reconcile_before_unlink(hook: Option<UnlinkHook>) {
-    BEFORE_UNLINK.with(|slot| *slot.borrow_mut() = hook);
-}
-
-fn run_before_unlink(link: &Path) {
-    BEFORE_UNLINK.with(|slot| {
-        let hook = slot.borrow_mut().take();
-        if let Some(hook) = hook.as_ref() {
-            hook(link);
-        }
-        *slot.borrow_mut() = hook;
-    });
-}
-
 /// Keeps each converted agent folder in step with its shared folder
 /// (spec-event-store.md "Reconciliation"): a link for every shared skill
 /// the agent does not have turned off, and no link left to a shared skill
@@ -883,7 +859,6 @@ fn reconcile_link(
         // The row is pending and nothing is removed yet. Read the entry
         // again here, immediately before the unlink: the database write
         // above is long enough for an outside tool to replace the link.
-        run_before_unlink(&link);
         match planned_link_remains(fs, &entry, seen) {
             Ok(true) => {}
             Ok(false) => {

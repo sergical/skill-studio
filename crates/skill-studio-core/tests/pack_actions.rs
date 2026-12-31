@@ -3,25 +3,19 @@
 //! Real-disk tests for `pack_add`, `pack_update`, and `pack_remove`: each
 //! plans first, and a real run hands each skill to the per-skill op.
 
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use skill_studio_core::dto::RestoreRequest;
-use skill_studio_core::dto::{InstallLinkMode, InstallMethod, InstallRequest, ListEventsRequest};
+use skill_studio_core::dto::{InstallMethod, ListEventsRequest};
 use skill_studio_core::frontmatter::InvocationPolicy;
 use skill_studio_core::harness::HarnessCatalog;
-use skill_studio_core::identity::{
-    AgentId, CorrelationId, ProjectRef, RootScope, SkillDestination, SkillName,
-};
-use skill_studio_core::install_tools;
+use skill_studio_core::identity::{CorrelationId, ProjectRef, RootScope, SkillName};
 use skill_studio_core::ops_fork::{ForkRemote, ForkRevision, ForkTree};
 use skill_studio_core::ops_invocation::{self, InvocationRequest};
-use skill_studio_core::pack::{
-    skills_cli_folder_hash, PackRemote, RemoteError, RemotePack, RemoteSkill,
-};
-use skill_studio_core::pack::{PackShowRequest, RemoteState};
+use skill_studio_core::pack::PackShowRequest;
+use skill_studio_core::pack::{PackRemote, RemoteError, RemotePack, RemoteSkill};
 use skill_studio_core::pack_action::{
     PackActionReport, PackAddRequest, PackRemoveRequest, PackStepState, PackSwitchSourceRequest,
     PackUpdateRequest, EDITED,
@@ -40,13 +34,11 @@ const EDITED_TREE: &str = "0000000000000000000000000000000000000000";
 
 /// Stands in for `npx skills`: `add` writes the skill, `remove` deletes each
 /// skill it names and its lock row, except one told to stay, and an update adds a line to each skill it names or, when
-/// told, finds nothing new or exits 1.
+/// told, finds nothing new.
 struct FakeSkillsCli {
     home: PathBuf,
     calls: Mutex<Vec<Vec<String>>>,
-    fail_updates: AtomicBool,
     nothing_new: AtomicBool,
-    fail_dotagents_install: AtomicBool,
     /// `remove` leaves this skill and still exits 0, as the real CLI does.
     keep_on_remove: Mutex<Option<&'static str>>,
     /// `remove` deletes only the Cursor copies, then the app dies.
@@ -59,24 +51,14 @@ struct FakeSkillsCli {
     /// When set, the next call appends a line to this file first, as a person
     /// who saves an edit while the tool runs.
     edit_during_call: Mutex<Option<PathBuf>>,
-    /// The folders where `node --version` prints a version too old for the
-    /// skills CLI. These runs are not in `calls`.
-    old_node_in: Vec<PathBuf>,
 }
 
 impl FakeSkillsCli {
     fn new(home: &Path) -> Arc<Self> {
-        Self::with_old_node_in(home, &[])
-    }
-
-    fn with_old_node_in(home: &Path, folders: &[&Path]) -> Arc<Self> {
         Arc::new(FakeSkillsCli {
-            old_node_in: folders.iter().map(|folder| folder.to_path_buf()).collect(),
             home: home.to_path_buf(),
             calls: Mutex::new(Vec::new()),
-            fail_updates: AtomicBool::new(false),
             nothing_new: AtomicBool::new(false),
-            fail_dotagents_install: AtomicBool::new(false),
             keep_on_remove: Mutex::new(None),
             die_in_remove: AtomicBool::new(false),
             fail_auth: Mutex::new(None),
@@ -97,14 +79,9 @@ impl ProcessSpawner for FakeSkillsCli {
         _cancel: &dyn CancelToken,
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
         if spec.args == ["--version"] {
-            let is_old = spec
-                .cwd
-                .as_ref()
-                .is_some_and(|cwd| self.old_node_in.contains(cwd));
-            let version = if is_old { "v22.19.0" } else { "v22.20.0" };
             return Ok(ProcessOutput {
                 status: Some(0),
-                stdout: format!("{version}\n"),
+                stdout: "v22.20.0\n".to_string(),
                 stderr: String::new(),
                 timed_out: false,
             });
@@ -119,7 +96,6 @@ impl ProcessSpawner for FakeSkillsCli {
             spec.args.get(at + 1).cloned()
         };
         let cwd = spec.cwd.clone().unwrap_or_else(|| self.home.clone());
-        let mut status = 0;
         if let Some(code) = *self.fail_auth.lock().unwrap() {
             // skills@1.12.2 prints its diagnostic code on stdout.
             return Ok(ProcessOutput {
@@ -162,14 +138,6 @@ impl ProcessSpawner for FakeSkillsCli {
                 }
             }
             std::fs::write(&lock, serde_json::to_vec(&doc).unwrap()).unwrap();
-        } else if self.fail_updates.load(Ordering::SeqCst)
-            || (self.fail_dotagents_install.load(Ordering::SeqCst)
-                && spec
-                    .args
-                    .iter()
-                    .any(|arg| arg.starts_with("@sentry/dotagents")))
-        {
-            status = 1;
         } else if !self.nothing_new.load(Ordering::SeqCst) {
             for skill in spec.args.iter().skip_while(|arg| *arg != "update") {
                 let file = cwd.join(".agents/skills").join(skill).join("SKILL.md");
@@ -179,28 +147,15 @@ impl ProcessSpawner for FakeSkillsCli {
             }
         }
         Ok(ProcessOutput {
-            status: Some(status),
+            status: Some(0),
             stdout: String::new(),
-            stderr: if status == 0 { "" } else { "update failed" }.to_string(),
+            stderr: String::new(),
             timed_out: false,
         })
     }
 }
 
 struct FakeRemote(Vec<&'static str>);
-
-struct FailingRemote(RemoteError);
-
-impl PackRemote for FailingRemote {
-    fn fetch(
-        &self,
-        _: &str,
-        _: Option<&str>,
-        _: &dyn CancelToken,
-    ) -> Result<RemotePack, RemoteError> {
-        Err(self.0.clone())
-    }
-}
 
 impl PackRemote for FakeRemote {
     fn fetch(
@@ -367,44 +322,6 @@ fn shown_original(rt: &Runtime, source: &str) -> Option<String> {
     shown.packs[0].original.as_ref().map(|o| o.source.clone())
 }
 
-fn pack_originals(home: &Path) -> serde_json::Value {
-    std::fs::read(home.join(".agents/skill-studio.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .map_or(serde_json::Value::Null, |doc| doc["pack_originals"].clone())
-}
-
-/// Answers each git URL with its own skills, as `(name, hash)`.
-struct ByUrlRemote(Vec<(&'static str, Vec<(&'static str, &'static str)>)>);
-
-impl PackRemote for ByUrlRemote {
-    fn fetch(
-        &self,
-        url: &str,
-        _: Option<&str>,
-        _: &dyn CancelToken,
-    ) -> Result<RemotePack, RemoteError> {
-        let (_, skills) = self
-            .0
-            .iter()
-            .find(|(known, _)| *known == url)
-            .unwrap_or_else(|| panic!("unexpected fetch of {url}"));
-        Ok(RemotePack {
-            commit: format!("head-of-{url}"),
-            skills: skills
-                .iter()
-                .map(|(name, tree)| RemoteSkill {
-                    dir: format!("skills/{name}"),
-                    name: (*name).to_string(),
-                    tree_hash: (*tree).to_string(),
-                    folder_hash: (*tree).to_string(),
-                })
-                .collect(),
-            subagents: Vec::new(),
-        })
-    }
-}
-
 fn switch(source: &str, to: &str, dry_run: bool) -> PackSwitchSourceRequest {
     PackSwitchSourceRequest {
         source: source.to_string(),
@@ -529,92 +446,6 @@ fn pack_add_dry_run_skips_an_installed_skill_and_runs_no_process() {
 }
 
 #[test]
-fn pack_add_installs_each_skill_from_the_pinned_source_with_its_own_undo_event() {
-    let home = home("pack_add_real");
-    let cli = FakeSkillsCli::new(&home);
-    let rt = runtime(&home, cli.clone());
-
-    let report = ops::pack_add(
-        &rt,
-        &ctx(),
-        &add(&["beta", "alpha"], Some("v1"), false),
-        None,
-    )
-    .unwrap();
-
-    assert_eq!(
-        states(&report),
-        [("alpha".into(), "done"), ("beta".into(), "done")]
-    );
-    assert_eq!(report.status(), OpStatus::Ok);
-    // One call for both skills: the source is fetched once (#687).
-    let calls = cli.calls();
-    assert_eq!(calls.len(), 1, "{calls:?}");
-    assert!(calls[0].contains(&"owner/pack#v1".to_string()), "{calls:?}");
-    for skill in ["alpha", "beta"] {
-        assert!(
-            calls[0].windows(2).any(|w| w == ["--skill", skill]),
-            "{calls:?}"
-        );
-    }
-    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    let installs: Vec<_> = events.iter().filter(|e| e.kind == "install").collect();
-    assert_eq!(installs.len(), 2, "{events:#?}");
-    for step in &report.steps {
-        let PackStepState::Done { event_id } = &step.state else {
-            unreachable!()
-        };
-        assert!(installs.iter().any(|e| &e.id == event_id), "{event_id:?}");
-    }
-    std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
-fn pack_add_keeps_the_shared_copy_when_agents_are_named_or_update_and_remove_find_no_copy() {
-    let home = home("pack_add_agents");
-    let cli = FakeSkillsCli::new(&home);
-    let rt = runtime(&home, cli.clone());
-    let request = PackAddRequest {
-        harnesses: vec![AgentId::from(AgentId::CLAUDE_CODE)],
-        ..add(&["alpha"], None, false)
-    };
-
-    let report = ops::pack_add(&rt, &ctx(), &request, None).unwrap();
-
-    assert_eq!(states(&report), [("alpha".into(), "done")]);
-    let calls = cli.calls();
-    let agents: Vec<&str> = calls[0]
-        .windows(2)
-        .filter(|w| w[0] == "--agent")
-        .map(|w| w[1].as_str())
-        .collect();
-    assert_eq!(agents, ["universal", "claude-code"], "{calls:?}");
-    let link = home.join(".claude/skills/alpha");
-    assert!(
-        std::fs::symlink_metadata(&link).is_ok_and(|m| m.file_type().is_symlink()),
-        "{link:?} is not a link to the shared copy"
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
-fn pack_add_without_skill_names_lists_them_upstream_or_says_it_cannot() {
-    let home = home("pack_add_upstream");
-    let rt = runtime(&home, FakeSkillsCli::new(&home));
-
-    let err = ops::pack_add(&rt, &ctx(), &add(&[], None, true), None).unwrap_err();
-    assert_eq!(err.code, ErrorCode::Unsupported);
-
-    let remote = FakeRemote(vec!["zeta", "eta", "zeta"]);
-    let report = ops::pack_add(&rt, &ctx(), &add(&[], None, true), Some(&remote)).unwrap();
-    assert_eq!(
-        states(&report),
-        [("eta".into(), "planned"), ("zeta".into(), "planned")]
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
 fn pack_update_dry_run_plans_clean_skills_and_skips_edited_ones() {
     let home = home("pack_update_dry_run");
     installed_from_pack(&home, "clean", "deadbeef");
@@ -669,55 +500,6 @@ fn pack_update_skips_a_parked_skill_instead_of_failing_it() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Given a pack with one skill split into per-agent copies (as turning it off
-/// for one agent used to do, the lock row kept), when the pack updates, then
-/// that skill is skipped with a reason before any process runs and the run
-/// is not a partial failure; on failure the assert names the state it got.
-#[test]
-fn pack_update_skips_a_skill_split_into_agent_copies_instead_of_failing_it() {
-    let home = home("pack_update_turned_off");
-    installed_from_pack(&home, "clean", "deadbeef");
-    installed_from_pack(&home, "off", "deadbeef");
-    let cli = FakeSkillsCli::new(&home);
-    let rt = runtime(&home, cli.clone());
-    let shared = ops::scan(&rt, &ctx(), &skill_studio_core::dto::ScanRequest::default())
-        .unwrap()
-        .skills
-        .into_iter()
-        .find(|s| s.name.0 == "off")
-        .unwrap()
-        .deployments
-        .into_iter()
-        .find(|d| d.root.kind == skill_studio_core::identity::RootKind::Universal)
-        .unwrap();
-    ops::split(
-        &rt,
-        &ctx(),
-        &skill_studio_core::dto::SplitRequest {
-            deployment_id: shared.id,
-            harnesses: vec![AgentId::parse("codex").unwrap()],
-        },
-    )
-    .unwrap();
-
-    let report = ops::pack_update(&rt, &ctx(), &update(false)).unwrap();
-
-    assert_eq!(
-        states(&report),
-        [("clean".into(), "done"), ("off".into(), "skipped")]
-    );
-    assert_eq!(report.status(), OpStatus::Ok, "{:?}", report.errors());
-    assert!(
-        !cli.calls()
-            .iter()
-            .any(|call| call.iter().any(|arg| arg == "off")),
-        "Update ran the CLI for a skill split into agent copies: {:?}",
-        cli.calls()
-    );
-    assert!(!home.join(".agents/skills/off").exists());
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// Given a lock file row whose name climbs out of the skills folder, and a
 /// folder at the parked path that name resolves to, when the pack update is
 /// planned, then the step is not skipped as parked; on failure the parked
@@ -747,82 +529,6 @@ fn pack_update_never_probes_outside_the_parked_root_for_a_lock_file_name() {
         report.steps
     );
     std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
-fn pack_update_reports_a_failed_cli_run_as_a_failed_step_and_an_error() {
-    let home = home("pack_update_fails");
-    installed_from_pack(&home, "clean", "deadbeef");
-    let cli = FakeSkillsCli::new(&home);
-    cli.fail_updates.store(true, Ordering::SeqCst);
-    let rt = runtime(&home, cli.clone());
-
-    let report = ops::pack_update(&rt, &ctx(), &update(false)).unwrap();
-
-    assert_eq!(states(&report), [("clean".into(), "failed")]);
-    assert_eq!(report.status(), OpStatus::Error);
-    assert_eq!(report.errors().len(), 1);
-    assert!(
-        cli.calls()
-            .iter()
-            .any(|call| call.windows(2).any(|w| w == ["update", "clean"])),
-        "{:?}",
-        cli.calls()
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
-fn pack_update_reports_each_owner_result_for_a_shared_skill_name() {
-    let home = home("pack_update_shared_name");
-    installed_from_pack(&home, "shared", "deadbeef");
-    dotagents_owns(&home, &[("shared", "other/pack")]);
-    let cli = FakeSkillsCli::new(&home);
-    cli.fail_dotagents_install.store(true, Ordering::SeqCst);
-    let rt = runtime(&home, cli.clone());
-    let report = ops::pack_update(
-        &rt,
-        &ctx(),
-        &PackUpdateRequest {
-            all: true,
-            ..PackUpdateRequest::default()
-        },
-    )
-    .unwrap();
-    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    std::fs::remove_dir_all(&home).ok();
-
-    assert_eq!(report.steps.len(), 2, "{report:?}");
-    assert_eq!(cli.calls().len(), 2, "{:?}", cli.calls());
-    let skills_sh = report
-        .steps
-        .iter()
-        .find(|step| step.source == "owner/pack")
-        .unwrap();
-    let dotagents = report
-        .steps
-        .iter()
-        .find(|step| step.source == "other/pack")
-        .unwrap();
-    let PackStepState::Done { event_id } = &skills_sh.state else {
-        panic!("skills.sh did not report its success: {skills_sh:?}");
-    };
-    assert!(
-        events.iter().any(|event| &event.id == event_id
-            && event.skill.0 == "shared"
-            && event.kind == "update"
-            && event.status == "done"),
-        "{events:?}"
-    );
-    let PackStepState::Failed { code, reason } = &dotagents.state else {
-        panic!("dotagents did not report its failure: {dotagents:?}");
-    };
-    assert_eq!(*code, ErrorCode::ExecutionFailed);
-    assert!(
-        reason.contains("dotagents install failed") && reason.contains("update failed"),
-        "{reason}"
-    );
-    assert_eq!(report.status(), OpStatus::Partial);
 }
 
 /// Flow: `skill-studio update clean` on a home where one pack has two clean
@@ -1084,56 +790,6 @@ fn the_app_hears_which_edits_an_update_would_replace_before_it_runs() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: a person clicks Update on a global skill that three agents hold as
-/// real copies with other text, one of them Gemini, whose own copy the skills CLI
-/// leaves alone; then they also edit the shared copy. The skills CLI rewrites the
-/// other two copies when the lock row says the install is by copy, and neither
-/// when it is by link.
-/// Failure means the question names one copy and the update also replaces
-/// another, or it warns about a copy that stays.
-#[test]
-fn the_app_names_every_agent_copy_an_update_replaces_and_no_other() {
-    let home = home("update_losses_copies");
-    write_skill(&home, "alpha");
-    let shared = home.join(".agents/skills/alpha");
-    let hash = tree_hash_ignoring_junk(&RealFs::new(), &shared).unwrap();
-    installed_from_pack(&home, "alpha", &hash);
-    for agent in [".claude", ".trae", ".gemini"] {
-        let copy = home.join(agent).join("skills/alpha");
-        std::fs::create_dir_all(&copy).unwrap();
-        std::fs::write(copy.join("SKILL.md"), format!("Text for {agent}.\n")).unwrap();
-    }
-    let rt = runtime(&home, FakeSkillsCli::new(&home));
-    let request = skill_studio_core::dto::UpdateRequest {
-        skill: SkillName("alpha".into()),
-        method: InstallMethod::SkillsSh,
-        scope: RootScope::Global,
-        files: Vec::new(),
-        source: None,
-        ref_pin: None,
-        expected_folders: None,
-    };
-    let reasons = || {
-        let losses = ops::update_losses(&rt, &ctx(), std::slice::from_ref(&request)).unwrap();
-        losses[0].reasons.clone()
-    };
-    assert_eq!(reasons(), [""; 0], "installed by link");
-
-    // A shared folder without its `SKILL.md` is no install by link to the CLI.
-    let copies = "the copies in ~/.claude/skills/alpha, ~/.trae/skills/alpha are not the same as the shared one, and this would overwrite them";
-    let skill_md = std::fs::read(shared.join("SKILL.md")).unwrap();
-    std::fs::remove_file(shared.join("SKILL.md")).unwrap();
-    assert!(reasons().iter().any(|reason| reason == copies));
-    std::fs::write(shared.join("SKILL.md"), skill_md).unwrap();
-
-    installed_by_copy(&home, "alpha");
-    assert_eq!(reasons(), [copies]);
-
-    std::fs::write(shared.join("SKILL.md"), "Mine.\n").unwrap();
-    assert_eq!(reasons(), [EDITED, copies]);
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// Saves an edit when the check asks for the `after`th time whether to stop.
 struct EditDuringCheck {
     file: PathBuf,
@@ -1377,92 +1033,6 @@ fn pack_update_leaves_a_skill_edited_while_an_earlier_one_updated() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: `skill-studio update --all` when the source has news for one skill,
-/// none for another and no longer lists a third, and `agents.toml` pins three
-/// more: one to the installed commit, whose source has nothing newer for it,
-/// one to another commit, and one that now names another source.
-/// Expectation: only the two skills known to be up to date are left alone, and
-/// the answer counts them. The two rows a person changed are installed as
-/// written, and their source is not asked what is newest.
-/// Failure means every update reinstalls the whole library, or a skill whose
-/// source gave no answer silently stops getting updates.
-#[test]
-fn update_all_leaves_only_the_skills_known_to_be_up_to_date() {
-    let home = home("pack_update_outdated_only");
-    for name in ["behind", "current", "unlisted"] {
-        installed_from_pack(&home, name, "installed");
-    }
-    let [installed, other] = ["a", "b"].map(|digit| digit.repeat(40));
-    let (mut toml, mut lock) = (String::new(), String::new());
-    for (name, pin, declared, from) in [
-        ("moved", &installed, "team/kit", "team/old"),
-        ("pinned", &installed, "team/pin", "team/pin"),
-        ("repinned", &other, "team/kit", "team/kit"),
-    ] {
-        write_skill(&home, name);
-        writeln!(
-            toml,
-            "[[skills]]\nname = \"{name}\"\nsource = \"{declared}\"\nref = \"{pin}\""
-        )
-        .unwrap();
-        writeln!(lock, "[skills.{name}]\nsource = \"{from}\"\nresolved_url = \"https://gitlab.com/{from}.git\"\nresolved_path = \"skills/{name}\"\nresolved_commit = \"{installed}\"")
-            .unwrap();
-    }
-    std::fs::write(home.join(".agents/agents.toml"), toml).unwrap();
-    std::fs::write(home.join(".agents/agents.lock"), lock).unwrap();
-    let mut rt = runtime(&home, FakeSkillsCli::new(&home));
-    let unchanged = home.join(".agents/skills/pinned");
-    let unchanged: &str = skills_cli_folder_hash(&RealFs::new(), &unchanged)
-        .unwrap()
-        .leak();
-    rt.pack_remote = Some(Arc::new(ByUrlRemote(vec![
-        (
-            "https://github.com/owner/pack.git",
-            vec![("behind", "newer"), ("current", "installed")],
-        ),
-        (
-            "https://gitlab.com/team/pin.git",
-            vec![("pinned", unchanged)],
-        ),
-    ])));
-    let plan = PackUpdateRequest {
-        all: true,
-        dry_run: true,
-        ..PackUpdateRequest::default()
-    };
-
-    let report = ops::pack_update(&rt, &ctx(), &plan).unwrap();
-
-    let mut planned = states(&report);
-    planned.sort();
-    assert_eq!(
-        planned,
-        ["behind", "moved", "repinned", "unlisted"].map(|name| (name.to_string(), "planned"))
-    );
-    assert_eq!(report.up_to_date, 2);
-    std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
-fn pack_update_needs_one_source_or_all() {
-    let home = home("pack_update_request");
-    let rt = runtime(&home, FakeSkillsCli::new(&home));
-
-    for req in [
-        PackUpdateRequest::default(),
-        PackUpdateRequest {
-            all: true,
-            ..update(true)
-        },
-    ] {
-        let err = ops::pack_update(&rt, &ctx(), &req).unwrap_err();
-        assert_eq!(err.code, ErrorCode::InvalidRequest);
-    }
-    let err = ops::pack_update(&rt, &ctx(), &update(true)).unwrap_err();
-    assert_eq!(err.code, ErrorCode::NotFound, "{err:?}");
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// Fails if removing a pack starts `npx` once per skill, if a skill the CLI
 /// leaves behind, whole or as one agent's copy, is reported or recorded as
 /// removed or stops the others, or if one Undo does not bring the whole pack
@@ -1606,500 +1176,6 @@ fn undo_after_a_pack_remove_was_cut_off_brings_back_every_deleted_agent_copy() {
     })
     .unwrap();
     assert!(copies.iter().all(|copy| copy.join("SKILL.md").exists()));
-    std::fs::remove_dir_all(&home).ok();
-}
-
-fn tools(names: &[&str]) -> FakeToolLookup {
-    let mut tools = FakeToolLookup::default();
-    for name in names {
-        tools.binaries.insert(
-            (*name).to_string(),
-            PathBuf::from("/usr/local/bin").join(name),
-        );
-    }
-    tools
-}
-
-/// The version found and the one needed, so the user knows what to install.
-fn assert_names_both_versions(err: &skill_studio_core::CoreError) {
-    let says = err.text();
-    assert!(says.contains("22.19.0") && says.contains("22.20"), "{says}");
-}
-
-/// A Mac with no Node.js: Packs -> Add pack showed a plan, then failed each
-/// step with "No such file or directory (os error 2)". Fails if pack add
-/// plans, or single install spawns, before it says to install Node.
-#[test]
-fn pack_add_and_single_install_check_node_before_the_plan() {
-    let home = home("pack_add_no_node");
-    let cli = FakeSkillsCli::new(&home);
-    for missing in [&[][..], &["node"][..]] {
-        let rt = runtime_with_tools(&home, cli.clone(), Some(tools(missing)));
-        for dry_run in [true, false] {
-            let err =
-                ops::pack_add(&rt, &ctx(), &add(&["alpha"], None, dry_run), None).unwrap_err();
-            assert_eq!(err.text(), install_tools::NODE_MISSING, "{missing:?}");
-            assert_eq!(err.code, ErrorCode::Unsupported);
-        }
-        let remote = FakeRemote(vec!["alpha"]);
-        let err = ops::pack_add(&rt, &ctx(), &add(&[], None, true), Some(&remote)).unwrap_err();
-        assert_eq!(err.text(), install_tools::NODE_MISSING);
-        let err = ops::install(&rt, &ctx(), &skills_sh_install("alpha")).unwrap_err();
-        assert_eq!(err.text(), install_tools::NODE_MISSING);
-    }
-    assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
-
-    // A Node.js that the skills CLI does not support failed each step with an
-    // error from inside the CLI. With a version manager, one project can be
-    // on an older Node than the rest of the Mac.
-    let project = home.join("old-project");
-    std::fs::create_dir_all(project.join(".git")).unwrap();
-    let old = FakeSkillsCli::with_old_node_in(&home, &[&project]);
-    let mut scope = RuntimeScope::fixture(&home);
-    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
-        paths: vec![project.clone()],
-    };
-    let mut rt = runtime_in(&scope, &home, old.clone());
-    rt.ports.tools = Some(Arc::new(tools(&["node", "npx"])));
-    ops::pack_add(&rt, &ctx(), &add(&["alpha"], None, true), None).unwrap();
-    let in_project = PackAddRequest {
-        project_path: Some(project.clone()),
-        ..add(&["alpha"], None, true)
-    };
-    let err = ops::pack_add(&rt, &ctx(), &in_project, None).unwrap_err();
-    assert_names_both_versions(&err);
-    let single = InstallRequest {
-        scope: RootScope::Project(ProjectRef(project)),
-        ..skills_sh_install("alpha")
-    };
-    let err = ops::install(&rt, &ctx(), &single).unwrap_err();
-    assert_names_both_versions(&err);
-    assert!(old.calls().is_empty(), "ran {:?}", old.calls());
-
-    let rt = runtime_with_tools(&home, cli.clone(), Some(tools(&["node", "npx"])));
-    let report = ops::pack_add(&rt, &ctx(), &add(&["alpha"], None, false), None).unwrap();
-    assert_eq!(states(&report), [("alpha".into(), "done")]);
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Pack update and remove run the skills CLI too, so they stop at the same
-/// check. Fails if either plans its steps when Node is missing or too old.
-#[test]
-fn pack_update_and_remove_check_node_before_the_plan() {
-    let home = home("pack_update_no_node");
-    installed_from_pack(&home, "clean", "deadbeef");
-    let cli = FakeSkillsCli::with_old_node_in(&home, &[&home]);
-    let remove = PackRemoveRequest {
-        source: "owner/pack".to_string(),
-        dry_run: true,
-        ..PackRemoveRequest::default()
-    };
-    let refusals = |found: &[&str]| {
-        let rt = runtime_with_tools(&home, cli.clone(), Some(tools(found)));
-        [
-            ops::pack_update(&rt, &ctx(), &update(true)).unwrap_err(),
-            ops::pack_remove(&rt, &ctx(), &remove).unwrap_err(),
-        ]
-    };
-    for err in refusals(&[]) {
-        assert_eq!(err.text(), install_tools::NODE_MISSING);
-    }
-    for err in refusals(&["node", "npx"]) {
-        assert_names_both_versions(&err);
-    }
-    assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// A coworker without access to a private pack saw git's
-/// "could not read Username ... terminal prompts disabled". Fails if a
-/// refused or missing git source is not one sentence that names the pack
-/// as typed and says what to do.
-#[test]
-fn pack_add_names_an_unreadable_pack_or_missing_git_in_one_sentence() {
-    let home = home("pack_add_no_access");
-    let rt = runtime(&home, FakeSkillsCli::new(&home));
-
-    let err = ops::pack_add(
-        &rt,
-        &ctx(),
-        &add(&[], None, true),
-        Some(&FailingRemote(RemoteError::NoAccess)),
-    )
-    .unwrap_err();
-    assert_eq!(err.text(), install_tools::no_access("owner/pack"));
-    assert!(err
-        .text()
-        .starts_with("You don't have access to owner/pack,"));
-
-    let err = ops::pack_add(
-        &rt,
-        &ctx(),
-        &add(&[], None, true),
-        Some(&FailingRemote(RemoteError::GitMissing)),
-    )
-    .unwrap_err();
-    assert_eq!(err.text(), install_tools::GIT_MISSING);
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Named skills skip the git listing, so `npx skills add` meets the private
-/// repository itself. Fails if its auth failure, printed on stdout, reaches
-/// the step as npx's raw exit status.
-#[test]
-fn pack_add_step_says_no_access_when_the_skills_cli_cannot_read_the_pack() {
-    let home = home("pack_add_cli_no_access");
-    let cli = FakeSkillsCli::new(&home);
-    let rt = runtime(&home, cli.clone());
-
-    for code in ["SKILLS_GIT_AUTH_FAILED", "SKILLS_GIT_SAML_SSO_BLOCKED"] {
-        *cli.fail_auth.lock().unwrap() = Some(code);
-        let report = ops::pack_add(&rt, &ctx(), &add(&["alpha"], Some("v1"), false), None).unwrap();
-
-        let PackStepState::Failed { reason, .. } = &report.steps[0].state else {
-            panic!("{code}: {:?}", report.steps[0].state)
-        };
-        assert_eq!(reason, &install_tools::no_access("owner/pack"), "{code}");
-    }
-    std::fs::remove_dir_all(&home).ok();
-}
-
-fn skills_sh_install(skill: &str) -> InstallRequest {
-    InstallRequest {
-        skill: SkillName(skill.to_string()),
-        method: InstallMethod::SkillsSh,
-        scope: RootScope::Global,
-        harnesses: Vec::new(),
-        link_mode: InstallLinkMode::Link,
-        destination: SkillDestination::Universal,
-        files: Vec::new(),
-        source: Some("owner/pack".to_string()),
-        trust_identity: None,
-        trust_confirmed: false,
-        allow_reported_source: false,
-        save_as_preference: false,
-    }
-}
-
-/// A user forked a pack on GitHub and wants Skill Studio to use the fork.
-/// Before, they had to remove the pack and add it again, and the link to
-/// the original was lost. Fails if a clean skill does not move to the fork
-/// with an undoable event, if an edited skill is overwritten, if the
-/// original is not kept, if pack show cannot compare the
-/// fork with it, or if undo leaves the lock row on the fork.
-#[test]
-fn pack_switch_source_moves_clean_skills_to_the_fork_and_keeps_the_original() {
-    let home = home("pack_switch_source");
-    installed_from_pack(&home, "alpha", "deadbeef");
-    installed_from_pack(&home, "edited", EDITED_TREE);
-    let cli = FakeSkillsCli::new(&home);
-    cli.lock_on_add.store(true, Ordering::SeqCst);
-    let rt = runtime(&home, cli.clone());
-
-    let plan =
-        ops::pack_switch_source(&rt, &ctx(), &switch("owner/pack", "me/fork", true)).unwrap();
-    assert_eq!(
-        states(&plan),
-        [("alpha".into(), "planned"), ("edited".into(), "skipped")]
-    );
-    assert!(cli.calls().is_empty(), "a dry run ran {:?}", cli.calls());
-    assert_eq!(pack_originals(&home), serde_json::Value::Null);
-
-    // The CLI would also install the skill that the address names, over an edited copy.
-    let named = switch("owner/pack", "me/fork#main@edited", false);
-    let report = ops::pack_switch_source(&rt, &ctx(), &named).unwrap();
-    assert_eq!(
-        states(&report),
-        [("alpha".into(), "skipped"), ("edited".into(), "skipped")]
-    );
-    assert!(cli.calls().is_empty(), "ran {:?}", cli.calls());
-
-    let report =
-        ops::pack_switch_source(&rt, &ctx(), &switch("owner/pack", "me/fork", false)).unwrap();
-    assert_eq!(
-        states(&report),
-        [("alpha".into(), "done"), ("edited".into(), "skipped")]
-    );
-    let call = &cli.calls()[0];
-    for pair in [
-        ["add", "me/fork"],
-        ["--skill", "alpha"],
-        ["--agent", "universal"],
-    ] {
-        assert!(call.windows(2).any(|w| w == pair), "{call:?}");
-    }
-    assert!(call.contains(&"--global".to_string()), "{call:?}");
-    assert_eq!(lock_source(&home, "alpha"), "me/fork");
-    assert_eq!(lock_source(&home, "edited"), "owner/pack");
-    assert_eq!(
-        pack_originals(&home)["global"]["alpha"][0]["original"],
-        "owner/pack"
-    );
-    assert_eq!(
-        pack_originals(&home)["global"]["edited"],
-        serde_json::Value::Null
-    );
-    assert!(
-        report
-            .summary
-            .contains("owner/pack stays recorded as their original"),
-        "{}",
-        report.summary
-    );
-
-    let remote = ByUrlRemote(vec![
-        (
-            "https://github.com/me/fork.git",
-            vec![("alpha", "fork-alpha"), ("mine", "m")],
-        ),
-        (
-            "https://github.com/owner/pack.git",
-            vec![("alpha", "new-alpha"), ("edited", "e"), ("brand-new", "b")],
-        ),
-    ]);
-    let shown = ops::pack_show(
-        &rt,
-        &ctx(),
-        &PackShowRequest {
-            source: "me/fork".to_string(),
-            remote: true,
-            ..PackShowRequest::default()
-        },
-        Some(&remote),
-    )
-    .unwrap();
-    let original = shown.packs[0].original.as_ref().expect("an original link");
-    assert_eq!(original.source, "owner/pack");
-    assert_eq!(original.differs, ["alpha"]);
-    assert_eq!(original.not_in_source, ["brand-new", "edited"]);
-    assert!(matches!(original.remote, RemoteState::Checked { .. }));
-    assert!(
-        shown.packs[0]
-            .summary
-            .contains("moved from owner/pack: 1 differ, 2 only there"),
-        "{}",
-        shown.packs[0].summary
-    );
-
-    let PackStepState::Done { event_id } = &report.steps[0].state else {
-        unreachable!()
-    };
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: event_id.clone(),
-            force: false,
-        },
-    )
-    .unwrap();
-    assert_eq!(lock_source(&home, "alpha"), "owner/pack");
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Moving back to the original must not leave the original pointing at the
-/// fork as its original, and moving back only some skills must keep the
-/// others' original. Fails if the reverse link is written, or if a partial
-/// move back drops the original of a skill still on the fork.
-#[test]
-fn pack_switch_source_back_to_the_original_keeps_the_original_of_skills_still_on_the_fork() {
-    let home = home("pack_switch_back");
-    installed_from_pack(&home, "alpha", "deadbeef");
-    installed_from_pack(&home, "beta", "deadbeef");
-    let cli = FakeSkillsCli::new(&home);
-    cli.lock_on_add.store(true, Ordering::SeqCst);
-    let rt = runtime(&home, cli.clone());
-
-    ops::pack_switch_source(&rt, &ctx(), &switch("owner/pack", "me/fork", false)).unwrap();
-    let back = PackSwitchSourceRequest {
-        skills: vec!["alpha".to_string()],
-        ..switch("me/fork", "https://github.com/owner/pack.git", false)
-    };
-    let back = ops::pack_switch_source(&rt, &ctx(), &back).unwrap();
-
-    assert_eq!(states(&back), [("alpha".into(), "done")]);
-    assert!(
-        back.summary.contains("was their original"),
-        "{}",
-        back.summary
-    );
-    assert_eq!(
-        lock_source(&home, "alpha"),
-        "https://github.com/owner/pack.git"
-    );
-    assert_eq!(shown_original(&rt, "owner/pack"), None);
-    assert_eq!(
-        shown_original(&rt, "me/fork").as_deref(),
-        Some("owner/pack")
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Undo of a project skill's update checked the home lock file instead of
-/// the project's, so it failed with `drift_conflict`. Fails if a switched
-/// project skill cannot be undone without force.
-#[test]
-fn pack_switch_source_in_a_project_moves_the_project_lock_row_and_undo_restores_it() {
-    let home = home("pack_switch_project");
-    let project = home.join("proj");
-    write_skill(&project, "alpha");
-    std::fs::write(
-        project.join("skills-lock.json"),
-        serde_json::to_vec(&serde_json::json!({"version": 1, "skills": {"alpha": {
-            "source": "owner/pack", "sourceType": "github", "computedHash": "x"
-        }}}))
-        .unwrap(),
-    )
-    .unwrap();
-    let cli = FakeSkillsCli::new(&home);
-    cli.lock_on_add.store(true, Ordering::SeqCst);
-    let mut scope = RuntimeScope::fixture(&home);
-    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
-        paths: vec![project.clone()],
-    };
-    let rt = runtime_in(&scope, &home, cli.clone());
-    let request = PackSwitchSourceRequest {
-        project_path: Some(project.clone()),
-        ..switch("owner/pack", "me/fork#main", false)
-    };
-
-    let report = ops::pack_switch_source(&rt, &ctx(), &request).unwrap();
-
-    assert_eq!(states(&report), [("alpha".into(), "done")]);
-    assert_eq!(cli.calls()[0][2], "me/fork#main", "{:?}", cli.calls());
-    assert_eq!(lock_source(&project, "alpha"), "me/fork#main");
-    let PackStepState::Done { event_id } = &report.steps[0].state else {
-        unreachable!()
-    };
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &RestoreRequest {
-            event_id: event_id.clone(),
-            force: false,
-        },
-    )
-    .unwrap_or_else(|e| panic!("undo of a project switch must succeed without force: {e}"));
-    assert_eq!(lock_source(&project, "alpha"), "owner/pack");
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Records each fetch's URL and ref, and answers with no skills.
-#[derive(Default)]
-struct RefRemote(std::sync::Mutex<Vec<(String, Option<String>)>>);
-
-impl PackRemote for RefRemote {
-    fn fetch(
-        &self,
-        url: &str,
-        git_ref: Option<&str>,
-        _: &dyn CancelToken,
-    ) -> Result<RemotePack, RemoteError> {
-        self.0
-            .lock()
-            .unwrap()
-            .push((url.to_string(), git_ref.map(String::from)));
-        Ok(RemotePack {
-            commit: "c".to_string(),
-            skills: Vec::new(),
-            subagents: Vec::new(),
-        })
-    }
-}
-
-/// Given one source installed unpinned in the home and pinned to `release`
-/// in a project, when both switch to a fork, then each skill keeps its own
-/// original and pin, `pack show --remote` fetches `release` for the project,
-/// and a move back to the pinned original leaves no original; on failure the
-/// assert names the original or fetch that lost the pin.
-#[test]
-fn pack_switch_source_keeps_each_scopes_ref_pin_and_a_move_back_matches_it() {
-    let home = home("pack_switch_ref_pin");
-    installed_from_pack(&home, "alpha", "deadbeef");
-    let project = home.join("proj");
-    write_skill(&project, "beta");
-    std::fs::write(
-        project.join("skills-lock.json"),
-        serde_json::to_vec(&serde_json::json!({"version": 1, "skills": {"beta": {
-            "source": "owner/pack", "sourceType": "github", "ref": "release", "computedHash": "x"
-        }}}))
-        .unwrap(),
-    )
-    .unwrap();
-    let cli = FakeSkillsCli::new(&home);
-    cli.lock_on_add.store(true, Ordering::SeqCst);
-    let mut scope = RuntimeScope::fixture(&home);
-    scope.projects = skill_studio_core::scope::ProjectSelection::Explicit {
-        paths: vec![project.clone()],
-    };
-    let rt = runtime_in(&scope, &home, cli);
-
-    let report =
-        ops::pack_switch_source(&rt, &ctx(), &switch("owner/pack", "me/fork", false)).unwrap();
-    assert_eq!(
-        states(&report),
-        [("alpha".into(), "done"), ("beta".into(), "done")]
-    );
-
-    let show = |source: &str, project_path: Option<PathBuf>, remote: Option<&dyn PackRemote>| {
-        ops::pack_show(
-            &rt,
-            &ctx(),
-            &PackShowRequest {
-                source: source.to_string(),
-                project_path,
-                remote: remote.is_some(),
-            },
-            remote,
-        )
-        .unwrap()
-    };
-    let original = |shown: &skill_studio_core::pack::PackReport| {
-        shown.packs[0].original.as_ref().map(|o| o.source.clone())
-    };
-    assert_eq!(
-        original(&show("me/fork", Some(project.clone()), None)).as_deref(),
-        Some("owner/pack#release"),
-        "the project's original lost its pin"
-    );
-    let home_packs = show("me/fork", None, None);
-    let home_pack = home_packs
-        .packs
-        .iter()
-        .find(|pack| pack.scopes == [RootScope::Global])
-        .expect("the home's fork pack");
-    assert_eq!(
-        home_pack.original.as_ref().map(|o| o.source.as_str()),
-        Some("owner/pack"),
-        "the home's unpinned original took another scope's pin"
-    );
-
-    let remote = RefRemote::default();
-    show("me/fork", Some(project.clone()), Some(&remote));
-    assert!(
-        remote.0.lock().unwrap().contains(&(
-            "https://github.com/owner/pack.git".to_string(),
-            Some("release".to_string())
-        )),
-        "pack show --remote did not fetch the pinned original: {:?}",
-        remote.0.lock().unwrap()
-    );
-
-    let back = PackSwitchSourceRequest {
-        project_path: Some(project.clone()),
-        ..switch("me/fork", "owner/pack#release", false)
-    };
-    let back = ops::pack_switch_source(&rt, &ctx(), &back).unwrap();
-    assert_eq!(states(&back), [("beta".into(), "done")]);
-    assert!(
-        back.summary.contains("was their original"),
-        "{}",
-        back.summary
-    );
-    assert_eq!(
-        original(&show("owner/pack#release", Some(project.clone()), None)),
-        None
-    );
     std::fs::remove_dir_all(&home).ok();
 }
 

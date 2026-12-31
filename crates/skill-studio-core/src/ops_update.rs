@@ -485,7 +485,8 @@ fn record_dotagents_side_effects(
 
 /// The `<command> failed: <detail>` error for a non-zero CLI exit: the last
 /// few stderr lines that say something, without the `npm notice`/`npm warn`
-/// chatter `npx` prints around every run.
+/// chatter `npx` prints around every run. When npm says it could not connect
+/// to its registry, the error is [`ErrorCode::RegistryUnreachable`] instead.
 pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -> CoreError {
     let lines: Vec<&str> = output
         .stderr
@@ -500,6 +501,12 @@ pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -
             ErrorCode::ExecutionFailed,
             format!("{command} failed: timed out"),
         )
+    } else if let Some(npm_lines) = registry_unreachable(&lines) {
+        CoreError::new(
+            ErrorCode::RegistryUnreachable,
+            crate::install_tools::registry_unreachable(command),
+        )
+        .with_detail(npm_lines)
     } else if lines.is_empty() {
         CoreError::new(
             ErrorCode::ExecutionFailed,
@@ -509,6 +516,44 @@ pub(crate) fn cli_failure(command: &str, output: &crate::ports::ProcessOutput) -
         CoreError::new(ErrorCode::ExecutionFailed, format!("{command} failed"))
             .with_detail(lines[lines.len().saturating_sub(3)..].join(" "))
     }
+}
+
+/// The codes npm gives a request that never reached its registry.
+const NPM_NO_CONNECTION: [&str; 5] = [
+    "ENOTFOUND",
+    "EAI_AGAIN",
+    "ECONNREFUSED",
+    "ETIMEDOUT",
+    "ENETUNREACH",
+];
+
+/// npm's own lines when `npx` could not download a tool because it could not
+/// connect to its registry: `npm error code <one of NPM_NO_CONNECTION>` and
+/// the line with `request to <url> failed, reason: <reason>` (the reason is
+/// empty when a host name with two addresses refused both), then the host's
+/// `Ran:` line. `None` for any other output, text in another language
+/// included. Older npm, 10.2 for one, starts these lines with `npm ERR!`.
+fn registry_unreachable(lines: &[&str]) -> Option<String> {
+    fn said(line: &str) -> Option<&str> {
+        line.strip_prefix("npm error ")
+            .or_else(|| line.strip_prefix("npm ERR! "))
+    }
+    let code = lines.iter().find(|line| {
+        said(line)
+            .and_then(|said| said.strip_prefix("code "))
+            .is_some_and(|code| NPM_NO_CONNECTION.contains(&code))
+    })?;
+    let request = lines.iter().find(|line| {
+        said(line)
+            .is_some_and(|said| said.contains("request to ") && said.contains(" failed, reason:"))
+    })?;
+    let ran = lines.last().filter(|line| line.starts_with("Ran: "));
+    let kept: Vec<&str> = [Some(code), Some(request), ran]
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect();
+    Some(kept.join(" "))
 }
 
 /// `Dotagents`/`SkillsSh` preconditions (U5): a missing source or a host

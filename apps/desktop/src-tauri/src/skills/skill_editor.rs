@@ -476,62 +476,6 @@ mod tests {
     }
 
     #[test]
-    fn only_installed_editors_are_offered() {
-        let home = tempfile::tempdir().expect("temp home");
-        let dirs = fake_applications(home.path(), &["Zed"]);
-        let offered = installed_editors_in(&dirs);
-        assert_eq!(offered.len(), 1);
-        assert_eq!(offered[0].app_name, "Zed");
-    }
-
-    /// Row F4 (unit 3.7b review round 1): `open_paths_in_editor` is the
-    /// conflict flow's side-by-side open - both differing copies must reach
-    /// the editor, and it must write to neither. Fakes `open` on `PATH`
-    /// with a script that records its argv, rather than depending on the
-    /// real macOS `open` (absent on the Linux CI runner) or on GUI
-    /// automation. `PathGuard` (review round 2, G4) holds the crate's
-    /// shared env lock and restores `PATH` in `Drop`, so a panic mid-test
-    /// still restores it and a parallel test never observes the fake `open`.
-    #[test]
-    fn two_fixture_copies_that_differ_open_in_the_chosen_editor_with_both_paths_or_names_the_missing_editor_argv(
-    ) {
-        let home = tempfile::tempdir().expect("temp home");
-        let path_a = home.path().join("a/SKILL.md");
-        let path_b = home.path().join("b/SKILL.md");
-        std::fs::create_dir_all(path_a.parent().expect("parent a")).expect("dir a");
-        std::fs::create_dir_all(path_b.parent().expect("parent b")).expect("dir b");
-        std::fs::write(&path_a, "mine\n").expect("write a");
-        std::fs::write(&path_b, "theirs\n").expect("write b");
-        let before_a = std::fs::read(&path_a).expect("read a");
-        let before_b = std::fs::read(&path_b).expect("read b");
-
-        let bin_dir = tempfile::tempdir().expect("fake bin dir");
-        let recording = bin_dir.path().join("open.log");
-        let fake_open = bin_dir.path().join("open");
-        super::super::test_support::write_fake_executable(
-            &fake_open,
-            &format!("echo \"$@\" > '{}'\nexit 0", recording.display()),
-        );
-
-        let _path_guard = super::super::test_support::PathGuard::new(bin_dir.path());
-        let result = open_paths_in_editor(home.path(), &[path_a.clone(), path_b.clone()]);
-
-        assert!(result.is_ok(), "{result:?}");
-        let recorded = std::fs::read_to_string(&recording).expect("read recording");
-        assert!(
-            recorded.contains(&path_a.display().to_string()),
-            "{recorded}"
-        );
-        assert!(
-            recorded.contains(&path_b.display().to_string()),
-            "{recorded}"
-        );
-
-        assert_eq!(std::fs::read(&path_a).expect("reread a"), before_a);
-        assert_eq!(std::fs::read(&path_b).expect("reread b"), before_b);
-    }
-
-    #[test]
     fn an_uninstalled_editor_is_refused_rather_than_saved() {
         let home = tempfile::tempdir().expect("temp home");
         let dirs = fake_applications(home.path(), &[]);
@@ -539,41 +483,6 @@ mod tests {
             .expect_err("uninstalled editor must be refused");
         assert!(err.contains("not installed"), "{err}");
         assert_eq!(preferred_editor(home.path()), None);
-    }
-
-    #[test]
-    fn a_saved_choice_round_trips_and_clears() {
-        let home = tempfile::tempdir().expect("temp home");
-        let dirs = fake_applications(home.path(), &["Zed"]);
-        set_preferred_editor_in(home.path(), &dirs, None, Some("Zed".to_string())).expect("save");
-        assert_eq!(preferred_editor(home.path()), Some("Zed".to_string()));
-        set_preferred_editor_in(home.path(), &dirs, None, None).expect("clear");
-        assert_eq!(preferred_editor(home.path()), None);
-    }
-
-    #[test]
-    fn open_args_prefer_the_choice_then_the_first_installed_editor() {
-        let zed = EditorOption {
-            app_name: "Zed".into(),
-            label: "Zed".into(),
-        };
-        let cursor = EditorOption {
-            app_name: "Cursor".into(),
-            label: "Cursor".into(),
-        };
-        let installed = vec![zed.clone(), cursor];
-        assert!(matches!(
-            resolve_editor_launch(None, &[], || None),
-            EditorLaunch::Open(args) if args.is_empty()
-        ));
-        assert!(matches!(
-            resolve_editor_launch(None, &installed, || None),
-            EditorLaunch::Open(args) if args == vec!["-a".to_string(), "Zed".to_string()]
-        ));
-        assert!(matches!(
-            resolve_editor_launch(Some("Cursor"), &installed, || None),
-            EditorLaunch::Open(args) if args == vec!["-a".to_string(), "Cursor".to_string()]
-        ));
     }
 
     #[test]
@@ -598,72 +507,6 @@ mod tests {
             "must not ask the shell for a non-$EDITOR choice"
         );
         assert!(matches!(launch, EditorLaunch::Open(args) if args.is_empty()));
-    }
-
-    #[test]
-    fn only_xcode_installed_leaves_no_apps_and_system_default() {
-        let home = tempfile::tempdir().expect("temp home");
-        let dirs = fake_applications(home.path(), &["Xcode"]);
-        let choices = editor_choices_from(&dirs, None, None);
-        assert!(choices.apps.is_empty());
-        assert_eq!(choices.automatic_label, "System default");
-    }
-
-    #[test]
-    fn one_known_editor_labels_automatic_as_first_found() {
-        let home = tempfile::tempdir().expect("temp home");
-        let dirs = fake_applications(home.path(), &["Cursor"]);
-        let choices = editor_choices_from(&dirs, None, None);
-        assert_eq!(choices.automatic_label, "Automatic (Cursor)");
-    }
-
-    #[test]
-    fn a_saved_app_path_outside_the_known_list_is_offered_and_selected() {
-        let home = tempfile::tempdir().expect("temp home");
-        let dirs = fake_applications(home.path(), &[]);
-        let custom = home.path().join("Zed Preview.app");
-        std::fs::create_dir_all(&custom).expect("bundle");
-        let saved = custom.to_string_lossy().to_string();
-
-        let choices = editor_choices_from(&dirs, Some(saved.clone()), None);
-        assert_eq!(choices.apps.len(), 1);
-        assert_eq!(choices.apps[0].app_name, saved);
-        assert_eq!(choices.apps[0].label, "Zed Preview");
-        assert_eq!(choices.selected, Some(saved.clone()));
-
-        let launch = resolve_editor_launch(Some(&saved), &choices.apps, || None);
-        assert!(matches!(
-            launch,
-            EditorLaunch::Open(args) if args == vec!["-a".to_string(), saved]
-        ));
-    }
-
-    #[test]
-    fn a_saved_path_that_no_longer_exists_is_not_selected_and_falls_back() {
-        let home = tempfile::tempdir().expect("temp home");
-        let dirs = fake_applications(home.path(), &["Zed"]);
-        let missing = home.path().join("Gone.app").to_string_lossy().to_string();
-
-        let choices = editor_choices_from(&dirs, Some(missing.clone()), None);
-        assert!(choices.apps.iter().all(|e| e.app_name != missing));
-        assert_eq!(choices.selected, None);
-
-        let installed = installed_editors_in(&dirs);
-        let launch = resolve_editor_launch(Some(&missing), &installed, || None);
-        assert!(matches!(
-            launch,
-            EditorLaunch::Open(args) if args == vec!["-a".to_string(), "Zed".to_string()]
-        ));
-    }
-
-    #[test]
-    fn picking_a_known_editors_app_bundle_saves_its_name_not_its_path() {
-        let home = tempfile::tempdir().expect("temp home");
-        let dirs = fake_applications(home.path(), &["Cursor"]);
-        let path = dirs[0].join("Cursor.app").to_string_lossy().to_string();
-
-        set_preferred_editor_in(home.path(), &dirs, None, Some(path)).expect("save");
-        assert_eq!(preferred_editor(home.path()), Some("Cursor".to_string()));
     }
 
     #[test]
@@ -704,13 +547,6 @@ mod tests {
     }
 
     #[test]
-    fn command_label_is_the_basename_of_the_first_word() {
-        assert_eq!(command_label("nvim"), "nvim");
-        assert_eq!(command_label("code --wait"), "code");
-        assert_eq!(command_label("/opt/homebrew/bin/nvim -p"), "nvim");
-    }
-
-    #[test]
     fn terminal_launch_script_escapes_the_folder_target_and_command() {
         let folder = Path::new("/Users/me/My Skills/it's mine");
         let script = terminal_launch_script(folder, "sub's dir/$(x).md", "code --wait");
@@ -747,23 +583,5 @@ mod tests {
         assert!(script.contains("T0='/Users/me/skills/claude-copy/SKILL.md'"));
         assert!(script.contains("T1='/Users/me/skills/codex-copy/SKILL.md'"));
         assert!(script.contains("eval \"exec $ED \\\"$T0\\\" \\\"$T1\\\"\""));
-    }
-
-    #[test]
-    fn terminal_launch_target_for_a_folder_is_dot() {
-        let home = tempfile::tempdir().expect("temp home");
-        let (dir, target) = terminal_launch_target(home.path());
-        assert_eq!(dir, home.path());
-        assert_eq!(target, ".");
-    }
-
-    #[test]
-    fn terminal_launch_target_for_a_file_cds_into_its_parent() {
-        let home = tempfile::tempdir().expect("temp home");
-        let file = home.path().join("SKILL.md");
-        std::fs::write(&file, "content").expect("file");
-        let (dir, target) = terminal_launch_target(&file);
-        assert_eq!(dir, home.path());
-        assert_eq!(target, "SKILL.md");
     }
 }

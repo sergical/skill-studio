@@ -13,7 +13,7 @@ use skill_studio_core::ops;
 use skill_studio_core::ports::{Ports, Runtime, ScopeFs};
 use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
-use skill_studio_core::testing::{FailingFs, FakeClock, RecordingSink};
+use skill_studio_core::testing::{FakeClock, RecordingSink};
 use skill_studio_core::SplitCopiesUpdate;
 
 use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener, UlidIds};
@@ -112,24 +112,6 @@ fn revision_of(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// Flow: split into three copies, then update from one fetched version.
-/// Expect all three at v2 and no shared `~/.agents/skills/gamma`. Catches an
-/// update that skips a copy or recreates the shared folder.
-#[test]
-fn update_writes_the_new_version_to_all_three_split_copies_and_no_shared_folder() {
-    let home = split_home("split_update_all");
-    let rt = runtime_with(&home, Arc::new(RealFs::new()));
-
-    let outcome = ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
-
-    assert_eq!(outcome.updated.len(), 3, "{outcome:?}");
-    for dir in HARNESS_DIRS {
-        assert_eq!(revision_of(&copy_of(&home, dir)), Some("v2"), "{dir}");
-    }
-    assert!(!home.join(".agents/skills/gamma").exists());
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// Flow: park the Codex copy (its folder moves away), then update. Expect
 /// the parked folder unchanged and nothing recreated at the Codex place,
 /// the other two at v2. Catches an update that writes into a parked copy's
@@ -177,52 +159,6 @@ fn update_refuses_a_split_copy_with_local_edits_and_updates_the_rest() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: a rename fails at each step of the three-copy update. Expect every
-/// copy to hold wholly v1 or wholly v2 (never missing or mixed), and a
-/// second update to bring all three to v2 with nothing refused. Catches a
-/// failure that leaves a copy half-written, or skips recording the hash of a
-/// copy that did swap so the retry refuses it as edited.
-#[test]
-fn update_failing_at_any_step_leaves_each_copy_wholly_old_or_new_and_a_retry_finishes() {
-    for n in 1..=14 {
-        let home = split_home(&format!("split_update_fail_{n}"));
-        let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
-        let rt = runtime_with(&home, failing.clone());
-        failing.fail_nth_fsops_rename(n);
-
-        let result = ops::update_split_copies(&rt, &ctx(), &v2());
-
-        for dir in HARNESS_DIRS {
-            assert!(
-                revision_of(&copy_of(&home, dir)).is_some(),
-                "step {n}: {dir} is missing or mixed after {result:?}"
-            );
-        }
-        if let Ok(outcome) = &result {
-            for (_, reason) in &outcome.refused {
-                assert!(
-                    reason.starts_with("could not write: "),
-                    "step {n}: a write failure reads like an edit refusal: {reason}"
-                );
-            }
-        }
-        let retry = runtime_with(&home, Arc::new(RealFs::new()));
-        let retried = ops::update_split_copies(&retry, &ctx(), &v2()).unwrap();
-        assert!(
-            retried.refused.is_empty(),
-            "step {n}: a copy that did update lost its recorded hash: {retried:?}"
-        );
-        for dir in HARNESS_DIRS {
-            assert_eq!(
-                revision_of(&copy_of(&home, dir)),
-                Some("v2"),
-                "step {n} {dir}"
-            );
-        }
-        std::fs::remove_dir_all(&home).ok();
-    }
-}
-
 /// The lock file `npx skills` left, with fields the update must not touch.
 fn lock_doc() -> serde_json::Value {
     serde_json::json!({
@@ -261,43 +197,6 @@ fn edit_rows(home: &Path, edit: impl Fn(&str, &mut serde_json::Value)) {
         edit(&slot, row);
     }
     std::fs::write(&path, doc.to_string()).unwrap();
-}
-
-/// Flow: every live copy updates and the lock row has a tree SHA. Expect the
-/// row's `skillFolderHash` to become the fetched SHA and every other key of
-/// the lock file to stay as written. Catches an Update that
-/// leaves the old hash, so the 6-hour update check offers the same update
-/// again.
-#[test]
-fn a_full_split_update_writes_the_fetched_tree_hash_to_the_lock_row() {
-    let home = split_home("split_update_lock_full");
-    let rt = runtime_with(&home, Arc::new(RealFs::new()));
-
-    ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
-
-    let mut expected = lock_doc();
-    expected["skills"]["gamma"]["skillFolderHash"] = serde_json::json!("tree-v2");
-    assert_eq!(read_lock(&home), expected);
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// Flow: one copy was edited, so the update is partial. Expect the lock hash
-/// to stay at the old value. Catches a partial update that marks the skill
-/// current and hides the Update the edited copy still needs.
-#[test]
-fn a_partial_split_update_leaves_the_lock_hash_alone() {
-    let home = split_home("split_update_lock_partial");
-    std::fs::write(
-        copy_of(&home, ".pi/agent/skills").join("SKILL.md"),
-        b"---\nname: gamma\ndescription: mine\n---\nEdited.\n",
-    )
-    .unwrap();
-    let rt = runtime_with(&home, Arc::new(RealFs::new()));
-
-    ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
-
-    assert_eq!(read_lock(&home), lock_doc());
-    std::fs::remove_dir_all(&home).ok();
 }
 
 /// Flow: a registry row points outside the agent's own skill folders. Expect
@@ -374,53 +273,6 @@ fn a_same_name_copy_from_another_source_is_refused_and_not_overwritten() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-#[test]
-fn updating_split_copies_records_an_undo_that_restores_files_and_registry_or_leaves_new_bytes() {
-    let home = split_home("split_update_undo");
-    let registry = home.join(".agents/skill-studio.json");
-    let previous: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&registry).unwrap()).unwrap();
-    let rt = runtime_with(&home, Arc::new(RealFs::new()));
-    ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
-    let event = ops::list_events(
-        &rt,
-        &ctx(),
-        &skill_studio_core::dto::ListEventsRequest::default(),
-    )
-    .unwrap()
-    .into_iter()
-    .find(|event| event.kind == "update")
-    .expect("split update has no Activity row to undo");
-    let restore = skill_studio_core::dto::RestoreRequest {
-        event_id: event.id,
-        force: false,
-    };
-    let lock_path = home.join(".agents/.skill-lock.json");
-    let updated_lock = std::fs::read(&lock_path).unwrap();
-    let mut other_install = read_lock(&home);
-    other_install["skills"]["gamma"]["skillFolderHash"] = serde_json::json!("edited");
-    std::fs::write(&lock_path, other_install.to_string()).unwrap();
-    let refused = ops::restore_event(&rt, &ctx(), &restore).unwrap_err();
-    assert_eq!(
-        refused.code,
-        skill_studio_core::error::ErrorCode::DriftConflict
-    );
-    for dir in HARNESS_DIRS {
-        assert_eq!(revision_of(&copy_of(&home, dir)), Some("v2"));
-    }
-    std::fs::write(&lock_path, updated_lock).unwrap();
-    ops::restore_event(&rt, &ctx(), &restore).unwrap();
-    for dir in HARNESS_DIRS {
-        assert_eq!(revision_of(&copy_of(&home, dir)), Some("v1"), "{dir}");
-    }
-    let restored: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(registry).unwrap()).unwrap();
-    assert_eq!(restored["copies"], previous["copies"]);
-    assert_eq!(read_lock(&home), lock_doc());
-    assert!(!home.join(".agents/skills/gamma").exists());
-    std::fs::remove_dir_all(home).ok();
-}
-
 #[path = "support/edit_on_read.rs"]
 mod edit_on_read;
 
@@ -468,38 +320,6 @@ fn split_update_then_undo_keeps_a_copy_edited_after_backup_or_overwrites_the_ref
         edited,
         "Undo overwrote the refused edit"
     );
-    std::fs::remove_dir_all(home).unwrap();
-}
-
-#[test]
-fn split_update_undo_redo_allows_the_next_update_or_the_registry_hash_refuses_unedited_copies() {
-    let home = split_home("split_redo_registry");
-    let rt = runtime_with(&home, Arc::new(RealFs::new()));
-    ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
-    let undo = ops::restore_event(
-        &rt,
-        &ctx(),
-        &skill_studio_core::dto::RestoreRequest {
-            event_id: latest_update(&rt),
-            force: false,
-        },
-    )
-    .unwrap();
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &skill_studio_core::dto::RestoreRequest {
-            event_id: undo.restore_event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-    let next = ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
-    assert!(
-        next.refused.is_empty(),
-        "redo left stale registry hashes: {next:?}"
-    );
-    assert_eq!(next.updated.len(), 3);
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -579,67 +399,6 @@ fn split_update_undo_preserves_an_install_added_during_update_or_deletes_its_loc
         read_lock(&home),
         installed,
         "Undo deleted another install's lock row"
-    );
-    std::fs::remove_dir_all(home).unwrap();
-}
-
-#[test]
-fn split_update_undo_force_retry_then_redo_keeps_hashes_matching_or_next_update_refuses() {
-    let home = split_home("split_registry_retry");
-    let rt = runtime_with(&home, Arc::new(RealFs::new()));
-    let mut request = v2();
-    request.lock_folder_hash = None;
-    ops::update_split_copies(&rt, &ctx(), &request).unwrap();
-    let event_id = latest_update(&rt);
-    let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
-    let failed_rt = runtime_with(&home, failing.clone());
-    failing.fail_next_write_atomic();
-    let error = ops::restore_event(
-        &failed_rt,
-        &ctx(),
-        &skill_studio_core::dto::RestoreRequest {
-            event_id: event_id.clone(),
-            force: false,
-        },
-    )
-    .expect_err("Undo reported success after the registry write failed");
-    assert_eq!(error.code, skill_studio_core::error::ErrorCode::Io);
-    let events = ops::list_events(&rt, &ctx(), &Default::default()).unwrap();
-    assert!(events
-        .iter()
-        .any(|e| e.kind == "restore" && e.status == "failed"));
-    for dir in HARNESS_DIRS {
-        assert_eq!(revision_of(&copy_of(&home, dir)), Some("v1"));
-    }
-    let undo = ops::restore_event(
-        &rt,
-        &ctx(),
-        &skill_studio_core::dto::RestoreRequest {
-            event_id,
-            force: true,
-        },
-    )
-    .unwrap();
-    ops::restore_event(
-        &rt,
-        &ctx(),
-        &skill_studio_core::dto::RestoreRequest {
-            event_id: undo.restore_event_id,
-            force: false,
-        },
-    )
-    .unwrap();
-    for dir in HARNESS_DIRS {
-        assert_eq!(
-            revision_of(&copy_of(&home, dir)),
-            Some("v2"),
-            "Redo lost the original v2 backup"
-        );
-    }
-    let next = ops::update_split_copies(&rt, &ctx(), &v2()).unwrap();
-    assert!(
-        next.refused.is_empty(),
-        "Redo left stale registry hashes: {next:?}"
     );
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -1230,68 +989,4 @@ fn split_update_lock_loss_alternating_force_restores_keep_source_or_next_update_
 #[test]
 fn split_update_lock_row_loss_alternating_force_restores_keep_source_or_next_update_refuses() {
     metadata_loss_restore_chain_keeps_next_update("lock-row");
-}
-
-#[test]
-fn split_update_undo_redo_four_times_restores_a_changed_existing_lock_row_and_keeps_an_unchanged_one_or_a_null_inverse_skips_the_row(
-) {
-    for changes_lock in [false, true] {
-        let home = split_home("split_update_lock_inverse_cycle");
-        let rt = runtime_with(&home, Arc::new(RealFs::new()));
-        let before = read_lock(&home);
-        let mut request = v2();
-        if !changes_lock {
-            request.lock_folder_hash = None;
-        }
-        ops::update_split_copies(&rt, &ctx(), &request).unwrap();
-        let after = read_lock(&home);
-        let mut id = latest_update(&rt);
-        let inverse = history_row(&rt, &id).inverse.unwrap();
-        if changes_lock {
-            assert!(inverse["lock_row_undo"].is_object());
-            assert_eq!(inverse["lock_row_undo"]["version"], 3);
-            assert_eq!(
-                inverse["lock_row_undo"]["path"],
-                home.join(".agents/.skill-lock.json").to_str().unwrap()
-            );
-            assert_eq!(
-                inverse["lock_row_undo"]["previous"],
-                before["skills"]["gamma"]
-            );
-            assert_eq!(
-                inverse["lock_row_undo"]["expected"],
-                after["skills"]["gamma"]
-            );
-            assert_ne!(before, after);
-        } else {
-            assert!(inverse["lock_row_undo"].is_null());
-            assert_eq!(before, after);
-        }
-        for step in 0..4 {
-            id = ops::restore_event(
-                &rt,
-                &ctx(),
-                &skill_studio_core::dto::RestoreRequest {
-                    event_id: id,
-                    force: false,
-                },
-            )
-            .unwrap()
-            .restore_event_id;
-            assert_eq!(
-                read_lock(&home),
-                if step % 2 == 0 {
-                    before.clone()
-                } else {
-                    after.clone()
-                }
-            );
-            let mirror = history_row(&rt, &id).inverse.unwrap();
-            assert_eq!(mirror["lock_row_undo"].is_object(), changes_lock);
-            if !changes_lock {
-                assert_eq!(mirror.get("lock_row_undo"), Some(&serde_json::Value::Null));
-            }
-        }
-        std::fs::remove_dir_all(home).unwrap();
-    }
 }

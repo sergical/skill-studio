@@ -1,5 +1,5 @@
 #!/bin/sh
-# Copies the Markdown of four open-source skill packs, each at a pinned
+# Copies the Markdown of three open-source skill packs, each at a pinned
 # commit and with its own license, into the core crate's test fixtures.
 # The skill links corpus test reads them. To move a pack to a new commit,
 # change its line below, run this script, and rerun
@@ -15,7 +15,6 @@ trap 'rm -rf "$WORK"' EXIT
 PACKS="
 mattpocock/skills bbadaa631c37af594e5a05c9cefacd9956136b18 skills LICENSE
 cursor/plugins b7b93c36be9bcc36a74db438e0fd385d660bc559 pstack/skills pstack/LICENSE
-obra/superpowers 22f0b463e7a5e579904dd6211a520321035526f7 skills LICENSE
 emilkowalski/skills 64eb3deb9a5fbfa041faf783e0bc3fd635872e9c skills LICENSE
 "
 

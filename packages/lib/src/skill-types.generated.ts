@@ -2705,7 +2705,8 @@ export interface PackStep {
           | "recovery_pending"
           | "incomplete"
           | "cancelled"
-          | "reported_source";
+          | "reported_source"
+          | "registry_unreachable";
         /**
          * The per-skill op's message, with any child process output.
          */
@@ -3213,7 +3214,8 @@ export interface ErrorEntry {
     | "recovery_pending"
     | "incomplete"
     | "cancelled"
-    | "reported_source";
+    | "reported_source"
+    | "registry_unreachable";
   /**
    * Human-readable message. It can quote names and paths from disk.
    */
@@ -3747,7 +3749,8 @@ export interface ErrorEntry1 {
     | "recovery_pending"
     | "incomplete"
     | "cancelled"
-    | "reported_source";
+    | "reported_source"
+    | "registry_unreachable";
   /**
    * Human-readable message. It can quote names and paths from disk.
    */

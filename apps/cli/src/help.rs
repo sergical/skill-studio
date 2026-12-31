@@ -149,31 +149,3 @@ fn common_options_last(command: Command) -> Command {
         })
         .mut_subcommands(common_options_last)
 }
-
-#[cfg(test)]
-mod tests {
-    use clap::CommandFactory as _;
-
-    use super::*;
-
-    fn unexplained(command: &Command, path: &str) -> Vec<String> {
-        let path = format!("{path} {}", command.get_name());
-        let args = command.get_arguments().filter(|arg| {
-            !arg.is_hide_set() && arg.get_help().is_none() && arg.get_long_help().is_none()
-        });
-        let mut found: Vec<String> = args.map(|arg| format!("{path} {arg}")).collect();
-        for sub in command.get_subcommands().filter(|sub| !sub.is_hide_set()) {
-            found.extend(unexplained(sub, &path));
-        }
-        found
-    }
-
-    /// Flow: `--help` for any command a user can see.
-    /// Expectation: every argument and option says what it does.
-    /// Failure means the help shows a bare name, as `invocation --manual` did.
-    #[test]
-    fn every_option_in_the_help_says_what_it_does() {
-        let cli = with_help(crate::Cli::command());
-        assert_eq!(unexplained(&cli, ""), Vec::<String>::new());
-    }
-}

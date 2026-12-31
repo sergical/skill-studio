@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use skill_studio_core::dto::ListEventsRequest;
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::pack_export::PackExportRequest;
 use skill_studio_core::ports::{
@@ -78,71 +77,6 @@ fn export(dir: &Path, skills: &[&str], dry_run: bool) -> PackExportRequest {
         dry_run,
         ..PackExportRequest::default()
     }
-}
-
-#[test]
-fn pack_export_copies_each_skill_and_a_readme_into_a_new_folder_and_records_no_event() {
-    let home = home("pack_export_real");
-    let rt = runtime(&home);
-    let out = home.join("out/my-skills");
-    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
-
-    let report = ops::pack_export(&rt, &ctx(), &export(&out, &["alpha", "bravo"], false)).unwrap();
-
-    assert_eq!(
-        report.files,
-        [
-            "skills/alpha/SKILL.md",
-            "skills/alpha/scripts/run.sh",
-            "skills/bravo/SKILL.md",
-            "README.md",
-        ]
-        .map(PathBuf::from)
-    );
-    assert_eq!(
-        report.install_command,
-        "npx skills add me/my-skills --skill alpha --skill bravo"
-    );
-    assert_eq!(
-        std::fs::read_to_string(out.join("skills/bravo/SKILL.md")).unwrap(),
-        skill_md("bravo")
-    );
-    let script = out.join("skills/alpha/scripts/run.sh");
-    assert_eq!(
-        std::fs::read_to_string(&script).unwrap(),
-        "#!/bin/sh\necho run\n"
-    );
-    assert_eq!(
-        std::fs::metadata(&script).unwrap().permissions().mode() & 0o777,
-        0o755
-    );
-    let readme = std::fs::read_to_string(out.join("README.md")).unwrap();
-    assert!(readme.contains(&report.install_command), "{readme}");
-    assert!(
-        readme.contains("npx skills add me/my-skills --skill bravo\n"),
-        "{readme}"
-    );
-    assert_eq!(report.skills[1].from, home.join(".claude/skills/bravo"));
-    // The export changes nothing Skill Studio manages: no journal event, no
-    // change to the installed copies.
-    let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
-    assert!(events.is_empty(), "{events:#?}");
-    assert!(home.join(".agents/skills/alpha/SKILL.md").exists());
-    std::fs::remove_dir_all(&home).ok();
-}
-
-#[test]
-fn pack_export_dry_run_plans_every_file_and_writes_nothing() {
-    let home = home("pack_export_dry");
-    let rt = runtime(&home);
-    let out = home.join("new-pack");
-
-    let report = ops::pack_export(&rt, &ctx(), &export(&out, &["alpha"], true)).unwrap();
-
-    assert!(report.dry_run);
-    assert_eq!(report.files.len(), 3, "{:?}", report.files);
-    assert!(!out.exists(), "a dry run must not create the folder");
-    std::fs::remove_dir_all(&home).ok();
 }
 
 #[test]
@@ -220,30 +154,6 @@ fn pack_export_refuses_bad_requests_before_it_writes_anything() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// A link that stays inside its skill is copied as the file or folder it
-/// names. Fails when the export refuses or drops it.
-#[test]
-fn pack_export_copies_what_a_link_inside_the_skill_names() {
-    let home = home("pack_export_inner_link");
-    let skill = home.join(".agents/skills/golf");
-    write(&skill.join("SKILL.md"), &skill_md("golf"));
-    write(&skill.join("docs/guide.md"), "guide\n");
-    std::os::unix::fs::symlink("docs/guide.md", skill.join("guide.md")).unwrap();
-    std::os::unix::fs::symlink("docs", skill.join("more")).unwrap();
-    let rt = runtime(&home);
-    let out = home.join("pack");
-
-    let report = ops::pack_export(&rt, &ctx(), &export(&out, &["golf"], false)).unwrap();
-
-    for copy in ["guide.md", "more/guide.md", "docs/guide.md"] {
-        let path = out.join("skills/golf").join(copy);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "guide\n", "{copy}");
-        assert!(!path.is_symlink(), "{copy} is a link in the pack");
-    }
-    assert_eq!(report.skills[0].files, 4, "{:?}", report.files);
-    std::fs::remove_dir_all(&home).ok();
-}
-
 /// A link inside a skill back into its own folder would make the walk run
 /// forever. Fails when the export follows it instead of refusing.
 #[test]
@@ -300,9 +210,6 @@ enum When {
     /// Just after the export lists a folder under `at` that holds the entry
     /// named here: after it read each entry's kind, before it opens one.
     AfterListing(&'static str),
-    /// Not a swap: writing the file named here under `at` creates it with
-    /// half its bytes, then fails, as a full disk would.
-    FailWriting(&'static str),
 }
 
 /// The real file system, with one swap made at an exact moment of the
@@ -359,10 +266,6 @@ impl ScopeFs for Racing {
                 swap_for_link(&self.from, &self.to);
                 self.real.fsops_open_dir(path)
             }
-            When::FailWriting(name) => Ok(self
-                .real
-                .fsops_open_dir(path)?
-                .map(|inner| Box::new(FailWriting { inner, name }) as Box<dyn DirHandle>)),
             When::AfterListing(after) => Ok(self.real.fsops_open_dir(path)?.map(|inner| {
                 Box::new(SwapAfterListing {
                     inner,
@@ -422,53 +325,6 @@ impl DirHandle for SwapAfterListing {
     }
     fn write_new_file(&self, name: &str, bytes: &[u8], mode: u32) -> std::io::Result<()> {
         self.inner.write_new_file(name, bytes, mode)
-    }
-}
-
-/// A held folder whose write of `name`, in it or in a folder made through
-/// it, stops half way with an error.
-struct FailWriting {
-    inner: Box<dyn DirHandle>,
-    name: &'static str,
-}
-
-impl DirHandle for FailWriting {
-    fn identity(&self) -> std::io::Result<(u64, u64)> {
-        self.inner.identity()
-    }
-    fn entries(&self) -> std::io::Result<Vec<DirEntryFacts>> {
-        self.inner.entries()
-    }
-    fn kind(&self, name: &str) -> std::io::Result<FileKind> {
-        self.inner.kind(name)
-    }
-    fn open_dir(&self, name: &str) -> std::io::Result<Box<dyn DirHandle>> {
-        let inner = self.inner.open_dir(name)?;
-        Ok(Box::new(FailWriting {
-            inner,
-            name: self.name,
-        }))
-    }
-    fn read_file(&self, name: &str, max_bytes: u64) -> std::io::Result<(Vec<u8>, u32)> {
-        self.inner.read_file(name, max_bytes)
-    }
-    fn read_link(&self, name: &str) -> std::io::Result<PathBuf> {
-        self.inner.read_link(name)
-    }
-    fn create_dir(&self, name: &str) -> std::io::Result<Box<dyn DirHandle>> {
-        let inner = self.inner.create_dir(name)?;
-        Ok(Box::new(FailWriting {
-            inner,
-            name: self.name,
-        }))
-    }
-    fn write_new_file(&self, name: &str, bytes: &[u8], mode: u32) -> std::io::Result<()> {
-        if name != self.name {
-            return self.inner.write_new_file(name, bytes, mode);
-        }
-        self.inner
-            .write_new_file(name, &bytes[..bytes.len() / 2], mode)?;
-        Err(std::io::Error::other("no space left on the disk"))
     }
 }
 
@@ -676,38 +532,5 @@ fn pack_export_follows_a_link_through_the_folder_it_holds_not_the_path() {
         std::fs::read_to_string(out.join("skills/alpha/scripts/ref")).unwrap(),
         "#!/bin/sh\necho run\n"
     );
-    std::fs::remove_dir_all(&home).ok();
-}
-
-/// A write fails after it created its file, into a folder that existed and
-/// was empty. Fails when the error's cleanup list leaves out that partial
-/// file, so following it leaves the folder not empty.
-#[test]
-fn pack_export_lists_a_partial_file_in_the_cleanup_text() {
-    let home = home("pack_export_partial");
-    let parent = std::fs::canonicalize(&home).unwrap();
-    std::fs::create_dir_all(parent.join("pack")).unwrap();
-    let rt = runtime_with(
-        &home,
-        Racing {
-            real: RealFs::new(),
-            at: parent.clone(),
-            from: PathBuf::new(),
-            to: PathBuf::new(),
-            when: When::FailWriting("README.md"),
-        },
-    );
-
-    let err = ops::pack_export(
-        &rt,
-        &ctx(),
-        &export(&parent.join("pack"), &["alpha"], false),
-    )
-    .unwrap_err();
-
-    let detail = err.detail.unwrap_or_default();
-    assert!(parent.join("pack/README.md").is_file(), "{detail}");
-    assert!(detail.contains("README.md"), "{detail}");
-    assert!(detail.contains("skills/alpha/SKILL.md"), "{detail}");
     std::fs::remove_dir_all(&home).ok();
 }

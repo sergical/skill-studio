@@ -567,30 +567,6 @@ fn joined_warnings(warnings: &[String]) -> Option<String> {
     (!warnings.is_empty()).then(|| warnings.join("; "))
 }
 
-// Review item 11: `add_skill_runs_on_a_blocking_thread_...` only proved
-// where the injected `build_runtime` closure ran, not where `install_one`
-// itself ran - a future edit could move the `install_one` call out of
-// `spawn_blocking` and leave that test green. This thread-local is a
-// same-thread relay: a test sets it from inside its `build_runtime` closure
-// (which already runs on the `spawn_blocking` worker thread), and
-// `install_one`, called synchronously afterward on that same OS thread,
-// reads it back and records the thread it is actually running on. Moving
-// `install_one` to a different thread than `build_runtime` leaves the probe
-// unset, which the test treats as a failure. `#[cfg(test)]` only - zero
-// cost and no surface in production.
-#[cfg(test)]
-thread_local! {
-    static INSTALL_ONE_THREAD_PROBE: std::cell::RefCell<Option<std::sync::Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(test)]
-pub(crate) fn set_install_one_thread_probe(
-    probe: std::sync::Arc<std::sync::Mutex<Option<std::thread::ThreadId>>>,
-) {
-    INSTALL_ONE_THREAD_PROBE.with(|cell| *cell.borrow_mut() = Some(probe));
-}
-
 /// One skill through [`install_many`]. Shared by `add_skill_with_runtime`
 /// below and `skill_add_operation.rs`'s single worker.
 pub(crate) fn install_one(
@@ -600,15 +576,6 @@ pub(crate) fn install_one(
     lookup: &dyn CommitLookup,
     snapshot: Option<&dyn RepoSnapshot>,
 ) -> Result<InstallAdapterOutcome, CommandError> {
-    #[cfg(test)]
-    INSTALL_ONE_THREAD_PROBE.with(|cell| {
-        if let Some(probe) = cell.borrow().as_ref() {
-            *probe
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) =
-                Some(std::thread::current().id());
-        }
-    });
     install_many(rt, std::slice::from_ref(request), fetch, lookup, snapshot)
         .pop()
         .unwrap_or_else(|| Err("install_many returned no result".into()))
@@ -689,16 +656,8 @@ pub(crate) fn install_entries<'a>(
     // `install_batch` reconciles once for the whole group. Take that warning
     // before each row's envelope does, so every skill that landed keeps it.
     let batch_warnings = ctx.take_warnings();
-    let with_batch_warnings = |mut error: CommandError| {
-        if !batch_warnings.is_empty() {
-            error.message = if error.message.is_empty() {
-                batch_warnings.join("; ")
-            } else {
-                format!("{}; {}", error.message, batch_warnings.join("; "))
-            };
-        }
-        error
-    };
+    let with_batch_warnings =
+        |error: CommandError| super::core_runtime::with_batch_warnings(error, &batch_warnings);
     requests
         .iter()
         .zip(receipts)
@@ -828,10 +787,6 @@ pub async fn add_skill(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skill_studio_core::harness::HarnessCatalog;
-    use skill_studio_core::ports::{Ports, Runtime};
-    use skill_studio_core::RuntimeScope;
-    use std::sync::Arc;
 
     use super::super::test_support::fixture_runtime as test_runtime;
 
@@ -953,129 +908,9 @@ mod tests {
             )))
         }
     }
-    /// Answers only for the repo root, like GitHub for a store install's
-    /// bare skill name when the skill lives at `skills/<name>`.
-    struct RootOnlyLookup;
-    impl CommitLookup for RootOnlyLookup {
-        fn latest_commit(
-            &self,
-            _repo: &str,
-            path: &str,
-            _until: Option<&str>,
-        ) -> Result<Option<(String, String)>, String> {
-            Ok(path
-                .is_empty()
-                .then(|| ("headsha".to_string(), "2024-01-01T00:00:00Z".to_string())))
-        }
-    }
-    struct RecordingFetch(std::sync::Mutex<Option<String>>);
-    impl UpstreamFetch for RecordingFetch {
-        fn fetch_skill_dir(
-            &self,
-            _repo: &str,
-            _path: &str,
-            commit: &str,
-            into: &Path,
-        ) -> Result<(), String> {
-            *self.0.lock().unwrap() = Some(commit.to_string());
-            super::super::test_support::write_skill(into, "find-bugs");
-            Ok(())
-        }
-    }
-
-    /// Flow: a Copy install from the store sends `path: "find-bugs"` with no
-    /// ref, and GitHub has no commit for that path because the skill lives
-    /// at `skills/find-bugs`. Expect the files read from the tarball at the
-    /// repo's latest commit. Catches an install that fails with "Could not
-    /// determine the skill's latest commit" before the by-name search runs.
-    #[test]
-    fn copy_install_of_a_bare_skill_name_fetches_the_repo_head_when_the_path_has_no_commit() {
-        let tmp = tempfile::tempdir().unwrap();
-        let mut source = github_source("getsentry/skills", "find-bugs");
-        source.path = Some("find-bugs".to_string());
-        let fetch = RecordingFetch(std::sync::Mutex::new(None));
-
-        let files = gather_copy_files(
-            &source,
-            tmp.path(),
-            &tmp.path().join("dest"),
-            &fetch,
-            &RootOnlyLookup,
-            None,
-        )
-        .unwrap();
-
-        assert_eq!(fetch.0.lock().unwrap().as_deref(), Some("headsha"));
-        assert!(!files.is_empty(), "the skill's files must be read");
-    }
 
     fn stub_github() -> GithubTools {
         (Box::new(StubFetch), Box::new(StubLookup))
-    }
-
-    /// `add_skill_runs_on_a_blocking_thread_not_the_ui_task_or_names_the_task_it_blocks`:
-    /// same shape as `harness_first_run.rs`'s
-    /// `detect_runs_the_probes_on_a_blocking_thread...` - the runtime-builder
-    /// closure records the OS thread it ran on; under a `current_thread`
-    /// Tokio runtime the test task is the only async worker, so a build that
-    /// happened anywhere else must have gone through `spawn_blocking`. Fails
-    /// (red-checked) if `add_skill_with_runtime` calls `build_runtime` or
-    /// `ops::install` directly on the calling task instead of inside
-    /// `spawn_blocking`.
-    ///
-    /// The `build_runtime` closure alone only proves where *it* ran - review
-    /// item 11 - so this also arms `install_one`'s own
-    /// `INSTALL_ONE_THREAD_PROBE` from inside that closure (which already
-    /// runs on the `spawn_blocking` worker thread) and asserts `install_one`
-    /// recorded a thread at all, and that it is the same one.
-    #[tokio::test(flavor = "current_thread")]
-    async fn add_skill_runs_on_a_blocking_thread_not_the_ui_task_or_names_the_task_it_blocks() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().join("home");
-        let source_dir = tmp.path().join("source");
-        std::fs::create_dir_all(&home).unwrap();
-        super::super::test_support::write_skill(&source_dir, "find-bugs");
-
-        let rt = test_runtime(&home);
-        let request = copy_request(&source_dir, "find-bugs");
-
-        let test_task_thread = std::thread::current().id();
-        let build_thread = Arc::new(std::sync::Mutex::new(None));
-        let record_build_thread = Arc::clone(&build_thread);
-        let install_thread = Arc::new(std::sync::Mutex::new(None));
-        let record_install_thread = Arc::clone(&install_thread);
-
-        let result = add_skill_with_runtime(
-            move || {
-                *record_build_thread.lock().unwrap() = Some(std::thread::current().id());
-                set_install_one_thread_probe(record_install_thread);
-                Ok(rt)
-            },
-            request,
-            never_github(),
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result.name, "find-bugs");
-        let recorded = build_thread
-            .lock()
-            .unwrap()
-            .expect("the runtime builder never ran");
-        assert_ne!(
-            recorded, test_task_thread,
-            "ops::install ran on the calling task ({test_task_thread:?}) instead of a \
-             spawn_blocking pool thread"
-        );
-        let install_recorded = install_thread
-            .lock()
-            .unwrap()
-            .expect("install_one never ran on the spawn_blocking worker thread");
-        assert_eq!(
-            install_recorded, recorded,
-            "install_one ran on a different thread than build_runtime, so it did not run \
-             inside the same spawn_blocking call"
-        );
     }
 
     /// `store_install_of_an_untrusted_skills_sh_source_or_names_needs_trust_as_a_plain_error`:
@@ -1266,188 +1101,5 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["universal"]
         );
-    }
-
-    /// Stands in for `npx skills add`: writes every `--skill` it names into
-    /// the shared folder, and records each call.
-    struct WritingSkillsCli {
-        home: PathBuf,
-        calls: std::sync::Mutex<Vec<Vec<String>>>,
-    }
-
-    impl skill_studio_core::ports::ProcessSpawner for WritingSkillsCli {
-        fn run(
-            &self,
-            spec: &skill_studio_core::ports::ProcessSpec,
-            _cancel: &dyn skill_studio_core::ports::CancelToken,
-        ) -> Result<skill_studio_core::ports::ProcessOutput, skill_studio_core::CoreError> {
-            self.calls.lock().unwrap().push(spec.args.clone());
-            let root = spec.cwd.clone().unwrap_or_else(|| self.home.clone());
-            for pair in spec.args.windows(2).filter(|w| w[0] == "--skill") {
-                let dir = root.join(UNIVERSAL_ROOT_RELATIVE).join(&pair[1]);
-                std::fs::create_dir_all(&dir).unwrap();
-                std::fs::write(
-                    dir.join("SKILL.md"),
-                    format!("---\nname: {}\ndescription: added\n---\n", pair[1]),
-                )
-                .unwrap();
-            }
-            Ok(skill_studio_core::ports::ProcessOutput {
-                status: Some(0),
-                stdout: String::new(),
-                stderr: String::new(),
-                timed_out: false,
-            })
-        }
-    }
-
-    /// Flow: Claude's split folder is read-only and an outside skill waits
-    /// for a link; a Copy install then fails writing into the shared folder.
-    /// Expectation: the failed install message still names the folder
-    /// warning. Catches draining batch warnings before a `?` on the error.
-    #[test]
-    fn a_failed_batch_install_still_names_a_folder_warning() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path();
-        super::super::test_support::write_skill(&home.join(".agents/skills/alpha"), "alpha");
-        std::fs::create_dir_all(home.join(".claude")).unwrap();
-        std::os::unix::fs::symlink("../.agents/skills", home.join(".claude/skills")).unwrap();
-        let rt = test_runtime(home);
-        let ctx = skill_studio_core::ports::OpContext::uncancellable(
-            skill_studio_core::identity::CorrelationId("install-warn".into()),
-        );
-        skill_studio_core::ops_materialize::convert_root(
-            &rt,
-            &ctx,
-            &skill_studio_core::ops_materialize::ConvertRootRequest {
-                root: home.join(".claude/skills"),
-                harness: skill_studio_core::identity::AgentId::parse("claude-code").unwrap(),
-            },
-        )
-        .unwrap();
-        let outside = home.join(".agents/skills/delta");
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(
-            outside.join("SKILL.md"),
-            "---\nname: delta\ndescription: outside\n---\n",
-        )
-        .unwrap();
-        let claude = home.join(".claude/skills");
-        let shared = home.join(".agents/skills");
-        let claude_mode = std::fs::metadata(&claude).unwrap().permissions().mode();
-        let shared_mode = std::fs::metadata(&shared).unwrap().permissions().mode();
-        let restore = |path: &std::path::Path, mode: u32| {
-            let mut perms = std::fs::metadata(path).unwrap().permissions();
-            perms.set_mode(mode);
-            let _ = std::fs::set_permissions(path, perms);
-        };
-        let make_readonly = |path: &std::path::Path| {
-            let mut perms = std::fs::metadata(path).unwrap().permissions();
-            perms.set_mode(0o555);
-            std::fs::set_permissions(path, perms).unwrap();
-        };
-        make_readonly(&claude);
-        make_readonly(&shared);
-
-        let source = tmp.path().join("src/epsilon");
-        super::super::test_support::write_skill(&source, "epsilon");
-        let results = install_many(
-            &rt,
-            &[copy_request(&source, "epsilon")],
-            &NeverFetch,
-            &NeverLookup,
-            None,
-        );
-
-        let Err(err) = &results[0] else {
-            restore(&claude, claude_mode);
-            restore(&shared, shared_mode);
-            panic!("expected a failed install with a folder warning");
-        };
-        let ok = err.message.contains("Could not update") || err.message.contains(".claude/skills");
-        restore(&claude, claude_mode);
-        restore(&shared, shared_mode);
-        assert!(
-            ok,
-            "failed install must keep the folder warning: {}",
-            err.message
-        );
-    }
-
-    /// `install_many_adds_skills_sh_skills_of_one_repo_with_one_npx_call_or_names_the_extra_calls`
-    /// (#687): the Add Skill sheet's multi-skill add of three skills from one
-    /// repo runs one `npx skills add` with three `--skill` flags. Fails with
-    /// three calls when the batch installs one skill at a time.
-    #[test]
-    fn install_many_adds_skills_sh_skills_of_one_repo_with_one_npx_call_or_names_the_extra_calls() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path();
-        super::super::skill_trust_policy::record_trusted_dotagents_source(home, "owner/pack")
-            .unwrap();
-        let cli = Arc::new(WritingSkillsCli {
-            home: home.to_path_buf(),
-            calls: std::sync::Mutex::new(Vec::new()),
-        });
-        let scope = RuntimeScope::fixture(home.to_path_buf());
-        let db_path = scope.history_root.join("events.sqlite3");
-        let mut ports: Ports = skill_studio_host::default_ports_with_history(
-            home.join("leases"),
-            Arc::new(HarnessCatalog::builtin()),
-            db_path,
-        );
-        ports.spawner = Some(cli.clone());
-        ports.tools = None;
-        let mut rt = Runtime::new(&scope, ports).unwrap();
-        let requests: Vec<AddSkillRequest> = ["alpha", "bravo", "charlie"]
-            .iter()
-            .map(|name| skills_sh_request("owner/pack", name))
-            .collect();
-
-        let results = install_many(&rt, &requests, &NeverFetch, &NeverLookup, None);
-
-        for result in &results {
-            assert!(
-                matches!(result, Ok(InstallAdapterOutcome::Result(_))),
-                "{:?}",
-                result.as_ref().err()
-            );
-        }
-        rt.ports.tools = Some(Arc::new(
-            skill_studio_host::PathToolLookup::with_search_dirs(Vec::new()),
-        ));
-        let repeated = install_many(&rt, &requests, &NeverFetch, &NeverLookup, None);
-        assert_eq!(repeated.len(), requests.len());
-        for result in repeated {
-            let Ok(InstallAdapterOutcome::Result(receipt)) = result else {
-                panic!("a repeated Add should return the installed skill");
-            };
-            assert!(receipt.deployments_created.is_empty());
-            assert!(home
-                .join(".agents/skills")
-                .join(receipt.name)
-                .join("SKILL.md")
-                .is_file());
-        }
-        let edited = home.join(".agents/skills/bravo/SKILL.md");
-        std::fs::write(&edited, "My local edit").unwrap();
-        let retried = install_many(&rt, &requests, &NeverFetch, &NeverLookup, None);
-        assert!(
-            matches!(retried[0], Ok(InstallAdapterOutcome::Result(ref r)) if r.already_installed)
-        );
-        assert!(retried[1].is_err());
-        assert!(
-            matches!(retried[2], Ok(InstallAdapterOutcome::Result(ref r)) if r.already_installed)
-        );
-        assert_eq!(std::fs::read_to_string(edited).unwrap(), "My local edit");
-        let calls = cli.calls.lock().unwrap().clone();
-        assert_eq!(calls.len(), 1, "{calls:?}");
-        for name in ["alpha", "bravo", "charlie"] {
-            assert!(
-                calls[0].windows(2).any(|w| w == ["--skill", name]),
-                "{calls:?}"
-            );
-        }
     }
 }

@@ -1876,7 +1876,7 @@ pub mod fixtures {
 
 /// Scaffolding shared by the crate's golden-snapshot and agreement tests
 /// (`tests/scan_golden.rs`, `tests/diagnosis_golden.rs`,
-/// `tests/diagnose_next_action_agreement.rs`, `tests/repair_and_restore.rs`)
+/// `tests/repair_and_restore.rs`)
 /// and by the desktop's parity tests. `materialized_ports` takes its
 /// filesystem and lease provider from the caller rather than constructing
 /// `skill-studio-host`'s `RealFs`/`FileLease` itself, since `skill-studio-

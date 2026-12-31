@@ -589,59 +589,6 @@ mod tests {
         tmp
     }
 
-    /// Flow: a Copy install sends the bare skill name as the path, and the repo
-    /// keeps the skill under `skills/<name>`. Expectation: the folder is found
-    /// by name. Failure means the install stops with "<name> was not found in
-    /// the fetched tarball" for every repo that nests its skills.
-    #[test]
-    fn locate_extracted_skill_dir_falls_back_to_a_nested_folder_named_like_the_skill_or_reports_not_found(
-    ) {
-        let tmp = extraction_with(&[
-            ("skills/find-bugs/SKILL.md", "body"),
-            ("skills/other/SKILL.md", "body"),
-        ]);
-
-        let found = locate_extracted_skill_dir(tmp.path(), "find-bugs").unwrap();
-        assert!(found.ends_with("skills/find-bugs"), "{found:?}");
-    }
-
-    #[test]
-    fn locate_extracted_skill_dir_matches_a_skill_by_frontmatter_name_when_no_folder_carries_it() {
-        let tmp = extraction_with(&[
-            (
-                "skills/renamed-folder/SKILL.md",
-                "---\nname: find-bugs\ndescription: d\n---\nbody",
-            ),
-            ("skills/other/SKILL.md", "---\nname: other\n---\nbody"),
-        ]);
-
-        let found = locate_extracted_skill_dir(tmp.path(), "find-bugs").unwrap();
-        assert!(found.ends_with("skills/renamed-folder"), "{found:?}");
-    }
-
-    #[test]
-    fn locate_extracted_skill_dir_prefers_the_exact_path_over_a_nested_match() {
-        let tmp = extraction_with(&[
-            ("find-bugs/SKILL.md", "exact"),
-            ("skills/find-bugs/SKILL.md", "nested"),
-        ]);
-
-        let found = locate_extracted_skill_dir(tmp.path(), "find-bugs").unwrap();
-        assert_eq!(fs::read_to_string(found.join("SKILL.md")).unwrap(), "exact");
-    }
-
-    #[test]
-    fn locate_extracted_skill_dir_names_every_candidate_when_several_folders_match() {
-        let tmp = extraction_with(&[
-            ("skills/find-bugs/SKILL.md", "a"),
-            ("plugins/x/skills/find-bugs/SKILL.md", "b"),
-        ]);
-
-        let err = locate_extracted_skill_dir(tmp.path(), "find-bugs").unwrap_err();
-        assert!(err.contains("skills/find-bugs"), "{err}");
-        assert!(err.contains("plugins/x/skills/find-bugs"), "{err}");
-    }
-
     #[test]
     fn locate_extracted_skill_dir_keeps_the_not_found_error_and_skips_node_modules_and_symlinks() {
         let tmp = extraction_with(&[

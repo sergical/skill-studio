@@ -354,6 +354,7 @@ pub fn build_overview(
         .collect();
     // Home's order: skills an agent may load on its own first, then by name.
     unused.sort_by_key(|f| (!f.model_invocable(), f.name().to_owned()));
+    let history = crate::ops::BatchHistory::default();
     let mut unused = unused_group(&unused, |f| {
         let mut row = candidate(inputs, f);
         row.r#where = copy_labels(&names, &f.live);
@@ -372,6 +373,7 @@ pub fn build_overview(
         if row.blockers.is_empty() {
             if let Err(error) = crate::ops::resolve_scanned_batch_target(
                 rt,
+                &history,
                 f.skill,
                 crate::ops::BatchAction::RecommendPark,
             ) {

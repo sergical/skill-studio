@@ -146,7 +146,7 @@ human-readable output prints that ID on stderr. Pass it to
 | 2    | `status: "error"`, a request- or scope-shaped error (`invalid_request`, `invalid_scope`, `not_found`, `ambiguous_target`, `unsupported`, `backup_expired`, `reported_source`).      |
 | 3    | `status: "error"`, a concurrency conflict (`scope_busy`, `stale_proposal`, `drift_conflict`, `ownership_changed`, `already_reverted`, `recovery_pending`).                          |
 | 4    | `status: "partial"` when only some results are available, or `status: "error"` with code `incomplete` when a partial scan cannot resolve the requested target.                      |
-| 5    | An external tool could not complete the operation (`execution_failed`).                                                                                                             |
+| 5    | An external tool could not complete the operation (`execution_failed`), or `npx` could not download it with no connection to npm (`registry_unreachable`).                          |
 | 69   | The npm launcher could not find, install or start the native package for this platform. It writes a diagnostic to stderr and produces no result.                                    |
 | 70   | An internal operation failed (`internal`), or the CLI could not serialize its result as JSON.                                                                                       |
 | 74   | Skill Studio could not read or write a file or database (`io`), or could not write to stdout or stderr.                                                                             |

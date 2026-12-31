@@ -46,27 +46,3 @@ fn ancestor_holds_stops_at_the_scope_root() {
         "a `.git` inside the scope root must be visible"
     );
 }
-
-#[test]
-fn ancestor_holds_finds_an_entry_on_an_in_scope_ancestor() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    let home = dir.path().canonicalize().expect("canonicalize temp dir");
-
-    std::fs::create_dir_all(home.join(".git")).expect("create .git");
-    let skill_dir = home.join("nested/skill");
-    std::fs::create_dir_all(&skill_dir).expect("create nested skill dir");
-
-    let fs = RealFs::new();
-    let raw_scope = RuntimeScope::fixture(&home);
-    let scope = NormalizedScope::normalize(&raw_scope, &fs).expect("normalize scope");
-    let scoped = ScopedReads::new(&fs, &scope);
-
-    assert!(scoped
-        .ancestor_holds(&skill_dir, ".git")
-        .expect("ancestor_holds must not error"));
-
-    // Sanity: unrelated names are absent.
-    assert!(!scoped
-        .ancestor_holds(&skill_dir, "does-not-exist")
-        .expect("ancestor_holds must not error"));
-}

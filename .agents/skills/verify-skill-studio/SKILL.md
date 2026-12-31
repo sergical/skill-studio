@@ -19,8 +19,7 @@ Surfaces:
   UI flow, not the backend. The real Tauri window (WKWebView) has no
   automation port; no recipe here drives it. Say so in a PR.
 - **MCP server**: the same core ops as the CLI, driven with
-  `control-skill-studio mcp <tool> '<json>'`. `apps/cli/tests/pack.rs`
-  checks that both give the same result.
+  `control-skill-studio mcp <tool> '<json>'`.
 
 ## Launch
 
@@ -120,6 +119,9 @@ proof.
 
 - `scripts/control-skill-studio` - launch, doctor, cli, mcp, dep, run, track, bump, state, cleanup.
 - `scripts/mcp_call.py` - one MCP `tools/call` over stdio; `mcp` runs it.
+- `tools/random-ops.py --cli <built CLI>` - random add, update, park, remove and
+  undo with the real `npx skills`; fails when a folder the user made changes
+  or Undo leaves a file behind. Run it after a change to any write.
 - `scripts/serve_pack.py` - the pack server `launch` starts; it reuses
   `tools/perf-writes.py`, so the benchmark and this skill serve the same pack.
 
