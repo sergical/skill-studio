@@ -44,6 +44,10 @@ _spec.loader.exec_module(pw)
 _spec = importlib.util.spec_from_file_location("realistic_home", REPO / "tools/agent-bench/realistic_home.py")
 realistic_home = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(realistic_home)
+sys.modules["realistic_home"] = realistic_home  # jobs.py imports it by name
+_spec = importlib.util.spec_from_file_location("jobs", REPO / "tools/agent-bench/jobs.py")
+jobs = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(jobs)
 
 # Bump when the workload changes, including the fixture created by realistic_home.
 FIXTURE_VERSION = "realistic-home-v1"
@@ -224,6 +228,28 @@ class Run:
             if f"Revision {revision}." not in (folder / "SKILL.md").read_text():
                 sys.exit(f"pack update did not install revision {revision} in {folder}")
 
+    def mcp_tidy(self, server):
+        """"Tidy up my skills", start to finish: park every unused skill and
+        every extra copy, then undo it. Stops the run unless each one moved
+        and Undo brought every folder and link back."""
+        projects = sorted(p.name for p in (self.home / "src").iterdir())
+        start = jobs.snapshot(self.home, projects)
+        found = self.mcp(server, "tidy_overview", "overview", {})
+        listed = self.mcp(server, "tidy_unused", "skills", {"unused": 30, "fields": ["name"]})
+        unused = [row["name"] for row in listed["skills"]]
+        copies = found["duplicate"].get("call", {}).get("args", {}).get("skills", [])
+        if len(unused) != listed["count"] or len(copies) != found["duplicate"]["total"]:
+            sys.exit(f"the unused skills and extra copies did not fit one answer: {json.dumps(found)[:800]}")
+        parked = self.mcp(server, "tidy_park", "park", {"skills": unused + copies})
+        end = jobs.snapshot(self.home, projects)
+        left = {jobs.name_of(key) for key in end["entries"]} & set(unused)
+        gone = [key for key in start["entries"] if key not in end["entries"]]
+        if left or len([key for key in gone if jobs.name_of(key) not in unused]) != len(copies):
+            sys.exit(f"tidy left {sorted(left)} and moved {len(gone)}: {json.dumps(parked)[:800]}")
+        self.mcp(server, "tidy_undo", "undo", {"handle": parked["undo"]})
+        if jobs.snapshot(self.home, projects) != start:
+            sys.exit("undoing the tidy-up did not bring every folder and link back")
+
     def cli_json(self, args):
         done = subprocess.run([str(self.binary), *args, "--home", str(self.home), "--json"],
                               env=self.env, capture_output=True, check=False)
@@ -341,9 +367,6 @@ class Run:
     def mcp_steps(self, server):
         a, b, c, d = self.names[4:8]
         self.connect(server)
-        self.mcp(server, "library", "library", {})
-        self.mcp(server, "diagnose", "diagnose", {})
-        self.mcp(server, "diagnose_counts", "diagnose", {"limit": 0, "count_by": "kind"})
         self.mcp_remove(server, a)
         if "turn_off" in self.tool_names:
             out = self.mcp(server, "turn_off_confirm", "turn_off", {"skills": [b], "agent": "codex"})
@@ -499,6 +522,8 @@ def measure(cli, runs):
                 pack = Run(cli, root, index + runs, names, source, env, log, now)
                 mcp = Mcp(cli, {**env, "HOME": str(pack.home), "SKILL_STUDIO_HOME": str(pack.home)})
                 try:
+                    if "undo" in run.tool_names:
+                        pack.mcp_tidy(mcp)
                     pack.mcp_packs(mcp, root, source, index + 1, run.tool_names)
                 finally:
                     mcp.close()

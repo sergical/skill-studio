@@ -2009,12 +2009,17 @@
               "oneOf": [
                 {
                   "const": "manual",
-                  "description": "Only when the person asks for it.",
+                  "description": "Mismatches per agent that reads the skill as manual.",
                   "type": "string"
                 },
                 {
                   "const": "auto",
-                  "description": "The agent may load it on its own.",
+                  "description": "Mismatches per agent that reads the skill as automatic.",
+                  "type": "string"
+                },
+                {
+                  "const": "source",
+                  "description": "Skills per source.",
                   "type": "string"
                 }
               ]
@@ -2023,7 +2028,7 @@
               "type": "null"
             }
           ],
-          "description": "Count mismatches per agent in this mode in `page.counts`."
+          "description": "Adds `page.counts`. `manual` and `auto` need `mismatches` or `mode_mismatch`."
         },
         "cursor": {
           "description": "Pass `page.next` with the same filters.",
@@ -2201,6 +2206,13 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "where": {
+          "description": "With a copy in this place: `global` (the shared folder), `global/codex`, `project:app`.",
+          "type": [
+            "string",
             "null"
           ]
         }

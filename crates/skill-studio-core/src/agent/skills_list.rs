@@ -16,6 +16,7 @@ use crate::agent::skill_facts::{
     SkillFacts, SkillStatus, UsageState,
 };
 use crate::agent::where_label::ProjectNames;
+use crate::dto::{CopyStatus, DeploymentDto};
 use crate::identity::{AgentId, SkillName};
 use crate::ops_invocation::InvocationMode;
 use crate::skill_uses::UsageObservation;
@@ -42,6 +43,18 @@ pub enum ModeFilter {
     Auto,
 }
 
+/// What `count_by` counts rows by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SkillsCountBy {
+    /// Mismatches per agent that reads the skill as manual.
+    Manual,
+    /// Mismatches per agent that reads the skill as automatic.
+    Auto,
+    /// Skills per source.
+    Source,
+}
+
 /// The input of `skills`: filters, sort, paging and detail.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
@@ -54,6 +67,8 @@ pub struct SkillsRequest {
     pub agent: Option<AgentId>,
     /// owner/repo or `manual`.
     pub source: Option<String>,
+    /// With a copy in this place: `global` (the shared folder), `global/codex`, `project:app`.
+    pub r#where: Option<String>,
     /// Keep skills with this status.
     pub status: Option<SkillStatus>,
     /// Mode for `agent`, or any agent if omitted.
@@ -62,8 +77,8 @@ pub struct SkillsRequest {
     pub mismatches: bool,
     /// Compare copies of these skill names. [] checks all. No list filters.
     pub conflicts: Option<Vec<SkillName>>,
-    /// Count mismatches per agent in this mode in `page.counts`.
-    pub count_by: Option<ModeFilter>,
+    /// Adds `page.counts`. `manual` and `auto` need `mismatches` or `mode_mismatch`.
+    pub count_by: Option<SkillsCountBy>,
     /// `uses` (default) or `name`.
     pub sort: Option<SkillsSort>,
     /// Max rows. Use 0 for counts only.
@@ -83,9 +98,10 @@ impl SkillsRequest {
             limit: self.limit,
             cursor: self.cursor.clone(),
             fields: self.fields.clone(),
-            count_by: self.count_by.map(|mode| match mode {
-                ModeFilter::Manual => "manual".to_owned(),
-                ModeFilter::Auto => "auto".to_owned(),
+            count_by: self.count_by.map(|field| match field {
+                SkillsCountBy::Manual => "manual".to_owned(),
+                SkillsCountBy::Auto => "auto".to_owned(),
+                SkillsCountBy::Source => "source".to_owned(),
             }),
         }
     }
@@ -107,6 +123,9 @@ impl SkillsRequest {
 pub struct SkillsAnswer {
     /// Skills that match, before paging.
     pub count: usize,
+    /// How many of them were used in the window.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used: Option<usize>,
     /// Differing pairs across all matching skills before paging.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pairs: Option<usize>,
@@ -208,7 +227,8 @@ pub struct SkillDetails {
     /// Only for the `review_due` filter.
     #[serde(flatten)]
     pub review: Option<DueReview>,
-    /// `detail: "full"`: where each copy is.
+    /// `old_copy`, `changed_copy`, `duplicate`: only the old, changed or extra copies.
+    /// Otherwise, with `detail: "full"`, every copy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub r#where: Vec<String>,
@@ -248,6 +268,7 @@ pub fn conflicting_copies(
     let partial = report.completeness == crate::dto::Completeness::Partial;
     SkillsAnswer {
         count: skills.len(),
+        used: None,
         pairs: Some(report.conflicts.len()),
         window_days: None,
         skills,
@@ -277,6 +298,7 @@ pub fn configured_mismatches(report: crate::answers::InvocationMismatches) -> Sk
         .collect::<Vec<_>>();
     SkillsAnswer {
         count: skills.len(),
+        used: None,
         window_days: None,
         pairs: None,
         skills,
@@ -352,6 +374,12 @@ pub fn build_skills_list(
         })
         .filter(|f| {
             request
+                .r#where
+                .as_ref()
+                .is_none_or(|place| f.live.iter().any(|copy| names.copy_label(copy) == *place))
+        })
+        .filter(|f| {
+            request
                 .mode
                 .is_none_or(|mode| reads_in_mode(f, mode, request.agent.as_ref()))
         })
@@ -366,6 +394,7 @@ pub fn build_skills_list(
     ) && request.agent.is_none()
         && request.unused.is_none()
         && request.mode.is_none()
+        && request.r#where.is_none()
     {
         let shown: BTreeSet<String> = skills.iter().map(|row| row.name.clone()).collect();
         skills.extend(
@@ -412,6 +441,12 @@ pub fn build_skills_list(
     }
     SkillsAnswer {
         count: skills.len(),
+        used: Some(
+            skills
+                .iter()
+                .filter(|row| row.details.as_ref().is_some_and(|d| d.uses > 0))
+                .count(),
+        ),
         window_days: Some(inputs.window_days),
         pairs: None,
         skills,
@@ -438,6 +473,26 @@ fn reads_in_mode(facts: &SkillFacts<'_>, mode: ModeFilter, agent: Option<&AgentI
         .modes
         .iter()
         .any(|read| read.mode == wanted && agent.is_none_or(|a| *a == read.harness))
+}
+
+/// The copies a row places: the ones its status filter is about, so the
+/// agent can act on them, or every copy with `detail: "full"`.
+fn row_copies<'a>(facts: &SkillFacts<'a>, request: &SkillsRequest) -> Vec<&'a DeploymentDto> {
+    let with_status = |status| {
+        facts
+            .live
+            .iter()
+            .copied()
+            .filter(|copy| copy.copy_status == Some(status))
+            .collect()
+    };
+    match request.status {
+        Some(SkillStatus::OldCopy) => with_status(CopyStatus::Stale),
+        Some(SkillStatus::ChangedCopy) => with_status(CopyStatus::Differs),
+        Some(SkillStatus::Duplicate) => facts.duplicates.clone(),
+        _ if request.detail == AnswerDetail::Full => facts.live.clone(),
+        _ => Vec::new(),
+    }
 }
 
 fn skill_row(
@@ -471,11 +526,10 @@ fn skill_row(
             status: facts.statuses.iter().copied().collect(),
             copies: facts.live.len(),
             review,
-            r#where: if full {
-                facts.live.iter().map(|c| names.copy_label(c)).collect()
-            } else {
-                Vec::new()
-            },
+            r#where: row_copies(facts, request)
+                .into_iter()
+                .map(|copy| names.copy_label(copy))
+                .collect(),
             description: facts.skill.description.clone().filter(|_| full),
         }),
     }

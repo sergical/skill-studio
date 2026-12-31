@@ -580,7 +580,19 @@ pub fn remove(
         for input in &req.skills {
             let input = input.trim();
             let (skill, copy) = remove_target(inventory, &projects, input, req.r#where.as_deref())?;
-            crate::ops_remove::check_removable(copy)?;
+            crate::ops_remove::check_removable(copy).map_err(|refused| {
+                // Park moves an agent's own copy away, with Undo.
+                match copy.root.kind {
+                    crate::identity::RootKind::Harness(_)
+                    | crate::identity::RootKind::Legacy(_) => {
+                        refused.with_fix(crate::error::FixCall::new(
+                            "park",
+                            serde_json::json!({ "skills": [crate::agent::copy_ref::copy_ref(&copy.id)] }),
+                        ))
+                    }
+                    _ => refused,
+                }
+            })?;
             if targets.contains(&copy.id) {
                 return Err(CoreError::new(
                     ErrorCode::InvalidRequest,

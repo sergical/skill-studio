@@ -160,13 +160,17 @@ session: bulk Park of 100 skills 3.3 s and 0.7 s, bulk Turn on 3.7 s and
 ## Cleanup flows
 
 The runner also measures MCP pack preview, install and update in a separate
-fresh home. It requests eight skills, checks the preview left no folders
+fresh home. Before that, it does a whole tidy-up there (`mcp.tidy_*`):
+`overview`, the names of the unused skills from `skills`, one `park` of those
+and of every extra copy `overview` found, then one `undo`. The run stops
+unless each skill and copy moved and Undo brought every folder and link back.
+For packs it requests eight skills, checks the preview left no folders
 or history, installs them and checks each updated file against a new Git
 revision. It uses `install` when available and `pack_add` on older builds.
 It supplies the local Git lock entries as in the write jobs above.
 
 `tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:
-the reads an agent starts a tidy-up with (`library`, `diagnose`, and
+the reads a CLI user starts a tidy-up with (`library`, `diagnose`, and
 `diagnose` with `limit 0` and `count_by kind`), Remove, Turn off for one
 agent (check and confirm), Split, Fix on a header with an unquoted `: `,
 Set invocation (check and set), and Park then Unpark. Each step that changes

@@ -16,20 +16,21 @@ import fixture
 
 BYTE_BUDGET = 2048
 BASELINE = Path(__file__).parent / "contracts/baseline.json"
-DAYS = {"days": fixture.WINDOW_DAYS}
-# Each question: CLI arguments after `library`, then the MCP `library` arguments.
+SHARED = {"where": "global"}
+# Each question: CLI arguments after `library`, then the MCP `skills` arguments.
 CALLS = {
-    "q1": (["--limit", "0"], {"limit": 0}),
-    "q2": (["--days", str(fixture.WINDOW_DAYS), "--limit", "0"], {**DAYS, "limit": 0}),
+    "q1": (["--limit", "0"], {**SHARED, "limit": 0}),
+    "q2": (["--days", str(fixture.WINDOW_DAYS), "--limit", "0"], {**SHARED, "limit": 0}),
     "q3": (["--days", str(fixture.WINDOW_DAYS), "--top", "5", "--fields", "name,uses"],
-           {**DAYS, "top": 5, "fields": ["name", "uses"]}),
+           {**SHARED, "limit": 5, "fields": ["name", "uses"]}),
     "q4": (["--mode", "claude-code=manual", "--mode", "codex=auto", "--limit", "0"],
-           {"modes": {"claude-code": "manual", "codex": "auto"}, "limit": 0}),
-    "u1": (["--source", fixture.UPDATED_PACK, "--limit", "0"], {"source": fixture.UPDATED_PACK, "limit": 0}),
+           {**SHARED, "status": "mode_mismatch", "agent": "claude-code", "mode": "manual", "limit": 0}),
+    "u1": (["--source", fixture.UPDATED_PACK, "--limit", "0"],
+           {**SHARED, "source": fixture.UPDATED_PACK, "limit": 0}),
     "u2": (["--source", fixture.UPDATED_PACK, "--fields", "name,copies"],
-           {"source": fixture.UPDATED_PACK, "fields": ["name", "copies"]}),
-    "s1": (["--count-by", "source", "--limit", "0"], {"count_by": "source", "limit": 0}),
-    "s2": (["--source", "manual", "--fields", "name"], {"source": "manual", "fields": ["name"]}),
+           {"source": fixture.UPDATED_PACK, "status": "old_copy", "fields": ["name", "where"]}),
+    "s1": (["--count-by", "source", "--limit", "0"], {**SHARED, "count_by": "source", "limit": 0}),
+    "s2": (["--source", "manual", "--fields", "name"], {**SHARED, "source": "manual", "fields": ["name"]}),
 }
 
 
@@ -47,7 +48,8 @@ def environment(home: Path) -> dict:
     return env
 
 
-def mcp_call(binary: Path, home: Path, tool: str, arguments: dict) -> bytes:
+def mcp_call(binary: Path, home: Path, tool: str, arguments: dict) -> dict:
+    """The tool's whole result."""
     with tempfile.TemporaryFile() as errors:
         proc = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=errors, env=environment(home), cwd=home)
@@ -84,8 +86,7 @@ def mcp_call(binary: Path, home: Path, tool: str, arguments: dict) -> bytes:
             receive(1)
             send({"method": "notifications/initialized"})
             send({"id": 2, "method": "tools/call", "params": {"name": tool, "arguments": arguments}})
-            result = receive(2)
-            return json.dumps(result, separators=(",", ":"), ensure_ascii=False).encode()
+            return receive(2)
         finally:
             proc.terminate()
             try:
@@ -97,26 +98,21 @@ def mcp_call(binary: Path, home: Path, tool: str, arguments: dict) -> bytes:
             proc.stdout.close()
 
 
-def payload(raw: bytes, transport: str) -> dict:
-    data = json.loads(raw)
-    if transport == "mcp":
-        if data.get("isError"):
-            raise ValueError("MCP tool error")
-        data = json.loads(next(c["text"] for c in data["content"] if c["type"] == "text"))
-    # Both transports return the shared operation envelope.
-    if data.get("status") == "error":
+def compact(value) -> bytes:
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def cli_answer(question: str, raw: bytes):
+    envelope = json.loads(raw)
+    if envelope.get("status") == "error":
         raise ValueError("operation error")
-    return data
-
-
-def extract(question: str, envelope: dict):
     data = envelope["data"]
     if question in {"q1", "q4", "u1"}:
         return data["count"]
     if question == "q2":
         return data["used"]
     if question == "s1":
-        return [{"repo": repo, "skills": n} for repo, n in envelope["page"]["counts"].items() if repo != "null"]
+        return repos(envelope["page"]["counts"])
     if envelope.get("page", {}).get("next_cursor"):
         raise ValueError("answer spans more than one page")
     if question == "q3":
@@ -127,6 +123,29 @@ def extract(question: str, envelope: dict):
     return [r["name"] for r in data["rows"]]
 
 
+def mcp_answer(question: str, result: dict):
+    if result.get("isError"):
+        raise ValueError("MCP tool error")
+    data = result["structuredContent"]
+    if question in {"q1", "q4", "u1"}:
+        return data["count"]
+    if question == "q2":
+        return data["used"]
+    if question == "s1":
+        return repos(data["page"]["counts"])
+    if question == "q3":  # a top 5, so more rows are expected
+        return [{"skill": r["name"], "uses": r["uses"]} for r in data["skills"]]
+    if data.get("page", {}).get("next"):
+        raise ValueError("answer spans more than one page")
+    if question == "u2":
+        return [{"skill": r["name"], "agent": place.partition("/")[2]} for r in data["skills"] for place in r["where"]]
+    return [r["name"] for r in data["skills"]]
+
+
+def repos(counts: dict) -> list:
+    return [{"repo": repo, "skills": n} for repo, n in counts.items() if repo not in {"null", "manual"}]
+
+
 def run(args, score, questions, repo: Path) -> int:
     target = repo / "target" / args.profile
     binaries = {"cli": target / "skill-studio", "mcp": target / "skill-studio-mcp"}
@@ -135,7 +154,7 @@ def run(args, score, questions, repo: Path) -> int:
             raise SystemExit("Build first: cargo build --workspace --all-features")
     results = []
     started = time.monotonic()
-    print("task   question size  call result bytes reason")
+    print("task   question size  call result bytes reason (bytes the model reads)")
     for size in args.size or [40, 400]:
         for task, keys in questions.items():
             # The answers repeat the home path, so a fixed root keeps byte counts
@@ -147,18 +166,20 @@ def run(args, score, questions, repo: Path) -> int:
                 for question in keys:
                     for transport, binary in binaries.items():
                         flags, arguments = CALLS[question]
-                        tool = "library"
                         argv = [str(binary), "library", "--home", str(home), "--json", *flags]
-                        raw, answer, error = b"", None, None
+                        raw, whole, answer, error = b"", None, None, None
                         try:
                             if transport == "cli":
                                 proc = subprocess.run(argv, env=environment(home), cwd=home, capture_output=True, timeout=120)
                                 raw = proc.stdout
                                 if proc.returncode:
                                     raise ValueError(f"CLI exit {proc.returncode}")
+                                answer = cli_answer(question, raw)
                             else:
-                                raw = mcp_call(binary, home, tool, arguments)
-                            answer = extract(question, payload(raw, transport))
+                                result = mcp_call(binary, home, "skills", arguments)
+                                # What Claude Code, VS Code and Codex direct calls show the model.
+                                raw, whole = compact(result.get("structuredContent")), len(compact(result))
+                                answer = mcp_answer(question, result)
                         except (ValueError, KeyError, StopIteration, RuntimeError, queue.Empty, subprocess.TimeoutExpired) as exc:
                             error = str(exc) or type(exc).__name__
                         correct = score(task, {question: answer}, truth)[question]
@@ -169,8 +190,8 @@ def run(args, score, questions, repo: Path) -> int:
                             reason += f"; over budget: {len(raw) / 1024:.1f} KB"
                         row = {"task": task, "question": question, "size": size, "seed": args.seed,
                                "transport": transport, "pass": bool(correct and len(raw) <= BYTE_BUDGET and not error),
-                               "bytes": len(raw), "reason": reason,
-                               "call": argv[1:] if transport == "cli" else {"tool": tool, "arguments": arguments}}
+                               "bytes": len(raw), "whole_bytes": whole or len(raw), "reason": reason,
+                               "call": argv[1:] if transport == "cli" else {"tool": "skills", "arguments": arguments}}
                         # Temporary paths belong to this run, not to the saved report.
                         row["call"] = json.loads(json.dumps(row["call"]).replace(str(home), "<fixture>"))
                         results.append(row)
