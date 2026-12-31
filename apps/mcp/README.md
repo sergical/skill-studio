@@ -10,11 +10,11 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 42 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 41 tools
 published by default and their input schemas:
 
 ```text
-check_updates  diagnose  diagnose_conflict  doctor
+check_updates  diagnose  doctor
 export_pack  extras  fix  fork  history  install  invocation
 library  listing
 outdated  overview  pack_restore  pack_switch_source
@@ -25,6 +25,16 @@ set_review  skill  skill_links  skill_lists
 skill_sessions  skills  split  turn_off
 turn_on  undo  unfork  unpark  update  usage
 ```
+
+Call `skills` with `{"conflicts":[]}` to compare all copies or
+`{"conflicts":["design","review"]}` to check only those skill names.
+Each skill with differing copies gets one row. Compare folders in `paths`
+with different `version` numbers within that skill. Matching numbers mean
+the contents are identical. `count` counts affected skills and `pairs` counts
+differing pairs, both before paging. For per-skill totals, request
+`fields: ["name","pairs"]`. Use `page.next` for more skills and
+`page.also[].next` for more paths in a large row. A partial scan can miss
+differences even if it returns zero pairs.
 
 Use `skills` with `status: "mode_mismatch"` to see which active readers load
 each skill automatically (`auto`) and which require a request (`manual`).
@@ -47,7 +57,8 @@ agent writes; the privacy page lists what is scrubbed.
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
 `review_set`, `review_clear`, `review_due`, `add`, `pack_add`, `pack_remove`, `pack_export`,
-`pack_list`, `pack_show`, `skill_usage`, `list_events` and `invocation_mismatches` tools.
+`pack_list`, `pack_show`, `skill_usage`, `list_events`, `invocation_mismatches` and
+`diagnose_conflict` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -192,7 +203,7 @@ tools keep the schema 1 envelope until later slices replace them.
 
 Each answer is `structuredContent` with `untrusted` first (only the paths
 that hold a value in this answer), then the result's fields; `page` only
-when a list was cut. `partial` marks incomplete reads, and `notes` explain missing or shortened content. An error is `{"error": {"code", "message",
+when a list was cut or grouped. `partial` marks incomplete reads, and `notes` explain missing or shortened content. An error is `{"error": {"code", "message",
 "fix"}}` with `isError: true`, where `fix` is a call that would work. The
 text block is the same compact JSON. `_meta` holds `skill-studio/schema`
 (2), `skill-studio/correlation_id` and `skill-studio/scope` (id, kind and

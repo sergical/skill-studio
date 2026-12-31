@@ -476,7 +476,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "List skills",
-        description = "Filter skills by name or description, agent, source, mode, unused days or status. For manual vs automatic use, status: mode_mismatch checks active readers, mismatches: true includes inactive copies. Use status: review_due for overdue dates, distinct sessions and history gaps.",
+        description = "Filter skills by name or description, agent, source, mode, unused days or status. Use conflicts: [] to find differing copies grouped by content, or supply names to compare. For manual vs automatic use, status: mode_mismatch checks active readers, mismatches: true includes inactive copies. Use status: review_due for overdue dates, distinct sessions and history gaps.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<SkillsAnswer>()
     )]
@@ -486,7 +486,9 @@ impl SkillStudioServer {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            let operation = if req.mismatches {
+            let operation = if req.conflicts.is_some() {
+                Operation::DiagnoseConflict
+            } else if req.mismatches {
                 Operation::Invocation
             } else {
                 Operation::Library

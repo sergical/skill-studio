@@ -16,7 +16,7 @@ use crate::agent::skill_facts::{
     SkillFacts, SkillStatus, UsageState,
 };
 use crate::agent::where_label::ProjectNames;
-use crate::identity::AgentId;
+use crate::identity::{AgentId, SkillName};
 use crate::ops_invocation::InvocationMode;
 use crate::skill_uses::UsageObservation;
 use crate::view::ViewList;
@@ -60,6 +60,8 @@ pub struct SkillsRequest {
     pub mode: Option<ModeFilter>,
     /// Only name, manual and auto, in name order. Includes inactive copies. No list filters.
     pub mismatches: bool,
+    /// Compare copies of these skill names. [] checks all. No list filters.
+    pub conflicts: Option<Vec<SkillName>>,
     /// Count mismatches per agent in this mode in `page.counts`.
     pub count_by: Option<ModeFilter>,
     /// `uses` (default) or `name`.
@@ -105,6 +107,9 @@ impl SkillsRequest {
 pub struct SkillsAnswer {
     /// Skills that match, before paging.
     pub count: usize,
+    /// Differing pairs across all matching skills before paging.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pairs: Option<usize>,
     /// Days `uses` counts over.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub window_days: Option<u32>,
@@ -129,7 +134,11 @@ impl AnswerPayload for SkillsAnswer {
     ];
 
     fn lists(&self) -> &'static [ViewList<'static>] {
-        if self.observations.is_empty() {
+        const CONFLICTS: &[ViewList<'static>] =
+            &[ViewList::new("/skills", &["/name"]).with_nested("/paths", &["/path", "/version"])];
+        if self.pairs.is_some() {
+            CONFLICTS
+        } else if self.observations.is_empty() {
             &Self::LISTS[..1]
         } else {
             Self::LISTS
@@ -154,9 +163,31 @@ pub struct SkillRow {
     /// Agents that can load it automatically.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub auto: BTreeSet<AgentId>,
+    /// Only for a comparison of conflicting copies.
+    #[serde(flatten)]
+    pub conflict: Option<CopyConflict>,
     /// The regular list also reports usage and status.
     #[serde(flatten)]
     pub details: Option<SkillDetails>,
+}
+
+/// Every copy involved in a conflict appears once.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CopyConflict {
+    /// Differing pairs for this skill.
+    pub pairs: usize,
+    /// Folders to compare.
+    pub paths: Vec<VersionPath>,
+}
+
+/// A folder grouped by content within one skill.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct VersionPath {
+    /// Copies with the same number have identical content.
+    pub version: usize,
+    /// Skill folder.
+    #[schemars(extend("x-untrusted" = true))]
+    pub path: String,
 }
 
 /// The fields gathered for the regular skill list.
@@ -187,6 +218,49 @@ pub struct SkillDetails {
     pub description: Option<String>,
 }
 
+/// Compare the same versions as the CLI without repeating each path for every pair.
+pub fn conflicting_copies(
+    report: &crate::dto::ConflictReport,
+    scope: &crate::scope::NormalizedScope,
+) -> SkillsAnswer {
+    let skills = crate::answers::conflict_versions(report)
+        .into_iter()
+        .map(|group| {
+            let mut paths = Vec::new();
+            for (index, copies) in group.versions.into_iter().enumerate() {
+                paths.extend(copies.into_iter().map(|path| VersionPath {
+                    version: index + 1,
+                    path: scope.display_path(path),
+                }));
+            }
+            SkillRow {
+                name: group.name.to_owned(),
+                manual: BTreeSet::new(),
+                auto: BTreeSet::new(),
+                conflict: Some(CopyConflict {
+                    pairs: group.pairs,
+                    paths,
+                }),
+                details: None,
+            }
+        })
+        .collect::<Vec<_>>();
+    let partial = report.completeness == crate::dto::Completeness::Partial;
+    SkillsAnswer {
+        count: skills.len(),
+        pairs: Some(report.conflicts.len()),
+        window_days: None,
+        skills,
+        observations: Vec::new(),
+        partial,
+        notes: if partial {
+            vec!["Some folders could not be read. Other copies may differ.".into()]
+        } else {
+            Vec::new()
+        },
+    }
+}
+
 /// The configured policies cover parked and disabled copies too. They
 /// need neither a usage window nor a scan of the user's sessions.
 pub fn configured_mismatches(report: crate::answers::InvocationMismatches) -> SkillsAnswer {
@@ -197,12 +271,14 @@ pub fn configured_mismatches(report: crate::answers::InvocationMismatches) -> Sk
             name: row.skill,
             manual: row.manual,
             auto: row.auto,
+            conflict: None,
             details: None,
         })
         .collect::<Vec<_>>();
     SkillsAnswer {
         count: skills.len(),
         window_days: None,
+        pairs: None,
         skills,
         observations: Vec::new(),
         partial: report.completeness == crate::dto::Completeness::Partial,
@@ -308,6 +384,7 @@ pub fn build_skills_list(
                     name: entry.name.0.clone(),
                     manual: BTreeSet::new(),
                     auto: BTreeSet::new(),
+                    conflict: None,
                     details: Some(SkillDetails {
                         uses: inputs
                             .library
@@ -336,6 +413,7 @@ pub fn build_skills_list(
     SkillsAnswer {
         count: skills.len(),
         window_days: Some(inputs.window_days),
+        pairs: None,
         skills,
         observations: Vec::new(),
         partial,
@@ -385,6 +463,7 @@ fn skill_row(
         name: facts.name().to_owned(),
         manual: agents(InvocationMode::Manual),
         auto: agents(InvocationMode::Auto),
+        conflict: None,
         details: Some(SkillDetails {
             uses,
             agents: facts.readers.iter().map(ToString::to_string).collect(),

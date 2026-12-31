@@ -1271,7 +1271,6 @@ const READ_TOOLS: &[&str] = &[
     "doctor",
     "scan",
     "diagnose",
-    "diagnose_conflict",
     "outdated",
     "library",
     "recovery_list",
@@ -1303,6 +1302,7 @@ const WRITE_TOOLS: &[&str] = &[
 ];
 
 const DEV_READS: &[&str] = &[
+    "diagnose_conflict",
     "invocation_mismatches",
     "pack_list",
     "pack_show",
@@ -1399,6 +1399,10 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         } else if name == "list_events" {
             let expected: serde_json::Value =
                 serde_json::from_str(include_str!("list_events.input.json")).unwrap();
+            assert_eq!(serde_json::json!(tool.input_schema), expected);
+        } else if name == "diagnose_conflict" {
+            let expected: serde_json::Value =
+                serde_json::from_str(include_str!("diagnose_conflict.input.json")).unwrap();
             assert_eq!(serde_json::json!(tool.input_schema), expected);
         } else if name == "invocation_mismatches" {
             // Both take the same view of a list without any tool-specific input.

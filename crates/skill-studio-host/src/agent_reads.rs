@@ -18,7 +18,8 @@ use skill_studio_core::agent::skill_detail::{
 };
 use skill_studio_core::agent::skill_facts::{AgentReadInputs, DueReview, SkillStatus};
 use skill_studio_core::agent::skills_list::{
-    build_skills_list, configured_mismatches, SkillsAnswer, SkillsRequest, SkillsSort,
+    build_skills_list, configured_mismatches, conflicting_copies, SkillsAnswer, SkillsRequest,
+    SkillsSort,
 };
 use skill_studio_core::agent::usage::{UsageAnswer, UsageBy, UsageRequest, UsageWindow};
 use skill_studio_core::agent::usage_compare::{build_usage_compare, CompareEvidence};
@@ -344,7 +345,7 @@ pub fn skills_answer(
     request: &SkillsRequest,
     cache: Option<&Path>,
 ) -> Result<SkillsAnswer, CoreError> {
-    if request.mismatches {
+    if request.mismatches || request.conflicts.is_some() {
         if request.query.is_some()
             || request.agent.is_some()
             || request.mode.is_some()
@@ -355,8 +356,24 @@ pub fn skills_answer(
         {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
-                "Use mismatches without list filters or sorting by uses.",
+                "Use mismatches or conflicts without list filters or sorting by uses.",
             ));
+        }
+        if let Some(skills) = &request.conflicts {
+            if request.mismatches || request.count_by.is_some() {
+                return Err(CoreError::new(
+                    ErrorCode::InvalidRequest,
+                    "Use conflicts without mismatches or count_by.",
+                ));
+            }
+            let report = skill_studio_core::ops::diagnose_conflict(
+                rt,
+                ctx,
+                &skill_studio_core::dto::DiagnoseConflictRequest {
+                    skills: skills.clone(),
+                },
+            )?;
+            return Ok(conflicting_copies(&report, &rt.scope));
         }
         let report = skill_studio_core::ops_invocation::invocation(rt, ctx, &Default::default())?;
         return Ok(configured_mismatches(
