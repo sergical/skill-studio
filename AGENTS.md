@@ -274,7 +274,9 @@ Before you write code for an issue:
    A new one needs a row there and a reason in its PR.
 3. For edits that happen at the same time, use one shared guard: read, keep
    the hash, check again before the write, and refuse on change. Do not add a guard for one case only.
-4. A rare race or a rare layout becomes a follow-up issue, not part of the PR.
+4. Do not fix a rare race or a rare layout in the PR, and do not open an issue
+   for it. Describe it in the PR description under the heading
+   "Rare cases not fixed".
 5. If the change grows past about 500 lines, or a fix needs a fix, stop and
    write a design note in the issue before you continue.
 
@@ -392,9 +394,10 @@ Before you write code for an issue:
    rounds. A change to Undo, to security or privacy, or to code that writes or
    deletes users' files gets 3. Round 2 checks only the fixes. In 64 rounds on
    28 PRs, round 3 and later found mostly rare cases and bugs in the fix before.
-   Do not fix a rare case a review finds: put them all in one follow-up issue
-   and link it in the PR. A finding still open after the last round: fix it when
-   normal use hits it, else it goes in that follow-up issue and the PR merges.
+   Do not fix a rare case a review finds, and do not open an issue for it: list
+   them all in the PR description under the heading "Rare cases not fixed". A
+   finding still open after the last round: fix it when normal use hits it, else
+   it goes under that heading and the PR merges.
    An open `blocker` means the PR does not merge; it does not go to the owner.
    A change past about 500 lines, or a fix that needs a fix, gets a design
    note first (see "Before you implement an
@@ -417,6 +420,8 @@ it here.
   extra question. Make it work, and keep Undo.
 - 2026-12-30: Homepage changes do not wait. The owner sees previews while
   they are worked on.
+- 2026-12-31: The goal is 0 open PRs, 0 open issues and a new release that is
+  tested end to end and verified to work as expected.
 
 ## Reference docs
 
