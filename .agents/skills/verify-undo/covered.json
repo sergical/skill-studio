@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "9fe9b87386577834dd89f169e7bf681f6bba0dbc",
+  "accepted_on_top_of": "9ed0a20e88301a2ed710ea64ae95e756f19bd1d9",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -40,7 +40,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "ce37d52ef0c5af80540ef3250590287b2bb38711be0c2fc140d447da91bf4d34"
+      "sha256": "ea8b417b69826a57f666fedb90a686a9abdf54b07dfa92a879d3305ba0462a58"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",

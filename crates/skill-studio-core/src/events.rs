@@ -1195,14 +1195,6 @@ pub(crate) fn with_remove_copies(
     inverse
 }
 
-/// Records created paths even when their post-write content could not be read.
-pub(crate) fn with_created_paths(
-    inverse: serde_json::Value,
-    paths: &[(PathBuf, Result<Option<Fingerprint>, crate::CoreError>)],
-) -> serde_json::Value {
-    with_path_fingerprints(inverse, "remove_copies", paths)
-}
-
 /// Reads back the `"remove_copies"` array [`with_remove_copies`] adds, or an
 /// empty list for an inverse that has none.
 pub(crate) fn parse_restore_remove_copies(inverse: &serde_json::Value) -> Vec<(PathBuf, String)> {

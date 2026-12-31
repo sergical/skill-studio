@@ -1759,16 +1759,16 @@ pub struct UpdateRequest {
     /// `Dotagents` only: an already-resolved commit for a pinned
     /// (`declared_ref`) ledger entry - the caller's own concern, not
     /// re-derived here (see `ops_update`'s module doc). The update writes it
-    /// into that entry's `ref` before running `dotagents install`.
+    /// into the staged `ref`, publishing it only with changed files.
     #[serde(default)]
     pub ref_pin: Option<String>,
     /// The folders the caller looked at before confirming this update, each
     /// with its hash then. When set, every folder the update replaces must
     /// be listed and unchanged, or the update refuses with `stale_proposal`
     /// and writes nothing: the skill's own folder, a real copy of it in an
-    /// agent's folder, and for `Dotagents` every other declared skill of the
-    /// scope, since one install rewrites them all. Absent: nothing is
-    /// compared.
+    /// agent's folder for a skills.sh copy. Only the shared folder is
+    /// replaced for dotagents. Without this list the backup still guards
+    /// against edits made while the installer runs.
     #[serde(default)]
     pub expected_folders: Option<Vec<ExpectedFolder>>,
     /// Updates a skill from a source reported for malware. Set only after the
@@ -1802,6 +1802,16 @@ pub struct UpdateOutcome {
     pub tree_hash_before: String,
     /// The tree's git tree SHA after this update.
     pub tree_hash_after: String,
+    /// A source or revision correction is undoable even with identical files.
+    #[serde(skip)]
+    pub ledger_changed: bool,
+}
+
+impl UpdateOutcome {
+    /// True when the update left both the files and dotagents record alone.
+    pub fn unchanged(&self) -> bool {
+        !self.ledger_changed && self.tree_hash_before == self.tree_hash_after
+    }
 }
 
 /// One skill's result inside an `update_all` batch.

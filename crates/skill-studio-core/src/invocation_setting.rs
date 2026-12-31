@@ -180,11 +180,12 @@ impl SettingsBeforeUpdate {
         rt: &Runtime,
         ctx: &OpContext,
         session: &MutationSession,
+        staged_folder: Option<&Path>,
     ) -> Result<(), CoreError> {
         let mut result = Ok(());
         for before in &self.0 {
             let fs = rt.ports.fs.as_ref();
-            let Ok(dir) = fs.canonicalize(&before.folder) else {
+            let Ok(dir) = fs.canonicalize(staged_folder.unwrap_or(&before.folder)) else {
                 continue;
             };
             let writes = plan_setting_writes(fs, &dir, before.policy);

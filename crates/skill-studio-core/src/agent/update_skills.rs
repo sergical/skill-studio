@@ -104,7 +104,6 @@ pub fn update(
             PackStepState::Done { event_id } => Some(event_id),
             _ => step.unchanged_by.as_ref().or(step.failed_after.as_ref()),
         };
-        // One `dotagents install` records one change for all its skills.
         ids.extend(event.filter(|id| !ids.contains(*id)).cloned());
         if let Some(change) = &step.invocation_change {
             answer
@@ -172,13 +171,6 @@ pub fn update(
     }
     if !report.moved_pins.is_empty() {
         answer.warnings.push(report.moved_pins.clone());
-    }
-    if report.others_refreshed > 0 {
-        let verb = if req.dry_run { "can" } else { "may" };
-        answer.warnings.push(format!(
-            "dotagents updates all its skills at once, so {} more {verb} change too.",
-            report.others_refreshed
-        ));
     }
     answer.skipped = skipped
         .into_iter()

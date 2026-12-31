@@ -245,10 +245,7 @@ test("Update on one row leaves the skill alone when it is edited again while the
   await expect(rowUpdateButtons(page)).toHaveCount(shown);
 });
 
-// One `dotagents install` rewrites every dotagents skill, so the check covers the others too
-// (crates/skill-studio-core/tests/pack_actions.rs,
-// `the_app_hears_which_edits_an_update_would_replace_before_it_runs`).
-test("Update on a dotagents skill asks before it replaces edits in another dotagents skill, and Cancel updates nothing", async ({
+test("Update on a dotagents skill keeps edits to its sibling without asking to overwrite them", async ({
   page,
 }) => {
   const shown = await openUpdatesFromHome(page);
@@ -270,20 +267,16 @@ test("Update on a dotagents skill asks before it replaces edits in another dotag
     )!;
     const other = skills.find((item) => item.name !== outdated.name)!;
     harness.writeSkillMd(`${other.deployments[0].path}/SKILL.md`, "my own text");
-    return { name: outdated.name, sibling: other.name };
+    return { name: outdated.name, sibling: `${other.deployments[0].path}/SKILL.md` };
   });
   const update = skillRow(page, name).getByRole("button", { name: "Update", exact: true });
 
   await update.click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText(`overwrite the local edits in ${sibling}`);
-  await expect(dialog.getByRole("button", { name: "Fork and update" })).toHaveCount(0);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(rowUpdateButtons(page)).toHaveCount(shown);
-
-  await update.click();
-  await dialog.getByRole("button", { name: "Overwrite edits" }).click();
   await expect(update).toHaveCount(0);
+  await expect(rowUpdateButtons(page)).toHaveCount(shown - 1);
+  expect(await page.evaluate((path) => window.__harness!.readSkillMd(path), sibling)).toBe(
+    "my own text",
+  );
 });
 
 test("Update all reports each copy and the reason when one of two owners fails", async ({

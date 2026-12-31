@@ -943,24 +943,18 @@ export function installMockTauri(
 
   /**
    * The folders an update of `copy` replaces, as the core's `update_replaced_folders` names them:
-   * its own, each real copy of the skill in an agent's folder of the same scope, and for
-   * dotagents every other dotagents skill of that scope, since one install rewrites them all.
+   * its own and, for skills.sh, each independent agent copy.
    */
   function replacedFolders(name: string, copy: Deployment): string[] {
     const inScope = (other: Deployment) =>
       other.scope === copy.scope && (other.project_path ?? null) === (copy.project_path ?? null);
     const folders = [copy.path];
-    if (copy.owner_kind !== "skills-sh" && copy.owner_kind !== "dotagents") return folders;
+    if (copy.owner_kind !== "skills-sh") return folders;
     for (const skill of currentSnapshot.skills) {
       for (const other of skill.deployments) {
         if (other === copy || !inScope(other) || other.is_symlink || other.plugin) continue;
         const agentCopy = skill.name === name && other.destination === "per-harness";
-        const sibling =
-          copy.owner_kind === "dotagents" &&
-          skill.name !== name &&
-          other.owner_kind === "dotagents" &&
-          other.destination === "universal";
-        if (agentCopy || sibling) folders.push(other.path);
+        if (agentCopy) folders.push(other.path);
       }
     }
     return [...new Set(folders)];
@@ -2136,8 +2130,6 @@ export function installMockTauri(
           return targets.map(() => ({ error: null, event_id: null }));
         }
         case "skill_local_edits": {
-          // As in skill_local_edits.rs: a dotagents update also replaces the edits in the other
-          // skills it rewrites, and says so.
           return z
             .array(lifecycleTarget)
             .parse(payload.targets)
@@ -2147,13 +2139,9 @@ export function installMockTauri(
               if (!copy) return { edited: false, checked: false, folders: [] };
               const folders = replacedFolders(name, copy);
               const edited = folders.filter((path) => editedOutsideApp.has(`${path}/SKILL.md`));
-              const names = edited.map((path) => path.slice(path.lastIndexOf("/") + 1)).sort();
               return {
                 edited: edited.length > 0,
                 checked: true,
-                reason: names.some((other) => other !== name)
-                  ? `dotagents updates all its skills at once, and that would overwrite the local edits in ${names.join(", ")}`
-                  : undefined,
                 folders: folders.map(checkedFolder),
               };
             });
@@ -2331,15 +2319,12 @@ export function installMockTauri(
             // react-doctor-disable-next-line react-doctor/async-await-in-loop -- refusals report in target order, as the real op does
             await progress(name);
           }
-          // One command per run, as the real updater sends: consecutive skills.sh owners of one
-          // scope share one `npx skills update`, and one `dotagents install` refreshes every
-          // dotagents owner of its scope. Stop lets the running command finish and starts no other.
+          // One installer call per consecutive run in the same scope.
           const commandFrom = (start: number, done: ReadonlySet<UpdateRun>): UpdateRun[] => {
             const first = runs[start];
             const fits = (run: UpdateRun) =>
               !done.has(run) && run.method === first.method && run.scope === first.scope;
-            if (first.method === "dotagents") return runs.slice(start).filter(fits);
-            if (first.method !== "skills-sh") return [first];
+            if (first.method !== "skills-sh" && first.method !== "dotagents") return [first];
             const command = [first];
             for (const next of runs.slice(start + 1)) {
               if (!fits(next)) break;
@@ -2356,16 +2341,12 @@ export function installMockTauri(
               continue;
             }
             // Checked again right before the command, as the core does: a copy that changed
-            // since is left out, and a dotagents install does not run at all.
+            // since is left out of the installer call.
             const planned = commandFrom(index, done);
-            const changed = planned.flatMap((run) => {
+            const refused = planned.flatMap((run) => {
               const why = changedSinceChecked(run.name, run.copy, approved);
               return why ? [{ run, why }] : [];
             });
-            const refused =
-              changed.length > 0 && run.method === "dotagents"
-                ? planned.map((member) => ({ run: member, why: changed[0].why }))
-                : changed;
             for (const { run: left, why } of refused) {
               done.add(left);
               errors[left.name] = why;

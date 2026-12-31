@@ -1379,6 +1379,7 @@ fn differs_from(
         let mut base = None;
         let changed = crate::skill_update_check::source_changed(commit, latest, || {
             if !entry.forked
+                && !entry.pin_moves
                 && entry.path.as_deref().is_some_and(|path| {
                     crate::tree_hash::tree_hash(&fs, path).is_ok_and(|hash| hash == now.tree_hash)
                 })
