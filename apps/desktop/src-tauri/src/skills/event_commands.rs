@@ -157,7 +157,7 @@ pub struct ActivityPage {
 
 /// Only the desktop launch that learned its data folder from the login
 /// shell has a second location. Explicit roots and fixture homes stay isolated.
-fn previous_root(home: &Path, data_root: &Path) -> Option<PathBuf> {
+pub(crate) fn previous_root(home: &Path, data_root: &Path) -> Option<PathBuf> {
     let previous = skill_studio_host::default_data_root(home);
     (cfg!(target_os = "macos")
         && previous != data_root

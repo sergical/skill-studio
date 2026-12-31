@@ -53,11 +53,15 @@ pub fn open_event_store_at(
     data_root: &Path,
 ) -> Result<skills::event_store::EventStore, String> {
     let db_path = skills::core_runtime::history_db_path(data_root);
-    let store = skills::event_store::EventStore::open_with_db(app_data_dir, &db_path)?;
+    let mut store = skills::event_store::EventStore::open_with_db(app_data_dir, &db_path)?;
     match store.import_legacy_events() {
         Ok(0) => {}
         Ok(imported) => eprintln!("[event_store] imported {imported} legacy event(s)"),
         Err(e) => eprintln!("[event_store] failed to import legacy events: {e}"),
+    }
+    // Finish before the first refresh or any command can maintain links.
+    if let Err(error) = skills::previous_links::import(&mut store, data_root) {
+        eprintln!("[event_store] could not read previous agent link settings: {error}");
     }
     Ok(store)
 }

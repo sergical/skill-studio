@@ -618,12 +618,28 @@ fn release_restore_claim(
 /// fingerprinted here for a live drift check produce the same hash for the
 /// same tree.
 pub fn fingerprint_path(fs: &dyn ScopeFs, path: &Path) -> Result<Option<Fingerprint>, CoreError> {
+    Ok(fingerprint_path_with(fs, path, false)?.map(|entry| entry.exact))
+}
+
+pub(crate) struct EntryHashes {
+    pub exact: Fingerprint,
+    /// Only present when excluding caches would change the hash.
+    pub installed: Option<Fingerprint>,
+}
+
+/// Only the comparison with an installed bundle can ignore cache files.
+/// Backups and Undo always fingerprint every entry.
+pub(crate) fn fingerprint_path_with(
+    fs: &dyn ScopeFs,
+    path: &Path,
+    bundle: bool,
+) -> Result<Option<EntryHashes>, CoreError> {
     let meta = match fs.symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(CoreError::io(path, e)),
     };
-    fingerprint_entry(fs, path, meta.kind).map(Some)
+    fingerprint_entry(fs, path, meta.kind, bundle).map(Some)
 }
 
 /// The fingerprint of the exact bytes a file writer will publish.
@@ -1034,26 +1050,45 @@ fn fingerprint_entry(
     fs: &dyn ScopeFs,
     path: &Path,
     kind: FileKind,
-) -> Result<Fingerprint, CoreError> {
-    let buf = match kind {
+    bundle: bool,
+) -> Result<EntryHashes, CoreError> {
+    let mut installed = None;
+    let exact = match kind {
         FileKind::Symlink => {
             let target = fs.read_link(path).map_err(|e| CoreError::io(path, e))?;
-            return Ok(link_fingerprint(&target));
+            link_fingerprint(&target)
         }
         FileKind::Dir => {
             let mut entries = fs.read_dir(path).map_err(|e| CoreError::io(path, e))?;
             entries.sort_by(|a, b| a.name.cmp(&b.name));
             let mut buf = vec![b'D'];
+            // Split the two frames at the first difference. Both describe
+            // the same read, even if a file changes during the install.
+            let mut clean = None;
             for entry in entries {
-                let child_path = path.join(&entry.name);
-                let child = fingerprint_entry(fs, &child_path, entry.kind)?;
-                add_directory_child(&mut buf, &entry.name, &child);
+                let junk = bundle
+                    && entry.name != ".git"
+                    && crate::tree_hash::is_install_junk(&entry.name, entry.kind);
+                let child =
+                    fingerprint_entry(fs, &path.join(&entry.name), entry.kind, bundle && !junk)?;
+                if clean.is_none() && (junk || child.installed.is_some()) {
+                    clean = Some(buf.clone());
+                }
+                if let (Some(frame), false) = (&mut clean, junk) {
+                    add_directory_child(
+                        frame,
+                        &entry.name,
+                        child.installed.as_ref().unwrap_or(&child.exact),
+                    );
+                }
+                add_directory_child(&mut buf, &entry.name, &child.exact);
             }
-            buf
+            installed = clean.map(|frame| Fingerprint::of_bytes(&frame));
+            Fingerprint::of_bytes(&buf)
         }
         FileKind::File => {
             let mut file = fs.open_file(path).map_err(|e| CoreError::io(path, e))?;
-            return fingerprint_file(&mut file.reader, file.len, path);
+            fingerprint_file(&mut file.reader, file.len, path)?
         }
         FileKind::Other => {
             return Err(CoreError::new(
@@ -1063,7 +1098,7 @@ fn fingerprint_entry(
             .at(path))
         }
     };
-    Ok(Fingerprint::of_bytes(&buf))
+    Ok(EntryHashes { exact, installed })
 }
 
 /// Builds the `restore_backup` inverse payload PR5's writer records:

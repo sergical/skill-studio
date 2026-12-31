@@ -117,6 +117,11 @@ CREATE TABLE IF NOT EXISTS expired_backups (
     target TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS imported_link_roots (
+    source    TEXT NOT NULL,
+    root_path TEXT NOT NULL,
+    PRIMARY KEY (source, root_path)
+);
 CREATE TABLE IF NOT EXISTS materialized_roots (
     root_path   TEXT PRIMARY KEY,
     harness     TEXT NOT NULL,
@@ -1390,15 +1395,21 @@ impl HistoryStore for SqliteHistoryStore {
         paths: &[PathBuf],
     ) -> Result<BackupManifest, CoreError> {
         let mut total: u64 = 0;
+        let mut largest = (0, Path::new(""));
         for path in paths {
-            total = total.saturating_add(
-                backup_size(self.fs.as_ref(), path).map_err(|e| CoreError::io(path, e))?,
-            );
+            let size = backup_size(self.fs.as_ref(), path).map_err(|e| CoreError::io(path, e))?;
+            total = total.saturating_add(size);
+            if size > largest.0 {
+                largest = (size, path);
+            }
         }
         if total > MAX_BACKUP_BYTES {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
-                "Backup exceeds the 64 MiB limit; write refused before changing the target.",
+                format!(
+                    "Backup exceeds the 64 MiB limit. The largest item is {}. Nothing changed.",
+                    largest.1.display()
+                ),
             ));
         }
         self.managed_backup_dir(id, &format!("backups/{}", id.0))?;

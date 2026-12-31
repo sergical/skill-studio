@@ -58,6 +58,7 @@ Each public function in `crates/skill-studio-core/src/ops.rs` and the files whos
 | `scan_for_usage`                    | none      | none     | none                                                    | `skill-studio-host/src/agent_reads.rs`, `skill-studio-host/src/review.rs`, `skill-studio-host/src/usage_report.rs`                                                                                                                                                      |
 | `scan_for_usage_counts`             | `main.rs` | `lib.rs` | none                                                    | `skill-studio-host/src/agent_report_reads.rs`                                                                                                                                                                                                                           |
 | `skill_content_hash`                | none      | none     | `skills/core_content_hash.rs`                           | `skill-studio-core/src/ops_independent_copy.rs`, `skill-studio-core/src/ops_install.rs`, `skill-studio-core/src/ops_update.rs`                                                                                                                                          |
+| `skills_folders`                    | none      | none     | `skills/previous_links.rs`                              | `skill-studio-core/src/agent/agent_writes.rs`, `skill-studio-core/src/ops_agent_switch.rs`                                                                                                                                                                              |
 | `split`                             | `main.rs` | none     | `skills/skill_split.rs`                                 | none                                                                                                                                                                                                                                                                    |
 | `sweep_quarantine`                  | `main.rs` | `lib.rs` | `skills/skill_refresh.rs`                               | none                                                                                                                                                                                                                                                                    |
 | `undo_effects`                      | `main.rs` | none     | none                                                    | none                                                                                                                                                                                                                                                                    |
@@ -150,6 +151,10 @@ erDiagram
         TEXT backup_dir
         TEXT target
     }
+    imported_link_roots {
+        TEXT source PK
+        TEXT root_path PK
+    }
     materialized_disabled {
         TEXT root_path PK
         TEXT skill PK
@@ -198,6 +203,13 @@ erDiagram
 | `backup_dir` | TEXT | yes      |         |
 | `target`     | TEXT | yes      |         |
 
+`imported_link_roots`
+
+| Column      | Type | Required | Key     |
+| ----------- | ---- | -------- | ------- |
+| `source`    | TEXT | yes      | primary |
+| `root_path` | TEXT | yes      | primary |
+
 `materialized_disabled`
 
 | Column      | Type | Required | Key     |
@@ -222,7 +234,7 @@ Each `EventKind` (`crates/skill-studio-core/src/events.rs`): the name stored in 
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `install`                     | Skill installed.                                                                                                          | `crates/skill-studio-core/src/ops_fork.rs`, `crates/skill-studio-core/src/ops_install.rs`, `crates/skill-studio-core/src/ops_update.rs`, `crates/skill-studio-core/src/pack_restore.rs`                                                                                                                                                            |
 | `remove`                      | Skill removed.                                                                                                            | `crates/skill-studio-core/src/dotagents_saved_entries.rs`, `crates/skill-studio-core/src/ops.rs`, `crates/skill-studio-core/src/ops/previous_history.rs`, `crates/skill-studio-core/src/ops_discard.rs`, `crates/skill-studio-core/src/ops_install.rs`, `crates/skill-studio-core/src/ops_remove.rs`, `crates/skill-studio-core/src/ops_update.rs` |
-| `update`                      | Skill updated from its source.                                                                                            | `crates/skill-studio-core/src/ops.rs`, `crates/skill-studio-core/src/ops_fork.rs`, `crates/skill-studio-core/src/ops_update.rs`                                                                                                                                                                                                                    |
+| `update`                      | Skill updated from its source.                                                                                            | `crates/skill-studio-core/src/ops.rs`, `crates/skill-studio-core/src/ops_fork.rs`, `crates/skill-studio-core/src/ops_update.rs`, `crates/skill-studio-core/src/pack_action.rs`                                                                                                                                                                     |
 | `park`                        | Universal skill moved to the parked root.                                                                                 | `apps/cli/src/main.rs`, `crates/skill-studio-core/src/agent/writes.rs`, `crates/skill-studio-core/src/ops.rs`, `crates/skill-studio-core/src/ops_install.rs`, `crates/skill-studio-core/src/ops_undo_move.rs`                                                                                                                                      |
 | `unpark`                      | Parked skill moved back.                                                                                                  | `crates/skill-studio-core/src/ops.rs`, `crates/skill-studio-core/src/ops_undo_move.rs`                                                                                                                                                                                                                                                             |
 | `harness_disable`             | Native harness disable written (older builds; kept so old journals load).                                                 | none                                                                                                                                                                                                                                                                                                                                               |
