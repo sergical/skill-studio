@@ -388,6 +388,8 @@ export async function removeSkills(targets: LifecycleTarget[]): Promise<BulkTarg
   return callCommand("remove_skills", { targets });
 }
 
+type DesktopUpdateOutcome = (UpdateOutcome & { already_current?: boolean }) | { updated: string[] };
+
 /**
  * Update one lifecycle owner. `approvedFolders` are the folders the edit check before this update
  * reported (`recordCheckedFolders`): the backend refuses a folder that is not among them or that
@@ -397,8 +399,8 @@ export async function updateSkill(
   target: LifecycleTarget,
   approvedFolders: ExpectedFolder[],
   allowReportedSource = false,
-): Promise<{ success: true; outcome: UpdateOutcome; alreadyCurrent: boolean }> {
-  const outcome = await callCommand<UpdateOutcome & { already_current?: boolean }>("update_skill", {
+): Promise<{ success: true; outcome: DesktopUpdateOutcome; alreadyCurrent: boolean }> {
+  const outcome = await callCommand<DesktopUpdateOutcome>("update_skill", {
     target,
     approvedFolders,
     allowReportedSource,
@@ -406,7 +408,10 @@ export async function updateSkill(
   return {
     success: true,
     outcome,
-    alreadyCurrent: outcome.already_current ?? outcome.tree_hash_before === outcome.tree_hash_after,
+    alreadyCurrent:
+      "updated" in outcome
+        ? outcome.updated.length === 0
+        : (outcome.already_current ?? outcome.tree_hash_before === outcome.tree_hash_after),
   };
 }
 
