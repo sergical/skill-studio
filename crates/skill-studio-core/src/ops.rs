@@ -7379,8 +7379,7 @@ fn restore_event_body(
     }
 
     let mut session = if let Some(active) = current {
-        previous_history::check_previous(active, hold.store.as_ref(), &req.event_id)?;
-        crate::ports::MutationSession::begin_previous_history(rt, ctx, hold)?
+        previous_history::begin_recovery(rt, ctx, active, hold, &req.event_id)?
     } else {
         crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?
     };

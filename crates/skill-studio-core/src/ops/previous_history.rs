@@ -8,10 +8,13 @@ use crate::events::{
 use crate::identity::{
     EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName, UNIVERSAL_ROOT_RELATIVE,
 };
-use crate::ports::{acquire_exclusive, FileKind, HistoryAccess, HistoryStore, OpContext, Runtime};
+use crate::ports::{
+    acquire_exclusive, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, Runtime,
+    WriteHold,
+};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const NEWER: &str = "This skill has a newer change.";
 const READ_ONLY: &str = "This older change is read-only.";
@@ -471,6 +474,21 @@ fn file_inverse(
     Ok(super::changed_since(&mut live, edit)?.is_none())
 }
 
+fn original_agent_link(
+    rt: &Runtime,
+    roots: &[(RootScope, RootKind, PathBuf)],
+    row: &EventRecord,
+    link: &Path,
+) -> bool {
+    link.file_name().and_then(|s| s.to_str()) == Some(row.skill.0.as_str())
+        && roots.iter().any(|(scope, kind, dir)| {
+            *scope == RootScope::Global && Some(dir.as_path()) == link.parent()
+                && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if Some(id) == row.harness.as_ref())
+        })
+        && original_parent(rt, link)
+        && !super::plugin_owns_path(rt, link)
+}
+
 // Link repairs save the link itself, not a copy of the skill. Never revive a
 // dangling link that would now give an agent access to a different copy.
 fn link_repair_matches(
@@ -482,10 +500,9 @@ fn link_repair_matches(
 ) -> bool {
     use crate::ops_materialize::{is_absent, read_link_entry, repair_inverse};
 
-    let (Some(saved), Some(inverse), Some(agent), Some(link)) = (
+    let (Some(saved), Some(inverse), Some(link)) = (
         &origin.inverse,
         &row.inverse,
-        &origin.harness,
         origin.payload["link"].as_str().map(Path::new),
     ) else {
         return false;
@@ -498,13 +515,7 @@ fn link_repair_matches(
     if [origin, row].iter().any(|event| {
         event.backup_dir.is_some() || event.project_path.is_some() || event.scope.is_some()
     }) || row.harness != origin.harness
-        || link.file_name().and_then(|s| s.to_str()) != Some(name)
-        || !roots.iter().any(|(scope, kind, dir)| {
-            *scope == RootScope::Global && dir == root
-                && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if id == agent)
-        })
-        || !original_parent(rt, link)
-        || super::plugin_owns_path(rt, link)
+        || !original_agent_link(rt, &roots, row, link)
         // Converted folders have a second source of truth for link choices.
         || !matches!(previous.converted_root(root), Ok(None))
         || !matches!(current.converted_root(root), Ok(None))
@@ -788,6 +799,28 @@ pub struct PreviousHistory {
     review_dates: Option<crate::review::ReviewStore>,
 }
 
+impl PreviousHistory {
+    // newer_change already read through this row. A crash can release
+    // the claim before the interrupted Undo has finished.
+    fn copy_retry(&self, row: &EventRecord) -> Option<&EventRecord> {
+        if row.kind() != Some(EventKind::MakeIndependentCopy) {
+            return None;
+        }
+        self.previous
+            .iter()
+            .map(|(event, _)| event)
+            .take_while(|event| event.id != row.id)
+            .find(|event| {
+                event.kind() == Some(EventKind::Restore)
+                    && matches!(
+                        event.status,
+                        EventStatus::Pending | EventStatus::Interrupted
+                    )
+                    && event.payload["target_event"] == row.id.0
+            })
+    }
+}
+
 /// Activity and the writer ask the same question, independent of the page
 /// size or skill filter. An unfinished attempt to undo this very change is
 /// recoverable by the next request, even while its claim is still held.
@@ -850,6 +883,28 @@ pub fn previous_history_refusal(
     };
     if origin.status != EventStatus::Done || origin.skill != row.skill {
         return Ok(Some(READ_ONLY));
+    }
+    if row.kind() == Some(EventKind::MakeIndependentCopy) {
+        if let Some(reason) = newer_change(history, previous, current, row, None)? {
+            return Ok(Some(reason));
+        }
+        let verified = row.payload["deployment_path"].as_str().is_some_and(|path| {
+            original_agent_link(rt, &super::skills_folders(rt), row, Path::new(path))
+        }) && current.is_some_and(|active| {
+            matches!(
+                crate::ops_independent_copy::previous_copy_matches(
+                    rt,
+                    previous,
+                    active,
+                    row,
+                    history.copy_retry(row)
+                ),
+                Ok(true)
+            )
+        });
+        return Ok((!verified).then_some(
+            "The independent copy, shared skill or agent link settings could not be verified.",
+        ));
     }
     if matches!(
         origin.kind(),
@@ -1086,11 +1141,14 @@ pub fn restore_previous_history(
     })
 }
 
-pub(super) fn check_previous(
+pub(super) fn begin_recovery(
+    rt: &Runtime,
+    ctx: &OpContext,
     current: &Runtime,
-    previous: &dyn HistoryStore,
+    hold: WriteHold,
     id: &EventId,
-) -> Result<(), CoreError> {
+) -> Result<MutationSession, CoreError> {
+    let previous = hold.store.as_ref();
     let active = current
         .ports
         .history
@@ -1114,16 +1172,27 @@ pub(super) fn check_previous(
     let row = previous
         .get(id)?
         .ok_or_else(|| CoreError::missing_event(&id.0))?;
-    if let Some(reason) = previous_history_refusal(
-        current,
-        &mut PreviousHistory::default(),
-        previous,
-        Some(active.as_ref()),
-        &row,
-    )? {
+    let mut history = PreviousHistory::default();
+    if let Some(reason) =
+        previous_history_refusal(current, &mut history, previous, Some(active.as_ref()), &row)?
+    {
         return Err(CoreError::new(ErrorCode::Unsupported, reason));
     }
-    Ok(())
+    let mut session = MutationSession::begin_previous_history(rt, ctx, hold)?;
+    // Normal startup recovers every copy in its store. An inactive
+    // history may only finish the specific Undo verified above.
+    if let Some(retry) = history.copy_retry(&row) {
+        ctx.checkpoint()?;
+        if !crate::ops_independent_copy::recover_undo(
+            rt,
+            &session.guard,
+            session.store.as_mut(),
+            retry,
+        )? {
+            return Err(CoreError::new(ErrorCode::DriftConflict, READ_ONLY));
+        }
+    }
+    Ok(session)
 }
 
 /// A retry must belong to this change. Repairs also require proof that
