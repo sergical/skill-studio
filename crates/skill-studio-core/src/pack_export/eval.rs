@@ -12,11 +12,14 @@ use super::{
 use crate::error::CoreError;
 use crate::frontmatter::{is_valid_skill_name, parse_frontmatter};
 use crate::ports::{DirHandle, FileKind, ScopeFs};
+use crate::skill_evals::{skill_md_digest, CaseScore, SavedScore};
 use crate::yaml;
 
 /// What was included in the local plugin and what the author should check.
 #[derive(Default)]
 pub struct Preparation {
+    /// The skill's name from its frontmatter.
+    pub skill: String,
     /// Markdown case folders.
     pub cases: Vec<String>,
     /// Additional files copied relative to the skill.
@@ -92,6 +95,103 @@ pub fn prepare(
     Ok(plan.report)
 }
 
+/// Results found in a prepared plugin folder.
+pub struct Finished {
+    /// The skill that was compared.
+    pub skill: String,
+    /// Complete comparisons, ready to save.
+    pub scores: Vec<SavedScore>,
+    /// Result folders left out, each with the reason.
+    pub left_out: Vec<(String, &'static str)>,
+}
+
+/// Read the results `claude plugin eval` wrote into a folder [`prepare`] made.
+pub fn finished(fs: &dyn ScopeFs, comparison: &Path) -> Result<Finished, CoreError> {
+    let (root, folder) = plain_dir(fs, comparison)?;
+    let unprepared = || refuse(comparison, "give a folder made with eval --prepare");
+    let skills = folder.open_dir("skills").map_err(|_| unprepared())?;
+    let entries = skills.entries().map_err(|e| CoreError::io(&root, e))?;
+    let [entry] = entries.as_slice() else {
+        return Err(unprepared());
+    };
+    let skill = entry.name.clone();
+    if !is_valid_skill_name(&skill) {
+        return Err(unprepared());
+    }
+    let (text, _) = skills
+        .open_dir(&skill)
+        .and_then(|dir| dir.read_file("SKILL.md", MAX_FILE_BYTES))
+        .map_err(|_| unprepared())?;
+    let digest = skill_md_digest(&text);
+    let results = root.join("evals/results");
+    let mut folders: Vec<String> = match folder
+        .open_dir("evals")
+        .and_then(|evals| evals.open_dir("results"))
+        .and_then(|dir| dir.entries())
+    {
+        Ok(entries) => entries
+            .into_iter()
+            .filter(|entry| entry.kind == FileKind::Dir)
+            .map(|entry| entry.name)
+            .collect(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(CoreError::io(&results, e)),
+    };
+    if folders.is_empty() {
+        return Err(refuse(
+            comparison,
+            "no results yet, run the commands eval --prepare printed first",
+        ));
+    }
+    folders.sort();
+    let mut found = Finished {
+        skill,
+        scores: Vec::new(),
+        left_out: Vec::new(),
+    };
+    for name in folders {
+        match scores::read(fs, &results.join(&name).join("aggregate-result.json")) {
+            Ok(summary) => match complete(summary, &digest) {
+                Ok(score) => found.scores.push(score),
+                Err(reason) => found.left_out.push((name, reason)),
+            },
+            Err(_) => found.left_out.push((name, "no readable result")),
+        }
+    }
+    Ok(found)
+}
+
+/// Only a comparison with both scores for every case is worth keeping.
+fn complete(summary: scores::Summary, digest: &str) -> Result<SavedScore, &'static str> {
+    if summary.partial {
+        return Err("partial report");
+    }
+    let run = summary.run;
+    let cases = summary
+        .cases
+        .iter()
+        .map(|case| {
+            let reason = case.warnings.first().copied();
+            case.with_skill
+                .zip(case.without_skill)
+                .map(|(with_skill, without_skill)| CaseScore {
+                    with_skill,
+                    without_skill,
+                })
+                .ok_or(reason.unwrap_or("missing score"))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(SavedScore {
+        model: run.model.ok_or("no model name in the result")?,
+        judge_model: run.judge_model,
+        ran_at: run.started_at.ok_or("no start time in the result")?,
+        skill_md_sha256: digest.to_owned(),
+        runs: run.runs,
+        estimated_cost_usd: summary.estimated_cost_usd,
+        cases,
+    })
+}
+
 fn plain_dir(fs: &dyn ScopeFs, path: &Path) -> Result<(PathBuf, Box<dyn DirHandle>), CoreError> {
     let absolute = std::path::absolute(path).map_err(|e| CoreError::io(path, e))?;
     // macOS exposes its system temporary folders through these aliases.
@@ -154,6 +254,7 @@ impl Plan {
             .and_then(|f| f.name.as_deref())
             .filter(|s| is_valid_skill_name(s))
             .ok_or_else(|| refuse(path, "give the skill a valid name in its frontmatter"))?;
+        name.clone_into(&mut self.report.skill);
         let into = Path::new("skills").join(name);
         let mut paths = references(text);
         paths.extend(resources.iter().map(String::as_str));

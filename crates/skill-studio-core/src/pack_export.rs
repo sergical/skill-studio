@@ -26,7 +26,7 @@ use crate::ops::{OpStatus, Operation, Outcome};
 use crate::ports::{DirHandle, FileKind, OpContext, Runtime, ScopeFs};
 
 /// Largest single file the export copies.
-const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Most files, and most bytes, one export copies, so a huge or looping
 /// skill folder fails instead of filling memory.

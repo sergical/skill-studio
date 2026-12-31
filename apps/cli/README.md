@@ -50,7 +50,7 @@ DTO schemas.
 ## Prepare a local skill comparison
 
 ```sh
-skill-studio eval ./draft --prepare ./comparison --model opus,sonnet --runs 2
+skill-studio eval ./draft --prepare ./comparison --model opus,sonnet --runs 2 --max-cost-usd 5
 ```
 
 This creates a [Claude Code plugin](https://code.claude.com/docs/en/plugin-evals)
@@ -58,6 +58,15 @@ in a new folder outside both inputs. It starts no runs, sends nothing and
 needs no Claude installation. Three cases in this example would mean 12 runs
 with the skill and 12 without, before grading. Model names describe the plan
 only. Add `--json` to save the plan from stdout.
+
+It then prints one `claude plugin eval` command per model, a rough cost and
+the cap for each. You run the commands yourself. They use your Claude plan or
+API credit, and send the skill and its cases to the model. `--max-cost-usd` is
+required and split evenly over the models. Claude Code checks it before each
+run, so the last run can pass it. The cost is a guess from two other
+comparisons until this skill has saved scores for every model. `--judge-model`
+picks the model that grades (`haiku` by default). If a case needs a tool such
+as Bash, add `--allow-tools` to the printed command.
 
 Each case needs `evals/<case>/prompt.md` and at least one `graders/*.md`
 with a grader type in its frontmatter. Use `--cases ./my-cases` instead of
@@ -75,6 +84,26 @@ paths with spaces. A missing explicit file stops preparation.
 
 Keep credentials out of the input files. Check the copy before using it
 elsewhere. Delete the new folder to discard the comparison.
+
+## Save the scores of a comparison
+
+After you ran the printed commands:
+
+```sh
+skill-studio eval --save ./comparison
+skill-studio show draft
+```
+
+`--save` reads the results in the comparison folder and keeps the complete
+ones in `~/.agents/skill-evals.json`: the model, the judge, the date, the
+cost, a score with and without the skill for each case, and a fingerprint of
+the SKILL.md that was compared. It keeps no prompts, answers or case names,
+starts no runs and sends nothing. Partial or failed results are left out, with
+the reason. Saving the same result twice changes nothing. The newest 50 results
+of each skill stay; delete the file to clear them all.
+
+`show` and the MCP tool `skill` list the newest score per model, as the
+average over the cases. They say when SKILL.md has changed since.
 
 ## Read local comparison scores
 
