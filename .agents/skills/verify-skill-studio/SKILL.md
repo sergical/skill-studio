@@ -124,6 +124,8 @@ proof.
 - `tools/random-ops.py --cli <built CLI>` - random add, update, park, remove and
   undo with the real `npx skills`; fails when a folder the user made changes
   or Undo leaves a file behind. Run it after a change to any write.
+  Put a real Node's `bin` folder first on `PATH`: a version manager's `node`
+  launcher downloads Node into the throwaway home, and the run fails over it.
 - `scripts/serve_pack.py` - the pack server `launch` starts; it reuses
   `tools/perf-writes.py`, so the benchmark and this skill serve the same pack.
 
