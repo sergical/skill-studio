@@ -1694,6 +1694,7 @@ fn scan_one_target(
         match timed_read_root_entries(sc, &target.path, reserved) {
             Ok(names) => process_entries(
                 &EntryContext {
+                    rt: sc.rt,
                     fs: sc.fs,
                     ctx: sc.ctx,
                     clock: sc.rt.ports.clock.as_ref(),
@@ -1761,6 +1762,7 @@ fn scan_move_aside_dir(
     if let Ok(names) = timed_read_root_entries(sc, &move_aside_dir, None) {
         process_entries(
             &EntryContext {
+                rt: sc.rt,
                 fs: sc.fs,
                 ctx: sc.ctx,
                 clock: sc.rt.ports.clock.as_ref(),
@@ -2002,6 +2004,7 @@ fn read_root_entries(
 /// Everything [`process_entries`] needs that stays the same across every
 /// entry in one call: which root, which reader, which sources of truth.
 struct EntryContext<'a> {
+    rt: &'a Runtime,
     fs: &'a dyn ScopeFs,
     ctx: &'a OpContext,
     clock: &'a dyn Clock,
@@ -2387,6 +2390,7 @@ fn process_entries(
         let studio_disabled = cx.forced_disabled_by == Some(DisabledBy::StudioMoved);
 
         let (owner_kind, owner_id) = classify_owner(&OwnerClassifyContext {
+            rt: cx.rt,
             fs: cx.fs,
             home: cx.home,
             kind: &cx.target.kind,
@@ -2397,6 +2401,7 @@ fn process_entries(
             skill_dir: &skill_dir,
             destination,
             is_link,
+            whole_dir_link: cx.whole_dir_link,
             link_target: link_target.as_deref(),
             id: &id,
             content_fingerprint: content_fingerprint.as_ref(),
@@ -3462,6 +3467,7 @@ fn path_is_under_universal_skills(path: &Path) -> bool {
 /// its freshly derived id, and its freshly computed content fingerprint),
 /// not just the root it was found in.
 struct OwnerClassifyContext<'a> {
+    rt: &'a Runtime,
     fs: &'a dyn ScopeFs,
     /// Scope home, for the fork registry's default path
     /// (`<home>/.agents/skills/<name>`).
@@ -3477,6 +3483,8 @@ struct OwnerClassifyContext<'a> {
     /// whole-directory link (whose entries are canonical directories one
     /// level down).
     is_link: bool,
+    /// True when the root itself is a link to another folder.
+    whole_dir_link: bool,
     /// Where a per-skill symlink points, when it is one. A link into the
     /// universal root makes the owner ambiguous - see `classify_owner`.
     link_target: Option<&'a Path>,
@@ -3501,12 +3509,13 @@ struct OwnerClassifyContext<'a> {
 /// `agents.toml` row) > `SkillsSh` > `Fork` (known only from the note in its
 /// folder) > `InRepo` (a `.git` ancestor) > `Manual`.
 ///
-/// The dotagents and skills.sh ledgers only ever apply to a deployment
-/// rooted directly in the universal or parked root: a per-harness
-/// deployment, or a linked one whose root isn't itself universal, falls
-/// straight to `InRepo`/`Manual` here and is corrected afterward by
-/// [`propagate_verified_linked_owners`] once its canonical counterpart's
-/// owner is known.
+/// The dotagents and skills.sh ledgers apply to a deployment rooted directly
+/// in the universal or parked root, and to the one copy that skills.sh put
+/// in a single agent's own folder ([`skills_sh_installed_for_one_agent`]).
+/// Any other per-harness deployment, or a linked one whose root isn't itself
+/// universal, falls straight to `InRepo`/`Manual` here and is corrected
+/// afterward by [`propagate_verified_linked_owners`] once its canonical
+/// counterpart's owner is known.
 fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<OwnerId>) {
     if matches!(cx.kind, RootKind::PluginCache(_)) {
         return (LifecycleOwnerKind::Plugin, None);
@@ -3596,7 +3605,11 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
         _ => false,
     };
     if !root_is_universal {
-        return if cx.in_git_repo {
+        return if skills_sh_installed_for_one_agent(cx) {
+            let project = project_label(cx.scope);
+            let owner = owner_id(scope_label(cx.scope), project.as_deref(), cx.skill_name);
+            (LifecycleOwnerKind::SkillsSh, Some(owner))
+        } else if cx.in_git_repo {
             (LifecycleOwnerKind::InRepo, None)
         } else {
             (LifecycleOwnerKind::Manual, None)
@@ -3613,8 +3626,7 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
         unreachable!("scan_inner populates a ledger for every scope it classifies")
     };
 
-    let skills_sh_entry = lock_file::is_skill_installed(&ledger.lock, cx.skill_name)
-        || ledger.project_lock.contains_key(cx.skill_name);
+    let skills_sh_entry = has_skills_sh_row(ledger, cx.skill_name);
     // `dotagents sync` adopts any undeclared folder in the universal root as
     // a `path:` row - a local folder with no upstream. That row must not
     // outrank (or make ambiguous) a ledger that does have an upstream for
@@ -3681,6 +3693,48 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
     } else {
         (LifecycleOwnerKind::Manual, None)
     }
+}
+
+/// Whether this is the copy that `npx skills add --agent claude-code` made:
+/// for an agent that does not read the shared folder, the CLI writes only
+/// that agent's folder and the lock row, and its `remove` and `update` act on
+/// that folder. It must be the skill's only copy in the scope. The row of a
+/// shared copy, live or parked, belongs to that one, and the row of a split
+/// skill speaks for a copy in each agent's folder.
+fn skills_sh_installed_for_one_agent(cx: &OwnerClassifyContext) -> bool {
+    let Some(ledger) = cx.scope_ledgers.get(cx.scope) else {
+        return false;
+    };
+    if !matches!(cx.kind, RootKind::Harness(_))
+        || cx.is_link
+        || cx.whole_dir_link
+        || !has_skills_sh_row(ledger, cx.skill_name)
+        || ledger.dotagents.iter().any(|d| d.name == cx.skill_name)
+    {
+        return false;
+    }
+    let name = SkillName(cx.skill_name.to_string());
+    let the_cli_removes_it =
+        crate::skills_cli_agents::cli_removal_targets(cx.home, cx.scope, cx.skill_name)
+            .into_iter()
+            .any(|path| {
+                crate::ops_remove::cli_folder(&cx.rt.scope, cx.scope, path) == cx.skill_dir
+            });
+    the_cli_removes_it
+        && crate::ops_update::has_no_shared_copy(cx.rt, &name, cx.scope)
+        && !crate::ops_update::is_parked(cx.rt, &name, cx.scope)
+        && !harness_own_skill_roots(cx.rt, cx.scope)
+            .into_iter()
+            .map(|root| root.join(cx.skill_name))
+            .any(|other| {
+                other != cx.skill_dir
+                    && (cx.fs.symlink_metadata(&other))
+                        .is_ok_and(|facts| facts.kind == FileKind::Dir)
+            })
+}
+
+fn has_skills_sh_row(ledger: &ownership::ScopeLedgers, name: &str) -> bool {
+    lock_file::is_skill_installed(&ledger.lock, name) || ledger.project_lock.contains_key(name)
 }
 
 pub(crate) fn scope_label(scope: &RootScope) -> &'static str {
@@ -5116,6 +5170,12 @@ impl crate::skill_update_check::PluginManifestLookup for OwnersHaveNoPlugins {
 fn update_owner(deployment: &DeploymentDto) -> (SourceKind, Option<OwnerId>) {
     match (deployment.owner_kind, &deployment.owner_id) {
         (LifecycleOwnerKind::Copy, Some(owner)) => (SourceKind::SkillsSh, Some(owner.clone())),
+        // Update writes only the shared copy, so it has no owner to offer here.
+        (LifecycleOwnerKind::SkillsSh, _)
+            if matches!(deployment.root.kind, RootKind::Harness(_)) =>
+        {
+            (SourceKind::SkillsSh, None)
+        }
         _ => (deployment.source_kind, deployment.owner_id.clone()),
     }
 }
@@ -5444,6 +5504,10 @@ pub(crate) fn desktop_repair_apply_modes(deployment: &DeploymentDto) -> Vec<Repa
         return vec![];
     }
     match deployment.owner_kind {
+        // The one copy skills.sh put in an agent's own folder cannot be forked.
+        LifecycleOwnerKind::SkillsSh if matches!(deployment.root.kind, RootKind::Harness(_)) => {
+            vec![RepairApplyMode::ApplyFix]
+        }
         LifecycleOwnerKind::SkillsSh | LifecycleOwnerKind::Dotagents => {
             if matches!(deployment.root.scope, RootScope::Global)
                 && deployment.destination == SkillDestination::Universal

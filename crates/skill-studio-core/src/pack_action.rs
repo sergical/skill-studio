@@ -18,7 +18,7 @@ use crate::dto::{
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::identity::{
-    AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillDestination,
+    AgentId, DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillDestination,
     SkillName,
 };
 use crate::install_targets::UNIVERSAL_TARGET;
@@ -1115,7 +1115,7 @@ pub(crate) fn removal_plan(
                     "comes from the npm package {}; remove the package, then run npx skills sync",
                     pack.source
                 )),
-                (_, None) => Some("no copy in .agents/skills to remove".to_string()),
+                (_, None) => Some("no installed copy to remove".to_string()),
                 (_, Some(_)) => edited_reason(skill),
             };
             if skip.is_none() {
@@ -1262,7 +1262,17 @@ pub fn pack_switch_source(
                 }
                 let skip = match pack.kind {
                     _ if skill.forked => Some("a local fork; un-fork it before moving it with the pack".into()),
-                    PackKind::SkillsSh if removable(&inventory, skill).is_none() => {
+                    // The move goes through Update, which writes only the shared copy.
+                    PackKind::SkillsSh
+                        if removable(&inventory, skill).is_none()
+                            || cannot_update_reason(
+                                rt,
+                                InstallMethod::SkillsSh,
+                                &skill.name,
+                                &skill.scope,
+                            )
+                            .is_some() =>
+                    {
                         Some("no copy in .agents/skills to switch".to_string())
                     }
                     PackKind::SkillsSh => edited_reason(skill).or_else(|| {
@@ -1402,9 +1412,10 @@ fn removable(inventory: &Inventory, skill: &PackSkill) -> Option<DeploymentId> {
         .flat_map(|found| &found.deployments)
         .find(|d| {
             d.root.scope == skill.scope
-                && d.root.kind == RootKind::Universal
-                && d.backing == BackingRelationship::Canonical
-                && d.owner_kind.is_mutable()
+                && d.removable()
+                // A copy that Skill Studio put in an agent's folder is not the pack's.
+                && (d.root.kind == RootKind::Universal
+                    || d.owner_kind == LifecycleOwnerKind::SkillsSh)
         })
         .map(|d| d.id.clone())
 }

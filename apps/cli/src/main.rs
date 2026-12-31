@@ -3132,11 +3132,7 @@ impl TargetKind<'_> {
             TargetKind::Park => skill.park_candidates(true),
             TargetKind::TurnOff(agent) => copies_to_switch(rt, skill, agent, true),
             TargetKind::TurnOn(agent) => copies_to_switch(rt, skill, agent, false),
-            TargetKind::Remove => skill
-                .deployments
-                .iter()
-                .filter(|copy| copy.removable())
-                .collect(),
+            TargetKind::Remove => skill.remove_candidates(),
             TargetKind::Unpark => skill
                 .deployments
                 .iter()

@@ -299,6 +299,21 @@ export function lifecycleTargetForDeployment(deployment: Deployment): LifecycleT
   return { deployment_id: deployment.id };
 }
 
+/**
+ * Whether the backend removes this copy (`check_removable` in `skill-studio-core`): a managed
+ * Universal folder, or a copy that skills.sh or Skill Studio put in one agent's own folder. A
+ * split copy that still follows a skills.sh skill has that skill's owner id, and stays.
+ */
+export function isRemovableCopy(deployment: Deployment): boolean {
+  if (deployment.mutability !== "mutable") return false;
+  if (deployment.destination === "universal") return deployment.backing.kind === "canonical";
+  return (
+    deployment.backing.kind === "independent" &&
+    (deployment.owner_kind === "skills-sh" ||
+      (deployment.owner_kind === "copy" && deployment.owner_id == null))
+  );
+}
+
 function deploymentsInScope(
   skill: Pick<SkillLifecycleView, "deployments">,
   scope: "global" | "project",
@@ -368,8 +383,11 @@ export function lifecycleTargetForSkill(
     (deployment) =>
       deployment.backing.kind === "canonical" && deployment.destination === "universal",
   );
-  if (canonicalDeployments.length === 1) {
-    return lifecycleTargetForDeployment(canonicalDeployments[0]);
+  // Without a shared copy, the one copy in an agent's own folder is the install.
+  const installed =
+    canonicalDeployments.length > 0 ? canonicalDeployments : deployments.filter(isRemovableCopy);
+  if (installed.length === 1) {
+    return lifecycleTargetForDeployment(installed[0]);
   }
   if (skill.deployments.length === 0 && skill.source_kind === "skills-sh" && scope === "global") {
     return { owner_id: `owner:v1/global/${skill.name}` };
@@ -1216,18 +1234,15 @@ export function skillRemovalPreview(
   };
 }
 
-/**
- * Preview one selected copy. The backend removes only a Universal folder that
- * holds its own bytes, so any other copy has no Remove.
- */
+/** Preview one selected copy. A copy the backend does not remove has no Remove. */
 export function skillDeploymentRemovalAvailability(
   skill: SkillLifecycleView,
   deployment: Deployment,
 ): SkillRemovalAvailability {
-  if (deployment.destination !== "universal" || deployment.backing.kind !== "canonical") {
+  if (!isRemovableCopy(deployment)) {
     return {
       available: false,
-      reason: `Skill Studio can only remove a Universal folder. Use Reveal in Finder and delete ${deployment.path} yourself.`,
+      reason: `Skill Studio does not delete this copy. Use Reveal in Finder and delete ${deployment.path} yourself.`,
     };
   }
   const linkedDeployments = linksRemovedWith(skill, deployment);

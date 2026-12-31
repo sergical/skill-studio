@@ -136,6 +136,14 @@ a real folder with Copy. The shared copy in `.agents/skills` is written with Lin
 with Copy when a selected agent reads that folder (`install_targets.rs`). In Copy mode
 the agents you pick decide which folders get a copy.
 
+A skills.sh install for Claude Code alone writes only `.claude/skills/<name>` and the
+lock row. When that is the skill's only copy in the scope, skills.sh owns it like a
+shared copy: Remove runs `npx skills remove`, and Undo puts the folder and the row back
+(`skills_sh_installed_for_one_agent` in `ops.rs`). Next to a shared or parked copy, or
+copies in other agents' folders, the row does not speak for it. Remove also takes a
+copy that the Copy method put in one agent's own folder, and keeps it in the shared
+folder's quarantine.
+
 Per harness never writes `.agents/skills` and never creates links back to Universal.
 Each selected harness gets its own directory copy. Each copy has an independent
 lifecycle and can differ from the others. Only the Copy method supports Per harness.

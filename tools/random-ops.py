@@ -267,7 +267,8 @@ class Sequence:
     def tracked(self):
         """Installed skills that have a source, so update and remove act on them."""
         mine = {folder.name for folder in self.user_made}
-        return sorted({name for _, agent, name in self.installed() if agent == "universal"
+        return sorted({name for scope, agent, name in self.installed()
+                       if (agent == "universal" or (scope, agent) == ("project", "claude-code"))
                        and not any(same_name(name, other) for other in mine)})
 
     def step(self):

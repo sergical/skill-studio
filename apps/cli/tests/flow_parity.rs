@@ -394,6 +394,57 @@ fn removing_a_pack_selects_only_the_requested_git_host() {
     assert_eq!(steps[0]["state"]["state"], "planned");
 }
 
+/// `npx skills add --agent claude-code` writes only `.claude/skills` and the
+/// lock row. Both surfaces refused to remove such a skill.
+fn remove_a_skill_added_for_one_agent(f: &Fixture) {
+    let home = f.home.path();
+    let solo = home.join(".claude/skills/solo/SKILL.md");
+    std::fs::create_dir_all(solo.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(home.join(".agents")).unwrap();
+    std::fs::write(&solo, Fixture::md("solo", "For Claude Code")).unwrap();
+    let lock = home.join(".agents/.skill-lock.json");
+    let row = json!({"source":"acme/team","sourceType":"github","sourceUrl":"https://github.com/acme/team",
+        "skillFolderHash":"","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"});
+    std::fs::write(
+        &lock,
+        json!({"version":3,"skills":{"solo":row}}).to_string(),
+    )
+    .unwrap();
+    let installer = r#"#!/bin/sh
+set -eu
+case " $* " in *" remove solo "*) ;; *) exit 3 ;; esac
+rm -r "$HOME/.claude/skills/solo"
+echo '{"version":3,"skills":{}}' > "$HOME/.agents/.skill-lock.json"
+"#;
+    let env = pack_installer_env(home, installer);
+    let state = || {
+        let lock: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+        (std::fs::read(&solo).ok(), lock["skills"]["solo"].clone())
+    };
+    let before = state();
+    let remove = |dry_run| {
+        f.raw_with_env(
+            &["remove", "solo"],
+            "remove",
+            "remove",
+            &json!({"skills":["solo"],"where":"global/claude-code","dry_run":dry_run}),
+            &env,
+        )
+    };
+    if matches!(f.surface, Surface::Mcp) {
+        let preview = remove(true).to_string();
+        assert!(preview.contains("~/.claude/skills/solo"), "{preview}");
+        assert_eq!(state(), before);
+    }
+    let removed = remove(false);
+    assert_eq!(state(), (None, Value::Null), "{removed}");
+    let undone = match f.surface {
+        Surface::Cli => f.raw(&["undo"], "undo", "undo", &json!({})),
+        Surface::Mcp => f.raw(&[], "undo", "undo", &json!({"handle":removed["undo"]})),
+    };
+    assert_eq!(state(), before, "{undone}");
+}
+
 fn remove_pack(f: &Fixture) {
     let home = f.home.path();
     let names = ["review", "triage", "draft"];
@@ -1868,6 +1919,9 @@ fn exercise(flow: &str, surface: Surface) {
     if flow == "Remove a pack" {
         return remove_pack(&f);
     }
+    if flow == "Remove a skill added for one agent" {
+        return remove_a_skill_added_for_one_agent(&f);
+    }
     if flow == "Install a pack" {
         return install_pack(&f);
     }
@@ -3082,6 +3136,7 @@ executable_coverage! {
     "Turn off for one agent" => (cli_agent_off_changes_only_its_settings_or_names_the_moved_skill, mcp_agent_off_changes_only_its_settings_or_names_the_moved_skill),
     "Split" => (cli_split_writes_claude_and_codex_copies_or_names_the_missing_copy, mcp_split_writes_claude_and_codex_copies_or_names_the_missing_copy),
     "Remove + undo" => (cli_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore, mcp_remove_restore_recovers_gamma_bytes_or_names_the_missing_restore),
+    "Remove a skill added for one agent" => (cli_removes_and_restores_a_skill_added_for_one_agent, mcp_removes_and_restores_a_skill_added_for_one_agent),
     "Fix" => (cli_fix_repairs_yaml_or_names_the_still_broken_header, mcp_fix_repairs_yaml_or_names_the_still_broken_header),
     "Undo from Activity" => (cli_activity_undo_restores_gamma_or_names_the_missing_bytes, mcp_activity_undo_restores_gamma_or_names_the_missing_bytes),
     "Frontmatter repair" => (cli_repair_applies_preview_or_names_the_unchanged_header, mcp_repair_applies_preview_or_names_the_unchanged_header),

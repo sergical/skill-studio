@@ -335,16 +335,30 @@ pub struct InstalledSkillDto {
 }
 
 impl DeploymentDto {
-    /// Whether `remove` takes this copy: a real folder in a Universal root
-    /// whose owner allows the removal.
+    /// Whether `remove` takes this copy.
     pub fn removable(&self) -> bool {
-        self.root.kind == crate::identity::RootKind::Universal
-            && self.backing == crate::identity::BackingRelationship::Canonical
-            && self.owner_kind.is_mutable()
+        crate::ops_remove::check_removable(self).is_ok()
     }
 }
 
 impl InstalledSkillDto {
+    /// The copies a removal by name can mean. A shared copy stands for its
+    /// scope: a separate copy in an agent's own folder then needs its id.
+    pub fn remove_candidates(&self) -> Vec<&DeploymentDto> {
+        let shared = |copy: &DeploymentDto| copy.root.kind == crate::identity::RootKind::Universal;
+        let removable: Vec<_> = self.deployments.iter().filter(|d| d.removable()).collect();
+        let scopes: Vec<_> = removable
+            .iter()
+            .filter(|copy| shared(copy))
+            .map(|copy| &copy.root.scope)
+            .collect();
+        removable
+            .iter()
+            .copied()
+            .filter(|copy| shared(copy) || !scopes.contains(&&copy.root.scope))
+            .collect()
+    }
+
     /// Live folders eligible for Park. When requested, a name with no live
     /// candidate can resolve to its parked copy so a retry can acknowledge it.
     pub fn park_candidates(&self, include_already_parked: bool) -> Vec<&DeploymentDto> {
