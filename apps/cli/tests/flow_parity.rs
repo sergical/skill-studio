@@ -286,6 +286,50 @@ fn pack_installer_env(home: &std::path::Path, installer: &str) -> [(String, Stri
     [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))]
 }
 
+#[test]
+fn removing_a_pack_selects_only_the_requested_git_host() {
+    let f = Fixture::new(Surface::Cli);
+    let home = f.home.path();
+    let project = home.join("project");
+    let env = pack_installer_env(home, "#!/bin/sh\nexit 1\n");
+    for (root, host) in [(home, "github"), (project.as_path(), "gitlab")] {
+        let folder = root.join(".agents/skills/review");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), Fixture::md("review", host)).unwrap();
+        let dir = if root == home {
+            root.join(".agents")
+        } else {
+            root.to_owned()
+        };
+        std::fs::write(dir.join("agents.toml"), format!("defaultRepositorySource = \"{host}\"\n[[skills]]\nname = \"review\"\nsource = \"team/kit\"\n")).unwrap();
+        std::fs::write(dir.join("agents.lock"), format!("[skills.review]\nsource = \"team/kit\"\nresolved_url = \"https://{host}.com/team/kit\"\nresolved_path = \"skills/review\"\n")).unwrap();
+    }
+    let plan = |source: &str| {
+        headless::cli_with_env(
+            home,
+            &[
+                "pack",
+                "remove",
+                source,
+                "--dry-run",
+                "--project",
+                project.to_str().unwrap(),
+            ],
+            &env,
+        )
+    };
+    let ambiguous = plan("team/kit");
+    assert_eq!(
+        ambiguous["errors"][0]["code"], "invalid_request",
+        "{ambiguous}"
+    );
+    let selected = plan("gitlab.com/team/kit");
+    let steps = selected["data"]["steps"].as_array().unwrap();
+    assert_eq!(steps.len(), 1, "{selected}");
+    assert_eq!(steps[0]["scope"]["scope"], "project");
+    assert_eq!(steps[0]["state"]["state"], "planned");
+}
+
 fn remove_pack(f: &Fixture) {
     let home = f.home.path();
     let names = ["review", "triage", "draft"];
@@ -612,7 +656,7 @@ fn update_moves_commit_pin(f: &Fixture) {
     std::fs::write(&manifest_path, &manifest).unwrap();
     std::fs::write(
         agents.join("agents.lock"),
-        format!("[skills.deploy]\nsource = \"fixture/pack\"\nresolved_commit = \"{installed}\"\nresolved_path = \"skills/deploy\"\n"),
+        format!("[skills.deploy]\nsource = \"fixture/pack\"\nresolved_url = \"https://github.com/fixture/pack.git\"\nresolved_commit = \"{installed}\"\nresolved_path = \"skills/deploy\"\n"),
     )
     .unwrap();
     std::fs::write(f.path("deploy"), Fixture::md("deploy", "Installed")).unwrap();

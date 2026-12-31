@@ -420,17 +420,10 @@ fn pack_update_with_limit(
             } else {
                 let skills = &req.skills;
                 let listed = req.allow_reported_source;
-                pack::Sources::MovedPins(
-                    remote,
-                    pack::Asked {
-                        source,
-                        skills,
-                        listed,
-                    },
-                )
+                pack::Sources::MovedPins(remote, pack::Asked { skills, listed })
             }
         });
-        let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), None)?;
+        let installed = pack::read_installed(rt, ctx, req.project_path.as_deref(), source)?;
         let mut hashes = BTreeMap::new();
         if only_newer && sources.is_some() {
             // Asking the sources takes seconds. Hashed before that, a folder
@@ -439,15 +432,9 @@ fn pack_update_with_limit(
                 ReplacedFolders::of(rt, name, scope, InstallMethod::SkillsSh, &mut hashes);
             }
         }
-        let (mut report, inventory) = installed.report(rt, ctx, sources, false)?;
-        if let Some(source) = source {
-            report.packs.retain(|pack| {
-                pack::source_identity(pack.kind, source)
-                    == pack::source_identity(pack.kind, &pack.source)
-            });
-            if report.packs.is_empty() {
-                return Err(pack::no_pack(source));
-            }
+        let (report, inventory) = installed.report(rt, ctx, sources, false)?;
+        if let Some(source) = source.filter(|_| report.packs.is_empty()) {
+            return Err(pack::no_pack(source));
         }
         let wanted = |name: &String| req.skills.is_empty() || req.skills.contains(name);
         if let Some(name) = req.skills.iter().find(|name| {
@@ -491,6 +478,10 @@ fn pack_update_with_limit(
                     PackKind::Dotagents => InstallMethod::Dotagents,
                     _ => InstallMethod::SkillsSh,
                 };
+                if let Some(reason) = skill.action_block {
+                    updates.push((pack, skill, method, None, Some(reason.to_string())));
+                    continue;
+                }
                 let replaced = match pack.kind {
                     PackKind::SkillsSh | PackKind::Dotagents => Some(ReplacedFolders::of(
                         rt,
@@ -1113,6 +1104,7 @@ pub(crate) fn removal_plan(
         for skill in &pack.skills {
             let target = removable(inventory, skill);
             let skip = match (pack.kind, &target) {
+                _ if skill.action_block.is_some() => skill.action_block.map(String::from),
                 _ if skill.forked => {
                     Some("a local fork; un-fork it before removing it with the pack".into())
                 }

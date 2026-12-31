@@ -84,10 +84,14 @@ test("share an installed pack", async ({ page }) => {
     .poll(() => copiedText(page))
     .toBe("npx skills add vitest-dev/vitest --skill test-flake-hunt");
 
-  const source =
-    "git:https://fixture:sample@git.example.invalid/group/sub/repo.git?key=sample#fragment";
+  const source = "git.example.invalid/group/repo";
   await page.evaluate(
-    (source) => window.__harness!.updateSkill("sentry-triage", (skill) => ({ ...skill, source })),
+    (source) =>
+      window.__harness!.updateSkill("sentry-triage", (skill) => ({
+        ...skill,
+        source,
+        source_url: "https://fixture:sample@git.example.invalid/group/repo.git?key=sample#fragment",
+      })),
     source,
   );
   await page.getByRole("button", { name: "Check upstream" }).click();
@@ -96,7 +100,7 @@ test("share an installed pack", async ({ page }) => {
   await expect(dotagents.getByRole("button", { name: "Copy install command" })).toHaveCount(0);
   await dotagents.getByRole("button", { name: "Copy pack details" }).click();
   const details = await copiedText(page);
-  expect(details).toContain("git:https://git.example.invalid/group/sub/repo.git");
+  expect(JSON.parse(details).source).toBe(source);
   expect(details).not.toMatch(/fixture|sample|fragment/);
   expect(details).toContain("sentry-triage");
   expect(details).not.toMatch(/dotagents\b.*\b(add|install)\b/i);
