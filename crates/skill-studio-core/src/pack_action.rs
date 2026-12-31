@@ -417,7 +417,16 @@ fn pack_update_with_limit(
                     continue;
                 }
                 if skill.forked {
-                    forks.push(step(pack, skill, PackStepAction::PullUpstream, None));
+                    let listed = !req.allow_reported_source
+                        && crate::reported_sources::reported_upstream(
+                            &pack.source,
+                            pack.git_url.as_deref(),
+                        );
+                    if listed && !req.all {
+                        return Err(crate::reported_sources::update_refused(true));
+                    }
+                    let skip = listed.then(|| crate::reported_sources::UPDATE_SKIPPED.to_string());
+                    forks.push(step(pack, skill, PackStepAction::PullUpstream, skip));
                     continue;
                 }
                 let method = match pack.kind {
@@ -523,7 +532,9 @@ fn pack_update_with_limit(
         if !req.dry_run {
             update_by_scope(rt, ctx, &mut steps, &owners, req.allow_reported_source);
             for step in &mut forks {
-                pull_fork_step(rt, ctx, step);
+                if step.state == PackStepState::Planned {
+                    pull_fork_step(rt, ctx, step, req.allow_reported_source);
+                }
             }
         }
         for skill in steps
@@ -1110,7 +1121,7 @@ fn no_source(inventory: &Inventory, name: &str) -> CoreError {
     }
 }
 
-fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
+fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep, allowed: bool) {
     let request = crate::ops_fork::PullUpstreamRequest {
         fork: crate::ops_fork::ForkRequest {
             skill: SkillName(step.skill.clone()),
@@ -1120,7 +1131,7 @@ fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep) {
     };
     let pull = ctx
         .checkpoint()
-        .and_then(|()| crate::ops_fork::pull_upstream(rt, ctx, &request));
+        .and_then(|()| crate::ops_fork::pull_upstream_with_approval(rt, ctx, &request, allowed));
     step.state = match pull {
         Ok(pull) => {
             step.conflicts = pull.conflicts;

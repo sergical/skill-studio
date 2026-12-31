@@ -396,8 +396,13 @@ export async function removeSkills(targets: LifecycleTarget[]): Promise<BulkTarg
 export async function updateSkill(
   target: LifecycleTarget,
   approvedFolders: ExpectedFolder[],
+  allowReportedSource = false,
 ): Promise<{ success: true; outcome: UpdateOutcome; alreadyCurrent: boolean }> {
-  const outcome = await callCommand<UpdateOutcome>("update_skill", { target, approvedFolders });
+  const outcome = await callCommand<UpdateOutcome>("update_skill", {
+    target,
+    approvedFolders,
+    allowReportedSource,
+  });
   return {
     success: true,
     outcome,
@@ -543,8 +548,11 @@ export async function forkSkill(target: LifecycleTarget): Promise<ForkRecord> {
  * into any file both sides changed and opening it in the editor, then
  * advance the snapshot to the new upstream commit.
  */
-export async function pullForkUpstream(target: LifecycleTarget): Promise<PullResult> {
-  return callCommand("pull_fork_upstream", { target });
+export async function pullForkUpstream(
+  target: LifecycleTarget,
+  allowReportedSource = false,
+): Promise<PullResult> {
+  return callCommand("pull_fork_upstream", { target, allowReportedSource });
 }
 
 /**
@@ -820,8 +828,11 @@ export async function parkSkills(targets: LifecycleTarget[]): Promise<BulkTarget
  * `checked: false` means Update refuses the target itself. Each verdict lists the folders an update replaces,
  * which Update takes back.
  */
-export async function skillLocalEdits(targets: LifecycleTarget[]): Promise<LocalEditsDto[]> {
-  return callCommand("skill_local_edits", { targets });
+export async function skillLocalEdits(
+  targets: LifecycleTarget[],
+  allowedOwners?: string[],
+): Promise<LocalEditsDto[]> {
+  return callCommand("skill_local_edits", { targets, allowedOwners });
 }
 
 /** `unparkSkill` for many targets in one call; results as in `parkSkills`. */

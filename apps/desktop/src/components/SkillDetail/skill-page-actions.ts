@@ -17,7 +17,6 @@ import {
   parkEveryAgentPlan,
   skillRemovalBlockedReason,
   skillRemovalChoices,
-  pullForkAndUpdatePlugins,
   skillHasManagedUpdate,
   skillUpdateOwnerTargets,
   updateSkillPluginsWithToasts,
@@ -367,7 +366,6 @@ export function useSkillPageActions(
   const addToast = useAppStore((state) => state.addToast);
   const forkSkill = useAppStore((state) => state.forkSkill);
   const openSkillPath = useAppStore((state) => state.openSkillPath);
-  const pullForkUpstream = useAppStore((state) => state.pullForkUpstream);
   const unforkSkill = useAppStore((state) => state.unforkSkill);
   const updatePlugin = useAppStore((state) => state.updatePlugin);
   const [copied, setCopied] = useState(false);
@@ -473,14 +471,7 @@ export function useSkillPageActions(
     updatePlugin(target.plugin_id, "Claude Code", target.scope, target.project_path);
 
   const doPullUpstream = () =>
-    runAction(addToast, setIsPulling, "Pull upstream failed", () =>
-      pullForkAndUpdatePlugins(
-        skill,
-        () => pullForkUpstream(lifecycleTargetForPark(skill)),
-        addToast,
-        updatePluginInstall,
-      ),
-    );
+    runAction(addToast, setIsPulling, "Pull upstream failed", () => guard.pullLatest(skill));
 
   const doUpdate = () =>
     runAction(addToast, setIsUpdating, "Update failed", () =>

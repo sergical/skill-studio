@@ -161,6 +161,8 @@ pub struct PluginInfo {
 /// Where a skill is deployed on disk for a specific agent
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Deployment {
+    #[serde(skip)]
+    pub reported_source: bool,
     /// Stable id (`dep:v1/...`) for exact mutations. Empty only on
     /// lock-file-only records that have no on-disk path.
     #[serde(default)]
@@ -278,6 +280,7 @@ impl Default for Deployment {
     fn default() -> Self {
         Self {
             id: String::new(),
+            reported_source: false,
             destination: default_destination(),
             owner_kind: default_owner_kind(),
             owner_id: None,
@@ -443,6 +446,9 @@ fn default_backing() -> BackingRelationship {
 /// Persisted update state for one exact lifecycle owner.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, JsonSchema)]
 pub struct OwnerUpdateInfo {
+    /// Why this update needs approval before even checking for edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_source: Option<String>,
     pub owner_id: String,
     #[serde(default)]
     pub latest_commit: Option<String>,

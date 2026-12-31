@@ -73,8 +73,13 @@ fn listed_form(source: &str) -> Option<String> {
 }
 
 /// Whether `source` is on the list.
-pub(crate) fn reported(source: &str) -> bool {
+pub fn reported(source: &str) -> bool {
     listed_form(source).is_some_and(|form| REPORTED.contains(&form))
+}
+
+/// A fork keeps both the source the user chose and the repository it fetches.
+pub fn reported_upstream(source: &str, repo: Option<&str>) -> bool {
+    reported(source) || repo.is_some_and(reported)
 }
 
 /// Stops an install from a source on the list, unless the caller has seen
@@ -110,17 +115,32 @@ fn marked(inventory: &Inventory, skill: &str, scope: &RootScope) -> bool {
 /// The skills (`*` for a wildcard row) that one `dotagents install` in
 /// `scope` fetches from a source on the list. The install refreshes every
 /// skill of its `agents.toml`.
-fn dotagents_listed(rt: &Runtime, scope: &RootScope) -> BTreeSet<String> {
-    let project = match scope {
-        RootScope::Global => None,
-        RootScope::Project(project) => Some(project.0.as_path()),
-    };
-    let dir = crate::dotagents_ledger::dotagents_dir(&rt.scope.home.lexical, project);
-    crate::dotagents_ledger::install_sources(rt.ports.fs.as_ref(), &dir)
+pub fn dotagents_listed(
+    fs: &dyn crate::ports::ScopeFs,
+    home: &std::path::Path,
+    project: Option<&std::path::Path>,
+) -> BTreeSet<String> {
+    let dir = crate::dotagents_ledger::dotagents_dir(home, project);
+    crate::dotagents_ledger::install_sources(fs, &dir)
         .into_iter()
         .filter(|(_, source)| reported(source))
         .map(|(name, _)| name)
         .collect()
+}
+
+/// An update may refresh the whole dotagents group even if its own source is safe.
+pub fn dotagents_reason(listed: &BTreeSet<String>, skill: &str) -> Option<(bool, &'static str)> {
+    if listed.contains(skill) {
+        return Some((true, UPDATE_SKIPPED));
+    }
+    (!listed.is_empty()).then_some((false, UPDATE_SKIPPED_TOGETHER))
+}
+
+fn project_path(scope: &RootScope) -> Option<&std::path::Path> {
+    match scope {
+        RootScope::Global => None,
+        RootScope::Project(project) => Some(project.0.as_path()),
+    }
 }
 
 /// Why an update of `skill` in `scope` would fetch from a source on the list,
@@ -139,11 +159,12 @@ pub(crate) fn update_skipped(
     if method != InstallMethod::Dotagents {
         return None;
     }
-    let listed = dotagents_listed(rt, scope);
-    if listed.contains(skill) {
-        return Some((true, UPDATE_SKIPPED));
-    }
-    (!listed.is_empty()).then_some((false, UPDATE_SKIPPED_TOGETHER))
+    let listed = dotagents_listed(
+        rt.ports.fs.as_ref(),
+        &rt.scope.home.lexical,
+        project_path(scope),
+    );
+    dotagents_reason(&listed, skill)
 }
 
 /// Why an update leaves a dotagents skill as it is when another skill of its
@@ -154,7 +175,7 @@ pub const UPDATE_SKIPPED_TOGETHER: &str = "dotagents updates all its skills at o
 /// (`own`), or of a dotagents skill whose install also refreshes one from a
 /// source on the list. Like [`refuse_reported`], it names neither the source
 /// nor the skill.
-pub(crate) fn update_refused(own: bool) -> CoreError {
+pub fn update_refused(own: bool) -> CoreError {
     CoreError::new(
         ErrorCode::ReportedSource,
         if own {

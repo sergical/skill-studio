@@ -445,6 +445,7 @@ mod tests {
             ],
             update_owners: vec![
                 super::super::skill_dto::OwnerUpdateInfo {
+                    reported_source: None,
                     owner_id: "skills-sh/global".to_string(),
                     latest_commit: Some("aaa1111".to_string()),
                     latest_commit_at: None,
@@ -452,6 +453,7 @@ mod tests {
                     plugin_project_path: None,
                 },
                 super::super::skill_dto::OwnerUpdateInfo {
+                    reported_source: None,
                     owner_id: "dotagents/global".to_string(),
                     latest_commit: Some("bbb2222".to_string()),
                     latest_commit_at: None,
@@ -1689,6 +1691,7 @@ fn emit_cleared_snapshot(
 /// replaces is not among them or changed since.
 #[tauri::command]
 pub async fn update_skill(
+    allow_reported_source: Option<bool>,
     trace: crate::timing_log::IpcTrace,
     target: LifecycleTarget,
     approved_folders: Vec<skill_studio_core::dto::ExpectedFolder>,
@@ -1726,18 +1729,19 @@ pub async fn update_skill(
             })?;
             return update_split_copies_command(
                 &app,
-                &refresh_state,
                 &snapshot,
                 &rt,
                 &ctx,
-                &skill,
-                &deployment,
+                &skill.name,
+                deployment.owner_id.as_deref(),
+                allow_reported_source.unwrap_or_default(),
             );
         }
         let mut req =
             build_update_request(&app_data, &snapshot, &skill, &deployment).map_err(|error| {
                 crate::timing_log::CommandError::with_code(error.code, error.message)
             })?;
+        req.allow_reported_source = allow_reported_source.unwrap_or_default();
         req.expected_folders = Some(approved_folders);
         let result = skill_studio_core::ops::update(&rt, &ctx, &req);
         let outcome = super::core_runtime::finish_core_command(
@@ -1770,33 +1774,32 @@ pub async fn update_skill(
 /// offering the update.
 fn update_split_copies_command(
     app: &tauri::AppHandle,
-    refresh_state: &SkillRefreshState,
     snapshot: &skill_refresh::SkillSnapshot,
     rt: &skill_studio_core::ports::Runtime,
     ctx: &skill_studio_core::ports::OpContext,
-    skill: &InstalledSkill,
-    deployment: &super::skill_dto::Deployment,
+    name: &str,
+    owner_id: Option<&str>,
+    allowed: bool,
 ) -> Result<serde_json::Value, crate::timing_log::CommandError> {
-    let home = dirs::home_dir().ok_or("Could not find home directory")?;
     let (fetch, lookup) = super::skill_install::resolve_fetch_and_lookup(app)?;
     let gh_bin = super::github_lookup::resolve_gh_binary()
         .ok_or("Install the GitHub CLI (gh) to update split copies.")?;
     let outcome = super::skill_split_update::update_split_skill(
         rt,
         ctx,
-        &home,
-        &skill.name,
+        name,
+        allowed,
         fetch.as_ref(),
         lookup.as_ref(),
         &super::github_lookup::GhTreeLookup { gh_bin },
     )?;
-    let result = super::skill_split_update::split_update_result(&skill.name, &outcome);
+    let result = super::skill_split_update::split_update_result(name, &outcome);
     if result.is_ok() {
         clear_outdated_state_and_emit(
             app,
-            refresh_state,
-            &skill.name,
-            deployment.owner_id.as_deref(),
+            &app.state::<SkillRefreshState>(),
+            name,
+            owner_id,
             &skill_refresh::snapshot_owner_ids(&snapshot.skills),
         );
     }

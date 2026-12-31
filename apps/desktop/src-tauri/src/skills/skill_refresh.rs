@@ -2622,6 +2622,11 @@ pub(crate) fn apply_skill_snapshot_overlays(
             }
         }
     }
+    use super::skill_ownership::LifecycleOwnerKind;
+    use skill_studio_core::reported_sources::{
+        dotagents_listed, dotagents_reason, reported_upstream, UPDATE_SKIPPED,
+    };
+    let mut listed_by_project = BTreeMap::new();
     let plugin_updates = skill_plugin_update::read_plugin_updates(home, projects, plugin_versions);
     for skill in skills.iter_mut() {
         let mut seen_owners: Vec<&str> = Vec::new();
@@ -2657,8 +2662,36 @@ pub(crate) fn apply_skill_snapshot_overlays(
             if super::skill_lifecycle::update_refusal(adapter, &skill.name, &ledgers).is_some() {
                 continue;
             }
+            let reason = if adapter.reported_source {
+                Some((true, UPDATE_SKIPPED))
+            } else {
+                match adapter.owner_kind {
+                    LifecycleOwnerKind::Fork => skill
+                        .fork
+                        .as_ref()
+                        .filter(|fork| reported_upstream(&fork.origin_source, Some(&fork.repo)))
+                        .map(|_| (true, UPDATE_SKIPPED)),
+                    LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::WildcardDotagents => {
+                        let project = adapter.project_path.as_deref().map(Path::new);
+                        let listed = listed_by_project
+                            .entry(project.map(Path::to_owned))
+                            .or_insert_with(|| {
+                                dotagents_listed(&skill_studio_host::RealFs, home, project)
+                            });
+                        dotagents_reason(listed, &skill.name)
+                    }
+                    _ => None,
+                }
+            };
             skill.update_owner_ids.push(owner_id.to_string());
             skill.update_owners.push(super::skill_dto::OwnerUpdateInfo {
+                reported_source: reason.map(|(own, why)| {
+                    if own {
+                        format!("This update would fetch code {why}.")
+                    } else {
+                        format!("{why}.")
+                    }
+                }),
                 owner_id: owner_id.to_string(),
                 latest_commit: state.latest_commit.clone(),
                 latest_commit_at: state.latest_commit_at.clone(),
@@ -2685,6 +2718,7 @@ pub(crate) fn apply_skill_snapshot_overlays(
             skill.update_owner_ids.push(owner_id.clone());
             for install in installs {
                 skill.update_owners.push(super::skill_dto::OwnerUpdateInfo {
+                    reported_source: None,
                     owner_id: owner_id.clone(),
                     latest_commit: None,
                     latest_commit_at: None,

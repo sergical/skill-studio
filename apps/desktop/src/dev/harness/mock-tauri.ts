@@ -2197,6 +2197,12 @@ export function installMockTauri(
           if (!deployment) {
             throw new Error(`Update refused: no copy of ${name} matches ${JSON.stringify(target)}`);
           }
+          const owner = currentSnapshot.skills
+            .find((skill) => skill.name === name)
+            ?.update_owners.find((update) => update.owner_id === deployment.owner_id);
+          if (owner?.reported_source && payload.allowReportedSource !== true) {
+            throw new Error(owner.reported_source);
+          }
           const changed = changedSinceChecked(name, deployment, approved);
           if (changed) throw new Error(changed);
           await updateSkill(name, (item) => ({

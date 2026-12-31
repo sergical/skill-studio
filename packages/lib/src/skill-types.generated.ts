@@ -1373,6 +1373,10 @@ export interface InstalledSkill {
  * Persisted update state for one exact lifecycle owner.
  */
 export interface OwnerUpdateInfo {
+  /**
+   * Why this update needs approval before even checking for edits.
+   */
+  reported_source?: string | null;
   owner_id: string;
   latest_commit: string | null;
   latest_commit_at: string | null;

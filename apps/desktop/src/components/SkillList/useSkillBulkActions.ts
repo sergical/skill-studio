@@ -19,6 +19,7 @@ import {
   partitionForkableSkills,
   recordCheckedFolders,
   skillRemovalChoices,
+  skipReportedUpdates,
   skillsWithLocalEdits,
 } from "../../lib/skill-lifecycle-target";
 import { dotfilesToast } from "../../lib/pulled-dotfiles";
@@ -133,6 +134,7 @@ export function useSkillBulkActions(
     store.releaseSkills([
       ...result.failed.map(({ skill }) => skill.name),
       ...(result.conflicted ?? []),
+      ...names.filter((name) => plan.reported?.names.has(name)),
     ]);
     setRunning(null);
     setProgress(null);
@@ -156,6 +158,17 @@ export function useSkillBulkActions(
       return;
     }
     if (action.kind === "update") {
+      const { batch, reported } = skipReportedUpdates(plan.applicable);
+      if (batch.length === 0) {
+        addToast({
+          type: "warning",
+          title: "Source reported for malware",
+          message: reported.message,
+        });
+        return;
+      }
+      plan.reported = reported;
+      plan.applicable = batch;
       setRunning(action.kind);
       const checked = recordCheckedFolders(skillLocalEdits);
       const edited = await skillsWithLocalEdits(plan.applicable, checked.check).catch(
@@ -202,6 +215,7 @@ export function useSkillBulkActions(
       const skipped = unforkable === "skip" ? editedChoices.unforkable : [];
       const skippedSkills = new Set(skipped);
       const plan: BulkPlan = {
+        ...pending.plan,
         applicable: pending.plan.applicable.filter((skill) => !skippedSkills.has(skill)),
         skipped: [
           ...pending.plan.skipped,

@@ -442,6 +442,7 @@ pub async fn fork_skill(
 
 #[tauri::command]
 pub async fn pull_fork_upstream(
+    allow_reported_source: Option<bool>,
     trace: crate::timing_log::IpcTrace,
     target: super::skill_dto::LifecycleTarget,
     app: tauri::AppHandle,
@@ -459,7 +460,12 @@ pub async fn pull_fork_upstream(
             };
             let rt = super::core_runtime::build_runtime_write()?;
             let ctx = fork_context();
-            let result = skill_studio_core::ops_fork::pull_upstream(&rt, &ctx, &request);
+            let result = skill_studio_core::ops_fork::pull_upstream_with_approval(
+                &rt,
+                &ctx,
+                &request,
+                allow_reported_source.unwrap_or_default(),
+            );
             let mut report = super::core_runtime::finish_core_command(
                 Operation::PullUpstream,
                 &rt,

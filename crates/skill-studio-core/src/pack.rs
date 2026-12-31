@@ -1376,7 +1376,8 @@ fn pack(
     // An update moves these skills' pin to the default branch's newest
     // commit, so that branch is what the pack is compared with.
     let pin_moves = !entries.is_empty() && entries.iter().all(|e| e.pin_moves);
-    let reported = crate::reported_sources::reported(&key.source);
+    let git_url = entries.iter().find_map(|e| e.git_url.clone());
+    let reported = crate::reported_sources::reported_upstream(&key.source, git_url.as_deref());
     let (remote, original_remote) = match sources {
         Some(Sources::All(remote)) => (Some(remote), Some(remote)),
         Some(Sources::Updates(remote, listed)) if updatable && (listed || !reported) => {
@@ -1389,7 +1390,6 @@ fn pack(
         }
         Some(Sources::Updates(..) | Sources::MovedPins(..)) | None => (None, None),
     };
-    let git_url = entries.iter().find_map(|e| e.git_url.clone());
     let original_source = original_source(records, &entries);
     let pinned = !pin_moves
         && key
