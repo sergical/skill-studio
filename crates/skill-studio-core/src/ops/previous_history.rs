@@ -5,8 +5,10 @@ use crate::error::{CoreError, ErrorCode};
 use crate::events::{
     parse_restore_backup_inverse, EventFilter, EventKind, EventRecord, EventStatus,
 };
-use crate::identity::{EventId, Fingerprint, RootScope, SkillName};
-use crate::ports::{acquire_exclusive, HistoryAccess, HistoryStore, OpContext, Runtime};
+use crate::identity::{
+    EventId, Fingerprint, RootScope, SkillDestination, SkillName, UNIVERSAL_ROOT_RELATIVE,
+};
+use crate::ports::{acquire_exclusive, FileKind, HistoryAccess, HistoryStore, OpContext, Runtime};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -76,9 +78,9 @@ fn original_parent(rt: &Runtime, path: &Path) -> bool {
         .is_ok_and(|bound| bound.root().join(bound.in_root()) == path)
 }
 
-// A removal and its reversals exchange a folder and an empty slot. Only
-// accept known skill locations, link targets and individually guarded rows.
-// A whole config, installer, conversion or fork needs its own live owner.
+// Each occupied folder needs a corresponding saved owner entry. Remove
+// exchanges a folder and an empty slot. Update exchanges two versions.
+// The same checks apply in either direction, including a released Redo.
 fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool {
     let Some(ref inverse) = guarded_inverse(rt, row) else {
         return false;
@@ -87,19 +89,29 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
         return false;
     };
     let name = &row.skill.0;
-    if origin.kind() != Some(EventKind::Remove)
-        || origin.status != EventStatus::Done
+    let home = &rt.scope.home.lexical;
+    let update = origin.kind() == Some(EventKind::Update);
+    let (recorded, owner) = match origin.kind() {
+        Some(EventKind::Remove) if pre.is_some() != post.is_some() => ("from", "owner_kind"),
+        Some(EventKind::Update) if pre.is_some() && post.is_some() => ("destination", "method"),
+        _ => return false,
+    };
+    if origin.status != EventStatus::Done
         || origin.skill != row.skill
         || origin.scope.as_deref() != Some("global")
         || origin.project_path.is_some()
         || row.scope.as_deref() != Some("global")
         || row.project_path.is_some()
-        || origin.payload["from"] != inverse["path"]
+        || origin.payload[recorded] != inverse["path"]
+        || (update && path != home.join(UNIVERSAL_ROOT_RELATIVE).join(name))
         || inverse["op"] != "restore_backup"
         || path.file_name().and_then(|s| s.to_str()) != Some(name)
-        || pre.is_some() == post.is_some()
         || !inverse["pre_fingerprint"].is_string()
         || !inverse["post_fingerprint"].is_string()
+        || pre
+            .iter()
+            .chain(&post)
+            .any(|f| Fingerprint::parse(f).is_err())
         || !inverse.as_object().is_some_and(|obj| {
             obj.keys().all(|k| {
                 matches!(
@@ -118,7 +130,6 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
     {
         return false;
     }
-    let home = &rt.scope.home.lexical;
     let targets = crate::skills_cli_agents::cli_removal_targets(home, &RootScope::Global, name)
         .into_iter()
         .chain(crate::skills_cli_agents::cli_unlink_targets(
@@ -145,10 +156,20 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
         .chain(copies.iter().map(|(p, _)| p))
         .chain(links.iter().chain(&remove).map(|(p, _)| p))
         .collect();
+    let fs = rt.ports.fs.as_ref();
+    let original_file = |file: &Path| {
+        original_parent(rt, file)
+            && crate::ports::resolve_config_link(fs, file).is_ok_and(|path| path == file)
+    };
     if distinct.len() != 1 + copies.len() + links.len() + remove.len()
         || distinct
             .iter()
             .any(|p| !targets.contains(*p) || !original_parent(rt, p))
+        || (update
+            && distinct.iter().any(|p| {
+                !fs.symlink_metadata(p)
+                    .is_ok_and(|m| m.kind == FileKind::Dir)
+            }))
         || (pre.is_some() && !remove.is_empty())
         || (post.is_some() && !links.is_empty())
         || count("links") != Some(links.len())
@@ -159,15 +180,16 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
                 .is_none_or(|dir| crate::fsops::join_lexical(dir, to) != path)
         })
         || copies.iter().any(|(_, fingerprint)| {
-            (fingerprint == "absent") != pre.is_some()
-                || fingerprint == crate::events::UNREADABLE_FINGERPRINT
+            if post.is_some() {
+                Fingerprint::parse(fingerprint).is_err()
+            } else {
+                fingerprint != "absent"
+            }
         })
     {
         return false;
     }
-    // The same saved entry must move in the same direction as the folder.
-    let restoring = pre.is_some();
-    match origin.payload["owner_kind"].as_str() {
+    match origin.payload[owner].as_str() {
         Some("skills_sh") => {
             let Ok(locks) = crate::lock_file::LockRowUndo::from_inverse(inverse) else {
                 return false;
@@ -175,31 +197,56 @@ fn folder_inverse(rt: &Runtime, origin: &EventRecord, row: &EventRecord) -> bool
             let [lock] = locks.as_slice() else {
                 return false;
             };
-            inverse.get("registry_undo").is_none()
+            // Released update reversals can include a null registry field.
+            inverse["registry_undo"].is_null()
                 && lock.path == crate::lock_file::global_lock_file_path(&rt.scope)
-                && original_parent(rt, &lock.path)
+                && original_file(&lock.path)
                 && lock.version == 3
                 && lock.skill == *name
-                && crate::ports::resolve_config_link(rt.ports.fs.as_ref(), &lock.path)
-                    .is_ok_and(|path| path == lock.path)
-                && lock.previous.is_some() == restoring
-                && lock.expected.is_some() != restoring
+                && lock.previous.is_some() == pre.is_some()
+                && lock.expected.is_some() == post.is_some()
+                && lock
+                    .previous
+                    .iter()
+                    .chain(&lock.expected)
+                    .all(|entry| entry["source"].as_str().is_some_and(|s| !s.is_empty()))
         }
         Some("copy") => {
             let edit = &inverse["registry_undo"][0];
-            let (saved, empty) = if restoring {
-                ("previous", "expected")
+            let id = if update {
+                crate::ops_install::copy_deployment_id(
+                    &RootScope::Global,
+                    &row.skill,
+                    &path,
+                    SkillDestination::Universal,
+                    "universal",
+                )
             } else {
-                ("expected", "previous")
+                origin.payload["deployment_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned()
             };
-            inverse.get("lock_row_undo").is_none()
+            let matches = |key: &str, present: bool| {
+                edit.get(key).is_some_and(|entry| {
+                    if present {
+                        entry["path"] == inverse["path"]
+                            && (!update || entry["deployment_id"] == id)
+                    } else {
+                        entry.is_null()
+                    }
+                })
+            };
+            inverse["lock_row_undo"].is_null()
+                && original_file(&crate::ops_install::registry_path(home))
+                && (!update || copies.is_empty())
                 && count("registry_undo") == Some(1)
                 && edit["root"] == serde_json::json!(home)
                 && edit["key"] == "copies"
-                && edit["id"].is_string()
-                && edit["id"] == origin.payload["deployment_id"]
-                && edit.get(empty).is_some_and(serde_json::Value::is_null)
-                && edit[saved]["path"] == inverse["path"]
+                && !id.is_empty()
+                && edit["id"] == id
+                && matches("previous", pre.is_some())
+                && matches("expected", post.is_some())
         }
         _ => false,
     }
@@ -249,11 +296,17 @@ pub fn previous_history_refusal(
     {
         return Ok(Some(READ_ONLY));
     }
-    if !repair
-        && !super::restore_chain_origin(previous, row)?
-            .is_some_and(|origin| folder_inverse(rt, &origin, row))
-    {
-        return Ok(Some(READ_ONLY));
+    if !repair {
+        let Some(origin) = super::restore_chain_origin(previous, row)? else {
+            return Ok(Some(READ_ONLY));
+        };
+        if !folder_inverse(rt, &origin, row) {
+            return Ok(Some(if origin.kind() == Some(EventKind::Update) {
+                "Activity cannot verify both versions of this older update."
+            } else {
+                READ_ONLY
+            }));
+        }
     }
     let unfinished = |attempt: &EventRecord| {
         attempt.kind() == Some(EventKind::Restore)

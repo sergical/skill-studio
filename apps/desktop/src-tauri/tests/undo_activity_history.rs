@@ -1090,7 +1090,7 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
 /// a fresh process so neither HOME nor the cached shell answer can escape.
 #[cfg(target_os = "macos")]
 #[test]
-fn activity_retries_an_older_repair_and_removal_and_can_redo_the_removal() {
+fn activity_retries_an_older_change_and_can_redo_it() {
     if let Ok(id) = std::env::var("TEST_PREVIOUS_CHANGE") {
         let home = std::env::current_dir().unwrap();
         assert_eq!(dirs::home_dir().unwrap(), home);
@@ -1191,6 +1191,63 @@ fn activity_retries_an_older_repair_and_removal_and_can_redo_the_removal() {
     assert!(folder.join("SKILL.md").exists() && lock_has_skill(&home, name));
     restore(&retry);
     assert!(!folder.exists() && !link.is_symlink() && !lock_has_skill(&home, name));
+
+    // A v0.5.6 pack update kept both versions of the lock row and a folder
+    // backup in the core history. Redo must retain the updated version too.
+    let name = "older-update";
+    let history =
+        EventStore::open(&skill_studio_host::default_data_root(&home).join("history")).unwrap();
+    let update = allocate_id();
+    write_manual_universal_skill(&home, name);
+    mark_skills_sh(&home, name);
+    let folder = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+    let file = folder.join("SKILL.md");
+    let original = std::fs::read(&file).unwrap();
+    let pre = fingerprint_path(&folder);
+    history
+        .backup_paths(&update, std::slice::from_ref(&folder))
+        .unwrap();
+    let lock = home.join(".agents/.skill-lock.json");
+    let read_lock =
+        || serde_json::from_slice::<serde_json::Value>(&std::fs::read(&lock).unwrap()).unwrap();
+    let before = read_lock();
+    let mut after = before.clone();
+    after["skills"][name]["skillFolderHash"] = "updated".into();
+    std::fs::write(&lock, after.to_string()).unwrap();
+    std::fs::write(&file, "Updated skill").unwrap();
+    history
+        .record(
+            &update,
+            &EventDraft {
+                kind: "update".into(),
+                skill: name.into(),
+                harness: None,
+                scope: Some("global".into()),
+                project_path: None,
+                payload: serde_json::json!({
+                    "method": "skills_sh", "destination": folder,
+                    "source": before["skills"][name]["source"],
+                }),
+                inverse: Some(serde_json::json!({
+                    "op": "restore_backup", "path": folder,
+                    "pre_fingerprint": pre, "post_fingerprint": fingerprint_path(&folder),
+                    "lock_row_undo": {
+                        "path": lock, "skill": name, "version": 3,
+                        "previous": before["skills"][name], "expected": after["skills"][name],
+                    },
+                })),
+                backup_dir: Some(format!("backups/{update}")),
+                restorable: true,
+            },
+        )
+        .unwrap();
+    history.finish(&update, EventStatus::Done).unwrap();
+    let undone = restore(&update);
+    assert_eq!(std::fs::read(&file).unwrap(), original);
+    assert_eq!(read_lock()["skills"][name], before["skills"][name]);
+    restore(&undone);
+    assert_eq!(std::fs::read(&file).unwrap(), b"Updated skill");
+    assert_eq!(read_lock()["skills"][name], after["skills"][name]);
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the
