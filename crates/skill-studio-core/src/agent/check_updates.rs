@@ -58,8 +58,7 @@ impl CheckUpdatesRequest {
 pub struct CheckUpdatesAnswer {
     /// Skills with a source to check.
     pub checked: usize,
-    /// Skills with no source Skill Studio can check: hand-made, in a
-    /// repo, or a fork with no upstream.
+    /// Skills without a checkable source.
     pub not_tracked: usize,
     /// Skills whose check could not run; `detail: "full"` lists why.
     pub unknown: usize,
@@ -128,8 +127,12 @@ pub struct PackUpdateRow {
     /// The pack's source, as `packs` names it.
     #[schemars(extend("x-untrusted" = true))]
     pub source: String,
-    /// Installed skills with a newer version at the source.
+    /// Installed skills with updates.
     pub behind: usize,
+    /// Changes to automatic invocation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub invocation_changes: Vec<String>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -211,6 +214,20 @@ pub fn add_pack_updates(
                     answer.packs.push(PackUpdateRow {
                         source: pack.source.clone(),
                         behind: pack.behind_count,
+                        invocation_changes: pack
+                            .skills
+                            .iter()
+                            .filter_map(|skill| {
+                                let change = skill.invocation_change.as_ref()?;
+                                let place = match &skill.scope {
+                                    crate::identity::RootScope::Global => "global".to_owned(),
+                                    crate::identity::RootScope::Project(p) => {
+                                        format!("project:{}", p.0.file_name()?.to_string_lossy())
+                                    }
+                                };
+                                Some(format!("{:.64} ({place}): {change}", skill.name))
+                            })
+                            .collect(),
                     });
                 }
             }

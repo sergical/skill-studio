@@ -16,7 +16,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@skill-studio/ui";
-import type { PackActionReport, PackStep } from "@skill-studio/lib";
+import type { Pack, PackActionReport, PackStep } from "@skill-studio/lib";
 import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
 import { useLoad } from "../../hooks/useLoad";
 import { useAppStore } from "../../store/appStore";
@@ -75,7 +75,7 @@ const STATE_ORDER = {
   skipped: 2,
 } satisfies Record<PackStep["state"]["state"], number>;
 
-const scopeKey = (step: PackStep) =>
+const scopeKey = (step: Pick<PackStep, "scope">) =>
   step.scope.scope === "global" ? "global" : step.scope.project;
 
 /**
@@ -180,6 +180,9 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
           </div>
         );
       })}
+      {steps[0].invocation_change && (
+        <span className="text-small text-warning">{steps[0].invocation_change}</span>
+      )}
       {reason && <span className="text-small text-text-tertiary">{reason}</span>}
       {steps[0].action === "pull_upstream" && state === "planned" && (
         <span className="text-small text-text-secondary">Pull upstream into your local fork</span>
@@ -199,10 +202,11 @@ function StepGroup({ steps, scopeLabels, showSource }: StepGroupProps) {
 
 interface PackPlanDialogProps {
   intent: PackIntent;
+  checkedPacks?: Pack[];
   onClose: () => void;
 }
 
-export function PackPlanDialog({ intent, onClose }: PackPlanDialogProps) {
+export function PackPlanDialog({ intent, checkedPacks, onClose }: PackPlanDialogProps) {
   const [state, setState] = useState<PackPlanState>({ phase: "planning" });
   const runPackAction = useAppStore((s) => s.runPackAction);
 
@@ -231,7 +235,24 @@ export function PackPlanDialog({ intent, onClose }: PackPlanDialogProps) {
         : null;
   const toRun = state.phase === "planned" || running ? plannedCount(state.plan) : 0;
   const finished = state.phase === "done" || state.phase === "failed";
-  const steps = report ? report.steps : [];
+  // A named update reinstalls the pack without fetching it for the plan.
+  // Keep the last upstream check visible through the confirmation.
+  const checked = new Map<string, string>();
+  if (intent.kind === "update" && intent.source && report?.dry_run) {
+    for (const pack of checkedPacks ?? []) {
+      if (pack.source !== intent.source) continue;
+      for (const skill of pack.skills) {
+        if (skill.invocation_change) {
+          checked.set(`${skill.name}:${scopeKey(skill)}`, skill.invocation_change);
+        }
+      }
+    }
+  }
+  const steps = (report?.steps ?? []).map((step) => {
+    if (step.state.state !== "planned" || step.invocation_change) return step;
+    const change = checked.get(`${step.skill}:${scopeKey(step)}`);
+    return change ? { ...step, invocation_change: change } : step;
+  });
   const heldForks = steps.flatMap((step) =>
     step.state.state === "skipped" && step.conflicts?.length ? [step.skill] : [],
   );

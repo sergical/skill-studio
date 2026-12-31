@@ -106,6 +106,11 @@ pub fn update(
         };
         // One `dotagents install` records one change for all its skills.
         ids.extend(event.filter(|id| !ids.contains(*id)).cloned());
+        if let Some(change) = &step.invocation_change {
+            answer
+                .warnings
+                .push(format!("{:.64} ({place}): {change}", step.skill));
+        }
         if !step.conflicts.is_empty() {
             let files = step.conflicts.join(", ");
             let skill = &step.skill;

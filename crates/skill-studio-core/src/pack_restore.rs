@@ -141,6 +141,7 @@ fn plan(
             PackStepState::Planned
         };
         let step = PackStep {
+            invocation_change: None,
             unchanged_by: None,
             failed_after: None,
             conflicts: Vec::new(),

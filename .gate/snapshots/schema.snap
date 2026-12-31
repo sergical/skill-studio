@@ -6461,6 +6461,13 @@
             "type": "array",
             "x-untrusted": true
           },
+          "invocation_change": {
+            "description": "How this planned update changes automatic invocation in SKILL.md.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "scope": {
             "$ref": "#/$defs/RootScope",
             "description": "Global or one project."
@@ -7122,6 +7129,13 @@
           "forked": {
             "description": "This local skill follows the pack through a three-way Pull.",
             "type": "boolean"
+          },
+          "invocation_change": {
+            "description": "How the source changed automatic invocation in SKILL.md.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "description": "Skill name.",

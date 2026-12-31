@@ -888,7 +888,12 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
     for step in &report.steps {
         same.extend(step.unchanged_by.iter().map(|id| (label(step), id)));
         match &step.state {
-            PackStepState::Planned => planned.push(label(step)),
+            PackStepState::Planned => {
+                planned.push(label(step));
+                if let Some(change) = &step.invocation_change {
+                    let _ = writeln!(text, "{}: {change}", label(step));
+                }
+            }
             PackStepState::Done { event_id } => done.push((label(step), event_id)),
             PackStepState::Skipped { reason } => {
                 skipped.entry(reason).or_default().push(label(step));

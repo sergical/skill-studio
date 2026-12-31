@@ -171,6 +171,7 @@ impl PackRemote for FakeRemote {
                 .0
                 .iter()
                 .map(|name| RemoteSkill {
+                    manual: None,
                     dir: format!("skills/{name}"),
                     name: (*name).to_string(),
                     tree_hash: String::new(),
@@ -1350,6 +1351,7 @@ impl PackRemote for SecondVersion {
     ) -> Result<RemotePack, RemoteError> {
         let temp = tempfile::tempdir().unwrap();
         let skill = |name: &str| RemoteSkill {
+            manual: None,
             dir: format!("skills/{name}"),
             name: name.to_string(),
             tree_hash: publish(temp.path(), name, 2),

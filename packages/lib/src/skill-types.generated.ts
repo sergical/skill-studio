@@ -2443,6 +2443,10 @@ export interface PackSkill {
    */
   behind: boolean | null;
   /**
+   * How the source changed automatic invocation in SKILL.md.
+   */
+  invocation_change?: string | null;
+  /**
    * This local skill follows the pack through a three-way Pull.
    */
   forked?: boolean;
@@ -2670,6 +2674,10 @@ export interface PackStep {
    * What the step does.
    */
   action: "install" | "update" | "remove" | "pull_upstream" | "switch_source";
+  /**
+   * How this planned update changes automatic invocation in SKILL.md.
+   */
+  invocation_change?: string | null;
   /**
    * Where the step is.
    */

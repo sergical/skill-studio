@@ -248,6 +248,13 @@
             "null"
           ]
         },
+        "invocation_change": {
+          "description": "How the source changed automatic invocation in SKILL.md.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "forked": {
           "description": "This local skill follows the pack through a three-way Pull.",
           "type": "boolean"
