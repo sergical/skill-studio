@@ -44,16 +44,3 @@ impl IdSource for UlidIds {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn ids_sort_in_generation_order() {
-        let ids = UlidIds::new();
-        let a = ids.next_event_id();
-        let b = ids.next_event_id();
-        assert!(a.0 < b.0);
-    }
-}

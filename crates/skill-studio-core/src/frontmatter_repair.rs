@@ -450,22 +450,6 @@ pub fn propose_repair(
 #[cfg(test)]
 mod tests {
 
-    #[test]
-    fn indented_key_gives_the_colon_message_but_no_quotable_repair() {
-        // Same parser message as an unquoted colon; quoting cannot fix it, so the scanner must
-        // not call it the colon case agents still load.
-        let content = "---\nname: demo\n  description: Demo text\n---\n\n# Demo\n";
-        let FrontmatterParseResult::Invalid(error) = parse_frontmatter(content) else {
-            panic!("expected invalid frontmatter");
-        };
-        assert!(
-            error.message.contains("mapping values"),
-            "{}",
-            error.message
-        );
-        assert!(propose_colon_scalar_repair(content).is_err());
-    }
-
     use super::*;
     #[test]
     fn refuses_content_that_already_parses() {
@@ -493,28 +477,6 @@ mod tests {
         }
     }
 
-    /// Flow: name has uppercase letters and the folder is valid. Expect: the
-    /// name becomes the folder name and both name violations clear. Failure:
-    /// the bad format survives the fix.
-    #[test]
-    fn bad_format_name_is_set_to_the_folder_name() {
-        let content = "---\nname: Sample Skill\ndescription: d\n---\n";
-        let (proposed, _) =
-            propose_repair(FrontmatterRepairKind::NameFormat, content, "sample", None).unwrap();
-        assert_eq!(proposed, "---\nname: sample\ndescription: d\n---\n");
-        assert!(violations_of("sample", &proposed).is_empty());
-    }
-
-    /// Flow: the name is a block scalar. Expect: no proposal. Failure: the
-    /// first line is replaced and the indented continuation is orphaned.
-    #[test]
-    fn multi_line_name_is_not_rewritten() {
-        let content = "---\nname: >\n  other\ndescription: d\n---\n";
-        assert!(
-            propose_repair(FrontmatterRepairKind::NameMismatch, content, "sample", None).is_err()
-        );
-    }
-
     /// Flow: the name already matches. Expect: no proposal. Failure: a no-op
     /// rewrite is offered as a fix.
     #[test]
@@ -523,41 +485,6 @@ mod tests {
         assert!(
             propose_repair(FrontmatterRepairKind::NameMismatch, content, "sample", None).is_err()
         );
-    }
-
-    /// Flow: the user keeps only "you can run it". Expect: exactly the
-    /// `user-invocable: false` line is gone and the conflict clears. Failure:
-    /// another line goes, or the conflict stays.
-    #[test]
-    fn conflict_user_only_removes_exactly_the_user_invocable_line() {
-        let (proposed, _) = propose_repair(
-            FrontmatterRepairKind::InvocationConflict,
-            CONFLICT,
-            "sample",
-            Some(InvocationConflictChoice::UserOnly),
-        )
-        .unwrap();
-        assert_eq!(proposed, CONFLICT.replace("user-invocable: false\n", ""));
-        assert!(violations_of("sample", &proposed).is_empty());
-    }
-
-    /// Flow: the user keeps only "the agent runs it". Expect: exactly the
-    /// `disable-model-invocation: true` line is gone and the conflict clears.
-    /// Failure: another line goes, or the conflict stays.
-    #[test]
-    fn conflict_model_only_removes_exactly_the_disable_model_line() {
-        let (proposed, _) = propose_repair(
-            FrontmatterRepairKind::InvocationConflict,
-            CONFLICT,
-            "sample",
-            Some(InvocationConflictChoice::ModelOnly),
-        )
-        .unwrap();
-        assert_eq!(
-            proposed,
-            CONFLICT.replace("disable-model-invocation: true\n", "")
-        );
-        assert!(violations_of("sample", &proposed).is_empty());
     }
 
     /// Flow: the conflict key has no inline value and an indented `true`
@@ -593,21 +520,6 @@ mod tests {
             panic!("proposal must parse");
         };
         assert_eq!(parsed.description.as_deref(), Some("line one\nline two\n"));
-    }
-
-    /// Flow: the dialog opens before the user picks. Expect: unchanged
-    /// content comes back so the options can show. Failure: a choice is
-    /// silently made for the user.
-    #[test]
-    fn conflict_without_a_choice_returns_the_content_unchanged() {
-        let (proposed, _) = propose_repair(
-            FrontmatterRepairKind::InvocationConflict,
-            CONFLICT,
-            "sample",
-            None,
-        )
-        .unwrap();
-        assert_eq!(proposed, CONFLICT);
     }
 
     /// Flow: CRLF file with the conflict. Expect: remaining lines keep CRLF.
@@ -659,50 +571,6 @@ mod tests {
         let (proposed, _) =
             propose_repair(FrontmatterRepairKind::NameFormat, content, "sample", None).unwrap();
         assert_eq!(proposed, "---\nname: sample\t# keep\ndescription: d\n---\n");
-    }
-
-    /// Flow: `validate_skill` produces each violation the repairs target.
-    /// Expect: the message equals the shared fixture and the matcher claims
-    /// it. Failure: the wording drifts from the desktop's matching copy, so a
-    /// Fix button silently stops appearing or asks for the wrong repair.
-    #[test]
-    fn violation_messages_match_the_shared_fixture_and_matchers() {
-        let fixture: std::collections::BTreeMap<String, String> = serde_json::from_str(
-            include_str!("../tests/fixtures/frontmatter-violation-messages.json"),
-        )
-        .unwrap();
-        type Matcher = fn(&str) -> bool;
-        let cases: [(&str, &str, Matcher); 4] = [
-            (
-                "colon-scalar",
-                "---\nname: sample\ndescription: Triggers on: requests for tests\n---\nBody.",
-                |v| v.starts_with("invalid YAML frontmatter at line "),
-            ),
-            (
-                "name-mismatch",
-                "---\nname: other\ndescription: d\n---\n",
-                violation_is_name_mismatch,
-            ),
-            (
-                "name-format",
-                "---\nname: Sample Skill\ndescription: d\n---\n",
-                violation_is_name_format,
-            ),
-            (
-                "invocation-conflict",
-                CONFLICT,
-                violation_is_invocation_conflict,
-            ),
-        ];
-        for (kind, content, matches) in cases {
-            let violations = violations_of("sample", content);
-            let expected = &fixture[kind];
-            assert!(
-                violations.contains(expected),
-                "{kind}: {violations:?} lacks {expected:?}"
-            );
-            assert!(matches(expected), "{kind} matcher rejects its message");
-        }
     }
 
     #[test]

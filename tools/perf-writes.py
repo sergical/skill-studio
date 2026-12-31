@@ -11,8 +11,7 @@ Each run uses a new temporary home whose npm cache is warmed before its first
 timed job, so `npx` does not download the skills package inside a sample.
 Upstream changes before each `pack update`, and the script checks that the new
 content arrived, so the update really fetches and writes. A wrapper on PATH
-counts the `npx` calls of each job: the count is the deterministic part (see
-crates/skill-studio-core/tests/write_spawn_count.rs); the times include
+counts the `npx` calls of each job: the count is the deterministic part; the times include
 process start, git over loopback and the skills CLI.
 """
 import argparse

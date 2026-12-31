@@ -66,11 +66,7 @@ impl ScopeFs for EditOnRead {
         {
             panic!("injected crash before Undo registry write");
         }
-        RealFs::new().write_atomic(guard, path, bytes)?;
-        if self.crash_after == Some("lock") && bytes.windows(7).any(|b| b == b"tree-v2") {
-            std::process::exit(86);
-        }
-        Ok(())
+        RealFs::new().write_atomic(guard, path, bytes)
     }
     fn rename(&self, guard: &ExclusiveGuard, from: &ScopedPath, to: &ScopedPath) -> io::Result<()> {
         RealFs::new().rename(guard, from, to)
@@ -152,7 +148,15 @@ impl ScopeFs for EditOnRead {
         RealFs::new().fsops_write_new_file_with_mode(path, bytes, mode)
     }
     fn fsops_rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        RealFs::new().fsops_rename(from, to)
+        let to_lock = to.ends_with(".agents/.skill-lock.json");
+        if self.crash_after == Some("fail-undo-lock") && to_lock {
+            return Err(io::Error::other("injected lock write failure"));
+        }
+        RealFs::new().fsops_rename(from, to)?;
+        if self.crash_after == Some("lock") && to_lock {
+            std::process::exit(86);
+        }
+        Ok(())
     }
     fn fsops_symlink(&self, target: &Path, link: &Path) -> io::Result<()> {
         RealFs::new().fsops_symlink(target, link)

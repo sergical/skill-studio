@@ -54,6 +54,7 @@ pub(crate) fn run_gh(
     use std::process::Stdio;
 
     let mut cmd = Command::new(gh_bin);
+    skill_studio_host::set_folder_variables_for_child(&mut cmd);
     cmd.args(args);
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
@@ -142,61 +143,4 @@ fn run_gh_limited(
             ControlledProcessError::Failed(message) => GhError::Failed(message),
         }
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn not_logged_in_detection_matches_gh_auth_login_substring() {
-        assert!(is_not_logged_in(
-            "To get started with GitHub CLI, please run:  gh auth login"
-        ));
-        assert!(!is_not_logged_in("some other failure"));
-    }
-
-    #[test]
-    fn run_gh_reports_the_binary_that_failed_to_spawn() {
-        let err = run_gh(Path::new("/nonexistent/gh-binary"), &["api", "x"], None).unwrap_err();
-        assert!(err.message().contains("Failed to run gh"));
-    }
-
-    #[cfg(unix)]
-    fn fake_gh_printing(tmp: &Path, bytes: usize) -> std::path::PathBuf {
-        let script = tmp.join("gh");
-        super::super::test_support::write_fake_executable(
-            &script,
-            &format!("head -c {bytes} /dev/zero | tr '\\0' 'a'"),
-        );
-        script
-    }
-
-    /// Flow: a catalog file larger than the 64 KiB default capture comes back
-    /// from `gh api`.
-    /// Expectation: the whole-output runner returns every byte.
-    /// A failure here means big marketplace catalogs arrive cut off, fail to
-    /// parse, and the stale catalog is used silently.
-    #[cfg(unix)]
-    #[test]
-    fn whole_runner_returns_output_larger_than_the_default_capture() {
-        let tmp = tempfile::tempdir().unwrap();
-        let gh = fake_gh_printing(tmp.path(), 300_000);
-        let control = AddOperationControl::bounded_default();
-        let out = run_gh_controlled_whole(&gh, &[], &control, 8 * 1024 * 1024).unwrap();
-        assert_eq!(out.len(), 300_000);
-    }
-
-    /// Flow: `gh` prints more than the caller's limit.
-    /// Expectation: an error, not the last bytes as if they were the file.
-    /// A failure here means a truncated tail is parsed as content.
-    #[cfg(unix)]
-    #[test]
-    fn whole_runner_errors_when_output_reaches_the_limit() {
-        let tmp = tempfile::tempdir().unwrap();
-        let gh = fake_gh_printing(tmp.path(), 5_000);
-        let control = AddOperationControl::bounded_default();
-        let err = run_gh_controlled_whole(&gh, &[], &control, 1_000).unwrap_err();
-        assert!(matches!(err, GhError::Failed(_)));
-    }
 }

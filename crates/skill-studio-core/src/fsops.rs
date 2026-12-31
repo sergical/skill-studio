@@ -775,12 +775,7 @@ pub(crate) fn write_file_with_create_mode(
         return Err(FsOpsError::StaleRead { path: target });
     }
 
-    let parent = target.parent().unwrap_or(root.path()).to_path_buf();
-    let leaf = target
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("write");
-    let tmp_path = parent.join(format!(".{leaf}-{}.tmp", unique_suffix()));
+    let (parent, tmp_path) = temporary_beside(root, &target);
 
     // Recorded before the rename that puts the new bytes in place: when
     // `previous` is `Some`, this fsyncs it into the plan's own backup store
@@ -810,6 +805,51 @@ pub(crate) fn write_file_with_create_mode(
         expected,
     )?;
     fsync_up_to_root(root, parent)?;
+    root.revalidate()
+}
+
+/// The folder that holds `target`, and a new hidden name in it to write through.
+fn temporary_beside(root: &Root, target: &Path) -> (PathBuf, PathBuf) {
+    let parent = target.parent().unwrap_or(root.path()).to_path_buf();
+    let leaf = target
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("write");
+    let temporary = parent.join(format!(".{leaf}-{}.tmp", unique_suffix()));
+    (parent, temporary)
+}
+
+/// [`write_file`] without the journal backup, for a file that another tool
+/// owns and may write at any time: the caller's own record holds what it
+/// changes. Refuses with [`FsOpsError::StaleRead`], leaving the file as it
+/// is, when it no longer matches `expected`.
+pub(crate) fn write_file_unjournaled(
+    root: &Root,
+    name: &Path,
+    bytes: &[u8],
+    expected: &ReadStamp,
+) -> Result<(), FsOpsError> {
+    root.revalidate()?;
+    let target = root.confine(name)?;
+    let facts = match root.fs.symlink_metadata(&target) {
+        Ok(facts) => Some(facts),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(FsOpsError::io(&target, error)),
+    };
+    let mode = facts
+        .as_ref()
+        .filter(|facts| facts.kind == FileKind::File)
+        .and_then(|facts| facts.mode);
+    let (_, temporary) = temporary_beside(root, &target);
+    replace_checked(
+        root,
+        &target,
+        &temporary,
+        bytes,
+        mode.unwrap_or(0o644),
+        facts.map(|facts| facts.kind),
+        expected,
+    )?;
     root.revalidate()
 }
 

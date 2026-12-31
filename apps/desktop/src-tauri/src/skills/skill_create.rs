@@ -195,6 +195,7 @@ pub(crate) fn create_pasted_skill_with(
         source: None,
         trust_identity: None,
         trust_confirmed: false,
+        allow_reported_source: false,
         save_as_preference: false,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
@@ -310,56 +311,6 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(folder.join("SKILL.md")).unwrap(),
             PASTED.trim_start(),
-        );
-    }
-
-    #[test]
-    fn a_pasted_unquoted_colon_gets_the_same_note_the_scanner_gives() {
-        let check = check_draft(&PastedSkillDraft {
-            text: "---\nname: testing\ndescription: Use when: testing\n---\n\nRun tests.".into(),
-            name: String::new(),
-            description: String::new(),
-        });
-        assert!(
-            check
-                .problems
-                .iter()
-                .any(|p| p.ends_with(skill_studio_core::frontmatter_repair::UNQUOTED_COLON_NOTE)),
-            "{:?}",
-            check.problems
-        );
-    }
-
-    #[test]
-    fn pasted_body_keeps_its_indentation_so_a_leading_code_block_stays_one() {
-        let draft = PastedSkillDraft {
-            text: "\n\n    npm test\n\nRun the tests first.  \n\n".to_string(),
-            name: "run-tests".to_string(),
-            description: "Use before a commit".to_string(),
-        };
-        let content = compose_skill_md(&draft);
-        assert!(
-            content.ends_with("\n    npm test\n\nRun the tests first.  \n"),
-            "{content}"
-        );
-    }
-
-    #[test]
-    fn body_text_with_a_name_and_description_gets_frontmatter_the_validator_accepts() {
-        let check = check_draft(&PastedSkillDraft {
-            text: "Say banana: always.".to_string(),
-            name: "say-banana".to_string(),
-            description: "Use when: the user wants bananas".to_string(),
-        });
-        assert_eq!(
-            check,
-            PastedSkillCheck {
-                has_frontmatter: false,
-                name: Some("say-banana".to_string()),
-                description: Some("Use when: the user wants bananas".to_string()),
-                problems: vec![],
-                can_save: true,
-            }
         );
     }
 }

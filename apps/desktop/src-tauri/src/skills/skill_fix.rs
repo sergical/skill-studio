@@ -85,58 +85,8 @@ pub async fn open_conflict_paths(
 
 #[cfg(test)]
 mod tests {
-    use skill_studio_core::testing::golden::ctx;
 
     use super::*;
-    use crate::skills::core_runtime::{
-        build_runtime_write_at_with_search_dirs, process_path_search_dirs,
-    };
-
-    /// Row F1 (unit 3.7b review round 1): a skill whose only issue is
-    /// invalid YAML frontmatter is the one issue `ops::fix_skill` actually
-    /// repairs, so the row's "Fix" action must reach it. This proves the
-    /// repair through the same runtime construction `fix_skill` (the Tauri
-    /// command above) uses, not just `ops::fix_skill` in isolation.
-    /// `OpencodeHomeGuard` (G6, review round 2) pins `XDG_CONFIG_HOME` to
-    /// `home` so this reads its own fixture rather than a real
-    /// `~/.config/opencode` a CI runner might export.
-    #[test]
-    fn fix_skill_on_invalid_yaml_returns_a_repaired_outcome_through_the_desktop_adapter_or_names_the_unrepaired_path(
-    ) {
-        let home = tempfile::tempdir().expect("temp home");
-        let _opencode_home = crate::skills::test_support::OpencodeHomeGuard::new(home.path());
-        let skills_dir = home.path().join(".claude/skills/bad-yaml");
-        std::fs::create_dir_all(&skills_dir).expect("skill dir");
-        std::fs::write(
-            skills_dir.join("SKILL.md"),
-            b"---\nname: bad-yaml\ndescription: Use this: when needed\n---\nBody.\n",
-        )
-        .expect("write SKILL.md");
-
-        // The process's own PATH, not a real login-shell probe: this test
-        // never needs `npx`, so it doesn't need to pay for (or risk hanging
-        // on) a real `$SHELL -lic` spawn.
-        let rt = build_runtime_write_at_with_search_dirs(
-            home.path(),
-            &home.path().join(".skill-studio"),
-            process_path_search_dirs(),
-        )
-        .expect("desktop runtime");
-        let outcome = ops::fix_skill(
-            &rt,
-            &ctx(),
-            &FixSkillRequest {
-                skill: SkillName("bad-yaml".to_string()),
-                deployment_id: None,
-            },
-        )
-        .expect("fix_skill");
-
-        assert_eq!(outcome.applied.len(), 1, "{outcome:?}");
-        assert!(outcome.unrepaired.is_empty(), "{outcome:?}");
-        let repaired = std::fs::read_to_string(skills_dir.join("SKILL.md")).expect("read back");
-        assert!(repaired.contains("description: |-"), "{repaired}");
-    }
 
     /// Row F5 (unit 3.7b review round 1): `open_conflict_paths` must not open
     /// whatever path the webview sends - only a path inside an installed

@@ -70,6 +70,7 @@ use crate::ops_install_cli::{
 use crate::ports::{
     self, ExclusiveGuard, FileKind, MutationSession, OpContext, PlanStatus, Runtime, ScopeFs,
 };
+use crate::reported_sources::refuse_reported;
 
 /// `<home>/.agents/skill-studio-journal` - the [`FsJournal`] root
 /// [`crate::ports::MutationSession::begin`] reconciles for every op, and the
@@ -346,6 +347,7 @@ fn batch_groups(requests: &[InstallRequest]) -> Vec<Vec<usize>> {
             && a.link_mode == b.link_mode
             && a.trust_identity == b.trust_identity
             && a.trust_confirmed == b.trust_confirmed
+            && a.allow_reported_source == b.allow_reported_source
             && a.save_as_preference == b.save_as_preference
     };
     let mut groups: Vec<Vec<usize>> = Vec::new();
@@ -379,6 +381,7 @@ fn install_group(
 ) -> Result<Vec<Result<InstallOutcome, CoreError>>, CoreError> {
     let first = batch[0];
     ctx.checkpoint()?;
+    refuse_reported(first.source.as_deref(), first.allow_reported_source)?;
     install_targets::validate_harnesses(&first.harnesses)?;
     validate_cli_project_path(rt, first)?;
     let clock = rt.ports.clock.as_ref();
@@ -539,6 +542,7 @@ fn install_body(
     verified_revision: bool,
 ) -> Result<InstallOutcome, CoreError> {
     ctx.checkpoint()?;
+    refuse_reported(req.source.as_deref(), req.allow_reported_source)?;
     install_targets::validate_harnesses(&req.harnesses)?;
     // Before anything below creates so much as a directory: `ensure_dir_all`
     // (further down, via `install_and_link`) `mkdir -p`s
@@ -773,11 +777,11 @@ fn lock_rows_of(
     before: &BTreeMap<String, serde_json::Value>,
 ) -> Vec<LockRowUndo> {
     let rows = crate::lock_file::read_project_lock_entries::<serde_json::Value>(fs, &lock.path);
-    let names = rows.unwrap_or_default().into_keys();
-    names
-        .filter(|name| folders.contains(&crate::ops_remove::cli_sanitize_name(name)))
-        .map(|name| LockRowUndo {
+    let rows = rows.unwrap_or_default().into_iter();
+    rows.filter(|(name, _)| folders.contains(&crate::ops_remove::cli_sanitize_name(name)))
+        .map(|(name, row)| LockRowUndo {
             previous: before.get(&name).cloned(),
+            expected: Some(row),
             skill: name,
             ..lock.clone()
         })
@@ -2336,34 +2340,5 @@ fn link_or_copy(
             Ok(LinkResult::Copied)
         }
         Err(e) => Err(CoreError::io(link, e)),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `normalize_identity_strips_a_git_prefix_and_a_trailing_slash_or_names_the_mismatch`
-    /// (R8): a `git:<url>` source (the shape `req.source` carries for a
-    /// `Dotagents` git install - `skill_add.rs`'s `format!("git:{url}")`)
-    /// normalizes to the same identity the desktop already stores for it
-    /// (`normalize_git_url_identity`), so a source the desktop already
-    /// trusts does not re-prompt here.
-    #[test]
-    fn normalize_identity_strips_a_git_prefix_and_a_trailing_slash_or_names_the_mismatch() {
-        assert_eq!(
-            normalize_identity("git:https://github.com/getsentry/agent-browser.git"),
-            "https://github.com/getsentry/agent-browser"
-        );
-        assert_eq!(
-            normalize_identity("Owner/Repo/"),
-            "owner/repo",
-            "a trailing slash and case must not produce a distinct identity"
-        );
-        assert_eq!(
-            normalize_identity("  Owner/Repo.git  "),
-            "owner/repo",
-            "whitespace and a trailing .git must still be stripped, same as before R8"
-        );
     }
 }

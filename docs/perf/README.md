@@ -44,8 +44,8 @@ duration assertion and cannot block a PR. Existing required job names are unchan
 | --------------------- | ----------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------ |
 | Baseline prerequisite | Read skills through core, CLI, MCP, and desktop IPC   | Repeatable release samples for all three fixture sizes                       | `pnpm run perf:baseline`                                                               | Baseline command and artifacts absent before this change      | See baseline JSON and Markdown                         |
 | #224                  | Scan the owner's home                                 | Record actual home scan against 100 ms                                       | Owner must run the command against their home                                          | Not run: task safety rule forbids real-home access            | Fixture numbers do not close this issue                |
-| #687                  | Add 5 skills from one pack                            | One `npx skills add` call for the whole set                                  | `write_spawn_count.rs` (#690); `tools/perf-writes.py`                                  | Yes: 5 calls on `main` before #690                            | 8.9 s → 5.5 s median, 5 → 1 calls                      |
-| #687                  | Update 5 skills of one pack                           | One `npx skills update` call per scope                                       | `write_spawn_count.rs` (#690); `tools/perf-writes.py`                                  | Yes: 5 calls on `main` before #690                            | 8.4 s → 2.7 s median, 5 → 1 calls                      |
+| #687                  | Add 5 skills from one pack                            | One `npx skills add` call for the whole set                                  | `tools/perf-writes.py`                                                                 | Yes: 5 calls on `main` before #690                            | 8.9 s → 5.5 s median, 5 → 1 calls                      |
+| #687                  | Update 5 skills of one pack                           | One `npx skills update` call per scope                                       | `tools/perf-writes.py`                                                                 | Yes: 5 calls on `main` before #690                            | 8.4 s → 2.7 s median, 5 → 1 calls                      |
 | Write baseline        | Park and unpark 5 skills                              | No `npx` call                                                                | `tools/perf-writes.py`                                                                 | Not applicable                                                | 0.45 s and 0.12 s median, 0 calls                      |
 | Desktop rescan        | Rescan the owner's home (529 skills), nothing changed | No `SKILL.md` read, hash or token count for an unchanged folder (`ScanMemo`) | `scan_work_count.rs`, `a_rescan_with_a_scan_memo_reads_only_the_skill_md_that_changed` | Yes: 400 `SKILL.md` reads on the second scan without the memo | Scan step 1,350 → 350 ms; CPU per rebuild 1.5 → 0.65 s |
 
@@ -105,9 +105,7 @@ cleared and no global config. Each run uses a new temporary home whose npm
 cache (`<home>/.npm`, the one the CLI points `npx` at) is warmed before the
 first timed job. Upstream gets a new revision before each `pack update`, and
 the script stops unless the update brought it in. A wrapper on `PATH` counts
-the `npx` calls of each job. The count is the deterministic part, and
-`crates/skill-studio-core/tests/write_spawn_count.rs` (#690) checks it on
-every commit. The times are for one machine and are not compared in CI; a
+the `npx` calls of each job. The count is the deterministic part. The times are for one machine and are not compared in CI; a
 `cargo` build running at the same time doubles them.
 
 `npx skills@1.12.2` writes no lock row for a loopback git URL, so the script
@@ -119,6 +117,44 @@ Measured on 2026-11-19, Apple M3 Max, debug builds, idle machine, 5 runs,
 medians: with `main` before #690, `pack add` 8.9 s (5 `npx` calls) and
 `pack update` 8.4 s (5 calls); with #690, 5.5 s (1 call) and 2.7 s (1 call).
 `park` and `unpark` take 0.45 s and 0.12 s and run no `npx`.
+
+## Many skills in one call
+
+`tools/perf-park.py` times `park`, `unpark` and the MCP preview (`park` with
+`dry_run`) of 100 skills named in one call, through a built CLI and one
+`skill-studio mcp` process. Each sample starts from a new home made by
+`tools/agent-bench/realistic_home.py` (140 global skills, 90 projects;
+`--global-only` removes the projects). Give `--cli` twice to compare two
+builds: the order alternates from run to run. The run stops when a call runs
+`npx`, writes another number of history events than one per skill, or leaves
+a skill where it was.
+
+```bash
+python3 tools/perf-park.py --cli base=/path/to/main/skill-studio \
+  --cli change=target/debug/skill-studio --out target/perf-park
+```
+
+Measured on 2026-12-30 on a 16-core Linux server, debug builds, 5 runs,
+medians, 90 projects, before and after one write session per call (#1006):
+the preview 13.0 s and 0.5 s, MCP `park` 2.8 s and 0.9 s, MCP `unpark` 3.3 s
+and 1.2 s. Release builds: 4.7 s and 0.2 s, 2.5 s and 0.8 s, 2.5 s and 1.1 s.
+
+`--desktop` in place of `--cli` times the app's bulk Park and bulk Turn on:
+what the `park_skills` and `unpark_skills` commands run for those skills,
+called by the desktop crate's `perf_snapshot` example in a process of its
+own. The time includes the runtime each command builds and leaves out the
+list refresh that follows in the app. The example writes only to the home
+that both `HOME` and `SKILL_STUDIO_FIXTURE` name; the runner sets them.
+
+```bash
+cargo build --workspace --all-features --example perf_snapshot
+python3 tools/perf-park.py --desktop change=target/debug/examples/perf_snapshot \
+  --size 10 --out target/perf-park
+```
+
+Same server and date, release builds, before and after the app shares that
+session: bulk Park of 100 skills 3.3 s and 0.7 s, bulk Turn on 3.7 s and
+1.0 s; of 10 skills 0.28 s and 0.13 s, 0.29 s and 0.11 s.
 
 ## Cleanup flows
 

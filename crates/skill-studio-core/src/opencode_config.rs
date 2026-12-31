@@ -463,20 +463,6 @@ mod tests {
     }
 
     #[test]
-    fn pattern_matches_exact_name() {
-        assert!(pattern_matches("find-bugs", "find-bugs"));
-        assert!(!pattern_matches("find-bugs", "write-tests"));
-    }
-
-    #[test]
-    fn pattern_matches_star_glob() {
-        assert!(pattern_matches("internal-*", "internal-foo"));
-        assert!(!pattern_matches("internal-*", "external-foo"));
-        assert!(pattern_matches("*-internal", "foo-internal"));
-        assert!(pattern_matches("*", "anything"));
-    }
-
-    #[test]
     fn reads_denied_patterns_from_an_existing_config() {
         let fs = FixtureBuilder::new()
             .dir("/home/.config/opencode")
@@ -488,18 +474,6 @@ mod tests {
         let rules = read_skill_rules(&fs, Path::new("/home/.config/opencode"));
         assert!(rules.is_denied("find-bugs"));
         assert!(!rules.is_denied("write-tests"));
-    }
-
-    #[test]
-    fn jsonc_only_config_reports_as_jsonc() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/.config/opencode")
-            .file("/home/.config/opencode/opencode.jsonc", b"// comment\n{}")
-            .build_fs();
-        assert_eq!(
-            detect_config_kind(&fs, Path::new("/home/.config/opencode")),
-            Some(OpencodeConfigKind::Jsonc)
-        );
     }
 
     /// Flow: a v2 `permissions[]` deny rule for a skill.

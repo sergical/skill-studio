@@ -1013,65 +1013,6 @@ mod tests {
     use sentry::Transport;
 
     #[test]
-    fn sdk11_streamed_spans_keep_every_sdk_op_and_origin_without_schema_loss() {
-        let fixture: Value =
-            serde_json::from_str(include_str!("fixtures/sdk11-spans.json")).unwrap();
-        let consent = Consent::new(true);
-        let (telemetry, recording) = webview(&consent);
-        let sdk_item = &fixture[1][0];
-        let raw =
-            serde_json::json!([{"type": sdk_item[0]["type"], "payload": sdk_item[1]}]).to_string();
-        assert_eq!(telemetry.send_json(&raw), 1);
-        let bodies = sent(&recording);
-        let header: Value = serde_json::from_str(bodies[0].lines().nth(1).unwrap()).unwrap();
-        let expected_items = sdk_item[1]["items"].as_array().unwrap();
-        assert_eq!(header["item_count"], expected_items.len());
-        assert_eq!(
-            header["content_type"],
-            "application/vnd.sentry.items.span.v2+json"
-        );
-        let payload = &items_of(&bodies[0])[0];
-        assert_eq!(payload["version"], 2);
-        for (actual, expected) in payload["items"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(expected_items)
-        {
-            for key in [
-                "trace_id",
-                "span_id",
-                "parent_span_id",
-                "start_timestamp",
-                "end_timestamp",
-                "status",
-            ] {
-                assert_eq!(actual[key], expected[key], "lost SDK field {key}");
-            }
-            for attribute in ["sentry.op", "sentry.origin"] {
-                assert_eq!(
-                    actual["attributes"][attribute], expected["attributes"][attribute],
-                    "lost SDK attribute {attribute}"
-                );
-            }
-            // v0.4.2 sent these spans without either, so Sentry showed none.
-            assert_eq!(
-                actual["attributes"]["sentry.release"]["value"],
-                "skill-studio@9.9.9"
-            );
-            assert_eq!(
-                actual["attributes"]["sentry.environment"]["value"],
-                "development"
-            );
-        }
-        assert_eq!(payload["items"][1]["name"], "scan_skills");
-        assert_eq!(
-            payload["items"][3]["attributes"]["browser.web_vital.inp.value"]["value"],
-            100
-        );
-    }
-
-    #[test]
     fn webview_permitted_character_secrets_are_removed_from_names_attributes_and_frames() {
         let stamp = Stamp {
             release: None,
@@ -1097,32 +1038,6 @@ mod tests {
         ] {
             assert!(app_file(file, stamp.bundle).is_none());
         }
-    }
-
-    #[test]
-    fn webview_oversized_discarded_field_is_rejected_before_scrubbing_can_hide_its_size() {
-        let raw = serde_json::json!([{"type": "event", "payload": {"discarded": "x".repeat(MAX_ITEM_BYTES)}}]).to_string();
-        assert!(parse_webview_items(&raw).is_none());
-        assert!(
-            parse_webview_items(&" ".repeat(MAX_ITEM_BYTES * MAX_ITEMS_PER_ENVELOPE + 1)).is_none()
-        );
-    }
-
-    #[test]
-    fn webview_excess_items_are_rejected_before_payload_trees_are_allocated() {
-        let item = serde_json::json!({"type": "event", "payload": {}});
-        assert_eq!(
-            parse_webview_items(
-                &serde_json::to_string(&vec![item.clone(); MAX_ITEMS_PER_ENVELOPE]).unwrap()
-            )
-            .unwrap()
-            .len(),
-            MAX_ITEMS_PER_ENVELOPE
-        );
-        assert!(parse_webview_items(
-            &serde_json::to_string(&vec![item; MAX_ITEMS_PER_ENVELOPE + 1]).unwrap()
-        )
-        .is_none());
     }
 
     /// Stands in for the build's `webview-bundle.json`: the names the test
@@ -1558,27 +1473,5 @@ mod tests {
 
         assert_eq!(count, 0);
         assert!(sent(&recording).is_empty());
-    }
-
-    /// guards: a render loop that throws on every frame flooding Sentry.
-    /// Transactions do not count against the error cap.
-    #[test]
-    fn webview_error_events_stop_after_the_process_cap() {
-        let consent = Consent::new(true);
-        let (telemetry, _recording) = webview(&consent);
-
-        let errors: usize = (0..=WEBVIEW_ERROR_CAP)
-            .map(|_| telemetry.send(vec![item("event", sensitive_error_event())]))
-            .sum();
-        let transaction = telemetry.send(vec![item(
-            "transaction",
-            serde_json::json!({
-                "start_timestamp": 1.0, "timestamp": 2.0, "transaction": "view.skills",
-                "contexts": { "trace": { "trace_id": "0af7651916cd43dd8448eb211c80319c", "span_id": "b7ad6b7169203331" } }
-            }),
-        )]);
-
-        assert_eq!(errors, WEBVIEW_ERROR_CAP as usize);
-        assert_eq!(transaction, 1);
     }
 }

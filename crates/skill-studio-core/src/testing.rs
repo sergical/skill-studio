@@ -898,6 +898,7 @@ pub struct FailingFs {
     /// skills' `SKILL.md` before reaching the one a test wants unreadable.
     fail_read_prefix_for: Mutex<Option<PathBuf>>,
     fail_read_when_present: Mutex<Option<(PathBuf, PathBuf)>>,
+    change_after_read: Mutex<Option<(PathBuf, Vec<u8>)>>,
     /// The one `symlink_metadata` call this path should fail with
     /// `PermissionDenied`, or `None`. Keyed by path, like
     /// `fail_read_dir_for`: `remove`'s own link loop calls
@@ -933,6 +934,7 @@ impl FailingFs {
             fail_read_dir_for: Mutex::new(None),
             fail_read_prefix_for: Mutex::new(None),
             fail_read_when_present: Mutex::new(None),
+            change_after_read: Mutex::new(None),
             fail_symlink_metadata_for: Mutex::new(None),
             fail_read_link_for: Mutex::new(None),
             read_dir_calls: Mutex::new(Vec::new()),
@@ -1097,6 +1099,12 @@ impl FailingFs {
         *self.fail_read_when_present.lock().expect("read fault lock") = Some((path, trigger));
     }
 
+    /// Right after the next read of the real file `path`, another tool
+    /// writes `bytes` to it: the reader holds bytes that are no longer there.
+    pub fn change_after_read(&self, path: PathBuf, bytes: Vec<u8>) {
+        *self.change_after_read.lock().expect("change lock") = Some((path, bytes));
+    }
+
     /// The next read of this link target returns `PermissionDenied`.
     pub fn fail_read_link_for(&self, path: PathBuf) {
         *self
@@ -1193,7 +1201,12 @@ impl ScopeFs for FailingFs {
                 "FailingFs: injected read_capped failure",
             ));
         }
-        self.inner.read_capped(path, max_bytes)
+        let read = self.inner.read_capped(path, max_bytes)?;
+        let mut change = self.change_after_read.lock().expect("change lock");
+        if let Some((_, bytes)) = change.take_if(|(target, _)| target == path) {
+            std::fs::write(path, bytes)?;
+        }
+        Ok(read)
     }
     fn read_prefix(&self, path: &Path, limit: u64) -> std::io::Result<(Vec<u8>, bool)> {
         let mut target = self
@@ -1863,7 +1876,7 @@ pub mod fixtures {
 
 /// Scaffolding shared by the crate's golden-snapshot and agreement tests
 /// (`tests/scan_golden.rs`, `tests/diagnosis_golden.rs`,
-/// `tests/diagnose_next_action_agreement.rs`, `tests/repair_and_restore.rs`)
+/// `tests/repair_and_restore.rs`)
 /// and by the desktop's parity tests. `materialized_ports` takes its
 /// filesystem and lease provider from the caller rather than constructing
 /// `skill-studio-host`'s `RealFs`/`FileLease` itself, since `skill-studio-

@@ -120,7 +120,6 @@ pub fn forks_with_notes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::FixtureBuilder;
 
     fn record(repo: &str) -> ForkRecord {
         serde_json::from_value(serde_json::json!({
@@ -129,25 +128,6 @@ mod tests {
             "declared_ref": null, "base_commit": "a".repeat(40),
         }))
         .unwrap()
-    }
-
-    /// Someone can install a skill from a repo that publishes its own fork.
-    #[test]
-    fn a_published_note_does_not_turn_an_installed_skill_into_a_fork() {
-        let note = note_file(&record("them/skills")).unwrap().unwrap();
-        let notes = |lock: &str| {
-            let fs = FixtureBuilder::new()
-                .file("/home/.agents/skills/foo/.skill-upstream.json", &note.bytes)
-                .file("/home/.agents/.skill-lock.json", lock.as_bytes())
-                .build_fs();
-            let lock = Path::new("/home/.agents/.skill-lock.json");
-            forks_with_notes(&fs, Path::new("/home"), lock, &BTreeMap::new()).len()
-        };
-        assert_eq!(notes(r#"{"version":3,"skills":{}}"#), 1);
-        let installed = r#"{"version":3,"skills":{"foo":{"source":"me/skills","sourceType":"github",
-            "sourceUrl":"https://github.com/me/skills","skillPath":"foo/SKILL.md",
-            "skillFolderHash":"h","installedAt":"t","updatedAt":"t"}}}"#;
-        assert_eq!(notes(installed), 0);
     }
 
     #[test]

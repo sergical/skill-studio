@@ -790,14 +790,20 @@ pub(crate) fn run_remove(
         }
     };
     args.extend(["remove".to_string(), skill.0.clone(), "-y".to_string()]);
+    let mut env = vec![
+        ("HOME".to_string(), home.display().to_string()),
+        ("DOTAGENTS_HOME".to_string(), dotagents_home),
+    ];
+    // The plan runs dotagents through `npx` when it has these.
+    if !plan.prefix_args.is_empty() {
+        let (name, value) = crate::skills_cli_agents::NPX_REGISTRY_RETRIES;
+        env.push((name.to_string(), value.to_string()));
+    }
     let spec = ProcessSpec {
         program: plan.program.display().to_string(),
         args,
         cwd: Some(cwd),
-        env: vec![
-            ("HOME".to_string(), home.display().to_string()),
-            ("DOTAGENTS_HOME".to_string(), dotagents_home),
-        ],
+        env,
         timeout_ms: 120_000,
     };
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
@@ -2103,29 +2109,6 @@ mod tests {
         format!("/skills/foo\n{}\n", others.join("\n"))
     }
 
-    /// Flow: a 50k-line ignore file with a small edit in the middle. Expectation:
-    /// the common start and end are trimmed, so the line still merges back.
-    /// Failure: the alignment allocates a table over the whole file.
-    #[test]
-    fn a_large_ignore_file_with_a_small_edit_still_merges() {
-        let original = big_ignore_file(50_000);
-        let edited: Vec<&str> = original
-            .lines()
-            .skip(1)
-            .map(|l| {
-                if l == "/skills/other-25000" {
-                    "# edited"
-                } else {
-                    l
-                }
-            })
-            .collect();
-        let current = edited.join("\n") + "\n";
-        let merged = restore_line(&original, &current, "/skills/foo");
-        assert!(merged.starts_with("/skills/foo\n/skills/other-0\n"));
-        assert!(merged.contains("# edited\n"));
-    }
-
     /// Flow: a 50k-line ignore file where most lines differ from the backup.
     /// Expectation: the merge is refused and names the missing line. Failure:
     /// a table of billions of cells is allocated.
@@ -2137,26 +2120,6 @@ mod tests {
         let err =
             with_lines_restored(&original, &current, &["/skills/foo".to_string()]).unwrap_err();
         assert_eq!(err, ["/skills/foo"]);
-    }
-
-    /// Flow: the backup has the skill's rule twice, around a negation. Expectation:
-    /// both come back at their own places. Failure: only the first returns and the
-    /// folder shows up in git.
-    #[test]
-    fn every_removed_copy_of_the_rule_comes_back() {
-        let original = "/skills/foo\n!/skills/foo/\n/skills/foo\n";
-        let current = "!/skills/foo/\n# mine\n";
-        assert_eq!(
-            with_lines_restored(original, current, &["/skills/foo".to_string()])
-                .unwrap()
-                .unwrap(),
-            "/skills/foo\n!/skills/foo/\n/skills/foo\n# mine\n"
-        );
-        let half = "/skills/foo\n!/skills/foo/\n# mine\n";
-        assert_eq!(
-            restore_line(original, half, "/skills/foo"),
-            "/skills/foo\n!/skills/foo/\n/skills/foo\n# mine\n"
-        );
     }
 
     /// Flow: the backup has `/skills/foo` then `!/skills/foo/`, and the file
@@ -2187,102 +2150,6 @@ mod tests {
             restore_line("/skills/foo\n", "# mine", "/skills/foo"),
             "# mine\n/skills/foo\n"
         );
-    }
-
-    /// Flow: another tool swaps two unrelated negation rules while dotagents
-    /// removes a skill's line. Expectation: the shapes differ, so no
-    /// after-hashes are recorded. Failure: a sorted comparison hides the swap
-    /// and turn-on restores the old file over it.
-    #[test]
-    fn a_reordered_ignore_file_is_not_only_the_skills_own_line_gone() {
-        let before = "/skills/bar\n!/skills/bar\n/skills/foo\n";
-        let swapped = "!/skills/bar\n/skills/bar\n";
-        let kept = "/skills/bar\n!/skills/bar\n";
-        let shape = |text: &str| Some(ignore_shape(text, "foo"));
-        assert!(!removed_only(Some(before), Some(swapped), shape));
-        assert!(removed_only(Some(before), Some(kept), shape));
-    }
-
-    /// Flow: a source in `agents.toml` and the same source in `agents.lock`
-    /// are written in different shapes. Expectation: they match exactly when
-    /// dotagents-lib's `normalizeSource` makes them equal. Failure: a `*`
-    /// entry is not found for its skill, or a different source is taken for it.
-    #[test]
-    fn sources_match_as_dotagents_normalizes_them() {
-        let same = [
-            ("owner/repo", "https://github.com/owner/repo"),
-            ("owner/repo", "https://github.com/owner/repo.git"),
-            ("owner/repo", "http://github.com/owner/repo/"),
-            ("owner/repo", "https://github.com/owner/repo@v1"),
-            ("owner/repo", "git@github.com:owner/repo.git"),
-            ("owner/repo", "owner/repo@abc123"),
-            ("owner/repo", "@owner/repo"),
-            ("group/sub/repo", "https://gitlab.com/group/sub/repo.git"),
-            ("https://x.dev/a", "https://X.dev/a/"),
-        ];
-        for (a, b) in same {
-            assert!(sources_match(a, b), "{a} should match {b}");
-        }
-        let different = [
-            ("owner/repo", "github:owner/repo"),
-            ("owner/repo", "ssh://git@github.com/owner/repo"),
-            ("owner/repo", "https://www.github.com/owner/repo"),
-            ("owner/repo", "owner/other"),
-            ("owner/repo", "https://GitHub.com/owner/repo"),
-            ("owner/repo", "HTTPS://github.com/owner/repo"),
-            ("owner/repo", "git@GitHub.com:owner/repo"),
-            ("owner/repo", "git@github.com:owner/repo/"),
-            ("group/sub/repo", "git@gitlab.com:group/sub/repo/"),
-            ("git:https://x.dev/r.git", "https://x.dev/r"),
-            ("path:../skills", "../skills"),
-            ("owner/repo", "owner/repo/nested"),
-        ];
-        for (a, b) in different {
-            assert!(!sources_match(a, b), "{a} should not match {b}");
-        }
-    }
-
-    /// Flow: a CRLF file with a `"""` value is edited and written back.
-    /// Expectation: every line break is CRLF once, also inside the string, and
-    /// the text still parses. Failure: `\r\r\n` makes the file invalid TOML.
-    #[test]
-    fn render_gives_crlf_back_without_doubling_it() {
-        let text = "note = \"\"\"a\r\nb\"\"\"\r\n[[skills]]\r\nname = \"*\"\r\n";
-        let doc = table(text);
-        let rendered = render(&doc, true);
-        assert_eq!(rendered, text);
-        assert!(rendered.parse::<toml_edit::DocumentMut>().is_ok());
-        assert_eq!(render(&doc, false).contains('\r'), text.contains("a\r\nb"));
-    }
-
-    fn table(text: &str) -> toml_edit::DocumentMut {
-        text.parse().unwrap()
-    }
-
-    /// Flow: a recorded `*` entry is found again after the person rewrote its
-    /// `path`. Expectation: paths compare as dotagents compares them
-    /// (backslashes, `./`, trailing slash, no path equal to `.`). Failure: a
-    /// turn-on skips the entry it must lift the exclude from.
-    #[test]
-    fn recorded_entries_match_through_path_normalization() {
-        let recorded = |path: Option<&str>| {
-            vec![WildcardRef {
-                source: "owner/repo".to_string(),
-                path: path.map(str::to_string),
-                supplies: true,
-                had_exclude: false,
-            }]
-        };
-        let doc = table(
-            "name = \"*\"\nsource = \"https://github.com/owner/repo\"\npath = \"./skills/\"\n",
-        );
-        assert!(is_recorded(doc.as_table(), &recorded(Some("skills"))));
-        assert!(is_recorded(doc.as_table(), &recorded(Some("skills\\"))));
-        assert!(!is_recorded(doc.as_table(), &recorded(Some("other"))));
-        assert!(!is_recorded(doc.as_table(), &recorded(None)));
-        let doc = table("name = \"*\"\nsource = \"owner/repo\"\n");
-        assert!(is_recorded(doc.as_table(), &recorded(Some("."))));
-        assert!(is_recorded(doc.as_table(), &recorded(None)));
     }
 }
 

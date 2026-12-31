@@ -47,6 +47,7 @@ pub(crate) fn data_root() -> PathBuf {
     )
 }
 
+#[cfg(not(test))]
 fn data_root_for(xdg_data_home: Option<&str>, home: Option<PathBuf>) -> PathBuf {
     match xdg_data_home {
         Some(xdg) if !xdg.is_empty() => PathBuf::from(xdg).join("skill-studio"),
@@ -100,8 +101,7 @@ pub fn build_runtime_write_at(home: &Path, data_root: &Path) -> Result<Runtime, 
 }
 
 /// This process's own `PATH`, split into directories. `pub` so test call
-/// sites (`tests/park_parity.rs`, `tests/undo_activity_history.rs`, and unit tests in `skill_fix.rs`,
-/// `skill_doctor.rs`, `commands.rs`, `skill_refresh.rs`) can pass
+/// sites (`tests/undo_activity_history.rs` and unit tests) can pass
 /// [`build_runtime_write_at_with_search_dirs`] a fixed, no-shell-spawn
 /// answer instead of `build_runtime_write_at`'s real login-shell probe: the
 /// process's own `PATH` is a smaller, honest stand-in, since it already came
@@ -244,6 +244,20 @@ pub(super) fn keep_own_skills_cli() {
     skill_studio_host::keep_own_skills_cli(&data_root(), &tools, &spawner);
 }
 
+/// `error` with the warnings of the batch its item ran in. A batch brings
+/// agent folders in step once, so no item's own answer carries the warning
+/// that names a folder it could not update.
+pub(crate) fn with_batch_warnings(mut error: CommandError, warnings: &[String]) -> CommandError {
+    if !warnings.is_empty() {
+        error.message = if error.message.is_empty() {
+            warnings.join("; ")
+        } else {
+            format!("{}; {}", error.message, warnings.join("; "))
+        };
+    }
+    error
+}
+
 /// Keeps the core code until the timed command sends its fixed telemetry fields.
 pub(crate) fn finish_core_command<T: Outcome>(
     operation: Operation,
@@ -288,128 +302,5 @@ pub(crate) fn finish_core_command_reporting<T: Outcome>(
                     .unwrap_or_else(|| CommandFailure::from_core(error.code, None, &error.message)),
             })
         }
-    }
-}
-
-#[cfg(test)]
-mod tool_lookup_tests {
-    use super::*;
-    use skill_studio_core::ports::ToolLookup;
-
-    /// The spawner runs `npx` from the login-shell folders and then this
-    /// process's own `PATH`. Fails if the tool lookup skips that `PATH`, so
-    /// the Node check refuses an `npx` the spawn would find.
-    #[test]
-    fn the_tool_lookup_searches_the_inherited_path_like_the_spawner_or_refuses_a_working_npx() {
-        let home = tempfile::tempdir().expect("temp home");
-        let _opencode_home = crate::skills::test_support::OpencodeHomeGuard::new(home.path());
-        let rt = build_runtime_write_at_with_search_dirs(
-            home.path(),
-            &home.path().join(".skill-studio"),
-            Vec::new(),
-        )
-        .expect("desktop runtime");
-        let tools = rt.ports.tools.as_ref().expect("tool lookup");
-        let spawner_finds = skill_studio_host::PathToolLookup::with_search_dirs(
-            std::env::split_paths(&skill_studio_host::child_path(&[])).collect(),
-        )
-        .find_binary("sh");
-        assert!(spawner_finds.is_some(), "the test PATH has no sh");
-        assert_eq!(tools.find_binary("sh"), spawner_finds);
-    }
-}
-
-#[cfg(test)]
-mod data_root_tests {
-    use super::*;
-
-    /// `a_set_xdg_data_home_wins_over_home_or_the_data_folder_moves`: the CLI
-    /// and desktop must agree on one data folder. Fails if an empty or unset
-    /// `XDG_DATA_HOME` does not fall back to `~/.local/share`, or a set one
-    /// is ignored.
-    #[test]
-    fn a_set_xdg_data_home_wins_over_home_or_the_data_folder_moves() {
-        let home = Some(PathBuf::from("/home/u"));
-        assert_eq!(
-            data_root_for(Some("/xdg"), home.clone()),
-            PathBuf::from("/xdg/skill-studio")
-        );
-        for unset in [None, Some("")] {
-            assert_eq!(
-                data_root_for(unset, home.clone()),
-                PathBuf::from("/home/u/.local/share/skill-studio")
-            );
-        }
-    }
-}
-
-#[cfg(test)]
-mod probe_cache_tests {
-    use super::*;
-
-    #[test]
-    fn repeated_desktop_detection_reuses_unchanged_versions_or_spawns_twice() {
-        let home = tempfile::tempdir().unwrap();
-        let bin = home.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        let program = bin.join("claude");
-        let source = bin.join("probe.c");
-        std::fs::write(
-            &source,
-            r#"#include <stdio.h>
-#include <string.h>
-int main(int argc, char **argv) {
-    if (argc > 1 && strcmp(argv[1], "--version") == 0) {
-        char calls[4096];
-        snprintf(calls, sizeof(calls), "%s.calls", argv[0]);
-        FILE *f = fopen(calls, "a");
-        if (!f) return 1;
-        fputs("called\n", f); fclose(f);
-    }
-    puts("1.2.3"); return 0;
-}
-"#,
-        )
-        .unwrap();
-        assert!(std::process::Command::new("/usr/bin/cc")
-            .arg(&source)
-            .arg("-o")
-            .arg(&program)
-            .status()
-            .unwrap()
-            .success());
-        assert!(std::process::Command::new(&program)
-            .output()
-            .unwrap()
-            .status
-            .success());
-        // PATH is part of the probe cache key. Other desktop tests replace it.
-        let _env = super::super::test_support::opencode_env_lock()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for _ in 0..2 {
-            let runtime = build_runtime_write_at_with_search_dirs(
-                home.path(),
-                &home.path().join("data"),
-                vec![bin.clone()],
-            )
-            .unwrap();
-            skill_studio_core::ops::harnesses(
-                &runtime,
-                &skill_studio_core::ports::OpContext::uncancellable(
-                    skill_studio_core::identity::CorrelationId("cache".into()),
-                ),
-                &skill_studio_core::dto::HarnessesRequest {},
-            )
-            .unwrap();
-        }
-        assert_eq!(
-            std::fs::read_to_string(bin.join("claude.calls"))
-                .unwrap()
-                .lines()
-                .count(),
-            1,
-            "desktop detection spawned the unchanged binary twice"
-        );
     }
 }

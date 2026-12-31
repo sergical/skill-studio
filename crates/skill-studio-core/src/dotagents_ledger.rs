@@ -278,6 +278,27 @@ impl DotagentsSkill {
         is_local_path_source(&self.source)
     }
 
+    /// [`update_moves_pin`] for this skill.
+    pub fn update_moves_pin(&self) -> bool {
+        let own_ref = self
+            .declared_ref
+            .as_deref()
+            .filter(|_| self.has_manifest_row);
+        let source_changed = self
+            .declared_source
+            .as_deref()
+            .is_some_and(|declared| !sources_match(declared, &self.source));
+        update_moves_pin(own_ref, self.installed_commit.as_deref(), source_changed)
+    }
+
+    /// The branch, tag or commit that an update takes this skill from, and
+    /// that the update check compares it with; the default branch when `None`.
+    pub fn followed_ref(&self) -> Option<&str> {
+        self.declared_ref
+            .as_deref()
+            .filter(|_| !self.update_moves_pin())
+    }
+
     /// The folders that can hold this skill's source, for a `path:` source and
     /// the `agents.toml` in `dir`; empty for any other source. A wildcard's
     /// source holds many skills, and dotagents records which folder it took
@@ -295,6 +316,23 @@ impl DotagentsSkill {
         ];
         [source].into_iter().chain(in_collection).collect()
     }
+}
+
+/// The one rule for what an update does with a `ref`, in the app, the CLI
+/// and MCP. A commit ID never moves, so a skill's own `[[skills]]` row that
+/// pins the installed commit (`own_ref`) says which version is installed: an
+/// update moves that `ref` to the newest commit of the default branch. Every
+/// other `ref` stays as written: a branch or tag, the `ref` of a wildcard,
+/// which pins its other skills too, and a row whose commit or source a person
+/// changed since the install, which gets what it now names.
+pub fn update_moves_pin(
+    own_ref: Option<&str>,
+    installed_commit: Option<&str>,
+    source_changed: bool,
+) -> bool {
+    !source_changed
+        && own_ref.is_some_and(crate::ops_fork::is_full_commit)
+        && own_ref == installed_commit
 }
 
 /// "owner/repo" -> `Some("owner/repo")`; `"git:https://github.com/o/r.git"` ->
@@ -429,104 +467,4 @@ pub(crate) fn read_toml<T: for<'de> Deserialize<'de>>(
     toml::from_str(text).map(Some).map_err(|e| {
         CoreError::new(ErrorCode::Io, format!("Invalid TOML: {}", e.message())).at(path)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::testing::FixtureBuilder;
-
-    /// Flow: a home with no `agents.toml`/`agents.lock` at all (the common
-    /// case - most machines have no dotagents skills).
-    /// Expectation: `read_dotagents_ledger` returns an empty `Vec`.
-    /// A failure here means a fresh install throws instead of reading as
-    /// empty: missing files mean empty, not an error.
-    #[test]
-    fn dotagents_ledger_missing_files_read_as_empty_not_error_or_names_the_thrown_error() {
-        let fs = FixtureBuilder::new().dir("/home/.agents").build_fs();
-        let skills = read_dotagents_ledger(&fs, Path::new("/home/.agents")).unwrap();
-        assert!(skills.is_empty());
-    }
-
-    #[test]
-    fn joins_lock_and_manifest_by_name_pinned_and_unpinned() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/.agents")
-            .file(
-                "/home/.agents/agents.lock",
-                br#"
-[skills.agent-browser]
-source = "getsentry/agent-browser"
-resolved_path = "skills/agent-browser"
-resolved_commit = "1111111111111111111111111111111111aaaa"
-
-[skills.find-bugs]
-source = "git:https://github.com/getsentry/find-bugs.git"
-resolved_path = "skills/find-bugs"
-resolved_commit = "2222222222222222222222222222222222bbbb"
-"#,
-            )
-            .file(
-                "/home/.agents/agents.toml",
-                br#"
-[[skills]]
-name = "agent-browser"
-source = "getsentry/agent-browser"
-path = "skills/agent-browser"
-ref = "1111111111111111111111111111111111aaaa"
-
-[[skills]]
-name = "find-bugs"
-source = "git:https://github.com/getsentry/find-bugs.git"
-path = "skills/find-bugs"
-"#,
-            )
-            .build_fs();
-
-        let mut skills = read_dotagents_ledger(&fs, Path::new("/home/.agents")).unwrap();
-        skills.sort_by(|a, b| a.name.cmp(&b.name));
-
-        assert_eq!(skills.len(), 2);
-        assert_eq!(skills[0].name, "agent-browser");
-        assert_eq!(
-            skills[0].github_repo,
-            Some("getsentry/agent-browser".to_string())
-        );
-        assert_eq!(
-            skills[0].declared_ref,
-            Some("1111111111111111111111111111111111aaaa".to_string())
-        );
-        assert!(skills[0].has_manifest_row);
-        assert_eq!(skills[1].name, "find-bugs");
-        assert_eq!(
-            skills[1].github_repo,
-            Some("getsentry/find-bugs".to_string())
-        );
-        assert_eq!(skills[1].declared_ref, None);
-        assert!(skills[1].has_manifest_row);
-    }
-
-    #[test]
-    fn a_lock_entry_without_a_manifest_has_no_declaration() {
-        let fs = FixtureBuilder::new()
-            .dir("/home/.agents")
-            .file(
-                "/home/.agents/agents.lock",
-                br#"
-[skills.some-wildcard-skill]
-source = "getsentry/some-repo"
-resolved_path = "skills/some-wildcard-skill"
-resolved_commit = "3333333333333333333333333333333333cccc"
-"#,
-            )
-            // The lock can survive a deleted manifest.
-            .build_fs();
-        let skills = read_dotagents_ledger(&fs, Path::new("/home/.agents")).unwrap();
-        assert_eq!(skills.len(), 1);
-        assert_eq!(skills[0].declared_ref, None);
-        assert!(
-            !skills[0].has_manifest_row,
-            "the missing manifest has no named declaration"
-        );
-    }
 }

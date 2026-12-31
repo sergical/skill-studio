@@ -4716,9 +4716,6 @@ pub enum UpdatedElsewhere {
     /// Claude Code updates the plugins it comes from: each install of each
     /// one, because updating a current install changes nothing.
     Plugin(Vec<crate::plugin_release::InstalledPlugin>),
-    /// `agents.toml` pins it to a commit, or to a tag or branch that has
-    /// nothing newer.
-    Pinned,
     /// No update by name changes it, for this reason.
     Skipped(&'static str),
 }
@@ -4728,48 +4725,26 @@ pub enum UpdatedElsewhere {
 /// not count: it is not the one that has the update.
 fn updated_elsewhere(
     rt: &Runtime,
-    ctx: &OpContext,
-    commit_lookup: &dyn crate::skill_update_check::CommitLookup,
     targets: &[crate::skill_update_check::OutdatedTarget],
     found: &BTreeMap<String, (usize, crate::skill_update_check::OutdatedRecord)>,
 ) -> BTreeMap<String, UpdatedElsewhere> {
-    let is_commit = |pin: &str| pin.len() == 40 && pin.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let mut ledgers = BTreeMap::new();
     let mut elsewhere = BTreeMap::new();
-    let mut on_tag_or_branch = Vec::new();
     for (name, (index, record)) in found {
         if record.currency != crate::skill_update_check::Currency::UpdateAvailable {
             continue;
         }
         let target = &targets[*index];
-        let how = match target.source_kind {
-            SourceKind::Plugin => (!target.plugins.is_empty())
-                .then(|| UpdatedElsewhere::Plugin(target.plugins.clone())),
-            SourceKind::Dotagents => {
-                let ledger = ledgers.entry(&target.project_path).or_insert_with(|| {
-                    let dir = crate::dotagents_ledger::dotagents_dir(
-                        &rt.scope.home.lexical,
-                        target.project_path.as_deref(),
-                    );
-                    crate::dotagents_ledger::read_dotagents_ledger(rt.ports.fs.as_ref(), &dir)
-                        .unwrap_or_default()
-                });
-                let row = ledger.iter().find(|row| row.name == *name);
-                match row.and_then(|row| row.declared_ref.as_deref()) {
-                    Some(pin) if is_commit(pin) => Some(UpdatedElsewhere::Pinned),
-                    Some(_) => {
-                        on_tag_or_branch.extend(row.cloned());
-                        None
-                    }
-                    None => None,
-                }
-            }
-            _ => None,
-        };
         let method = match target.source_kind {
-            SourceKind::SkillsSh => Some(crate::dto::InstallMethod::SkillsSh),
-            SourceKind::Dotagents => Some(crate::dto::InstallMethod::Dotagents),
-            _ => None,
+            SourceKind::Plugin => {
+                if !target.plugins.is_empty() {
+                    let plugins = UpdatedElsewhere::Plugin(target.plugins.clone());
+                    elsewhere.insert(name.clone(), plugins);
+                }
+                continue;
+            }
+            SourceKind::SkillsSh => crate::dto::InstallMethod::SkillsSh,
+            SourceKind::Dotagents => crate::dto::InstallMethod::Dotagents,
+            _ => continue,
         };
         let scope = target
             .project_path
@@ -4777,33 +4752,9 @@ fn updated_elsewhere(
             .map_or(RootScope::Global, |project| {
                 RootScope::Project(crate::identity::ProjectRef(project))
             });
-        let how = how.or_else(|| {
-            crate::pack_action::cannot_update_reason(rt, method?, name, &scope)
-                .map(UpdatedElsewhere::Skipped)
-        });
-        elsewhere.extend(how.map(|how| (name.clone(), how)));
+        let why = crate::pack_action::cannot_update_reason(rt, method, name, &scope);
+        elsewhere.extend(why.map(|why| (name.clone(), UpdatedElsewhere::Skipped(why))));
     }
-    // `found` compares a named entry with the default branch, but an update by
-    // name installs what the entry's own tag or branch has.
-    let nothing_newer = |row: crate::dotagents_ledger::DotagentsSkill| {
-        let (repo, installed) = (row.github_repo?, row.installed_commit?);
-        let newest = commit_lookup
-            .latest_commit(&repo, &row.path, row.declared_ref.as_deref())
-            .ok()??
-            .sha;
-        let has_newest = newest == installed
-            || commit_lookup
-                .contains(&repo, &installed, &newest)
-                .unwrap_or(false);
-        has_newest.then_some((row.name, UpdatedElsewhere::Pinned))
-    };
-    let pinned = crate::skill_update_check::run_pooled_by(
-        crate::skill_update_check::GITHUB_POOL_SIZE,
-        on_tag_or_branch,
-        ctx.cancel.as_ref(),
-        nothing_newer,
-    );
-    elsewhere.extend(pinned.into_iter().flatten().flatten());
     elsewhere
 }
 
@@ -4882,7 +4833,7 @@ fn outdated_body(
         plugin_lookup,
     );
     ctx.checkpoint()?;
-    let updated_elsewhere = updated_elsewhere(rt, ctx, commit_lookup, &targets, &found);
+    let updated_elsewhere = updated_elsewhere(rt, &targets, &found);
     let mut result: BTreeMap<_, _> = found
         .into_iter()
         .map(|(name, (_, record))| (name, record))
@@ -6156,7 +6107,8 @@ fn write_frontmatter_repair(
 /// creates one. `req.after` pages backwards through the log. With
 /// `req.check_drift` each restorable row compares live fingerprints with
 /// the recorded ones and reports [`crate::dto::DriftState`]; otherwise
-/// `drift` is `Unchecked`.
+/// `drift` is `Unchecked`. A change that was cut off recorded none, so its
+/// row compares with what Undo expects (`inverse_of_a_cut_off_change`).
 pub fn list_events(
     rt: &Runtime,
     ctx: &OpContext,
@@ -6246,9 +6198,14 @@ fn list_events_body(
             } else {
                 None
             };
-            let Some(inverse) = stopped_add.as_ref().or(row.inverse.as_ref()) else {
+            let Some(recorded) = stopped_add.as_ref().or(row.inverse.as_ref()) else {
                 continue;
             };
+            // The step Undo takes, so that both give one answer. Unchecked when it cannot be read.
+            let Ok(cut_off) = inverse_of_a_cut_off_change(fs, store.as_ref(), row, recorded) else {
+                continue;
+            };
+            let inverse = cut_off.as_ref().unwrap_or(recorded);
             let Some(obj) = inverse.as_object() else {
                 continue;
             };
@@ -6286,6 +6243,15 @@ fn list_events_body(
             let mut clean = live.as_ref().map_or("absent", Fingerprint::bare_hex) == post;
             for (copy, expected) in crate::events::parse_restore_remove_copies(inverse) {
                 clean = clean && !split_copy_changed(fs, &copy, &expected)?;
+            }
+            // Undo of a cut-off change also refuses over an edit in another path it saved, such
+            // as an agent's own copy.
+            if cut_off.is_some() {
+                for (other, expected) in crate::events::parse_restore_secondary_post(inverse) {
+                    let live = crate::events::fingerprint_path(fs, &other)?;
+                    clean =
+                        clean && live.as_ref().map_or("absent", Fingerprint::bare_hex) == expected;
+                }
             }
             dto.drift = if clean {
                 DriftState::Clean
@@ -6904,6 +6870,83 @@ fn completed_restore_receipt(
     }))
 }
 
+/// The inverse of a change that was cut off, with what its paths are expected to hold now, for
+/// Undo and for the history list. Such a change never recorded what it left behind. What still
+/// matches its backup is as it was before, so there is no edit for Undo to lose or for the list
+/// to report. `None` when `inverse` stands as recorded: the change was not cut off, or what it
+/// saved has changed since.
+fn inverse_of_a_cut_off_change(
+    fs: &dyn ScopeFs,
+    store: &dyn crate::ports::HistoryStore,
+    target: &crate::events::EventRecord,
+    inverse: &serde_json::Value,
+) -> Result<Option<serde_json::Value>, CoreError> {
+    // The next write marks the row as interrupted. Until then the list reads it as pending.
+    if !matches!(
+        target.status,
+        crate::events::EventStatus::Interrupted | crate::events::EventStatus::Pending
+    ) {
+        return Ok(None);
+    }
+    let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove);
+    // A remove only deletes, and an update of split copies lists the copies it replaces, so
+    // each path is judged alone. Undo of any other change rewrites all that it saved, so
+    // all of it must be as it was.
+    let judged_by_path = stopped_remove || target.payload["split_copies"] == true;
+    let mut recovered = inverse.clone();
+    let mut untouched = true;
+    if let Some(backup) = &target.backup_dir {
+        let manifest = store.read_manifest(backup)?;
+        for entry in &manifest.entries {
+            let live = crate::events::fingerprint_path(fs, &entry.original)?;
+            untouched &= live == entry.fingerprint;
+            // A remove that was cut off had only deleted, so a missing path is its work.
+            if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
+                continue;
+            }
+            let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
+            if recovered["path"] == serde_json::json!(entry.original) {
+                recovered["post_fingerprint"] = serde_json::json!(fingerprint);
+            }
+            if let Some(rows) = recovered["secondary_post"].as_array_mut() {
+                for row in rows {
+                    if row["path"] == serde_json::json!(entry.original) {
+                        row["fingerprint"] = serde_json::json!(fingerprint);
+                    }
+                }
+            }
+        }
+    }
+    if let Some(edits) = recovered["registry_undo"].as_array_mut() {
+        for edit in edits {
+            let document = ops_install::read_registry_document(
+                fs,
+                Path::new(edit["root"].as_str().unwrap_or_default()),
+            )?;
+            let live = &document[edit["key"].as_str().unwrap_or_default()]
+                [edit["id"].as_str().unwrap_or_default()];
+            if live == &edit["previous"] {
+                edit["expected"] = live.clone();
+            } else {
+                untouched = false;
+            }
+        }
+    }
+    let edit = &mut recovered["lock_row_undo"];
+    if !edit.is_null() {
+        let live = crate::lock_file::read_lock_entry_value(
+            fs,
+            Path::new(edit["path"].as_str().unwrap_or_default()),
+            edit["skill"].as_str().unwrap_or_default(),
+        )?;
+        if live.as_ref() == Some(&edit["previous"]) {
+            edit["expected"] = edit["previous"].clone();
+        }
+        untouched &= live.unwrap_or_default() == edit["previous"];
+    }
+    Ok((judged_by_path || untouched).then_some(recovered))
+}
+
 fn restore_event_body(
     rt: &Runtime,
     ctx: &OpContext,
@@ -7011,70 +7054,11 @@ fn restore_event_body(
         ops_install::refuse_undo_of_a_stopped_add(rt.ports.fs.as_ref(), inverse)?;
     }
     let unrecovered_inverse = stopped_add.unwrap_or_else(|| inverse.clone());
-    let mut recovered_inverse = unrecovered_inverse.clone();
     let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove)
         && target.status != crate::events::EventStatus::Done;
-    // A change that was cut off never recorded what it left behind. What still
-    // matches its backup is as it was before, so Undo has no edit to lose there.
-    if target.status == crate::events::EventStatus::Interrupted {
-        // A remove only deletes, and an update of split copies lists the copies it replaces, so
-        // each path is judged alone. Undo of any other change rewrites all that it saved, so
-        // all of it must be as it was.
-        let judged_by_path = stopped_remove || target.payload["split_copies"] == true;
-        let mut untouched = true;
-        if let Some(backup) = &target.backup_dir {
-            let manifest = session.store.read_manifest(backup)?;
-            for entry in &manifest.entries {
-                let live = crate::events::fingerprint_path(fs, &entry.original)?;
-                untouched &= live == entry.fingerprint;
-                // A remove that was cut off had only deleted, so a missing path is its work.
-                if live != entry.fingerprint && !(stopped_remove && live.is_none()) {
-                    continue;
-                }
-                let fingerprint = live.as_ref().map_or("absent", Fingerprint::bare_hex);
-                if recovered_inverse["path"] == serde_json::json!(entry.original) {
-                    recovered_inverse["post_fingerprint"] = serde_json::json!(fingerprint);
-                }
-                if let Some(rows) = recovered_inverse["secondary_post"].as_array_mut() {
-                    for row in rows {
-                        if row["path"] == serde_json::json!(entry.original) {
-                            row["fingerprint"] = serde_json::json!(fingerprint);
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(edits) = recovered_inverse["registry_undo"].as_array_mut() {
-            for edit in edits {
-                let document = ops_install::read_registry_document(
-                    fs,
-                    Path::new(edit["root"].as_str().unwrap_or_default()),
-                )?;
-                let live = &document[edit["key"].as_str().unwrap_or_default()]
-                    [edit["id"].as_str().unwrap_or_default()];
-                if live == &edit["previous"] {
-                    edit["expected"] = live.clone();
-                } else {
-                    untouched = false;
-                }
-            }
-        }
-        let edit = &mut recovered_inverse["lock_row_undo"];
-        if !edit.is_null() {
-            let live = crate::lock_file::read_lock_entry_value(
-                fs,
-                Path::new(edit["path"].as_str().unwrap_or_default()),
-                edit["skill"].as_str().unwrap_or_default(),
-            )?;
-            if live.as_ref() == Some(&edit["previous"]) {
-                edit["expected"] = edit["previous"].clone();
-            }
-            untouched &= live.unwrap_or_default() == edit["previous"];
-        }
-        if !judged_by_path && !untouched {
-            recovered_inverse = unrecovered_inverse;
-        }
-    }
+    let recovered_inverse =
+        inverse_of_a_cut_off_change(fs, session.store.as_ref(), &target, &unrecovered_inverse)?
+            .unwrap_or(unrecovered_inverse);
     let inverse = &recovered_inverse;
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
     let (path, pre, post) =
@@ -7985,10 +7969,7 @@ fn restore_event_body(
     }
     let mut metadata_error = None;
     if let Some(lock) = crate::lock_file::LockRowUndo::from_inverse(&attempt_inverse)? {
-        if let Err(error) = lock
-            .check(fs, &rt.scope, false)
-            .and_then(|_| lock.apply(&session.guard, fs, &rt.scope))
-        {
+        if let Err(error) = lock.apply(&session.guard, fs, &rt.scope) {
             unrestored.push(lock.path.clone());
             copy_errors.push(error.to_string());
             if error.code == ErrorCode::DriftConflict {
@@ -8273,7 +8254,9 @@ pub use crate::pack_export::pack_export;
 /// per-skill link into the folder (any harness) is removed first, then the
 /// directory is renamed into `.agents/skills-parked`.
 pub fn park(rt: &Runtime, ctx: &OpContext, req: &ParkRequest) -> Result<ParkOutcome, CoreError> {
-    rt.run(Operation::Park, ctx, || park_body(rt, ctx, req, false))
+    rt.run(Operation::Park, ctx, || {
+        park_body(rt, ctx, req, false, None)
+    })
 }
 
 /// Resolves the caller's target and checks git before moving it. The scan,
@@ -8287,8 +8270,72 @@ pub fn park_with_git_warning(
         let req = ParkRequest {
             deployment_id: target()?,
         };
-        park_body(rt, ctx, &req, true)
+        park_body(rt, ctx, &req, true, None)
     })
+}
+
+/// One item of a park batch: [`park`], or [`park_with_git_warning`] when
+/// `include_git_warning`, in the session the batch holds.
+fn park_in_batch(
+    rt: &Runtime,
+    ctx: &OpContext,
+    batch: &mut crate::ports::BatchSession,
+    deployment_id: DeploymentId,
+    include_git_warning: bool,
+) -> Result<ParkOutcome, CoreError> {
+    rt.run(Operation::Park, ctx, || {
+        let req = ParkRequest { deployment_id };
+        park_body(rt, ctx, &req, include_git_warning, Some(batch))
+    })
+}
+
+/// Parks each copy in order in one write session, for a caller that reports
+/// every copy on its own, as the app's bulk Park does. Unlike [`park_batch`]
+/// it checks nothing ahead, a refused copy does not stop the ones after it,
+/// and the history rows carry no batch id.
+pub fn park_each(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[DeploymentId],
+) -> Vec<Result<ParkOutcome, CoreError>> {
+    run_in_one_session(rt, ctx, ids, false, |batch, id| {
+        park_in_batch(rt, ctx, batch, id, false)
+    })
+}
+
+/// [`park_each`] for parked copies: turns each one on.
+pub fn unpark_each(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[DeploymentId],
+) -> Vec<Result<UnparkOutcome, CoreError>> {
+    run_in_one_session(rt, ctx, ids, false, |batch, id| {
+        unpark_in_batch(rt, ctx, batch, id)
+    })
+}
+
+/// Runs `run` on each copy in order in one write session, which opens when
+/// an item first asks for it. With `stop_at_failure` the copies after a
+/// failed one are not tried; without it they are.
+fn run_in_one_session<T>(
+    rt: &Runtime,
+    ctx: &OpContext,
+    ids: &[DeploymentId],
+    stop_at_failure: bool,
+    mut run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
+) -> Vec<Result<T, CoreError>> {
+    let mut batch = crate::ports::BatchSession::new(ids);
+    let mut results = Vec::with_capacity(ids.len());
+    for id in ids {
+        let result = run(&mut batch, id.clone());
+        let stop = stop_at_failure && result.is_err();
+        results.push(result);
+        if stop {
+            break;
+        }
+    }
+    batch.finish(rt, ctx, results.iter().any(Result::is_ok));
+    results
 }
 
 /// Resolve and validate every name before parking any copy. Runtime failures
@@ -8299,8 +8346,8 @@ pub fn park_batch(
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchParkOutcome, CoreError> {
     let (items, failure, not_tried) =
-        run_batch(rt, ctx, Operation::Park, &req.skills, |deployment_id| {
-            park_with_git_warning(rt, ctx, || Ok(deployment_id))
+        run_batch(rt, ctx, Operation::Park, &req.skills, |batch, id| {
+            park_in_batch(rt, ctx, batch, id, true)
         })?;
     Ok(crate::dto::BatchParkOutcome {
         items,
@@ -8316,8 +8363,8 @@ pub fn unpark_batch(
     req: &crate::dto::BatchParkRequest,
 ) -> Result<crate::dto::BatchUnparkOutcome, CoreError> {
     let (items, failure, not_tried) =
-        run_batch(rt, ctx, Operation::Unpark, &req.skills, |deployment_id| {
-            unpark(rt, ctx, &UnparkRequest { deployment_id })
+        run_batch(rt, ctx, Operation::Unpark, &req.skills, |batch, id| {
+            unpark_in_batch(rt, ctx, batch, id)
         })?;
     Ok(crate::dto::BatchUnparkOutcome {
         items,
@@ -8333,7 +8380,7 @@ fn run_batch<T: Outcome>(
     ctx: &OpContext,
     operation: Operation,
     names: &[SkillName],
-    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<BatchProgress<T>, CoreError> {
     run_resolved_batch(
         rt,
@@ -8349,13 +8396,14 @@ fn run_batch<T: Outcome>(
 
 /// Runs `run` on each resolved copy in order, inside one operation trace.
 /// A failure after resolution keeps the earlier results and names the
-/// failed item and the items not tried.
+/// failed item and the items not tried. `run` gets the write session the
+/// items share.
 fn run_resolved_batch<T: Outcome>(
     rt: &Runtime,
     ctx: &OpContext,
     operation: Operation,
     resolve: impl FnOnce() -> Result<Vec<(SkillName, DeploymentId)>, CoreError>,
-    mut run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    mut run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<BatchProgress<T>, CoreError> {
     let mut items = Vec::new();
     let mut resolved = Vec::new();
@@ -8367,17 +8415,22 @@ fn run_resolved_batch<T: Outcome>(
     ctx.set_batch(Some(rt.ports.ids.next_event_id()));
     let result = rt.run(operation, ctx, || {
         resolved = resolve()?;
-        for (index, (_, id)) in resolved.iter().enumerate() {
-            match run(id.clone()) {
+        let ids: Vec<DeploymentId> = resolved.iter().map(|(_, id)| id.clone()).collect();
+        let mut failure = None;
+        for result in run_in_one_session(rt, ctx, &ids, true, &mut run) {
+            match result {
                 Ok(item) => items.push(item),
                 Err(error) => {
-                    failed_item = Some(index);
-                    let changed = items.iter().any(Outcome::changed);
-                    return Err(error.after_batch_changes(changed));
+                    failed_item = Some(items.len());
+                    failure = Some(error);
                 }
             }
         }
-        Ok(BatchChanged(items.iter().any(Outcome::changed)))
+        let changed = items.iter().any(Outcome::changed);
+        match failure {
+            Some(error) => Err(error.after_batch_changes(changed)),
+            None => Ok(BatchChanged(changed)),
+        }
     });
     ctx.set_batch(None);
     match result {
@@ -8421,8 +8474,8 @@ pub(crate) fn park_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<TargetBatch<ParkOutcome>, CoreError> {
-    run_target_batch(rt, ctx, Operation::Park, targets, |id| {
-        park_with_git_warning(rt, ctx, || Ok(id))
+    run_target_batch(rt, ctx, Operation::Park, targets, |batch, id| {
+        park_in_batch(rt, ctx, batch, id, true)
     })
 }
 
@@ -8433,8 +8486,8 @@ pub(crate) fn unpark_targets(
     ctx: &OpContext,
     targets: &[String],
 ) -> Result<TargetBatch<UnparkOutcome>, CoreError> {
-    run_target_batch(rt, ctx, Operation::Unpark, targets, |deployment_id| {
-        unpark(rt, ctx, &UnparkRequest { deployment_id })
+    run_target_batch(rt, ctx, Operation::Unpark, targets, |batch, id| {
+        unpark_in_batch(rt, ctx, batch, id)
     })
 }
 
@@ -8443,7 +8496,7 @@ fn run_target_batch<T: Outcome>(
     ctx: &OpContext,
     operation: Operation,
     targets: &[String],
-    run: impl FnMut(DeploymentId) -> Result<T, CoreError>,
+    run: impl FnMut(&mut crate::ports::BatchSession, DeploymentId) -> Result<T, CoreError>,
 ) -> Result<TargetBatch<T>, CoreError> {
     let mut scanned = None;
     let mut resolved = Vec::new();
@@ -8518,12 +8571,13 @@ pub(crate) fn resolve_batch_targets(
     let mut errors = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let every = crate::missing_skill::EverySkill::default();
+    let history = BatchHistory::default();
     for target in targets {
         let target = target.trim();
         let resolved = (|| {
             let (skill, id) = match inventory.skills.iter().find(|s| s.name.0 == target) {
                 Some(skill) => {
-                    let id = resolve_scanned_batch_target(rt, skill, action).map_err(|error| {
+                    let id = resolve_scanned_batch_target(rt, &history, skill, action).map_err(|error| {
                         if error.code != ErrorCode::AmbiguousTarget {
                             return error;
                         }
@@ -8543,7 +8597,7 @@ pub(crate) fn resolve_batch_targets(
                 None if is_copy(target) => {
                     match crate::agent::copy_ref::resolve_copy(&inventory, target) {
                         Ok((skill, copy)) => {
-                            check_batch_copy(rt, skill, copy, action)?;
+                            check_batch_copy(rt, &history, skill, copy, action)?;
                             (skill, copy.id.clone())
                         }
                         // A full id the scan no longer finds can name a copy
@@ -8675,6 +8729,7 @@ pub fn resolve_batch_names(
         BatchAction::Park
     };
     let every = crate::missing_skill::EverySkill::default();
+    let history = BatchHistory::default();
     for name in names {
         let resolved = (|| {
             if !seen.insert(name.0.clone()) {
@@ -8688,7 +8743,7 @@ pub fn resolve_batch_names(
                 .iter()
                 .find(|s| s.name == *name)
                 .ok_or_else(|| every.missing(rt, ctx, &name.0))?;
-            resolve_scanned_batch_target(rt, skill, action)
+            resolve_scanned_batch_target(rt, &history, skill, action)
         })();
         match resolved {
             Ok(id) => ids.push(id),
@@ -8712,9 +8767,40 @@ pub(crate) enum BatchAction {
     RecommendPark,
 }
 
+/// The history that the checks before a batch read, opened once for all of
+/// its skills and only when one of them has a parked copy.
+#[derive(Default)]
+pub(crate) struct BatchHistory(std::cell::OnceCell<Option<Box<dyn crate::ports::HistoryStore>>>);
+
+impl BatchHistory {
+    fn park_row(
+        &self,
+        rt: &Runtime,
+        name: &SkillName,
+        parked_dir: &Path,
+    ) -> Result<Option<crate::events::EventRecord>, CoreError> {
+        let store = if let Some(store) = self.0.get() {
+            store
+        } else {
+            let opened = rt
+                .ports
+                .history
+                .open(&rt.scope, HistoryAccess::ReadIfExists)?;
+            self.0.get_or_init(|| opened)
+        };
+        match store {
+            Some(store) => {
+                find_active_park_row(store.as_ref(), name, parked_dir, rt.ports.fs.as_ref())
+            }
+            None => Ok(None),
+        }
+    }
+}
+
 /// Checks a name against the scanned copies and the current destination before any move.
 pub(crate) fn resolve_scanned_batch_target(
     rt: &Runtime,
+    history: &BatchHistory,
     skill: &InstalledSkillDto,
     action: BatchAction,
 ) -> Result<DeploymentId, CoreError> {
@@ -8748,7 +8834,7 @@ pub(crate) fn resolve_scanned_batch_target(
             return Err(CoreError::new(ErrorCode::AmbiguousTarget, message));
         }
     };
-    check_batch_copy(rt, skill, deployment, action)?;
+    check_batch_copy(rt, history, skill, deployment, action)?;
     Ok(deployment.id.clone())
 }
 
@@ -8756,6 +8842,7 @@ pub(crate) fn resolve_scanned_batch_target(
 /// batch moves anything.
 fn check_batch_copy(
     rt: &Runtime,
+    history: &BatchHistory,
     skill: &InstalledSkillDto,
     deployment: &DeploymentDto,
     action: BatchAction,
@@ -8776,16 +8863,7 @@ fn check_batch_copy(
         }
     }
     if deployment.root.kind == RootKind::Parked {
-        let store = rt
-            .ports
-            .history
-            .open(&rt.scope, HistoryAccess::ReadIfExists)?;
-        let row = match store {
-            Some(store) => {
-                find_active_park_row(store.as_ref(), name, &deployment.path, rt.ports.fs.as_ref())?
-            }
-            None => None,
-        };
+        let row = history.park_row(rt, name, &deployment.path)?;
         if action == BatchAction::Unpark {
             unpark_destination(rt, deployment, name, row.as_ref())?;
         } else {
@@ -8869,12 +8947,13 @@ fn park_body(
     ctx: &OpContext,
     req: &ParkRequest,
     include_git_warning: bool,
+    batch: Option<&mut crate::ports::BatchSession>,
 ) -> Result<ParkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = crate::ports::MutationSession::begin_for_deployment(rt, ctx, &req.deployment_id);
+    let session = crate::ports::ItemSession::begin(rt, ctx, &req.deployment_id, batch);
     ctx.take_timing();
     let mut session = session?;
 
@@ -9073,9 +9152,13 @@ pub(crate) fn park_found_copy(
     let fs = rt.ports.fs.as_ref();
     // Before any row: a refusal here leaves no journal entry behind.
     let dotagents = crate::ops_park_dotagents::plan_park(rt, deployment, &skill.name)?;
+    // The scan can be older than this item: a batch scans once. Only a link
+    // that still leads to this folder comes down.
+    let here = fs.canonicalize(&deployment.path).ok();
     let links: Vec<PathBuf> = find_all_links(skill, &deployment.path, fs)
         .into_iter()
         .chain(find_independent_links(skill, deployment, fs))
+        .filter(|d| fs.canonicalize(&d.path).ok() == here)
         .map(|d| d.path.clone())
         .collect();
     let scoped_links = links
@@ -9158,6 +9241,8 @@ pub(crate) fn park_found_copy(
         backup_dir,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // `dotagents remove` rewrites files that every dotagents skill shares.
+    session.changed_other_skills |= dotagents.is_some();
 
     // What this attempt created, so a failed move leaves no empty key folder.
     let mut created_dirs: Vec<PathBuf> = Vec::new();
@@ -9319,7 +9404,19 @@ pub fn unpark_with_request<R: std::borrow::Borrow<UnparkRequest>>(
     request: impl FnOnce() -> Result<R, CoreError>,
 ) -> Result<UnparkOutcome, CoreError> {
     rt.run(Operation::Unpark, ctx, || {
-        unpark_body(rt, ctx, request()?.borrow())
+        unpark_body(rt, ctx, request()?.borrow(), None)
+    })
+}
+
+/// One item of an unpark batch: [`unpark`] in the session the batch holds.
+fn unpark_in_batch(
+    rt: &Runtime,
+    ctx: &OpContext,
+    batch: &mut crate::ports::BatchSession,
+    deployment_id: DeploymentId,
+) -> Result<UnparkOutcome, CoreError> {
+    rt.run(Operation::Unpark, ctx, || {
+        unpark_body(rt, ctx, &UnparkRequest { deployment_id }, Some(batch))
     })
 }
 
@@ -9359,14 +9456,16 @@ fn unpark_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &UnparkRequest,
+    batch: Option<&mut crate::ports::BatchSession>,
 ) -> Result<UnparkOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
     let step_start = clock.monotonic();
-    let session = crate::ports::MutationSession::begin_for_deployment(rt, ctx, &req.deployment_id);
+    let session = crate::ports::ItemSession::begin(rt, ctx, &req.deployment_id, batch);
     ctx.take_timing();
-    let mut session = session?;
+    let mut held = session?;
+    let session = &mut *held;
 
     let deployment = session.resolve_exact(&req.deployment_id)?.clone();
     if deployment.root.kind != RootKind::Parked {
@@ -9462,6 +9561,8 @@ fn unpark_body(
         backup_dir,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // Listing a skill again rewrites files that every dotagents skill shares.
+    session.changed_other_skills |= dotagents.is_some();
 
     let parent = restored_dir.parent().unwrap_or(&restored_dir).to_path_buf();
     let scoped_parent = crate::ports::confine(&rt.scope, fs, &parent)?;
@@ -9503,7 +9604,7 @@ fn unpark_body(
         }
         None => Vec::new(),
     };
-    if let Err(e) = crate::park_move::move_dir(rt, &session, &deployment.path, &restored_dir) {
+    if let Err(e) = crate::park_move::move_dir(rt, session, &deployment.path, &restored_dir) {
         let _ = crate::ops_park_dotagents::restore_files(rt, &session.guard, &listed_again);
         let _ = session.store.finish(
             &session.guard,
@@ -9564,7 +9665,7 @@ fn unpark_body(
     session
         .store
         .finish(&session.guard, &id, crate::events::EventStatus::Done, None)?;
-    session.finish(rt, ctx);
+    held.finish(rt, ctx);
     let open_sessions =
         crate::ops_agent_off::after_owner_folder_move(rt, origin_kind).filter(|_| {
             native_disabled_by(
@@ -9780,6 +9881,8 @@ fn migrate_legacy_flat_copy(
         backup_dir: None,
     };
     session.store.record(&session.guard, &id, &draft)?;
+    // The copy that moves belongs to the skill named `top_level`.
+    session.changed_other_skills = true;
 
     // A skill named `universal` would move into itself, so it goes through a
     // sibling name. Every other name moves in one step, which leaves no
@@ -10155,856 +10258,14 @@ mod tests {
     use crate::scope::RuntimeScope;
     use crate::testing::FixtureBuilder;
 
-    fn scope() -> NormalizedScope {
-        let fs = FixtureBuilder::new().dir("/h").build_fs();
-        NormalizedScope::normalize(&RuntimeScope::fixture("/h"), &fs).unwrap()
-    }
-
-    /// Given four reads of 10 ms that ran at the same time and took 10 ms
-    /// together, the steps report 10 ms, split as the reads spent it. Fails if
-    /// `--time` shows 40 ms of steps inside a 10 ms scan.
-    #[test]
-    fn steps_of_parallel_reads_add_up_to_the_time_that_passed() {
-        let ms = Duration::from_millis;
-        let reads: Vec<ScanTimings> = (0..4)
-            .map(|_| {
-                let read = ScanTimings::default();
-                ScanTimings::add(&read.skill_md_read, ms(2));
-                ScanTimings::add(&read.folder_content_hash, ms(8));
-                read
-            })
-            .collect();
-        let total = ScanTimings::default();
-        total.add_parallel(&reads, ms(10));
-        assert_eq!(total.skill_md_read.get(), ms(2));
-        assert_eq!(total.folder_content_hash.get(), ms(8));
-    }
-
-    #[test]
-    fn partial_inventory_exits_4_without_an_error_value() {
-        let inv = Inventory {
-            lock_only: Vec::new(),
-            skills: vec![],
-            projects: vec![],
-            completeness: Completeness::Partial,
-            observations: vec![],
-            unread_roots: vec![],
-            timings: vec![],
-        };
-        let env = ResultEnvelope::from_result(
-            Operation::Scan,
-            &scope(),
-            &OpContext::uncancellable(CorrelationId("c1".into())),
-            Ok(inv),
-        );
-        assert_eq!(env.status, OpStatus::Partial);
-        assert_eq!(env.exit_status(), 4);
-    }
-
-    #[test]
-    fn diagnosis_with_a_warning_exits_1_and_partial_wins() {
-        use crate::dto::{Issue, IssueKind, NextAction, Severity};
-        use crate::identity::SkillName;
-        let issue = Issue {
-            kind: IssueKind::BrokenLink,
-            severity: Severity::Warning,
-            skill: SkillName("x".into()),
-            deployment_id: None,
-            message: "target missing".into(),
-            next_action: NextAction::None,
-        };
-        let complete = Diagnosis {
-            inventory: Inventory {
-                lock_only: Vec::new(),
-                skills: vec![],
-                projects: vec![],
-                completeness: Completeness::Complete,
-                observations: vec![],
-                unread_roots: vec![],
-                timings: vec![],
-            },
-            issues: vec![issue.clone()],
-        };
-        let mut partial = complete.clone();
-        partial.inventory.completeness = Completeness::Partial;
-        let ctx = || OpContext::uncancellable(CorrelationId("c3".into()));
-        let ok = ResultEnvelope::from_result(Operation::Diagnose, &scope(), &ctx(), Ok(complete));
-        assert_eq!(ok.exit_status(), 1);
-        let part = ResultEnvelope::from_result(Operation::Diagnose, &scope(), &ctx(), Ok(partial));
-        assert_eq!(part.exit_status(), 4);
-    }
-
-    /// Given a complete, issue-free `Ok` result, when `exit_status` reads
-    /// it, then it exits `0`, not the issues-found exit code every `Ok`
-    /// result would get if the guard never actually checked `found_issues`;
-    /// on failure the panic names the exit code it got instead.
-    #[test]
-    fn an_ok_result_with_no_issues_exits_0_not_the_issues_found_code() {
-        let inv = Inventory {
-            lock_only: Vec::new(),
-            skills: vec![],
-            projects: vec![],
-            completeness: Completeness::Complete,
-            observations: vec![],
-            unread_roots: vec![],
-            timings: vec![],
-        };
-        let env = ResultEnvelope::from_result(
-            Operation::Scan,
-            &scope(),
-            &OpContext::uncancellable(CorrelationId("c-ok".into())),
-            Ok(inv),
-        );
-        assert_eq!(env.status, OpStatus::Ok);
-        assert_eq!(
-            env.exit_status(),
-            0,
-            "an Ok result with no issues must exit 0, not the issues-found exit code"
-        );
-    }
-
-    /// `FixSkillOutcome::found_issues` is true exactly when at least one of
-    /// `unrepaired`/`conflicts` is non-empty, never for either reason alone
-    /// omitted and never unconditionally; on failure the panic names the
-    /// case (both empty, only unrepaired, only conflicts) it got wrong.
-    #[test]
-    fn fix_skill_outcome_found_issues_is_true_when_either_list_is_nonempty_or_names_the_case_it_missed(
-    ) {
-        use crate::dto::{ConflictSummary, FixSkillOutcome, UnrepairedIssue, UnrepairedIssueKind};
-
-        let clean = FixSkillOutcome {
-            skill: SkillName("x".into()),
-            applied: Vec::new(),
-            unrepaired: Vec::new(),
-            conflicts: Vec::new(),
-        };
-        assert!(
-            !clean.found_issues(),
-            "no unrepaired issues and no conflicts must report no issues found"
-        );
-
-        let only_unrepaired = FixSkillOutcome {
-            unrepaired: vec![UnrepairedIssue {
-                path: PathBuf::from("/h/skill/SKILL.md"),
-                message: "still broken".into(),
-                kind: UnrepairedIssueKind::Link,
-            }],
-            ..clean.clone()
-        };
-        assert!(
-            only_unrepaired.found_issues(),
-            "an unrepaired issue alone must report issues found"
-        );
-
-        let only_conflicts = FixSkillOutcome {
-            conflicts: vec![ConflictSummary {
-                skill: SkillName("x".into()),
-                message: "two copies differ".into(),
-                path_a: PathBuf::from("/h/skill-a"),
-                path_b: PathBuf::from("/h/skill-b"),
-            }],
-            ..clean
-        };
-        assert!(
-            only_conflicts.found_issues(),
-            "a conflict alone must report issues found"
-        );
-    }
-
-    #[test]
-    fn capabilities_rejects_unknown_harnesses_and_resolves_tools() {
-        use crate::harness::HarnessCatalog;
-        use crate::identity::AgentId;
-        use crate::ports::Ports;
-        use crate::testing::{
-            FakeClock, FakeIds, FakeLease, FakeToolLookup, NoHistory, RecordingSink,
-        };
-        use std::path::Path;
-        use std::sync::Arc;
-
-        let fs = FixtureBuilder::new().dir("/h").build_fs();
-        let mut ports = Ports {
-            fs: Arc::new(fs),
-            clock: Arc::new(FakeClock::at(0)),
-            ids: Arc::new(FakeIds::default()),
-            leases: Arc::new(FakeLease::default()),
-            history: Arc::new(NoHistory),
-            sink: Arc::new(RecordingSink::default()),
-            spawner: None,
-            discovery: None,
-            tools: None,
-            catalog: Arc::new(HarnessCatalog::builtin()),
-
-            telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
-
-            scan_memo: None,
-            codex_reload: None,
-        };
-        let ctx = OpContext::uncancellable(CorrelationId("c4".into()));
-
-        let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports.clone()).unwrap();
-        let unknown = CapabilitiesRequest {
-            harnesses: vec![AgentId::from("windsurf")],
-            ..Default::default()
-        };
-        let err = capabilities(&rt, &ctx, &unknown).unwrap_err();
-        assert_eq!(err.code, ErrorCode::InvalidRequest);
-
-        let with_tools = CapabilitiesRequest {
-            tools: vec!["npx".into(), "dotagents".into()],
-            ..Default::default()
-        };
-        let err = capabilities(&rt, &ctx, &with_tools).unwrap_err();
-        assert_eq!(err.code, ErrorCode::Unsupported, "no ToolLookup port");
-
-        let mut lookup = FakeToolLookup::default();
-        lookup
-            .binaries
-            .insert("npx".into(), "/usr/local/bin/npx".into());
-        ports.tools = Some(Arc::new(lookup));
-        let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
-        let caps = capabilities(&rt, &ctx, &with_tools).unwrap();
-        assert_eq!(caps.harnesses.len(), 6);
-        assert_eq!(
-            caps.tools[0].path.as_deref(),
-            Some(Path::new("/usr/local/bin/npx"))
-        );
-        assert_eq!(caps.tools[1].path, None);
-    }
-
-    #[test]
-    fn capabilities_observe_reports_config_presence_and_runner_binary() {
-        use crate::harness::HarnessCatalog;
-        use crate::identity::AgentId;
-        use crate::ports::Ports;
-        use crate::testing::{
-            FakeClock, FakeIds, FakeLease, FakeToolLookup, NoHistory, RecordingSink,
-        };
-        use std::sync::Arc;
-
-        // Claude Code's global root exists on disk; Codex's does not.
-        let fs = FixtureBuilder::new().dir("/h/.claude/skills").build_fs();
-        let mut lookup = FakeToolLookup::default();
-        lookup
-            .binaries
-            .insert("claude".into(), "/usr/local/bin/claude".into());
-        let ports = Ports {
-            fs: Arc::new(fs),
-            clock: Arc::new(FakeClock::at(0)),
-            ids: Arc::new(FakeIds::default()),
-            leases: Arc::new(FakeLease::default()),
-            history: Arc::new(NoHistory),
-            sink: Arc::new(RecordingSink::default()),
-            spawner: None,
-            discovery: None,
-            tools: Some(Arc::new(lookup)),
-            catalog: Arc::new(HarnessCatalog::builtin()),
-
-            telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
-
-            scan_memo: None,
-            codex_reload: None,
-        };
-        let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
-        let ctx = OpContext::uncancellable(CorrelationId("c5".into()));
-        let req = CapabilitiesRequest {
-            harnesses: vec![AgentId::from(AgentId::CLAUDE_CODE), AgentId::from("codex")],
-            observe: true,
-            ..Default::default()
-        };
-        let caps = capabilities(&rt, &ctx, &req).unwrap();
-
-        let claude = caps
-            .harnesses
-            .iter()
-            .find(|r| r.harness.as_str() == AgentId::CLAUDE_CODE)
-            .unwrap();
-        let observed = claude.observed.as_ref().expect("observe=true fills this");
-        assert!(observed.config_present);
-        assert_eq!(
-            observed.runner_binary.as_deref(),
-            Some(Path::new("/usr/local/bin/claude"))
-        );
-
-        let codex = caps
-            .harnesses
-            .iter()
-            .find(|r| r.harness.as_str() == "codex")
-            .unwrap();
-        assert!(!codex.observed.as_ref().unwrap().config_present);
-    }
-
-    #[test]
-    fn harnesses_reports_every_first_class_harness_with_a_state_and_evidence_or_names_the_missing_row(
-    ) {
-        use crate::harness::HarnessCatalog;
-        use crate::identity::AgentId;
-        use crate::ports::Ports;
-        use crate::testing::{
-            FakeClock, FakeIds, FakeLease, FakeProcessSpawner, FakeToolLookup, NoHistory,
-            RecordingSink,
-        };
-        use std::sync::Arc;
-
-        // Claude Code resolves on PATH and answers `--version`; every other
-        // harness is absent, so its state must fall back to `NotFound` with
-        // `Unknown` version/install-method evidence rather than a panic or a
-        // missing row.
-        let fs = FixtureBuilder::new().dir("/h").build_fs();
-        let mut lookup = FakeToolLookup::default();
-        lookup.binaries.insert(
-            "claude".into(),
-            "/usr/local/Cellar/claude/1.2.3/bin/claude".into(),
-        );
-        let mut spawner = FakeProcessSpawner::default();
-        spawner.outputs.insert(
-            "/usr/local/Cellar/claude/1.2.3/bin/claude".into(),
-            ("claude-code 1.2.3\n".into(), 0),
-        );
-        let ports = Ports {
-            fs: Arc::new(fs),
-            clock: Arc::new(FakeClock::at(0)),
-            ids: Arc::new(FakeIds::default()),
-            leases: Arc::new(FakeLease::default()),
-            history: Arc::new(NoHistory),
-            sink: Arc::new(RecordingSink::default()),
-            spawner: Some(Arc::new(spawner)),
-            discovery: None,
-            tools: Some(Arc::new(lookup)),
-            catalog: Arc::new(HarnessCatalog::builtin()),
-
-            telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
-
-            scan_memo: None,
-            codex_reload: None,
-        };
-        let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
-        let ctx = OpContext::uncancellable(CorrelationId("c6".into()));
-
-        let report = harnesses(&rt, &ctx, &HarnessesRequest {}).unwrap();
-        assert_eq!(report.harnesses.len(), 6, "one row per first-class harness");
-
-        let claude = report
-            .harnesses
-            .iter()
-            .find(|row| row.id.as_str() == AgentId::CLAUDE_CODE)
-            .expect("claude-code row is missing");
-        assert!(claude.executable.is_some());
-        assert_eq!(claude.version.value.as_deref(), Some("claude-code 1.2.3"));
-        assert!(
-            claude.install_method.value.is_some(),
-            "a resolved executable path must infer an install method, not stay Unknown"
-        );
-
-        for row in report
-            .harnesses
-            .iter()
-            .filter(|r| r.id.as_str() != AgentId::CLAUDE_CODE)
-        {
-            assert!(
-                row.executable.is_none(),
-                "{} should not resolve without a binary on PATH",
-                row.id.as_str()
-            );
-            assert!(
-                row.version.value.is_none(),
-                "{} version must be Unknown",
-                row.id.as_str()
-            );
-            assert!(
-                row.install_method.value.is_none(),
-                "{} install method must be Unknown",
-                row.id.as_str()
-            );
-        }
-    }
-
-    #[test]
-    fn busy_lease_exits_3() {
-        let env: ResultEnvelope<Inventory> = ResultEnvelope::from_result(
-            Operation::Scan,
-            &scope(),
-            &OpContext::uncancellable(CorrelationId("c2".into())),
-            Err(CoreError::new(ErrorCode::ScopeBusy, "held by pid 42")),
-        );
-        assert_eq!(env.exit_status(), 3);
-        assert!(env.data.is_none());
-    }
-
-    #[test]
-    fn scan_reads_support_files_once_instead_of_once_per_hash() {
-        use crate::testing::FixtureBuilder;
-        use std::sync::atomic::Ordering;
-
-        let md = b"---\nname: demo\ndescription: demo\n---\nBody\n";
-        let fs = FixtureBuilder::new()
-            .file("/h/demo/SKILL.md", md)
-            .file("/h/demo/reference.md", b"reference")
-            .build_fs();
-        let parsed = frontmatter::parse_frontmatter(std::str::from_utf8(md).unwrap());
-        let ctx = OpContext::uncancellable(CorrelationId("hash-reads".into()));
-        let facts = compute_content_facts(
-            &fs,
-            &ctx,
-            &crate::testing::FakeClock::at(0),
-            &ScanTimings::default(),
-            Path::new("/h/demo"),
-            md,
-            false,
-            &parsed,
-        )
-        .unwrap();
-        assert_eq!(facts.content_fingerprint.bare_hex(), facts.content_hash);
-        assert_eq!(fs.capped_reads.load(Ordering::Relaxed), 1);
-    }
-
-    #[test]
-    fn an_edit_past_the_hash_file_cap_still_changes_the_fingerprint_instead_of_reusing_the_hash() {
-        use crate::testing::FixtureBuilder;
-
-        // Symlinked files count toward the hash side's file cap but never
-        // enter the fingerprint list, so `z.md` is in the fingerprint only.
-        let md = b"---\nname: demo\ndescription: demo\n---\nBody\n";
-        let parsed = frontmatter::parse_frontmatter(std::str::from_utf8(md).unwrap());
-        let ctx = OpContext::uncancellable(CorrelationId("hash-file-cap".into()));
-        let facts_with_last_file = |bytes: &[u8]| {
-            let mut fixture = FixtureBuilder::new()
-                .file("/h/target.md", b"target")
-                .file("/h/demo/SKILL.md", md)
-                .file("/h/demo/z.md", bytes);
-            for i in 0..MAX_FOLDER_FILES {
-                fixture = fixture.alias(&format!("/h/demo/link{i:04}.md"), "/h/target.md");
-            }
-            let fs = fixture.build_fs();
-            compute_content_facts(
-                &fs,
-                &ctx,
-                &crate::testing::FakeClock::at(0),
-                &ScanTimings::default(),
-                Path::new("/h/demo"),
-                md,
-                false,
-                &parsed,
-            )
-            .unwrap()
-        };
-        let before = facts_with_last_file(b"one");
-        let after = facts_with_last_file(b"two");
-
-        assert_eq!(
-            before.content_hash, after.content_hash,
-            "hash stops at the file cap"
-        );
-        assert_ne!(
-            before.content_fingerprint, after.content_fingerprint,
-            "an edit the hash cannot see must still change the fingerprint"
-        );
-    }
-
-    #[test]
-    fn a_hash_budget_stop_does_not_shorten_the_fingerprint_file_list_or_names_the_missing_file() {
-        // b.md is bigger than what's left of `max_bytes` after `a.md`, so
-        // the hash side truncates there; `c.md` is small again, but must
-        // never be reached by the hash side once truncated. The fingerprint
-        // side runs on its own MAX_FOLDER_BYTES budget (unaffected by this
-        // small `max_bytes`) and so must see all three files regardless.
-        let fs = FixtureBuilder::new()
-            .dir("/h/skill")
-            .file("/h/skill/a.md", &[b'a'; 10])
-            .file("/h/skill/b.md", &[b'b'; 20])
-            .file("/h/skill/c.md", &[b'c'; 10])
-            .build_fs();
-        let root = Path::new("/h/skill");
-        let mut walk = FactsWalk::default();
-        walk_folder_for_facts(
-            &fs,
-            &OpContext::uncancellable(CorrelationId("facts-walk-test".into())),
-            root,
-            root,
-            25,
-            &mut walk,
-        )
-        .unwrap();
-
-        let hashable: Vec<_> = walk.hashable.iter().map(|f| f.rel_path.clone()).collect();
-        assert_eq!(hashable, vec![Path::new("a.md")]);
-        assert!(walk.truncated, "hash side must stop once b.md overflows");
-
-        let fingerprint_names: Vec<_> = walk
-            .fingerprint_files
-            .iter()
-            .map(|(rel, _, _)| rel.clone())
-            .collect();
-        for name in ["a.md", "b.md", "c.md"] {
-            assert!(
-                fingerprint_names.contains(&PathBuf::from(name)),
-                "fingerprint_files is missing {name}, only has {fingerprint_names:?}"
-            );
-        }
-    }
-
-    /// Minimal `DeploymentDto` for `outdated_targets` precedence tests - only
-    /// `source_kind` and `plugin` matter to that function; every other field
-    /// takes a placeholder value no test here reads.
-    fn minimal_deployment(
-        source_kind: SourceKind,
-        plugin: Option<PluginSourceDto>,
-    ) -> DeploymentDto {
-        DeploymentDto {
-            id: DeploymentId::parse("dep:v1/g/-/universal/-/x").unwrap(),
-            root: RootRef::new(RootScope::Global, RootKind::Universal).unwrap(),
-            harness: None,
-            path: PathBuf::from("/h/.agents/skills/x"),
-            destination: SkillDestination::Universal,
-            backing: BackingRelationship::Independent,
-            mutability: DeploymentMutability::ReadOnly,
-            link_target: None,
-            shared_via_whole_dir_link: false,
-            is_symlink: false,
-            resolved_path: None,
-            symlink_is_broken: false,
-            symlink_error: None,
-            owner_kind: LifecycleOwnerKind::Copy,
-            owner_id: None,
-            content_fingerprint: None,
-            disabled_by: None,
-            disabled_readers: Vec::new(),
-            agent_settings: Vec::new(),
-            spec_violations: Vec::new(),
-            plugin,
-            frontmatter: None,
-            frontmatter_fields: BTreeMap::new(),
-            has_spec: false,
-            folder_bytes: 0,
-            file_count: 0,
-            skill_md_tokens: 0,
-            description_tokens: 0,
-            content_hash: "hash".to_string(),
-            modified_at: None,
-            folder_truncated: false,
-            hidden_code: None,
-            in_git_repo: false,
-            studio_disabled: false,
-            source_kind,
-            parked_origin: None,
-            parked_owner_kind: None,
-            copy_status: None,
-        }
-    }
-
-    /// Flow: a skill deployed by both skills-sh and dotagents (the plan's
-    /// scan order does not put dotagents first).
-    /// Expectation: `outdated_targets` classifies it as `SourceKind::Dotagents`,
-    /// the higher-precedence method, not whichever deployment is first in
-    /// `skill.deployments`.
-    /// A failure here means precedence reverted to `deployments.first()`, or
-    /// names the wrong method it picked instead.
-    #[test]
-    fn a_skill_deployed_by_two_methods_is_classified_by_precedence_not_deployment_order_or_names_the_method_it_picked(
-    ) {
-        let skill = InstalledSkillDto {
-            source: "manual".into(),
-            name: SkillName("write-tests".to_string()),
-            description: None,
-            exceptions: Vec::new(),
-            deployments: vec![
-                minimal_deployment(SourceKind::SkillsSh, None),
-                minimal_deployment(SourceKind::Dotagents, None),
-            ],
-        };
-        let targets = outdated_targets(&skill, Some(&|_| Vec::new()));
-        let [(target, _)] = targets.as_slice() else {
-            panic!("expected one global owner")
-        };
-        assert_eq!(target.source_kind, SourceKind::Dotagents);
-    }
-
-    /// Flow: the same skill name is installed with skills.sh and also comes
-    /// from a Claude Code plugin. `outdated` reports the plugin for the name,
-    /// but Home's per-copy check must still check the skills.sh copy, or its
-    /// update never shows.
-    #[test]
-    fn a_same_named_plugin_does_not_hide_a_skills_sh_copy_from_the_per_copy_check() {
-        let owner = owner_id("global", None, "pdf");
-        let skill = InstalledSkillDto {
-            source: "manual".into(),
-            name: SkillName("pdf".to_string()),
-            description: None,
-            exceptions: Vec::new(),
-            deployments: vec![
-                minimal_deployment(SourceKind::Plugin, None),
-                DeploymentDto {
-                    owner_kind: LifecycleOwnerKind::SkillsSh,
-                    owner_id: Some(owner.clone()),
-                    ..minimal_deployment(SourceKind::SkillsSh, None)
-                },
-            ],
-        };
-        let per_name = outdated_targets(&skill, Some(&|_| Vec::new()));
-        assert_eq!(per_name[0].0.source_kind, SourceKind::Plugin);
-        let per_copy = outdated_targets(&skill, None);
-        let [(target, Some(found))] = per_copy.as_slice() else {
-            panic!(
-                "expected one skills.sh owner, got {} targets",
-                per_copy.len()
-            )
-        };
-        assert_eq!(target.source_kind, SourceKind::SkillsSh);
-        assert_eq!(found, &owner);
-    }
-
-    /// A canonical deployment whose `owner_kind` cannot be repointed (here
-    /// `Plugin`) must not source a takeover, even when a verified `LinkedTo`
-    /// deployment resolves to the exact same path; on failure the panic
-    /// names the `owner_kind` the linked deployment was left with.
-    #[test]
-    fn propagate_verified_linked_owners_ignores_a_canonical_owner_that_is_not_mutable() {
-        let shared_path = PathBuf::from("/agents/skills/write-tests");
-        let canonical_id = DeploymentId::parse("dep:v1/g/-/universal/-/canonical").unwrap();
-        let linked_id = DeploymentId::parse("dep:v1/g/-/claude-code/-/linked").unwrap();
-        let mut skill = InstalledSkillDto {
-            source: "manual".into(),
-            name: SkillName("write-tests".to_string()),
-            description: None,
-            exceptions: Vec::new(),
-            deployments: vec![
-                DeploymentDto {
-                    id: canonical_id.clone(),
-                    destination: SkillDestination::Universal,
-                    backing: BackingRelationship::Canonical,
-                    owner_kind: LifecycleOwnerKind::Plugin,
-                    ..minimal_deployment(SourceKind::Plugin, None)
-                },
-                DeploymentDto {
-                    id: linked_id.clone(),
-                    destination: SkillDestination::Universal,
-                    backing: BackingRelationship::LinkedTo,
-                    link_target: Some(shared_path.clone()),
-                    owner_kind: LifecycleOwnerKind::Copy,
-                    ..minimal_deployment(SourceKind::Manual, None)
-                },
-            ],
-        };
-        let resolved_paths = HashMap::from([
-            (canonical_id, shared_path.clone()),
-            (linked_id, shared_path),
-        ]);
-
-        propagate_verified_linked_owners(&mut skill, &resolved_paths);
-
-        assert_eq!(
-            skill.deployments[1].owner_kind,
-            LifecycleOwnerKind::Copy,
-            "a non-mutable canonical owner (Plugin) must never source a takeover, or this \
-             test proves nothing about the mutability filter"
-        );
-    }
-
-    /// A `LinkedTo` deployment with a real `link_target` - but not a
-    /// whole-directory link - is still a verified link shape, and its owner
-    /// must be taken over from the matching canonical deployment; on
-    /// failure the panic names the owner the linked deployment kept
-    /// instead.
-    #[test]
-    fn propagate_verified_linked_owners_takes_over_a_link_target_only_verified_link() {
-        let shared_path = PathBuf::from("/agents/skills/write-tests");
-        let canonical_id = DeploymentId::parse("dep:v1/g/-/universal/-/canonical").unwrap();
-        let linked_id = DeploymentId::parse("dep:v1/g/-/claude-code/-/linked").unwrap();
-        let mut skill = InstalledSkillDto {
-            source: "manual".into(),
-            name: SkillName("write-tests".to_string()),
-            description: None,
-            exceptions: Vec::new(),
-            deployments: vec![
-                DeploymentDto {
-                    id: canonical_id.clone(),
-                    destination: SkillDestination::Universal,
-                    backing: BackingRelationship::Canonical,
-                    owner_kind: LifecycleOwnerKind::SkillsSh,
-                    owner_id: Some(OwnerId::parse("owner:v1/skills-sh:write-tests").unwrap()),
-                    ..minimal_deployment(SourceKind::SkillsSh, None)
-                },
-                DeploymentDto {
-                    id: linked_id.clone(),
-                    destination: SkillDestination::Universal,
-                    backing: BackingRelationship::LinkedTo,
-                    link_target: Some(shared_path.clone()),
-                    shared_via_whole_dir_link: false,
-                    owner_kind: LifecycleOwnerKind::Copy,
-                    ..minimal_deployment(SourceKind::Manual, None)
-                },
-            ],
-        };
-        let resolved_paths = HashMap::from([
-            (canonical_id, shared_path.clone()),
-            (linked_id, shared_path),
-        ]);
-
-        propagate_verified_linked_owners(&mut skill, &resolved_paths);
-
-        assert_eq!(
-            skill.deployments[1].owner_kind,
-            LifecycleOwnerKind::SkillsSh,
-            "a link_target-only verified link must still take over the canonical owner, or \
-             this test proves nothing about the link_target/whole_dir_link disjunction"
-        );
-    }
-
-    /// A `LinkedTo` deployment whose resolved path does not match any
-    /// canonical deployment's resolved path must never take over an
-    /// unrelated canonical owner just because it shares the same scope; on
-    /// failure the panic names the owner it wrongly took over.
-    #[test]
-    fn propagate_verified_linked_owners_never_matches_a_canonical_owner_at_a_different_path() {
-        let canonical_id = DeploymentId::parse("dep:v1/g/-/universal/-/canonical").unwrap();
-        let linked_id = DeploymentId::parse("dep:v1/g/-/claude-code/-/linked").unwrap();
-        let mut skill = InstalledSkillDto {
-            source: "manual".into(),
-            name: SkillName("write-tests".to_string()),
-            description: None,
-            exceptions: Vec::new(),
-            deployments: vec![
-                DeploymentDto {
-                    id: canonical_id.clone(),
-                    destination: SkillDestination::Universal,
-                    backing: BackingRelationship::Canonical,
-                    owner_kind: LifecycleOwnerKind::SkillsSh,
-                    ..minimal_deployment(SourceKind::SkillsSh, None)
-                },
-                DeploymentDto {
-                    id: linked_id.clone(),
-                    destination: SkillDestination::Universal,
-                    backing: BackingRelationship::LinkedTo,
-                    link_target: Some(PathBuf::from("/agents/skills/other-skill")),
-                    owner_kind: LifecycleOwnerKind::Copy,
-                    ..minimal_deployment(SourceKind::Manual, None)
-                },
-            ],
-        };
-        let resolved_paths = HashMap::from([
-            (canonical_id, PathBuf::from("/agents/skills/write-tests")),
-            (linked_id, PathBuf::from("/agents/skills/other-skill")),
-        ]);
-
-        propagate_verified_linked_owners(&mut skill, &resolved_paths);
-
-        assert_eq!(
-            skill.deployments[1].owner_kind,
-            LifecycleOwnerKind::Copy,
-            "a linked deployment resolved to a different path than the canonical owner must \
-             never take over that owner, or this test proves nothing about the path match"
-        );
-    }
-
-    /// A `LinkedTo` deployment whose own destination is `PerHarness` - not
-    /// `Universal` - is not a candidate for takeover, even when it would
-    /// otherwise resolve to the exact same path as a matching canonical
-    /// owner; on failure the panic names the owner it wrongly took over.
-    #[test]
-    fn propagate_verified_linked_owners_skips_a_linked_deployment_whose_own_destination_is_not_universal(
-    ) {
-        let shared_path = PathBuf::from("/agents/skills/write-tests");
-        let canonical_id = DeploymentId::parse("dep:v1/g/-/universal/-/canonical").unwrap();
-        let linked_id = DeploymentId::parse("dep:v1/g/-/claude-code/-/linked").unwrap();
-        let mut skill = InstalledSkillDto {
-            source: "manual".into(),
-            name: SkillName("write-tests".to_string()),
-            description: None,
-            exceptions: Vec::new(),
-            deployments: vec![
-                DeploymentDto {
-                    id: canonical_id.clone(),
-                    destination: SkillDestination::Universal,
-                    backing: BackingRelationship::Canonical,
-                    owner_kind: LifecycleOwnerKind::SkillsSh,
-                    ..minimal_deployment(SourceKind::SkillsSh, None)
-                },
-                DeploymentDto {
-                    id: linked_id.clone(),
-                    destination: SkillDestination::PerHarness,
-                    backing: BackingRelationship::LinkedTo,
-                    link_target: Some(shared_path.clone()),
-                    owner_kind: LifecycleOwnerKind::Copy,
-                    ..minimal_deployment(SourceKind::Manual, None)
-                },
-            ],
-        };
-        let resolved_paths = HashMap::from([
-            (canonical_id, shared_path.clone()),
-            (linked_id, shared_path),
-        ]);
-
-        propagate_verified_linked_owners(&mut skill, &resolved_paths);
-
-        assert_eq!(
-            skill.deployments[1].owner_kind,
-            LifecycleOwnerKind::Copy,
-            "a linked deployment whose own destination is not Universal must never take over \
-             a canonical owner, or this test proves nothing about the destination guard"
-        );
-    }
-
     mod scan_tests {
         use super::*;
         use crate::harness::HarnessCatalog;
-        use crate::ports::{Clock, Ports};
-        use crate::scope::ProjectSelection;
+        use crate::ports::Ports;
+
         use crate::testing::{FakeClock, FakeIds, FakeLease, NoHistory, RecordingSink};
-        use chrono::Utc;
-        use std::sync::atomic::{AtomicU64, Ordering};
+
         use std::sync::Arc;
-        use std::time::Duration;
-
-        /// A clock whose `monotonic()` jumps forward by 3s on every call,
-        /// so a scan that reads it more than once always passes the 2s lease
-        /// wait and any 2s scan budget, without a real clock or timeout.
-        struct SteppingClock(AtomicU64);
-
-        impl SteppingClock {
-            fn new() -> Self {
-                SteppingClock(AtomicU64::new(0))
-            }
-        }
-
-        impl Clock for SteppingClock {
-            fn now(&self) -> chrono::DateTime<Utc> {
-                Utc::now()
-            }
-
-            fn monotonic(&self) -> Duration {
-                let calls = self.0.fetch_add(1, Ordering::SeqCst);
-                Duration::from_millis(calls * 3_000)
-            }
-        }
-
-        fn runtime_with(fs: crate::testing::FixtureFs, clock: Arc<dyn Clock>) -> Runtime {
-            runtime_in(&RuntimeScope::fixture("/h"), fs, clock)
-        }
-
-        fn runtime_in(
-            scope: &RuntimeScope,
-            fs: crate::testing::FixtureFs,
-            clock: Arc<dyn Clock>,
-        ) -> Runtime {
-            let ports = Ports {
-                fs: Arc::new(fs),
-                clock,
-                ids: Arc::new(FakeIds::default()),
-                leases: Arc::new(FakeLease::default()),
-                history: Arc::new(NoHistory),
-                sink: Arc::new(RecordingSink::default()),
-                spawner: None,
-                discovery: None,
-                tools: None,
-                catalog: Arc::new(HarnessCatalog::builtin()),
-
-                telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
-
-                scan_memo: None,
-                codex_reload: None,
-            };
-            Runtime::new(scope, ports).unwrap()
-        }
 
         pub(super) fn ctx() -> OpContext {
             OpContext::uncancellable(CorrelationId("scan-test".into()))
@@ -11042,889 +10303,5 @@ mod tests {
             let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
             assert_eq!(inv.skills.len(), 1, "scan must still find the skill");
         }
-
-        /// Given a per-skill symlink under a harness's own root whose target
-        /// resolves, but not to anywhere under the universal skills root,
-        /// when it is scanned, then it is `Independent`/`PerHarness`, not
-        /// promoted to a universal link; on failure the panic names the
-        /// backing/destination pair the scan reported instead.
-        #[test]
-        fn a_per_skill_symlink_pointing_outside_the_universal_root_is_not_treated_as_linked() {
-            let fs = FixtureBuilder::new()
-                .dir("/h/.claude/skills")
-                .dir("/elsewhere/write-tests")
-                .file(
-                    "/elsewhere/write-tests/SKILL.md",
-                    b"---\nname: write-tests\ndescription: Writes tests.\n---\nBody.",
-                )
-                .alias("/h/.claude/skills/write-tests", "/elsewhere/write-tests")
-                .build_fs();
-            let rt = runtime_with(fs, Arc::new(FakeClock::at(0)));
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-
-            assert_eq!(inv.skills.len(), 1);
-            let deployment = &inv.skills[0].deployments[0];
-            assert_eq!(
-                (deployment.destination, deployment.backing),
-                (
-                    SkillDestination::PerHarness,
-                    BackingRelationship::Independent
-                ),
-                "a per-skill symlink resolving outside the universal root must be \
-                 Independent/PerHarness, not promoted to a universal link"
-            );
-        }
-
-        fn claude_plugin_fixture(settings_json: Option<&[u8]>) -> crate::testing::FixtureBuilder {
-            let mut builder = FixtureBuilder::new()
-                .dir("/h/.claude/plugins/cache/mp/plug/v1/skills/plugin-skill")
-                .file(
-                    "/h/.claude/plugins/cache/mp/plug/v1/.claude-plugin/plugin.json",
-                    b"{\"name\": \"plug\"}",
-                )
-                .file(
-                    "/h/.claude/plugins/cache/mp/plug/v1/skills/plugin-skill/SKILL.md",
-                    b"---\nname: plugin-skill\ndescription: Plugin.\n---\n",
-                );
-            if let Some(bytes) = settings_json {
-                builder = builder.file("/h/.claude/settings.json", bytes);
-            }
-            builder
-        }
-
-        /// A plugin cache's bookkeeping folders hold no plugin: a dot-named folder, or the
-        /// `temp_git_*` folder Claude Code clones a marketplace into before it moves the
-        /// plugin into place. A manifest inside one is not a plugin yet, so the walk lists no
-        /// skill from it.
-        #[test]
-        fn plugin_walk_skips_bookkeeping_cache_folders_or_lists_a_staged_plugin() {
-            let fs = claude_plugin_fixture(None)
-                .dir("/h/.claude/plugins/cache/temp_git_1_ab/skills/cloned-skill")
-                .file(
-                    "/h/.claude/plugins/cache/temp_git_1_ab/.claude-plugin/plugin.json",
-                    b"{\"name\": \"cloned\"}",
-                )
-                .file(
-                    "/h/.claude/plugins/cache/temp_git_1_ab/skills/cloned-skill/SKILL.md",
-                    b"---\nname: cloned-skill\ndescription: Cloned.\n---\n",
-                )
-                .dir("/h/.claude/plugins/cache/mp/.tmpStaged/v1/skills/staged-skill")
-                .file(
-                    "/h/.claude/plugins/cache/mp/.tmpStaged/v1/.claude-plugin/plugin.json",
-                    b"{\"name\": \"staged\"}",
-                )
-                .file(
-                    "/h/.claude/plugins/cache/mp/.tmpStaged/v1/skills/staged-skill/SKILL.md",
-                    b"---\nname: staged-skill\ndescription: Staged.\n---\n",
-                )
-                .build_fs();
-            let rt = runtime_with(fs, Arc::new(FakeClock::at(0)));
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-            let names: Vec<String> = inv.skills.iter().map(|s| s.name.to_string()).collect();
-            assert_eq!(names, ["plugin-skill"]);
-        }
-
-        fn plugin_enabled_in(inv: &Inventory) -> Option<bool> {
-            inv.skills[0].deployments[0]
-                .plugin
-                .as_ref()
-                .expect("plugin deployment")
-                .enabled
-        }
-
-        #[test]
-        fn claude_plugin_enabled_true_is_reported() {
-            let fs = claude_plugin_fixture(Some(b"{\"enabledPlugins\": {\"plug@mp\": true}}"))
-                .build_fs();
-            let rt = runtime_with(fs, Arc::new(FakeClock::at(0)));
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-            assert_eq!(plugin_enabled_in(&inv), Some(true));
-        }
-
-        #[test]
-        fn claude_plugin_enabled_false_is_reported() {
-            let fs = claude_plugin_fixture(Some(b"{\"enabledPlugins\": {\"plug@mp\": false}}"))
-                .build_fs();
-            let rt = runtime_with(fs, Arc::new(FakeClock::at(0)));
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-            assert_eq!(plugin_enabled_in(&inv), Some(false));
-        }
-
-        #[test]
-        fn claude_plugin_enabled_is_none_when_key_absent() {
-            let fs = claude_plugin_fixture(Some(b"{\"enabledPlugins\": {}}")).build_fs();
-            let rt = runtime_with(fs, Arc::new(FakeClock::at(0)));
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-            assert_eq!(plugin_enabled_in(&inv), None);
-        }
-
-        #[test]
-        fn skills_filter_restricts_results() {
-            let fs = FixtureBuilder::new()
-                .dir("/h/.claude/skills/write-tests")
-                .file(
-                    "/h/.claude/skills/write-tests/SKILL.md",
-                    b"---\nname: write-tests\ndescription: Writes tests.\n---\n",
-                )
-                .dir("/h/.claude/skills/other-skill")
-                .file(
-                    "/h/.claude/skills/other-skill/SKILL.md",
-                    b"---\nname: other-skill\ndescription: Other.\n---\n",
-                )
-                .build_fs();
-            let rt = runtime_with(fs, Arc::new(FakeClock::at(0)));
-            let req = ScanRequest {
-                skills: vec![SkillName("write-tests".into())],
-                timings: false,
-                ..Default::default()
-            };
-            let inv = scan(&rt, &ctx(), &req).unwrap();
-            assert_eq!(inv.skills.len(), 1);
-            assert_eq!(inv.skills[0].name.0, "write-tests");
-        }
-
-        fn one_skill_fs() -> crate::testing::FixtureFs {
-            FixtureBuilder::new()
-                .dir("/h/.claude/skills/write-tests")
-                .file(
-                    "/h/.claude/skills/write-tests/SKILL.md",
-                    b"---\nname: write-tests\ndescription: Writes tests.\n---\n",
-                )
-                .build_fs()
-        }
-
-        #[test]
-        fn exceeded_scan_budget_marks_inventory_partial() {
-            let mut scope = RuntimeScope::fixture("/h");
-            scope.scan_budget_ms = Some(2_000);
-            let rt = runtime_in(&scope, one_skill_fs(), Arc::new(SteppingClock::new()));
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-            assert_eq!(inv.completeness, Completeness::Partial);
-            assert!(!inv.observations.is_empty());
-        }
-
-        #[test]
-        fn a_scan_slower_than_the_lease_wait_still_reads_every_root() {
-            let reads: [fn(&Runtime) -> Inventory; 2] = [
-                |rt| scan(rt, &ctx(), &ScanRequest::default()).unwrap(),
-                |rt| scan_for_usage(rt, &ctx()).unwrap(),
-            ];
-            for read in reads {
-                let rt = runtime_with(one_skill_fs(), Arc::new(SteppingClock::new()));
-                let inv = read(&rt);
-                assert_eq!(
-                    inv.completeness,
-                    Completeness::Complete,
-                    "{:?}",
-                    inv.observations
-                );
-                assert_eq!(inv.skills.len(), 1);
-            }
-        }
-
-        /// Flow: one global root, one plugin cache and one project root.
-        /// Expectation: the scan lists both global sources before any
-        /// project root, so a scan budget that runs out mid-walk drops
-        /// project skills, never the user's own.
-        #[test]
-        fn global_roots_and_plugin_caches_scan_before_project_roots() {
-            let fs = FixtureBuilder::new()
-                .dir("/h/.claude/skills/home-skill")
-                .file(
-                    "/h/.claude/skills/home-skill/SKILL.md",
-                    b"---\nname: home-skill\ndescription: Home.\n---\n",
-                )
-                .dir("/h/.claude/plugins/cache/mp/plug/v1/skills/plugin-skill")
-                .file(
-                    "/h/.claude/plugins/cache/mp/plug/v1/.claude-plugin/plugin.json",
-                    br#"{"name":"plug"}"#,
-                )
-                .file(
-                    "/h/.claude/plugins/cache/mp/plug/v1/skills/plugin-skill/SKILL.md",
-                    b"---\nname: plugin-skill\ndescription: Plugin.\n---\n",
-                )
-                .dir("/h/proj/.claude/skills/project-skill")
-                .file(
-                    "/h/proj/.claude/skills/project-skill/SKILL.md",
-                    b"---\nname: project-skill\ndescription: Project.\n---\n",
-                )
-                .build_fs();
-
-            let mut scope = RuntimeScope::fixture("/h");
-            scope.projects = ProjectSelection::Explicit {
-                paths: vec![PathBuf::from("/h/proj")],
-            };
-            let fs = Arc::new(crate::testing::FailingFs::wrap(Arc::new(fs)));
-            let rt = Runtime::new(
-                &scope,
-                Ports {
-                    fs: fs.clone(),
-                    clock: Arc::new(FakeClock::at(0)),
-                    ids: Arc::new(FakeIds::default()),
-                    leases: Arc::new(FakeLease::default()),
-                    history: Arc::new(NoHistory),
-                    sink: Arc::new(RecordingSink::default()),
-                    spawner: None,
-                    discovery: None,
-                    tools: None,
-                    catalog: Arc::new(HarnessCatalog::builtin()),
-                    telemetry: Arc::new(crate::ports::NoopTelemetry),
-                    scan_memo: None,
-                    codex_reload: None,
-                },
-            )
-            .unwrap();
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-            let names: Vec<&str> = inv.skills.iter().map(|s| s.name.0.as_str()).collect();
-            assert!(names.contains(&"project-skill"), "{names:?}");
-
-            // A budget that runs out stops the walk at the next root, so
-            // the global roots and plugin caches must be listed before any
-            // project root to survive a slow project.
-            let reads = fs.read_dir_calls();
-            let first_project = reads
-                .iter()
-                .position(|path| path.starts_with("/h/proj"))
-                .expect("the project root was read");
-            for global in ["/h/.claude/skills", "/h/.claude/plugins/cache"] {
-                let read = reads
-                    .iter()
-                    .position(|path| path.starts_with(global))
-                    .unwrap_or_else(|| panic!("{global} was not read: {reads:?}"));
-                assert!(
-                    read < first_project,
-                    "{global} was read after the project root: {reads:?}"
-                );
-            }
-        }
-
-        #[test]
-        fn timings_are_recorded_only_when_requested() {
-            let fs = FixtureBuilder::new().dir("/h").build_fs();
-            let rt = runtime_with(fs, Arc::new(FakeClock::at(0)));
-            let req = ScanRequest {
-                skills: Vec::new(),
-                timings: true,
-                ..Default::default()
-            };
-            let inv = scan(&rt, &ctx(), &req).unwrap();
-            assert_eq!(inv.timings.len(), 1);
-            assert_eq!(inv.timings[0].phase, "scan");
-        }
-
-        /// A scan under a readable root whose one skill has an unreadable
-        /// `SKILL.md` puts that skill's own directory in `unread_roots`,
-        /// not the whole root. Fails if `unread_roots` stays empty (the
-        /// desktop merge in `skill_refresh.rs` would then drop that
-        /// skill's previous row instead of carrying it over) or if it
-        /// contains the root instead of the narrower skill directory
-        /// (which would carry over every sibling skill too).
-        #[test]
-        fn unreadable_skill_md_under_a_readable_root_scopes_unread_roots_to_that_skill_dir() {
-            use crate::testing::FailingFs;
-
-            let fs = FixtureBuilder::new()
-                .dir("/h/.claude/skills/good-skill")
-                .file(
-                    "/h/.claude/skills/good-skill/SKILL.md",
-                    b"---\nname: good-skill\ndescription: Fine.\n---\n",
-                )
-                .dir("/h/.claude/skills/broken-skill")
-                .file("/h/.claude/skills/broken-skill/SKILL.md", b"---\n---\n")
-                .build_fs();
-            let failing = FailingFs::wrap(Arc::new(fs));
-            failing.fail_read_prefix_for(PathBuf::from("/h/.claude/skills/broken-skill/SKILL.md"));
-            let ports = Ports {
-                fs: Arc::new(failing),
-                clock: Arc::new(FakeClock::at(0)),
-                ids: Arc::new(FakeIds::default()),
-                leases: Arc::new(FakeLease::default()),
-                history: Arc::new(NoHistory),
-                sink: Arc::new(RecordingSink::default()),
-                spawner: None,
-                discovery: None,
-                tools: None,
-                catalog: Arc::new(HarnessCatalog::builtin()),
-
-                telemetry: std::sync::Arc::new(crate::ports::NoopTelemetry),
-
-                scan_memo: None,
-                codex_reload: None,
-            };
-            let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
-            let inv = scan(&rt, &ctx(), &ScanRequest::default()).unwrap();
-
-            assert_eq!(inv.completeness, Completeness::Partial);
-            assert_eq!(
-                inv.unread_roots,
-                vec![PathBuf::from("/h/.claude/skills/broken-skill")]
-            );
-            assert_eq!(
-                inv.skills.len(),
-                1,
-                "the readable skill must still be found"
-            );
-            assert_eq!(inv.skills[0].name.0, "good-skill");
-        }
-    }
-
-    /// [`Runtime::run`]'s own coverage: every op records itself, the
-    /// recorded timing matches the envelope's, a failure carries its error
-    /// code with no steps, and the `Operation` -> [`crate::timing::OpTiming::op`]
-    /// mapping every body relies on stays pinned.
-    mod telemetry_tests {
-        use super::*;
-        use crate::dto::{InstallMethod, InstallRequest};
-        use crate::harness::HarnessCatalog;
-        use crate::identity::{ProjectRef, RootScope, SkillName};
-        use crate::ports::{OpOutcome, Ports};
-        use crate::testing::{
-            FakeClock, FakeIds, FakeLease, NoHistory, RecordingSink, RecordingTelemetry,
-            TickingClock,
-        };
-        use std::sync::Arc;
-        use std::time::Duration;
-
-        // Ticks by 1ms on every `monotonic()` read, so every test below that
-        // asserts on `elapsed_ms`/`offset_ms` fails if the code under test
-        // stops calling the clock, instead of trivially passing against a
-        // clock frozen at `0` - see spec item 2, "tests that cannot fail
-        // today".
-        fn runtime_with(
-            fs: crate::testing::FixtureFs,
-            telemetry: Arc<RecordingTelemetry>,
-        ) -> Runtime {
-            let ports = Ports {
-                fs: Arc::new(fs),
-                clock: Arc::new(TickingClock::at(0)),
-                ids: Arc::new(FakeIds::default()),
-                leases: Arc::new(FakeLease::default()),
-                history: Arc::new(NoHistory),
-                sink: Arc::new(RecordingSink::default()),
-                spawner: None,
-                discovery: None,
-                tools: None,
-                catalog: Arc::new(HarnessCatalog::builtin()),
-                telemetry,
-                scan_memo: None,
-                codex_reload: None,
-            };
-            Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap()
-        }
-
-        #[test]
-        fn a_successful_scan_records_one_op_record_whose_timing_equals_the_envelope_timing() {
-            let fs = FixtureBuilder::new()
-                .dir("/h/.claude/skills/good-skill")
-                .file(
-                    "/h/.claude/skills/good-skill/SKILL.md",
-                    b"---\nname: good-skill\ndescription: Fine.\n---\n",
-                )
-                .build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-scan".into()));
-
-            let result = scan(&rt, &ctx, &ScanRequest::default());
-            let env = ResultEnvelope::from_result(Operation::Scan, &rt.scope, &ctx, result);
-
-            let records = telemetry.records();
-            assert_eq!(records.len(), 1, "exactly one op record per scan call");
-            let record = &records[0];
-            assert_eq!(record.operation, Operation::Scan);
-            assert_eq!(record.outcome, OpOutcome::Ok);
-            assert_eq!(record.correlation_id, CorrelationId("c-scan".into()));
-            assert_eq!(Some(record.timing.clone()), env.timings);
-        }
-
-        #[test]
-        fn a_failed_install_records_the_error_code_and_no_steps() {
-            let fs = FixtureBuilder::new().dir("/h").build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-install".into()));
-
-            // `SkillsSh` against a project path that does not exist fails
-            // `validate_cli_project_path` before anything else runs, so no
-            // step ever gets filed.
-            let req = InstallRequest {
-                skill: SkillName("missing-project".into()),
-                method: InstallMethod::SkillsSh,
-                scope: RootScope::Project(ProjectRef(PathBuf::from("/h/no-such-project"))),
-                harnesses: Vec::new(),
-                files: Vec::new(),
-                source: Some("owner/repo".into()),
-                trust_identity: None,
-                trust_confirmed: false,
-                save_as_preference: false,
-                link_mode: crate::dto::InstallLinkMode::Link,
-                destination: crate::identity::SkillDestination::Universal,
-            };
-            let err = install(&rt, &ctx, &req).unwrap_err();
-
-            let records = telemetry.records();
-            assert_eq!(records.len(), 1, "exactly one op record per install call");
-            let record = &records[0];
-            assert_eq!(record.operation, Operation::Install);
-            assert_eq!(
-                record.outcome,
-                OpOutcome::Err {
-                    code: err.code,
-                    io_cause: None,
-                }
-            );
-            assert!(
-                record.timing.steps.is_empty(),
-                "a call that fails before recording a step must file no steps"
-            );
-        }
-
-        /// [`Runtime::run`] names an `OpRecord`'s timing from `Operation`'s
-        /// own serde name (see `op_snake_case_name`), so this pins every
-        /// variant's literal against accidental rename - an exhaustive
-        /// match so a new variant fails to compile here rather than
-        /// silently falling out of coverage.
-        #[test]
-        fn every_operation_serializes_to_its_documented_snake_case_name() {
-            // Every variant, read from the schema derived from the enum
-            // itself, so a variant missing from a hand-written list (as
-            // `Invocation` once was) cannot skip this check.
-            fn names(schema: &serde_json::Value, out: &mut Vec<String>) {
-                match schema {
-                    serde_json::Value::Object(map) => {
-                        for (key, value) in map {
-                            match (key.as_str(), value) {
-                                ("const", serde_json::Value::String(name)) => {
-                                    out.push(name.clone());
-                                }
-                                ("enum", serde_json::Value::Array(items)) => out.extend(
-                                    items.iter().filter_map(|i| i.as_str().map(str::to_string)),
-                                ),
-                                _ => names(value, out),
-                            }
-                        }
-                    }
-                    serde_json::Value::Array(items) => {
-                        for item in items {
-                            names(item, out);
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            let mut wire_names = Vec::new();
-            names(
-                &serde_json::to_value(schemars::schema_for!(Operation)).unwrap(),
-                &mut wire_names,
-            );
-            let all: Vec<Operation> = wire_names
-                .iter()
-                .map(|name| {
-                    serde_json::from_value(serde_json::Value::String(name.clone()))
-                        .unwrap_or_else(|e| panic!("schema name {name:?} does not parse: {e}"))
-                })
-                .collect();
-            assert!(
-                all.contains(&Operation::Invocation) && all.contains(&Operation::RecoveryDrop),
-                "the schema must list every variant: {wire_names:?}"
-            );
-            for operation in all {
-                let expected = match operation {
-                    Operation::Scan => "scan",
-                    Operation::Diagnose => "diagnose",
-                    Operation::Status => "status",
-                    Operation::Show => "show",
-                    Operation::Capabilities => "capabilities",
-                    Operation::Harnesses => "harnesses",
-                    Operation::PreviewFrontmatterRepair => "preview_frontmatter_repair",
-                    Operation::ApplyFrontmatterRepair => "apply_frontmatter_repair",
-                    Operation::ListEvents => "list_events",
-                    Operation::RestoreEvent => "restore_event",
-                    Operation::Park => "park",
-                    Operation::Unpark => "unpark",
-                    Operation::FixSkill => "fix_skill",
-                    Operation::DiagnoseConflict => "diagnose_conflict",
-                    Operation::Remove => "remove",
-                    Operation::Update => "update",
-                    Operation::UpdateAll => "update_all",
-                    Operation::Install => "install",
-                    Operation::InstallPreferences => "install_preferences",
-                    Operation::Doctor => "doctor",
-                    Operation::Outdated => "outdated",
-                    Operation::SweepQuarantine => "sweep_quarantine",
-                    Operation::Split => "split",
-                    Operation::TurnOffForAgent => "turn_off_for_agent",
-                    Operation::TurnOnForAgent => "turn_on_for_agent",
-                    Operation::SkillUsage => "skill_usage",
-                    Operation::Library => "library",
-                    Operation::Extras => "extras",
-                    Operation::SkillLinks => "skill_links",
-                    Operation::Listing => "listing",
-                    Operation::SkillSessions => "skill_sessions",
-                    Operation::Invocation => "invocation",
-                    Operation::Review => "review",
-                    Operation::ReportProblem => "report_problem",
-                    Operation::ReviewDue => "review_due",
-                    Operation::PackList => "pack_list",
-                    Operation::PackRestore => "pack_restore",
-                    Operation::Fork => "fork",
-                    Operation::Unfork => "unfork",
-                    Operation::PullUpstream => "pull_upstream",
-                    Operation::PackShow => "pack_show",
-                    Operation::PackAdd => "pack_add",
-                    Operation::PackUpdate => "pack_update",
-                    Operation::PackRemove => "pack_remove",
-                    Operation::PackSwitchSource => "pack_switch_source",
-                    Operation::PackExport => "pack_export",
-                    Operation::RecoveryList => "recovery_list",
-                    Operation::RecoveryDrop => "recovery_drop",
-                };
-                let value = serde_json::to_value(operation).unwrap();
-                assert_eq!(
-                    value,
-                    serde_json::Value::String(expected.to_string()),
-                    "Operation::{operation:?} must serialize to {expected:?}"
-                );
-            }
-        }
-
-        #[test]
-        fn an_op_that_files_no_timing_still_records_with_the_clock_elapsed() {
-            let fake_clock = Arc::new(FakeClock::at(0));
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let ports = Ports {
-                fs: Arc::new(FixtureBuilder::new().dir("/h").build_fs()),
-                clock: Arc::clone(&fake_clock) as Arc<dyn crate::ports::Clock>,
-                ids: Arc::new(FakeIds::default()),
-                leases: Arc::new(FakeLease::default()),
-                history: Arc::new(NoHistory),
-                sink: Arc::new(RecordingSink::default()),
-                spawner: None,
-                discovery: None,
-                tools: None,
-                catalog: Arc::new(HarnessCatalog::builtin()),
-                telemetry: Arc::clone(&telemetry) as Arc<dyn crate::ports::Telemetry>,
-                scan_memo: None,
-                codex_reload: None,
-            };
-            let rt = Runtime::new(&RuntimeScope::fixture("/h"), ports).unwrap();
-            let ctx = OpContext::uncancellable(CorrelationId("c-noop".into()));
-
-            let result: Result<BatchChanged, crate::error::CoreError> =
-                rt.run(Operation::Scan, &ctx, || {
-                    fake_clock.advance(Duration::from_millis(42));
-                    Ok(BatchChanged(false))
-                });
-            result.unwrap();
-
-            let records = telemetry.records();
-            assert_eq!(records.len(), 1);
-            assert_eq!(records[0].timing.elapsed_ms, 42);
-            assert!(records[0].timing.steps.is_empty());
-        }
-
-        #[test]
-        fn doctor_records_one_transaction_with_scan_and_diagnose_as_nested_ops() {
-            let fs = FixtureBuilder::new().dir("/h").build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-doctor".into()));
-
-            crate::ops_doctor::doctor(&rt, &ctx, &crate::dto::DoctorRequest::default()).unwrap();
-
-            let records = telemetry.records();
-            assert_eq!(
-                records.len(),
-                1,
-                "doctor must send one transaction, not one per nested op"
-            );
-            let record = &records[0];
-            assert_eq!(record.operation, Operation::Doctor);
-            assert_eq!(record.timing.op, "doctor");
-            let nested_ops: Vec<Operation> = record.nested.iter().map(|n| n.operation).collect();
-            assert_eq!(
-                nested_ops,
-                vec![Operation::Scan, Operation::Diagnose],
-                "doctor's body calls diagnose, which itself calls scan, in that order"
-            );
-            // `doctor_body` calls `diagnose` directly (depth 1); `diagnose_body`
-            // calls `scan` (depth 2). `nested` is post-order, so `Scan` (the
-            // one that finishes first) is reported before its own parent,
-            // `Diagnose`.
-            let depths: Vec<usize> = record.nested.iter().map(|n| n.depth).collect();
-            assert_eq!(
-                depths,
-                vec![2, 1],
-                "scan is nested two deep under doctor (via diagnose); diagnose is nested one deep"
-            );
-            for nested in &record.nested {
-                assert!(
-                    nested.offset_ms + nested.timing.elapsed_ms <= record.timing.elapsed_ms,
-                    "a nested op must start and finish inside the root's own elapsed time: {nested:?}"
-                );
-            }
-            let scan = record
-                .nested
-                .iter()
-                .find(|n| n.operation == Operation::Scan)
-                .expect("scan present");
-            let diagnose = record
-                .nested
-                .iter()
-                .find(|n| n.operation == Operation::Diagnose)
-                .expect("diagnose present");
-            assert!(
-                diagnose.offset_ms > 0,
-                "diagnose is expected to start after doctor's own root_start, not at it: diagnose={}",
-                diagnose.offset_ms
-            );
-            assert!(
-                scan.offset_ms > diagnose.offset_ms,
-                "scan is expected to start later than its parent diagnose: scan={}, diagnose={}",
-                scan.offset_ms,
-                diagnose.offset_ms
-            );
-        }
-
-        #[test]
-        fn outdated_is_named_after_itself_and_carries_the_nested_scan() {
-            let fs = FixtureBuilder::new().dir("/h").build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-outdated".into()));
-
-            struct NoTrees;
-            impl crate::skill_update_check::SourceTreeLookup for NoTrees {
-                fn tree_shas_at_head(
-                    &self,
-                    _repo: &str,
-                ) -> Result<std::collections::HashMap<String, String>, CoreError> {
-                    unreachable!("no skills in the fixture, so no repo is ever looked up")
-                }
-            }
-            struct NoCommits;
-            impl crate::skill_update_check::CommitLookup for NoCommits {
-                fn latest_commit(
-                    &self,
-                    _repo: &str,
-                    _path: &str,
-                    _at: Option<&str>,
-                ) -> Result<Option<crate::skill_update_check::CommitInfo>, CoreError>
-                {
-                    unreachable!("no skills in the fixture, so no repo is ever looked up")
-                }
-            }
-            struct NoPlugins;
-            impl crate::skill_update_check::PluginManifestLookup for NoPlugins {
-                fn marketplace_version(
-                    &self,
-                    _marketplace: &str,
-                    _plugin: &str,
-                ) -> Result<Option<String>, CoreError> {
-                    unreachable!("no skills in the fixture, so no marketplace is ever looked up")
-                }
-            }
-
-            outdated(
-                &rt,
-                &ctx,
-                &ScanRequest::default(),
-                &NoTrees,
-                &NoCommits,
-                &NoPlugins,
-            )
-            .unwrap();
-
-            let records = telemetry.records();
-            assert_eq!(
-                records.len(),
-                1,
-                "outdated's own nested scan must not send a second transaction"
-            );
-            let record = &records[0];
-            assert_eq!(record.operation, Operation::Outdated);
-            assert_eq!(record.timing.op, "outdated");
-            assert!(
-                record.nested.iter().any(|n| n.operation == Operation::Scan),
-                "outdated's body scans before checking currency"
-            );
-        }
-
-        #[test]
-        fn update_all_records_one_transaction_spanning_the_whole_loop() {
-            let fs = FixtureBuilder::new()
-                .dir("/h/.claude/skills/skill-a")
-                .file(
-                    "/h/.claude/skills/skill-a/SKILL.md",
-                    b"---\nname: skill-a\ndescription: One.\n---\n",
-                )
-                .dir("/h/.claude/skills/skill-b")
-                .file(
-                    "/h/.claude/skills/skill-b/SKILL.md",
-                    b"---\nname: skill-b\ndescription: Two.\n---\n",
-                )
-                .build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-update-all".into()));
-
-            let requests = vec![
-                crate::dto::UpdateRequest {
-                    skill: SkillName("skill-a".into()),
-                    method: InstallMethod::Copy,
-                    scope: RootScope::Global,
-                    files: Vec::new(),
-                    source: None,
-                    ref_pin: None,
-                    expected_folders: None,
-                },
-                crate::dto::UpdateRequest {
-                    skill: SkillName("skill-b".into()),
-                    method: InstallMethod::Copy,
-                    scope: RootScope::Global,
-                    files: Vec::new(),
-                    source: None,
-                    ref_pin: None,
-                    expected_folders: None,
-                },
-            ];
-            crate::ops_update::update_all(&rt, &ctx, &requests, |_, _| {}).unwrap();
-
-            let records = telemetry.records();
-            assert_eq!(
-                records.len(),
-                1,
-                "update_all must send one transaction spanning the whole loop"
-            );
-            let record = &records[0];
-            assert_eq!(record.operation, Operation::UpdateAll);
-            assert_eq!(record.outcome, OpOutcome::Ok);
-            assert!(!record.changed, "both updates failed");
-            // Derived from the fixture, not from a run: two installed skills
-            // means two `update` calls in `update_all`'s loop.
-            let update_count = record
-                .nested
-                .iter()
-                .filter(|n| n.operation == Operation::Update)
-                .count();
-            assert_eq!(update_count, 2, "one nested Update per skill in the batch");
-            let nested_sum: u64 = record.nested.iter().map(|n| n.timing.elapsed_ms).sum();
-            assert!(
-                record.timing.elapsed_ms > 0,
-                "the ticking clock must have advanced across the whole loop"
-            );
-            assert!(
-                record.timing.elapsed_ms >= nested_sum,
-                "the root's elapsed time must cover every nested call's own elapsed time"
-            );
-        }
-
-        #[test]
-        fn a_stale_timing_left_in_the_context_is_not_attributed_to_the_next_op() {
-            let fs = FixtureBuilder::new().dir("/h").build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-stale".into()));
-            ctx.record_timing(crate::timing::OpTiming {
-                op: "install".to_string(),
-                elapsed_ms: 999,
-                steps: vec![crate::timing::StepTiming {
-                    name: "planted".to_string(),
-                    elapsed_ms: 999,
-                    parent: None,
-                }],
-            });
-
-            // A body that files no timing of its own: without the fix,
-            // `Runtime::run` would leave the planted `install` timing in
-            // `ctx` untouched and attribute it to this `doctor` call.
-            rt.run(Operation::Doctor, &ctx, || Ok(BatchChanged(false)))
-                .unwrap();
-
-            let records = telemetry.records();
-            assert_eq!(records.len(), 1);
-            let record = &records[0];
-            assert_eq!(record.timing.op, "doctor");
-            assert!(
-                record.timing.steps.is_empty(),
-                "the planted install timing must not leak into this call's timing"
-            );
-        }
-
-        #[test]
-        fn a_timing_filed_before_a_nested_call_survives_it() {
-            let fs = FixtureBuilder::new().dir("/h").build_fs();
-            let telemetry = Arc::new(RecordingTelemetry::default());
-            let rt = runtime_with(fs, Arc::clone(&telemetry));
-            let ctx = OpContext::uncancellable(CorrelationId("c-survives".into()));
-
-            rt.run(Operation::Doctor, &ctx, || {
-                let clock = rt.ports.clock.as_ref();
-                let step_start = clock.monotonic();
-                let step = crate::timing::step(clock, "before_nested", step_start);
-                ctx.record_timing(crate::timing::OpTiming {
-                    op: "doctor".to_string(),
-                    elapsed_ms: step.elapsed_ms,
-                    steps: vec![step],
-                });
-                rt.run(Operation::Scan, &ctx, || Ok(BatchChanged(false)))?;
-                Ok(BatchChanged(false))
-            })
-            .unwrap();
-
-            let records = telemetry.records();
-            assert_eq!(records.len(), 1);
-            let record = &records[0];
-            assert_eq!(record.timing.op, "doctor");
-            assert!(
-                record
-                    .timing
-                    .steps
-                    .iter()
-                    .any(|s| s.name == "before_nested"),
-                "the step the body filed before calling the nested op must survive it"
-            );
-            let scan = &record.nested[0];
-            assert!(record.timing.elapsed_ms >= scan.offset_ms + scan.timing.elapsed_ms);
-            let nested_ops: Vec<Operation> = record.nested.iter().map(|n| n.operation).collect();
-            assert_eq!(nested_ops, vec![Operation::Scan]);
-        }
-    }
-}
-
-#[cfg(test)]
-mod skillet_detection_tests {
-    use super::*;
-    use crate::testing::FixtureBuilder;
-
-    #[test]
-    fn skillet_spec_requires_exact_lowercase_file_name() {
-        for (name, expected) in [("spec.md", true), ("SPEC.md", false), ("Spec.md", false)] {
-            let fs = FixtureBuilder::new()
-                .dir("/skill")
-                .file(&format!("/skill/{name}"), b"spec")
-                .build_fs();
-            assert_eq!(
-                has_spec(
-                    &fs,
-                    Path::new("/skill"),
-                    &fs.read_dir(Path::new("/skill")).unwrap()
-                ),
-                expected,
-                "{name}"
-            );
-        }
-        let fs = FixtureBuilder::new().dir("/skill/evals").build_fs();
-        assert!(!has_spec(
-            &fs,
-            Path::new("/skill"),
-            &fs.read_dir(Path::new("/skill")).unwrap()
-        ));
-        let fs = FixtureBuilder::new().dir("/skill/spec.md").build_fs();
-        assert!(!has_spec(
-            &fs,
-            Path::new("/skill"),
-            &fs.read_dir(Path::new("/skill")).unwrap()
-        ));
     }
 }

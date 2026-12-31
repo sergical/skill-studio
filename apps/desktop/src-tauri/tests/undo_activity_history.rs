@@ -363,8 +363,7 @@ fn one_undo_after_a_selection_bar_remove_brings_back_the_removed_and_the_half_re
 // appear in Activity; park then Undo restores the skill.
 // ---------------------------------------------------------------------
 
-/// A universal skill with a Claude Code per-skill link, ready to park -
-/// matches `tests/park_parity.rs`'s own `parkable_home`.
+/// A universal skill with a Claude Code per-skill link, ready to park.
 fn parkable_skill(home: &Path, skill: &str) {
     write_manual_universal_skill(home, skill);
     let claude_skills = home.join(CLAUDE_ROOT_RELATIVE);
@@ -447,6 +446,7 @@ fn park_unpark_and_install_each_appear_in_history_and_park_undo_restores_the_ski
             source: None,
             trust_identity: None,
             trust_confirmed: false,
+            allow_reported_source: false,
             save_as_preference: false,
             link_mode: skill_studio_core::dto::InstallLinkMode::Link,
             destination: skill_studio_core::identity::SkillDestination::Universal,

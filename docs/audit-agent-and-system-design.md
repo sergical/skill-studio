@@ -405,7 +405,7 @@ Match: A1, A9, A16, A21, A24, A25, A27.
 - V11 ❌ `sweep_quarantine` never called.
 - V12 ❌ no CLI test for `review_clear`.
 - V13 ❌ dev-tool hiding test lists `doctor` (same as D50).
-- V14 🟡 desktop checks exist (Playwright `verify-home.spec.ts`, `docs/verification/*`, `apps/desktop/src-tauri/tests/park_parity.rs`), not linked from AGENTS.md.
+- V14 🟡 desktop checks exist (Playwright `verify-home.spec.ts`, `docs/verification/*`), not linked from AGENTS.md.
 - V15 ❌ no end-to-end test of the instructions workflow (`diagnose` → `skill_usage` → `park` → `restore_event`/`unpark`).
 - V5, V16 ✅.
 

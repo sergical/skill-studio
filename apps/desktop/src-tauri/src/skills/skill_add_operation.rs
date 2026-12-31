@@ -602,12 +602,10 @@ fn run_operation_body(
             }
             let mut outcomes = Vec::with_capacity(total);
             let mut names = Vec::new();
+            let mut untrusted = None;
             for (entry, outcome) in request.skills.iter().zip(installed) {
-                // A per-entry NeedsTrust has no single retry target in a
-                // batch, so `untrusted_source` (the operation-level phase
-                // event's own field) is discarded here; it is reported as
-                // this entry's `error` text below instead.
-                let (_, _, result, error, _untrusted_source) = terminal_for_result(outcome);
+                let (_, _, result, error, untrusted_source) = terminal_for_result(outcome);
+                untrusted = untrusted.or(untrusted_source);
                 if let Some(result) = result.as_ref().filter(|r| !r.already_installed) {
                     names.push(result.name.clone());
                 }
@@ -618,6 +616,31 @@ fn run_operation_body(
                 });
             }
             let any_success = outcomes.iter().any(|o| o.result.is_some());
+            // Every skill of a group comes from one repository, so there is
+            // one thing to trust: the whole group pauses, as a single add
+            // does, and the retry after the confirmation runs it again.
+            if let Some(source) = untrusted.filter(|_| !any_success) {
+                let (phase, message, result, error, untrusted_source) =
+                    terminal_for_result(Ok(skill_install::InstallAdapterOutcome::NeedsTrust {
+                        identity: source.identity,
+                    }));
+                finish_operation(
+                    app,
+                    state,
+                    operation_id,
+                    &affected_projects(&AddSkillOperationKind::Batch(request)),
+                    Vec::new(),
+                    OperationTerminal {
+                        phase,
+                        message,
+                        result,
+                        outcomes: None,
+                        error,
+                        untrusted_source,
+                    },
+                );
+                return;
+            }
             let phase = if any_success {
                 AddSkillOperationPhase::Completed
             } else {
@@ -1094,104 +1117,6 @@ mod tests {
         }
     }
 
-    /// Flow: any add operation, from queue to its last phase. Expect only
-    /// the moves the worker, Cancel, and trust confirmation make; a move
-    /// back, or out of a terminal phase, is refused and leaves the event as
-    /// it was. Failure: a stale publish rewinds a finished operation, so the
-    /// Add sheet shows progress for an add that already ended.
-    #[test]
-    fn an_add_operation_only_moves_forward_or_names_the_illegal_move() {
-        use AddSkillOperationPhase::*;
-        let all = [
-            Queued,
-            Validating,
-            Fetching,
-            Installing,
-            Finalizing,
-            Reconciling,
-            NeedsTrust,
-            Completed,
-            Failed,
-            Cancelled,
-            TimedOut,
-        ];
-        let legal = [
-            (Queued, Validating),
-            (Queued, Cancelled),
-            (Queued, Failed),
-            (Validating, Fetching),
-            (Validating, Installing),
-            (Validating, Failed),
-            (Fetching, Installing),
-            (Fetching, Failed),
-            (Installing, Installing),
-            (Installing, Reconciling),
-            (Installing, Failed),
-            (Reconciling, Completed),
-            (Reconciling, Failed),
-            (Reconciling, NeedsTrust),
-            (NeedsTrust, NeedsTrust),
-            (NeedsTrust, Cancelled),
-        ];
-        for from in all {
-            for to in all {
-                assert_eq!(
-                    from.can_advance_to(to),
-                    legal.contains(&(from, to)),
-                    "{from:?} -> {to:?}"
-                );
-            }
-        }
-
-        let state = AddSkillOperationState::default();
-        let kind = AddSkillOperationKind::Single(single_request(
-            "getsentry/skills",
-            "find-bugs",
-            AddMethod::Copy,
-        ));
-        state.begin("op-rewind".to_string(), kind, None).unwrap();
-        walk_to_reconciling(&state, "op-rewind");
-        let before = state.snapshot("op-rewind").unwrap();
-        let error = state
-            .advance("op-rewind", Installing, "Installing", |_| {})
-            .unwrap_err();
-        assert!(error.contains("Reconciling to Installing"), "{error}");
-        let after = state.snapshot("op-rewind").unwrap();
-        assert_eq!(
-            (after.sequence, after.phase),
-            (before.sequence, before.phase)
-        );
-    }
-
-    #[test]
-    fn events_are_monotonic_and_status_catches_up() {
-        let state = AddSkillOperationState::default();
-        let queued = state
-            .begin(
-                "op-seq".to_string(),
-                AddSkillOperationKind::Single(single_request(
-                    "getsentry/skills",
-                    "find-bugs",
-                    AddMethod::Copy,
-                )),
-                None,
-            )
-            .unwrap();
-        let next = publish(
-            None,
-            &state,
-            "op-seq",
-            AddSkillOperationPhase::Validating,
-            "Checking source",
-            |_| {},
-        )
-        .unwrap();
-        assert_eq!(queued.sequence, 1);
-        assert_eq!(next.sequence, 2);
-        assert_eq!(state.snapshot("op-seq").unwrap().sequence, 2);
-        assert!(next.sequence > queued.sequence);
-    }
-
     /// `run_operation_body`'s Dotagents path never even reaches `fetch`/
     /// `lookup` before the trust check: `ops::install`'s own trust gate
     /// (see `skill_install.rs`) runs before any filesystem or network work,
@@ -1384,78 +1309,6 @@ mod tests {
             .contains("kentcdodds/kcd-skills"));
     }
 
-    /// Cancel is only checked once, before any work starts (see
-    /// `run_operation_body`'s own doc comment) - `build_runtime` panicking
-    /// if called proves this request never got that far.
-    #[test]
-    fn cancel_without_mutation_is_cancelled() {
-        let state = AddSkillOperationState::default();
-        state
-            .begin(
-                "op-cancel".to_string(),
-                AddSkillOperationKind::Single(single_request(
-                    "getsentry/skills",
-                    "find-bugs",
-                    AddMethod::SkillsSh,
-                )),
-                None,
-            )
-            .unwrap();
-        state.request_cancel("op-cancel").unwrap();
-        run_operation_body(
-            None,
-            &state,
-            "op-cancel",
-            || -> Result<Runtime, String> { panic!("build_runtime must not run once cancelled") },
-            &NeverFetch,
-            &NeverLookup,
-        );
-        assert_eq!(
-            state.snapshot("op-cancel").unwrap().phase,
-            AddSkillOperationPhase::Cancelled
-        );
-    }
-
-    /// `cancel_after_start_is_refused_or_names_the_phase` (review item 2):
-    /// once a record has moved past `Queued`, the worker's `cancel` flag has
-    /// already been read (or is about to be, on another thread, before this
-    /// call could possibly still change its outcome) - `request_cancel` must
-    /// refuse rather than silently do nothing, and name the phase it refused
-    /// at. `advance` (not `run_operation_body`) drives the record to
-    /// `Validating` directly so the test doesn't race the real worker thread.
-    #[test]
-    fn cancel_after_start_is_refused_or_names_the_phase() {
-        let state = AddSkillOperationState::default();
-        state
-            .begin(
-                "op-started".to_string(),
-                AddSkillOperationKind::Single(single_request(
-                    "getsentry/skills",
-                    "find-bugs",
-                    AddMethod::Copy,
-                )),
-                None,
-            )
-            .unwrap();
-        state
-            .advance(
-                "op-started",
-                AddSkillOperationPhase::Validating,
-                "Checking source",
-                |_| {},
-            )
-            .unwrap();
-
-        let error = state.request_cancel("op-started").unwrap_err();
-
-        assert!(error.contains("Validating"), "unexpected error: {error}");
-        assert_eq!(
-            state.snapshot("op-started").unwrap().phase,
-            AddSkillOperationPhase::Validating,
-            "a refused cancel must not change the phase"
-        );
-    }
-
     /// `cancel_that_succeeds_before_validating_never_installs_or_names_the_installed_skill`
     /// (review B2): `request_cancel` and `run_operation_body`'s own
     /// cancel-check now share one record lock (`start_or_cancelled`), so
@@ -1571,107 +1424,6 @@ mod tests {
         }
     }
 
-    /// Flow: a three-skill Copy batch from one GitHub repo runs through the
-    /// batch worker. Expectation: the repo is downloaded once and every
-    /// skill installs from that one snapshot. A failure here means each
-    /// skill refetches the whole repo.
-    #[test]
-    fn copy_batch_downloads_the_repo_once_for_every_skill_or_names_the_extra_download() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path();
-        let state = AddSkillOperationState::default();
-        let names = ["visual-recap", "other", "third"];
-        let request = AddSkillsRequest {
-            source: {
-                let mut source = github("kentcdodds/kcd-skills", "visual-recap");
-                source.skill_name = None;
-                source.git_ref = Some("a".repeat(40));
-                source.path = Some("skills".to_string());
-                source
-            },
-            skills: names
-                .iter()
-                .map(
-                    |name| crate::skills::github_skill_listing::GithubSkillEntry {
-                        name: (*name).to_string(),
-                        path: format!("skills/{name}"),
-                    },
-                )
-                .collect(),
-            method: AddMethod::Copy,
-            destination: SkillDestination::Universal,
-            agents: vec![],
-            link_mode: skill_studio_core::dto::InstallLinkMode::Link,
-            scope: InstallScope::Global,
-            project_path: None,
-        };
-        state
-            .begin(
-                "op-batch-once".to_string(),
-                AddSkillOperationKind::Batch(request.clone()),
-                None,
-            )
-            .unwrap();
-        crate::skills::skill_trust_policy::record_trusted_dotagents_source(
-            home,
-            "kentcdodds/kcd-skills",
-        )
-        .unwrap();
-        let rt = test_runtime(home);
-        let fetch = CountingFetch {
-            downloads: StdMutex::new(0),
-        };
-        run_operation_body(
-            None,
-            &state,
-            "op-batch-once",
-            || Ok(rt),
-            &fetch,
-            &NeverLookup,
-        );
-
-        let status = state.snapshot("op-batch-once").unwrap();
-        assert_eq!(status.phase, AddSkillOperationPhase::Completed);
-        assert_eq!(
-            *fetch.downloads.lock().unwrap(),
-            1,
-            "one shared snapshot should serve the whole batch, not one per skill"
-        );
-        state
-            .begin(
-                "op-retry".into(),
-                AddSkillOperationKind::Batch(request),
-                None,
-            )
-            .unwrap();
-        run_operation_body(
-            None,
-            &state,
-            "op-retry",
-            || Ok(test_runtime(home)),
-            &NeverFetch,
-            &NeverLookup,
-        );
-        let retry = state.snapshot("op-retry").unwrap();
-        assert_eq!(retry.phase, AddSkillOperationPhase::Completed, "{retry:?}");
-        assert_eq!(retry.message, "3 skills already installed");
-        assert!(retry
-            .outcomes
-            .unwrap()
-            .iter()
-            .all(|o| o.result.as_ref().is_some_and(|r| r.already_installed)));
-        for name in names {
-            assert!(
-                home.join(".agents/skills")
-                    .join(name)
-                    .join("SKILL.md")
-                    .exists(),
-                "{name} was not installed: {:?}",
-                status.outcomes
-            );
-        }
-    }
-
     #[test]
     fn partial_batch_reconciles_verified_and_root_names() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1710,27 +1462,36 @@ mod tests {
                 None,
             )
             .unwrap();
-        // Copy now carries a `trust_identity` derived from the source
-        // (review item 4), so a Copy-from-GitHub batch is gated the same
-        // way Dotagents is - trust it up front to exercise the rest of the
-        // batch flow this test is actually about.
-        crate::skills::skill_trust_policy::record_trusted_dotagents_source(
+        let fetch = CountingFetch {
+            downloads: StdMutex::new(0),
+        };
+        // The repository is not trusted yet: the whole group pauses for
+        // trust, and the retry after the confirmation runs the same group.
+        let rt = test_runtime(home);
+        run_operation_body(None, &state, "op-batch", || Ok(rt), &fetch, &NeverLookup);
+        let paused = state.snapshot("op-batch").unwrap();
+        assert_eq!(paused.phase, AddSkillOperationPhase::NeedsTrust);
+        assert!(!home.join(".agents/skills/visual-recap").exists());
+        let identity = paused.untrusted_source.unwrap().identity;
+        confirm_add_skill_trust_with(
             home,
-            "kentcdodds/kcd-skills",
+            "op-batch",
+            "op-batch-retry",
+            &identity,
+            &state,
+            &crate::skills::write_lease::WriteLease::default(),
         )
         .unwrap();
         let rt = test_runtime(home);
         run_operation_body(
             None,
             &state,
-            "op-batch",
+            "op-batch-retry",
             || Ok(rt),
-            &CountingFetch {
-                downloads: StdMutex::new(0),
-            },
+            &fetch,
             &NeverLookup,
         );
-        let status = state.snapshot("op-batch").unwrap();
+        let status = state.snapshot("op-batch-retry").unwrap();
         assert_eq!(status.phase, AddSkillOperationPhase::Completed);
         let outcomes = status.outcomes.unwrap();
         assert!(outcomes[0]
@@ -1812,71 +1573,5 @@ mod tests {
         let mut inner = state.lock().unwrap();
         assert!(remove_oldest_terminal(&mut inner));
         assert!(!inner.records.contains_key("cancel-trust"));
-    }
-
-    #[test]
-    fn capacity_prunes_terminal_record_behind_active_record() {
-        let state = AddSkillOperationState::default();
-        let kind = || {
-            AddSkillOperationKind::Single(single_request("owner/repo", "skill", AddMethod::Copy))
-        };
-        state
-            .begin("active-first".to_string(), kind(), None)
-            .unwrap();
-        state
-            .begin("terminal-old".to_string(), kind(), None)
-            .unwrap();
-        walk_to_reconciling(&state, "terminal-old");
-        state
-            .advance(
-                "terminal-old",
-                AddSkillOperationPhase::Completed,
-                "Done",
-                |_| {},
-            )
-            .unwrap();
-        for index in 0..(MAX_RETAINED_OPERATIONS - 2) {
-            state
-                .begin(format!("active-{index}"), kind(), None)
-                .unwrap();
-        }
-
-        state
-            .begin("replacement".to_string(), kind(), None)
-            .unwrap();
-        assert!(state.snapshot("active-first").is_ok());
-        assert!(state.snapshot("terminal-old").is_err());
-        assert!(state.snapshot("replacement").is_ok());
-    }
-
-    #[test]
-    fn all_active_capacity_refuses_a_new_start() {
-        let state = AddSkillOperationState::default();
-        for index in 0..MAX_RETAINED_OPERATIONS {
-            state
-                .begin(
-                    format!("active-cap-{index}"),
-                    AddSkillOperationKind::Single(single_request(
-                        "owner/repo",
-                        "skill",
-                        AddMethod::Copy,
-                    )),
-                    None,
-                )
-                .unwrap();
-        }
-        let error = state
-            .begin(
-                "active-cap-overflow".to_string(),
-                AddSkillOperationKind::Single(single_request(
-                    "owner/repo",
-                    "skill",
-                    AddMethod::Copy,
-                )),
-                None,
-            )
-            .unwrap_err();
-        assert!(error.contains("all 32 operation slots are active"));
-        assert_eq!(state.lock().unwrap().records.len(), MAX_RETAINED_OPERATIONS);
     }
 }

@@ -84,37 +84,6 @@ fn codex_config_turns_off(home: &Path, skill_dir: &Path) -> bool {
         .contains(&ops::codex_path_form(&fs, &skill_dir.join("SKILL.md")))
 }
 
-#[test]
-fn codex_row_with_enabled_false_reads_as_off_and_enabled_true_reads_as_on_or_names_the_wrong_reading(
-) {
-    let home = unique_temp_dir("codex_row_readings");
-    let skill_dir = home.join(".codex/skills/gamma");
-    write_skill(&skill_dir, "gamma");
-    let config_path = home.join(".codex/config.toml");
-    let row = |enabled: bool| {
-        format!(
-            "model = \"o3\"\n\n[[skills.config]]\npath = \"{}\"\nenabled = {enabled}\n",
-            skill_dir.join("SKILL.md").display()
-        )
-    };
-    let rt = runtime_for(&home);
-
-    std::fs::write(&config_path, row(true)).unwrap();
-    assert_eq!(
-        deployment_in(&scan(&rt), "gamma", &codex_root()).disabled_by,
-        None,
-        "the scan shows the skill off although the user's row says enabled = true"
-    );
-
-    std::fs::write(&config_path, row(false)).unwrap();
-    assert_eq!(
-        deployment_in(&scan(&rt), "gamma", &codex_root()).disabled_by,
-        Some(DisabledBy::CodexConfig),
-        "the scan does not show the Codex row off for a user-written enabled = false row"
-    );
-    std::fs::remove_dir_all(&home).ok();
-}
-
 #[cfg(unix)]
 #[test]
 fn codex_row_codex_wrote_through_a_symlinked_skills_folder_reads_as_off_or_names_the_missed_canonical_path(

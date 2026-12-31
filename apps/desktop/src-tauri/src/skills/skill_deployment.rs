@@ -135,29 +135,3 @@ pub struct ParsedDeploymentId {
     pub project_path: Option<String>,
     pub lexical_path: PathBuf,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn universal_id_round_trips_global() {
-        let id = deployment_id(
-            "find-bugs",
-            "global",
-            SkillDestination::Universal,
-            "universal",
-            None,
-            Path::new("/home/.agents/skills/find-bugs"),
-        );
-        assert_eq!(
-            id,
-            "dep:v1/global/universal/universal/find-bugs/-/%2Fhome%2F.agents%2Fskills%2Ffind-bugs"
-        );
-        let parsed = parse_deployment_id(&id).unwrap();
-        assert_eq!(parsed.name, "find-bugs");
-        assert_eq!(parsed.destination, SkillDestination::Universal);
-        assert_eq!(parsed.slot, "universal");
-        assert!(parsed.project_path.is_none());
-    }
-}

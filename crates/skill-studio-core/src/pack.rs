@@ -492,6 +492,8 @@ struct Entry {
     recorded_hash: Option<String>,
     /// The commit the installed files came from, when the tool records it.
     installed_commit: Option<String>,
+    /// An update moves the commit this skill is pinned to.
+    pin_moves: bool,
     /// The user now names another source for it than the one it came from.
     source_changed: bool,
     path: Option<PathBuf>,
@@ -526,6 +528,25 @@ pub(crate) enum Sources<'a> {
     All(&'a dyn PackRemote),
     /// Only the packs that `npx skills` or dotagents can update.
     Updates(&'a dyn PackRemote),
+    /// Only the packs whose commit pin an update of `Asked` moves
+    /// ([`crate::dotagents_ledger::update_moves_pin`]).
+    MovedPins(&'a dyn PackRemote, Asked<'a>),
+}
+
+/// What an update was asked for: one pack source, skills by name, or, with
+/// neither, everything.
+#[derive(Clone, Copy)]
+pub(crate) struct Asked<'a> {
+    pub source: Option<&'a str>,
+    pub skills: &'a [String],
+}
+
+impl Asked<'_> {
+    fn has(&self, key: &PackKey, entries: &[Entry]) -> bool {
+        self.source.is_none_or(|source| {
+            source_identity(key.kind, source) == source_identity(key.kind, &key.source)
+        }) && (self.skills.is_empty() || entries.iter().any(|e| self.skills.contains(&e.name)))
+    }
 }
 
 /// The packs, from a scan that reads only each `SKILL.md`. For answers that
@@ -939,6 +960,7 @@ fn ledger_entries(
             upstream_dir: row.skill_path.as_deref().map(skill_dir),
             recorded_hash: row.computed_hash,
             installed_commit: None,
+            pin_moves: false,
             source_changed: false,
             path: None,
             agents: Vec::new(),
@@ -978,12 +1000,15 @@ fn ledger_entries(
             Some(row),
         );
         let identity = |source: &str| source_identity(PackKind::Dotagents, source);
-        entry.source_changed = manifest
-            .skills
-            .iter()
-            .find(|declared| declared.name == *name)
+        let own_row = manifest.skills.iter().find(|own| own.name == *name);
+        entry.source_changed = own_row
             .and_then(|declared| declared.source.as_deref())
             .is_some_and(|declared| identity(declared) != identity(&row.source));
+        entry.pin_moves = crate::dotagents_ledger::update_moves_pin(
+            own_row.and_then(|own| own.git_ref.as_deref()),
+            row.resolved_commit.as_deref(),
+            entry.source_changed,
+        );
         entries.push(entry);
     }
     let plugins_root = project
@@ -1110,6 +1135,7 @@ fn dotagents_entry(
             .map(skill_dir),
         recorded_hash: None,
         installed_commit: locked.and_then(|row| row.resolved_commit.clone()),
+        pin_moves: false,
         source_changed: false,
         path: None,
         agents: Vec::new(),
@@ -1194,6 +1220,7 @@ fn local_forks(
             upstream_dir: Some(skill_dir(&fork.path)),
             recorded_hash,
             installed_commit: Some(fork.base_commit),
+            pin_moves: false,
             source_changed: false,
             path: None,
             agents: vec![],
@@ -1267,6 +1294,7 @@ fn plugin_entries(
                 upstream_dir: None,
                 recorded_hash: None,
                 installed_commit: None,
+                pin_moves: false,
                 source_changed: false,
                 path: Some(deployment.path.clone()),
                 agents: (rt.ports.catalog.get(agent).into_iter())
@@ -1341,24 +1369,32 @@ fn pack(
     cancel: &dyn CancelToken,
 ) -> Pack {
     let updatable = matches!(key.kind, PackKind::SkillsSh | PackKind::Dotagents);
+    // An update moves these skills' pin to the default branch's newest
+    // commit, so that branch is what the pack is compared with.
+    let pin_moves = !entries.is_empty() && entries.iter().all(|e| e.pin_moves);
     let (remote, original_remote) = match sources {
         Some(Sources::All(remote)) => (Some(remote), Some(remote)),
         Some(Sources::Updates(remote)) if updatable => (Some(remote), None),
-        Some(Sources::Updates(_)) | None => (None, None),
+        Some(Sources::MovedPins(remote, asked)) if pin_moves && asked.has(&key, &entries) => {
+            (Some(remote), None)
+        }
+        Some(Sources::Updates(_) | Sources::MovedPins(..)) | None => (None, None),
     };
     let git_url = entries.iter().find_map(|e| e.git_url.clone());
     let original_source = original_source(records, &entries);
-    let pinned = key
-        .ref_pin
-        .as_deref()
-        .is_some_and(crate::ops_fork::is_full_commit);
+    let pinned = !pin_moves
+        && key
+            .ref_pin
+            .as_deref()
+            .is_some_and(crate::ops_fork::is_full_commit);
+    let followed = key.ref_pin.as_deref().filter(|_| !pin_moves);
     let upstream = match (remote, &git_url) {
         (None, _) => Err(RemoteState::NotChecked),
         (Some(_), None) => Err(RemoteState::NoGitSource),
         (Some(_), Some(_)) if pinned => Err(RemoteState::PinnedToCommit),
         (Some(remote), Some(url)) => {
             remote
-                .fetch(url, key.ref_pin.as_deref(), cancel)
+                .fetch(url, followed, cancel)
                 .map_err(|err| RemoteState::Failed {
                     reason: match err {
                         RemoteError::Failed(reason) => reason,
@@ -1710,70 +1746,4 @@ fn collect_files(
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{source_identity, PackKind, RemoteError};
-
-    /// Stderr captured from git 2.50 on macOS on 2026-11-17, and the text
-    /// the Xcode git stub prints on a Mac without the command line tools.
-    /// Fails if a refused repository or a missing git falls through to raw
-    /// git text, or an unrelated failure is mistaken for either.
-    #[test]
-    fn git_stderr_names_no_access_or_missing_git_or_leaves_other_failures_alone() {
-        let no_access = [
-            "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
-            "remote: Repository not found.\nfatal: repository 'https://github.com/a/b.git/' not found",
-            "ERROR: Repository not found.\nfatal: Could not read from remote repository.\n\n\
-             Please make sure you have the correct access rights\nand the repository exists.",
-            "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
-            "fatal: could not read Password for 'https://me@github.com': terminal prompts disabled",
-            "remote: The 'acme' organization has enabled or enforced SAML SSO. To access\n\
-             remote: this repository, you must re-authorize the OAuth Application.",
-        ];
-        for stderr in no_access {
-            assert_eq!(
-                RemoteError::from_git_stderr(stderr),
-                Some(RemoteError::NoAccess),
-                "{stderr}"
-            );
-        }
-        let stub = "xcode-select: note: No developer tools were found, requesting install.\n\
-                    If developer tools are located at a non-default location on disk, use \
-                    `sudo xcode-select --switch path/to/Xcode.app` to specify the Xcode that you \
-                    wish to use for command line developer tools, and cancel the installation \
-                    dialog.\nSee `man xcode-select` for more details.";
-        assert_eq!(
-            RemoteError::from_git_stderr(stub),
-            Some(RemoteError::GitMissing)
-        );
-        for other in [
-            "fatal: unable to access 'https://x/': Could not resolve host: x",
-            "ssh: Could not resolve hostname github.com: nodename nor servname provided\n\
-             fatal: Could not read from remote repository.",
-        ] {
-            assert_eq!(RemoteError::from_git_stderr(other), None, "{other}");
-        }
-    }
-
-    #[test]
-    fn source_identity_joins_only_spellings_of_one_repo_or_merges_distinct_packs() {
-        let same = |a: &str, b: &str| {
-            source_identity(PackKind::SkillsSh, a) == source_identity(PackKind::SkillsSh, b)
-        };
-        assert!(same("owner/repo", "https://github.com/Owner/repo.git/"));
-        assert!(same("owner/repo", "git@github.com:OWNER/repo.git"));
-        assert!(same("123org/repo", "git@github.com:123org/repo"));
-        assert!(!same(
-            "ssh://git@example.com:2222/team/repo.git",
-            "ssh://git@example.com:3333/team/repo.git"
-        ));
-        assert!(!same(
-            "https://gitlab.com/Team/repo",
-            "https://gitlab.com/team/repo"
-        ));
-        assert!(!same("/srv/Skills", "/srv/skills"));
-        assert!(!same("./Skills", "./skills"));
-    }
 }

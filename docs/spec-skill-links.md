@@ -536,7 +536,7 @@ packs, the ones people already install and recognize. Installs and session
 history around them are built for the purpose. Nothing reads a real home, a
 real project, or a real person's session history.
 
-**Real packs.** Pinned snapshots of four open-source packs, each kept with
+**Real packs.** Pinned snapshots of three open-source packs, each kept with
 its own `LICENSE` file, in `crates/skill-studio-core/tests/fixtures/real-packs/`,
 copied by `tools/refresh-real-packs.sh`, which the core tests, the desktop
 harness, the CLI checks and the marketing site all read:
@@ -545,7 +545,6 @@ harness, the CLI checks and the marketing site all read:
 | -------------------------------- | --------- | ------------------ | -------: | --------------------------------------------- |
 | `mattpocock/skills`              | `bbadaa6` | MIT, Matt Pocock   |  0.29 MB | Wrapper (`grill-me`), base skills, an index   |
 | `cursor/plugins`, `pstack/` only | `b7b93c3` | MIT, Lauren Tan    |  0.28 MB | An index, links across plugins (`/deslop`)    |
-| `obra/superpowers`               | `22f0b46` | MIT, Jesse Vincent |  0.35 MB | `pack:name` hand-offs                         |
 | `emilkowalski/skills`            | `64eb3de` | MIT, Emil Kowalski |  0.36 MB | Path reads, siblings, an index that lists all |
 
 - Only the skill folders' Markdown is kept, plus, for one real plugin

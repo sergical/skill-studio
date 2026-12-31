@@ -223,6 +223,26 @@ test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab o
   await last.focus();
   // WebKit scrolls to the focused row a frame later, and not at all once the page covers the list.
   await expect(last).toBeInViewport();
+  // The pointer comes to rest on a cell, whose tooltip is due half a second later. The skill page
+  // covers the grid first; a tooltip that opened anyway would take the Escape.
+  const cell = grid.getByRole("row").last().getByRole("img").first();
+  await page.clock.install();
+  await cell.hover();
+  await page.keyboard.press("Enter");
+  await expect(skillPageTitle(page, name)).toBeVisible();
+  await page.clock.fastForward(500);
+
+  await page.keyboard.press("Escape");
+  await expect(last).toBeInViewport();
+
+  // The same with the cell's tooltip already open when the skill page covers the grid.
+  await last.focus();
+  await page.mouse.move(0, 0);
+  await cell.hover();
+  await page.clock.fastForward(500);
+  await expect(
+    page.getByText((await cell.getAttribute("aria-label"))!, { exact: true }),
+  ).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(skillPageTitle(page, name)).toBeVisible();
 
@@ -230,6 +250,25 @@ test("the coverage grid on 1,000 skills draws only the rows in view, keeps Tab o
   await expect(last).toBeInViewport();
   await last.click();
   await expect(skillPageTitle(page, name)).toBeVisible();
+});
+
+// A row's notes share one tooltip. Moving on to a note that has nothing more to show left the first
+// note's tooltip open; it stayed over the skill page that the click opened, and took the Escape.
+test("a tooltip left open on a Skills row closes when the row's skill opens, so Escape goes back to Skills", async ({
+  page,
+}) => {
+  await openSkillsPage(page);
+  const row = skillRow(page, "release-notes");
+  await page.clock.install();
+  await row.getByText(/\d+ uses/).hover();
+  await page.clock.fastForward(500);
+  const note = row.getByText(/broken link ·/);
+  await note.hover();
+  await note.click();
+  await expect(skillPageTitle(page, "release-notes")).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("grid", { name: "Skills" })).toBeVisible();
 });
 
 // Code review round 6: the Claude Code filter listed the row, but opening it showed the editable

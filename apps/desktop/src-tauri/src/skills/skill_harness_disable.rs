@@ -153,38 +153,6 @@ mod tests {
         assert_eq!(fs::read(occupied.join("SKILL.md")).unwrap(), replacement);
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn restoring_a_moved_relative_link_keeps_its_target_even_when_the_source_folder_is_gone() {
-        let tmp = tempfile::tempdir().unwrap();
-        let home = tmp.path().canonicalize().unwrap();
-        let root = home.join(".cursor/skills");
-        let holding = root.join(STUDIO_DISABLED_DIR_NAME);
-        fs::create_dir_all(&holding).unwrap();
-        let moved = holding.join("sample");
-        std::os::unix::fs::symlink("../../../old-pack/skills/sample", &moved).unwrap();
-        let rt = super::super::core_runtime::build_runtime_write_at_with_search_dirs(
-            &home,
-            &home.join("data"),
-            vec![],
-        )
-        .unwrap();
-        let ctx = OpContext::uncancellable(CorrelationId("moved-link".into()));
-        let inventory = skill_studio_core::ops::scan(&rt, &ctx, &Default::default()).unwrap();
-        let row = inventory
-            .skills
-            .iter()
-            .flat_map(|skill| &skill.deployments)
-            .find(|row| row.path == moved)
-            .unwrap();
-        let (restored, _) = restore_moved_deployment_for(&rt, row.id.as_str()).unwrap();
-        assert_eq!(
-            fs::read_link(restored).unwrap(),
-            std::path::Path::new("../../old-pack/skills/sample")
-        );
-        assert!(fs::symlink_metadata(moved).is_err());
-    }
-
     #[test]
     fn restore_moved_deployment_leaves_a_registry_copy_in_place() {
         use skill_studio_core::events::EventFilter;

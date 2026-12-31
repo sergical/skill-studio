@@ -536,6 +536,10 @@ enum Command {
         /// Trust a dotagents source you have not used before.
         #[arg(long)]
         trust: bool,
+        /// Install from a source that is on the list of sources reported for
+        /// malware.
+        #[arg(long)]
+        allow_reported_source: bool,
         /// Print the result as JSON.
         #[arg(long)]
         json: bool,
@@ -1487,6 +1491,7 @@ fn dispatch(cli: Cli) -> ExitCode {
             project_path,
             name,
             trust,
+            allow_reported_source,
             json,
         } => {
             // `global` is `--project-path`'s own inverse for clap's help
@@ -1504,6 +1509,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                     project: project_path,
                     name,
                     trust,
+                    allow_reported_source,
                 },
                 json,
                 time,
@@ -2278,6 +2284,7 @@ struct AddArgs {
     project: Option<PathBuf>,
     name: Option<String>,
     trust: bool,
+    allow_reported_source: bool,
 }
 
 /// The permission bits of a file read from disk, for `InstallFile::mode`;
@@ -2426,6 +2433,7 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
         source: Some(source),
         trust_identity: None,
         trust_confirmed: args.trust,
+        allow_reported_source: args.allow_reported_source,
         save_as_preference: true,
         link_mode: if args.copy {
             InstallLinkMode::Copy
@@ -2436,7 +2444,17 @@ fn run_add(scope: &ScopeArgs, args: AddArgs, json: bool, time: bool) -> ExitCode
     };
     let result = ops::install(&rt, &ctx, &req);
     let envelope = ResultEnvelope::from_result(Operation::Install, &rt.scope, &ctx, result);
-    finish_change(&rt, &ctx, &envelope, json, time, receipts_text::installed)
+    let reported = |error: &skill_studio_core::error::ErrorEntry| {
+        error.code == skill_studio_core::ErrorCode::ReportedSource
+    };
+    let exit = finish_change(&rt, &ctx, &envelope, json, time, receipts_text::installed);
+    if !json && envelope.errors.iter().any(reported) {
+        eprintln!(
+            "If you are sure it is safe: {}",
+            text::rerun_with("--allow-reported-source")
+        );
+    }
+    exit
 }
 
 fn run_fix(scope: &ScopeArgs, skill: &str, json: bool, time: bool) -> ExitCode {

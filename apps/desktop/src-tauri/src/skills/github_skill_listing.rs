@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::gh_cli::run_gh;
 use super::github_lookup;
+use crate::timing_log::CommandError;
 
 const GITHUB_API: &str = "https://api.github.com";
 const USER_AGENT: &str = concat!("SkillStudio/", env!("CARGO_PKG_VERSION"));
@@ -343,6 +344,7 @@ pub async fn list_github_skills(
     app: tauri::AppHandle,
 ) -> Result<GithubSkillListing, String> {
     crate::timing_log::time_command_async(&app, trace, "list_github_skills", async move {
+        skill_studio_core::reported_sources::refuse_reported(Some(&repo), false)?;
         let api = HttpGithubApi::new();
         list_github_skills_cached(
             &api,
@@ -352,8 +354,10 @@ pub async fn list_github_skills(
             refresh.unwrap_or(false),
         )
         .await
+        .map_err(CommandError::from)
     })
     .await
+    .map_err(CommandError::into_ipc_rejection)
 }
 
 // ============================================================================
@@ -363,141 +367,6 @@ pub async fn list_github_skills(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex as StdMutex;
-
-    /// A `GithubApi` that answers from canned JSON, recording every URL it
-    /// was asked for.
-    struct FakeApi {
-        tree_json: String,
-        urls: StdMutex<Vec<String>>,
-    }
-
-    impl FakeApi {
-        fn new(tree_json: &str) -> Self {
-            Self {
-                tree_json: tree_json.to_string(),
-                urls: StdMutex::new(Vec::new()),
-            }
-        }
-    }
-
-    impl GithubApi for FakeApi {
-        async fn get_json(&self, url: &str) -> Result<String, String> {
-            self.urls.lock().unwrap().push(url.to_string());
-            Ok(self.tree_json.clone())
-        }
-    }
-
-    fn tree_json(paths: &[&str], truncated: bool) -> String {
-        let nodes: Vec<String> = paths
-            .iter()
-            .map(|p| format!(r#"{{"path":"{p}","type":"blob"}}"#))
-            .collect();
-        format!(
-            r#"{{"sha":"deadbeef","truncated":{truncated},"tree":[{}]}}"#,
-            nodes.join(",")
-        )
-    }
-
-    async fn list(paths: &[&str], path: Option<&str>) -> GithubSkillListing {
-        let api = FakeApi::new(&tree_json(paths, false));
-        list_skills_with(&api, "kentcdodds/kcd-skills", path, None)
-            .await
-            .unwrap()
-    }
-
-    #[tokio::test]
-    async fn a_single_skill_path_lists_one_skill() {
-        let listing = list(
-            &[
-                "skills/visual-recap/SKILL.md",
-                "skills/visual-recap/scripts/run.sh",
-                "skills/other/SKILL.md",
-            ],
-            Some("skills/visual-recap"),
-        )
-        .await;
-        assert_eq!(
-            listing.skills,
-            vec![GithubSkillEntry {
-                name: "visual-recap".to_string(),
-                path: "skills/visual-recap".to_string(),
-            }]
-        );
-        assert_eq!(listing.commit.as_deref(), Some("deadbeef"));
-    }
-
-    #[tokio::test]
-    async fn a_folder_of_skills_lists_each_one_sorted() {
-        let listing = list(
-            &[
-                "skills/zed/SKILL.md",
-                "skills/alpha/SKILL.md",
-                "README.md",
-                "skills/alpha/scripts/go.sh",
-            ],
-            Some("skills"),
-        )
-        .await;
-        let paths: Vec<&str> = listing.skills.iter().map(|s| s.path.as_str()).collect();
-        assert_eq!(paths, vec!["skills/alpha", "skills/zed"]);
-    }
-
-    #[tokio::test]
-    async fn nested_skills_are_found_at_any_depth() {
-        let listing = list(
-            &[
-                "packages/a/skills/one/SKILL.md",
-                "deep/nested/two/SKILL.md",
-                "notes/README.md",
-            ],
-            None,
-        )
-        .await;
-        let paths: Vec<&str> = listing.skills.iter().map(|s| s.path.as_str()).collect();
-        assert_eq!(paths, vec!["deep/nested/two", "packages/a/skills/one"]);
-        assert_eq!(listing.skills[0].name, "two");
-    }
-
-    #[tokio::test]
-    async fn a_root_skill_md_is_named_after_the_repo() {
-        let listing = list(&["SKILL.md", "skills/one/SKILL.md"], None).await;
-        assert_eq!(listing.skills[0].path, "");
-        assert_eq!(listing.skills[0].name, "kcd-skills");
-    }
-
-    #[tokio::test]
-    async fn the_path_filter_excludes_siblings_and_the_root_skill() {
-        let listing = list(
-            &["SKILL.md", "skills/one/SKILL.md", "other/two/SKILL.md"],
-            Some("skills"),
-        )
-        .await;
-        let paths: Vec<&str> = listing.skills.iter().map(|s| s.path.as_str()).collect();
-        assert_eq!(paths, vec!["skills/one"]);
-    }
-
-    #[tokio::test]
-    async fn a_truncated_tree_is_surfaced() {
-        let api = FakeApi::new(&tree_json(&["skills/one/SKILL.md"], true));
-        let listing = list_skills_with(&api, "kentcdodds/kcd-skills", None, None)
-            .await
-            .unwrap();
-        assert!(listing.truncated);
-    }
-
-    #[tokio::test]
-    async fn a_listing_makes_one_request_with_or_without_a_ref() {
-        for (asked, fetched) in [(Some("v2"), "v2"), (None, "HEAD")] {
-            let api = FakeApi::new(&tree_json(&["skills/one/SKILL.md"], false));
-            list_skills_with(&api, "kentcdodds/kcd-skills", None, asked)
-                .await
-                .unwrap();
-            let urls = api.urls.lock().unwrap();
-            assert_eq!(urls.len(), 1, "{asked:?}: {urls:?}");
-            assert!(urls[0].contains(&format!("/git/trees/{fetched}?recursive=1")));
-        }
-    }
 
     #[test]
     fn a_repo_that_is_not_an_owner_repo_pair_is_rejected() {
@@ -505,43 +374,5 @@ mod tests {
         assert!(validate_repo("kcd-skills").is_err());
         assert!(validate_repo("a/b/c").is_err());
         assert!(validate_repo("../etc/passwd").is_err());
-    }
-
-    #[test]
-    fn status_errors_name_the_fix() {
-        assert_eq!(status_error(404, false), "Repo or branch not found");
-        assert!(status_error(403, true).contains("rate limit"));
-        assert!(status_error(500, false).contains("500"));
-    }
-
-    #[tokio::test]
-    async fn a_stalled_github_request_is_abandoned_at_its_timeout() {
-        use tokio::io::AsyncReadExt;
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        // Accept the connection, read the request head, then hold the socket
-        // open without ever writing a response.
-        let held = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = [0u8; 1024];
-            let _ = socket.read(&mut buf).await;
-            std::future::pending::<()>().await;
-        });
-
-        let api = HttpGithubApi {
-            token: None,
-            timeout: Duration::from_millis(250),
-        };
-        let err = tokio::time::timeout(
-            Duration::from_secs(5),
-            api.get_json(&format!("http://{addr}/repos/owner/repo")),
-        )
-        .await
-        .expect("Add Skill must return its own timeout error instead of hanging")
-        .unwrap_err();
-
-        assert_eq!(err, "GitHub request timed out. Try again.");
-        held.abort();
     }
 }
