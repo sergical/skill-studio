@@ -9,8 +9,7 @@ use skill_studio_core::identity::{DeploymentId, EventId, RootKind, RootScope, Sk
 use skill_studio_core::ops;
 use skill_studio_core::ports::{CancelToken, ProcessOutput, ProcessSpawner, ProcessSpec, Runtime};
 use skill_studio_core::scope::{ProjectSelection, RuntimeScope};
-use skill_studio_core::testing::{golden::ctx, FailingFs};
-use skill_studio_host::RealFs;
+use skill_studio_core::testing::golden::ctx;
 
 pub fn runtime(home: &Path) -> Runtime {
     let data = home.join(".skill-studio");
@@ -56,20 +55,14 @@ impl ProcessSpawner for FixtureCli {
         _: &dyn CancelToken,
     ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
         assert_eq!(spec.program, "npx");
-        if spec.args.iter().any(|arg| arg == "remove") {
-            std::fs::remove_dir_all(self.0.join(".agents/skills/alpha")).unwrap();
-            std::fs::remove_dir_all(self.0.join(".cursor/skills/alpha")).unwrap();
-            std::fs::write(
-                self.0.join(".agents/.skill-lock.json"),
-                r#"{"version":3,"skills":{}}"#,
-            )
-            .unwrap();
-        } else {
-            assert!(spec.args.iter().any(|arg| arg == "install"));
-            write_skill(&self.0, "alpha", "after update");
-            write_skill(&self.0, "gamma", "created by update");
-            std::fs::write(self.0.join(".agents/agents.lock"), "# after update\n").unwrap();
-        }
+        assert!(spec.args.iter().any(|arg| arg == "remove"));
+        std::fs::remove_dir_all(self.0.join(".agents/skills/alpha")).unwrap();
+        std::fs::remove_dir_all(self.0.join(".cursor/skills/alpha")).unwrap();
+        std::fs::write(
+            self.0.join(".agents/.skill-lock.json"),
+            r#"{"version":3,"skills":{}}"#,
+        )
+        .unwrap();
         Ok(ProcessOutput {
             status: Some(0),
             stdout: String::new(),
@@ -104,35 +97,77 @@ pub fn assert_secondary_replacement(home: &Path) {
     assert!(!home.join(".agents/skills/alpha").exists());
 }
 
-pub fn updated_with_unreadable_created_folder(home: &Path) -> EventId {
+/// A pre-staging install could move a person's own copy over a retired
+/// skill and also create a folder it could not fingerprint ("unknown").
+pub fn legacy_dotagents_update(home: &Path, first_lock: bool) -> (EventId, String, Option<String>) {
+    use skill_studio_core::events::{fingerprint_path, EventDraft, EventKind, EventStatus};
+    use skill_studio_core::ports::{acquire_exclusive, HistoryAccess};
+
+    let rt = runtime(home);
+    let guard = acquire_exclusive(rt.ports.leases.as_ref(), &rt.scope).unwrap();
+    let mut store = rt
+        .ports
+        .history
+        .open(&rt.scope, HistoryAccess::ReadWrite)
+        .unwrap()
+        .unwrap();
+    let id = rt.ports.ids.next_event_id();
+    let target = home.join(".agents/skills/alpha");
+    let moved = home.join(".agents/skills/retired");
+    let config = home.join(".agents/agents.toml");
+    let lock = home.join(".agents/agents.lock");
+    let paths = [target.clone(), config.clone(), lock.clone(), moved.clone()];
+    let manifest_text = |pin: &str| {
+        format!("version = 1\n[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\nref = \"{pin}\"\n")
+    };
+    let lock_text =
+        |pin: &str| format!("[skills.alpha]\nsource = \"o/r\"\nresolved_commit = \"{pin}\"\n");
+    let before = manifest_text(&"a".repeat(40));
+    let locked =
+        (!first_lock).then(|| lock_text(&"a".repeat(40)) + "[skills.retired]\nsource = \"o/r\"\n");
     write_skill(home, "alpha", "before update");
-    std::fs::write(
-        home.join(".agents/agents.toml"),
-        "version = 1\n[[skills]]\nname = \"alpha\"\nsource = \"o/r\"\nref = \"aaa\"\n",
-    )
-    .unwrap();
-    std::fs::write(home.join(".agents/agents.lock"), "# before update\n").unwrap();
-    let failing = Arc::new(FailingFs::wrap(Arc::new(RealFs::new())));
-    failing.fail_read_dir_for(home.join(".agents/skills/gamma"));
-    let mut rt = runtime(home);
-    rt.ports.fs = failing;
-    rt.ports.spawner = Some(Arc::new(FixtureCli(home.to_path_buf())));
-    ops::update(
-        &rt,
-        &ctx(),
-        &UpdateRequest {
-            skill: SkillName("alpha".into()),
-            method: InstallMethod::Dotagents,
-            scope: RootScope::Global,
-            files: Vec::new(),
-            source: Some("o/r".into()),
-            ref_pin: Some("bbb".into()),
-            expected_folders: None,
-            allow_reported_source: false,
-        },
-    )
-    .unwrap()
-    .event_id
+    write_skill(home, "retired", "from the old pack");
+    std::fs::write(&config, &before).unwrap();
+    if let Some(bytes) = &locked {
+        std::fs::write(&lock, bytes).unwrap();
+    }
+    let manifest = store.backup_paths(&guard, &id, &paths).unwrap();
+    let pre = manifest.entries[0].fingerprint.as_ref().unwrap().bare_hex();
+
+    std::fs::write(&config, manifest_text(&"b".repeat(40))).unwrap();
+    std::fs::write(&lock, lock_text(&"b".repeat(40))).unwrap();
+    write_skill(home, "alpha", "after update");
+    write_skill(home, "gamma", "created by update");
+    write_skill(home, "retired", "my own copy");
+    let post = |path: &Path| {
+        fingerprint_path(rt.ports.fs.as_ref(), path)
+            .unwrap()
+            .unwrap()
+    };
+    store.record(&guard, &id, &EventDraft {
+        kind: EventKind::Update,
+        skill: SkillName("alpha".into()),
+        harness: None,
+        scope: Some("global".into()),
+        project_path: None,
+        payload: serde_json::json!({"method":"dotagents","destination":target}),
+        inverse: Some(serde_json::json!({
+            "op":"restore_backup", "path":target,
+            "pre_fingerprint":pre, "post_fingerprint":post(&target).bare_hex(),
+            "moved_in":[moved], "restore_paths":paths,
+            "secondary_post":[
+                {"path":config,"fingerprint":post(&config).bare_hex()},
+                {"path":lock,"fingerprint":post(&lock).bare_hex()},
+                {"path":moved,"fingerprint":"absent"}
+            ],
+            "remove_copies":[{"path":home.join(".agents/skills/gamma"),"fingerprint":"unknown"}]
+        })),
+        backup_dir: Some(manifest.backup_dir),
+    }).unwrap();
+    store
+        .finish(&guard, &id, EventStatus::Done, Some(post(&target)))
+        .unwrap();
+    (id, before, locked)
 }
 
 pub fn parked_after_install(home: &Path, unpark: bool) -> EventId {

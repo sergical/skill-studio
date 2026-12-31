@@ -128,14 +128,6 @@ pub fn dotagents_listed(
         .collect()
 }
 
-/// An update may refresh the whole dotagents group even if its own source is safe.
-pub fn dotagents_reason(listed: &BTreeSet<String>, skill: &str) -> Option<(bool, &'static str)> {
-    if listed.contains(skill) {
-        return Some((true, UPDATE_SKIPPED));
-    }
-    (!listed.is_empty()).then_some((false, UPDATE_SKIPPED_TOGETHER))
-}
-
 fn project_path(scope: &RootScope) -> Option<&std::path::Path> {
     match scope {
         RootScope::Global => None,
@@ -143,18 +135,16 @@ fn project_path(scope: &RootScope) -> Option<&std::path::Path> {
     }
 }
 
-/// Why an update of `skill` in `scope` would fetch from a source on the list,
-/// and whether that source is the skill's own. The planner, `outdated` and
-/// the update itself all ask this.
+/// Only the selected declarations run in the disposable installation.
 pub(crate) fn update_skipped(
     rt: &Runtime,
     inventory: &Inventory,
     method: InstallMethod,
     skill: &str,
     scope: &RootScope,
-) -> Option<(bool, &'static str)> {
+) -> Option<&'static str> {
     if marked(inventory, skill, scope) {
-        return Some((true, UPDATE_SKIPPED));
+        return Some(UPDATE_SKIPPED);
     }
     if method != InstallMethod::Dotagents {
         return None;
@@ -164,25 +154,14 @@ pub(crate) fn update_skipped(
         &rt.scope.home.lexical,
         project_path(scope),
     );
-    dotagents_reason(&listed, skill)
+    listed.contains(skill).then_some(UPDATE_SKIPPED)
 }
 
-/// Why an update leaves a dotagents skill as it is when another skill of its
-/// `agents.toml` is from a source on the list.
-pub const UPDATE_SKIPPED_TOGETHER: &str = "dotagents updates all its skills at once, and one of them is from a source on the list of sources reported for malware";
-
-/// The answer of an update that the list stopped: of the skill itself
-/// (`own`), or of a dotagents skill whose install also refreshes one from a
-/// source on the list. Like [`refuse_reported`], it names neither the source
-/// nor the skill.
-pub fn update_refused(own: bool) -> CoreError {
+/// Like [`refuse_reported`], name neither the source nor the skill.
+pub fn update_refused() -> CoreError {
     CoreError::new(
         ErrorCode::ReportedSource,
-        if own {
-            "This skill's source is on the list of sources reported for malware, so nothing was updated.".to_string()
-        } else {
-            format!("{UPDATE_SKIPPED_TOGETHER}, so nothing was updated.")
-        },
+        "This skill's source is on the list of sources reported for malware, so nothing was updated.",
     )
 }
 

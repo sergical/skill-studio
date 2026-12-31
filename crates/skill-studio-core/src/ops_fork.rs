@@ -1771,7 +1771,7 @@ pub fn pull_upstream_with_approval(
                 Some(&target.record.repo),
             )
         {
-            return Err(crate::reported_sources::update_refused(true));
+            return Err(crate::reported_sources::update_refused());
         }
         let original = save_base(rt, ctx, &session, &req.skill.0, &mut target)?;
         let fs = rt.ports.fs.as_ref();

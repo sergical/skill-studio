@@ -391,14 +391,14 @@ export async function removeSkills(targets: LifecycleTarget[]): Promise<BulkTarg
 /**
  * Update one lifecycle owner. `approvedFolders` are the folders the edit check before this update
  * reported (`recordCheckedFolders`): the backend refuses a folder that is not among them or that
- * changed since. Tauri failures reject; equal tree hashes mean already current.
+ * changed since. A changed pin counts as an update even when the files match.
  */
 export async function updateSkill(
   target: LifecycleTarget,
   approvedFolders: ExpectedFolder[],
   allowReportedSource = false,
 ): Promise<{ success: true; outcome: UpdateOutcome; alreadyCurrent: boolean }> {
-  const outcome = await callCommand<UpdateOutcome>("update_skill", {
+  const outcome = await callCommand<UpdateOutcome & { already_current?: boolean }>("update_skill", {
     target,
     approvedFolders,
     allowReportedSource,
@@ -406,7 +406,7 @@ export async function updateSkill(
   return {
     success: true,
     outcome,
-    alreadyCurrent: outcome.tree_hash_before === outcome.tree_hash_after,
+    alreadyCurrent: outcome.already_current ?? outcome.tree_hash_before === outcome.tree_hash_after,
   };
 }
 

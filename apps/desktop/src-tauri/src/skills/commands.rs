@@ -248,6 +248,7 @@ mod tests {
                             deployment_path: PathBuf::from("/home/.agents/skills/updatable"),
                             tree_hash_before: "a".to_string(),
                             tree_hash_after: "b".to_string(),
+                            ledger_changed: false,
                         }),
                     });
                 }
@@ -1552,86 +1553,6 @@ fn clear_outdated_owners(
     })
 }
 
-/// What a successful `update_skill` of `deployment` clears: its own owner and
-/// each other copy the same `dotagents install` reinstalled.
-fn clear_after_update(
-    app_data: &Path,
-    refresh_state: &SkillRefreshState,
-    home: &Path,
-    snapshot: &skill_refresh::SkillSnapshot,
-    skill_name: &str,
-    deployment: &super::skill_dto::Deployment,
-) -> Result<Option<skill_refresh::SkillSnapshot>, String> {
-    let mut owners = reinstalled_dotagents_owners(app_data, home, snapshot, deployment);
-    if let Some(owner_id) = &deployment.owner_id {
-        owners.push((skill_name.to_string(), owner_id.clone()));
-    }
-    clear_outdated_owners(
-        app_data,
-        refresh_state,
-        &owners,
-        &skill_refresh::snapshot_owner_ids(&snapshot.skills),
-    )
-}
-
-/// The other copies a dotagents Update reinstalled. `dotagents install`
-/// refreshes every entry in the scope. A copy there with a pending update
-/// whose `agents.lock` commit moved was fetched from the ref its check reads
-/// (a wildcard member's ref, or the default branch for a named entry without
-/// one), so it is current like the updated copy. A named entry with its own
-/// `ref` is checked against the default branch, so a move on its ref says
-/// nothing. Returns `(skill name, owner id)` pairs.
-fn reinstalled_dotagents_owners(
-    app_data: &Path,
-    home: &Path,
-    snapshot: &skill_refresh::SkillSnapshot,
-    updated: &super::skill_dto::Deployment,
-) -> Vec<(String, String)> {
-    use super::skill_ownership::LifecycleOwnerKind;
-    let is_dotagents = |deployment: &super::skill_dto::Deployment| {
-        matches!(
-            deployment.owner_kind,
-            LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::WildcardDotagents
-        )
-    };
-    if !is_dotagents(updated) {
-        return Vec::new();
-    }
-    let project_paths: Vec<PathBuf> = snapshot.projects.iter().map(Into::into).collect();
-    let ledgers = super::skill_ownership::load_ownership_ledgers(home, &project_paths);
-    let Some(ledger) = skill_lifecycle::ledger_matching_deployment(&ledgers, updated) else {
-        return Vec::new();
-    };
-    let store = skill_update_check::read_update_check_store(app_data);
-    let mut reinstalled = std::collections::BTreeSet::new();
-    for skill in &snapshot.skills {
-        for deployment in skill.deployments.iter().filter(|d| is_dotagents(d)) {
-            let Some(owner_id) = deployment.owner_id.as_ref() else {
-                continue;
-            };
-            let same_scope = skill_lifecycle::ledger_matching_deployment(&ledgers, deployment)
-                .is_some_and(|found| std::ptr::eq(found, ledger));
-            let Some(saved) = store.owners.get(owner_id) else {
-                continue;
-            };
-            let locked = ledger
-                .dotagents
-                .iter()
-                .find(|entry| entry.name == skill.name)
-                .filter(|entry| !entry.has_manifest_row || entry.declared_ref.is_none())
-                .and_then(|entry| entry.installed_commit.as_ref());
-            if same_scope
-                && Some(owner_id) != updated.owner_id.as_ref()
-                && skill_update_check::has_update(saved)
-                && locked.is_some_and(|locked| saved.installed_commit.as_ref() != Some(locked))
-            {
-                reinstalled.insert((skill.name.clone(), owner_id.clone()));
-            }
-        }
-    }
-    reinstalled.into_iter().collect()
-}
-
 /// Runs `clear_outdated_state` for one owner and, when it produced a fresh
 /// snapshot, emits it - the `AppHandle`-holding half production commands use;
 /// tests call `clear_outdated_state` directly instead.
@@ -1751,19 +1672,19 @@ pub async fn update_skill(
             result,
         )?;
 
-        let home = dirs::home_dir().ok_or("Could not find home directory")?;
         emit_cleared_snapshot(
             &app,
-            clear_after_update(
+            clear_outdated_state(
                 &app_data,
                 &refresh_state,
-                &home,
-                &snapshot,
                 &skill.name,
-                &deployment,
+                deployment.owner_id.as_deref(),
+                &skill_refresh::snapshot_owner_ids(&snapshot.skills),
             ),
         );
-        Ok(serde_json::to_value(outcome).map_err(|e| e.to_string())?)
+        let mut response = serde_json::to_value(&outcome).map_err(|e| e.to_string())?;
+        response["already_current"] = outcome.unchanged().into();
+        Ok(response)
     })
     .await
 }
@@ -2071,9 +1992,8 @@ pub fn cancel_update_all(batch_id: String, state: tauri::State<UpdateAllCancelSt
 /// task `time_command_blocking` wraps the whole body in (N2: the review
 /// round 1 fix - resolving targets reads ledgers off disk, which no longer
 /// runs untimed on the Tokio worker) - each skill gets its own
-/// journal row (`ops::update_all`'s own per-request loop), except a dotagents
-/// skill an earlier install in the same scope covered, which shares that
-/// install's row. No part of resolving targets, reading ledgers, or writing
+/// journal row even when several skills share one installer call.
+/// No part of resolving targets, reading ledgers, or writing
 /// skills touches the UI task. A refused target is one failed item, not a failed call
 /// (`run_update_all_batch`). Each finished target emits
 /// `UPDATE_ALL_PROGRESS_EVENT`. Only a succeeded item's owner has its badge

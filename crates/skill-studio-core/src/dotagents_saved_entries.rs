@@ -26,6 +26,7 @@ enum EntryKind {
 enum EntryPostState {
     Unrecorded,
     Recorded(SlotBytes),
+    Updated(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -51,6 +52,7 @@ struct SavedEntry {
 pub(crate) struct PreparedEntries {
     pub files: Vec<(PathBuf, Option<Vec<u8>>)>,
     pub inverse: serde_json::Value,
+    pub replacements: Vec<Replacement>,
 }
 
 struct Header {
@@ -67,8 +69,9 @@ fn invalid(path: &Path, message: impl Into<String>) -> CoreError {
 fn conflict(path: &Path) -> CoreError {
     CoreError::new(
         ErrorCode::DriftConflict,
-        "The saved Dotagents entry's place changed. Undo cannot restore it without changing another entry.",
-    ).at(path)
+        "The Dotagents entry changed. It cannot be replaced safely.",
+    )
+    .at(path)
 }
 
 fn read_text(fs: &dyn ScopeFs, path: &Path) -> Result<String, CoreError> {
@@ -216,6 +219,143 @@ fn owned_range(
     ))
 }
 
+/// A replacement never has to find the gap left by a removal. Keep the
+/// surrounding whitespace and the comments on other tables where they are.
+fn slot(text: &str, path: &Path, kind: EntryKind, skill: &str) -> Result<Range<usize>, CoreError> {
+    let headers = parse_headers(text, path, kind, skill)?;
+    let range = owned_range(&headers, text.len(), path)?.ok_or_else(|| conflict(path))?;
+    let start = headers
+        .iter()
+        .find(|h| h.owned)
+        .ok_or_else(|| conflict(path))?
+        .raw_start;
+    Ok(start..start + text[start..range.end].trim_end().len())
+}
+
+pub(crate) struct Replacement {
+    pub path: PathBuf,
+    before: crate::fsops::ReadStamp,
+    bytes: Vec<u8>,
+}
+
+impl Replacement {
+    fn new(path: &Path, text: &str, range: Range<usize>, replacement: &str) -> Self {
+        use sha2::{Digest, Sha256};
+        let mut merged = text.to_owned();
+        merged.replace_range(range, replacement);
+        Self {
+            path: path.to_owned(),
+            before: crate::fsops::ReadStamp::Present(Sha256::digest(text.as_bytes()).into()),
+            bytes: merged.into_bytes(),
+        }
+    }
+
+    pub fn write(&self, rt: &Runtime) -> Result<(), CoreError> {
+        let fs = rt.ports.fs.as_ref();
+        crate::ports::confine_write_through(&rt.scope, fs, &self.path)?;
+        let parent = self.path.parent().ok_or_else(|| conflict(&self.path))?;
+        let name = self.path.file_name().ok_or_else(|| conflict(&self.path))?;
+        crate::fsops::Root::open(fs, parent.to_owned())
+            .and_then(|root| {
+                crate::fsops::write_file_unjournaled(
+                    &root,
+                    Path::new(name),
+                    &self.bytes,
+                    &self.before,
+                )
+            })
+            .map_err(|error| match error {
+                crate::fsops::FsOpsError::StaleRead { .. } => conflict(&self.path),
+                _ => CoreError::new(ErrorCode::Io, error.to_string()).at(&self.path),
+            })
+    }
+}
+
+impl SavedEntries {
+    pub fn for_update(
+        rt: &Runtime,
+        dir: &Path,
+        skill: &str,
+        pin: Option<&str>,
+    ) -> Result<Self, CoreError> {
+        let fs = rt.ports.fs.as_ref();
+        let mut files = Vec::new();
+        for (file, kind) in [
+            ("agents.lock", EntryKind::Lock),
+            ("agents.toml", EntryKind::Manifest),
+        ] {
+            if kind == EntryKind::Manifest && pin.is_none() {
+                continue;
+            }
+            let source = dir.join(file);
+            let path = crate::ports::resolve_config_link(fs, &source)?;
+            crate::ports::confine_write_through(&rt.scope, fs, &path)?;
+            let text = read_text(fs, &path)?;
+            let previous = text[slot(&text, &path, kind, skill)?].to_owned();
+            let mut next = String::new();
+            if kind == EntryKind::Manifest {
+                let doc =
+                    toml_edit::Document::parse(previous.as_str()).map_err(|_| conflict(&path))?;
+                let value = doc["skills"][0]
+                    .get("ref")
+                    .and_then(toml_edit::Item::span)
+                    .ok_or_else(|| conflict(&path))?;
+                next.clone_from(&previous);
+                next.replace_range(
+                    value,
+                    &toml_edit::value(pin.unwrap_or_default()).to_string(),
+                );
+            }
+            files.push(SavedEntry {
+                path,
+                source,
+                kind,
+                skill: skill.to_owned(),
+                previous: SlotBytes {
+                    text: previous,
+                    header_offset: Some(0),
+                },
+                expected: EntryPostState::Updated(next),
+                shared_prefix: None,
+                previous_file_absent: false,
+                preceding: None,
+                following: None,
+            });
+        }
+        Ok(Self { files })
+    }
+
+    /// Capture the installer's full lock table, including fields unknown to
+    /// this version. The live file may already contain earlier batch writes.
+    pub fn publish(&mut self, rt: &Runtime, lock: &Path) -> Result<Vec<Replacement>, CoreError> {
+        let fs = rt.ports.fs.as_ref();
+        let mut writes = Vec::new();
+        for entry in &mut self.files {
+            if crate::ports::resolve_config_link(fs, &entry.source)? != entry.path {
+                return Err(conflict(&entry.source));
+            }
+            let text = read_text(fs, &entry.path)?;
+            let range = slot(&text, &entry.path, entry.kind, &entry.skill)?;
+            if text[range.clone()] != entry.previous.text {
+                return Err(conflict(&entry.path));
+            }
+            if entry.kind == EntryKind::Lock {
+                let output = read_text(fs, lock)?;
+                let row = slot(&output, lock, entry.kind, &entry.skill)?;
+                entry.expected = EntryPostState::Updated(output[row].to_string());
+            }
+            if let EntryPostState::Updated(next) = &entry.expected {
+                if *next != entry.previous.text {
+                    writes.push(Replacement::new(&entry.path, &text, range, next));
+                }
+            }
+        }
+        self.files
+            .retain(|e| writes.iter().any(|w| w.path == e.path));
+        Ok(writes)
+    }
+}
+
 impl SavedEntries {
     pub fn backup_paths(&self) -> Vec<PathBuf> {
         self.files.iter().map(|entry| entry.path.clone()).collect()
@@ -346,6 +486,7 @@ pub(crate) fn saved_entry_paths(inverse: &serde_json::Value) -> Vec<PathBuf> {
 pub(crate) fn prepare_saved_entry_restore(
     rt: &Runtime,
     target: &crate::events::EventRecord,
+    force: bool,
 ) -> Result<PreparedEntries, CoreError> {
     let inverse = target.inverse.as_ref().unwrap_or(&serde_json::Value::Null);
     if target.kind == crate::events::EventKind::Remove.as_str()
@@ -358,7 +499,7 @@ pub(crate) fn prepare_saved_entry_restore(
     {
         return Err(CoreError::new(ErrorCode::Unsupported, "This older Dotagents Remove did not save its declaration and lock entry. Undo cannot restore the exact prior state."));
     }
-    prepare(rt.ports.fs.as_ref(), &rt.scope, inverse)
+    prepare(rt.ports.fs.as_ref(), &rt.scope, inverse, force)
 }
 
 /// The refusal when a saved Dotagents entry of `inverse` no longer sits where the change left
@@ -368,7 +509,7 @@ pub(crate) fn saved_entries_changed(
     scope: &crate::scope::NormalizedScope,
     inverse: &serde_json::Value,
 ) -> Result<Option<CoreError>, CoreError> {
-    match prepare(fs, scope, inverse) {
+    match prepare(fs, scope, inverse, false) {
         Ok(_) => Ok(None),
         Err(error) if error.code == ErrorCode::DriftConflict => Ok(Some(error)),
         Err(error) => Err(error),
@@ -379,16 +520,19 @@ fn prepare(
     fs: &dyn ScopeFs,
     scope: &crate::scope::NormalizedScope,
     inverse: &serde_json::Value,
+    force: bool,
 ) -> Result<PreparedEntries, CoreError> {
     let Some(saved) = inverse.get("dotagents_saved_entries") else {
         return Ok(PreparedEntries {
             files: Vec::new(),
             inverse: serde_json::Value::Null,
+            replacements: Vec::new(),
         });
     };
     let mut saved: SavedEntries = serde_json::from_value(saved.clone())
         .map_err(|error| invalid(Path::new("agents.toml"), error.to_string()))?;
     let mut files = Vec::new();
+    let mut replacements = Vec::new();
     for entry in &mut saved.files {
         let resolved = crate::ports::resolve_config_link(fs, &entry.source)
             .map_err(|_| conflict(&entry.source))?;
@@ -403,6 +547,26 @@ fn prepare(
             Err(error) => return Err(CoreError::io(&entry.path, error)),
         };
         let text = read_text(fs, &entry.path)?;
+        if let EntryPostState::Updated(expected) = &mut entry.expected {
+            let range = slot(&text, &entry.path, entry.kind, &entry.skill)?;
+            let now = &text[range.clone()];
+            // Publication can stop between the exchange and either ledger write.
+            if now == entry.previous.text {
+                expected.clone_from(&entry.previous.text);
+                continue;
+            }
+            if now != expected && !force {
+                return Err(CoreError::restore_conflict(
+                    "This dotagents entry changed since the update. Use force to restore it.",
+                )
+                .at(&entry.path));
+            }
+            let write = Replacement::new(&entry.path, &text, range, &entry.previous.text);
+            files.push((entry.path.clone(), Some(write.bytes.clone())));
+            replacements.push(write);
+            *expected = std::mem::replace(&mut entry.previous.text, now.to_string());
+            continue;
+        }
         let headers = parse_headers(&text, &entry.path, entry.kind, &entry.skill)?;
         let range = owned_range(&headers, text.len(), &entry.path)?;
         let EntryPostState::Recorded(expected) = &entry.expected else {
@@ -482,6 +646,7 @@ fn prepare(
     }
     Ok(PreparedEntries {
         files,
+        replacements,
         inverse: serde_json::to_value(saved)
             .map_err(|error| invalid(Path::new("agents.toml"), error.to_string()))?,
     })

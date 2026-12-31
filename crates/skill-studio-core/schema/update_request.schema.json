@@ -33,7 +33,7 @@
       "default": null
     },
     "ref_pin": {
-      "description": "`Dotagents` only: an already-resolved commit for a pinned\n(`declared_ref`) ledger entry - the caller's own concern, not\nre-derived here (see `ops_update`'s module doc). The update writes it\ninto that entry's `ref` before running `dotagents install`.",
+      "description": "`Dotagents` only: an already-resolved commit for a pinned\n(`declared_ref`) ledger entry - the caller's own concern, not\nre-derived here (see `ops_update`'s module doc). The update writes it\ninto the staged `ref`, publishing it only with changed files.",
       "type": [
         "string",
         "null"
@@ -41,7 +41,7 @@
       "default": null
     },
     "expected_folders": {
-      "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder, and for `Dotagents` every other declared skill of the\nscope, since one install rewrites them all. Absent: nothing is\ncompared.",
+      "description": "The folders the caller looked at before confirming this update, each\nwith its hash then. When set, every folder the update replaces must\nbe listed and unchanged, or the update refuses with `stale_proposal`\nand writes nothing: the skill's own folder, a real copy of it in an\nagent's folder for a skills.sh copy. Only the shared folder is\nreplaced for dotagents. Without this list the backup still guards\nagainst edits made while the installer runs.",
       "type": [
         "array",
         "null"

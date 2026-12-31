@@ -35,7 +35,7 @@ fn source_from_lock(
         .get(name)
         .ok_or_else(|| format!("`{name}` has no source on record, so it cannot be updated"))?;
     if !allowed && skill_studio_core::reported_sources::reported(&entry.source) {
-        return Err(skill_studio_core::reported_sources::update_refused(true).into());
+        return Err(skill_studio_core::reported_sources::update_refused().into());
     }
     if entry.source_type != "github" {
         return Err(format!(

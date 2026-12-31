@@ -4906,10 +4906,6 @@ pub struct OutdatedReport {
     /// Whether the scan read every skill folder.
     #[serde(skip)]
     pub completeness: Completeness,
-    /// For each skill with an update that dotagents installed, the skills
-    /// that dotagents can only update together with it.
-    #[serde(skip)]
-    pub together: BTreeMap<String, BTreeSet<String>>,
     /// The skills with an update that an update by name leaves as they are.
     #[serde(skip)]
     pub updated_elsewhere: BTreeMap<String, UpdatedElsewhere>,
@@ -4959,52 +4955,10 @@ fn updated_elsewhere(
                 RootScope::Project(crate::identity::ProjectRef(project))
             });
         let why = crate::reported_sources::update_skipped(rt, inventory, method, name, &scope)
-            .map(|(_, why)| why)
             .or_else(|| crate::pack_action::cannot_update_reason(rt, method, name, &scope));
         elsewhere.extend(why.map(|why| (name.clone(), UpdatedElsewhere::Skipped(why))));
     }
     elsewhere
-}
-
-/// [`OutdatedReport::together`] for the skills in `records`.
-fn updated_together(
-    rt: &Runtime,
-    inventory: &Inventory,
-    records: &BTreeMap<String, crate::skill_update_check::OutdatedRecord>,
-) -> BTreeMap<String, BTreeSet<String>> {
-    let mut together: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for skill in &inventory.skills {
-        let has_update = records.get(&skill.name.0).is_some_and(|record| {
-            record.currency == crate::skill_update_check::Currency::UpdateAvailable
-        });
-        if !has_update {
-            continue;
-        }
-        let scopes: BTreeSet<&RootScope> = skill
-            .deployments
-            .iter()
-            .filter(|copy| copy.source_kind == SourceKind::Dotagents)
-            .map(|copy| &copy.root.scope)
-            .collect();
-        for scope in scopes {
-            let request = crate::dto::UpdateRequest {
-                skill: skill.name.clone(),
-                method: crate::dto::InstallMethod::Dotagents,
-                scope: scope.clone(),
-                files: Vec::new(),
-                source: None,
-                ref_pin: None,
-                expected_folders: None,
-                allow_reported_source: false,
-            };
-            let folders = crate::ops_update::update_replaced_folders(rt, &request);
-            together
-                .entry(skill.name.0.clone())
-                .or_default()
-                .extend(crate::ops_update::sibling_names(rt, scope, &folders));
-        }
-    }
-    together
 }
 
 fn outdated_body(
@@ -5047,7 +5001,6 @@ fn outdated_body(
         .into_iter()
         .map(|(name, (_, record))| (name, record))
         .collect();
-    let together = updated_together(rt, &inventory, &result);
     for entry in inventory.lock_only {
         result.entry(entry.name.0).or_insert_with(|| {
             use crate::skill_update_check::{Currency, OutdatedRecord};
@@ -5063,7 +5016,6 @@ fn outdated_body(
     Ok(OutdatedReport {
         records: result,
         completeness: inventory.completeness,
-        together,
         updated_elsewhere,
     })
 }
@@ -7055,7 +7007,7 @@ pub fn undo_effects<'a>(
                 let fs = rt.ports.fs.as_ref();
                 let entry =
                     crate::dotagents_saved_entries::saved_entries_changed(fs, &rt.scope, inverse);
-                matches!(entry, Ok(Some(_)))
+                matches!(entry, Ok(Some(error)) if !error.force_restorable)
             }),
         };
         if let Some(batch) = &effect.batch {
@@ -7669,7 +7621,8 @@ fn restore_event_body(
             ..lock.clone()
         });
     }
-    let saved_dotagents = crate::dotagents_saved_entries::prepare_saved_entry_restore(rt, &target)?;
+    let saved_dotagents =
+        crate::dotagents_saved_entries::prepare_saved_entry_restore(rt, &target, req.force)?;
     let dotagents_paths: Vec<_> = saved_dotagents
         .files
         .iter()
@@ -8419,6 +8372,17 @@ fn restore_event_body(
             }
             continue;
         };
+        if let Some(write) = saved_dotagents
+            .replacements
+            .iter()
+            .find(|w| w.path == *other_path)
+        {
+            if let Err(error) = write.write(rt) {
+                copy_errors.push(error.to_string());
+                unrestored.push(other_path.clone());
+            }
+            continue;
+        }
         // A link there is replaced, not written through: its target was not
         // backed up.
         if fs

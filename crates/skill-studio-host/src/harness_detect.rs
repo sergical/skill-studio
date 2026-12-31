@@ -196,6 +196,11 @@ impl RealProcessSpawner {
                     .map_or_else(|| home.join(default), PathBuf::from)
             };
             let config = tool_dir("XDG_CONFIG_HOME", ".config");
+            let data = tool_dir("XDG_DATA_HOME", ".local/share");
+            // Otherwise the Vite Plus npx shim downloads Node into every stage.
+            if data.join("vite-plus/js_runtime/node").is_dir() {
+                command.env("XDG_DATA_HOME", &data);
+            }
             command
                 .env("SKILL_STUDIO_TOOL_HOME", &home)
                 .env("SKILL_STUDIO_TOOL_CONFIG", &config)
@@ -203,10 +208,7 @@ impl RealProcessSpawner {
                 .env("PATH", search);
             for (key, dir) in [
                 ("VOLTA_HOME", home.join(".volta")),
-                (
-                    "MISE_DATA_DIR",
-                    tool_dir("XDG_DATA_HOME", ".local/share").join("mise"),
-                ),
+                ("MISE_DATA_DIR", data.join("mise")),
                 ("MISE_CONFIG_DIR", config.join("mise")),
                 ("ASDF_DATA_DIR", home.join(".asdf")),
             ] {
