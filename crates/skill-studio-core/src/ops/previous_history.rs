@@ -471,6 +471,102 @@ fn file_inverse(
     Ok(super::changed_since(&mut live, edit)?.is_none())
 }
 
+// Link repairs save the link itself, not a copy of the skill. Never revive a
+// dangling link that would now give an agent access to a different copy.
+fn link_repair_matches(
+    rt: &Runtime,
+    previous: &dyn HistoryStore,
+    current: &dyn HistoryStore,
+    origin: &EventRecord,
+    row: &EventRecord,
+) -> bool {
+    use crate::ops_materialize::{is_absent, read_link_entry, repair_inverse};
+
+    let (Some(saved), Some(inverse), Some(agent), Some(link)) = (
+        &origin.inverse,
+        &row.inverse,
+        &origin.harness,
+        origin.payload["link"].as_str().map(Path::new),
+    ) else {
+        return false;
+    };
+    let (Some(root), Some(old)) = (link.parent(), saved["target"].as_str().map(Path::new)) else {
+        return false;
+    };
+    let name = row.skill.0.as_str();
+    let roots = super::skills_folders(rt);
+    if [origin, row].iter().any(|event| {
+        event.backup_dir.is_some() || event.project_path.is_some() || event.scope.is_some()
+    }) || row.harness != origin.harness
+        || link.file_name().and_then(|s| s.to_str()) != Some(name)
+        || !roots.iter().any(|(scope, kind, dir)| {
+            *scope == RootScope::Global && dir == root
+                && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if id == agent)
+        })
+        || !original_parent(rt, link)
+        || super::plugin_owns_path(rt, link)
+        // Converted folders have a second source of truth for link choices.
+        || !matches!(previous.converted_root(root), Ok(None))
+        || !matches!(current.converted_root(root), Ok(None))
+    {
+        return false;
+    }
+
+    let fs = rt.ports.fs.as_ref();
+    let known_copy = |path: &Path| {
+        path != link
+            && path.file_name().and_then(|s| s.to_str()) == Some(name)
+            && roots
+                .iter()
+                .any(|(scope, _, dir)| *scope == RootScope::Global && path.parent() == Some(dir))
+            && !super::plugin_owns_path(rt, path)
+    };
+    let missing = crate::fsops::join_lexical(root, old);
+    if !known_copy(&missing)
+        || !is_absent(fs, &missing)
+        || crate::ports::confine_recorded_file(&rt.scope, fs, &missing).is_err()
+        || (old != missing
+            && old != crate::ops_materialize::relative_link_target(fs, root, &missing))
+    {
+        return false;
+    }
+    let replacement = match origin.kind() {
+        Some(EventKind::RepairRemoveLink) if origin.payload.get("target").is_none() => None,
+        Some(EventKind::RepairRelinkLink) => {
+            let Some(path) = origin.payload["target"].as_str().map(Path::new) else {
+                return false;
+            };
+            if !known_copy(path)
+                || !original_parent(rt, path)
+                || !fs.canonicalize(path).is_ok_and(|p| p == path)
+                || !fs
+                    .symlink_metadata(&path.join("SKILL.md"))
+                    .is_ok_and(|f| f.kind == FileKind::File)
+            {
+                return false;
+            }
+            Some(path)
+        }
+        _ => return false,
+    };
+    if *saved != repair_inverse(link, Some(old), replacement) {
+        return false;
+    }
+    let expected = if inverse == saved {
+        replacement
+    } else if *inverse == repair_inverse(link, replacement, Some(old)) {
+        Some(old)
+    } else {
+        return false;
+    };
+    match expected {
+        None => is_absent(fs, link),
+        Some(target) => {
+            read_link_entry(fs, link).is_ok_and(|p| p.as_os_str() == target.as_os_str())
+        }
+    }
+}
+
 // A move has no backup. Bind both ends to the same global copy and slot.
 // The opposite move keeps any edits inside that folder.
 fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
@@ -667,7 +763,7 @@ pub(super) fn move_back(
     }
     let outcome = crate::ops_undo_move::restore_move(rt, ctx, req, Some(&mut session))?
         .ok_or_else(changed)?;
-    session.commit(rt, ctx);
+    session.finish(rt, ctx);
     Ok(outcome)
 }
 
@@ -706,7 +802,7 @@ pub fn previous_history_refusal(
             "The original global copy, its parked folder or its agent links could not be verified.",
         ));
     }
-    if row.status != EventStatus::Done || !owns_backup(previous, row)? {
+    if row.status != EventStatus::Done {
         return Ok(Some(READ_ONLY));
     }
     let Some(inverse) = &row.inverse else {
@@ -736,6 +832,17 @@ pub fn previous_history_refusal(
         return Ok(Some(READ_ONLY));
     }
     if matches!(
+        origin.kind(),
+        Some(EventKind::RepairRemoveLink | EventKind::RepairRelinkLink)
+    ) {
+        if !current.is_some_and(|active| link_repair_matches(rt, previous, active, &origin, row)) {
+            return Ok(Some(
+                "The original agent link, its targets or the folder’s link settings could not be verified.",
+            ));
+        }
+    } else if !owns_backup(previous, row)? {
+        return Ok(Some(READ_ONLY));
+    } else if matches!(
         origin.kind(),
         Some(EventKind::InvocationChange | EventKind::ListingSettingChange)
     ) {

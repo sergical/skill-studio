@@ -1275,12 +1275,7 @@ fn undo_link(
     let mirror = match (&displaced, recreate) {
         _ if conversion => None,
         (Some(old), _) => Some(recreate_inverse(&link, old, &live)),
-        (None, true) => Some(json!({
-            "op": "remove_symlink",
-            "link": link,
-            "pre_fingerprint": live,
-            "post_fingerprint": Value::Null,
-        })),
+        (None, true) => Some(remove_inverse(&link, &live)),
         (None, false) => None,
     }
     .map(|mirror| carry_recorded_parent(inverse, &link, mirror));
@@ -1310,6 +1305,15 @@ fn undo_link(
         ));
     }
     let written = (|| {
+        // Recording the claim takes time. The link we are about to remove
+        // must still be the one we saved for Redo.
+        if let Some(seen) = &displaced {
+            if crate::events::link_fingerprint(seen).bare_hex() != live
+                || !planned_link_remains(fs, &entry, seen)?
+            {
+                return Err(CoreError::restore_conflict("the link changed during Undo").at(&link));
+            }
+        }
         match present {
             Some(FileKind::Symlink) => handle
                 .writer()
@@ -1695,7 +1699,7 @@ fn only_links(fs: &dyn ScopeFs, folder: &Path) -> Result<bool, CoreError> {
 
 /// `target` written relative to `link_dir`, or as given when the two share
 /// nothing but the filesystem root (another volume).
-fn relative_link_target(fs: &dyn ScopeFs, link_dir: &Path, target: &Path) -> PathBuf {
+pub(crate) fn relative_link_target(fs: &dyn ScopeFs, link_dir: &Path, target: &Path) -> PathBuf {
     let resolve = |dir: &Path| fs.canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let (Some(target_parent), Some(name)) = (target.parent(), target.file_name()) else {
         return target.to_path_buf();
@@ -1733,6 +1737,32 @@ fn recreate_inverse(link: &Path, target: &Path, pre: &str) -> Value {
         "pre_fingerprint": pre,
         "post_fingerprint": Value::Null,
     })
+}
+
+fn remove_inverse(link: &Path, pre: &str) -> Value {
+    json!({
+        "op": "remove_symlink",
+        "link": link,
+        "pre_fingerprint": pre,
+        "post_fingerprint": Value::Null,
+    })
+}
+
+/// The only Undo and Redo a repair can authorize are the two directions
+/// between its recorded link texts (or an empty slot for a removal).
+pub(crate) fn repair_inverse(link: &Path, before: Option<&Path>, after: Option<&Path>) -> Value {
+    let stamp = |target: Option<&Path>| {
+        target.map_or_else(
+            || ABSENT.to_owned(),
+            |path| crate::events::link_fingerprint(path).bare_hex().to_owned(),
+        )
+    };
+    let mut inverse = match before {
+        Some(target) => recreate_inverse(link, target, &stamp(before)),
+        None => remove_inverse(link, ABSENT),
+    };
+    inverse["post_fingerprint"] = Value::String(stamp(after));
+    inverse
 }
 
 /// Binds a link Undo. A path inside the scope uses [`bind`]. A path whose

@@ -8610,11 +8610,7 @@ fn restore_event_body(
         restored_fingerprint,
     )?;
 
-    if current.is_some() {
-        session.commit(rt, ctx);
-    } else {
-        session.finish(rt, ctx);
-    }
+    session.finish(rt, ctx);
     let restore_step = crate::timing::step(clock, "restore_write", step_start);
     ctx.record_timing(crate::timing::op_timing(
         clock,
