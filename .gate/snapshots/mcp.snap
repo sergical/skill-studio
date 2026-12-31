@@ -3,6 +3,50 @@
     "inputSchema": {
       "additionalProperties": false,
       "properties": {
+        "copy_status": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "const": "link",
+                  "type": "string"
+                },
+                {
+                  "const": "same",
+                  "type": "string"
+                },
+                {
+                  "const": "differs",
+                  "type": "string"
+                },
+                {
+                  "const": "stale",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only agent copies with this status."
+        },
+        "count_by": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "const": "currency",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Count skill statuses in page.counts."
+        },
         "cursor": {
           "description": "Continue the rows with the `next` of their `page`.",
           "type": [
@@ -16,12 +60,10 @@
           "oneOf": [
             {
               "const": "default",
-              "description": "The fields the next decision needs, up to 4 KB.",
               "type": "string"
             },
             {
               "const": "full",
-              "description": "Every field, up to 32 KB.",
               "type": "string"
             }
           ]
@@ -52,6 +94,40 @@
         },
         "project_path": {
           "description": "With pack, only this project.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "root": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "const": "library",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Only global library skills."
+        },
+        "skills": {
+          "description": "Check only these skill names. [] lists every skill's status.",
+          "items": {
+            "type": "string",
+            "x-untrusted": true
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "source": {
+          "description": "Only skills from this owner/repo, plugin@marketplace or manual.",
           "type": [
             "string",
             "null"
@@ -1022,115 +1098,6 @@
       "type": "object"
     },
     "name": "listing"
-  },
-  {
-    "inputSchema": {
-      "properties": {
-        "copy_status": {
-          "anyOf": [
-            {
-              "oneOf": [
-                {
-                  "const": "link",
-                  "description": "A link that resolves to the library copy.",
-                  "type": "string"
-                },
-                {
-                  "const": "same",
-                  "description": "A real folder with the same files as the library copy.",
-                  "type": "string"
-                },
-                {
-                  "const": "differs",
-                  "description": "A real folder with other files, changed after the last install or\nupdate of the skill, or with no lock entry to compare with.",
-                  "type": "string"
-                },
-                {
-                  "const": "stale",
-                  "description": "A real folder with other files, all older than the last install or\nupdate in the lock file: the copy did not get that update.",
-                  "type": "string"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Keep only the agent copies with this copy status."
-        },
-        "count_by": {
-          "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "cursor": {
-          "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "fields": {
-          "default": [],
-          "description": "Row fields to keep. Empty keeps every field.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "limit": {
-          "description": "Most rows of the main list; an MCP answer also stops at its size\nlimit. `0` returns only `page` (totals and `counts`).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "root": {
-          "anyOf": [
-            {
-              "oneOf": [
-                {
-                  "const": "library",
-                  "description": "Skills directly in ~/.agents/skills.",
-                  "type": "string"
-                }
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Restrict to the global shared library folder."
-        },
-        "skills": {
-          "default": [],
-          "description": "Restrict to these skills, by the name of the folder that holds\n`SKILL.md`; empty means all.",
-          "items": {
-            "type": "string",
-            "x-untrusted": true
-          },
-          "type": "array"
-        },
-        "source": {
-          "description": "Restrict to this owner/repo, plugin@marketplace, or manual.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "timings": {
-          "default": false,
-          "description": "Include per-phase timings.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
-    },
-    "name": "outdated"
   },
   {
     "inputSchema": {

@@ -117,6 +117,9 @@ fn compact_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
             "DriftState",
             "HistoryChange",
             "EventId",
+            "Currency",
+            "SkillVersion",
+            "UpdateRow",
         ] {
             if let Some(def) = defs.get_mut(name) {
                 omit_docs(def);
@@ -397,7 +400,16 @@ fn tool_result(answer: skill_studio_core::agent::AgentAnswer) -> CallToolResult 
     result.with_meta(meta)
 }
 
-/// The published input schema of a write, without the struct's name and
+/// Keep the filter descriptions without repeating the CLI's enum docs.
+fn check_updates_input_schema() -> Arc<JsonObject> {
+    let mut schema = input_schema::<CheckUpdatesRequest>();
+    if let Some(defs) = Arc::make_mut(&mut schema).get_mut("$defs") {
+        omit_docs(defs);
+    }
+    schema
+}
+
+/// The published input schema of a tool, without the struct's name and
 /// doc: the tool's own description says it.
 fn input_schema<T: schemars::JsonSchema + std::any::Any>() -> Arc<JsonObject> {
     let mut schema = (*rmcp::handler::server::common::schema_for_type::<T>()).clone();
@@ -708,8 +720,9 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Check for updates",
-        description = "Updates and missing installs. GitHub skills use gh, packs use git. With pack, compare only those packs, including new skills, separate subagents and fork differences. Full detail adds each copy.",
+        description = "Updates and missing installs. Skill filters give each skill's status without pack checks. With pack, compare only packs, including new skills, subagents and fork differences. GitHub skills use gh, packs use git. Full detail adds versions or copies.",
         annotations(read_only_hint = true, open_world_hint = true),
+        input_schema = check_updates_input_schema(),
         output_schema = compact_output_schema::<CheckUpdatesAnswer>()
     )]
     async fn check_updates(

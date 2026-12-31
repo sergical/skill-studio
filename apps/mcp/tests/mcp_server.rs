@@ -1271,7 +1271,6 @@ const READ_TOOLS: &[&str] = &[
     "doctor",
     "scan",
     "diagnose",
-    "outdated",
     "library",
     "recovery_list",
 ];
@@ -1302,6 +1301,7 @@ const WRITE_TOOLS: &[&str] = &[
 ];
 
 const DEV_READS: &[&str] = &[
+    "outdated",
     "diagnose_conflict",
     "invocation_mismatches",
     "pack_list",
@@ -1404,6 +1404,10 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             let expected: serde_json::Value =
                 serde_json::from_str(include_str!("diagnose_conflict.input.json")).unwrap();
             assert_eq!(serde_json::json!(tool.input_schema), expected);
+        } else if name == "outdated" {
+            // Both tools take the same viewed scan input, pinned in the scan snapshot.
+            let scan = tools.iter().find(|t| t.name == "scan").unwrap();
+            assert_eq!(tool.input_schema, scan.input_schema);
         } else if name == "invocation_mismatches" {
             // Both take the same view of a list without any tool-specific input.
             let recovery = tools.iter().find(|t| t.name == "recovery_list").unwrap();
