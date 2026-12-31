@@ -1,6 +1,6 @@
 //! Packs: each source that ships installed skills, and the state of its
 //! skills. Offline unless the caller passes a [`PackRemote`].
-mod dotagents;
+pub(crate) mod dotagents;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -1069,16 +1069,12 @@ fn ledger_entries(
             .is_some_and(|declared| declared != row.source);
         // dotagents resolves a short declaration again on install. A changed
         // default must not send a named update to a different repository.
-        if entry.git_url.is_some() {
-            let base = dotagents::split_ref(&row.source).0;
-            if !base.contains(':') {
-                let default = manifest
-                    .default_repository_source
-                    .as_deref()
-                    .unwrap_or("github");
-                entry.source_changed |= !entry.key.source.starts_with(&format!("{default}.com/"));
-            }
-        }
+        entry.source_changed |= entry.git_url.is_some()
+            && !dotagents::matches_default(
+                &row.source,
+                &entry.key.source,
+                manifest.default_repository_source.as_deref(),
+            );
         entry.pin_moves = crate::dotagents_ledger::update_moves_pin(
             own_row.and_then(|own| own.git_ref.as_deref()),
             row.resolved_commit.as_deref(),
@@ -1194,9 +1190,7 @@ fn dotagents_entry(
     let resolved = locked.and_then(|row| row.resolved_url.as_ref());
     // A bare HTTPS site has no Git checkout. Match its exact record
     // without exposing a private site path or handing it to Git.
-    let site = source.starts_with("https://")
-        && !source.starts_with("https://github.com/")
-        && !source.starts_with("https://gitlab.com/")
+    let site = dotagents::site(source)
         && resolved.is_some_and(|url| source.trim_end_matches('/') == url)
         && locked.is_some_and(|row| row.resolved_path.is_none());
     let (source, git_url, unverified) = if site {
@@ -1290,19 +1284,15 @@ fn local_forks(
             OriginTool::SkillsSh => PackKind::SkillsSh,
             OriginTool::Dotagents => PackKind::Dotagents,
         };
-        let mut git_url = crate::ops_fork::scope_git(&fork.repo).ok();
+        let git_url = fork.git_url().ok();
         let ref_pin = crate::ops_fork::followed_ref(fork.declared_ref.as_deref());
-        // Older dotagents forks saved the same short name for both fields,
-        // even on GitLab. scope_git expands that name to GitHub.
         let source = if kind == PackKind::Dotagents {
             let verified = git_url
                 .as_deref()
-                .filter(|_| fork.repo.contains(':') || fork.origin_source.contains(':'))
                 .and_then(|url| dotagents::verified(&fork.origin_source, url));
             if let Some(repo) = verified {
                 dotagents::selector(repo, ref_pin)
             } else {
-                git_url = None;
                 format!(
                     "Unverified fork of {}",
                     dotagents::redacted(&fork.origin_source, false)

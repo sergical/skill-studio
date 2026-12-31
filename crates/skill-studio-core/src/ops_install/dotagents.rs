@@ -46,6 +46,7 @@ pub(crate) struct Selection<'a> {
     pub source: &'a str,
     pub destination: &'a Path,
     pub reference: Option<&'a str>,
+    pub repository: Option<&'a str>,
 }
 
 pub(crate) struct StagedAdd {
@@ -82,6 +83,7 @@ pub(crate) fn stage(
         source,
         destination,
         reference,
+        repository,
     } = selection;
     let fs = rt.ports.fs.as_ref();
     let name = &skill.0;
@@ -131,6 +133,7 @@ pub(crate) fn stage(
         let rows = read_dotagents_ledger(fs, &output)?;
         if !rows.iter().any(|r| {
             r.name == *name
+                && repository.is_none_or(|expected| r.repository.as_deref() == Some(expected))
                 && reference.is_none_or(|pin| {
                     r.declared_ref.as_deref() == Some(pin)
                         && (!crate::ops_fork::is_full_commit(pin)
@@ -196,6 +199,7 @@ pub(super) fn install(
             source: req.source.as_deref().unwrap_or_default(),
             destination: &ready.destination,
             reference: None,
+            repository: None,
         },
         initial,
     )?;

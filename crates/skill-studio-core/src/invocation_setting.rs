@@ -142,10 +142,7 @@ impl SettingsBeforeUpdate {
             let row = rows
                 .iter()
                 .find(|row| Some(row.name.as_str()) == skill_name(folder))?;
-            let url = match &row.resolved_url {
-                Some(url) => url.clone(),
-                None => crate::ops_fork::scope_git(&row.source).ok()?,
-            };
+            let url = row.git_url()?.to_owned();
             Some((url, row.path.clone(), row.installed_commit.clone()?))
         };
         let hash_len = recorded.as_ref().map_or(0, String::len);

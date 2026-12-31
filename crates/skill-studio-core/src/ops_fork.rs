@@ -224,6 +224,41 @@ pub(crate) fn scope_git(source: &str) -> Result<String, CoreError> {
     .ok_or_else(|| unsupported(format!("Could not resolve the Git source {source}")))
 }
 
+/// Only skills.sh and explicit links use GitHub shorthand unconditionally.
+/// A detached dotagents fork has no lock to recover an old short name from.
+pub(crate) fn fork_url(
+    tool: Option<OriginTool>,
+    source: &str,
+    repo: &str,
+) -> Result<String, CoreError> {
+    match tool {
+        Some(OriginTool::SkillsSh) => scope_git(repo),
+        Some(OriginTool::Dotagents) => {
+            use crate::pack::dotagents::{site, split_ref, verified};
+            if fork_note::private_address(source) || fork_note::private_address(repo) {
+                return Err(unsupported(
+                    "Fork needs a repository address without private URL details.",
+                ));
+            }
+            // Older releases also saved a GitHub slug for explicit git: URLs.
+            // Accept it only if the declaration itself confirms the host.
+            if site(source) || !(repo.contains(':') || split_ref(source).0.contains(':')) {
+                return Err(unsupported(dotagents_ledger::UNVERIFIED));
+            }
+            let url = scope_git(repo)?;
+            verified(source, &url).ok_or_else(|| unsupported(dotagents_ledger::UNVERIFIED))?;
+            Ok(url)
+        }
+        None => Err(unsupported(dotagents_ledger::UNVERIFIED)),
+    }
+}
+
+impl ForkRecord {
+    pub(crate) fn git_url(&self) -> Result<String, CoreError> {
+        fork_url(Some(self.origin_tool), &self.origin_source, &self.repo)
+    }
+}
+
 /// The repo, folder and ref that `from` names, as in [`ForkFromRequest::from`].
 fn upstream_source(from: &str) -> Option<(String, Option<String>, Option<String>)> {
     let (source, mut reference) = match from.trim().split_once('#') {
@@ -357,9 +392,15 @@ fn origin_and_tree(
             let commit = locked.installed_commit.as_deref().ok_or_else(|| {
                 unsupported("The dotagents lock is missing the installed Git commit")
             })?;
-            let repo = locked.github_repo.unwrap_or_else(|| locked.source.clone());
+            let url = locked.git_url().ok_or_else(|| unsupported(dotagents_ledger::UNVERIFIED))?;
+            if locked.declared_source.as_ref().is_some_and(|s| *s != locked.source) {
+                return Err(unsupported("The dotagents declaration changed since installation. Check its source before forking."));
+            }
+            let repo = fork_url(Some(OriginTool::Dotagents), &locked.source, url)?;
+            crate::reported_sources::refuse_reported(Some(&locked.source), false)?;
+            crate::reported_sources::refuse_reported(Some(&repo), false)?;
             let tree = remote.fetch_dir(
-                &scope_git(&repo)?,
+                &repo,
                 &locked.path,
                 ForkRevision::Commit(commit),
                 ctx.cancel.as_ref(),
@@ -394,6 +435,7 @@ fn origin_and_tree(
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_owned);
             let repo = if entry.source_type == "github" {
+                entry.github_repo().ok_or_else(|| unsupported(dotagents_ledger::UNVERIFIED))?;
                 entry.source
             } else {
                 entry.source_url
@@ -821,11 +863,18 @@ impl ForkRecord {
             .find(|e| e.name == name);
         let lock = lock_file::read_lock_file(fs, &lock_file::global_lock_file_path(&rt.scope))?;
         let skills_row = lock.skills.get(name);
-        let selected = match self.origin_tool {
-            OriginTool::Dotagents => dotagents
-                .as_ref()
-                .is_some_and(|e| e.source == self.origin_source && e.can_detach),
-            OriginTool::SkillsSh => skills_row.is_some_and(|e| {
+        let selected = match (self.origin_tool, &dotagents) {
+            (OriginTool::Dotagents, Some(e)) => {
+                // Older forks can spell the same GitHub address with a .git suffix.
+                let url = self.git_url()?;
+                let repository = crate::pack::dotagents::verified(&self.origin_source, &url);
+                e.source == self.origin_source
+                    && e.can_detach
+                    && repository.is_some()
+                    && e.repository == repository
+            }
+            (OriginTool::Dotagents, None) => false,
+            (OriginTool::SkillsSh, _) => skills_row.is_some_and(|e| {
                 e.source == self.origin_source || e.source_url == self.origin_source
             }),
         };
@@ -915,6 +964,8 @@ impl ForkRecord {
             false,
             &skill.0,
         )?;
+        let repository =
+            dotagents_ledger::check_installer(source, &self.git_url()?, &initial.config)?;
         let stage = dotagents::stage(
             rt,
             ctx,
@@ -925,6 +976,7 @@ impl ForkRecord {
                 source,
                 destination: &self.skill_dir,
                 reference: self.declared_ref.as_deref(),
+                repository: Some(&repository),
             },
             &initial,
         )?;
@@ -1091,6 +1143,8 @@ impl ForkOwnerUndo {
         let record = &mut self.record;
         // The installer and Git use separate addresses saved in the Fork event.
         crate::reported_sources::refuse_reported(Some(&record.origin_source), false)?;
+        crate::reported_sources::refuse_reported(Some(&record.repo), false)?;
+        let url = record.git_url()?;
         let mut pinned = None;
         let reference = record.declared_ref.as_deref().unwrap_or("HEAD");
         // Even forced Restore must keep a save made during Git or the installer.
@@ -1109,14 +1163,12 @@ impl ForkOwnerUndo {
             Ok(())
         };
         if reference != record.base_commit {
-            crate::reported_sources::refuse_reported(Some(&record.repo), false)?;
             // The ref may have moved because a sibling skill changed.
             let spawner = rt
                 .ports
                 .spawner
                 .as_ref()
                 .ok_or_else(|| unsupported("Undo Fork needs Git"))?;
-            let url = scope_git(&record.repo)?;
             let mut env = crate::skills_cli_agents::cli_environment(&rt.scope);
             env.push(("GIT_TERMINAL_PROMPT".into(), "0".into()));
             let listed = spawner.run(
@@ -1409,6 +1461,7 @@ fn save_base(
     session: &MutationSession,
     name: &str,
     target: &mut RecordedFork,
+    url: &str,
 ) -> Result<serde_json::Value, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let saved = target
@@ -1431,7 +1484,7 @@ fn save_base(
         .as_deref()
         .ok_or_else(|| unsupported("Git is unavailable on this host"))?;
     let tree = remote.fetch_dir(
-        &scope_git(&target.record.repo)?,
+        url,
         &target.record.path,
         ForkRevision::Commit(&target.record.base_commit),
         ctx.cancel.as_ref(),
@@ -1850,7 +1903,8 @@ pub fn pull_upstream_with_approval(
         {
             return Err(crate::reported_sources::update_refused());
         }
-        let original = save_base(rt, ctx, &session, &req.skill.0, &mut target)?;
+        let url = target.record.git_url()?;
+        let original = save_base(rt, ctx, &session, &req.skill.0, &mut target, &url)?;
         let fs = rt.ports.fs.as_ref();
         let paths = [target.live.clone(), target.base.clone()];
         let before = paths
@@ -1954,7 +2008,7 @@ pub fn pull_upstream_with_approval(
                 None => crate::tree_hash::tree_hash(fs, &target.base)?,
             };
             let tree = remote.fetch_dir(
-                &scope_git(&target.record.repo)?,
+                &url,
                 &target.record.path,
                 ForkRevision::Latest {
                     reference: followed_ref(target.record.declared_ref.as_deref()),
@@ -2214,6 +2268,8 @@ fn reinstall_fork(
     // A linked skill only stops following its upstream. Other forks reinstall from the note.
     if !target.record.linked {
         crate::reported_sources::refuse_reported(Some(&target.record.origin_source), false)?;
+        crate::reported_sources::refuse_reported(Some(&target.record.repo), false)?;
+        target.record.git_url()?;
     }
     let fs = rt.ports.fs.as_ref();
     let name = &req.skill.0;

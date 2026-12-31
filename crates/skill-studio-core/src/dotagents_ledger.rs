@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 
 use crate::error::{CoreError, ErrorCode};
+use crate::pack::dotagents;
 use crate::ports::ScopeFs;
 
 /// Largest `agents.lock` or `agents.toml` the core will read. Larger is
@@ -30,9 +31,8 @@ pub struct DotagentsSkill {
     /// Source string as `agents.lock` recorded it (e.g. `"owner/repo"` or a
     /// `"git:https://..."` URL).
     pub source: String,
-    /// "owner/repo", when `source` points at a GitHub repo. `None` for other
-    /// hosts (or a source shape we don't recognize).
-    pub github_repo: Option<String>,
+    /// Verified host and repository for comparisons, never a Git transport.
+    pub(crate) repository: Option<String>,
     /// The Git URL dotagents resolved `source` to. It is not GitHub when the
     /// user made another host the default for `owner/repo` sources.
     pub resolved_url: Option<String>,
@@ -272,7 +272,57 @@ pub(crate) fn local_source_folder(source: &str, dir: &Path) -> Option<PathBuf> {
     Some(normalize_path(&dir.join(path).to_string_lossy()).into())
 }
 
+/// Only GitHub's two-part names can go to gh.
+pub(crate) fn github_slug(repository: &str) -> Option<String> {
+    let path = repository.strip_prefix("github.com/")?;
+    (path.matches('/').count() == 1).then(|| path.to_owned())
+}
+
+pub(crate) const UNVERIFIED: &str =
+    "Cannot verify the original Git host from this skill’s saved source. No files were changed.";
+
+/// The default can disqualify a destination, never establish one.
+pub(crate) fn check_installer(
+    source: &str,
+    url: &str,
+    options: &toml::Table,
+) -> Result<String, CoreError> {
+    let repository = dotagents::verified(source, url)
+        .filter(|_| !dotagents::site(source))
+        .ok_or_else(|| {
+            CoreError::new(
+                ErrorCode::StaleProposal,
+                "The declaration no longer matches the installed Git repository.",
+            )
+        })?;
+    let default = options
+        .get("defaultRepositorySource")
+        .and_then(toml::Value::as_str);
+    if !dotagents::matches_default(source, &repository, default) {
+        return Err(CoreError::new(ErrorCode::Unsupported,
+            "The dotagents default host changed. Restore the original host before reinstalling this skill."));
+    }
+    Ok(repository)
+}
+
 impl DotagentsSkill {
+    /// GitHub API destination of the installed copy, if verified.
+    pub fn github_repo(&self) -> Option<String> {
+        github_slug(self.repository.as_deref()?)
+    }
+
+    /// The transport comes from the lock, never from a display name.
+    pub(crate) fn git_url(&self) -> Option<&str> {
+        self.repository.as_ref()?;
+        self.resolved_url.as_deref()
+    }
+
+    pub(crate) fn is_site(&self) -> bool {
+        dotagents::site(&self.source)
+            && self.path.is_empty()
+            && self.resolved_url.as_deref() == Some(self.source.trim_end_matches('/'))
+    }
+
     /// See [`is_local_path_source`].
     pub fn is_local_path(&self) -> bool {
         is_local_path_source(&self.source)
@@ -415,7 +465,11 @@ pub fn read_dotagents_ledger(
         .skills
         .into_iter()
         .map(|(name, locked)| {
-            let github_repo = github_repo_from_source(&locked.source);
+            let repository = locked
+                .resolved_url
+                .as_deref()
+                .filter(|_| !dotagents::site(&locked.source))
+                .and_then(|url| dotagents::verified(&locked.source, url));
             let manifest_row = declared.get(&name);
             let mut same_source = wildcards
                 .iter()
@@ -444,7 +498,7 @@ pub fn read_dotagents_ledger(
             DotagentsSkill {
                 name,
                 source: locked.source,
-                github_repo,
+                repository,
                 resolved_url: locked.resolved_url,
                 path: locked.resolved_path.unwrap_or_default(),
                 installed_commit: locked.resolved_commit,

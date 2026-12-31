@@ -985,19 +985,18 @@ impl EditCheck {
                 }
                 continue;
             }
-            let url = match &row.resolved_url {
-                Some(url) => Ok(url.clone()),
-                None => crate::ops_fork::scope_git(&row.source),
-            };
-            if let (Some(commit), Ok(url)) = (row.installed_commit.clone(), url) {
-                self.by_commit.entry((url, commit)).or_default().push((
-                    scope.clone(),
-                    row.name.clone(),
-                    row.path.clone(),
-                    folder.clone(),
-                ));
+            if let (Some(commit), Some(url)) = (row.installed_commit.clone(), row.git_url()) {
+                self.by_commit
+                    .entry((url.to_owned(), commit))
+                    .or_default()
+                    .push((
+                        scope.clone(),
+                        row.name.clone(),
+                        row.path.clone(),
+                        folder.clone(),
+                    ));
             } else {
-                let why = "dotagents recorded no Git commit for it";
+                let why = "dotagents recorded no verifiable Git repository and commit for it";
                 edits.insert(name.to_string(), Edits::NotChecked(why.to_string()));
             }
         }

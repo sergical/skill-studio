@@ -32,16 +32,20 @@ pub(crate) fn read_note(fs: &dyn ScopeFs, skill_dir: &Path) -> Option<ForkRecord
     Some(record)
 }
 
+/// A note can be shared publicly. Keep URL logins, query strings and
+/// account-relative Git paths out of it.
+pub(crate) fn private_address(source: &str) -> bool {
+    source.contains(['?', '#', '~'])
+        || source.split_once("://").is_some_and(|(_, rest)| {
+            let authority = rest.split('/').next().unwrap_or_default();
+            authority.contains('@') && !authority.starts_with("git@")
+        })
+}
+
 /// The note to write for `record`. `None` when a source holds a password or
 /// token, because the skill folder can end up in a public repo.
 pub(crate) fn note_file(record: &ForkRecord) -> Result<Option<StageFile>, CoreError> {
-    let has_login = |source: &str| {
-        source
-            .split_once("://")
-            .and_then(|(_, rest)| rest.split('/').next())
-            .is_some_and(|host| host.contains('@') && !host.starts_with("git@"))
-    };
-    if has_login(&record.repo) || has_login(&record.origin_source) {
+    if private_address(&record.repo) || private_address(&record.origin_source) {
         return Ok(None);
     }
     let shared = ForkRecord {

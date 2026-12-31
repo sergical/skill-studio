@@ -12,7 +12,7 @@ fn plain(part: &str) -> bool {
 
 /// An inline ref belongs to hosted shorthand, never to the login of a Git URL.
 /// With the explicit git: prefix dotagents passes the entire address to Git.
-pub(super) fn split_ref(source: &str) -> (&str, Option<&str>) {
+pub(crate) fn split_ref(source: &str) -> (&str, Option<&str>) {
     if source.starts_with("git:") {
         return (source, None);
     }
@@ -97,8 +97,21 @@ fn explicit(source: &str) -> Option<String> {
     )
 }
 
+/// dotagents treats a bare HTTPS address outside its two hosted
+/// providers as a skill site. Git repositories there use a git: prefix.
+pub(crate) fn site(source: &str) -> bool {
+    source.starts_with("https://")
+        && !source.starts_with("https://github.com/")
+        && !source.starts_with("https://gitlab.com/")
+}
+
+pub(crate) fn matches_default(source: &str, repository: &str, default: Option<&str>) -> bool {
+    split_ref(source).0.contains(':')
+        || repository.starts_with(&format!("{}.com/", default.unwrap_or("github")))
+}
+
 /// Never use a path from the resolution that the declaration did not name.
-pub(super) fn verified(source: &str, resolved: &str) -> Option<String> {
+pub(crate) fn verified(source: &str, resolved: &str) -> Option<String> {
     let repo = remote(resolved)?;
     let (base, _) = split_ref(source);
     if let Some(declared) = explicit(base) {
