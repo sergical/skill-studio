@@ -151,8 +151,9 @@ erDiagram
         TEXT backup_dir
         TEXT target
     }
-    link_settings_imports {
+    imported_link_roots {
         TEXT source PK
+        TEXT root_path PK
     }
     materialized_disabled {
         TEXT root_path PK
@@ -202,11 +203,12 @@ erDiagram
 | `backup_dir` | TEXT | yes      |         |
 | `target`     | TEXT | yes      |         |
 
-`link_settings_imports`
+`imported_link_roots`
 
-| Column   | Type | Required | Key     |
-| -------- | ---- | -------- | ------- |
-| `source` | TEXT | no       | primary |
+| Column      | Type | Required | Key     |
+| ----------- | ---- | -------- | ------- |
+| `source`    | TEXT | yes      | primary |
+| `root_path` | TEXT | yes      | primary |
 
 `materialized_disabled`
 

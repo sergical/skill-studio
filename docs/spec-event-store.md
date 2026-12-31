@@ -79,9 +79,11 @@ CREATE TABLE expired_backups (
   target     TEXT NOT NULL
 );
 
--- Previous history locations whose link choices have been applied.
-CREATE TABLE link_settings_imports (
-  source TEXT PRIMARY KEY
+-- Agent folders whose link choices have been imported from an older history.
+CREATE TABLE imported_link_roots (
+  source    TEXT NOT NULL,
+  root_path TEXT NOT NULL,
+  PRIMARY KEY (source, root_path)
 );
 
 -- Desired state for harness roots Skill Studio has converted to
@@ -313,8 +315,10 @@ When the Mac app first learns a different data folder from the login shell,
 it copies the previous default history's split folders and their off lists
 before the first refresh. Only an agent folder and its matching shared folder
 in the current scope qualify. A folder already in the active database keeps
-all its settings. The same transaction records the source in
-`link_settings_imports`, so a later enable or removal survives a restart.
+all its settings. The same transaction records the source and agent
+folder in `imported_link_roots`, so a later enable or removal survives a
+restart. A project unavailable at launch has no entry until a later start
+finds it again.
 Only the active history maintains links. The earlier events and backups stay
 in place, and the new folder records have no local conversion event.
 
