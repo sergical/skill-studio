@@ -110,6 +110,12 @@ Unknown authors are permitted and are not
 proof of model independence. Statuses belong to the head SHA; pushes need a new
 review. Run review-status only after the review is complete.
 
+A PR that changes only Markdown needs no review: `gate docs-only` posts
+`gate/review` as success for the head commit. It refuses when the PR changes any
+other file, or Markdown that agents act on: `AGENTS.md`, `CLAUDE.md`,
+`CONTRIBUTING.md`, a `SKILL.md`, or anything under `.agents/`, `.claude/`,
+`.github/` or `scripts/gate/`.
+
 ## Workflows and metrics
 
 `gate-risk.yml` runs the `risk` job on `pull_request_target`, only for PRs to the default branch. GitHub uses base-branch YAML for this event. The job checks out the base SHA without stored credentials. It fetches the PR head as git objects and runs only base-branch scripts. For a stop tier it adds the `risk:owner` label, posts one PR comment from `comment.jq`, and posts advisory `gate/risk = success` with the first `ask`. Otherwise it removes that label and that comment and posts `gate/risk = success`. It never posts pending or failure, so real CI and email notifications stay quiet.

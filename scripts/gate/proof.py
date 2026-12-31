@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 import re
-from gate import gh, git, state_path
+from gate import gh, git, matches, state_path
 
 # "Weaken" means that a break which a check, a test or a merge rule stops today
 # could merge after this PR. The README has the cases that are a "no".
@@ -59,7 +59,24 @@ def review(args, cfg):
     print(json.dumps(record, indent=2))
 
 
+# Markdown that agents act on: a change to it gets a review like code.
+AGENT_DOCS = ['AGENTS.md', '*/AGENTS.md', 'CLAUDE.md', '*/CLAUDE.md', 'CONTRIBUTING.md', '*/CONTRIBUTING.md',
+              'SKILL.md', '*/SKILL.md', '.agents/*', '.claude/*', '.github/*', 'scripts/gate/*']
+
+
+def docs_only(cfg):
+    """Passes gate/review without a reviewer when the PR changes only prose."""
+    sha = git('rev-parse', 'HEAD')
+    files = git('diff', '--name-only', '--no-renames', git('merge-base', cfg['base'], sha), sha).splitlines()
+    needs_review = [f for f in files if not f.endswith('.md') or matches(f, AGENT_DOCS)]
+    if not files or needs_review:
+        raise ValueError('Not a docs-only PR, get a review: ' + (', '.join(needs_review[:5]) or 'no changed files'))
+    gh(f"repos/{cfg['repository']}/statuses/{sha}", 'POST', {'state': 'success', 'context': 'gate/review', 'description': f'docs only, no review: {len(files)} Markdown file(s)'})
+    print(f'gate/review passes without a review: {len(files)} Markdown file(s), none that agents act on')
+
+
 def arguments(sub):
+    sub.add_parser('docs-only')
     parser = sub.add_parser('start')
     parser.add_argument('intent', nargs='?')
     parser.add_argument('--issue')

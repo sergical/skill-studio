@@ -27,6 +27,21 @@ class ProofTests(GitRepoFixture, unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'head SHA'):
             proof.review(args, {'repository': 'example/repo'})
 
+    def test_only_prose_that_agents_do_not_act_on_passes_without_a_review(self):
+        cfg = {'repository': 'example/repo', 'base': self.base}
+        self.write('docs/guide.md', 'text')
+        self.commit()
+        with patch.object(proof, 'gh') as api:
+            proof.docs_only(cfg)
+        self.assertEqual((api.call_args.args[2]['state'], api.call_args.args[2]['context']), ('success', 'gate/review'))
+        for path in ['AGENTS.md', '.agents/skills/x/SKILL.md', 'code.txt']:
+            self.write(path, 'changed')
+            self.commit()
+            with patch.object(proof, 'gh') as api, self.assertRaisesRegex(ValueError, path):
+                proof.docs_only(cfg)
+            api.assert_not_called()
+            self.git('reset', '-q', '--hard', 'HEAD~1')
+
     def test_a_passing_review_says_if_a_check_gets_weaker_and_yes_waits_for_the_owner(self):
         path, sha = Path('findings.json'), self.git('rev-parse', 'HEAD')
 
