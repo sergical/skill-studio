@@ -321,7 +321,6 @@ pub fn large_asset_update(home: &Path, failed: bool) -> (EventId, Vec<u8>, Vec<u
 }
 
 struct RecordedUpdateCli {
-    home: PathBuf,
     trace: serde_json::Value,
 }
 
@@ -350,10 +349,11 @@ impl ProcessSpawner for RecordedUpdateCli {
         let mut args = self.trace["args"].clone();
         args[0] = serde_json::json!(skill_studio_core::skills_cli_agents::SKILLS_CLI_PACKAGE);
         assert_eq!(serde_json::json!(spec.args), args);
-        std::fs::remove_dir_all(self.home.join(".agents/skills/trace-skill")).unwrap();
-        recorded_files(&self.home, &self.trace["files_after"]);
+        let home = spec.cwd.as_ref().unwrap();
+        std::fs::remove_dir_all(home.join(".agents/skills/trace-skill")).unwrap();
+        recorded_files(home, &self.trace["files_after"]);
         std::fs::write(
-            self.home.join(".agents/.skill-lock.json"),
+            home.join(".agents/.skill-lock.json"),
             serde_json::to_vec(&self.trace["lock_after"]).unwrap(),
         )
         .unwrap();
@@ -388,7 +388,6 @@ pub fn recorded_update(home: &Path) -> (EventId, serde_json::Value) {
     }
     let mut rt = runtime(home);
     rt.ports.spawner = Some(Arc::new(RecordedUpdateCli {
-        home: home.to_path_buf(),
         trace: trace.clone(),
     }));
     let result = ops::update(

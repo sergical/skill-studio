@@ -487,14 +487,10 @@ fn update_keeps_a_harness_link_that_existed_before_or_names_the_removed_link() {
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// Flow: the CLI writes a real folder (not a link) into a harness folder
-/// that did not hold the skill.
-/// Expectation: the update still succeeds and the folder stays, since it is
-/// not a link Skill Studio may delete.
-/// A failure here means the update deleted a folder it did not create as a
-/// link, or failed the whole update over it.
+/// An installer may produce a new agent copy. Publishing it would silently
+/// turn on an agent the user had never selected.
 #[test]
-fn update_leaves_a_real_folder_the_cli_wrote_in_place_or_names_the_deleted_folder() {
+fn update_leaves_an_unselected_agent_without_a_copy() {
     let home = unique_temp_dir("update_keeps_real_folder");
     std::fs::create_dir_all(&home).unwrap();
     seed_installed_skill(&home, "theta", "v1");
@@ -503,7 +499,8 @@ fn update_leaves_a_real_folder_the_cli_wrote_in_place_or_names_the_deleted_folde
 
     ops::update(&rt, &ctx(), &cli_request("theta", InstallMethod::SkillsSh)).unwrap();
 
-    assert!(home.join(".codex/skills/theta/SKILL.md").is_file());
+    assert!(home.join(".codex/skills/theta").symlink_metadata().is_err());
+    assert!(skill_body(&home, "theta").contains("Body at v2"));
 
     std::fs::remove_dir_all(&home).ok();
 }
@@ -955,7 +952,7 @@ fn undoing_a_skills_update_restores_an_agents_own_copy_and_the_links_inside_a_sk
     let rt = runtime_with(&home, Arc::new(RealFs::new()), Some(Arc::new(npx)));
     let outcome = ops::update(&rt, &ctx(), &cli_request("alpha", InstallMethod::SkillsSh)).unwrap();
     assert_ne!(std::fs::read_to_string(&own).unwrap(), mine);
-    assert!(links.iter().all(|link| link.symlink_metadata().is_err()));
+    assert!(links.iter().all(|link| link.join("SKILL.md").exists()));
 
     undo(&rt, outcome.event_id, false).unwrap();
 
@@ -1557,9 +1554,13 @@ impl ProcessSpawner for LateFailureSpawner {
             output.status = Some(1);
             return Ok(output);
         }
-        // The first two reads note for the rest of the batch what the tool
-        // wrote: the lock row, then the folder. The third checks this update.
-        self.fs.fail_nth_read_capped(3);
+        // Fail verification only once the live folder has been exchanged.
+        self.fs.fail_read_when_present(
+            self.delegate.home.join(".agents/.skill-lock.json"),
+            self.delegate
+                .home
+                .join(".agents/skills/.skill-studio-quarantine"),
+        );
         Ok(output)
     }
 }
@@ -1590,20 +1591,30 @@ fn an_update_that_fails_after_it_replaced_files_returns_a_working_undo_or_strand
     )
     .unwrap();
         let request = serde_json::from_value(serde_json::json!({"skills": ["alpha"]})).unwrap();
-        let answer =
-            skill_studio_core::agent::update_skills::update(&rt, &ctx(), &request).unwrap();
-        let failed = answer
-            .failed
-            .clone()
-            .unwrap_or_else(|| panic!("no failure: {answer:?}"));
-        assert_eq!(failed.code, code, "{failed:?}");
-        assert!(answer.warnings.iter().any(|text| text.contains("alpha")));
+        let answer = skill_studio_core::agent::update_skills::update(&rt, &ctx(), &request);
         let events = ops::list_events(&rt, &ctx(), &ListEventsRequest::default()).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].status, "failed");
-        let handle = answer.undo.expect("an undo handle for the files it wrote");
-        let undo = serde_json::from_value(serde_json::json!({"handle": handle})).unwrap();
-        skill_studio_core::agent::writes::undo(&rt, &ctx(), &undo).unwrap();
+        if npx_fails {
+            let error = answer.unwrap_err();
+            assert_eq!(error.code, code);
+            assert!(error.message.contains("alpha"));
+            assert!(
+                error.completed_events().is_empty(),
+                "only the temporary installation changed"
+            );
+        } else {
+            let answer = answer.unwrap();
+            let failed = answer
+                .failed
+                .as_ref()
+                .expect("verification failed after the exchange");
+            assert_eq!(failed.code, code, "{failed:?}");
+            assert!(answer.warnings.iter().any(|text| text.contains("alpha")));
+            let handle = answer.undo.expect("an undo handle for the files it wrote");
+            let undo = serde_json::from_value(serde_json::json!({"handle": handle})).unwrap();
+            skill_studio_core::agent::writes::undo(&rt, &ctx(), &undo).unwrap();
+        }
         assert_eq!(
             std::fs::read(dir_of(&home, "alpha").join("SKILL.md")).unwrap(),
             before

@@ -353,6 +353,7 @@ pub fn stage(
     stage_entries(
         root,
         plan,
+        true,
         contents
             .iter()
             .map(|(relative, bytes)| (relative.as_path(), bytes.as_slice(), None)),
@@ -385,15 +386,36 @@ pub fn stage_files(
     stage_entries(
         root,
         plan,
+        true,
         contents
             .iter()
             .map(|f| (f.relative.as_path(), f.bytes.as_slice(), f.mode)),
     )
 }
 
+/// Only the cleanup record needs to survive a crash. The installer input
+/// is disposable and cannot be passed to `swap`. Its output goes through
+/// `stage_files` before publication.
+pub(crate) fn installer_input(
+    root: &Root,
+    plan: &PlanWriter<'_>,
+    files: &[StageFile],
+) -> Result<PathBuf, FsOpsError> {
+    stage_entries(
+        root,
+        plan,
+        false,
+        files
+            .iter()
+            .map(|f| (f.relative.as_path(), f.bytes.as_slice(), f.mode)),
+    )
+    .map(|stage| stage.path)
+}
+
 fn stage_entries<'c>(
     root: &Root,
     plan: &PlanWriter<'_>,
+    durable: bool,
     contents: impl Iterator<Item = (&'c Path, &'c [u8], Option<u32>)>,
 ) -> Result<Staged, FsOpsError> {
     root.revalidate()?;
@@ -443,16 +465,20 @@ fn stage_entries<'c>(
             None => root.writer().fsops_write_new_file(&file_path, bytes),
         }
         .fs_err(&file_path)?;
-        root.writer()
-            .fsops_fsync_file(&file_path)
-            .fs_err(&file_path)?;
+        if durable {
+            root.writer()
+                .fsops_fsync_file(&file_path)
+                .fs_err(&file_path)?;
+        }
     }
 
-    created_dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    for dir in &created_dirs {
-        root.writer().fsops_fsync_dir(dir).fs_err(dir)?;
+    if durable {
+        created_dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        for dir in &created_dirs {
+            root.writer().fsops_fsync_dir(dir).fs_err(dir)?;
+        }
+        fsync_up_to_root(root, tmp_path.clone())?;
     }
-    fsync_up_to_root(root, tmp_path.clone())?;
     root.revalidate()?;
     Ok(Staged { path: tmp_path })
 }

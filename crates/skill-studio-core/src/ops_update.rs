@@ -27,14 +27,10 @@
 //!   this reuses `fsops::swap`'s own quarantine convention instead of
 //!   widening the primitive; see the unit's PR body for that deviation.
 //!
-//! `SkillsSh` re-runs `npx skills update <name>` and `Dotagents` re-runs
-//! `npx -y @sentry/dotagents install`, in place over the existing
-//! destination - not staged, for the same reason `ops_install`'s own CLI
-//! methods are not: redirecting the CLI into a temporary home to force a
-//! stage-and-swap would fight its own layout assumptions (see the shared
-//! brief's Correction section, and `ops_install`'s module doc). The journal
-//! row's backup of the destination, taken before this call, is what stands
-//! in for the "old tree" a crash mid-CLI-call would otherwise lose.
+//! `SkillsSh` runs the installer against the backup in a temporary home.
+//! Only the folders the user already had and the installer’s lock row can
+//! reach the live installation, after a second comparison with the backup.
+//! `Dotagents` still installs in place.
 //!
 //! Both tools write the source's files whole, so the manual or automatic
 //! setting a person chose is written into the new files right after
@@ -62,6 +58,8 @@
 //! install deleted, undo refuses until the person moves theirs (`moved_in`).
 //! Agent settings that dotagents merges hooks or MCP servers into are outside
 //! this list of skill, plugin and subagent installs.
+
+mod staged;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -825,15 +823,11 @@ fn validate_cli_request(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreErr
     )
 }
 
-/// `Dotagents`/`SkillsSh`: runs `req.method`'s argv (see
-/// [`update_cli_args_and_cwd`]) through the process-spawner port and checks
-/// the destination still exists afterward. Assumes [`validate_cli_request`]
-/// already ran (`update` calls it before the first write).
+/// Updates the dotagents scope in place.
 fn update_via_cli(
     rt: &Runtime,
     ctx: &OpContext,
     req: &UpdateRequest,
-    from_source: Option<&str>,
     destination: &Path,
 ) -> Result<(), CoreError> {
     let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
@@ -842,30 +836,12 @@ fn update_via_cli(
             "this host build has no process spawner; dotagents/skills.sh updates are not available",
         )
     })?;
-    let (args, cwd) = match from_source {
-        Some(source) if req.method == InstallMethod::SkillsSh => {
-            crate::ops_install_cli::cli_args_and_cwd(
-                req.method,
-                source,
-                std::slice::from_ref(&req.skill),
-                &req.scope,
-                &[],
-                crate::dto::InstallLinkMode::Link,
-            )
-        }
-        _ => update_cli_args_and_cwd(req.method, std::slice::from_ref(&req.skill), &req.scope),
-    };
-    let cwd = cwd
-        .or_else(|| (req.method == InstallMethod::SkillsSh).then(|| rt.scope.home.lexical.clone()));
+    let (args, cwd) =
+        update_cli_args_and_cwd(req.method, std::slice::from_ref(&req.skill), &req.scope);
     let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
-        let command = match (req.method, from_source) {
-            (InstallMethod::Dotagents, _) => "dotagents install",
-            (_, Some(_)) => "skills add",
-            _ => "skills update",
-        };
-        return Err(cli_failure(command, &output));
+        return Err(cli_failure("dotagents install", &output));
     }
     if rt.ports.fs.symlink_metadata(destination).is_err() {
         return Err(
@@ -876,62 +852,12 @@ fn update_via_cli(
     Ok(())
 }
 
-/// The harness skills directories that already hold `<skill>` (as anything,
-/// links included) before the CLI runs.
-fn harness_dirs_holding(rt: &Runtime, scope: &RootScope, skill: &SkillName) -> Vec<PathBuf> {
-    crate::ops::harness_own_skill_roots(rt, scope)
-        .into_iter()
-        .filter(|dir| rt.ports.fs.symlink_metadata(&dir.join(&skill.0)).is_ok())
-        .collect()
-}
-
-/// `npx skills update` links the skill into every harness it knows, not only
-/// the ones that had it. Removes each link that appeared during the update in
-/// a harness folder that did not hold the skill before, so an update never
-/// turns a harness on. A real folder there is not ours to delete: it stays,
-/// with a warning.
-fn remove_links_the_cli_added(
-    rt: &Runtime,
-    guard: &ExclusiveGuard,
-    scope: &RootScope,
-    skill: &SkillName,
-    held_before: &[PathBuf],
-) -> Result<(), CoreError> {
-    let fs = rt.ports.fs.as_ref();
-    for dir in crate::ops::harness_own_skill_roots(rt, scope) {
-        if held_before.contains(&dir) {
-            continue;
-        }
-        let entry = dir.join(&skill.0);
-        let Ok(facts) = fs.symlink_metadata(&entry) else {
-            continue;
-        };
-        if facts.kind == FileKind::Symlink {
-            let scoped = crate::ports::confine(&rt.scope, fs, &entry)?;
-            fs.remove_file(guard, &scoped)
-                .map_err(|e| CoreError::io(&entry, e))?;
-        } else {
-            // The core has no warning channel on `UpdateOutcome`; stderr is
-            // the only place a CLI or desktop log picks this up.
-            #[allow(clippy::print_stderr)]
-            {
-                eprintln!(
-                "warning: skills update added {} in a harness that did not have {}; it is a real folder, so it stays",
-                entry.display(),
-                skill.0
-            );
-            }
-        }
-    }
-    Ok(())
-}
-
 struct UpdatedCopy {
     content_hash: String,
     fingerprint: Option<crate::identity::Fingerprint>,
 }
 
-/// `Copy`: stages `files` under [`ops_install::journal_root`], then swaps it
+/// `Copy`: stages `files` beside the destination, then swaps the folder
 /// into `<universal_root>/<skill>`, quarantining whatever already sat there
 /// - see the module doc for why `QUARANTINE_DIR_NAME`, not the desktop's
 ///   `skills-trash`.
@@ -944,25 +870,6 @@ fn update_copy(
     files: &[crate::dto::InstallFile],
     before_swap: impl FnOnce(&UpdatedCopy) -> Result<(), CoreError>,
 ) -> Result<UpdatedCopy, CoreError> {
-    let fs = rt.ports.fs.clone();
-    ops_install::ensure_journal_root(rt, guard, fs.as_ref())?;
-    let journal_root = ops_install::journal_root(&rt.scope.home.lexical);
-    let journal = FsJournal::new(journal_root, fs.clone());
-
-    let root = Root::open(fs.as_ref(), universal_root.to_path_buf())
-        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(universal_root))?;
-    let plan_id = PlanId(rt.ports.ids.next_event_id().0);
-    let plan = PlanWriter::begin(
-        &journal,
-        guard,
-        plan_id,
-        rt.ports.clock.now(),
-        format!("update {}", skill.0),
-        universal_root.to_path_buf(),
-        Vec::new(),
-    )
-    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
-
     let contents: Vec<fsops::StageFile> = files
         .iter()
         .map(|f| fsops::StageFile {
@@ -971,27 +878,65 @@ fn update_copy(
             mode: f.mode,
         })
         .collect();
-    let staged = fsops::stage_files(&root, &plan, &contents)
-        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(universal_root))?;
-    let hash = crate::ops::skill_content_hash(fs.as_ref(), ctx, staged.path())?;
-    let fingerprint = fingerprint_path(fs.as_ref(), staged.path())?;
-    before_swap(&UpdatedCopy {
-        content_hash: hash.clone(),
-        fingerprint: fingerprint.clone(),
-    })?;
-    let final_name = Path::new(&skill.0);
+    replace_folder(
+        rt,
+        guard,
+        universal_root,
+        Path::new(&skill.0),
+        &contents,
+        |staged| {
+            let fs = rt.ports.fs.as_ref();
+            let updated = UpdatedCopy {
+                content_hash: crate::ops::skill_content_hash(fs, ctx, staged)?,
+                fingerprint: fingerprint_path(fs, staged)?,
+            };
+            before_swap(&updated)?;
+            Ok(updated)
+        },
+    )
+}
+
+/// Exchange exactly the checked folder. The old directory remains in
+/// quarantine and the journal can reverse an interrupted exchange.
+fn replace_folder<T>(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    parent: &Path,
+    name: &Path,
+    contents: &[fsops::StageFile],
+    before_swap: impl FnOnce(&Path) -> Result<T, CoreError>,
+) -> Result<T, CoreError> {
+    let fs = rt.ports.fs.clone();
+    ops_install::ensure_journal_root(rt, guard, fs.as_ref())?;
+    let journal_root = ops_install::journal_root(&rt.scope.home.lexical);
+    let journal = FsJournal::new(journal_root, fs.clone());
+
+    let root = Root::open(fs.as_ref(), parent.to_path_buf())
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
+    let plan_id = PlanId(rt.ports.ids.next_event_id().0);
+    let plan = PlanWriter::begin(
+        &journal,
+        guard,
+        plan_id,
+        rt.ports.clock.now(),
+        format!("update {}", name.display()),
+        parent.to_path_buf(),
+        Vec::new(),
+    )
+    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
+
+    let staged = fsops::stage_files(&root, &plan, contents)
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
+    let result = before_swap(staged.path())?;
     // Same directory the doctor prune and check sweep, not a
     // update-specific name: a quarantine folder the prune never sees would
     // grow unbounded.
     let quarantine_dir = Path::new(crate::doctor::QUARANTINE_DIR_NAME);
-    fsops::swap(&root, &plan, final_name, &staged, quarantine_dir)
-        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(universal_root))?;
+    fsops::swap(&root, &plan, name, &staged, quarantine_dir)
+        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(parent))?;
     plan.finish(PlanStatus::Done)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
-    Ok(UpdatedCopy {
-        content_hash: hash,
-        fingerprint,
-    })
+    Ok(result)
 }
 
 /// `Copy` only: both registry documents `write_copy_registry` will later
@@ -1107,21 +1052,21 @@ fn write_copy_registry(
 /// `Failed`, matching `ops_install`'s F9. `copy_registry` is `Some` only for
 /// `Copy` - `update` reads it before the first write (U4) and hands it here
 /// to be written back once the swap has landed.
-#[allow(clippy::too_many_arguments)]
 fn update_write(
     rt: &Runtime,
     ctx: &OpContext,
     session: &mut MutationSession,
-    id: &EventId,
     req: &UpdateRequest,
     from_source: Option<&str>,
-    universal_root: &Path,
-    destination: &Path,
-    copy_registry: Option<CopyRegistryRead>,
-    dotagents: Option<&DotagentsPlan>,
-    others: &InstallPaths,
-    settings: &SettingsBeforeUpdate,
+    prepared: &mut PreparedUpdate,
 ) -> Result<(), CoreError> {
+    let id = &prepared.id;
+    let destination = prepared.destination.as_path();
+    let universal_root = prepared.universal_root.as_path();
+    let dotagents = prepared.dotagents.as_ref();
+    let others = &prepared.others;
+    let settings = &prepared.settings;
+    let copy_registry = prepared.copy_registry.take();
     let fs = rt.ports.fs.as_ref();
     // The folders are listed and compared once more at the last moment
     // before they are replaced: the backup took time, and it does not hold
@@ -1153,7 +1098,11 @@ fn update_write(
             })?;
             write_copy_registry(session, id, rt, req, destination, read, updated)
         }
-        InstallMethod::Dotagents | InstallMethod::SkillsSh => {
+        InstallMethod::SkillsSh => {
+            refuse_changed()?;
+            staged::run(rt, ctx, session, &mut [(req, prepared)], from_source)?.remove(0)
+        }
+        InstallMethod::Dotagents => {
             refuse_changed()?;
             if let Some(plan) = dotagents {
                 // The install reads these files again. If they changed, it
@@ -1178,20 +1127,7 @@ fn update_write(
                         .map_err(|e| CoreError::io(&plan.config, e))?;
                 }
             }
-            let held_before = harness_dirs_holding(rt, &req.scope, &req.skill);
-            let refreshed = update_via_cli(rt, ctx, req, from_source, destination);
-            // Also after a failed run: it can add links before it fails.
-            let refreshed = if req.method == InstallMethod::SkillsSh {
-                refreshed.and(remove_links_the_cli_added(
-                    rt,
-                    &session.guard,
-                    &req.scope,
-                    &req.skill,
-                    &held_before,
-                ))
-            } else {
-                refreshed
-            };
+            let refreshed = update_via_cli(rt, ctx, req, destination);
             // Install can recreate a folder even when a later dependency fails.
             let refreshed = if let Some(plan) = dotagents {
                 remove_recreated_shared_folders(rt, session, &plan.folders_to_keep_absent)
@@ -1559,20 +1495,7 @@ fn update_body(
 
     let step_start = clock.monotonic();
     let mut prepared = prepare_update(rt, &mut session, req, from_source, on_stage)?;
-    let written = update_write(
-        rt,
-        ctx,
-        &mut session,
-        &prepared.id,
-        req,
-        from_source,
-        &prepared.universal_root,
-        &prepared.destination,
-        prepared.copy_registry.take(),
-        prepared.dotagents.as_ref(),
-        &prepared.others,
-        &prepared.settings,
-    );
+    let written = update_write(rt, ctx, &mut session, req, from_source, &mut prepared);
     if written.is_ok() {
         on_stage(UpdateStage::ToolReturned);
     }
@@ -1592,6 +1515,9 @@ fn update_body(
 /// What [`prepare_update`] read and recorded for one skill before its
 /// first write.
 struct PreparedUpdate {
+    manifest: crate::events::BackupManifest,
+    /// Number of skills.sh folders handed to the journal for exchange, in backup order.
+    published: usize,
     id: EventId,
     universal_root: PathBuf,
     destination: PathBuf,
@@ -1716,13 +1642,6 @@ fn prepare_update(
         may_move = own_skills_dotagents_may_move(rt, &req.scope, plan, &universal_root);
     }
     let mut replaced = replaced_folders(rt, req, &destination, &others);
-    // The CLI deletes these; an undo puts back each one that is gone.
-    let links = if req.method == InstallMethod::SkillsSh {
-        let name = crate::ops_remove::cli_sanitize_name(&req.skill.0);
-        crate::ops_remove::cli_shared_links(&rt.scope, fs, &req.scope, &name, &destination, &[])?
-    } else {
-        Vec::new()
-    };
     // Before the backup row, so a refusal writes nothing.
     refuse_changed_folders(rt, req, &replaced, &others)?;
     let lock_row = lock_undo.as_ref().and_then(|lock| lock.previous.as_ref());
@@ -1746,12 +1665,7 @@ fn prepare_update(
         .entries
         .first()
         .and_then(|e| e.fingerprint.as_ref());
-    let mut inverse = crate::events::restore_backup_inverse_with_links(
-        &destination,
-        pre_fingerprint,
-        None,
-        &links,
-    );
+    let mut inverse = crate::events::restore_backup_inverse(&destination, pre_fingerprint, None);
     if let Some(lock) = &lock_undo {
         inverse["lock_row_undo"] = serde_json::json!(lock);
     }
@@ -1805,9 +1719,11 @@ fn prepare_update(
         settings,
         backed_up: manifest
             .entries
-            .into_iter()
-            .map(|entry| (entry.original, entry.fingerprint))
+            .iter()
+            .map(|entry| (entry.original.clone(), entry.fingerprint.clone()))
             .collect(),
+        manifest,
+        published: 0,
     })
 }
 
@@ -1881,11 +1797,12 @@ fn finish_update(
 ) -> Result<UpdateOutcome, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let PreparedUpdate {
+        published,
         id,
         universal_root,
         destination,
         tree_hash_before,
-        mut lock_undo,
+        lock_undo,
         backup_targets,
         folders_before,
         may_move,
@@ -1922,11 +1839,15 @@ fn finish_update(
     let failed = match written {
         Ok(()) => None,
         Err(e) => {
-            // A stale proposal stops before the write: the change is the user's.
-            let replaced = e.code != ErrorCode::StaleProposal
-                && backed_up.iter().any(|(path, before)| {
-                    fingerprint_path(fs, path).is_ok_and(|now| now != *before)
-                });
+            // A failed download or refusal cannot have written a live file.
+            // Any edits since the backup are the user's, never ours to undo.
+            let staged_only = req.method == InstallMethod::SkillsSh && published == 0;
+            let replaced = published > 0
+                || !staged_only
+                    && e.code != ErrorCode::StaleProposal
+                    && backed_up.iter().any(|(path, before)| {
+                        fingerprint_path(fs, path).is_ok_and(|now| now != *before)
+                    });
             if !replaced {
                 let same_contents = backed_up.iter().all(|(path, before)| {
                     fingerprint_path(fs, path).is_ok_and(|now| now == *before)
@@ -1935,7 +1856,7 @@ fn finish_update(
                     crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)
                         .is_ok_and(|row| row == lock.previous)
                 });
-                if same_contents && same_lock_row && files_before.are_unchanged(fs) {
+                if staged_only || same_contents && same_lock_row && files_before.are_unchanged(fs) {
                     let _ = session.store.patch_payload(
                         &session.guard,
                         &id,
@@ -2007,6 +1928,15 @@ fn finish_update(
             );
         }
     } else if let agent_copies @ [_, ..] = &backup_targets[1..] {
+        // If a later copy changed between exchanges, Undo must never
+        // replace it with its older backup.
+        if published > 0 && published < backup_targets.len() {
+            session.store.patch_inverse(
+                &session.guard,
+                &id,
+                serde_json::json!({"restore_paths":&backup_targets[..published]}),
+            )?;
+        }
         let after: Vec<_> = agent_copies
             .iter()
             .map(|path| (path.clone(), fingerprint_path(fs, path)))
@@ -2023,10 +1953,11 @@ fn finish_update(
     } else {
         fingerprint_path(fs, &destination)
     };
+    // Record the row we published. Reading it afresh here would attribute
+    // a concurrent edit to the update and let Undo erase it.
     let lock_result = lock_undo
-        .as_mut()
+        .as_ref()
         .map(|lock| {
-            lock.expected = crate::lock_file::read_lock_entry_value(fs, &lock.path, &lock.skill)?;
             session.store.patch_inverse(
                 &session.guard,
                 &id,
@@ -2684,22 +2615,19 @@ fn update_skills_sh_group(
     let step_start = clock.monotonic();
     let mut results: Vec<Option<Result<UpdateOutcome, CoreError>>> =
         batch.iter().map(|_| None).collect();
-    let mut prepared: Vec<(usize, PreparedUpdate, Vec<PathBuf>)> = Vec::new();
+    let mut prepared: Vec<(usize, PreparedUpdate)> = Vec::new();
     for (index, req) in batch.iter().enumerate() {
         let ready = refuse_parked(rt, req)
             .and_then(|()| prepare_update(rt, &mut session, req, None, &mut |_| {}));
         match ready {
-            Ok(ready) => {
-                let held_before = harness_dirs_holding(rt, &req.scope, &req.skill);
-                prepared.push((index, ready, held_before));
-            }
+            Ok(ready) => prepared.push((index, ready)),
             Err(e) => results[index] = Some(Err(e)),
         }
     }
     // Again right before the one CLI call: preparing the later skills took
     // time, and a skill's backup does not hold an edit saved since.
     let mut ready = Vec::with_capacity(prepared.len());
-    for (index, prepared_skill, held_before) in prepared {
+    for (index, prepared_skill) in prepared {
         let listed_now = replaced_folders(
             rt,
             batch[index],
@@ -2707,7 +2635,7 @@ fn update_skills_sh_group(
             &prepared_skill.others,
         );
         match refuse_changed_folders(rt, batch[index], &listed_now, &prepared_skill.others) {
-            Ok(()) => ready.push((index, prepared_skill, held_before)),
+            Ok(()) => ready.push((index, prepared_skill)),
             Err(changed) => {
                 results[index] = Some(finish_update(
                     rt,
@@ -2719,41 +2647,19 @@ fn update_skills_sh_group(
             }
         }
     }
-    let prepared = ready;
-    if !prepared.is_empty() {
-        let skills: Vec<SkillName> = prepared
-            .iter()
-            .map(|(index, _, _)| batch[*index].skill.clone())
+    if !ready.is_empty() {
+        let mut items: Vec<_> = ready
+            .iter_mut()
+            .map(|(index, p)| (batch[*index], p))
             .collect();
-        let called = run_skills_update(rt, ctx, &skills, &batch[0].scope);
-        let kept: Vec<_> = prepared
-            .iter()
-            .map(|(_, ready, _)| ready.settings.keep(rt, ctx, &session))
-            .collect();
-        if called.is_ok() {
-            for (index, _, _) in &prepared {
-                on_tool_returned(batch[*index]);
-            }
-        }
-        for ((index, ready, held_before), kept) in prepared.into_iter().zip(kept) {
+        let writes = staged::run(rt, ctx, &session, &mut items, None)
+            .unwrap_or_else(|e| items.iter().map(|_| Err(e.for_each_item())).collect());
+        for ((index, prepared), result) in ready.into_iter().zip(writes) {
             let req = batch[index];
-            // Also after a failed run: it can add links before it fails.
-            let cleaned = remove_links_the_cli_added(
-                rt,
-                &session.guard,
-                &req.scope,
-                &req.skill,
-                &held_before,
-            );
-            let written = match &called {
-                Err(e) => Err(e.for_each_item()),
-                Ok(()) if rt.ports.fs.symlink_metadata(&ready.destination).is_err() => Err(
-                    CoreError::new(ErrorCode::Io, "the CLI removed the expected destination")
-                        .at(&ready.destination),
-                ),
-                Ok(()) => cleaned.and(kept),
-            };
-            results[index] = Some(finish_update(rt, &mut session, req, ready, written));
+            if result.is_ok() {
+                on_tool_returned(req);
+            }
+            results[index] = Some(finish_update(rt, &mut session, req, prepared, result));
         }
     }
     session.finish(rt, ctx);
@@ -2775,31 +2681,6 @@ fn update_skills_sh_group(
             })
         })
         .collect())
-}
-
-/// `npx skills update <skills>... --global|--project` once, with the
-/// project as cwd for a project scope and the home otherwise, as
-/// [`update_via_cli`] runs it for one skill.
-fn run_skills_update(
-    rt: &Runtime,
-    ctx: &OpContext,
-    skills: &[SkillName],
-    scope: &RootScope,
-) -> Result<(), CoreError> {
-    let spawner = rt.ports.spawner.as_ref().ok_or_else(|| {
-        CoreError::new(
-            ErrorCode::Unsupported,
-            "this host build has no process spawner; dotagents/skills.sh updates are not available",
-        )
-    })?;
-    let (args, cwd) = update_cli_args_and_cwd(InstallMethod::SkillsSh, skills, scope);
-    let cwd = cwd.or_else(|| Some(rt.scope.home.lexical.clone()));
-    let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
-    let output = spawner.run(&spec, ctx.cancel.as_ref())?;
-    if output.timed_out || output.status != Some(0) {
-        return Err(cli_failure("skills update", &output));
-    }
-    Ok(())
 }
 
 fn update_all_body(

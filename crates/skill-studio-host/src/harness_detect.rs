@@ -162,7 +162,31 @@ impl RealProcessSpawner {
     }
 
     fn isolate_environment(&self, command: &mut Command) {
+        let requested = command
+            .get_envs()
+            .find(|(key, _)| *key == "HOME")
+            .and_then(|(_, value)| value)
+            .map(PathBuf::from);
         let Some(home) = &self.isolated_home else {
+            // A staged install still uses the user's existing package cache
+            // and Git configuration, including private repository access.
+            if let Some(home) = std::env::var_os("HOME").map(PathBuf::from).filter(|home| {
+                requested
+                    .as_ref()
+                    .is_some_and(|path| path.starts_with(home.join(".agents/skill-studio-journal")))
+            }) {
+                for (name, relative) in [
+                    ("npm_config_cache", ".npm"),
+                    ("npm_config_userconfig", ".npmrc"),
+                    ("GIT_CONFIG_GLOBAL", ".gitconfig"),
+                ] {
+                    if std::env::var_os(name).is_none()
+                        && std::env::var_os(name.to_ascii_uppercase()).is_none()
+                    {
+                        command.env(name, home.join(relative));
+                    }
+                }
+            }
             return;
         };
         // The caller's npm and git settings point outside `home`. What the spec
@@ -195,7 +219,13 @@ impl RealProcessSpawner {
                 .env(format!("NPM_CONFIG_{}", name.to_ascii_uppercase()), path);
         }
         command
-            .env("HOME", home)
+            .env(
+                "HOME",
+                requested
+                    .as_ref()
+                    .filter(|path| path.starts_with(home.join(".agents/skill-studio-journal")))
+                    .unwrap_or(home),
+            )
             .env("GIT_CONFIG_GLOBAL", home.join(".gitconfig"))
             .env("GIT_CONFIG_NOSYSTEM", "1");
     }
