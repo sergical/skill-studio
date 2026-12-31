@@ -487,28 +487,49 @@ fn required_path(raw: &str) -> Option<&str> {
     let line = raw.trim_start_matches(|c: char| {
         c.is_whitespace() || c.is_ascii_digit() || "-.*)".contains(c)
     });
-    let (verb, arg) = line.split_once(char::is_whitespace)?;
-    if !["read", "open", "load", "run", "execute", "source", "cat"]
-        .iter()
-        .any(|v| verb.eq_ignore_ascii_case(v))
+    let (verb, arg) = line
+        .trim_start_matches('`')
+        .split_once(char::is_whitespace)?;
+    let command = verb.eq_ignore_ascii_case("run") || verb.eq_ignore_ascii_case("execute");
+    if !command
+        && !["read", "open", "load", "source", "cat"]
+            .iter()
+            .any(|v| verb.eq_ignore_ascii_case(v))
     {
         return None;
     }
     let arg = arg.trim_start();
-    let path = match arg.chars().next()? {
-        quote @ ('`' | '"' | '\'') => arg[1..].split_once(quote)?.0,
-        _ => arg
-            .split_whitespace()
-            .next()?
-            .trim_end_matches(['.', ',', ';']),
-    };
     let lower = arg.to_ascii_lowercase();
-    if path.contains(['$', '<', '>', '{', '}', '*', '?'])
-        || OPTIONAL.iter().any(|word| lower.contains(word))
-    {
+    if OPTIONAL.iter().any(|word| lower.contains(word)) {
         return None;
     }
-    Some(path)
+    let (arg, quoted) = match arg.chars().next()? {
+        quote @ ('`' | '"' | '\'') => (arg[1..].split_once(quote)?.0, true),
+        _ => (arg.split('`').next()?, false),
+    };
+    // In "Run `python3 /Users/.../report.py`" the interpreter precedes
+    // the path. Only inspect arguments of an explicit command.
+    let path = if command {
+        arg.split_whitespace()
+            .map(|word| {
+                word.trim_end_matches(['.', ',', ';'])
+                    .trim_matches(['"', '\''])
+            })
+            .find(|word| {
+                word.starts_with("/Users/")
+                    || word.starts_with("/home/")
+                    || word.starts_with("~/.agents/")
+                    || word.as_bytes().get(1) == Some(&b':')
+                    || word.contains("/.agents/skills/")
+            })?
+    } else if quoted {
+        arg
+    } else {
+        arg.split_whitespace()
+            .next()?
+            .trim_end_matches(['.', ',', ';'])
+    };
+    (!path.contains(['$', '<', '>', '{', '}', '*', '?'])).then_some(path)
 }
 
 fn foreign_path(path: &str) -> bool {
@@ -533,8 +554,18 @@ fn foreign_path(path: &str) -> bool {
     };
     !file.is_empty()
         && !matches!(
-            user,
-            "" | "." | ".." | "user" | "username" | "name" | "alice" | "example" | "yourname"
+            user.to_ascii_lowercase().as_str(),
+            "" | "."
+                | ".."
+                | "..."
+                | "user"
+                | "username"
+                | "name"
+                | "alice"
+                | "example"
+                | "yourname"
+                | "me"
+                | "you"
         )
 }
 

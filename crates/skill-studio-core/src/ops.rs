@@ -1265,10 +1265,13 @@ fn scan_inventory(
         op_steps.push(crate::timing::step(clock, "missing_skills", step_start));
     }
     // A literal ~/.agents/skills/... path needs the shared folder even
-    // when an agent has a private copy. Never probe a path from skill text.
+    // when an agent has a private copy. Respect deliberate parking as for
+    // other skill references. Never probe a path from skill text.
     shared_targets.retain(|name| {
-        let shared =
-            |root: &RootRef| root.kind == RootKind::Universal && root.scope == RootScope::Global;
+        let shared = |root: &RootRef| {
+            matches!(root.kind, RootKind::Universal | RootKind::Parked)
+                && root.scope == RootScope::Global
+        };
         completeness == Completeness::Complete
             && !skipped_folders
                 .get(name)
