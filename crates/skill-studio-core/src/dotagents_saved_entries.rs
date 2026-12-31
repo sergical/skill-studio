@@ -296,6 +296,21 @@ impl Replacement {
 }
 
 impl SavedEntries {
+    /// A failed reattachment may have written only the declaration.
+    /// Reuse Undo's guarded merge for just the rows already published.
+    pub fn undo_published(&self, rt: &Runtime, count: usize) -> Result<(), CoreError> {
+        if count == 0 {
+            return Ok(());
+        }
+        let mut published = self.clone();
+        published.files.truncate(count);
+        let inverse = serde_json::json!({"dotagents_saved_entries": published});
+        for write in prepare(rt.ports.fs.as_ref(), &rt.scope, &inverse, false)?.replacements {
+            write.write(rt)?;
+        }
+        Ok(())
+    }
+
     pub fn for_update(
         rt: &Runtime,
         dir: &Path,

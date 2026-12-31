@@ -358,7 +358,7 @@ fn update_copy(
 
 /// Exchange exactly the checked folder. The old directory remains in
 /// quarantine and the journal can reverse an interrupted exchange.
-fn replace_folder<T>(
+pub(crate) fn replace_folder<T>(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     parent: &Path,

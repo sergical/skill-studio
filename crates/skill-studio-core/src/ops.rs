@@ -7883,7 +7883,14 @@ fn restore_event_body(
         .as_ref()
         .map(crate::ops_fork::ForkOwnerUndo::mirror);
     let pinned_commit = fork_owner.as_mut().map_or(Ok(None), |owner| {
-        owner.prepare_restore(rt, ctx, &target.skill, &mut live, &restore_backup_targets)
+        owner.prepare_restore(
+            rt,
+            ctx,
+            &target.skill,
+            &session.guard,
+            &mut live,
+            &restore_backup_targets,
+        )
     })?;
     let manifest =
         session
@@ -8129,12 +8136,20 @@ fn restore_event_body(
         )?;
     }
 
-    let ownership_result = fork_owner
+    let staged_owner = fork_owner
         .as_ref()
+        .is_some_and(crate::ops_fork::ForkOwnerUndo::staged);
+    let ownership_result = fork_owner
+        .as_mut()
         .map_or(Ok(()), |owner| owner.apply(rt, ctx, &target.skill));
     // An install tool can replace or delete the folder before it reports failure.
     // The archival bytes and agent links must survive that call as well.
     let content_result = (|| {
+        if staged_owner {
+            if let Err(error) = &ownership_result {
+                return Err(error.for_each_item());
+            }
+        }
         if invocation_files {
             if original_content.is_some() {
                 prepare_invocation_parent(rt, &path)?;
@@ -8254,7 +8269,15 @@ fn restore_event_body(
         }
         ownership_result
     });
-    if let Err(err) = mutation_result {
+    if let Err(mut err) = mutation_result {
+        if let Some(owner) = &fork_owner {
+            if let Err(rollback) = owner.rollback_entries(rt) {
+                err = err.with_detail(format!(
+                    "Could not restore dotagents ownership: {}",
+                    rollback.text()
+                ));
+            }
+        }
         // A failed write can have moved files. Keep the backup and release
         // the claim so the user can retry with force.
         let _ = session

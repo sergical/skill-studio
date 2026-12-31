@@ -12,6 +12,7 @@ use crate::identity::{
     BackingRelationship, DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillName,
 };
 use crate::ops::Operation;
+use crate::ops_install::dotagents::{self, Selection, StagedAdd};
 use crate::ports::CancelToken;
 use crate::ports::{
     ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession, OpContext, ProcessSpec,
@@ -747,27 +748,33 @@ fn fork_links(
     Ok(links)
 }
 
+fn link_missing(rt: &Runtime, path: &Path, target: &Path) -> Result<bool, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    match fs.symlink_metadata(path) {
+        Ok(facts)
+            if facts.kind == FileKind::Symlink
+                && fs.read_link(path).ok().as_deref() == Some(target) =>
+        {
+            Ok(false)
+        }
+        Ok(_) => Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "The agent link changed while switching skill ownership",
+        )
+        .at(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(CoreError::io(path, error)),
+    }
+}
+
 fn restore_links(
     rt: &Runtime,
     guard: &crate::ports::ExclusiveGuard,
     links: &[(PathBuf, PathBuf)],
 ) -> Result<(), CoreError> {
     for (path, target) in links {
-        match rt.ports.fs.symlink_metadata(path) {
-            Ok(facts)
-                if facts.kind == FileKind::Symlink
-                    && rt.ports.fs.read_link(path).ok().as_ref() == Some(target) => {}
-            Ok(_) => {
-                return Err(CoreError::new(
-                    ErrorCode::DriftConflict,
-                    "The agent link changed while detaching the skill",
-                )
-                .at(path))
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                ops::recreate_link(rt, guard, path, target)?;
-            }
-            Err(error) => return Err(CoreError::io(path, error)),
+        if link_missing(rt, path, target)? {
+            ops::recreate_link(rt, guard, path, target)?;
         }
     }
     Ok(())
@@ -880,6 +887,58 @@ impl ForkRecord {
         Ok(true)
     }
 
+    fn stage_owner(
+        &self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        guard: &ExclusiveGuard,
+        skill: &SkillName,
+        links: &[(PathBuf, PathBuf)],
+    ) -> Result<Option<StagedAdd>, CoreError> {
+        if self.linked
+            || self.origin_tool != OriginTool::Dotagents
+            || !self.needs_owner_change(rt, &skill.0, true, links)?
+        {
+            return Ok(None);
+        }
+        let source = &self.origin_source;
+        if source.starts_with('-')
+            || source.is_empty()
+            || dotagents_ledger::is_local_path_source(source)
+        {
+            return Err(unsupported("The fork has no valid repository source"));
+        }
+        crate::install_tools::require_node(rt)?;
+        let initial = crate::dotagents_saved_entries::AddPlan::read(
+            rt,
+            &rt.scope.home.lexical.join(".agents"),
+            false,
+            &skill.0,
+        )?;
+        let stage = dotagents::stage(
+            rt,
+            ctx,
+            guard,
+            Selection {
+                scope: &RootScope::Global,
+                skill,
+                source,
+                destination: &self.skill_dir,
+                reference: self.declared_ref.as_deref(),
+            },
+            &initial,
+        )?;
+        if !self.needs_owner_change(rt, &skill.0, true, links)? {
+            return Err(unsupported(
+                "The skill already changed owners during reinstall.",
+            ));
+        }
+        for (path, target) in links {
+            link_missing(rt, path, target)?;
+        }
+        Ok(Some(stage))
+    }
+
     fn set_owner(
         &self,
         rt: &Runtime,
@@ -901,33 +960,27 @@ impl ForkRecord {
                     "The fork has no valid install source",
                 ));
             }
+            if self.origin_tool == OriginTool::Dotagents {
+                return Err(unsupported(
+                    "Restoring dotagents ownership requires a staged install",
+                ));
+            }
             let mut source = self.origin_source.clone();
-            if self.origin_tool == OriginTool::SkillsSh {
-                if let Some(reference) = &self.declared_ref {
-                    if !source.contains('#') {
-                        source.push('#');
-                        source.push_str(reference);
-                    }
+            if let Some(reference) = &self.declared_ref {
+                if !source.contains('#') {
+                    source.push('#');
+                    source.push_str(reference);
                 }
             }
-            let method = match self.origin_tool {
-                OriginTool::SkillsSh => crate::dto::InstallMethod::SkillsSh,
-                OriginTool::Dotagents => crate::dto::InstallMethod::Dotagents,
-            };
-            let (mut args, _) = crate::ops_install_cli::cli_args_and_cwd(
-                method,
+            crate::ops_install_cli::cli_args_and_cwd(
+                crate::dto::InstallMethod::SkillsSh,
                 &source,
                 &[SkillName(name.into())],
                 &RootScope::Global,
                 &[],
                 crate::dto::InstallLinkMode::Link,
-            );
-            if self.origin_tool == OriginTool::Dotagents {
-                if let Some(reference) = &self.declared_ref {
-                    args.extend(["--ref".to_owned(), reference.clone()]);
-                }
-            }
-            args
+            )
+            .0
         } else {
             ops_remove::remove_cli_args_and_cwd(owner_kind, &[name], &RootScope::Global, home).0
         };
@@ -995,6 +1048,8 @@ impl ForkRecord {
 
 #[derive(Serialize, Deserialize)]
 pub(crate) struct ForkOwnerUndo {
+    #[serde(skip)]
+    staged: Option<StagedAdd>,
     restore_managed: bool,
     #[serde(default)]
     base_tree: Option<String>,
@@ -1024,6 +1079,7 @@ impl ForkOwnerUndo {
         rt: &Runtime,
         ctx: &OpContext,
         skill: &SkillName,
+        guard: &ExclusiveGuard,
         live: &mut ops::LivePaths<'_>,
         targets: &[PathBuf],
     ) -> Result<Option<String>, CoreError> {
@@ -1037,12 +1093,23 @@ impl ForkOwnerUndo {
         crate::reported_sources::refuse_reported(Some(&record.origin_source), false)?;
         let mut pinned = None;
         let reference = record.declared_ref.as_deref().unwrap_or("HEAD");
+        // Even forced Restore must keep a save made during Git or the installer.
+        for path in targets {
+            live.hex(path)?;
+        }
+        let mut unchanged = || {
+            let mut current = ops::LivePaths::new(rt);
+            for path in targets {
+                if current.hex(path)? != live.hex(path)? {
+                    return Err(CoreError::restore_conflict(
+                        "The skill file changed during Undo. Review the latest edit before retrying.",
+                    ).at(path));
+                }
+            }
+            Ok(())
+        };
         if reference != record.base_commit {
             crate::reported_sources::refuse_reported(Some(&record.repo), false)?;
-            // A save during the Git wait must survive even a forced Restore.
-            for path in targets {
-                live.hex(path)?;
-            }
             // The ref may have moved because a sibling skill changed.
             let spawner = rt
                 .ports
@@ -1102,24 +1169,34 @@ impl ForkOwnerUndo {
                     record.declared_ref.clone_from(&pinned);
                 }
             }
-            let mut current = ops::LivePaths::new(rt);
-            for path in targets {
-                if current.hex(path)? != live.hex(path)? {
-                    return Err(CoreError::restore_conflict(
-                        "The skill file changed during Undo. Review the latest edit before retrying.",
-                    )
-                    .at(path));
-                }
-            }
+            unchanged()?;
+        }
+        if record.origin_tool == OriginTool::Dotagents {
+            self.staged = record.stage_owner(rt, ctx, guard, skill, &self.links)?;
+            unchanged()?;
         }
         Ok(pinned)
     }
+    pub(crate) fn staged(&self) -> bool {
+        self.staged.is_some()
+    }
+
+    pub(crate) fn rollback_entries(&self, rt: &Runtime) -> Result<(), CoreError> {
+        self.staged
+            .as_ref()
+            .map_or(Ok(()), |stage| stage.rollback_entries(rt))
+    }
+
     pub(crate) fn apply(
-        &self,
+        &mut self,
         rt: &Runtime,
         ctx: &OpContext,
         skill: &SkillName,
     ) -> Result<(), CoreError> {
+        if let Some(stage) = &mut self.staged {
+            // Undo restores the archived folder, including local edits.
+            return stage.publish_entries(rt);
+        }
         self.record
             .set_owner(rt, ctx, &skill.0, self.restore_managed, &self.links)
     }
@@ -2140,20 +2217,6 @@ fn reinstall_fork(
     }
     let fs = rt.ports.fs.as_ref();
     let name = &req.skill.0;
-    let id = rt.ports.ids.next_event_id();
-    let manifest = session.store.backup_paths(
-        &session.guard,
-        &id,
-        &[target.live.clone(), target.base.clone()],
-    )?;
-    let saved = manifest
-        .entries
-        .iter()
-        .find(|entry| entry.original == target.live && entry.fingerprint.is_some())
-        .ok_or_else(|| unsupported("Could not back up the local fork"))?;
-    let live_files = session
-        .store
-        .read_backup_files(&manifest.backup_dir, &saved.relative)?;
     let skill = session
         .fresh
         .skills
@@ -2167,6 +2230,31 @@ fn reinstall_fork(
     } else {
         fork_links(rt, skill, &target.live, owner)?
     };
+    let before = crate::events::fingerprint_path(fs, &target.live)?;
+    let mut staged = target
+        .record
+        .stage_owner(rt, ctx, &session.guard, &req.skill, &links)?;
+    let id = rt.ports.ids.next_event_id();
+    let manifest = session.store.backup_paths(
+        &session.guard,
+        &id,
+        &[target.live.clone(), target.base.clone()],
+    )?;
+    let saved = manifest
+        .entries
+        .iter()
+        .find(|entry| entry.original == target.live && entry.fingerprint.is_some())
+        .ok_or_else(|| unsupported("Could not back up the local fork"))?;
+    if before != saved.fingerprint {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "The fork changed while preparing the reinstall. Retry Un-fork.",
+        ));
+    }
+    let live_files = session
+        .store
+        .read_backup_files(&manifest.backup_dir, &saved.relative)?;
+    let mut published = None;
     let mut inverse =
         crate::events::restore_backup_inverse(&target.live, saved.fingerprint.as_ref(), None);
     let registry = ops_install::guarded_registry_undo(
@@ -2218,8 +2306,36 @@ fn reinstall_fork(
                 .map_err(|e| CoreError::io(&target.base, e))?;
             moved_base = true;
         }
-        attempted_owner = true;
-        target.record.set_owner(rt, ctx, name, true, &links)?;
+        if let Some(stage) = &mut staged {
+            stage.publish_entries(rt)?;
+            let parent = target
+                .live
+                .parent()
+                .ok_or_else(|| unsupported("Missing skill root"))?;
+            crate::ops_update::replace_folder(
+                rt,
+                &session.guard,
+                parent,
+                Path::new(name),
+                &stage.files,
+                Path::new(crate::doctor::QUARANTINE_DIR_NAME),
+                |folder, _| {
+                    published = crate::events::fingerprint_path(fs, folder)?;
+                    if published.is_none()
+                        || crate::events::fingerprint_path(fs, &target.live)? != saved.fingerprint
+                    {
+                        return Err(CoreError::new(
+                            ErrorCode::DriftConflict,
+                            "The fork changed during reinstall. Retry Un-fork.",
+                        ));
+                    }
+                    Ok(())
+                },
+            )?;
+        } else {
+            attempted_owner = true;
+            target.record.set_owner(rt, ctx, name, true, &links)?;
+        }
         if linked {
             let mut kept = live_files.clone();
             kept.retain(|file| file.relative != Path::new(fork_note::FORK_NOTE));
@@ -2248,7 +2364,28 @@ fn reinstall_fork(
         Ok(post) => post,
         Err(error) => {
             let mut recovery = Vec::new();
-            if attempted_owner {
+            if let Some(stage) = &staged {
+                if let Err(e) = stage.rollback_entries(rt) {
+                    recovery.push(e.text());
+                }
+                if let Some(expected) = published {
+                    match crate::events::fingerprint_path(fs, &target.live) {
+                        Ok(Some(now)) if now == expected => {
+                            if let Err(e) = ops::restore_write_dir(
+                                rt,
+                                &session.guard,
+                                &target.live,
+                                &live_files,
+                            ) {
+                                recovery.push(e.text());
+                            }
+                        }
+                        Ok(now) if now == saved.fingerprint => {}
+                        _ => recovery
+                            .push("The folder changed. Its newer contents were kept.".to_owned()),
+                    }
+                }
+            } else if attempted_owner {
                 if let Err(e) = target.record.set_owner(rt, ctx, name, false, &links) {
                     recovery.push(e.text());
                 }
