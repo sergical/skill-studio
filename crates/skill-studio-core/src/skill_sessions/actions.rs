@@ -312,7 +312,7 @@ fn script_tool(input: &str) -> Option<Tool> {
     });
     let capture = CALL.captures(input)?;
     let args = &input[capture.get(0)?.end()..];
-    if args.contains("tools.") {
+    if args.contains("await tools.") {
         return None;
     }
     if &capture[1] == "mcp__t3_code__pull_request_create" {
@@ -334,11 +334,27 @@ fn script_tool(input: &str) -> Option<Tool> {
 }
 
 fn gh_create(command: &str) -> bool {
-    // A here-document is input, so never search its body for commands.
+    // Keep checking the command after a here-document. A fallback such
+    // as `|| gh pr view` can print an existing URL and exit successfully.
     let command = command.trim();
-    let command = match command.split_once('\n') {
-        Some((first, _)) if first.contains("<<") => first,
-        _ => command,
+    let mut lines = command.lines();
+    let first = lines.next().unwrap_or_default();
+    let command = if let Some((_, delimiter)) = first.split_once("<<") {
+        let marker = delimiter.trim().trim_matches(['\'', '"']);
+        if marker.is_empty() || !lines.any(|line| line == marker) {
+            return false;
+        }
+        if first.contains("$(cat")
+            && !matches!(lines.next().map(str::trim), Some(")\"" | ")\" 2>&1"))
+        {
+            return false;
+        }
+        if lines.next().is_some() {
+            return false;
+        }
+        first
+    } else {
+        command
     };
     let command = command.strip_suffix("2>&1").unwrap_or(command);
     let segments = shell_segments(command);
@@ -359,7 +375,13 @@ fn gh_create(command: &str) -> bool {
         };
         rest = next;
     }
-    let mut words = last.split_ascii_whitespace();
+    // The title or body can describe a flag without setting it.
+    #[allow(clippy::expect_used)]
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"'[^']*'|"(?:\\.|[^"\\])*""#).expect("fixed shell quote pattern")
+    });
+    let unquoted = QUOTED.replace_all(last, "_");
+    let mut words = unquoted.split_ascii_whitespace();
     words.next().and_then(|s| s.rsplit('/').next()) == Some("gh")
         && words.next() == Some("pr")
         && words.next() == Some("create")
@@ -380,6 +402,7 @@ fn gh_created(output: &str) -> bool {
             && (line.starts_with("gh event listen --resource ") || line.starts_with("- "))
             || [
                 "Warning: ",
+                "Shell cwd was reset to ",
                 "To ",
                 "remote:",
                 "branch ",
