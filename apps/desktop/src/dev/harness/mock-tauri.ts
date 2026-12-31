@@ -2663,6 +2663,11 @@ export function installMockTauri(
           // The harness never runs a real data folder migration, so it is
           // always clear - App.tsx's first-run gate must never block here.
           return null;
+        // `?older-history` starts as if the app had kept its own history before this version.
+        case "older_history_folder":
+          return new URLSearchParams(location.search).has("older-history")
+            ? `${HARNESS_HOME}/.local/share/skill-studio/history`
+            : null;
         // `?kept-save` starts as if a crash had kept an editor save aside.
         case "kept_editor_saves":
           return new URLSearchParams(location.search).has("kept-save")

@@ -147,6 +147,31 @@ fn with_desktop_backups(mut runtime: Runtime, data_root: &Path, app_data: &Path)
     runtime
 }
 
+/// The history folder this app wrote before it followed `XDG_DATA_HOME` from
+/// the shell profile, when it holds changes that Activity no longer lists.
+/// Nothing is moved or merged: a history folder is the person's Undo data, so
+/// it stays where it is and Activity says where.
+pub fn older_history_folder_at(home: &Path, data_root: &Path) -> Option<PathBuf> {
+    let older = skill_studio_host::default_data_root(home);
+    let database = super::core_runtime::history_db_path(&older);
+    if older == data_root || !database.exists() {
+        return None;
+    }
+    // A history that cannot be read is named too: a note about a folder with
+    // nothing in it costs less than silence about changes that are there.
+    rusqlite::Connection::open_with_flags(&database, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|db| db.query_row("SELECT EXISTS(SELECT 1 FROM events)", [], |row| row.get(0)))
+        .unwrap_or(true)
+        .then(|| older.join("history"))
+}
+
+/// [`older_history_folder_at`] for this app. Activity asks until the person
+/// dismisses its note.
+#[tauri::command(async)]
+pub fn older_history_folder() -> Option<PathBuf> {
+    older_history_folder_at(&dirs::home_dir()?, &super::core_runtime::data_root())
+}
+
 /// Activity rows newest first, read through the core history store. Undo
 /// shows exactly when the core's `restore_event` would run it.
 pub fn activity_at(

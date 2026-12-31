@@ -116,8 +116,8 @@ pub use skill_uses::{
 };
 pub use status_report::{status_report, StatusReport};
 pub use tools::{
-    fill_folder_variables_from_login_shell, set_folder_variables_for_child,
-    terminal_editor_command, LoginShellToolLookup, PathToolLookup,
+    data_root, default_data_root, fill_folder_variables_from_login_shell,
+    set_folder_variables_for_child, terminal_editor_command, LoginShellToolLookup, PathToolLookup,
 };
 pub use usage_report::{
     cli_usage_cache_path, desktop_usage_cache_path, parse_usage_time, usage_report, SkillUsage,
