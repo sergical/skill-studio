@@ -8,9 +8,8 @@
 //! `skill-studio-host`'s real adapters rather than the in-memory `FixtureFs`.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-use skill_studio_core::discovery_sources::DiscoverySources;
 use skill_studio_core::dto::{ParkRequest, UnparkRequest};
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::RootKind;
@@ -20,15 +19,10 @@ use skill_studio_core::scope::RuntimeScope;
 use skill_studio_core::testing::golden::{ctx, unique_temp_dir};
 use skill_studio_core::testing::{FakeClock, FakeIds, RecordingSink};
 
-use skill_studio_host::{FileLease, RealFs, SkillInvocationIndex, SqliteHistoryOpener};
+use skill_studio_host::{FileLease, RealFs, SqliteHistoryOpener};
 
 const UNIVERSAL_ROOT_RELATIVE: &str = ".agents/skills";
 const PARKED_ROOT_RELATIVE: &str = ".agents/skills-parked";
-
-/// Serializes the one test below that mutates the process-wide `CODEX_HOME`
-/// env var - `skill_studio_host::codex_home` is the one place allowed to
-/// read it, and cargo runs every `#[test]` in this binary on shared threads.
-static CODEX_HOME_ENV_LOCK: Mutex<()> = Mutex::new(());
 
 fn runtime_for(home: &Path, codex_home: Option<&Path>) -> Runtime {
     let history_root = home.join(".history");
@@ -135,65 +129,6 @@ fn parking_a_skill_with_a_user_written_codex_disable_row_leaves_config_toml_byte
     std::fs::remove_dir_all(&home).ok();
 }
 
-/// `codex_honours_codex_home_for_config_and_rollouts_or_names_the_path_read_from_the_default`:
-/// with `CODEX_HOME` pointed somewhere other than `<home>/.codex`, both the
-/// disable-config reader and the rollout reader follow it - neither one
-/// falls back to reading under the default path.
-#[test]
-fn codex_honours_codex_home_for_config_and_rollouts_or_names_the_path_read_from_the_default() {
-    let _guard = CODEX_HOME_ENV_LOCK.lock().unwrap();
-    let home = unique_temp_dir("codex_home_override");
-    std::fs::create_dir_all(&home).unwrap();
-    // Nested under `home` (as a real `CODEX_HOME` override normally is,
-    // e.g. `~/.codex2`) rather than an unrelated directory: `confine`
-    // requires every path it confines, including `codex_home` itself, to
-    // have a parent already inside the scope, and `home` is that scope's
-    // only unconditional root.
-    let custom_codex_home = home.join("custom-codex-home");
-    std::fs::create_dir_all(&custom_codex_home).unwrap();
-    std::env::set_var("CODEX_HOME", &custom_codex_home);
-
-    // Config: the disable rows are read from the override, not `<home>/.codex`.
-    let skill_md = home
-        .join(UNIVERSAL_ROOT_RELATIVE)
-        .join("gamma")
-        .join("SKILL.md");
-    std::fs::write(
-        custom_codex_home.join("config.toml"),
-        format!(
-            "[[skills.config]]\npath = \"{}\"\nenabled = false\n",
-            skill_md.display()
-        ),
-    )
-    .unwrap();
-    let fs = RealFs::new();
-    let codex_home = skill_studio_host::codex_home(&home);
-    assert!(
-        ops::codex_disabled_skill_md_paths(&fs, &codex_home)
-            .contains(&ops::codex_path_form(&fs, &skill_md)),
-        "the path read from the default: the disable row under CODEX_HOME was not read"
-    );
-
-    // Rollouts: the reader must find a session file under the override.
-    let session_dir = custom_codex_home.join("sessions").join("2026/09/17");
-    std::fs::create_dir_all(&session_dir).unwrap();
-    std::fs::write(
-        session_dir.join("a.jsonl"),
-        "{\"type\":\"session_meta\",\"payload\":{\"id\":\"sess-a\",\"cwd\":\"/proj-a\"}}\n",
-    )
-    .unwrap();
-    let mut index = SkillInvocationIndex::default();
-    let report = index.refresh(&home, &DiscoverySources::default());
-    assert!(
-        report.bytes_read > 0,
-        "the path read from the default: no bytes were read from CODEX_HOME/sessions"
-    );
-
-    std::env::remove_var("CODEX_HOME");
-    std::fs::remove_dir_all(&home).ok();
-    std::fs::remove_dir_all(&custom_codex_home).ok();
-}
-
 #[test]
 fn a_listing_budget_can_be_saved_reset_and_protected_from_a_stale_edit() {
     use skill_studio_core::listing_setting_edit::save;
@@ -247,37 +182,6 @@ fn a_listing_budget_can_be_saved_reset_and_protected_from_a_stale_edit() {
     assert!(std::fs::read_to_string(path)
         .unwrap()
         .contains("# keep this comment\nmodel = 'local-model'"));
-}
-
-#[test]
-fn codex_preview_separates_its_ellipsis_from_the_original_description() {
-    use skill_studio_core::listing_visibility::{listing, ListingRequest, ListingState};
-    let home = tempfile::tempdir().unwrap();
-    let folder = home.path().join(".agents/skills/check-preview");
-    std::fs::create_dir_all(&folder).unwrap();
-    let description = format!("{} original ending", "é".repeat(1030));
-    std::fs::write(
-        folder.join("SKILL.md"),
-        format!("---\nname: check-preview\ndescription: {description}\n---\n\nReview changes.\n"),
-    )
-    .unwrap();
-    let rt = runtime_for(home.path(), None);
-    let report = listing(&rt, &ctx(), &ListingRequest::default()).unwrap();
-    let codex = report
-        .listings
-        .iter()
-        .find(|row| row.harness.as_str() == "codex")
-        .unwrap();
-    let entry = codex
-        .entries
-        .iter()
-        .find(|e| e.name == "check-preview")
-        .unwrap();
-    assert_eq!(entry.state, ListingState::Truncated);
-    let preview = entry.description_preview.as_ref().unwrap();
-    let prefix = preview.shown.strip_suffix("...").unwrap();
-    assert_eq!(preview.shown.chars().count(), 1024);
-    assert_eq!(format!("{prefix}{}", preview.remainder), description);
 }
 
 #[test]

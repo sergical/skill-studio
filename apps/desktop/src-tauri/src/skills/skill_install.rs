@@ -656,16 +656,8 @@ pub(crate) fn install_entries<'a>(
     // `install_batch` reconciles once for the whole group. Take that warning
     // before each row's envelope does, so every skill that landed keeps it.
     let batch_warnings = ctx.take_warnings();
-    let with_batch_warnings = |mut error: CommandError| {
-        if !batch_warnings.is_empty() {
-            error.message = if error.message.is_empty() {
-                batch_warnings.join("; ")
-            } else {
-                format!("{}; {}", error.message, batch_warnings.join("; "))
-            };
-        }
-        error
-    };
+    let with_batch_warnings =
+        |error: CommandError| super::core_runtime::with_batch_warnings(error, &batch_warnings);
     requests
         .iter()
         .zip(receipts)

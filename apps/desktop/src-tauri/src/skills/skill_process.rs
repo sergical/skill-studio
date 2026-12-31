@@ -648,4 +648,47 @@ mod tests {
         .unwrap_err();
         assert_eq!(error, ControlledProcessError::Cancelled);
     }
+
+    /// Without the fix, `Command::new("fakeclaude")` resolves only against
+    /// this test process's own `PATH`, which never includes `tmp`, so the
+    /// spawn fails with "No such file or directory" - the same failure a
+    /// packaged app hits under `launchd`'s minimal `PATH` for a bare
+    /// `claude` or `npx`. `run_controlled_command_with_search_dirs` must
+    /// resolve `fakeclaude` against the given directory instead and run it.
+    #[cfg(unix)]
+    #[test]
+    fn a_bare_program_outside_the_process_path_runs_through_the_command_runner_or_names_the_spawn_error(
+    ) {
+        let tmp = tempfile::tempdir().unwrap();
+        let marker = tmp.path().join("marker");
+        // A link to the system shell, not a freshly written script: running a
+        // just-written script can stall for minutes on macOS hosts that scan
+        // new executables, and races a parallel fork on Linux (ETXTBSY). Not
+        // `touch` either: uutils multi-call coreutils (Ubuntu CI) refuse to
+        // run under another name.
+        std::os::unix::fs::symlink("/bin/sh", tmp.path().join("fakeclaude")).unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let search_dirs = vec![tmp.path().to_path_buf()];
+        run_controlled_command_with_search_dirs(
+            "fakeclaude",
+            &[
+                "-c".to_string(),
+                r#": > "$1""#.to_string(),
+                "sh".to_string(),
+                marker.display().to_string(),
+            ],
+            None,
+            &cancel,
+            Duration::from_secs(30),
+            MAX_PROCESS_OUTPUT_BYTES,
+            &search_dirs,
+        )
+        .unwrap();
+
+        assert!(
+            marker.exists(),
+            "fakeclaude ran through the command runner but never wrote its marker file"
+        );
+    }
 }

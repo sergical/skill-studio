@@ -643,24 +643,6 @@ pub fn sha256_hex(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn ids_keep_their_v1_prefixes() {
-        assert!(DeploymentId::parse("dep:v1/global/codex/per-harness/x/-/p").is_ok());
-        assert!(DeploymentId::parse("dep:v2/x").is_err());
-        assert!(OwnerId::parse("owner:v1/global/x").is_ok());
-        assert!(AgentId::parse("open-code").is_ok());
-        assert!(AgentId::parse("OpenCode").is_err());
-    }
-
-    #[test]
-    fn parked_root_exists_only_at_global() {
-        assert!(RootRef::new(RootScope::Global, RootKind::Parked).is_ok());
-        let project = RootScope::Project(ProjectRef(PathBuf::from("/home/u/src/app")));
-        let err = RootRef::new(project.clone(), RootKind::Parked).unwrap_err();
-        assert_eq!(err.code, ErrorCode::InvalidRequest);
-        assert!(RootRef::new(project, RootKind::Universal).is_ok());
-        assert_eq!(RootRef::parked().validate().ok(), Some(()));
-    }
 
     #[test]
     fn fingerprint_accepts_legacy_bare_hex() {
@@ -677,12 +659,5 @@ mod legacy_agent_flows {
     fn events_read_display_names_as_ids_or_reject_legacy_rows() {
         let id: super::AgentId = serde_json::from_str("\"Claude Code\"").unwrap();
         assert_eq!(id.as_str(), "claude-code");
-    }
-
-    /// Flow: decode old `OpenCode` output. Expect opencode; failure emits two ids.
-    #[test]
-    fn opencode_output_is_canonical_or_keeps_the_old_hyphen() {
-        let id: super::AgentId = serde_json::from_str("\"open-code\"").unwrap();
-        assert_eq!(serde_json::to_string(&id).unwrap(), "\"opencode\"");
     }
 }

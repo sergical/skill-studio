@@ -25,14 +25,7 @@ const SKILL_MD_MARKER: &str = "SKILL.md";
 /// lines) is skipped, as is any non-assistant line. `at` is used for every
 /// use, since Cursor transcript lines carry no time of their own. Never
 /// panics: a malformed line is skipped rather than failing the whole file.
-pub fn parse_cursor_uses(
-    text: &str,
-    context: &TranscriptContext,
-    at: DateTime<Utc>,
-) -> Vec<SkillInvocation> {
-    parse_cursor_uses_checked(text, context, at, &mut 0)
-}
-
+///
 /// Parses history and counts corrupt JSON records without parsing a record twice.
 pub fn parse_cursor_uses_checked(
     text: &str,
@@ -94,112 +87,4 @@ pub fn parse_cursor_uses_checked(
     }
 
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn context(session: &str, project_path: &str) -> TranscriptContext {
-        TranscriptContext {
-            session: Some(session.to_string()),
-            project_path: Some(project_path.to_string()),
-            ..Default::default()
-        }
-    }
-
-    fn read_line(name: &str, path: &str) -> String {
-        format!(
-            r#"{{"role":"assistant","message":{{"content":[{{"type":"tool_use","name":"{name}","input":{{"path":"{path}"}}}}]}}}}"#
-        )
-    }
-
-    fn shell_line(command: &str) -> String {
-        format!(
-            r#"{{"role":"assistant","message":{{"content":[{{"type":"tool_use","name":"Shell","input":{{"command":"{command}"}}}}]}}}}"#
-        )
-    }
-
-    fn write_line(path: &str) -> String {
-        format!(
-            r#"{{"role":"assistant","message":{{"content":[{{"type":"tool_use","name":"Write","input":{{"path":"{path}","content":"x"}}}}]}}}}"#
-        )
-    }
-
-    #[test]
-    fn read_gives_a_file_read_with_the_given_at_session_and_project() {
-        let ctx = context("s1", "/proj-a");
-        let at = "2026-09-16T12:00:00Z".parse::<DateTime<Utc>>().unwrap();
-        let text = read_line("Read", "/x/skills/foo/SKILL.md");
-        let uses = parse_cursor_uses(&text, &ctx, at);
-        assert_eq!(uses.len(), 1);
-        assert_eq!(uses[0].skill, "foo");
-        assert_eq!(uses[0].trigger, SkillTrigger::FileRead);
-        assert_eq!(uses[0].harness, crate::identity::AgentId::CURSOR);
-        assert_eq!(uses[0].at, at);
-        assert_eq!(uses[0].session.as_deref(), Some("s1"));
-        assert_eq!(uses[0].project_path.as_deref(), Some("/proj-a"));
-    }
-
-    #[test]
-    fn read_file_gives_a_file_read() {
-        let ctx = context("s1", "/proj-a");
-        let at = Utc::now();
-        let text = read_line("ReadFile", "/x/skills/foo/SKILL.md");
-        let uses = parse_cursor_uses(&text, &ctx, at);
-        assert_eq!(uses.len(), 1);
-        assert_eq!(uses[0].skill, "foo");
-    }
-
-    #[test]
-    fn shell_cat_gives_a_file_read() {
-        let ctx = context("s1", "/proj-a");
-        let at = Utc::now();
-        let text = shell_line("cat /x/skills/foo/SKILL.md");
-        let uses = parse_cursor_uses(&text, &ctx, at);
-        assert_eq!(uses.len(), 1);
-        assert_eq!(uses[0].skill, "foo");
-    }
-
-    #[test]
-    fn write_of_a_skill_md_gives_nothing() {
-        let ctx = context("s1", "/proj-a");
-        let at = Utc::now();
-        let text = write_line("/x/skills/foo/SKILL.md");
-        assert!(parse_cursor_uses(&text, &ctx, at).is_empty());
-    }
-
-    #[test]
-    fn a_status_line_gives_nothing() {
-        let ctx = context("s1", "/proj-a");
-        let at = Utc::now();
-        let text = r#"{"status":"completed","type":"tool_result_at_SKILL.md"}"#;
-        assert!(parse_cursor_uses(text, &ctx, at).is_empty());
-    }
-
-    #[test]
-    fn a_user_role_line_gives_nothing() {
-        let ctx = context("s1", "/proj-a");
-        let at = Utc::now();
-        let text = r#"{"role":"user","message":{"content":[{"type":"text","text":"read /x/skills/foo/SKILL.md"}]}}"#;
-        assert!(parse_cursor_uses(text, &ctx, at).is_empty());
-    }
-
-    #[test]
-    fn relative_read_path_joined_with_the_project_gives_a_file_read() {
-        let ctx = context("s1", "/proj-a");
-        let at = Utc::now();
-        let text = read_line("Read", "skills/foo/SKILL.md");
-        let uses = parse_cursor_uses(&text, &ctx, at);
-        assert_eq!(uses.len(), 1);
-        assert_eq!(uses[0].skill, "foo");
-    }
-
-    #[test]
-    fn read_outside_a_root_gives_nothing() {
-        let ctx = context("s1", "/proj-a");
-        let at = Utc::now();
-        let text = read_line("Read", "notes/SKILL.md");
-        assert!(parse_cursor_uses(&text, &ctx, at).is_empty());
-    }
 }

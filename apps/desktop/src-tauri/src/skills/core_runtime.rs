@@ -244,6 +244,20 @@ pub(super) fn keep_own_skills_cli() {
     skill_studio_host::keep_own_skills_cli(&data_root(), &tools, &spawner);
 }
 
+/// `error` with the warnings of the batch its item ran in. A batch brings
+/// agent folders in step once, so no item's own answer carries the warning
+/// that names a folder it could not update.
+pub(crate) fn with_batch_warnings(mut error: CommandError, warnings: &[String]) -> CommandError {
+    if !warnings.is_empty() {
+        error.message = if error.message.is_empty() {
+            warnings.join("; ")
+        } else {
+            format!("{}; {}", error.message, warnings.join("; "))
+        };
+    }
+    error
+}
+
 /// Keeps the core code until the timed command sends its fixed telemetry fields.
 pub(crate) fn finish_core_command<T: Outcome>(
     operation: Operation,
