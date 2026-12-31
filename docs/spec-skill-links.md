@@ -189,11 +189,10 @@ skill's Markdown through the scope and resolves every link per agent.
   and scope, the state, so one report can say OK globally and broken in one
   project. A pack filter is not built.
 - **A preview before every change, on every surface.** Planned (slice 2).
-  Today remove and park
-  have no CLI dry run, and the MCP remove tool has no dry run. Turn-off has a
-  CLI check (`turn-off --check`), and most MCP write tools, park and turn-off
-  included, take `dry_run: true` (`turn_off_check` is gone). A read-only
-  preview is added for the exact action and targets: remove, park
+  Today the CLI has `turn-off --check`. Remove and park have no CLI dry run.
+  The MCP tools for remove, park and turn-off take `dry_run: true` and
+  preview file changes. They do not yet show which skill links would break.
+  The planned preview covers the exact action and targets for remove, park
   (including batch park), turn-off, pack remove, and pack add with a
   subset. The CLI takes `--check`, which prints it and changes nothing; the
   MCP tools take `dry_run: true` and return it. An interactive CLI run prints
@@ -325,9 +324,9 @@ Planned (slice 2): `remove`, `park`, `turn-off` and `pack remove` take
 One tool, `skill_links`, with the same input and output as the CLI's
 `--json`. Its description tells the agent to call it before it removes,
 parks or turns off a skill, and to show the user what would break.
-Planned (slice 2): the remove, park, turn-off and pack tools take
-`dry_run: true` and return the preview; their descriptions say to call with
-it first. Park and turn-off already take `dry_run`; remove does not yet.
+The `remove`, `park`, `turn_off`, `pack_remove` and `pack_add` tools already
+take `dry_run: true`. Slice 2 adds the link preview to those answers.
+Each tool's description will tell agents to preview first.
 
 ### 5.7 Every starting point, every action
 

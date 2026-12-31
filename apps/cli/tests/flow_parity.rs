@@ -2207,15 +2207,46 @@ esac
             }
         }
         "Remove + undo" | "Undo from Activity" => {
-            let id = f.deployment("universal");
-            let removed = f.call(
-                &["remove", "--id", &id],
-                "remove",
-                "remove",
-                &json!({"deployment_id":id}),
-            );
+            let removed =
+                match f.surface {
+                    Surface::Cli => f.call(
+                        &["remove", "--id", &f.deployment("universal")],
+                        "remove",
+                        "remove",
+                        &json!({}),
+                    ),
+                    Surface::Mcp => {
+                        let skill = f.raw(&[], "skill", "skill", &json!({"name":"gamma"}));
+                        let copy = skill["copies"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|c| c["where"] == "global")
+                            .unwrap();
+                        let target = json!({"skills":[copy["ref"]]});
+                        if flow == "Remove + undo" {
+                            let mut preview = target.clone();
+                            preview["dry_run"] = json!(true);
+                            let plan = f.write(&[], "remove", "remove", &preview);
+                            assert!(plan["files"].as_array().unwrap().iter().any(|file| file
+                                ["path"]
+                                .as_str()
+                                .unwrap()
+                                .contains(".agents/skills/gamma")));
+                            assert!(plan["undo"].is_null());
+                            assert_eq!(
+                                std::fs::read_to_string(f.path("gamma")).unwrap(),
+                                Fixture::md("gamma", "Original")
+                            );
+                        }
+                        f.write(&[], "remove", "remove", &target)
+                    }
+                };
             assert!(!f.path("gamma").exists());
-            let event = removed["event_id"].as_str().unwrap();
+            let event = match f.surface {
+                Surface::Cli => removed["event_id"].as_str().unwrap(),
+                Surface::Mcp => removed["undo"].as_str().unwrap(),
+            };
             let restore = || {
                 f.call(
                     &["restore", "--event-id", event],
@@ -2224,8 +2255,10 @@ esac
                     &json!({"event_id":event,"force":false}),
                 )
             };
-            let first = restore();
-            if flow == "Undo from Activity" {
+            if flow == "Remove + undo" && matches!(f.surface, Surface::Mcp) {
+                f.write(&[], "undo", "undo", &json!({"handle":event}));
+            } else if flow == "Undo from Activity" {
+                let first = restore();
                 let events = || {
                     f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone()
                 };
@@ -2238,6 +2271,8 @@ esac
                 assert_eq!(retry["data"]["restore_event_id"], first["event_id"]);
                 assert!(retry["event_id"].is_null(), "{retry}");
                 assert_eq!(events(), history);
+            } else {
+                restore();
             }
             assert_eq!(
                 std::fs::read_to_string(f.path("gamma")).unwrap(),
@@ -2251,19 +2286,20 @@ esac
             let id = f.deployment("universal");
             let remove = |expect_ok: bool| {
                 let args = ["remove", "--id", id.as_str()];
-                let input = json!({"deployment_id":id});
+                let input = json!({"skills":["gamma"],"where":"global"});
                 if expect_ok {
-                    f.call(&args, "remove", "remove", &input)
+                    f.write(&args, "remove", "remove", &input)
                 } else {
                     f.raw(&args, "remove", "remove", &input)
                 }
             };
             let blocked = remove(false);
-            assert_eq!(
-                blocked["errors"][0]["code"], "recovery_pending",
-                "{blocked}"
-            );
-            let message = blocked["errors"][0]["message"].as_str().unwrap();
+            let error = match f.surface {
+                Surface::Cli => &blocked["errors"][0],
+                Surface::Mcp => &blocked["error"],
+            };
+            assert_eq!(error["code"], "recovery_pending", "{blocked}");
+            let message = error["message"].as_str().unwrap();
             assert!(message.contains("unrecoverable-fixture"), "{message}");
             assert!(message.contains("failed recovery runs: 1"), "{message}");
             assert!(f.path("gamma").exists());

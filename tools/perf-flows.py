@@ -64,7 +64,8 @@ HOME_PATH_CHARS = 64
 NO_NPX_STEPS = {"cli.park", "cli.unpark", "mcp.park", "mcp.unpark", "mcp.undo",
                 "mcp.turn_off_confirm", "mcp.turn_off_restore", "mcp.turn_on", "mcp.set_mode",
                 "mcp.set_mode_undo", "mcp.split", "mcp.split_restore", "mcp.fix", "mcp.fix_undo",
-                "mcp.set_review", "mcp.set_review_undo"}
+                "mcp.set_review", "mcp.set_review_undo", "mcp.remove_lookup", "mcp.remove_preview",
+                "mcp.remove_restore"}
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -257,6 +258,8 @@ class Run:
         elapsed = (time.perf_counter() - start) * 1000
         tools = json.dumps(result["tools"], separators=(",", ":"), ensure_ascii=False)
         self.tool_names = {tool["name"] for tool in result["tools"]}
+        remove = next(tool for tool in result["tools"] if tool["name"] == "remove")
+        self.remove_by_ref = "skills" in remove["inputSchema"]["properties"]
         self.samples["mcp.connect"] = {
             "ms": round(elapsed, 1),
             "tools": len(result["tools"]),
@@ -301,14 +304,28 @@ class Run:
         self.cli("park", ["park", a])
         self.cli("unpark", ["unpark", a])
 
+    def mcp_remove(self, server, name):
+        args = {"name": name}
+        if not self.remove_by_ref:
+            args["detail"] = "full"
+        skill = self.mcp(server, "remove_lookup", "skill", args)
+        shared = next(copy for copy in skill["copies"] if copy["where"] == "global")
+        if self.remove_by_ref:
+            target = {"skills": [shared["ref"]]}
+            self.mcp(server, "remove_preview", "remove", {**target, "dry_run": True})
+            out = self.mcp(server, "remove", "remove", target)
+            self.mcp(server, "remove_restore", "undo", {"handle": out["undo"]})
+        else:
+            out = self.mcp(server, "remove", "remove", {"deployment_id": shared["id"]})
+            self.mcp(server, "remove_restore", "restore_event", {"event_id": event_ids(out)[0]})
+
     def mcp_steps(self, server):
         a, b, c, d = self.names[4:8]
         self.connect(server)
         self.mcp(server, "library", "library", {})
         self.mcp(server, "diagnose", "diagnose", {})
         self.mcp(server, "diagnose_counts", "diagnose", {"limit": 0, "count_by": "kind"})
-        out = self.mcp(server, "remove", "remove", {"deployment_id": self.deployment(a)})
-        self.mcp(server, "remove_restore", "restore_event", {"event_id": event_ids(out)[0]})
+        self.mcp_remove(server, a)
         if "turn_off" in self.tool_names:
             out = self.mcp(server, "turn_off_confirm", "turn_off", {"skills": [b], "agent": "codex"})
             self.mcp(server, "turn_off_restore", "undo", {"handle": out["undo"]})

@@ -12,7 +12,7 @@ Remove deletes the shared copy of a skill in `.agents/skills`. A skill installed
 ## How to get to it (user POV)
 
 - `skill-studio remove <skill>` (or `--id <deployment id>` when the name matches more than one copy).
-- MCP `remove` with `deployment_id`, then `restore_event`.
+- MCP `remove` with the shared copy ref from `skill`, then `undo`.
 - Desktop: Remove on the Skills selection bar or the skill page, then Undo on the toast or Restore in Activity.
 
 ## Driving it with control-skill-studio
@@ -22,7 +22,7 @@ Preconditions: `pack add` of `bench-skill-00` to `bench-skill-03`, then `control
 - **Remove (CLI).** Run `control-skill-studio cli -- remove bench-skill-00`. Exit 0, 1 `npx` call: `skills@1.12.2 remove bench-skill-00 --yes --global`. `data.quarantine_path` is null.
 - **Second view.** Run `control-skill-studio state`. The folder and its lock row are gone; the journal's newest row is `remove bench-skill-00`.
 - **Undo.** Run `control-skill-studio cli -- restore --event-id <data.event_id>`. Exit 0, 0 `npx` calls. The folder and the lock row are back.
-- **Remove (MCP).** Run `control-skill-studio mcp remove "{\"deployment_id\":\"$(control-skill-studio dep bench-skill-02)\"}"`, then `control-skill-studio mcp restore_event '{"event_id":"<event_id>"}'`. Same files and `npx` call as the CLI.
+- **Remove (MCP).** Run `control-skill-studio mcp skill '{"name":"bench-skill-02"}'` and take the ref at `global`. Run `control-skill-studio mcp remove '{"skills":["<ref>"],"dry_run":true}'`. The preview shows the folder and lock file and writes nothing. Repeat without `dry_run`, then `control-skill-studio mcp undo '{"handle":"<undo>"}'`. Same files and `npx` call as the CLI.
 - **Remove a pack.** Run `control-skill-studio cli -- pack remove "$url"`. Exit 0, 1 `npx` call that names every skill, one `remove` row per skill. Then run `control-skill-studio cli -- undo`: 0 `npx` calls, and every folder and lock row is back.
 - **Hand-made skill.** Run `mkdir -p $R/home/.claude/skills/hand-made && printf -- '---\nname: hand-made\ndescription: Mine.\n---\nBody.\n' > $R/home/.claude/skills/hand-made/SKILL.md`, then `control-skill-studio cli -- remove hand-made`. Exit 2, error `hand-made has no copy that can be removed.`, and the folder stays.
 

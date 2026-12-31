@@ -387,6 +387,10 @@ fn remove_via_cli(
     } else {
         crate::install_tools::require_node(rt)?;
     }
+    // The preview models the installer's changes from each backup below.
+    if rt.ports.fs.is_dry_run() {
+        return Ok(());
+    }
     let (args, cwd) = remove_cli_args_and_cwd(owner_kind, names, scope, &rt.scope.home.lexical);
     let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
@@ -775,6 +779,26 @@ fn remove_targets(
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
 
     let step_start = clock.monotonic();
+    let results = remove_in_session(rt, ctx, &mut session, targets);
+    session.finish(rt, ctx);
+    let write_step = crate::timing::step(clock, "remove", step_start);
+    ctx.record_timing(crate::timing::op_timing(
+        clock,
+        "remove",
+        op_start,
+        vec![begin_step, write_step],
+    ));
+    Ok(results)
+}
+
+/// The agent resolves refs against this session's scan, under the same
+/// exclusive lease as the removal.
+pub(crate) fn remove_in_session(
+    rt: &Runtime,
+    ctx: &OpContext,
+    session: &mut MutationSession,
+    targets: &[DeploymentId],
+) -> Vec<Result<RemoveOutcome, CoreError>> {
     // Taken before the rows' own ids, so it sorts before them.
     let batch = (targets.len() > 1).then(|| rt.ports.ids.next_event_id());
     // The skills that skills.sh installed in one scope share one `npx` call.
@@ -801,7 +825,7 @@ fn remove_targets(
         for index in group {
             let removal = ctx
                 .checkpoint()
-                .and_then(|()| prepare_removal(rt, &mut session, &targets[index], batch.as_ref()));
+                .and_then(|()| prepare_removal(rt, session, &targets[index], batch.as_ref()));
             match removal {
                 Ok(removal) => prepared.push((index, removal)),
                 Err(error) => {
@@ -820,29 +844,13 @@ fn remove_targets(
             _ => Ok(()),
         };
         for (index, removal) in prepared {
-            results.insert(index, finish_removal(rt, &mut session, removal, &cli_run));
+            results.insert(index, finish_removal(rt, session, removal, &cli_run));
         }
     }
-    session.finish(rt, ctx);
-    let write_step = crate::timing::step(clock, "remove", step_start);
-    ctx.record_timing(crate::timing::op_timing(
-        clock,
-        "remove",
-        op_start,
-        vec![begin_step, write_step],
-    ));
-    Ok(results.into_values().collect())
+    results.into_values().collect()
 }
 
-/// Checks one target, backs up everything its removal deletes, and records
-/// its `pending` row. A target it refuses is left as it was.
-fn prepare_removal(
-    rt: &Runtime,
-    session: &mut MutationSession,
-    target: &DeploymentId,
-    batch: Option<&EventId>,
-) -> Result<PreparedRemoval, CoreError> {
-    let deployment = session.resolve_exact(target)?.clone();
+pub(crate) fn check_removable(deployment: &DeploymentDto) -> Result<(), CoreError> {
     if deployment.root.kind != RootKind::Universal {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
@@ -864,6 +872,19 @@ fn prepare_removal(
         )
         .at(&deployment.path));
     }
+    Ok(())
+}
+
+/// Checks one target, backs up everything its removal deletes, and records
+/// its `pending` row. A target it refuses is left as it was.
+fn prepare_removal(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    target: &DeploymentId,
+    batch: Option<&EventId>,
+) -> Result<PreparedRemoval, CoreError> {
+    let deployment = session.resolve_exact(target)?.clone();
+    check_removable(&deployment)?;
     let skill = crate::ops::resolve_skill(&session.fresh, &deployment.id)?.clone();
     let fs = rt.ports.fs.as_ref();
     refuse_unbacked_cli_deletions(
@@ -1296,6 +1317,30 @@ fn remove_and_link(
             }
         }
         LifecycleOwnerKind::Dotagents | LifecycleOwnerKind::SkillsSh => {
+            if fs.is_dry_run() && cli_run.is_ok() {
+                // Only the overlay can stand in for the installer. Use the
+                // exact folders and lock row backed up for Undo.
+                // An invalid manifest or lock stops dotagents before deletion.
+                if let Some(plan) =
+                    crate::ops_park_dotagents::plan_park(rt, deployment, &removal.skill)?
+                {
+                    crate::ops_park_dotagents::preview_remove(
+                        rt,
+                        &session.guard,
+                        &plan,
+                        &removal.skill,
+                        &deployment.root.scope,
+                    )?;
+                }
+                for folder in std::iter::once(&deployment.path).chain(&removal.cli_folders) {
+                    crate::park_move::remove_tree(rt, session, folder)?;
+                }
+                if let Some(mut row) = removal.lock_undo.clone() {
+                    // Apply the saved row in the forward direction.
+                    std::mem::swap(&mut row.previous, &mut row.expected);
+                    crate::lock_file::LockRowUndo::apply(&[row], &session.guard, fs, &rt.scope)?;
+                }
+            }
             // A dotagents call names one skill, so its failure is that skill's.
             if let (LifecycleOwnerKind::Dotagents, Err(error)) = (deployment.owner_kind, cli_run) {
                 return Err(error.for_each_item());

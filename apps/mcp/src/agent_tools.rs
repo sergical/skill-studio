@@ -37,7 +37,7 @@ use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::update_skills::UpdateSkillsRequest;
 use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
 use skill_studio_core::agent::writes::{
-    SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
+    RemoveSkillsRequest, SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
 };
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
 use skill_studio_core::dry_run::run_write;
@@ -93,6 +93,24 @@ fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Valu
         rows.retain(|name, _| name == "skill" || fields.contains(&name.as_str()));
     }
     Arc::new(schema)
+}
+
+/// Remove tries each group even if a previous group failed. It never
+/// reports an already-removed copy as unchanged.
+fn remove_schema() -> Arc<serde_json::Map<String, serde_json::Value>> {
+    let mut schema = write_schema(&["where", "warnings"]);
+    if let Some(fields) = Arc::make_mut(&mut schema)
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        fields.remove("unchanged");
+        fields.remove("not_tried");
+        if let Some(failed) = fields.get_mut("failed") {
+            failed["description"] =
+                "First failure. Other failures appear in warnings. Undo covers all changes.".into();
+        }
+    }
+    schema
 }
 
 /// The cancel token of a call that may wait on a source, else none.
@@ -581,6 +599,29 @@ impl SkillStudioServer {
                         packs.as_ref().map(|remote| remote as _),
                     )
                 },
+            )
+        })
+        .await
+    }
+
+    #[tool(
+        title = "Remove skills",
+        description = "Remove shared copies. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        input_schema = input_schema::<RemoveSkillsRequest>(),
+        output_schema = remove_schema()
+    )]
+    async fn remove(
+        &self,
+        Parameters(req): Parameters<RemoveSkillsRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_write_tool(
+                "remove",
+                Operation::Remove,
+                &req,
+                skill_studio_core::agent::writes::remove,
             )
         })
         .await

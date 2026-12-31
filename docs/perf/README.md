@@ -167,6 +167,9 @@ Set invocation (check and set), and Park then Unpark. Each step that changes
 files except Fix and Park is followed by its Undo (`restore` in the CLI,
 `restore_event` in MCP), and the Undo is measured as its own step; Unpark
 undoes Park, and in MCP `undo` then reverses the Unpark with its handle.
+MCP Remove measures the `skill` lookup, file preview, removal by ref and
+`undo` separately. On older builds it requests the full ID and calls
+`restore_event`. Only the removal itself can run the installer.
 In MCP, Turn off is one `turn_off` call undone with `undo`, then `turn_on`
 after a second, unmeasured `turn_off`; Split, Fix and `set_review` are each
 undone with `undo`; `set_mode` and its `undo` follow Set invocation. The run

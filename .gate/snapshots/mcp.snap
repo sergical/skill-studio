@@ -1682,14 +1682,46 @@
   },
   {
     "inputSchema": {
+      "additionalProperties": false,
       "properties": {
-        "deployment_id": {
-          "description": "The deployment to remove. Must resolve to a universal, canonical\ndeployment whose owner kind is mutable (`Copy`, `Fork`, `Dotagents`,\nor `SkillsSh`) - see [`crate::identity::LifecycleOwnerKind::is_mutable`].",
-          "type": "string"
+        "detail": {
+          "default": "default",
+          "description": "`full` raises the answer size limit to 32 KB.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "dry_run": {
+          "default": false,
+          "description": "Preview the files the installer would remove or edit.",
+          "type": "boolean"
+        },
+        "skills": {
+          "description": "Up to 100 copy refs or full ids from `skill`, or names with `where`.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "where": {
+          "description": "For names, the exact location from `skill`, e.g. `global` or `project:app`.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
-        "deployment_id"
+        "skills"
       ],
       "type": "object"
     },

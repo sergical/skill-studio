@@ -145,10 +145,18 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 ## Schema 2 writes
 
 `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`,
-`update`, `set_review` and `undo` answer in schema 2 too. Each but `undo`
+`update`, `set_review`, `remove` and `undo` answer in schema 2 too. Each but `undo`
 takes `skills`: up to 100 skill names, copy refs or full ids (`update` takes
 names only).
 
+- `remove` takes shared copy refs or full IDs from `skill` in `skills`.
+  For names, include the exact `where` from `skill`, as in
+  `{"skills":["demo"],"where":"global","dry_run":true}`. Preview first to
+  see any extra agent folders, links and installer records affected. Omit
+  `dry_run` to apply. The call checks each selection first, then tries each
+  installer group. It reports the first failure in `failed` and later ones
+  in `warnings`. Pass the returned `undo` to `undo` as `handle` to restore all
+  changes, including partial removals. This replaces `deployment_id`.
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
   it for the others. For a global skill, every agent but Cursor gets a line in
   its own settings (`to` is `off/<agent>`). A global copy can also be split
@@ -204,6 +212,7 @@ handle, such as one for a review date change. A call that changed nothing
 and failed answers as an error. These tools are destructive; `park`,
 `unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git
 whether it tracks a folder, and run dotagents for the skills it manages.
+`remove` is also open-world because it runs the tool that installed the skill.
 
 These writes, `undo` included, take `dry_run: true`. For `update`, that asks
 the sources and answers which skills would change, without `files`, because
