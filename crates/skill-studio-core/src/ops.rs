@@ -7517,7 +7517,11 @@ fn restore_event_body(
     let older_folder = current.is_some()
         && matches!(
             origin.as_ref().and_then(crate::events::EventRecord::kind),
-            Some(crate::events::EventKind::Remove | crate::events::EventKind::Update)
+            Some(
+                crate::events::EventKind::Remove
+                    | crate::events::EventKind::Update
+                    | crate::events::EventKind::Install
+            )
         );
     let older_listing = current.is_some()
         && origin
@@ -7527,7 +7531,14 @@ fn restore_event_body(
         || older_listing
         || (current.is_some() && recovered_inverse["invocation_files"] == true);
     if older_folder {
-        previous_history::verify_folders(rt, session.store.as_ref(), &target, published_retry)?;
+        previous_history::verify_folders(
+            rt,
+            &rt.scope.history_root,
+            session.store.as_ref(),
+            &target,
+            &recovered_inverse,
+            published_retry,
+        )?;
     }
     if older_paths && published_retry {
         recovered_inverse = recover_saved_entries(
@@ -7706,6 +7717,11 @@ fn restore_event_body(
             Some((link.clone(), fs.read_link(link).ok()?))
         })
         .collect();
+    if older_folder && !published_retry && links_to_remove != remove_links {
+        return Err(CoreError::restore_conflict(
+            "The agent links changed during Restore.",
+        ));
+    }
 
     let original_manifest = target
         .backup_dir
@@ -8292,17 +8308,26 @@ fn restore_event_body(
 
     let mut copy_errors: Vec<String> = Vec::new();
     let mut recreated_links: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let mut unrestored: Vec<PathBuf> = Vec::new();
     // The mirror of an earlier restore, in the order that restore's own
     // steps ran backwards: its links come down, its removed copies come
     // back (possibly where a link was), then its removed Codex rows.
-    for (link, _) in &links_to_remove {
+    for (link, target) in &links_to_remove {
+        if older_folder && !crate::fsops::link_text_unchanged(fs, link, target).unwrap_or(false) {
+            unrestored.push(link.clone());
+            continue;
+        }
         match crate::ports::confine(&rt.scope, fs, link) {
             Ok(scoped) => {
                 if let Err(error) = fs.remove_file(&session.guard, &scoped) {
                     copy_errors.push(format!("could not remove {}: {error}", link.display()));
+                    unrestored.extend(older_folder.then(|| link.clone()));
                 }
             }
-            Err(error) => copy_errors.push(error.message),
+            Err(error) => {
+                copy_errors.push(error.message);
+                unrestored.extend(older_folder.then(|| link.clone()));
+            }
         }
     }
     for (copy, copy_plan) in &write_back_plans {
@@ -8387,7 +8412,6 @@ fn restore_event_body(
     // succeeded. See `extra_plans`' own comment above.
     // The extra paths the event vouched for with a `secondary_post` row, that this could not
     // put back: the restore is incomplete, not done (see after the lock and registry steps).
-    let mut unrestored: Vec<PathBuf> = Vec::new();
     for (other_path, other_plan) in &extra_plans {
         if invocation_files {
             let result = bind_invocation_file(rt, other_path).and_then(|scoped| match other_plan {

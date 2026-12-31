@@ -295,11 +295,20 @@ folder and every agent copy it replaced. A folder that became a link stays
 read-only in both directions because Redo cannot restore a link from a
 folder backup.
 
+An older global skills.sh Add can be undone when the folder and agent links
+started empty and the change recorded both sides of the lock entry. A local
+pack can record an empty slot on both sides. Each link fingerprint must
+match the exact relative or absolute target for this skill. A write to
+shared Add preferences stays read-only because the event saved only their
+previous values. A Redo that leaves preferences alone can still qualify.
+An earlier Undo that stored a link as a file backup has no usable Redo,
+just as in ordinary Activity.
+
 Older removals saved only the global lock entry. Restore expects its slot
-to be empty and records the row for Redo. Redo of a removal moves each
-folder whole into the usual quarantine so an interruption cannot leave
-half a folder.
-An installer, a project selection, fork ownership or unverified config files need
+to be empty and records the row for Redo. Undo of an Add and Redo of a
+removal move each folder whole into the usual quarantine so an interruption
+cannot leave half a folder.
+A fresh installer run, a project selection, fork ownership or unverified config files need
 information the old history cannot verify, so those rows stay read-only.
 
 The app resolves the event ID itself, locks both history folders in host order,
