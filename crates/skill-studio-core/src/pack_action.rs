@@ -1103,13 +1103,9 @@ fn pull_fork_step(rt: &Runtime, ctx: &OpContext, step: &mut PackStep, allowed: b
 /// The planned steps and their removal targets, in the same order.
 pub(crate) fn removal_plan(
     rt: &Runtime,
-    source: &str,
     report: &pack::PackReport,
     inventory: &Inventory,
 ) -> Result<(Vec<PackStep>, Vec<DeploymentId>), CoreError> {
-    if report.packs.is_empty() {
-        return Err(pack::no_pack(source));
-    }
     let mut steps = Vec::new();
     let mut targets = Vec::new();
     let mut methods = Vec::new();
@@ -1158,7 +1154,10 @@ pub fn pack_remove(
             None,
             false,
         )?;
-        let (mut steps, ids) = removal_plan(rt, &req.source, &report, &inventory)?;
+        if report.packs.is_empty() {
+            return Err(pack::no_pack(&req.source));
+        }
+        let (mut steps, ids) = removal_plan(rt, &report, &inventory)?;
         if !req.dry_run {
             let mut planned: Vec<_> = steps
                 .iter_mut()

@@ -622,7 +622,16 @@ pub fn remove_pack(
             crate::pack::installed_from(rt, ctx, session.fresh, scopes, Some(&req.pack))?
                 .report(rt, ctx, None, false)?;
         session.fresh = inventory;
-        let (steps, targets) = removal_plan(rt, &req.pack, &report, &session.fresh)?;
+        if report.packs.is_empty() {
+            return Err(CoreError::new(
+                ErrorCode::NotFound,
+                format!(
+                    "No installed pack has source {}. Use packs to list sources.",
+                    req.pack
+                ),
+            ));
+        }
+        let (steps, targets) = removal_plan(rt, &report, &session.fresh)?;
         ops::check_batch_size(targets.len()).map_err(|mut error| {
             error.message.push_str(
                 " Limit the pack with project_path or use remove with copy refs from skill.",
@@ -937,7 +946,7 @@ fn reverse_one(
                     skill: row.skill.0.clone(),
                     r#where,
                     // A turn-off is recorded as a split that parks the agent's copy.
-                    undid: Some(if row.payload.get("agent_off").is_some() {
+                    undid: Some(if row.payload["agent_off"].is_object() {
                         "turn_off".to_owned()
                     } else {
                         row.kind.clone()
