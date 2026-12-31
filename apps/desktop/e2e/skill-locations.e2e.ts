@@ -179,7 +179,7 @@ test("Split from the Universal folder's menu gives each chosen agent its own cop
   }
 });
 
-test("Turn off for a project copy asks first: Claude Code's stays, because other agents read it too, and pi's parks", async ({
+test("A project switch asks before changing pi in either direction and leaves Claude Code on", async ({
   page,
 }) => {
   await openSkillPage(page, "commit");
@@ -194,13 +194,6 @@ test("Turn off for a project copy asks first: Claude Code's stays, because other
   await expect(split).toHaveCount(0);
 
   const claude = page.getByRole("switch", { name: "Project · agent-studio · Claude Code copy" });
-  await claude.click();
-  const refused = page.getByRole("dialog", { name: "Turn off commit for Claude Code?" });
-  await expect(refused).toContainText("also read the copy");
-  await expect(refused.getByRole("button", { name: "Off everywhere" })).toBeVisible();
-  await refused.getByRole("button", { name: "Cancel" }).click();
-  await expect(claude).toBeChecked();
-
   const pi = page.getByRole("switch", { name: "Project · agent-studio · pi copy" });
   await pi.click();
   const confirm = page.getByRole("dialog", { name: "Turn off commit for pi?" });
@@ -208,23 +201,20 @@ test("Turn off for a project copy asks first: Claude Code's stays, because other
   await expect(confirm).toHaveCount(0);
   await expect(pi).not.toBeChecked();
   await expect(claude).toBeChecked();
-  await expect(toasts(page)).toContainText(/park.*pi copy/i);
-  await expect(toasts(page)).toContainText("/reload");
 
   await pi.click();
+  const turnOn = page.getByRole("dialog", { name: "Turn on commit for pi?" });
+  await expect(turnOn).toBeVisible();
+  // The dialog hides the page from assistive technology until it closes.
+  await expect(
+    page.getByRole("switch", { name: "Project · agent-studio · pi copy", includeHidden: true }),
+  ).not.toBeChecked();
+  await turnOn.getByRole("button", { name: "Cancel" }).click();
+  await expect(pi).not.toBeChecked();
+  await pi.click();
+  await turnOn.getByRole("button", { name: "Turn on for pi" }).click();
   await expect(pi).toBeChecked();
-  await expect(toasts(page)).toContainText(/pi copy.* on/i);
-
-  await openSidebarPage(page, "Activity");
-  const history = page.getByRole("main");
-  // The notifications above name the pi copy too, and can cover Restore.
-  await toasts(page).getByRole("listitem").first().waitFor({ state: "detached" });
-  await history.getByText("Unparked", { exact: true }).first().hover();
-  await history.getByRole("button", { name: "Restore" }).first().click();
-  const undone = toasts(page)
-    .getByRole("listitem")
-    .filter({ hasText: /park.*pi copy/i });
-  await expect(undone).toContainText("/reload");
+  await expect(claude).toBeChecked();
 });
 
 test("a skill only in Claude Code's folder goes off and on for Grok Build Terminal, one of its readers", async ({

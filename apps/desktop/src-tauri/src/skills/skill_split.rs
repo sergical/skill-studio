@@ -174,14 +174,20 @@ pub async fn turn_off_check(
     trace: crate::timing_log::IpcTrace,
     target: LifecycleTarget,
     agent: String,
+    turn_on: Option<bool>,
     app: tauri::AppHandle,
 ) -> Result<AgentOffCheck, String> {
     crate::timing_log::time_core_command_blocking(&app, trace, "turn_off_check", move || {
         let request = agent_off_request(&target, &agent)?;
         let rt = super::core_runtime::build_runtime_write()?;
         let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-        skill_studio_core::ops_agent_off::turn_off_check(&rt, &ctx, &request)
-            .map_err(CommandError::from)
+        skill_studio_core::ops_agent_off::switch_check(
+            &rt,
+            &ctx,
+            &request,
+            !turn_on.unwrap_or(false),
+        )
+        .map_err(CommandError::from)
     })
     .await
 }

@@ -13,6 +13,7 @@ import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import { z } from "zod";
 import {
   agentIdFromDeploymentLabel,
+  agentDisplayName,
   deploymentMatchesHarness,
   deploymentLabelFromAgentId,
   HARNESS_CATALOG,
@@ -780,9 +781,18 @@ export function installMockTauri(
     return agent ? openSessionsAfter("folder", agent) : undefined;
   }
 
-  /** The agent's switch for `copy`, or nothing: only Codex has one for a project's or a plugin's copy. */
+  /** The agent's switch for `copy`, or nothing: only Codex can address a plugin skill. */
   function agentSwitch(copy: Deployment, agent: AgentId) {
     if (copy.plugin && agentIdFromDeploymentLabel(copy.agent) !== agent) return undefined;
+    const own = AGENT_SWITCH_FILES.get(agent);
+    if (copy.project_path && own && !copy.plugin) {
+      const path = new Map([
+        ["claude-code", ".claude/settings.local.json"],
+        ["pi", ".pi/settings.json"],
+        ["opencode", "opencode.json"],
+      ]).get(agent);
+      if (path) return { ...own, file: `${copy.project_path}/${path}` };
+    }
     return (copy.scope === "global" && !copy.plugin) || agent === "codex"
       ? AGENT_SWITCH_FILES.get(agent)
       : undefined;
@@ -796,18 +806,18 @@ export function installMockTauri(
     agent: AgentId,
     off: boolean,
   ) {
-    const found = AGENT_SWITCH_FILES.get(agent);
+    const found = agentSwitch(copy, agent);
     if (!found) throw new Error(`harness: ${agent} has no switch`);
     const next: InstalledSkill = {
       ...item,
       deployments: item.deployments.map((d) => {
         const covered = copy.plugin
           ? d.id === copy.id
-          : !d.plugin && d.scope === "global" && readsCopy(item, d, agent);
+          : !d.plugin && d.project_path === copy.project_path && readsCopy(item, d, agent);
         if (!covered) return d;
         const config = [
           ...(d.agent_settings ?? []).filter((each) => each.agent !== agent),
-          ...(off ? [{ agent, file: found.file }] : []),
+          ...(off ? [{ agent, file: found.file, project: copy.project_path ?? null }] : []),
         ];
         if (agentIdFromDeploymentLabel(d.agent) === agent) {
           return {
@@ -1966,10 +1976,12 @@ export function installMockTauri(
               refusal: null,
               way: "setting",
               settings_file: own.file,
-              git_tracked: null,
-              project: null,
+              git_tracked: Boolean(shared.project_path && agent === "pi"),
+              project: shared.project_path ?? null,
             };
           }
+          if (shared.project_path)
+            throw new Error(`${agentDisplayName(agent)} has no setting for one repo.`);
           const park = parksOwnCopy(shared, agent);
           return {
             refusal: park ? ownCopyRefusal(shared, agent) : turnOffRefusal(item, shared, agent),

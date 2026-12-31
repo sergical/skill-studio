@@ -150,13 +150,13 @@ names only).
 
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
   it for the others. For a global skill, every agent but Cursor gets a line in
-  its own settings (`to` is `off/<agent>`) and no file moves; Codex also has
-  one for a project skill. Otherwise a shared folder copy is split into a
-  copy for each other agent that reads it, and the agent's own copy is parked. The `changed` row names the
-  agents that keep it in `kept_by`. A copy another agent also
-  reads that cannot be split, or a plugin's copy, is refused with the
-  reason. It applies at once: there is no separate check, and `undo`
-  reverses it.
+  its own settings (`to` is `off/<agent>`). A global copy can also be split
+  or parked. The `changed` row names the agents that keep it in `kept_by`.
+- For a skill in a repo, use its copy ref from `skill` when the name matches
+  more than one place. Both directions leave the files in place and use a
+  repo setting or a Codex path rule. The tool stops before writing if Git
+  tracks the setting or the check fails. Ask the person before repeating with
+  `confirm_shared: true`. An agent without a repo switch gets a refusal.
 - `turn_on {skills, agent}` takes the line out again, or unparks the copies a `turn_off` (or a park
   from that agent's folder) put away. It refuses when another agent that
   reads that folder would start loading the skill too, and suggests `unpark`.

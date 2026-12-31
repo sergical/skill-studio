@@ -2565,6 +2565,11 @@
           "description": "The one agent, such as `codex` or `claude-code`. Other agents keep\nthe skill as it is.",
           "type": "string"
         },
+        "confirm_shared": {
+          "default": false,
+          "description": "Confirm a repo change when Git tracks the setting or cannot tell.",
+          "type": "boolean"
+        },
         "detail": {
           "default": "default",
           "description": "`full` raises the answer's size limit from 4 KB to 32 KB.",
@@ -2609,6 +2614,11 @@
         "agent": {
           "description": "The one agent, such as `codex` or `claude-code`. Other agents keep\nthe skill as it is.",
           "type": "string"
+        },
+        "confirm_shared": {
+          "default": false,
+          "description": "Confirm a repo change when Git tracks the setting or cannot tell.",
+          "type": "boolean"
         },
         "detail": {
           "default": "default",

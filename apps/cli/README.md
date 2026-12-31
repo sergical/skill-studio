@@ -17,6 +17,11 @@ Run `skill-studio <command> --help` for each command's flags.
   id of each copy.
 - Repeating `park` on a copy already parked returns its parked path and
   `already_parked: true`. Only a copy moved by this request gets a new event id.
+- `turn-off blue --agent pi --project . --check` previews the change for a
+  skill in this repo. Drop `--check` to apply it. Use `turn-on` to reverse it.
+  Both directions require `--confirm` if Git tracks the settings file or
+  Skill Studio cannot check. Sharing the change affects everyone using that
+  agent in this repo.
 - `usage` lists skills not used in the last `--days` (default and maximum 30) when an agent that loads them has readable history. With no such
   history, the skill stays in the report under “Usage unknown.”
 - `usage --compare` shows each skill agent by agent: uses, whether you asked

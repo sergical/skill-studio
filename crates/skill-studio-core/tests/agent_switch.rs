@@ -119,6 +119,7 @@ fn request(agent: &str) -> AgentWriteRequest {
         skills: vec!["alpha".into()],
         agent: agent.into(),
         detail: Default::default(),
+        confirm_shared: false,
         dry_run: false,
     }
 }

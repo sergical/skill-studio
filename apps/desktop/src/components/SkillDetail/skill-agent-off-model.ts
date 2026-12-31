@@ -25,15 +25,14 @@ import { SPLIT_HARNESSES } from "./skill-split-model";
 import type { LocationAction, LocationRow, ScopeGroup } from "./skill-location-status";
 
 export type TurnOffAction = Extract<LocationAction, { kind: "turn-off-agent" }>;
-type TurnOnAction = Extract<LocationAction, { kind: "turn-on-agent" }>;
+export type TurnOnAction = Extract<LocationAction, { kind: "turn-on-agent" }>;
 
 /** The folder that holds the files a row shows: a link's target, or its own. */
 function filesOf(row: LocationRow | null): string | undefined {
   return row?.deployment?.resolved_path ?? row?.deployment?.path;
 }
 
-/** Another agent's own copy goes off for a reader only in the reader's settings, which name a
- * global skill. */
+/** Another agent's own copy goes off for a reader only in the reader's settings, for this scope. */
 function turnOffReaderOf(
   copy: Deployment,
   group: ScopeGroup,
@@ -42,7 +41,7 @@ function turnOffReaderOf(
   const hasSetting = HARNESS_CATALOG.some(
     (each) => each.id === row.harness && each.hasSkillSetting,
   );
-  if (!group.isGlobal || !hasSetting || !row.switchOn || row.harness === "shared") return null;
+  if ((group.isGlobal && !hasSetting) || !row.switchOn || row.harness === "shared") return null;
   return {
     kind: "turn-off-agent",
     target: row.lifecycleTarget,
@@ -50,7 +49,7 @@ function turnOffReaderOf(
     agentLabel: row.harnessLabel,
     shared: copy,
     scopeLabel: group.label,
-    projectPath: null,
+    projectPath: group.projectPath ?? null,
   };
 }
 

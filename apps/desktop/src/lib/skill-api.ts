@@ -893,8 +893,9 @@ export async function turnOnForAgent(
 export async function turnOffCheck(
   target: LifecycleTarget,
   agent: AgentId,
+  turnOn = false,
 ): Promise<AgentOffCheck> {
-  return callCommand("turn_off_check", { target, agent });
+  return callCommand("turn_off_check", { target, agent, turnOn });
 }
 
 /**

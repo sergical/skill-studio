@@ -547,12 +547,11 @@ fn a_bulk_undo_of_a_park_restores_each_skill_it_can_and_reports_the_one_it_canno
 }
 
 #[test]
-fn activity_hides_restore_and_points_to_turn_off_on_a_turn_offs_park_row() {
+fn activity_offers_one_restore_for_a_project_switch() {
     let home = unique_temp_dir("undo_turn_off_activity_reason");
     std::fs::create_dir_all(&home).unwrap();
     let data_root = data_root_for(&home);
     let skill = "zeta-turnoff";
-    // pi has no setting for one project's copy, so its copy is parked.
     let project = home.join("work");
     parkable_skill(&project, skill);
     let rt = build_runtime_for_projects_at(
@@ -575,22 +574,10 @@ fn activity_hides_restore_and_points_to_turn_off_on_a_turn_offs_park_row() {
 
     let store = desktop_store(&home, &data_root);
     let rows = activity(&store, &home, &data_root, Some(skill));
-    let split_row = rows
-        .iter()
-        .find(|row| row.id == outcome.event_id.0)
-        .expect("turn-off split row in Activity");
-    assert!(split_row.restorable, "split row offers Restore");
-    assert_eq!(split_row.restore_unavailable_reason, None);
-
-    let park_row = rows
-        .iter()
-        .find(|row| row.kind == "park")
-        .expect("turn-off park row in Activity");
-    assert!(!park_row.restorable, "turn-off park row hides Restore");
-    assert_eq!(
-        park_row.restore_unavailable_reason.as_deref(),
-        Some(skill_studio_core::ops_undo_move::TURN_OFF_PARK_UNDO_REASON),
-    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, outcome.event_id.0);
+    assert!(rows[0].restorable);
+    assert!(project.join(".agents/skills").join(skill).exists());
 
     std::fs::remove_dir_all(&home).ok();
 }

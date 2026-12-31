@@ -5,7 +5,7 @@
 //!
 //! A global skill goes off by the name that agent knows it by
 //! (`SkillCopy::names_for`), so every global copy of it goes. A project copy
-//! has a switch only in Codex, by path. So does a plugin's skill, by a name
+//! uses the repo settings, or a path in Codex. Codex hides a plugin skill by a name
 //! that leaves the user's own skill on; the other agents turn off only a
 //! whole plugin ([`plugin_refusal`]).
 //!
@@ -44,7 +44,7 @@ pub(crate) struct Switch {
     /// project copy.
     by_path: bool,
     /// The project of a project copy.
-    project: Option<PathBuf>,
+    pub(crate) project: Option<PathBuf>,
 }
 
 /// A [`SkillCopy`] of its own.
@@ -81,6 +81,15 @@ impl SwitchCopy {
     /// Whether the settings of `agent` in `text` hide it.
     fn hidden_in(&self, rt: &Runtime, agent: &AgentId, text: &[u8]) -> bool {
         let fs = rt.ports.fs.as_ref();
+        if let Some(project) = self
+            .project
+            .as_deref()
+            .filter(|project| harness_switch::project_file(agent, project).is_some())
+        {
+            return AgentSettings::with_project(fs, &rt.scope, agent, project, text)
+                .turned_off(fs, agent, &self.named())
+                .is_some();
+        }
         AgentSettings::with_own(fs, &rt.scope, agent, text, false)
             .everywhere(fs, agent.as_str(), &self.named())
             .is_some_and(|(off, _)| off)
@@ -99,7 +108,12 @@ fn exceptions_with(
     on: bool,
 ) -> Vec<SkillException> {
     let fs = rt.ports.fs.as_ref();
-    let settings = AgentSettings::with_own(fs, &rt.scope, agent, text, true);
+    let settings = match copies.first().and_then(|copy| copy.project.as_deref()) {
+        Some(project) if harness_switch::project_file(agent, project).is_some() => {
+            AgentSettings::with_project(fs, &rt.scope, agent, project, text)
+        }
+        _ => AgentSettings::with_own(fs, &rt.scope, agent, text, true),
+    };
     let mut found = Vec::new();
     for copy in copies {
         for by in settings.exceptions(fs, agent, &copy.named(), on) {
@@ -210,9 +224,7 @@ fn header_of(rt: &Runtime, dir: &Path) -> std::io::Result<Option<String>> {
 
 impl Switch {
     /// The switch that hides `copy` from `agent`, or `None` when that agent
-    /// has no switch of its own or does not read the copy. The agents but
-    /// Codex go by the skill's plain name only, so for them a project copy
-    /// and a plugin's have none.
+    /// has no switch of its own or does not read the copy. Only Codex can address a plugin skill.
     pub(crate) fn find(
         rt: &Runtime,
         skill: &InstalledSkillDto,
@@ -256,10 +268,11 @@ impl Switch {
                     .map(as_copy)
                     .collect()
             } else {
-                vec![SwitchCopy {
-                    dir: files.to_path_buf(),
-                    ..as_copy(copy)
-                }]
+                let mut selected = as_copy(copy);
+                if agent.as_str() == AgentId::CODEX {
+                    selected.dir = files.to_path_buf();
+                }
+                vec![selected]
             },
             in_projects: skill
                 .deployments
@@ -268,7 +281,7 @@ impl Switch {
                 .filter(|other| other.root.scope != RootScope::Global)
                 .map(as_copy)
                 .collect(),
-            by_path: !global,
+            by_path: !global && agent.as_str() == AgentId::CODEX,
             project: match &copy.root.scope {
                 RootScope::Global => None,
                 RootScope::Project(project) => Some(project.0.clone()),
@@ -278,6 +291,13 @@ impl Switch {
 
     /// The settings file this switch edits.
     pub(crate) fn file(&self, rt: &Runtime) -> PathBuf {
+        if let Some(file) = self
+            .project
+            .as_deref()
+            .and_then(|p| harness_switch::project_file(&self.agent, p))
+        {
+            return file;
+        }
         rt.scope.global_root_path(Path::new(
             harness_switch::settings_file(&self.agent).unwrap_or_default(),
         ))
@@ -314,9 +334,40 @@ impl Switch {
         self.is_set_in(rt, &current_text(rt, &self.file(rt)), true)
     }
 
+    /// Whether Git tracks this setting. Codex keeps a path in the user's own file.
+    pub(crate) fn tracked(&self, rt: &Runtime, ctx: &OpContext) -> Option<bool> {
+        let project = self.project.as_deref()?;
+        let Some(file) = harness_switch::project_file(&self.agent, project) else {
+            return Some(false);
+        };
+        crate::ops::git_tracks_path(rt, ctx, project, file.strip_prefix(project).ok()?)
+    }
+
+    pub(crate) fn require_confirmation(
+        &self,
+        rt: &Runtime,
+        ctx: &OpContext,
+        flag: &str,
+    ) -> Result<(), CoreError> {
+        let why = match self.tracked(rt, ctx) {
+            Some(true) => "Git tracks",
+            None if self.project.is_some() => "Could not check whether Git tracks",
+            _ => return Ok(()),
+        };
+        Err(CoreError::new(ErrorCode::InvalidRequest, format!(
+            "{why} {}. Sharing this change affects everyone using {} in this repo. Confirm with {flag}.",
+            self.file(rt).display(), label(rt, &self.agent))))
+    }
+
     /// Whether the settings in `text` leave the skill `off`, or on. It is off
     /// too when each of the agent's own agents has it off.
     fn is_set_in(&self, rt: &Runtime, text: &[u8], off: bool) -> bool {
+        if self.project.is_some() && !self.by_path {
+            return self
+                .copies
+                .iter()
+                .all(|copy| copy.hidden_in(rt, &self.agent, text) == off);
+        }
         self.copies.iter().all(|copy| {
             copy.hidden_in(rt, &self.agent, text) == off
                 && self.rules_for_all(rt, text, copy, !off).is_empty()
@@ -333,6 +384,10 @@ impl Switch {
     /// in some places only is an exception, not one of these.
     fn rules_against(&self, rt: &Runtime, text: &[u8], off: bool) -> Option<String> {
         let fs = rt.ports.fs.as_ref();
+        if self.project.is_some() && !self.by_path {
+            return (!self.is_set_in(rt, text, off))
+                .then(|| format!("{}'s settings for this repo", label(rt, &self.agent)));
+        }
         let settings = AgentSettings::with_own(fs, &rt.scope, &self.agent, text, false);
         self.copies.iter().find_map(|copy| {
             let rules = self.rules_for_all(rt, text, copy, !off);
@@ -434,7 +489,35 @@ impl Switch {
             }
             Ok((entries.into_bytes()?, Edits { removed, added }))
         };
-        let (next, edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
+        let (mut next, mut edits) = edited().map_err(|why| edit_by_hand(&file, &why))?;
+        // Removing a local denial can uncover another denial in a lower-priority file.
+        // Keep the exception in this repo, leaving the inherited rule alone.
+        if !off
+            && self.project.is_some()
+            && matches!(
+                self.agent.as_str(),
+                AgentId::CLAUDE_CODE | AgentId::OPEN_CODE
+            )
+            && self.is_set_in(rt, &next, true)
+        {
+            let choice = if self.agent.as_str() == AgentId::CLAUDE_CODE {
+                "on"
+            } else {
+                "allow"
+            };
+            let mut entries = SettingsEntries::parse(self.agent.as_str(), &next)
+                .map_err(|why| edit_by_hand(&file, &why))?;
+            for name in names {
+                let entry = Entry::Choice(name, choice.into());
+                entries
+                    .put(&entry)
+                    .map_err(|why| edit_by_hand(&file, why))?;
+                edits.added.push(entry);
+            }
+            next = entries
+                .into_bytes()
+                .map_err(|why| edit_by_hand(&file, &why))?;
+        }
         if let Some(rules) = self.rules_against(rt, &next, off) {
             return Err(CoreError::new(
                 ErrorCode::Unsupported,
@@ -463,14 +546,13 @@ impl Switch {
         closed_file(rt, &self.file(rt), &format!("{verb} {rule}"))
     }
 
-    /// What turning the skill off would do: where it would still be on, or
-    /// why it cannot go off from here.
-    pub(crate) fn check_off(&self, rt: &Runtime) -> Result<Vec<SkillException>, CoreError> {
-        if let Some(closed) = self.closed(rt, true) {
+    /// Preview the setting and any exceptions before confirmation.
+    pub(crate) fn check(&self, rt: &Runtime, off: bool) -> Result<Vec<SkillException>, CoreError> {
+        if let Some(closed) = self.closed(rt, off) {
             return Err(closed);
         }
         let now = settings::file_contents(rt, &self.file(rt))?.unwrap_or_default();
-        let (next, edits) = self.edit(rt, &now, true)?;
+        let (next, edits) = self.edit(rt, &now, off)?;
         self.refuse_shared_name(rt, &edits)?;
         Ok(exceptions_with(
             rt,
@@ -478,7 +560,7 @@ impl Switch {
             &self.copies,
             &self.in_projects,
             &next,
-            false,
+            !off,
         ))
     }
 
@@ -531,7 +613,7 @@ impl Switch {
     }
 }
 
-/// The switches one call sets for one agent. Each is checked against the
+/// The switches for one agent in a single scope. Each is checked against the
 /// settings as the ones before it leave them, because one rule by name can
 /// decide several copies.
 pub(crate) struct SwitchPlan {

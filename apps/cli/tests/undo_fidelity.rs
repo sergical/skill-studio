@@ -97,9 +97,8 @@ fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it
     }
 }
 
-/// Flow: turn a project's shared skill off for pi from the CLI, then `undo` — both
-/// on a fresh turn-off and on a legacy turn-off whose park row predates the
-/// `agent_off_split` marker.
+/// Older releases split a project skill and parked pi's copy. Recreate
+/// those two rows, with and without the later `agent_off_split` marker.
 /// Expectation: `restore` on the park row refuses and names the split event;
 /// `undo` reverses the whole turn-off: the shared copy is back and pi has
 /// no copy of its own, parked or not. Failure: `undo` picks the turn-off's
@@ -109,7 +108,6 @@ fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it
 fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
     for legacy_unmarked in [false, true] {
         let home = tempfile::tempdir().unwrap();
-        // A project's copy: pi has no setting for one, so its copy is parked.
         let project = home.path().join("work");
         let shared = project.join(".agents/skills/alpha");
         std::fs::create_dir_all(&shared).unwrap();
@@ -122,53 +120,54 @@ fn cli_undo_after_a_turn_off_undoes_the_whole_turn_off_or_only_its_park() {
             let scoped = [arguments, &["--project", project.to_str().unwrap()]].concat();
             cli(home, &scoped)
         };
-        let off = cli(
+        let deployment = |agent: &str| {
+            let scan = cli(home.path(), &["scan"]);
+            scan["data"]["skills"][0]["deployments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|d| d["id"].as_str())
+                .find(|id| id.contains(&format!("/{agent}/")))
+                .unwrap()
+                .to_owned()
+        };
+        let split = cli(
             home.path(),
-            &["turn-off", "alpha", "--agent", "pi", "--confirm"],
+            &[
+                "split",
+                "--deployment-id",
+                &deployment("universal"),
+                "--harness",
+                "codex",
+                "--harness",
+                "pi",
+            ],
         );
-        assert_eq!(off["status"], "ok", "{off}");
-        let split_id = off["event_id"].as_str().unwrap().to_owned();
+        let split_id = split["event_id"].as_str().unwrap();
+        cli(home.path(), &["park", "--id", &deployment("pi")]);
         assert!(!shared.exists());
-
-        let history = cli(home.path(), &["history", "--skill", "alpha"]);
-        let park_id = history["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["kind"] == "park")
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-
-        if legacy_unmarked {
-            // Simulate a v0.4.2 journal where the turn-off's park row had no
-            // `agent_off_split` key while the split row kept `agent_off.parked_to`.
-            let conn = rusqlite::Connection::open(
-                home.path().join(".skill-studio/history/events.sqlite3"),
-            )
-            .unwrap();
-            let raw: String = conn
-                .query_row(
-                    "SELECT payload FROM events WHERE id = ?1",
-                    [&park_id],
-                    |row| row.get(0),
-                )
+        let conn =
+            rusqlite::Connection::open(home.path().join(".skill-studio/history/events.sqlite3"))
                 .unwrap();
-            let mut payload: serde_json::Value = serde_json::from_str(&raw).unwrap();
-            payload.as_object_mut().unwrap().remove("agent_off_split");
-            conn.execute(
-                "UPDATE events SET payload = ?1 WHERE id = ?2",
-                rusqlite::params![serde_json::to_string(&payload).unwrap(), &park_id],
+        let (park_id, parked): (String, String) = conn
+            .query_row(
+                "SELECT id, json_extract(payload, '$.to') FROM events WHERE kind = 'park'",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .unwrap();
+        conn.execute("UPDATE events SET harness = 'pi', payload = json_set(payload, '$.agent_off', json_object('agent','pi','parked_to', ?1)) WHERE id = ?2",
+            rusqlite::params![parked, split_id]).unwrap();
+        if !legacy_unmarked {
+            conn.execute("UPDATE events SET payload = json_set(payload, '$.agent_off_split', ?1) WHERE id = ?2",
+                rusqlite::params![split_id, park_id]).unwrap();
         }
 
         let refused = cli(home.path(), &["restore", "--event-id", &park_id]);
         assert_eq!(refused["status"], "error", "{refused}");
         let message = refused["errors"][0]["message"].as_str().unwrap();
         assert!(
-            message.contains(&split_id) && !message.contains("Use unpark"),
+            message.contains(split_id) && !message.contains("Use unpark"),
             "legacy={legacy_unmarked}: {refused}"
         );
 

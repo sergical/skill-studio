@@ -94,6 +94,7 @@ export type LocationAction =
     }
   | {
       kind: "turn-on-agent";
+      projectPath: string | null;
       target: LifecycleTarget;
       agent: AgentId;
       agentLabel: string;
@@ -134,6 +135,7 @@ interface Condition {
   caption?: string;
   /** Set when one line in the agent's own settings hides the skill. */
   agentSetting?: true;
+  projectSetting?: boolean;
   /** A hint line shown under the menu's first item. */
   hint?: string;
 }
@@ -350,6 +352,7 @@ function hiddenBySetting(
     plural: "off",
     caption: setting?.project ? "Off in this repo" : hiddenBySettingCaption(label),
     agentSetting: true,
+    projectSetting: Boolean(setting?.project),
     what: `${hiddenBySettingCaption(label)} — ${verb} ${config ? homeRelativePath(config.path) : "its config file"}.`,
     menu: config
       ? [
@@ -1070,8 +1073,7 @@ export function parkActionFor(
 
 /**
  * The action that takes a skill out of the agent setting that hides it, or
- * `null`. Agents hide a global skill by name, so only a global row may turn it
- * back on; Codex can also name one project's copy.
+ * `null`. A repo switch can only undo a setting for that repo.
  */
 export function turnOnActionFor(
   row: LocationRow,
@@ -1079,9 +1081,11 @@ export function turnOnActionFor(
 ): Extract<LocationAction, { kind: "turn-on-agent" }> | null {
   if (row.kind === "shared" || row.kind === "parked") return null;
   if (!row.conditions.some((c) => c.agentSetting)) return null;
-  if (projectPath !== null && row.harness !== "codex") return null;
+  if (projectPath && row.harness !== "codex" && !row.conditions.some((c) => c.projectSetting))
+    return null;
   return {
     kind: "turn-on-agent",
+    projectPath,
     target: row.lifecycleTarget,
     agent: row.harness,
     agentLabel: row.harnessLabel,
