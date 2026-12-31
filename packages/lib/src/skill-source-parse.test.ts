@@ -35,7 +35,8 @@ function sourceText(source: ParsedSkillSource): string {
         return `https://github.com/${source.repo}/blob/${source.ref}/${source.path}/SKILL.md`;
       if (source.ref !== undefined)
         return `https://github.com/${source.repo}/tree/${source.ref}/${source.path}`;
-      if (source.skillName !== undefined) return `https://skills.sh/${source.repo}/${source.path}`;
+      if (source.skillName !== undefined)
+        return `https://skills.sh/${source.repo}/${source.skillName}`;
       if (source.path !== undefined) return `${source.repo}/${source.path}`;
       return `https://github.com/${source.repo}`;
   }

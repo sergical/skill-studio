@@ -13,10 +13,11 @@ export interface ParsedSkillSource {
   path?: string;
   /** A pinned ref (branch, tag, or commit) from a `/tree/<ref>/...` or `/blob/<ref>/...` URL. */
   ref?: string;
-  /** The skill's directory name, only when `path` is known to point at one
-   * skill (a `/blob/<ref>/<path>/SKILL.md` or a skills.sh URL). A `/tree/`
-   * URL or a bare path can just as well be a folder of many skills, so it
-   * leaves this unset and the sheet lists the repo instead. */
+  /** The one skill the source names: the directory of a
+   * `/blob/<ref>/<path>/SKILL.md` URL, or the last part of a skills.sh URL,
+   * which has no `path` because it does not say where the skill is. A
+   * `/tree/` URL or a bare path can just as well be a folder of many skills,
+   * so it leaves this unset and the sheet lists the repo instead. */
   skillName?: string;
   /** The clone URL, for kind "git". */
   url?: string;
@@ -78,7 +79,8 @@ export function parseSkillSource(input: string): ParsedSkillSource | { error: st
   const skillsShUrl = webAddress.match(/^https:\/\/skills\.sh\/([^/]+)\/([^/]+)\/(.+?)\/?$/);
   if (skillsShUrl) {
     const [, owner, repoName, skill] = skillsShUrl;
-    return { kind: "github", repo: `${owner}/${repoName}`, path: skill, skillName: skill };
+    // The link names the skill, not its folder, so there is no path to give.
+    return { kind: "github", repo: `${owner}/${repoName}`, skillName: skill };
   }
 
   if (trimmed.includes("://")) return { error: PARSE_ERROR };

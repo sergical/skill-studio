@@ -1132,12 +1132,20 @@ function useAddSkillGithubSelection(
     listing: GithubSkillListing | null;
     paths: string[];
   }>({ listing: null, paths: [] });
-  // Every new listing starts with each skill not installed yet checked,
+  // A skills.sh link names one skill but not its folder. When no folder has that name, nothing
+  // starts checked and the user picks from the list.
+  const linkedSkill =
+    !("error" in parsed) && !parsed.path && listedSkills.length > 1 ? parsed.skillName : undefined;
+  // Every new listing starts with each skill not installed yet checked, or only the linked one,
   // without synchronizing derived state in an effect.
   const selectedPaths =
     selection.listing === listingState.listing
       ? selection.paths
-      : listedSkills.flatMap((skill) => (isInstalled(skill.name) ? [] : [skill.path]));
+      : listedSkills.flatMap((skill) =>
+          isInstalled(skill.name) || (linkedSkill && skill.name !== linkedSkill)
+            ? []
+            : [skill.path],
+        );
   const selectedPathSet = new Set(selectedPaths);
 
   // An installed skill never installs, even when the scope changed after it was checked.
