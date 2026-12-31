@@ -692,6 +692,102 @@ fn pack_update_keeps_an_edited_dotagents_skill_until_asked_to_overwrite_it() {
     std::fs::remove_dir_all(&home).ok();
 }
 
+/// A plugin bundle as dotagents 3.5.0 installs it: its source's files, with its own marker added.
+fn write_plugin(bundle: &Path) {
+    std::fs::create_dir_all(bundle).unwrap();
+    std::fs::write(bundle.join("README.md"), "Read me.\n").unwrap();
+    std::fs::write(bundle.join(".dotagents-managed"), "managedBy=dotagents\n").unwrap();
+    let skill = bundle.join("skills/kit-skill");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "Published.\n").unwrap();
+}
+
+/// Stands in for `dotagents install`, which replaces each plugin bundle.
+struct ReplacesThePlugin(PathBuf);
+
+impl ProcessSpawner for ReplacesThePlugin {
+    fn run(
+        &self,
+        spec: &ProcessSpec,
+        _: &dyn CancelToken,
+    ) -> Result<ProcessOutput, skill_studio_core::CoreError> {
+        if spec.args.iter().any(|arg| arg == "install") {
+            std::fs::remove_dir_all(&self.0).unwrap();
+            write_plugin(&self.0);
+        }
+        Ok(ProcessOutput {
+            status: Some(0),
+            stdout: "v22.20.0\n".to_string(),
+            stderr: String::new(),
+            timed_out: false,
+        })
+    }
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::test_runner::Config::with_cases(8))]
+
+    /// Flow: a person edits a skill inside a dotagents plugin, then updates the
+    /// skill `foo`. One `dotagents install` replaces the plugin too.
+    /// Expectation: the update waits. When the person asks
+    /// to overwrite, it runs, and Undo brings the edit back.
+    /// Failure means an update destroys an edit without a question or a way back.
+    #[test]
+    fn an_update_waits_for_an_edited_dotagents_plugin_and_undo_brings_the_edit_back(
+        edit in "Mine: .{0,100}",
+    ) {
+        let home = home("pack_update_plugin_edits");
+        write_skill(&home, "foo");
+        dotagents_owns(&home, &[("foo", "other/pack")]);
+        for (file, row) in [
+            ("agents.toml", "[[plugins]]\nname = \"kit\"\nsource = \"other/pack\"\n"),
+            ("agents.lock", "[plugins.kit]\nsource = \"other/pack\"\nresolved_url = \"https://gitlab.com/other/pack.git\"\nresolved_path = \"plugins/kit\"\nresolved_commit = \"abc\"\n"),
+        ] {
+            let path = home.join(".agents").join(file);
+            let text = std::fs::read_to_string(&path).unwrap();
+            std::fs::write(&path, text + row).unwrap();
+        }
+        let bundle = home.join(".agents/plugins/kit");
+        write_plugin(&bundle);
+        let mut rt = runtime(&home, FakeSkillsCli::new(&home));
+        rt.ports.spawner = Some(Arc::new(ReplacesThePlugin(bundle.clone())));
+        let update = |overwrite_edits: bool, dry_run: bool| {
+            let request = PackUpdateRequest {
+                skills: vec!["foo".into()],
+                overwrite_edits,
+                dry_run,
+                ..PackUpdateRequest::default()
+            };
+            ops::pack_update(&rt, &ctx(), &request)
+                .unwrap()
+                .steps
+                .remove(0)
+        };
+        // Start with a completed update so the test exercises a known install.
+        update(true, false);
+        assert_eq!(update(false, true).state, PackStepState::Planned);
+        let edited = bundle.join("skills/kit-skill/SKILL.md");
+        std::fs::write(&edited, &edit).unwrap();
+
+        let kept = update(false, false);
+        assert!(
+            matches!(kept.state, PackStepState::Skipped { .. }),
+            "{kept:?}"
+        );
+        assert_eq!(std::fs::read_to_string(&edited).unwrap(), edit);
+
+        let event_id = update(true, false).unchanged_by.unwrap();
+        assert_eq!(std::fs::read_to_string(&edited).unwrap(), "Published.\n");
+        let undo = RestoreRequest {
+            event_id,
+            force: false,
+        };
+        ops::restore_event(&rt, &ctx(), &undo).unwrap();
+        assert_eq!(std::fs::read_to_string(&edited).unwrap(), edit);
+        std::fs::remove_dir_all(&home).ok();
+    }
+}
+
 /// Flow: a person clicks Update in the app on dotagents' `foo` and on a
 /// project's `beta` after they edited `beta` and `foo`'s sibling `bar`.
 /// Expectation: the app hears of both edits before anything runs, in the words
