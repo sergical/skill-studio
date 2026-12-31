@@ -20,7 +20,6 @@
       :root {
         --background: oklch(0.11 0 0);
         --surface: oklch(0.15 0 0);
-        --raised: oklch(0.19 0 0);
         --border: oklch(0.24 0 0);
         --text: oklch(0.97 0 0);
         --muted: oklch(0.72 0 0);
@@ -28,7 +27,6 @@
         --success: oklch(0.75 0.17 150);
         --warning: oklch(0.8 0.15 80);
         --danger: oklch(0.72 0.18 25);
-        --violet: oklch(0.62 0.2 293);
         --sans:
           -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", sans-serif;
         --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -37,7 +35,6 @@
       html {
         background: var(--background);
         color-scheme: dark;
-        scroll-snap-type: y mandatory;
         -webkit-text-size-adjust: 100%;
         text-size-adjust: 100%;
       }
@@ -62,8 +59,6 @@
         justify-content: center;
         overflow: hidden;
         position: relative;
-        scroll-snap-align: start;
-        scroll-snap-stop: always;
       }
 
       .stage {
@@ -524,7 +519,6 @@
         z-index: 2;
       }
 
-      /* The link is the 44 by 24 px target. The dot is drawn inside it. */
       .rail a {
         display: grid;
         height: 24px;
@@ -557,10 +551,6 @@
 
       /* A phone held upright has no room for a 16:9 stage, so the slides become a page to scroll. */
       @media (max-width: 760px) and (orientation: portrait) {
-        html {
-          scroll-snap-type: none;
-        }
-
         .slide {
           border-bottom: 1px solid var(--border);
           display: block;
@@ -817,10 +807,6 @@
       }
 
       @media print {
-        html {
-          scroll-snap-type: none;
-        }
-
         body {
           -webkit-print-color-adjust: exact;
           print-color-adjust: exact;
@@ -940,7 +926,8 @@
                   </div>
                   <p class="lede" style="margin-top: 2.6cqw">
                     <strong>Agents collect skills and nobody cleans them up.</strong>
-                    Some are broken, some are copies, and every one takes room in the agent's list.
+                    Some are broken, some are copies, and the unused ones can crowd useful skills
+                    out of the agent's list.
                   </p>
                 </div>
               </div>
@@ -1015,8 +1002,8 @@
                   <small>Nov 30 to Dec 29, 2026</small>
                 </div>
                 <div class="number">
-                  <b>1,262</b>
-                  <p>downloads of the Mac app</p>
+                  <b>329</b>
+                  <p>downloads of the Mac installer</p>
                   <small>GitHub releases, all time</small>
                 </div>
                 <div class="number">
@@ -1057,7 +1044,7 @@
                   <p class="lede">
                     Coding agents write, test and review the code in parallel.
                     <strong>Today they all share three machines</strong>, so one heavy job slows the
-                    rest, and Mac builds can only run on my laptops.
+                    rest, and day-to-day Mac builds and tests only run on my laptops.
                   </p>
                 </div>
                 <div class="lanes" aria-label="The three machines today, as an illustration">
@@ -1089,7 +1076,7 @@
               </div>
             </div>
             <div class="foot">
-              <span>Illustration of a busy hour · the Rust suite has about 2,400 tests</span>
+              <span>Illustration of a busy hour</span>
               <a href="https://useskillstudio.com">useskillstudio.com</a>
             </div>
           </div>
@@ -1203,14 +1190,28 @@
         ArrowUp: -1,
         PageUp: -1,
       };
+      const stacked = matchMedia("(max-width: 760px) and (orientation: portrait)");
+
       addEventListener("keydown", (event) => {
-        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if (event.metaKey || event.ctrlKey || event.altKey || stacked.matches) return;
         const step = event.key === " " && event.shiftKey ? -1 : steps[event.key];
         if (!step) return;
         const next = slides[current + step];
         if (!next) return;
         event.preventDefault();
         next.scrollIntoView();
+      });
+
+      // CSS scroll snap pulls a single wheel notch back to the slide it left. So when a scroll
+      // ends between two slides, go on to the next slide in the direction of travel.
+      let settled = Math.round(scrollY / innerHeight);
+      addEventListener("scrollend", () => {
+        if (stacked.matches) return;
+        const moved = scrollY / innerHeight - settled;
+        if (Math.abs(moved) > 0.04)
+          settled += Math.sign(moved) * Math.max(1, Math.round(Math.abs(moved)));
+        settled = Math.min(slides.length - 1, Math.max(0, settled));
+        if (Math.abs(scrollY - settled * innerHeight) > 1) scrollTo({ top: settled * innerHeight });
       });
     </script>
   </body>
