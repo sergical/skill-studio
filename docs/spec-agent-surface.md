@@ -307,11 +307,14 @@ cut the rest: what Skill Studio is, to start with `overview`, that writes return
 undo handle, and the untrusted-text rule. The rest explains the fields every answer
 shares, names the CLI's extra commands and carries the telemetry notice.
 
-Planned (slice 7): the server implements the Skills
-extension (SEP-2640: `skills/list`, `skills/get`, and the skill's files as
-resources) and serves one `skill-studio` usage skill: the jobs above, when
-to page, and how to read Needs attention. The same skill ships in the Claude
-Code and Codex plugins.
+The server implements the Skills extension (SEP-2640: `skills/list`,
+`skills/get`, and the skill's file as a resource) and serves one
+`skill-studio` usage skill: the jobs above, when to page, and how to read
+Needs attention. Its one source is
+[`plugins/skill-studio/skills/skill-studio/SKILL.md`](../plugins/skill-studio/skills/skill-studio/SKILL.md),
+built into the server. A client reads about 260 bytes of name and description
+at connect, and the 3.5 KB file only when an agent opens the skill. When you
+change a tool's name, arguments or answer, change the skill with it.
 
 ## CLI
 
