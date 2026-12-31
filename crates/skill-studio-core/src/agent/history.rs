@@ -7,11 +7,15 @@
 //! than it. A change made between two pages does not stale the cursor or
 //! repeat a row, and every page moves on.
 
+use std::path::PathBuf;
+
 use chrono::{DateTime, Utc};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
+use crate::dto::{DriftState, RestoreCapability};
+use crate::identity::EventId;
 
 /// Default window of `history`, in days.
 pub const HISTORY_DEFAULT_DAYS: i64 = 7;
@@ -22,19 +26,21 @@ pub const HISTORY_PAGE_ROWS: usize = 100;
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct HistoryRequest {
-    /// Start, RFC 3339 or a date. Default 7 days ago.
+    /// RFC 3339 or date. Default 7 days ago. Use 1970-01-01 for all history.
     pub since: Option<String>,
     /// End, not included. Default now.
     pub until: Option<String>,
     /// Only changes to this skill.
     pub skill: Option<String>,
+    /// Compare touched files with their recorded state before Undo.
+    pub check_drift: bool,
     /// Changes to return, at most 100. Without it, changes until the
     /// answer is 4 KB (32 KB with `detail: "full"`).
     pub limit: Option<usize>,
     /// Continue with the `next` of the last `page`: the changes older than
     /// the last one shown.
     pub cursor: Option<String>,
-    /// `full` raises the size limit from 4 KB to 32 KB.
+    /// `full` adds event IDs, restore status and paths (32 KB).
     pub detail: AnswerDetail,
 }
 
@@ -105,10 +111,29 @@ pub struct HistoryChange {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-untrusted" = true))]
     pub undo: Option<String>,
-    /// The history id, for the cursor. Not shown.
-    #[serde(skip)]
-    #[schemars(skip)]
-    pub id: String,
+    /// Whether files changed since this event. Only checked on request.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub drift: Option<DriftState>,
+    /// Full detail identifies even changes that cannot be undone.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub id: Option<EventId>,
+    /// Whether Undo is available and, if not, why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub restore: Option<RestoreCapability>,
+    /// Scope as recorded in the history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub scope: Option<String>,
+    /// Full path of the project for project-scoped changes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub project_path: Option<PathBuf>,
+    /// Relative backup directory when bytes were saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-untrusted" = true))]
+    pub backup_dir: Option<String>,
 }
 
 /// A change that stopped half done.
@@ -128,22 +153,17 @@ pub struct InterruptedChange {
 /// Room kept for `untrusted`, `page` and `notes` when fitting rows.
 const RESERVE_BYTES: usize = 384;
 
-/// Builds the `history` answer: the changes that fit `detail`'s size and
-/// `limit`, newest first, and a `page` when more remain. `more` says the
-/// history holds older changes in the window past `changes`.
+/// Fit the requested rows to the byte budget. Keep their cursor IDs
+/// separate since a compact row may have neither an ID nor an Undo handle.
 pub fn build_history(
     since: DateTime<Utc>,
     until: Option<DateTime<Utc>>,
-    changes: Vec<HistoryChange>,
+    changes: Vec<(EventId, HistoryChange)>,
     more: bool,
     interrupted: Vec<InterruptedChange>,
     request: &HistoryRequest,
     notes: Vec<String>,
 ) -> HistoryAnswer {
-    let limit = request
-        .limit
-        .unwrap_or(HISTORY_PAGE_ROWS)
-        .min(HISTORY_PAGE_ROWS);
     let mut answer = HistoryAnswer {
         since,
         until,
@@ -156,22 +176,21 @@ pub fn build_history(
     let budget = request.detail.budget_bytes().saturating_sub(RESERVE_BYTES);
     let mut size = serde_json::to_string(&answer).map_or(0, |text| text.len());
     let total = changes.len();
-    for change in changes {
-        if answer.changes.len() >= limit {
-            break;
-        }
+    let mut last_id = None;
+    for (id, change) in changes {
         let row = serde_json::to_string(&change).map_or(0, |text| text.len()) + 1;
         if size + row > budget && !answer.changes.is_empty() {
             break;
         }
         size += row;
+        last_id = Some(id);
         answer.changes.push(change);
     }
     if more || answer.changes.len() < total {
-        if let Some(last) = answer.changes.last() {
+        if let Some(last) = last_id {
             answer.page = Some(HistoryPage {
                 returned: answer.changes.len(),
-                next: last.id.clone(),
+                next: last.0,
             });
         }
     }

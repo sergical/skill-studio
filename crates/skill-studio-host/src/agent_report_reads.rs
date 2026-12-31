@@ -365,8 +365,16 @@ pub fn history_answer(
     let mut after = cursor.map(|c| EventId(c.to_owned()));
     let mut events = Vec::new();
     let mut more = false;
-    let batch_rows = HISTORY_PAGE_ROWS + 1;
+    let limit = request
+        .limit
+        .filter(|n| *n > 0)
+        .unwrap_or(HISTORY_PAGE_ROWS)
+        .min(HISTORY_PAGE_ROWS);
+    // Skip newer changes in large batches without opening their files.
+    // At the window, check only the requested rows and one lookahead.
+    let mut seeking = until.is_some();
     'read: loop {
+        let batch_rows = if seeking { HISTORY_PAGE_ROWS } else { limit } + 1;
         let batch = skill_studio_core::ops::list_events(
             rt,
             ctx,
@@ -374,22 +382,29 @@ pub fn history_answer(
                 skill: request.skill.clone().map(SkillName),
                 limit: u32::try_from(batch_rows).unwrap_or(u32::MAX),
                 after: after.clone(),
-                check_drift: false,
+                check_drift: request.check_drift && !seeking,
             },
         )?;
         let full_batch = batch.len() == batch_rows;
         for event in batch {
-            after = Some(event.id.clone());
             if until.is_some_and(|until| event.ts >= until) {
+                after = Some(event.id);
                 continue;
             }
             if event.ts < since {
                 break 'read;
             }
-            if events.len() == HISTORY_PAGE_ROWS {
+            if seeking {
+                seeking = false;
+                if request.check_drift {
+                    continue 'read;
+                }
+            }
+            if events.len() == limit {
                 more = true;
                 break 'read;
             }
+            after = Some(event.id.clone());
             events.push(event);
         }
         if !full_batch {
@@ -397,22 +412,31 @@ pub fn history_answer(
         }
     }
     let names = project_names(rt, events.iter().filter_map(|e| e.project_path.as_deref()));
+    let full = request.detail == AnswerDetail::Full;
     let changes = events
         .into_iter()
-        .map(|event| HistoryChange {
-            at: event.ts,
-            kind: event.kind,
-            skill: event.skill.0,
-            agent: event.harness.as_ref().map(ToString::to_string),
-            r#where: match (event.scope.as_deref(), &event.project_path) {
-                (_, Some(project)) => Some(format!("project:{}", names.project_label(project))),
-                (Some("global"), None) => Some("global".to_owned()),
-                _ => None,
-            },
-            status: (event.status != "done").then_some(event.status),
-            undo: (event.restore == skill_studio_core::dto::RestoreCapability::Yes)
-                .then(|| event.id.0.clone()),
-            id: event.id.0,
+        .map(|event| {
+            let change = HistoryChange {
+                at: event.ts,
+                kind: event.kind,
+                skill: event.skill.0,
+                agent: event.harness.as_ref().map(ToString::to_string),
+                r#where: match (event.scope.as_deref(), &event.project_path) {
+                    (_, Some(project)) => Some(format!("project:{}", names.project_label(project))),
+                    (Some("global"), None) => Some("global".to_owned()),
+                    _ => None,
+                },
+                status: (event.status != "done").then_some(event.status),
+                undo: (event.restore == skill_studio_core::dto::RestoreCapability::Yes)
+                    .then(|| event.id.0.clone()),
+                drift: request.check_drift.then_some(event.drift),
+                id: full.then(|| event.id.clone()),
+                restore: full.then_some(event.restore),
+                scope: event.scope.filter(|_| full),
+                project_path: event.project_path.filter(|_| full),
+                backup_dir: event.backup_dir.filter(|_| full),
+            };
+            (event.id, change)
         })
         .collect();
     let mut notes = Vec::new();

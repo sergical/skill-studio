@@ -106,10 +106,18 @@ fn usage_output_schema() -> Arc<JsonObject> {
     Arc::new(schema)
 }
 
-fn pack_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
+fn compact_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
     let mut schema = agent_output_schema::<T>();
     if let Some(defs) = schema.get_mut("$defs") {
-        for name in ["PackKind", "RemoteState", "PackOriginal"] {
+        for name in [
+            "PackKind",
+            "RemoteState",
+            "PackOriginal",
+            "RestoreCapability",
+            "DriftState",
+            "HistoryChange",
+            "EventId",
+        ] {
             if let Some(def) = defs.get_mut(name) {
                 omit_docs(def);
             }
@@ -632,9 +640,9 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Change history",
-        description = "Changes Skill Studio made between since and until (default the last 7 days), newest first: when, what, which skill, agent and place, and the undo handle to reverse each. Also lists interrupted changes that block writes. Pages with cursor: each page holds the changes older than the last one shown. Writes nothing.",
+        description = "Changes, newest first, and interrupted writes that block changes. Missing status means done. Pass the undo handle to undo. Use check_drift to check files first. Page older changes with page.next as cursor.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = output_schema::<HistoryAnswer>()
+        output_schema = compact_output_schema::<HistoryAnswer>()
     )]
     async fn history(
         &self,
@@ -662,7 +670,7 @@ impl SkillStudioServer {
         title = "Installed packs",
         description = "Installed packs, pins, places, skills, edits and forks. Full detail adds copies, readers and install commands. Local only. Use check_updates with pack for upstream.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = pack_output_schema::<PacksAnswer>()
+        output_schema = compact_output_schema::<PacksAnswer>()
     )]
     async fn packs(
         &self,
@@ -691,7 +699,7 @@ impl SkillStudioServer {
         title = "Check for updates",
         description = "Updates and missing installs. GitHub skills use gh, packs use git. With pack, compare only those packs, including new skills, separate subagents and fork differences. Full detail adds each copy.",
         annotations(read_only_hint = true, open_world_hint = true),
-        output_schema = pack_output_schema::<CheckUpdatesAnswer>()
+        output_schema = compact_output_schema::<CheckUpdatesAnswer>()
     )]
     async fn check_updates(
         &self,

@@ -1,0 +1,40 @@
+{
+  "properties": {
+    "after": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Pagination cursor: return only rows older than this event. Pass the\nlast id of the previous page. Ids are ULIDs, so \"older\" is \"sorts\nbefore\"."
+    },
+    "check_drift": {
+      "default": false,
+      "description": "Compare live fingerprints with the recorded ones and fill `drift`.\nCosts one read per touched path; `false` leaves `Unchecked`.",
+      "type": "boolean"
+    },
+    "limit": {
+      "default": 0,
+      "description": "Maximum rows; `0` means the core default.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "skill": {
+      "anyOf": [
+        {
+          "type": "string",
+          "x-untrusted": true
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Restrict to one skill, by the name of the folder that holds `SKILL.md`."
+    }
+  },
+  "type": "object"
+}

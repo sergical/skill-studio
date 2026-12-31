@@ -507,10 +507,11 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
         &call_tool_result(
             &client,
             "history",
-            serde_json::json!({"skill": "manual-only"}),
+            serde_json::json!({"skill": "manual-only", "check_drift": true}),
         )
         .await,
     );
+    assert_eq!(history["changes"][0]["drift"], "clean", "{history}");
     assert_eq!(
         history["changes"][0]["undo"],
         review_undo.unwrap(),
@@ -1270,7 +1271,6 @@ const READ_TOOLS: &[&str] = &[
     "doctor",
     "scan",
     "diagnose",
-    "list_events",
     "diagnose_conflict",
     "outdated",
     "library",
@@ -1303,7 +1303,13 @@ const WRITE_TOOLS: &[&str] = &[
     "recovery_drop",
 ];
 
-const DEV_READS: &[&str] = &["pack_list", "pack_show", "skill_usage", "review_due"];
+const DEV_READS: &[&str] = &[
+    "pack_list",
+    "pack_show",
+    "skill_usage",
+    "review_due",
+    "list_events",
+];
 
 /// Flow: list tools by default and opt in to the older tools.
 /// Expectation: exactly the read and write tools above; each read tool has
@@ -1389,6 +1395,10 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             // The default snapshot no longer sees this developer-only tool.
             let expected: serde_json::Value =
                 serde_json::from_str(include_str!("skill_usage.input.json")).unwrap();
+            assert_eq!(serde_json::json!(tool.input_schema), expected);
+        } else if name == "list_events" {
+            let expected: serde_json::Value =
+                serde_json::from_str(include_str!("list_events.input.json")).unwrap();
             assert_eq!(serde_json::json!(tool.input_schema), expected);
         } else if name == "review_due" {
             assert_eq!(

@@ -10,13 +10,13 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 44 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 43 tools
 published by default and their input schemas:
 
 ```text
 check_updates  diagnose  diagnose_conflict  doctor
 export_pack  extras  fix  fork  history  install  invocation
-invocation_mismatches  library  list_events  listing
+invocation_mismatches  library  listing
 outdated  overview  pack_restore  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  remove_pack  report_problem  restore_event
@@ -39,7 +39,7 @@ agent writes; the privacy page lists what is scrubbed.
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
 `review_set`, `review_clear`, `review_due`, `add`, `pack_add`, `pack_remove`, `pack_export`,
-`pack_list`, `pack_show` and `skill_usage` tools.
+`pack_list`, `pack_show`, `skill_usage` and `list_events` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
 returns a result envelope in `structuredContent`. It sets `isError`
@@ -146,7 +146,12 @@ tools keep the schema 1 envelope until later slices replace them.
 - `history`: changes between `since` and `until` (default 7 days), newest
   first, with undo handles and interrupted changes. `page.next` is the last
   change shown; the next page holds the older ones, so a new change never
-  stales the cursor.
+  stales the cursor. Pass `{"since":"1970-01-01","detail":"full"}` for all
+  dates, event IDs, restore status, project paths and backup directories.
+  Add `check_drift: true` to see whether the files still match each change
+  (`clean`, `drifted` or `unchecked`). Give the `undo` handle to `undo` or
+  use it as the `event_id` for `restore_event`. For pending recovery plans,
+  affected files and saved copies, use `recovery_list`.
 - `packs` reads local files only. Pass `{"source":"owner/repo","detail":"full"}`
   for the readers and path of each copy and any available commands. For
   dotagents, share the source, pin and skill names. A wildcard source on the

@@ -100,6 +100,28 @@ impl Fixture {
             }
         }
     }
+    fn events(&self) -> Value {
+        match self.surface {
+            Surface::Cli => {
+                self.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone()
+            }
+            Surface::Mcp => {
+                let answer = self.raw(
+                    &[],
+                    "history",
+                    "list_events",
+                    &json!({"since":"1970-01-01","detail":"full"}),
+                );
+                assert!(
+                    answer.get("error").is_none()
+                        && answer["partial"] != true
+                        && answer["changes"].is_array(),
+                    "{answer}"
+                );
+                answer["changes"].clone()
+            }
+        }
+    }
     fn install(&self, name: &str) -> Value {
         let source = self.source(name, "Original");
         self.write(&["add", source.to_str().unwrap(), "--method", "copy", "--name", name], "install", "install",
@@ -1450,8 +1472,7 @@ echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":
     assert_eq!(first["changed"][0]["where"], destination, "{first}");
     let file = folder.join("SKILL.md");
     let original = std::fs::read(&file).unwrap();
-    let history = || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
-    let recorded = history();
+    let recorded = f.events();
     let second = add();
     assert_eq!(second["unchanged"][0]["skill"], "example", "{second}");
     assert!(
@@ -1462,7 +1483,7 @@ echo '{"version":1,"skills":{"example":{"source":"fixture/example","sourceType":
         "{second}"
     );
     assert_eq!(std::fs::read(file).unwrap(), original);
-    assert_eq!(history(), recorded);
+    assert_eq!(f.events(), recorded);
     assert_eq!(
         std::fs::read_to_string(f.home.path().join("installer-calls")).unwrap(),
         "add\n"
@@ -1506,9 +1527,8 @@ echo "{\"version\":1,\"skills\":{$(cat "$HOME"/lock-* | paste -sd, -)}}" > skill
         let input = json!({"skill":skill,"method":"skills_sh","source":source,"allow_reported_source":allow,"project_path":project});
         f.raw_with_env(&args, "install", "install", &input, &env)
     };
-    let history = || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
     let calls = f.home.path().join("installer-calls");
-    let before = history();
+    let before = f.events();
 
     let refused = add("first", listed, false);
     let error = match f.surface {
@@ -1518,7 +1538,7 @@ echo "{\"version\":1,\"skills\":{$(cat "$HOME"/lock-* | paste -sd, -)}}" > skill
     assert_eq!(error["code"], "reported_source", "{refused}");
     assert!(!calls.exists(), "an installer started: {refused}");
     assert!(!project.join(".agents").exists(), "{refused}");
-    assert_eq!(history(), before);
+    assert_eq!(f.events(), before);
 
     let unlisted = add("first", "fixture/example", false);
 
@@ -1991,9 +2011,7 @@ fn exercise(flow: &str, surface: Surface) {
                 Surface::Mcp => &installed["changed"][0]["skill"],
             };
             assert_eq!(installed_skill, "gamma");
-            let history =
-                || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
-            let before = history();
+            let before = f.events();
             let retry = f.install("gamma");
             match f.surface {
                 Surface::Cli => {
@@ -2035,7 +2053,7 @@ fn exercise(flow: &str, surface: Surface) {
                 std::fs::read_to_string(f.path("gamma")).unwrap(),
                 Fixture::md("gamma", "Original")
             );
-            assert_eq!(history(), before);
+            assert_eq!(f.events(), before);
         }
         "First launch harness detect" => {
             let result = f.call(&["harnesses"], "harnesses", "harnesses", &json!({}));
@@ -2124,8 +2142,8 @@ fn exercise(flow: &str, surface: Surface) {
             assert!(!diagnose());
         }
         "Activity" => {
-            let result = f.call(&["events"], "list_events", "list_events", &json!({}));
-            assert!(result["data"]
+            assert!(f
+                .events()
                 .as_array()
                 .unwrap()
                 .iter()
@@ -2338,9 +2356,7 @@ esac
                 )
             };
             let first = f.write(&args, "park", "park", &input);
-            let history =
-                || f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone();
-            let before = history();
+            let before = f.events();
             let retry = f.write(&args, "park", "park", &input);
             match f.surface {
                 Surface::Cli => {
@@ -2360,7 +2376,7 @@ esac
                 }
             }
             assert!(!f.path("gamma").exists());
-            assert_eq!(history(), before);
+            assert_eq!(f.events(), before);
             let id = f.deployment("parked");
             f.write(
                 &["unpark", "--id", &id],
@@ -2661,10 +2677,7 @@ esac
                 f.write(&[], "undo", "undo", &json!({"handle":event}));
             } else if flow == "Undo from Activity" {
                 let first = restore();
-                let events = || {
-                    f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone()
-                };
-                let history = events();
+                let history = f.events();
                 let foreign = tempfile::tempdir().unwrap();
                 std::fs::write(foreign.path().join("sentinel"), b"separate recovery").unwrap();
                 undo_fixtures::stuck_plan(f.home.path(), foreign.path());
@@ -2672,7 +2685,7 @@ esac
                 assert_eq!(retry["data"]["already_restored"], true, "{retry}");
                 assert_eq!(retry["data"]["restore_event_id"], first["event_id"]);
                 assert!(retry["event_id"].is_null(), "{retry}");
-                assert_eq!(events(), history);
+                assert_eq!(f.events(), history);
             } else {
                 restore();
             }
@@ -2726,8 +2739,8 @@ esac
                 &json!({"plan_id":"unrecoverable-fixture"}),
             );
             assert_eq!(dropped["data"]["plan"]["status"], "dropped", "{dropped}");
-            let events = f.call(&["events"], "list_events", "list_events", &json!({}));
-            let event = events["data"]
+            let events = f.events();
+            let event = events
                 .as_array()
                 .unwrap()
                 .iter()
