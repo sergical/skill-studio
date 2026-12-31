@@ -23,9 +23,9 @@ use skill_studio_core::agent::skill_lists::{
     build_skill_lists, SkillListsAnswer, SkillListsRequest,
 };
 use skill_studio_core::agent::usage::{
-    build_usage, UsageAnswer, UsageRequest, UsageSession, UsageTally, UsageWindow,
+    build_usage, UsageAnswer, UsageBy, UsageRequest, UsageSession, UsageTally, UsageWindow,
 };
-use skill_studio_core::agent::{AnswerPayload, ProjectNames};
+use skill_studio_core::agent::{AnswerDetail, AnswerPayload, ProjectNames};
 use skill_studio_core::dto::{Completeness, ListEventsRequest, ScanRequest};
 use skill_studio_core::identity::{EventId, SkillName};
 use skill_studio_core::listing_visibility::ListingRequest;
@@ -104,6 +104,11 @@ pub fn usage_answer(
     request: &UsageRequest,
     cache: Option<&Path>,
 ) -> Result<UsageAnswer, CoreError> {
+    if request.include_zero && (request.compare || request.by != UsageBy::Skill) {
+        return Err(invalid(
+            "include_zero requires grouping by skill without compare.",
+        ));
+    }
     if request.compare {
         return crate::agent_reads::usage_compare_answer(rt, ctx, request, cache);
     }
@@ -139,15 +144,22 @@ pub fn usage_answer(
             rt.scope.display_path(path)
         }
     };
+    let full = request.detail == AnswerDetail::Full;
     let tallies: Vec<UsageTally> = report
         .rows
-        .iter()
+        .into_iter()
         .filter(|row| request.skill.as_ref().is_none_or(|s| *s == row.skill))
         .map(|row| UsageTally {
-            skill: row.skill.clone(),
+            unused: row.recent_uses == 0 && report.unused.binary_search(&row.skill).is_ok(),
+            skill: row.skill,
             uses: row.recent_uses,
-            last_used: row.last_used.clone(),
-            agents: row.agents.clone(),
+            last_used: row.last_used,
+            agents: row.agents,
+            triggers: if full && request.by == UsageBy::Skill {
+                row.triggers.into_iter().filter(|(_, n)| *n > 0).collect()
+            } else {
+                Default::default()
+            },
             projects: row
                 .projects
                 .iter()
@@ -264,14 +276,14 @@ pub fn usage_answer(
         since: window_since.to_rfc3339(),
         until: filter.until.map(|at| at.to_rfc3339()),
     };
-    let not_used = report
-        .unused
-        .iter()
-        .filter(|name| request.skill.as_ref().is_none_or(|s| *s == **name))
-        .count();
-    Ok(build_usage(
-        window, &tallies, not_used, request.by, sessions, partial, notes,
-    ))
+    let mut answer = build_usage(window, &tallies, request, sessions, partial, notes);
+    if full {
+        answer.observations = report.observations;
+        for gap in &mut answer.observations {
+            gap.path = rt.scope.display_path(&gap.path).into();
+        }
+    }
+    Ok(answer)
 }
 
 /// True when an agent's session list reached the read limit, so older
@@ -409,7 +421,7 @@ pub fn packs_answer(
             remote: false,
         },
         None,
-        request.detail == skill_studio_core::agent::AnswerDetail::Full,
+        request.detail == AnswerDetail::Full,
     )?;
     let names = pack_projects(rt, &report);
     let mut answer = build_packs(&report, request, &names, &rt.scope);

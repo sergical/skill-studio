@@ -2145,91 +2145,6 @@
   },
   {
     "inputSchema": {
-      "properties": {
-        "count_by": {
-          "description": "Count the rows of the whole main list by this field. A list field\ncounts each item.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "cursor": {
-          "description": "Continue one list with its opaque `next_cursor`. Repeat the same scope\nand filters. If the cursor is invalid or the list changed, retry\nwithout a cursor.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "days": {
-          "description": "How many days back to count uses, 30 at most. Default 30.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "fields": {
-          "default": [],
-          "description": "Row fields to keep. Empty keeps every field.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "harness": {
-          "description": "Keep uses from this harness id only.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "limit": {
-          "description": "Most rows of the main list; an MCP answer also stops at its size\nlimit. `0` returns only `page` (totals and `counts`).",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "project": {
-          "description": "Keep uses with this recorded project path only.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "since": {
-          "description": "Count uses from this date (YYYY-MM-DD or RFC 3339) instead of `days`,\n30 days ago at the earliest.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "top": {
-          "description": "Keep only the N most used skills.",
-          "format": "uint",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
-        },
-        "until": {
-          "description": "Count uses before this date (YYYY-MM-DD or RFC 3339).",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "type": "object"
-    },
-    "name": "skill_usage"
-  },
-  {
-    "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "agent": {
@@ -2811,7 +2726,7 @@
         },
         "detail": {
           "default": "default",
-          "description": "`full` raises the size limit from 4 KB to 32 KB.",
+          "description": "`full` allows 32 KB. Outside `compare`, it adds history gaps and per-skill triggers.",
           "oneOf": [
             {
               "const": "default",
@@ -2832,6 +2747,11 @@
             "type": "string"
           },
           "type": "array"
+        },
+        "include_zero": {
+          "default": false,
+          "description": "Include skills with zero uses. Only `unused: true` confirms non-use.",
+          "type": "boolean"
         },
         "limit": {
           "description": "Rows to return; `0` returns only the totals.",

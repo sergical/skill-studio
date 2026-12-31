@@ -171,7 +171,7 @@ async function handshake() {
   const name = (await server.reply(1)).result?.serverInfo?.name;
   if (name !== "skill-studio") fail(`initialize returned serverInfo.name ${JSON.stringify(name)}`);
   const tools = ((await server.reply(2)).result?.tools ?? []).map((tool) => tool.name);
-  for (const expected of ["skill_usage", "park", "unpark"]) {
+  for (const expected of ["usage", "park", "unpark"]) {
     if (!tools.includes(expected)) fail(`tools/list has no ${expected}: ${tools.join(", ")}`);
   }
   server.proc.stdin.end();

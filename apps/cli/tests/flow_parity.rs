@@ -1862,6 +1862,24 @@ fn exercise(flow: &str, surface: Surface) {
             assert!(row.get("sessions").is_none(), "{report}");
             assert_eq!(row["triggers"]["agent"], 1, "{report}");
             assert_eq!(report["data"]["observations"], json!([]), "{report}");
+            if matches!(f.surface, Surface::Mcp) {
+                let usage = f.raw(
+                    &["usage"],
+                    "usage",
+                    "skill_usage",
+                    &json!({"detail":"full"}),
+                );
+                assert!(usage.get("partial").is_none(), "{usage}");
+                assert!(usage.get("observations").is_none(), "{usage}");
+                let skill = &usage["rows"][0];
+                assert_eq!(skill["skill"], row["skill"], "{usage}");
+                assert_eq!(skill["uses"], row["recent_uses"], "{usage}");
+                assert_eq!(
+                    skill["triggers"]["agent"], row["triggers"]["agent"],
+                    "{usage}"
+                );
+                assert!(skill.get("sessions").is_none(), "{usage}");
+            }
         }
         // Claude Code uses `gamma`; Codex runs too, but its one-token skill
         // list cuts every description. `delta` is new and unused.

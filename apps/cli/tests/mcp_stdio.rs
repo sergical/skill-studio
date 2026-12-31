@@ -16,7 +16,7 @@ use std::time::Duration;
 /// Flow: spawn `skill-studio mcp`, send `initialize`, `initialized` and
 /// `tools/list`, then close stdin.
 /// Expectation: the server names itself `skill-studio`, lists
-/// `skill_usage`, and every stdout line is a JSON-RPC message.
+/// `usage`, and every stdout line is a JSON-RPC message.
 /// A failure means an agent cannot start the server from the CLI, or
 /// stray output breaks the channel.
 #[test]
@@ -81,10 +81,7 @@ fn mcp_subcommand_answers_initialize_and_tools_list_over_stdio() {
     let list = next();
     assert_eq!(list["id"], 2, "{list}");
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert!(
-        tools.iter().any(|tool| tool["name"] == "skill_usage"),
-        "{list}"
-    );
+    assert!(tools.iter().any(|tool| tool["name"] == "usage"), "{list}");
 
     drop(stdin);
     for _ in 0..600 {

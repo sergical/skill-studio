@@ -240,7 +240,7 @@ def run_once(cli, base_cli):
         results = {}
         examples = {}
         for label, build in (("schema 2", cli), ("schema 1", base_cli or cli)):
-            # The schema 1 pack tools are now behind the developer switch.
+            # The schema 1 pack and usage tools require the developer switch.
             server = perf_flows.Mcp(build, {**env, "SKILL_STUDIO_MCP_DEV_TOOLS": "1"} if label == "schema 1" else env)
             try:
                 for flow, ways in FLOWS.items():

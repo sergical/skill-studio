@@ -30,6 +30,17 @@ pub use opencode::{
 };
 pub use pi::parse_pi_uses_checked;
 
+/// History that was unavailable or skipped. A path may identify a root or a file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema)]
+pub struct UsageObservation {
+    /// Root or transcript that could not be fully read.
+    #[schemars(extend("x-untrusted" = true))]
+    pub path: std::path::PathBuf,
+    /// Why history was unavailable.
+    #[schemars(extend("x-untrusted" = true))]
+    pub reason: String,
+}
+
 /// Days of agent history Skill Studio counts. Claude Code deletes its
 /// transcripts after 30 days by default, so older history is missing for
 /// most people; counting it would make a number depend on how long each

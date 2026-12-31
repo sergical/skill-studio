@@ -1262,7 +1262,6 @@ const READ_TOOLS: &[&str] = &[
     "doctor",
     "scan",
     "diagnose",
-    "skill_usage",
     "list_events",
     "diagnose_conflict",
     "outdated",
@@ -1297,9 +1296,9 @@ const WRITE_TOOLS: &[&str] = &[
     "recovery_drop",
 ];
 
-const DEV_READS: &[&str] = &["pack_list", "pack_show"];
+const DEV_READS: &[&str] = &["pack_list", "pack_show", "skill_usage"];
 
-/// Flow: list tools by default and opt in to the older review and pack tools.
+/// Flow: list tools by default and opt in to the older tools.
 /// Expectation: exactly the read and write tools above; each read tool has
 /// `readOnlyHint: true`; each write tool has `readOnlyHint: false` and a
 /// description that says how to undo it; only `remove`, `remove_pack`, `pack_remove`,
@@ -1380,6 +1379,10 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             assert_eq!(description.lines().count(), 2);
         } else if name == "skill_usage" {
             assert_eq!(description.lines().last(), Some(library_rule));
+            // The default snapshot no longer sees this developer-only tool.
+            let expected: serde_json::Value =
+                serde_json::from_str(include_str!("skill_usage.input.json")).unwrap();
+            assert_eq!(serde_json::json!(tool.input_schema), expected);
         } else if name == "scan" {
             assert!(!description.contains("Call this first"));
         }
@@ -1480,12 +1483,14 @@ async fn readonly_mcp_queries_use_selected_home_or_write_and_read_foreign_histor
         ("HOME", home.to_str().unwrap()),
         ("CODEX_HOME", foreign.to_str().unwrap()),
         ("SKILL_STUDIO_TELEMETRY", "0"),
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
     ])
     .await;
     let mut results = Vec::new();
     for tool in ["scan", "skill_usage", "invocation"] {
         results.push(call_tool(&client, tool, serde_json::json!({})).await);
     }
+    let usage = call_tool(&client, "usage", serde_json::json!({"include_zero":true})).await;
     client.cancel().await.ok();
     let after = complete_folder_tree(&home);
     for (path, _, _) in &before {
@@ -1497,6 +1502,7 @@ async fn readonly_mcp_queries_use_selected_home_or_write_and_read_foreign_histor
         .unwrap();
     }
     assert_eq!(before, after);
+    assert_eq!(usage["rows"][0]["uses"], 0, "{usage}");
     for result in &results {
         assert_eq!(result["status"], "ok", "{result}");
     }
