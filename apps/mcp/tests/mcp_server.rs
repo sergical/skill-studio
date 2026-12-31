@@ -497,10 +497,10 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
     );
     assert!(!shared.exists());
 
-    let review = call_tool(
+    let (_, review_undo) = write_answer(
         &client,
-        "review_set",
-        serde_json::json!({"skill": "manual-only", "date": "2027-01-01"}),
+        "set_review",
+        serde_json::json!({"skills": ["manual-only"], "date": "2027-01-01"}),
     )
     .await;
     let history = schema_2_answer(
@@ -512,7 +512,8 @@ async fn schema_2_park_unpark_and_undo_answer_exactly_and_reverse_the_whole_call
         .await,
     );
     assert_eq!(
-        history["changes"][0]["undo"], review["event_id"],
+        history["changes"][0]["undo"],
+        review_undo.unwrap(),
         "{history}"
     );
     let (cleared, _) = write_answer(
@@ -760,13 +761,20 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
         restored["unchanged"],
         serde_json::json!([{"skill": "gamma", "why": "already due 2027-01-01"}])
     );
-    // A removed skill's saved date can still be cleared.
-    write_answer(
-        &client,
-        "set_review",
-        serde_json::json!({"skills": ["manual-only"], "date": "2027-01-01"}),
+    // A date saved by an older client can still be cleared after removal.
+    let (dev, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
+    ])
+    .await;
+    let saved = call_tool(
+        &dev,
+        "review_set",
+        serde_json::json!({"skill": "manual-only", "date": "2027-01-01"}),
     )
     .await;
+    dev.cancel().await.ok();
+    assert!(saved["event_id"].is_string(), "{saved}");
     std::fs::remove_dir_all(home.join(".claude/skills/manual-only")).unwrap();
     let (gone, _) = write_answer(
         &client,
@@ -1282,8 +1290,6 @@ const WRITE_TOOLS: &[&str] = &[
     "split",
     "unpark",
     "undo",
-    "review_set",
-    "review_clear",
     "set_review",
     "report_problem",
     "pack_add",
@@ -1294,7 +1300,7 @@ const WRITE_TOOLS: &[&str] = &[
     "recovery_drop",
 ];
 
-/// Flow: list tools with the default environment.
+/// Flow: list tools by default and opt in to the older review writes.
 /// Expectation: exactly the read and write tools above; each read tool has
 /// `readOnlyHint: true`; each write tool has `readOnlyHint: false` and a
 /// description that says how to undo it; only `remove`, `pack_remove`,
@@ -1315,6 +1321,21 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
     expected.sort_unstable();
     assert_eq!(listed, expected, "dev tools leaked or a tool went missing");
 
+    // The older review tools still need write hints and Undo instructions.
+    let (dev, _) = connect(&[
+        ("SKILL_STUDIO_HOME", home.to_str().unwrap()),
+        ("SKILL_STUDIO_MCP_DEV_TOOLS", "1"),
+    ])
+    .await;
+    let dev_tools = dev.list_all_tools().await.unwrap();
+    dev.cancel().await.ok();
+    let review_writes = ["review_set", "review_clear"].map(|name| {
+        dev_tools
+            .iter()
+            .find(|tool| tool.name == name)
+            .unwrap_or_else(|| panic!("missing developer tool {name}"))
+    });
+
     let library_rule = tools
         .iter()
         .find(|tool| tool.name == "library")
@@ -1325,7 +1346,7 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
         .lines()
         .last()
         .unwrap();
-    for tool in &tools {
+    for tool in tools.iter().chain(review_writes) {
         let name = tool.name.as_ref();
         let annotations = tool
             .annotations
