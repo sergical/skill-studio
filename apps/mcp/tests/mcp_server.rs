@@ -728,20 +728,20 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
     assert!(shared.is_file() && home.join(".claude/skills/gamma").is_symlink());
     assert!(!home.join(".codex/skills/gamma").exists());
 
-    let review = serde_json::json!({"skills": ["gamma"], "date": "2027-01-01"});
+    let review = serde_json::json!({"skills": ["gamma"], "date": "2020-01-01"});
     let (set, _) = write_answer(&client, "set_review", review.clone()).await;
     assert_eq!(
         set,
         serde_json::json!({
             "untrusted": ["changed[].skill"],
-            "changed": [{"skill": "gamma", "review": "2027-01-01"}],
+            "changed": [{"skill": "gamma", "review": "2020-01-01"}],
             "undo": "<undo>",
         })
     );
     let (again, _) = write_answer(&client, "set_review", review.clone()).await;
     assert_eq!(
         again["unchanged"],
-        serde_json::json!([{"skill": "gamma", "why": "already due 2027-01-01"}])
+        serde_json::json!([{"skill": "gamma", "why": "already due 2020-01-01"}])
     );
     let clear = serde_json::json!({"skills": ["gamma"], "date": "none"});
     let (cleared, handle) = write_answer(&client, "set_review", clear.clone()).await;
@@ -754,12 +754,20 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
         again["unchanged"],
         serde_json::json!([{"skill": "gamma", "why": "no review date"}])
     );
+    let due = serde_json::json!({"status": "review_due"});
+    assert_eq!(call_tool(&client, "skills", due.clone()).await["count"], 0);
     let (undone, _) = write_answer(&client, "undo", undo(handle)).await;
     assert_eq!(undone["changed"][0]["undid"], "review_date_change");
+    record_claude_skill_use(&home, "gamma");
+    let overdue = call_tool(&client, "skills", due).await;
+    assert_eq!(overdue["count"], 1);
+    assert_eq!(overdue["skills"][0]["name"], "gamma");
+    assert_eq!(overdue["skills"][0]["review_date"], "2020-01-01");
+    assert_eq!(overdue["skills"][0]["sessions"], 1);
     let (restored, _) = write_answer(&client, "set_review", review).await;
     assert_eq!(
         restored["unchanged"],
-        serde_json::json!([{"skill": "gamma", "why": "already due 2027-01-01"}])
+        serde_json::json!([{"skill": "gamma", "why": "already due 2020-01-01"}])
     );
     // A date saved by an older client can still be cleared after removal.
     let (dev, _) = connect(&[
@@ -1265,7 +1273,6 @@ const READ_TOOLS: &[&str] = &[
     "list_events",
     "diagnose_conflict",
     "outdated",
-    "review_due",
     "library",
     "invocation_mismatches",
     "recovery_list",
@@ -1296,7 +1303,7 @@ const WRITE_TOOLS: &[&str] = &[
     "recovery_drop",
 ];
 
-const DEV_READS: &[&str] = &["pack_list", "pack_show", "skill_usage"];
+const DEV_READS: &[&str] = &["pack_list", "pack_show", "skill_usage", "review_due"];
 
 /// Flow: list tools by default and opt in to the older tools.
 /// Expectation: exactly the read and write tools above; each read tool has
@@ -1383,6 +1390,11 @@ async fn tools_list_publishes_hints_and_an_undo_for_every_write() {
             let expected: serde_json::Value =
                 serde_json::from_str(include_str!("skill_usage.input.json")).unwrap();
             assert_eq!(serde_json::json!(tool.input_schema), expected);
+        } else if name == "review_due" {
+            assert_eq!(
+                serde_json::json!(tool.input_schema),
+                serde_json::json!({"type": "object", "properties": {}, "additionalProperties": false})
+            );
         } else if name == "scan" {
             assert!(!description.contains("Call this first"));
         }

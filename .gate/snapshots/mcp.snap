@@ -1689,14 +1689,6 @@
   },
   {
     "inputSchema": {
-      "additionalProperties": false,
-      "properties": {},
-      "type": "object"
-    },
-    "name": "review_due"
-  },
-  {
-    "inputSchema": {
       "properties": {
         "copy_status": {
           "anyOf": [
@@ -2156,10 +2148,10 @@
               "type": "null"
             }
           ],
-          "description": "Keep skills this agent loads (`claude-code`, `codex`, ...)."
+          "description": "Loaded by this agent, e.g. `codex`."
         },
         "cursor": {
-          "description": "Continue the list with the `next` of its `page`. Repeat the same\nfilters.",
+          "description": "Pass `page.next` with the same filters.",
           "type": [
             "string",
             "null"
@@ -2167,7 +2159,7 @@
         },
         "detail": {
           "default": "default",
-          "description": "`full` adds each row's `where` and `description` and raises the\nsize limit from 4 KB to 32 KB.",
+          "description": "`full` adds `where` and `description`.",
           "oneOf": [
             {
               "const": "default",
@@ -2190,7 +2182,7 @@
           "type": "array"
         },
         "limit": {
-          "description": "Rows to return; `0` returns only `count`. Without it, rows until\nthe answer is 4 KB (32 KB with `detail: \"full\"`).",
+          "description": "Max rows. Use 0 for counts only.",
           "format": "uint",
           "minimum": 0,
           "type": [
@@ -2218,10 +2210,10 @@
               "type": "null"
             }
           ],
-          "description": "Keep skills read in this mode, by `agent` when given, else by any\nagent."
+          "description": "Mode for `agent`, or any agent if omitted."
         },
         "query": {
-          "description": "Keep skills whose name or description contains this text, any case.",
+          "description": "Match name or description, ignoring case.",
           "type": [
             "string",
             "null"
@@ -2250,7 +2242,7 @@
           "description": "`uses` (default) or `name`."
         },
         "source": {
-          "description": "Keep skills from this source: owner/repo, or `manual`.",
+          "description": "owner/repo or `manual`.",
           "type": [
             "string",
             "null"
@@ -2324,7 +2316,7 @@
           "description": "Keep skills with this status."
         },
         "unused": {
-          "description": "Keep skills not used in this many days (1 to 30) that an agent with\nreadable history reads.",
+          "description": "Unused for 1\u201330 days by agents with readable history.",
           "format": "uint32",
           "minimum": 0,
           "type": [
