@@ -1163,9 +1163,13 @@ fn undone(
             }
         }
     }
-    // A released Codex Off did not record the rule it replaced. Removing
-    // the current row alone could lose that rule or a later annotation.
-    if previous && agent.as_str() == AgentId::CODEX && row.kind() == Some(EventKind::AgentSwitchOff)
+    let mut entries = SettingsEntries::parse(agent.as_str(), old.unwrap_or_default())?;
+    // A released Codex Off omitted the rule it replaced. A reversal with
+    // explicit edits can prove it added just this row.
+    if previous
+        && agent.as_str() == AgentId::CODEX
+        && row.kind() == Some(EventKind::AgentSwitchOff)
+        && (row.payload.get("edits").is_none() || !entries.has_plain_codex_row(&made.added))
     {
         return Err("The original Codex settings could not be verified".to_owned());
     }
@@ -1174,7 +1178,6 @@ fn undone(
     let before = journal
         .filter(|_| !previous)
         .map(|saved| saved.before.unwrap_or_default());
-    let mut entries = SettingsEntries::parse(agent.as_str(), old.unwrap_or_default())?;
     if let Some(before) = &before {
         if let Ok(before) = SettingsEntries::parse(agent.as_str(), before) {
             if entries.put_list_back(&before, made)? {
