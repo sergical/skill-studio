@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha512};
 
 use crate::identity::RootScope;
-use crate::ports::{FileKind, ProcessSpec, Runtime};
+use crate::ports::{FileKind, OpContext, ProcessSpec, Runtime};
 
 /// Pinned CLI whose install, update, and removal behavior this crate supports.
 ///
@@ -62,6 +62,7 @@ const NPX_CACHE_FIRST: (&str, &str) = ("npm_config_prefer_offline", "true");
 /// made here, before the tool runs; a failed run is never repeated the other way.
 pub(crate) fn owner_tool_process(
     rt: &Runtime,
+    ctx: &OpContext,
     mut args: Vec<String>,
     cwd: Option<PathBuf>,
 ) -> ProcessSpec {
@@ -77,13 +78,15 @@ pub(crate) fn owner_tool_process(
             env.push((name.to_string(), value.to_string()));
         }
     }
-    ProcessSpec {
+    let mut spec = ProcessSpec {
         program,
         args,
         cwd,
         env,
         timeout_ms: 120_000,
-    }
+    };
+    prefer_cached_dotagents(rt, ctx, &mut spec);
+    spec
 }
 
 /// Whether `npx` already installed exactly [`SKILLS_CLI_PACKAGE`], so it can start the tool
@@ -92,16 +95,125 @@ pub(crate) fn owner_tool_process(
 /// version. Should npm name the folder another way, this is false and `npx` asks the registry
 /// as before. Only npm's default cache folder is read; `--home` points npm at it too.
 fn npx_holds_skills_cli(rt: &Runtime) -> bool {
-    let folder =
-        Sha512::digest(SKILLS_CLI_PACKAGE)
-            .iter()
-            .take(8)
-            .fold(String::new(), |mut hex, byte| {
-                let _ = write!(hex, "{byte:02x}");
-                hex
-            });
-    let entry = (rt.scope.home.lexical.join(".npm/_npx").join(folder)).join(SKILLS_CLI_ENTRY);
+    let entry = rt
+        .scope
+        .home
+        .lexical
+        .join(npx_dir(SKILLS_CLI_PACKAGE))
+        .join(SKILLS_CLI_ENTRY);
     (rt.ports.fs.symlink_metadata(&entry)).is_ok_and(|facts| facts.kind == FileKind::File)
+}
+
+fn npx_dir(package: &str) -> PathBuf {
+    let folder = Sha512::digest(package)
+        .iter()
+        .take(8)
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+    Path::new(".npm/_npx").join(folder)
+}
+
+const DOTAGENTS: &str = "@sentry/dotagents";
+
+/// `npx -y @sentry/dotagents` checks for updates even on a warm cache. Time out
+/// only the read-only lookup. Once npx starts it may already be writing files.
+pub(crate) fn prefer_cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &mut ProcessSpec) {
+    if !matches!(spec.args.as_slice(), [yes, package, ..] if yes == "-y" && package == DOTAGENTS)
+        || rt.ports.fs.is_dry_run()
+    {
+        return;
+    }
+    if let Some(dir) = cached_dotagents(rt, ctx, spec) {
+        // Use npm's installed bin, in the original working directory. Even an
+        // offline package lookup could reinstall from an older cached listing.
+        spec.args.splice(
+            ..2,
+            [
+                "--offline".into(),
+                "--no".into(),
+                format!("--prefix={}", dir.display()),
+                "dotagents".into(),
+            ],
+        );
+    }
+}
+
+fn cached_dotagents(rt: &Runtime, ctx: &OpContext, spec: &ProcessSpec) -> Option<PathBuf> {
+    let fs = rt.ports.fs.as_ref();
+    let relative = npx_dir(DOTAGENTS);
+    let dir = rt.scope.home.lexical.join(&relative);
+    let modules = dir.join("node_modules");
+    let package = modules.join(DOTAGENTS);
+    let expected = rt
+        .scope
+        .home
+        .canonical
+        .join(relative)
+        .join("node_modules")
+        .join(DOTAGENTS);
+    let bin = fs.canonicalize(&modules.join(".bin/dotagents")).ok()?;
+    let manifest = package.join("package.json");
+    if !bin.starts_with(&expected)
+        || fs.symlink_metadata(&bin).ok()?.kind != FileKind::File
+        || fs.canonicalize(&manifest).ok()? != expected.join("package.json")
+    {
+        return None;
+    }
+    let bytes = fs.read_capped(&manifest, 64 * 1024).ok()?;
+    let manifest: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if manifest["name"] != DOTAGENTS {
+        return None;
+    }
+    let installed = semver::Version::parse(manifest["version"].as_str()?).ok()?;
+    let spawner = rt.ports.spawner.as_ref()?;
+    let npm = |args: &[&str]| {
+        spawner
+            .run(
+                &ProcessSpec {
+                    program: "npm".into(),
+                    args: args.iter().map(|s| (*s).to_string()).collect(),
+                    cwd: spec.cwd.clone(),
+                    env: spec.env.clone(),
+                    timeout_ms: 3_000,
+                },
+                ctx.cancel.as_ref(),
+            )
+            .ok()
+    };
+    // A previous default cache must not override a different configured one.
+    let cache = npm(&["config", "get", "cache", "--workspaces=false"])?;
+    if cache.status != Some(0)
+        || Path::new(cache.stdout.trim()) != rt.scope.home.lexical.join(".npm")
+    {
+        return None;
+    }
+    let latest = npm(&[
+        "view",
+        DOTAGENTS,
+        "version",
+        "--prefer-online",
+        "--json",
+        "--workspaces=false",
+    ])?;
+    if latest.timed_out {
+        return Some(dir);
+    }
+    let reply: serde_json::Value = serde_json::from_str(&latest.stdout).ok()?;
+    if latest.status == Some(0) {
+        let available = semver::Version::parse(reply.as_str()?).ok()?;
+        if available.cmp_precedence(&installed).is_gt() {
+            return None;
+        }
+    } else {
+        // Respect errors such as a registry refusing access to the package.
+        let code = reply["error"]["code"].as_str()?;
+        if code != "ENOTCACHED" && !crate::ops_update::NPM_NO_CONNECTION.contains(&code) {
+            return None;
+        }
+    }
+    Some(dir)
 }
 
 /// `node` and the entry file of Skill Studio's own skills CLI. `None` in a dry run, which only

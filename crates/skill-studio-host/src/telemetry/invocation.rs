@@ -130,6 +130,8 @@ impl ProcessTiming {
                 if args
                     .iter()
                     .any(|arg| arg == "@sentry/dotagents" || arg.starts_with("@sentry/dotagents@"))
+                    || matches!(args, [offline, no, prefix, bin, ..]
+                        if offline == "--offline" && no == "--no" && prefix.starts_with("--prefix=") && bin == "dotagents")
                 {
                     "npx.dotagents"
                 } else if args

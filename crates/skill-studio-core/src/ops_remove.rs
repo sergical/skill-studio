@@ -388,7 +388,7 @@ fn remove_via_cli(
         crate::install_tools::require_node(rt)?;
     }
     let (args, cwd) = remove_cli_args_and_cwd(owner_kind, names, scope, &rt.scope.home.lexical);
-    let spec = crate::skills_cli_agents::owner_tool_process(rt, args, cwd);
+    let spec = crate::skills_cli_agents::owner_tool_process(rt, ctx, args, cwd);
     let output = spawner.run(&spec, ctx.cancel.as_ref())?;
     if output.timed_out || output.status != Some(0) {
         return Err(crate::ops_update::cli_failure(

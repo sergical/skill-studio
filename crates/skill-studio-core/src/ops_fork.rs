@@ -944,7 +944,7 @@ impl ForkRecord {
             .as_ref()
             .ok_or_else(|| unsupported("Fork needs the install tool on this host"))?;
         let output = spawner.run(
-            &crate::skills_cli_agents::owner_tool_process(rt, args, Some(home.clone())),
+            &crate::skills_cli_agents::owner_tool_process(rt, ctx, args, Some(home.clone())),
             ctx.cancel.as_ref(),
         )?;
         if output.status != Some(0) || output.timed_out {
