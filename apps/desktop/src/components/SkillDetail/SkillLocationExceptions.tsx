@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
-import { agentDisplayName } from "@skill-studio/lib";
+import { agentDisplayName, joinNames } from "@skill-studio/lib";
 import type { AgentId, SkillException } from "@skill-studio/lib";
 import { HarnessIcon } from "../ui/HarnessIcon";
 import { SelectControl } from "../ui/SelectControl";
@@ -95,7 +95,7 @@ export function HomeProjectSwitches({
     return [{ agent, agentLabel, target: row.lifecycleTarget, shared, on: by?.on ?? row.switchOn }];
   });
   if (unsupported.size) {
-    const list = new Intl.ListFormat("en").format(unsupported);
+    const list = joinNames(Array.from(unsupported));
     reasons.add(
       `${list} ${unsupported.size === 1 ? "has" : "have"} no setting for a global skill in just one project.`,
     );
