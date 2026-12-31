@@ -618,12 +618,22 @@ fn release_restore_claim(
 /// fingerprinted here for a live drift check produce the same hash for the
 /// same tree.
 pub fn fingerprint_path(fs: &dyn ScopeFs, path: &Path) -> Result<Option<Fingerprint>, CoreError> {
+    fingerprint_path_with(fs, path, false)
+}
+
+/// Only the comparison with an installed bundle can ignore cache files.
+/// Backups and Undo always fingerprint every entry.
+pub(crate) fn fingerprint_path_with(
+    fs: &dyn ScopeFs,
+    path: &Path,
+    skip_junk: bool,
+) -> Result<Option<Fingerprint>, CoreError> {
     let meta = match fs.symlink_metadata(path) {
         Ok(meta) => meta,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(CoreError::io(path, e)),
     };
-    fingerprint_entry(fs, path, meta.kind).map(Some)
+    fingerprint_entry(fs, path, meta.kind, skip_junk).map(Some)
 }
 
 /// The fingerprint of the exact bytes a file writer will publish.
@@ -1034,6 +1044,7 @@ fn fingerprint_entry(
     fs: &dyn ScopeFs,
     path: &Path,
     kind: FileKind,
+    skip_junk: bool,
 ) -> Result<Fingerprint, CoreError> {
     let buf = match kind {
         FileKind::Symlink => {
@@ -1045,8 +1056,14 @@ fn fingerprint_entry(
             entries.sort_by(|a, b| a.name.cmp(&b.name));
             let mut buf = vec![b'D'];
             for entry in entries {
+                if skip_junk
+                    && entry.name != ".git"
+                    && crate::tree_hash::is_install_junk(&entry.name, entry.kind)
+                {
+                    continue;
+                }
                 let child_path = path.join(&entry.name);
-                let child = fingerprint_entry(fs, &child_path, entry.kind)?;
+                let child = fingerprint_entry(fs, &child_path, entry.kind, skip_junk)?;
                 add_directory_child(&mut buf, &entry.name, &child);
             }
             buf

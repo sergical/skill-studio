@@ -470,7 +470,7 @@ fn pack_update_with_limit(
             if let (None, Some(folders), false) = (&overwrites, &replaced, req.overwrite_edits) {
                 let of = edits.of(&skill.scope, method);
                 let losses = folders.loses_edits(rt, &skill.name, of, false);
-                overwrites = losses.reasons.into_iter().next();
+                overwrites = (!losses.reasons.is_empty()).then(|| losses.reasons.join(". "));
             }
             let skip = match pack.kind {
                 PackKind::Plugin => Some(format!(
@@ -1041,12 +1041,26 @@ impl EditCheck {
         let edits = self.edits.entry(scope.clone()).or_default();
         if !folders.generated.is_empty() {
             let previous = last_install(rt, folders.shared.parent().unwrap_or(&folders.shared))?;
+            let lock = crate::ports::resolve_config_link(fs, &dir.join("agents.lock"))?;
+            let same_lock = previous.get(&lock).is_some_and(|saved| {
+                crate::events::fingerprint_path(fs, &lock)
+                    .is_ok_and(|now| now.is_some_and(|hash| hash.bare_hex() == saved))
+            });
             for folder in &folders.seen {
                 let Some(name) = folders.generated.get(&folder.path) else {
                     continue;
                 };
                 match previous.get(&folder.path) {
                     Some(hash) if *hash == folder.tree_hash => {}
+                    Some(_) if !same_lock => {
+                        edits.insert(
+                            name.clone(),
+                            Edits::NotChecked(
+                                "the dotagents lock changed since the last Skill Studio update"
+                                    .into(),
+                            ),
+                        );
+                    }
                     Some(_) => {
                         edits.insert(name.clone(), Edits::Found);
                     }
