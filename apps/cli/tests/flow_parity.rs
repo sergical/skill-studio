@@ -2085,13 +2085,14 @@ esac
             }
             // A tracked repo setting needs the person's agreement in both directions.
             let original = Fixture::md("blue", "Blue");
-            for (agent, folder, settings, key, disabled) in [
+            for (agent, folder, settings, key, disabled, global) in [
                 (
                     "pi",
                     ".pi/skills",
                     ".pi/settings.json",
                     "/skills/0",
                     "!blue",
+                    false,
                 ),
                 (
                     "claude-code",
@@ -2099,6 +2100,7 @@ esac
                     ".claude/settings.local.json",
                     "/skillOverrides/blue",
                     "off",
+                    false,
                 ),
                 (
                     "opencode",
@@ -2106,15 +2108,49 @@ esac
                     "opencode.json",
                     "/permission/skill/blue",
                     "deny",
+                    false,
+                ),
+                (
+                    "claude-code",
+                    ".claude/skills",
+                    ".claude/settings.local.json",
+                    "/skillOverrides/blue",
+                    "off",
+                    true,
+                ),
+                (
+                    "opencode",
+                    ".config/opencode/skills",
+                    "opencode.json",
+                    "/permission/skill/blue",
+                    "deny",
+                    true,
                 ),
             ] {
-                let project = f.home.path().join(agent);
+                let outside = tempfile::tempdir().unwrap();
+                let project = if global {
+                    outside.path()
+                } else {
+                    f.home.path()
+                }
+                .join(agent);
                 let path = project.to_str().unwrap();
-                let env = [("SKILL_STUDIO_PROJECT".into(), path.into())];
-                let md = project.join(folder).join("blue/SKILL.md");
+                let env = if global {
+                    vec![]
+                } else {
+                    vec![("SKILL_STUDIO_PROJECT".into(), path.into())]
+                };
+                let md = if global {
+                    f.home.path()
+                } else {
+                    project.as_path()
+                }
+                .join(folder)
+                .join("blue/SKILL.md");
                 let file = project.join(settings);
                 std::fs::create_dir_all(md.parent().unwrap()).unwrap();
                 std::fs::write(&md, &original).unwrap();
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(&file, b"{  }\n").unwrap();
                 for args in [vec!["init", "-q"], vec!["add", "-f", settings]] {
                     assert!(std::process::Command::new("git")
@@ -2129,17 +2165,27 @@ esac
                     ("turn-on", "turn_on", false),
                 ] {
                     let change = |confirm| {
-                        let mut args = vec![verb, "blue", "--agent", agent, "--project", path];
+                        let mut args = vec![
+                            verb,
+                            "blue",
+                            "--agent",
+                            agent,
+                            if global {
+                                "--project-path"
+                            } else {
+                                "--project"
+                            },
+                            path,
+                        ];
+                        let mut params =
+                            json!({"skills":["blue"],"agent":agent,"confirm_shared":confirm});
+                        if global {
+                            params["project_path"] = json!(path);
+                        }
                         if confirm {
                             args.push("--confirm");
                         }
-                        f.raw_with_env(
-                            &args,
-                            tool,
-                            verb,
-                            &json!({"skills":["blue"],"agent":agent,"confirm_shared":confirm}),
-                            &env,
-                        )
+                        f.raw_with_env(&args, tool, verb, &params, &env)
                     };
                     let before = std::fs::read(&file).unwrap();
                     let refused = change(false);
@@ -2159,17 +2205,24 @@ esac
                     assert_eq!(std::fs::read_to_string(&md).unwrap(), original);
                     if off {
                         let event = answer["event_id"].as_str().unwrap_or_default();
+                        let mut undo = json!({"handle":answer["undo"]});
+                        if global {
+                            undo["project_path"] = json!(path);
+                        }
                         let undone = f.raw_with_env(
                             &["undo", event, "--project", path],
                             "undo",
                             "undo",
-                            &json!({"handle":answer["undo"]}),
+                            &undo,
                             &env,
                         );
                         assert_eq!(std::fs::read(&file).unwrap(), before, "{agent}: {undone}");
                         let again = change(true);
                         assert_eq!(std::fs::read(&file).unwrap(), after, "{again}");
                     }
+                }
+                if global {
+                    std::fs::remove_file(&md).unwrap();
                 }
             }
         }
@@ -2207,15 +2260,46 @@ esac
             }
         }
         "Remove + undo" | "Undo from Activity" => {
-            let id = f.deployment("universal");
-            let removed = f.call(
-                &["remove", "--id", &id],
-                "remove",
-                "remove",
-                &json!({"deployment_id":id}),
-            );
+            let removed =
+                match f.surface {
+                    Surface::Cli => f.call(
+                        &["remove", "--id", &f.deployment("universal")],
+                        "remove",
+                        "remove",
+                        &json!({}),
+                    ),
+                    Surface::Mcp => {
+                        let skill = f.raw(&[], "skill", "skill", &json!({"name":"gamma"}));
+                        let copy = skill["copies"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .find(|c| c["where"] == "global")
+                            .unwrap();
+                        let target = json!({"skills":[copy["ref"]]});
+                        if flow == "Remove + undo" {
+                            let mut preview = target.clone();
+                            preview["dry_run"] = json!(true);
+                            let plan = f.write(&[], "remove", "remove", &preview);
+                            assert!(plan["files"].as_array().unwrap().iter().any(|file| file
+                                ["path"]
+                                .as_str()
+                                .unwrap()
+                                .contains(".agents/skills/gamma")));
+                            assert!(plan["undo"].is_null());
+                            assert_eq!(
+                                std::fs::read_to_string(f.path("gamma")).unwrap(),
+                                Fixture::md("gamma", "Original")
+                            );
+                        }
+                        f.write(&[], "remove", "remove", &target)
+                    }
+                };
             assert!(!f.path("gamma").exists());
-            let event = removed["event_id"].as_str().unwrap();
+            let event = match f.surface {
+                Surface::Cli => removed["event_id"].as_str().unwrap(),
+                Surface::Mcp => removed["undo"].as_str().unwrap(),
+            };
             let restore = || {
                 f.call(
                     &["restore", "--event-id", event],
@@ -2224,8 +2308,10 @@ esac
                     &json!({"event_id":event,"force":false}),
                 )
             };
-            let first = restore();
-            if flow == "Undo from Activity" {
+            if flow == "Remove + undo" && matches!(f.surface, Surface::Mcp) {
+                f.write(&[], "undo", "undo", &json!({"handle":event}));
+            } else if flow == "Undo from Activity" {
+                let first = restore();
                 let events = || {
                     f.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone()
                 };
@@ -2238,6 +2324,8 @@ esac
                 assert_eq!(retry["data"]["restore_event_id"], first["event_id"]);
                 assert!(retry["event_id"].is_null(), "{retry}");
                 assert_eq!(events(), history);
+            } else {
+                restore();
             }
             assert_eq!(
                 std::fs::read_to_string(f.path("gamma")).unwrap(),
@@ -2251,19 +2339,20 @@ esac
             let id = f.deployment("universal");
             let remove = |expect_ok: bool| {
                 let args = ["remove", "--id", id.as_str()];
-                let input = json!({"deployment_id":id});
+                let input = json!({"skills":["gamma"],"where":"global"});
                 if expect_ok {
-                    f.call(&args, "remove", "remove", &input)
+                    f.write(&args, "remove", "remove", &input)
                 } else {
                     f.raw(&args, "remove", "remove", &input)
                 }
             };
             let blocked = remove(false);
-            assert_eq!(
-                blocked["errors"][0]["code"], "recovery_pending",
-                "{blocked}"
-            );
-            let message = blocked["errors"][0]["message"].as_str().unwrap();
+            let error = match f.surface {
+                Surface::Cli => &blocked["errors"][0],
+                Surface::Mcp => &blocked["error"],
+            };
+            assert_eq!(error["code"], "recovery_pending", "{blocked}");
+            let message = error["message"].as_str().unwrap();
             assert!(message.contains("unrecoverable-fixture"), "{message}");
             assert!(message.contains("failed recovery runs: 1"), "{message}");
             assert!(f.path("gamma").exists());

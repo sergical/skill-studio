@@ -145,14 +145,26 @@ tools has a `title`, `readOnlyHint: true`, `openWorldHint: false` (true for
 ## Schema 2 writes
 
 `park`, `unpark`, `turn_off`, `turn_on`, `set_mode`, `fix`, `split`,
-`update`, `set_review` and `undo` answer in schema 2 too. Each but `undo`
+`update`, `set_review`, `remove` and `undo` answer in schema 2 too. Each but `undo`
 takes `skills`: up to 100 skill names, copy refs or full ids (`update` takes
 names only).
 
+- `remove` takes shared copy refs or full IDs from `skill` in `skills`.
+  For names, include the exact `where` from `skill`, as in
+  `{"skills":["demo"],"where":"global","dry_run":true}`. Preview first to
+  see any extra agent folders, links and installer records affected. Omit
+  `dry_run` to apply. The call checks each selection first, then tries each
+  installer group. It reports the first failure in `failed` and later ones
+  in `warnings`. Pass the returned `undo` to `undo` as `handle` to restore all
+  changes, including partial removals. This replaces `deployment_id`.
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
   it for the others. For a global skill, every agent but Cursor gets a line in
   its own settings (`to` is `off/<agent>`). A global copy can also be split
   or parked. The `changed` row names the agents that keep it in `kept_by`.
+- To change a global skill in just one repo, pass its absolute folder as
+  `project_path` to `turn_off` or `turn_on` with `agent: "claude-code"` or
+  `agent: "opencode"`. Only the repo setting changes. If the agent reads
+  a copy in that repo, use that copy's ref instead.
 - For a skill in a repo, use its copy ref from `skill` when the name matches
   more than one place. Both directions leave the files in place and use a
   repo setting or a Codex path rule. The tool stops before writing if Git
@@ -199,11 +211,14 @@ values, such as `global` to `parked`), `unchanged` rows with a `why`
 (`already parked`), and, when a batch stopped, the `failed` item and the
 items `not_tried`. `undo` is one handle for every change the call made.
 `undo {handle}` reverses them newest first and answers `undid` rows and
-its own `undo` handle, which redoes them. `undo` also takes a `history`
+its own `undo` handle, which redoes them. When a change used `project_path`,
+pass it again on undo and redo so the server can reach the repo even outside
+the home folder. `undo` also takes a `history`
 handle, such as one for a review date change. A call that changed nothing
 and failed answers as an error. These tools are destructive; `park`,
 `unpark`, `turn_off`, `turn_on` and `undo` are open-world: they ask git
 whether it tracks a folder, and run dotagents for the skills it manages.
+`remove` is also open-world because it runs the tool that installed the skill.
 
 These writes, `undo` included, take `dry_run: true`. For `update`, that asks
 the sources and answers which skills would change, without `files`, because

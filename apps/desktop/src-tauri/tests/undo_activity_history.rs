@@ -566,6 +566,7 @@ fn activity_offers_one_restore_for_a_project_switch() {
         &rt,
         &ctx(),
         &skill_studio_core::dto::AgentOffRequest {
+            project_path: None,
             deployment_id,
             agent: skill_studio_core::identity::AgentId::from("pi"),
         },

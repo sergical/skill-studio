@@ -37,7 +37,7 @@ use skill_studio_core::agent::skills_list::{SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::update_skills::UpdateSkillsRequest;
 use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
 use skill_studio_core::agent::writes::{
-    SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
+    RemoveSkillsRequest, SkillsWriteRequest, UndoRequest, WriteAnswer, WriteOptions,
 };
 use skill_studio_core::agent::{AnswerDetail, AnswerPayload};
 use skill_studio_core::dry_run::run_write;
@@ -95,6 +95,24 @@ fn write_schema(fields: &[&str]) -> Arc<serde_json::Map<String, serde_json::Valu
     Arc::new(schema)
 }
 
+/// Remove tries each group even if a previous group failed. It never
+/// reports an already-removed copy as unchanged.
+fn remove_schema() -> Arc<serde_json::Map<String, serde_json::Value>> {
+    let mut schema = write_schema(&["where", "warnings"]);
+    if let Some(fields) = Arc::make_mut(&mut schema)
+        .get_mut("properties")
+        .and_then(serde_json::Value::as_object_mut)
+    {
+        fields.remove("unchanged");
+        fields.remove("not_tried");
+        if let Some(failed) = fields.get_mut("failed") {
+            failed["description"] =
+                "First failure. Other failures appear in warnings. Undo covers all changes.".into();
+        }
+    }
+    schema
+}
+
 /// The cancel token of a call that may wait on a source, else none.
 pub(crate) fn call_cancel(context: &RequestContext<RoleServer>) -> Arc<dyn CancelToken> {
     context
@@ -135,9 +153,9 @@ fn run_agent_read<T: AnswerPayload>(
 
 /// Whether a call reads (through a running change) or writes.
 #[derive(Clone, Copy)]
-enum Access {
+enum Access<'a> {
     Read { with_history: bool },
-    Write,
+    Write(Option<&'a std::path::Path>),
 }
 
 /// Runs one schema 2 write on a fresh `Runtime` with the history open and
@@ -147,12 +165,13 @@ fn run_agent_write(
     tool: &'static str,
     operation: Operation,
     detail: AnswerDetail,
+    project: Option<&std::path::Path>,
     write: impl FnOnce(&Runtime, &OpContext) -> Result<WriteAnswer, CoreError>,
 ) -> CallToolResult {
     run_agent_call(
         tool,
         operation,
-        Access::Write,
+        Access::Write(project),
         &ViewRequest::default(),
         detail,
         &(),
@@ -171,7 +190,7 @@ fn run_agent_write(
 fn run_agent_call<T: AnswerPayload>(
     tool: &'static str,
     operation: Operation,
-    access: Access,
+    access: Access<'_>,
     view: &ViewRequest,
     detail: AnswerDetail,
     query_seed: &impl serde::Serialize,
@@ -179,10 +198,15 @@ fn run_agent_call<T: AnswerPayload>(
     call: impl FnOnce(&Runtime, &OpContext) -> Result<T, CoreError>,
 ) -> CallToolResult {
     let correlation_id = CorrelationId(ulid::Ulid::generate().to_string());
-    let (runtime_scope, lease_root) = scope::resolve();
+    let (mut runtime_scope, lease_root) = scope::resolve();
     let with_history = match access {
         Access::Read { with_history } => with_history,
-        Access::Write => true,
+        Access::Write(project) => {
+            if let Some(path) = project {
+                scope::add_project(&mut runtime_scope, path);
+            }
+            true
+        }
     };
     let answer = match build_runtime(operation, with_history, &runtime_scope, lease_root.clone()) {
         Ok(mut rt) => {
@@ -285,9 +309,10 @@ fn run_write_tool<R: WriteOptions>(
     tool: &'static str,
     operation: Operation,
     request: &R,
+    project: Option<&std::path::Path>,
     write: impl FnOnce(&Runtime, &OpContext, &R) -> Result<WriteAnswer, CoreError>,
 ) -> CallToolResult {
-    run_agent_write(tool, operation, request.detail(), |rt, ctx| {
+    run_agent_write(tool, operation, request.detail(), project, |rt, ctx| {
         // Only a dry-run preview needs the process umask. A failed probe
         // must not block a real write to a writable destination.
         let umask = if request.dry_run() {
@@ -587,6 +612,30 @@ impl SkillStudioServer {
     }
 
     #[tool(
+        title = "Remove skills",
+        description = "Remove shared copies. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
+        annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
+        input_schema = input_schema::<RemoveSkillsRequest>(),
+        output_schema = remove_schema()
+    )]
+    async fn remove(
+        &self,
+        Parameters(req): Parameters<RemoveSkillsRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        with_tool_progress(&context, || {
+            run_write_tool(
+                "remove",
+                Operation::Remove,
+                &req,
+                None,
+                skill_studio_core::agent::writes::remove,
+            )
+        })
+        .await
+    }
+
+    #[tool(
         title = "Park skills",
         description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
@@ -603,6 +652,7 @@ impl SkillStudioServer {
                 "park",
                 Operation::Park,
                 &req,
+                None,
                 skill_studio_core::agent::writes::park,
             )
         })
@@ -611,7 +661,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills off for one agent",
-        description = "Hide skills from one agent. Refuses if another agent would lose one. Use a copy ref for one repo. Repo skills stay in place. Global skills may split or park. Only Codex can hide one plugin skill. Ask before retrying a shared setting with confirm_shared: true. Returns changes, remaining agents, open_sessions and one Undo.",
+        description = "Hide skills from one agent. One repo: copy ref for a repo skill, project_path for a global skill. Global changes may split or park. Only Codex hides a plugin skill. Ask before confirm_shared. One Undo.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "kept_by", "open_sessions", "warnings"])
@@ -626,6 +676,7 @@ impl SkillStudioServer {
                 "turn_off",
                 Operation::TurnOffForAgent,
                 &req,
+                req.project_path.as_deref(),
                 skill_studio_core::agent::agent_writes::turn_off,
             )
         })
@@ -634,7 +685,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Turn skills back on for one agent",
-        description = "Reverse turn_off for one agent. Use a copy ref for one repo and unpark for skills parked everywhere. Ask before retrying a shared setting with confirm_shared: true. Returns changes, open_sessions and one Undo.",
+        description = "Reverse turn_off in the same scope. Use project_path for a global skill in one repo. Ask before confirm_shared. Use unpark for skills parked everywhere. One Undo.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<AgentWriteRequest>(),
         output_schema = write_schema(&["from", "to", "open_sessions"])
@@ -649,6 +700,7 @@ impl SkillStudioServer {
                 "turn_on",
                 Operation::TurnOnForAgent,
                 &req,
+                req.project_path.as_deref(),
                 skill_studio_core::agent::agent_writes::turn_on,
             )
         })
@@ -672,6 +724,7 @@ impl SkillStudioServer {
                 "set_mode",
                 Operation::Invocation,
                 &req,
+                None,
                 skill_studio_core::agent::agent_writes::set_mode,
             )
         })
@@ -695,6 +748,7 @@ impl SkillStudioServer {
                 "fix",
                 Operation::FixSkill,
                 &req,
+                None,
                 skill_studio_core::agent::skill_writes::fix,
             )
         })
@@ -718,6 +772,7 @@ impl SkillStudioServer {
                 "split",
                 Operation::Split,
                 &req,
+                None,
                 skill_studio_core::agent::skill_writes::split,
             )
         })
@@ -737,15 +792,21 @@ impl SkillStudioServer {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         with_tool_progress(&context, || {
-            run_agent_write("update", Operation::PackUpdate, req.detail, |rt, ctx| {
-                let mut rt = rt.clone();
-                if req.dry_run {
-                    // It asks the sources, so it runs on the real disk; these
-                    // leases create no lock file there.
-                    rt.ports.leases = Arc::new(DryRunLeases::new(scope::resolve().1));
-                }
-                skill_studio_core::agent::update_skills::update(&rt, ctx, &req)
-            })
+            run_agent_write(
+                "update",
+                Operation::PackUpdate,
+                req.detail,
+                None,
+                |rt, ctx| {
+                    let mut rt = rt.clone();
+                    if req.dry_run {
+                        // It asks the sources, so it runs on the real disk; these
+                        // leases create no lock file there.
+                        rt.ports.leases = Arc::new(DryRunLeases::new(scope::resolve().1));
+                    }
+                    skill_studio_core::agent::update_skills::update(&rt, ctx, &req)
+                },
+            )
         })
         .await
     }
@@ -767,6 +828,7 @@ impl SkillStudioServer {
                 "set_review",
                 Operation::Review,
                 &req,
+                None,
                 skill_studio_core::agent::skill_writes::set_review,
             )
         })
@@ -790,6 +852,7 @@ impl SkillStudioServer {
                 "unpark",
                 Operation::Unpark,
                 &req,
+                None,
                 skill_studio_core::agent::writes::unpark,
             )
         })
@@ -798,7 +861,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Undo a change",
-        description = "Undo a change: pass the undo handle from a write's answer, or from a change in history, and every change it names is reversed, newest first, including each skill of a batch. Answer: what was undone, open_sessions as in turn_off when that changed, and an undo handle that redoes it; notes say when a change cannot be redone. Refuses before changing anything when a change cannot be undone. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Pass the undo handle from a write or history. Repeat project_path for repo changes. Reverses the batch newest first. Refuses before writing if any change cannot be undone. Returns open_sessions and an undo handle for redo when possible. Preview with dry_run: true.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<UndoRequest>(),
         output_schema = write_schema(&["from", "to", "where", "undid", "open_sessions"])
@@ -813,6 +876,7 @@ impl SkillStudioServer {
                 "undo",
                 Operation::RestoreEvent,
                 &req,
+                req.project_path.as_deref(),
                 skill_studio_core::agent::writes::undo,
             )
         })

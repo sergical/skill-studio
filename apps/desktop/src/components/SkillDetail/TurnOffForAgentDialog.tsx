@@ -15,7 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@skill-studio/ui";
-import { homeRelativePath } from "@skill-studio/lib";
+import { homeRelativePath, basename } from "@skill-studio/lib";
 import { useSkillTurnOff } from "../../hooks/useSkillTurnOff";
 import { useAppStore } from "../../store/appStore";
 import { gitWarningText } from "./skill-location-helpers";
@@ -46,20 +46,24 @@ export function TurnOffForAgentDialog({
 }: TurnOffForAgentDialogProps) {
   const addToast = useAppStore((state) => state.addToast);
   const [isRunning, setIsRunning] = useState(false);
-  const { agent, agentLabel, target } = request;
+  const { agent, agentLabel, target, homeProject } = request;
   const on = request.kind === "turn-on-agent";
   const verb = on ? "Turn on" : "Turn off";
-  const { check, turnOff } = useSkillTurnOff(target, agent, on);
+  const { check, turnOff } = useSkillTurnOff(target, agent, on, homeProject);
   const turnOn = useAppStore((state) => state.turnOnForAgent);
 
   const handleConfirm = () => {
     setIsRunning(true);
     const change = on
-      ? turnOn(target, agent).then((outcome) => turnedOnToast(skillName, request, outcome))
+      ? turnOn(target, agent, homeProject).then((outcome) =>
+          turnedOnToast(skillName, request, outcome),
+        )
       : turnOff().then((outcome) => turnedOffToast(skillName, request, outcome));
     change
       .then((toast) => {
-        addToast(toast);
+        addToast(
+          homeProject ? { ...toast, title: `${toast.title} in ${basename(homeProject)}` } : toast,
+        );
         onTurnedOff();
       })
       .catch((err) => {
@@ -86,7 +90,8 @@ export function TurnOffForAgentDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>
-            {verb} {skillName} for {agentLabel}?
+            {verb} {skillName} for {agentLabel}
+            {homeProject && ` in ${basename(homeProject)}`}?
           </DialogTitle>
           <DialogDescription>
             {view === null
@@ -94,7 +99,7 @@ export function TurnOffForAgentDialog({
               : view.kind === "refused"
                 ? view.reason
                 : check?.settings_file && check.project
-                  ? `${verb} in this repo only. The skill stays in place. Skill Studio edits ${homeRelativePath(check.settings_file.replace(check.project + "/", ""))}.`
+                  ? `${verb} in this repo only. The skill stays in place. Skill Studio edits ${homeRelativePath(homeProject ? check.settings_file : check.settings_file.replace(check.project + "/", ""))}.`
                   : on
                     ? "Other agents keep their settings."
                     : turnOffConfirmText(skillName, request, way)}

@@ -44,8 +44,8 @@ use serde::Deserialize;
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
     CapabilitiesRequest, DiagnoseConflictRequest, DoctorRequest, HarnessesRequest,
-    InstallPreferencesRequest, InstallRequest, ListEventsRequest, RemoveRequest, RestoreRequest,
-    ScanRequest, SweepQuarantineRequest,
+    InstallPreferencesRequest, InstallRequest, ListEventsRequest, RestoreRequest, ScanRequest,
+    SweepQuarantineRequest,
 };
 use skill_studio_core::harness::HarnessCatalog;
 use skill_studio_core::identity::CorrelationId;
@@ -1327,21 +1327,6 @@ impl SkillStudioServer {
     }
 
     #[tool(
-        description = "Remove a canonical shared .agents/skills copy owned by skills.sh, dotagents, Copy or Fork. Manual copies in agent folders and plugin copies return unsupported. Use the id from skill (detail: full) as deployment_id. Undo with restore_event and the event_id from the result.",
-        annotations(read_only_hint = false, destructive_hint = true)
-    )]
-    async fn remove(
-        &self,
-        Parameters(req): Parameters<RemoveRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        run_op(Operation::Remove, true, &context, |rt, ctx| {
-            ops::remove(rt, ctx, &req)
-        })
-        .await
-    }
-
-    #[tool(
         description = format!("Install one skill by copy, dotagents or skills.sh for agents {} (empty means universal). link_mode copy writes real folders. An untrusted dotagents source needs trust_confirmed. Undo new installs via restore_event(event_id). An unchanged repeat returns already_installed.", skill_studio_core::install_targets::INSTALL_TARGET_IDS.join(", ")),
         annotations(read_only_hint = false, destructive_hint = false)
     )]
@@ -1772,8 +1757,8 @@ impl ServerHandler for SkillStudioServer {
                 "{UNTRUSTED_TEXT_RULE} Start with overview. List with skills (status: duplicate or broken), \
                  inspect with skill, see recent use with usage. Use library for shared skills or \
                  per-agent modes and copy status (all: true adds outside skills). \
-                 You can park unused skills. remove takes a shared copy's id from skill \
-                 (detail: full). For a reversible change, pass its undo or event_id as undo's handle. {}",
+                 You can park unused skills. remove takes a shared copy's ref from skill. \
+                 For a reversible change, pass its undo or event_id as undo's handle. {}",
                 skill_studio_host::telemetry::TELEMETRY_NOTICE,
             ))
     }

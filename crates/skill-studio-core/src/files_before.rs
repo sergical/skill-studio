@@ -32,6 +32,25 @@ impl FilesBefore {
         Self { watched, seen }
     }
 
+    /// Check the names, modes and link targets of a moved tree. The caller
+    /// checks its fingerprint separately, including any additions or removals.
+    pub fn matches_moved_tree(&self, fs: &dyn ScopeFs, original: &Path, moved: &Path) -> bool {
+        let Some(before) = &self.seen else {
+            return false;
+        };
+        let Ok(after) = look_at_all(fs, &[(moved.to_owned(), Look::Tree)]) else {
+            return false;
+        };
+        let mut saved = before.iter().skip_while(|(path, ..)| path != original);
+        after.iter().all(|(path, facts, link)| {
+            saved.next().is_some_and(|(old, old_facts, old_link)| {
+                old.strip_prefix(original).ok() == path.strip_prefix(moved).ok()
+                    && facts == old_facts
+                    && link == old_link
+            })
+        })
+    }
+
     /// `false` also when it is not certain.
     pub fn are_unchanged(&self, fs: &dyn ScopeFs) -> bool {
         self.seen.is_some() && look_at_all(fs, &self.watched).ok() == self.seen

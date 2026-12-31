@@ -351,8 +351,8 @@ pub fn stage(
     contents: &[(PathBuf, Vec<u8>)],
 ) -> Result<Staged, FsOpsError> {
     stage_entries(
-        root,
-        plan,
+        RecordedStage::add(root, plan)?,
+        true,
         contents
             .iter()
             .map(|(relative, bytes)| (relative.as_path(), bytes.as_slice(), None)),
@@ -382,27 +382,82 @@ pub fn stage_files(
     plan: &PlanWriter<'_>,
     contents: &[StageFile],
 ) -> Result<Staged, FsOpsError> {
-    stage_entries(
-        root,
-        plan,
-        contents
-            .iter()
-            .map(|f| (f.relative.as_path(), f.bytes.as_slice(), f.mode)),
-    )
+    RecordedStage::add(root, plan)?.files(contents)
+}
+
+/// A temporary path whose cleanup is already durable. Opening a plan
+/// with its first stage avoids writing and syncing an empty plan first.
+pub(crate) struct RecordedStage<'r> {
+    root: &'r Root<'r>,
+    path: PathBuf,
+}
+
+impl<'r> RecordedStage<'r> {
+    fn path(root: &Root) -> Result<PathBuf, FsOpsError> {
+        root.revalidate()?;
+        root.confine(Path::new(&format!(
+            ".skill-studio-stage-{}",
+            unique_suffix()
+        )))
+    }
+
+    fn add(root: &'r Root<'r>, plan: &PlanWriter<'_>) -> Result<Self, FsOpsError> {
+        let path = Self::path(root)?;
+        plan.record_stage(&path).map_err(FsOpsError::Journal)?;
+        Ok(Self { root, path })
+    }
+
+    pub(crate) fn begin<'a>(
+        root: &'r Root<'r>,
+        journal: &'a dyn crate::ports::Journal,
+        guard: &'a crate::ports::ExclusiveGuard,
+        id: crate::identity::PlanId,
+        now: chrono::DateTime<chrono::Utc>,
+        label: String,
+    ) -> Result<(PlanWriter<'a>, Self), FsOpsError> {
+        let path = Self::path(root)?;
+        let plan = PlanWriter::begin_stage(
+            journal,
+            guard,
+            id,
+            now,
+            label,
+            root.path().to_owned(),
+            path.clone(),
+        )
+        .map_err(FsOpsError::Journal)?;
+        Ok((plan, Self { root, path }))
+    }
+
+    pub(crate) fn files(self, files: &[StageFile]) -> Result<Staged, FsOpsError> {
+        self.write(files, true)
+    }
+
+    /// Only the cleanup record needs to survive a crash. The disposable
+    /// input cannot be passed to swap. The output is synced separately.
+    pub(crate) fn installer_input(self, files: &[StageFile]) -> Result<PathBuf, FsOpsError> {
+        self.write(files, false).map(|stage| stage.path)
+    }
+
+    fn write(self, files: &[StageFile], durable: bool) -> Result<Staged, FsOpsError> {
+        stage_entries(
+            self,
+            durable,
+            files
+                .iter()
+                .map(|f| (f.relative.as_path(), f.bytes.as_slice(), f.mode)),
+        )
+    }
 }
 
 fn stage_entries<'c>(
-    root: &Root,
-    plan: &PlanWriter<'_>,
+    RecordedStage {
+        root,
+        path: tmp_path,
+    }: RecordedStage<'_>,
+    durable: bool,
     contents: impl Iterator<Item = (&'c Path, &'c [u8], Option<u32>)>,
 ) -> Result<Staged, FsOpsError> {
-    root.revalidate()?;
-    let tmp_name = PathBuf::from(format!(".skill-studio-stage-{}", unique_suffix()));
-    let tmp_path = root.confine(&tmp_name)?;
-    // Recorded before anything is created: a crash here leaves nothing at
-    // `tmp_path` for reversal's `remove_tree` to remove, which is already
-    // its no-op case.
-    plan.record_stage(&tmp_path).map_err(FsOpsError::Journal)?;
     root.writer()
         .fsops_create_dir(&tmp_path)
         .fs_err(&tmp_path)?;
@@ -443,16 +498,20 @@ fn stage_entries<'c>(
             None => root.writer().fsops_write_new_file(&file_path, bytes),
         }
         .fs_err(&file_path)?;
-        root.writer()
-            .fsops_fsync_file(&file_path)
-            .fs_err(&file_path)?;
+        if durable {
+            root.writer()
+                .fsops_fsync_file(&file_path)
+                .fs_err(&file_path)?;
+        }
     }
 
-    created_dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
-    for dir in &created_dirs {
-        root.writer().fsops_fsync_dir(dir).fs_err(dir)?;
+    if durable {
+        created_dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+        for dir in &created_dirs {
+            root.writer().fsops_fsync_dir(dir).fs_err(dir)?;
+        }
+        fsync_up_to_root(root, tmp_path.clone())?;
     }
-    fsync_up_to_root(root, tmp_path.clone())?;
     root.revalidate()?;
     Ok(Staged { path: tmp_path })
 }

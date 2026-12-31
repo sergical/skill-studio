@@ -1493,16 +1493,28 @@ fn digest(files: &[StageFile]) -> String {
 
 /// Reads a folder that `recorded_fork` or Pull itself checked for links.
 fn read_files(fs: &dyn ScopeFs, dir: &Path) -> Result<Vec<StageFile>, CoreError> {
+    read_folder(fs, dir, false)
+}
+
+pub(crate) fn read_installer_files(
+    fs: &dyn ScopeFs,
+    dir: &Path,
+) -> Result<Vec<StageFile>, CoreError> {
+    read_folder(fs, dir, true)
+}
+
+fn read_folder(fs: &dyn ScopeFs, dir: &Path, links: bool) -> Result<Vec<StageFile>, CoreError> {
     fn walk(
         fs: &dyn ScopeFs,
         root: &Path,
         dir: &Path,
         files: &mut Vec<StageFile>,
+        links: bool,
     ) -> Result<(), CoreError> {
         for entry in fs.read_dir(dir).map_err(|e| CoreError::io(dir, e))? {
             let path = dir.join(&entry.name);
             match entry.kind {
-                FileKind::Dir => walk(fs, root, &path, files)?,
+                FileKind::Dir => walk(fs, root, &path, files, links)?,
                 FileKind::File => files.push(StageFile {
                     relative: path.strip_prefix(root).unwrap_or(&path).to_path_buf(),
                     bytes: fs
@@ -1514,6 +1526,16 @@ fn read_files(fs: &dyn ScopeFs, dir: &Path) -> Result<Vec<StageFile>, CoreError>
                         .mode
                         .map(|mode| mode & 0o777),
                 }),
+                FileKind::Symlink if links => files.push(StageFile {
+                    relative: path.strip_prefix(root).unwrap_or(&path).to_path_buf(),
+                    bytes: fs
+                        .read_link(&path)
+                        .map_err(|e| CoreError::io(&path, e))?
+                        .as_os_str()
+                        .as_encoded_bytes()
+                        .to_vec(),
+                    mode: Some(crate::fsops::LINK_MODE),
+                }),
                 FileKind::Symlink | FileKind::Other => {
                     return Err(unsupported("Pull reads only files and folders").at(path));
                 }
@@ -1522,7 +1544,7 @@ fn read_files(fs: &dyn ScopeFs, dir: &Path) -> Result<Vec<StageFile>, CoreError>
         Ok(())
     }
     let mut files = Vec::new();
-    walk(fs, dir, dir, &mut files)?;
+    walk(fs, dir, dir, &mut files, links)?;
     Ok(files)
 }
 
