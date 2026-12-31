@@ -173,6 +173,10 @@ about weakened checks as `scripts/gate/README.md` says.
    untrusted text or sources, and a read or write that must stay inside its
    folder.
 
+One exception: a cost guard for adding several skills at once, which the Cost
+check below does not measure (`write_spawn_count.rs`: one installer call per
+pack; `copy_batch_downloads_the_repo_once...`: one download per batch).
+
 Everything else gets no test: a fix found in review, a rare case, a second
 entry point, wording, the shape of an answer, a helper function, a mock.
 Prove such a change by running it (`tools/random-ops.py`, the
