@@ -70,6 +70,25 @@ paths with spaces. A missing explicit file stops preparation.
 Keep credentials out of the input files. Check the copy before using it
 elsewhere. Delete the new folder to discard the comparison.
 
+## Read local comparison scores
+
+```sh
+skill-studio eval --result 'Opus 5.5=./first.json' --result 'Fable 5.2=./second.json'
+```
+
+Give each [Claude Code version 1 result](https://code.claude.com/docs/en/plugin-evals#json-result)
+a unique label. Skill Studio does not verify which model ran. It reads only
+the files you name (regular files up to 16 MiB each, no symbolic links).
+It needs no skill folder, starts no runs and saves or sends nothing.
+
+Cases are numbered in file order to keep their names private. Each report
+stands alone. A score of 0.75 with a difference of +0.50 means 0.25 without
+the skill. The reader withholds that comparison for incomplete reports,
+missing scores or differences, missing or uneven runs, skipped paid graders
+and failed or aborted runs. The reported cost is a list-price estimate.
+Use `--json` for unrounded scores. Unknown amounts and unavailable scores are
+`null`.
+
 ## Scope flags
 
 - `--fixture <dir>` uses a fixture directory and opens existing leases at

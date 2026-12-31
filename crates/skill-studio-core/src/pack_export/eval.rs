@@ -1,6 +1,8 @@
 //! Offline export of one skill and Markdown cases in Claude Code's plugin layout.
 //! <https://code.claude.com/docs/en/plugin-evals#eval-suite-reference>
 
+pub mod scores;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

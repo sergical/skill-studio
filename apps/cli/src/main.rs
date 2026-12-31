@@ -152,10 +152,10 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Prepare a local Claude Code comparison without starting any runs.
+    /// Prepare a Claude Code comparison or read local scores offline.
     ///
-    /// Copies a skill and Markdown cases into a new plugin folder. Model names
-    /// and repetitions describe the plan only. No Claude installation needed.
+    /// Use --prepare with a skill and --model to create a new plugin folder,
+    /// or --result to read existing reports. Neither mode starts a run.
     Eval(eval::Args),
     /// Show everything about one skill.
     ///
@@ -1223,7 +1223,7 @@ fn main() -> ExitCode {
     let command_name = matches.subcommand_name().unwrap_or("cli").to_owned();
     let isolated_home = command_uses_isolated_home(&matches);
     let cli = Cli::from_arg_matches_mut(&mut matches).unwrap_or_else(|error| error.exit());
-    // Preparing a local plugin never starts telemetry or opens history.
+    // Offline evaluation never starts telemetry or opens history.
     if let Command::Eval(args) = &cli.command {
         let start = std::time::Instant::now();
         let status = eval::run(args);
