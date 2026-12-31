@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
+use skill_studio_core::agent::copy_ref::copy_ref;
 use skill_studio_core::dto::{
     AgentOffCheck, AgentOffOutcome, AgentOnOutcome, BatchFailure, BatchParkOutcome,
     BatchUnparkOutcome, FixApplied, FixSkillOutcome, InstallHarnessResult, InstallOutcome,
@@ -12,7 +13,7 @@ use skill_studio_core::dto::{
     SplitOutcome, TurnOffWay, UnparkOutcome,
 };
 use skill_studio_core::frontmatter::InvocationPolicy;
-use skill_studio_core::identity::{EventId, RootScope, SkillName};
+use skill_studio_core::identity::{DeploymentId, EventId, RootScope, SkillName};
 use skill_studio_core::ops_fork::{ForkOutcome, PullResult, UnforkOutcome};
 use skill_studio_core::ops_invocation::{InvocationMode, InvocationReport};
 use skill_studio_core::ops_recovery::{RecoveryDropOutcome, RecoveryPlan, RecoveryReport};
@@ -538,10 +539,12 @@ pub(super) fn turn_off_check(
             refusal.reason
         );
         if refusal.off_everywhere {
+            let copy =
+                DeploymentId::parse(copy).map_or_else(|_| copy.to_owned(), |id| copy_ref(&id));
             let _ = writeln!(
                 out,
                 "For every agent: {}",
-                command(&format!("park --id {}", shell_word(copy)))
+                command(&format!("park --ref {}", shell_word(&copy)))
             );
         }
         return out;

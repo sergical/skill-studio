@@ -10,7 +10,7 @@ Split replaces a skill's shared folder with one real copy per chosen agent. Agen
 ## How to get to it (user POV)
 
 - `skill-studio split <skill> --json`: a copy for each agent that reads the shared folder.
-- `skill-studio split --deployment-id <id> --harness <agent> [--harness <agent>]...`: for the agents you name, as text or `--json=full`.
+- `skill-studio split --ref <ref> --harness <agent> [--harness <agent>]...`: for the agents you name, as text or `--json=full`.
 - MCP `split` with `skills`.
 - Desktop: the skill page's Split.
 
