@@ -129,6 +129,111 @@ fn original_parent(rt: &Runtime, path: &Path) -> bool {
         .is_ok_and(|bound| bound.root().join(bound.in_root()) == path)
 }
 
+// A split update changes only the content hash of each registered copy
+// and, if all copies updated, may advance the source's folder hash.
+fn split_update_matches(
+    rt: &Runtime,
+    origin: &EventRecord,
+    inverse: &serde_json::Value,
+    paths: &[&PathBuf],
+) -> bool {
+    let Some(saved) = &origin.inverse else {
+        return false;
+    };
+    let (Some(edits), Some(original)) = (
+        inverse["registry_undo"].as_array(),
+        saved["registry_undo"].as_array(),
+    ) else {
+        return false;
+    };
+    if origin.payload["destinations"] != serde_json::json!(paths)
+        || saved["restore_paths"] != origin.payload["destinations"]
+        || edits.len() != paths.len()
+        || original.len() != paths.len()
+    {
+        return false;
+    }
+    let home = &rt.scope.home.lexical;
+    let name = &origin.skill.0;
+    let lock_path = crate::lock_file::global_lock_file_path(&rt.scope);
+    let Ok(Some(live)) =
+        crate::lock_file::read_lock_entry_value(rt.ports.fs.as_ref(), &lock_path, name)
+    else {
+        return false;
+    };
+    let Some(source) = live["source"].as_str().filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let only_hash_changed = |edit: &serde_json::Value, field: &str| {
+        let mut before = edit["previous"].clone();
+        let after = &edit["expected"];
+        if !before[field].is_string() || !after[field].is_string() {
+            return false;
+        }
+        before[field] = after[field].clone();
+        before == *after
+    };
+    let lock = &inverse["lock_row_undo"];
+    if !lock.is_null()
+        && (lock["path"] != serde_json::json!(lock_path)
+            || lock["skill"] != *name
+            || lock["version"] != 3
+            || lock["previous"]["source"] != source
+            || !only_hash_changed(lock, "skillFolderHash"))
+    {
+        return false;
+    }
+    for (edit, &path) in edits.iter().zip(paths) {
+        let copy = &edit["previous"];
+        let Some(slot) = copy["slot"].as_str() else {
+            return false;
+        };
+        let Ok(agent) = crate::identity::AgentId::parse(slot) else {
+            return false;
+        };
+        let id = crate::ops_install::copy_deployment_id(
+            &RootScope::Global,
+            &origin.skill,
+            path,
+            SkillDestination::PerHarness,
+            slot,
+        );
+        if crate::ops_split::split_target_root(rt, &RootScope::Global, &agent)
+            .is_none_or(|root| root.join(name) != *path)
+            || edit["root"] != serde_json::json!(home)
+            || edit["key"] != "copies"
+            || edit["id"] != id
+            || copy["deployment_id"] != id
+            || copy["path"] != serde_json::json!(path)
+            || copy["name"] != *name
+            || copy["scope"] != "global"
+            || !copy["project_path"].is_null()
+            || !matches!(
+                copy["destination"].as_str(),
+                Some("per_harness" | "per-harness")
+            )
+            || copy["split_source"] != source
+            || copy["disabled"] == true
+            || !only_hash_changed(edit, "content_hash")
+        {
+            return false;
+        }
+    }
+    // A Redo must reverse the same set of changes in the same direction.
+    [("previous", "expected"), ("expected", "previous")]
+        .into_iter()
+        .any(|(before, after)| {
+            let matches = |edit: &serde_json::Value, old: &serde_json::Value| {
+                edit["previous"] == old[before] && edit["expected"] == old[after]
+            };
+            matches(lock, &saved["lock_row_undo"])
+                && edits
+                    .iter()
+                    .zip(original)
+                    .all(|(edit, old)| matches(edit, old))
+        })
+}
+
 // Add and Remove exchange a folder and an empty slot. Update exchanges
 // two versions. Each needs the corresponding saved owner information.
 // The same checks apply in either direction, including a released Redo.
@@ -145,6 +250,7 @@ fn folder_inverse(
     let name = &row.skill.0;
     let home = &rt.scope.home.lexical;
     let update = origin.kind() == Some(EventKind::Update);
+    let split = update && origin.payload["split_copies"] == true;
     let install = origin.kind() == Some(EventKind::Install);
     let (recorded, owner) = match origin.kind() {
         Some(EventKind::Remove) if pre.is_some() != post.is_some() => ("from", "owner_kind"),
@@ -156,8 +262,8 @@ fn folder_inverse(
         || origin.project_path.is_some()
         || row.scope.as_deref() != Some("global")
         || row.project_path.is_some()
-        || origin.payload[recorded] != inverse["path"]
-        || ((update || install) && path != home.join(UNIVERSAL_ROOT_RELATIVE).join(name))
+        || (!split && origin.payload[recorded] != inverse["path"])
+        || ((update || install) && !split && path != home.join(UNIVERSAL_ROOT_RELATIVE).join(name))
         || inverse["op"] != "restore_backup"
         || path.file_name().and_then(|s| s.to_str()) != Some(name)
         || !inverse["pre_fingerprint"].is_string()
@@ -178,7 +284,7 @@ fn folder_inverse(
                         | "secondary_post"
                         | "lock_row_undo"
                         | "registry_undo"
-                )
+                ) || (split && row.id == origin.id && k == "restore_paths")
             })
         })
     {
@@ -246,6 +352,14 @@ fn folder_inverse(
                 .is_ok_and(|m| m.kind == FileKind::Dir)
         }) {
             return false;
+        }
+        if split {
+            let paths = std::iter::once(&path)
+                .chain(copies.iter().map(|(p, _)| p))
+                .collect::<Vec<_>>();
+            return original_file(&crate::ops_install::registry_path(home))
+                && original_file(&crate::lock_file::global_lock_file_path(&rt.scope))
+                && split_update_matches(rt, origin, inverse, &paths);
         }
         if !copies.is_empty() {
             let Some(manifest) = row
@@ -1284,12 +1398,16 @@ pub fn previous_history_refusal(
                     "This Add did not save enough information to restore your settings safely.",
                 Some(EventKind::Install) =>
                     "The original global skill, installation record or agent links could not be verified.",
+                Some(EventKind::Update) if origin.payload["split_copies"] == true =>
+                    "The original agent copies or their source could not be verified.",
                 Some(EventKind::Update) =>
                     "Restoring an older update requires a global skill and a verified backup of each folder.",
                 _ => READ_ONLY,
             }));
         };
-        if origin.kind() == Some(EventKind::Install) {
+        let split =
+            origin.kind() == Some(EventKind::Update) && origin.payload["split_copies"] == true;
+        if origin.kind() == Some(EventKind::Install) || split {
             if let Some(reason) = newer_change(history, previous, current, row, Watch::Skill)? {
                 return Ok(Some(reason));
             }
@@ -1297,9 +1415,11 @@ pub fn previous_history_refusal(
                 history.restore_retry(row).is_some() || published_retry(previous, row, false)?;
             let matches = verify_folders(rt, previous_root, previous, row, &edit, retry).is_ok()
                 && matches!(unchanged_since(rt, previous, row, &edit, retry), Ok(true));
-            return Ok((!matches).then_some(
-                "The added skill, its agent links or its installation record changed.",
-            ));
+            return Ok((!matches).then_some(if split {
+                "A copy, its backup or its registration changed since this update."
+            } else {
+                "The added skill, its agent links or its installation record changed."
+            }));
         }
     }
     let watch = if origin.kind() == Some(EventKind::ListingSettingChange) {

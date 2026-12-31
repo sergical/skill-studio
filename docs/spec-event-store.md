@@ -290,10 +290,15 @@ separate Undo.
 
 Activity can also undo and redo a global removal or update
 with known skill folders and a saved skills.sh lock entry or Skill Studio
-copy record. An update needs both versions of the entry, the Universal
+copy record. A Universal update needs both versions of the entry, the shared
 folder and every agent copy it replaced. A folder that became a link stays
 read-only in both directions because Redo cannot restore a link from a
 folder backup.
+
+An update to split copies records the agent folders it changed. Each needs
+a verified backup and both versions of its registration for the same skill,
+agent and source. Undo and Redo leave skipped copies alone. They change the
+source's folder hash only when the update recorded both lock entries.
 
 An older global skills.sh Add can be undone when the folder and agent links
 started empty and the change recorded both sides of the lock entry. A local
