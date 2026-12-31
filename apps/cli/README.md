@@ -237,8 +237,10 @@ rows in `extras` and schema, correlation ID and scope in `meta`. The rows use
 for each row’s `file` and a 32 KB page instead of 4 KB. Use `--agent` to
 filter, `--fields` to select keys or `--count-by agent --limit 0` for totals.
 Repeat the scope and filters with `--cursor <page.next>` to continue.
-A partial answer has `partial: true` and `notes` and exits 4. Errors carry
-`error.code` and `error.message`. Exit codes stay the same in both formats.
+Unreadable files in the selected results give a partial answer and exit 4.
+Like MCP, compact JSON also reports a partial answer if a change is still
+running after the read waits. Check `partial` and `notes` before using the
+results. Errors carry `error.code` and `error.message`.
 
 Scripts that read `data.entries`, `page.next_cursor`, `errors` or `timings`
 should use `extras --json=full`. It keeps the original fields, paging and
