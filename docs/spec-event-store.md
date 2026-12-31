@@ -237,16 +237,26 @@ core's `restore_capability` is `Yes` and the row does not change an agent's
 own settings. The core reads backups from the desktop's `backups` folder
 as well as the database's own history folder.
 
-For the previous default history, Activity offers Restore only for a completed
-single-file frontmatter repair with no newer change to that skill in either
-history. Other older changes stay read-only. The app resolves the event ID
-itself, locks both history folders in host order, then takes the active and
-previous write leases in that order. It checks both histories again before
-the core recovers unfinished claims and restores the file. Force is unavailable.
-The original database keeps the claim, backup and outcome. A retry can finish
-an interrupted exchange only if the file still matches the expected bytes.
-Restoring a repair leaves the inactive folder's retention and link maintenance
-alone. New actions continue to use the active database.
+For the previous default history, Activity can reverse a completed single-file
+frontmatter repair or a global removal with known skill folders and a saved
+skills.sh lock entry or Skill Studio copy record. Older removals saved only
+the global lock entry. Restore expects its slot to be empty and records the
+row for Redo. Redo moves each folder whole into the usual quarantine so an
+interruption cannot leave half a folder.
+An installer, a project selection, fork ownership or whole config files need
+information the old history cannot verify, so those rows stay read-only.
+
+The app resolves the event ID itself, locks both history folders in host order,
+then takes the active and previous write leases in that order. A later active
+change to the skill blocks Restore, including a sibling update with identical
+bytes. A failed operation that recorded a complete rollback leaves no change.
+In the previous history a change and its completed reversal cancel out.
+The core checks both histories before recovering unfinished claims. Force is
+unavailable. A retry checks each folder, link and saved entry against the
+states before and after the interrupted write and keeps the first attempt's
+backup for Redo. The original database keeps the claim, backup and outcome.
+Restore skips retention and link maintenance in the inactive folder.
+New actions continue to use the active database.
 
 Rows that no released build undoes list without Undo:
 

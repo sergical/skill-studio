@@ -4,8 +4,8 @@
 //! [`OpContext`]. Adapters wrap the result in a [`ResultEnvelope`] with
 //! [`ResultEnvelope::from_result`]; the exit status is derived, never chosen.
 
-mod previous_repair;
-pub use previous_repair::{previous_repair_refusal, restore_previous_repair};
+mod previous_history;
+pub use previous_history::{previous_history_refusal, restore_previous_history, PreviousHistory};
 mod watched_roots;
 pub use watched_roots::WatchedRoots;
 
@@ -7320,7 +7320,18 @@ fn inverse_of_a_cut_off_change(
     ) {
         return Ok(None);
     }
-    let stopped_remove = target.kind() == Some(crate::events::EventKind::Remove);
+    recover_saved_entries(live, store, target, inverse, true).map(Some)
+}
+
+fn recover_saved_entries(
+    live: &mut LivePaths,
+    store: &dyn crate::ports::HistoryStore,
+    target: &crate::events::EventRecord,
+    inverse: &serde_json::Value,
+    interrupted_change: bool,
+) -> Result<serde_json::Value, CoreError> {
+    let stopped_remove =
+        interrupted_change && target.kind() == Some(crate::events::EventKind::Remove);
     let mut recovered = inverse.clone();
     if let Some(backup) = &target.backup_dir {
         let manifest = store.read_manifest(backup)?;
@@ -7369,8 +7380,10 @@ fn inverse_of_a_cut_off_change(
                 live.fs,
                 Path::new(edit["root"].as_str().unwrap_or_default()),
             )?;
-            let live = &document[edit["key"].as_str().unwrap_or_default()]
-                [edit["id"].as_str().unwrap_or_default()];
+            let live = document
+                .get(edit["key"].as_str().unwrap_or_default())
+                .and_then(|rows| rows.get(edit["id"].as_str().unwrap_or_default()))
+                .unwrap_or(&serde_json::Value::Null);
             // Before the copy update records its new hash, a different
             // row can belong to a later retry, even with identical files.
             let unrecorded_copy = target.kind() == Some(crate::events::EventKind::Update)
@@ -7388,7 +7401,7 @@ fn inverse_of_a_cut_off_change(
         }
     }
     lock_file::LockRowUndo::record(&mut recovered, &locks);
-    Ok(Some(recovered))
+    Ok(recovered)
 }
 
 fn restore_event_body(
@@ -7409,8 +7422,8 @@ fn restore_event_body(
     }
 
     let mut session = if let Some(active) = current {
-        previous_repair::check_previous(active, hold.store.as_ref(), &req.event_id)?;
-        crate::ports::MutationSession::begin_previous_repair(rt, ctx, hold)?
+        previous_history::check_previous(active, hold.store.as_ref(), &req.event_id)?;
+        crate::ports::MutationSession::begin_previous_history(rt, ctx, hold)?
     } else {
         crate::ports::MutationSession::begin_undo_with_hold(rt, ctx, hold)?
     };
@@ -7500,6 +7513,13 @@ fn restore_event_body(
     crate::events::check_preserved_repair_edit(fs, &rt.scope, &target.id.0, &target.payload)?;
     let unrecovered_inverse =
         match ops_install::stopped_add_inverse(fs, session.store.as_ref(), &target)? {
+            ops_install::StoppedAdd::Other if current.is_some() => {
+                previous_history::guarded_inverse(rt, &target)
+                    .ok_or_else(|| {
+                        CoreError::new(ErrorCode::Unsupported, "Invalid older undo data.")
+                    })?
+                    .into_owned()
+            }
             ops_install::StoppedAdd::Other => inverse.clone(),
             ops_install::StoppedAdd::Empty => {
                 return Err(CoreError::new(
@@ -7525,10 +7545,24 @@ fn restore_event_body(
     )?
     .unwrap_or(unrecovered_inverse);
     let published_retry =
-        current.is_some() && previous_repair::published_retry(session.store.as_ref(), &target)?;
-    if published_retry {
+        current.is_some() && previous_history::published_retry(session.store.as_ref(), &target)?;
+    let older_folder = current.is_some()
+        && target.kind() != Some(crate::events::EventKind::RepairSkillFrontmatter);
+    if older_folder {
+        previous_history::verify_folders(rt, session.store.as_ref(), &target, published_retry)?;
+        if published_retry {
+            recovered_inverse = recover_saved_entries(
+                &mut live,
+                session.store.as_ref(),
+                &target,
+                &recovered_inverse,
+                false,
+            )?;
+        }
+    } else if published_retry {
         recovered_inverse["post_fingerprint"] = recovered_inverse["pre_fingerprint"].clone();
     }
+    let intact_folder = stopped_remove || (older_folder && published_retry);
     let inverse = &recovered_inverse;
     let begin_step = crate::timing::step(clock, "begin_session", step_start);
     let (path, pre, post) =
@@ -7573,7 +7607,7 @@ fn restore_event_body(
     } else {
         (None, false)
     };
-    if current.is_some() && repair_file.is_none() {
+    if current.is_some() && repair_kind && repair_file.is_none() {
         return Err(CoreError::new(
             ErrorCode::DriftConflict,
             "The original skill file could not be verified.",
@@ -7608,7 +7642,7 @@ fn restore_event_body(
             if current.is_some() {
                 return Err(CoreError::new(
                     ErrorCode::DriftConflict,
-                    "This file changed after the repair. Restore left it as it is.",
+                    "This skill changed since then. Restore kept the later change.",
                 )
                 .at(&path));
             }
@@ -7732,12 +7766,24 @@ fn restore_event_body(
         )?)
     };
     if current.is_some()
+        && repair_kind
         && !matches!(&original_content, Some(BackupContent::File(bytes))
         if Some(crate::events::regular_file_fingerprint(bytes).bare_hex()) == pre.as_deref())
     {
         return Err(CoreError::new(
             ErrorCode::Io,
             "The backup does not match the original skill file.",
+        ));
+    }
+    if current.is_some()
+        && repair_kind
+        && original_manifest
+            .as_ref()
+            .is_none_or(|m| m.entries.len() != 1)
+    {
+        return Err(CoreError::new(
+            ErrorCode::Unsupported,
+            "The repair backup must contain only one file.",
         ));
     }
     if let (Some(original_manifest), Some(backup_dir)) =
@@ -7833,11 +7879,18 @@ fn restore_event_body(
                 continue;
             };
             let document = ops_install::read_registry_document(fs, Path::new(root))?;
+            let saved = document.get(key).and_then(|rows| rows.get(id));
+            if older_folder && saved.unwrap_or(&serde_json::Value::Null) != &edit["expected"] {
+                return Err(CoreError::new(
+                    ErrorCode::DriftConflict,
+                    "This skill’s registry entry changed during Restore.",
+                ));
+            }
             mirror.push(ops_install::guarded_registry_undo(
                 Path::new(root),
                 key,
                 id,
-                document.get(key).and_then(|rows| rows.get(id)),
+                saved,
                 edit.get("previous"),
             ));
         }
@@ -7857,6 +7910,12 @@ fn restore_event_body(
         session
             .store
             .backup_paths(&session.guard, &restore_id, &restore_backup_targets)?;
+    if older_folder && changed_since(&mut LivePaths::new(rt), inverse)?.is_some() {
+        return Err(CoreError::new(
+            ErrorCode::DriftConflict,
+            "This skill changed during Restore.",
+        ));
+    }
     let restore_pre_fingerprint = manifest.entries.first().and_then(|e| e.fingerprint.clone());
     let repair_drifted = repair_write.is_some()
         && !req.force
@@ -8156,6 +8215,9 @@ fn restore_event_body(
             (None, None, _) if invocation_files => {
                 remove_invocation_file(fs, &session.guard, &scoped)
             }
+            (None, None, _) if older_folder => {
+                previous_history::quarantine_folder(rt, &session.guard, &path, &manifest)
+            }
             (None, None, _) => match fs.symlink_metadata(&path) {
                 // An install's folder: the drift check above already matched
                 // its whole tree, or `force` was given and the backup holds it.
@@ -8176,10 +8238,10 @@ fn restore_event_body(
                     .map_err(|e| CoreError::io(&path, e)),
                 Err(_) => Ok(()),
             },
-            // A folder a stopped remove left whole. Only for that: a fingerprint
-            // has no file modes, which another change may have to put back.
+            // An interrupted removal or its Undo left this folder whole.
+            // Other operations may have modes to restore as well as bytes.
             (None, Some(_), _)
-                if stopped_remove
+                if intact_folder
                     && crate::events::fingerprint_path(fs, &path).is_ok_and(|live| {
                         live.as_ref().map(Fingerprint::bare_hex) == pre.as_deref()
                     }) =>
@@ -8333,6 +8395,14 @@ fn restore_event_body(
                 && !matches!(other_plan, RestorePlan::RemoveIfPresent));
         // Removing takes down the path itself, never what a link there points at.
         let RestorePlan::Restore(content) = other_plan else {
+            if older_folder {
+                if previous_history::quarantine_folder(rt, &session.guard, other_path, &manifest)
+                    .is_err()
+                {
+                    unrestored.push(other_path.clone());
+                }
+                continue;
+            }
             if let Ok(facts) = fs.symlink_metadata(other_path) {
                 match crate::ports::confine(&rt.scope, fs, other_path) {
                     Ok(_) if facts.kind == FileKind::Dir => {
@@ -8371,7 +8441,7 @@ fn restore_event_body(
             .find(|entry| &entry.original == other_path)
             .and_then(|entry| entry.fingerprint.as_ref());
         // A copy a stopped remove left whole: a write could only fail, such as in a read-only folder.
-        if stopped_remove
+        if intact_folder
             && saved.is_some()
             && crate::events::fingerprint_path(fs, other_path)
                 .is_ok_and(|live| live.as_ref() == saved)
@@ -8420,6 +8490,13 @@ fn restore_event_body(
     // itself, not by this join.
     for (link_path, target) in crate::events::parse_restore_links(inverse) {
         if fs.symlink_metadata(&link_path).is_ok() {
+            if older_folder {
+                if published_retry && fs.read_link(&link_path).as_ref().ok() == Some(&target) {
+                    recreated_links.push((link_path, target));
+                } else {
+                    unrestored.push(link_path);
+                }
+            }
             continue;
         }
         if recreate_link(rt, &session.guard, &link_path, &target).is_ok() {
@@ -8512,14 +8589,13 @@ fn restore_event_body(
             return Err(error);
         }
         let names: Vec<String> = unrestored.iter().map(|p| p.display().to_string()).collect();
-        return Err(CoreError::new(
-            ErrorCode::Io,
-            format!(
-                "the restore is incomplete: could not put back {}. Fix the cause and restore again with force.",
-                names.join(", ")
-            ),
-        )
-        .at(&unrestored[0]));
+        let paths = names.join(", ");
+        let message = if older_folder {
+            format!("Restore could not put back {paths}. Fix the cause and try Restore again.")
+        } else {
+            format!("the restore is incomplete: could not put back {paths}. Fix the cause and restore again with force.")
+        };
+        return Err(CoreError::new(ErrorCode::Io, message).at(&unrestored[0]));
     }
     let restored_fingerprint = match repair_output {
         Some(written) => written,

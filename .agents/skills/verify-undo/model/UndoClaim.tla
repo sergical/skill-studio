@@ -240,8 +240,8 @@ RecoveryEnds ==
 
 \* A completed claim returns its receipt. Other claims refuse the request.
 \* Neither case writes. Drift still requires force. The force branch also
-\* covers a verified retry of a previous repair when files = "restored":
-\* the original bytes are back and the same exchange is allowed again.
+\* covers a verified retry from the previous history when files = "restored":
+\* the original bytes are back, so Undo may finish or exchange them again.
 CoreChecks ==
     /\ pc = "core_read"
     /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ ~force)
@@ -304,13 +304,13 @@ CoreRestoresAgentLinks ==
     /\ GoTo(AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, shape, plan, cur, force, asked, crashes, recovered>>
 
-\* The write lands at once: `write_atomic`, `remove_file`, or the folder
-\* exchange of a swap.
 CorePreparesInvocationParent ==
     /\ pc = "core_write" /\ shape = "plain"
     /\ GoTo("core_policy_ready")
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>
 
+\* A single write, file removal, folder exchange or the rename into
+\* quarantine that redoes an older removal.
 CoreWritesAtOnce ==
     /\ \/ pc \in {"core_write", "core_policy_ready"} /\ shape = "plain"
        \/ pc = "core_swap"
@@ -332,10 +332,11 @@ CoreRecordsRepairPublication ==
 
 \* Nothing to write: `RemoveIfPresent` finds the path already gone
 \* (`Err(_) => Ok(())`), as when an earlier undo removed the folder and was
-\* cut off before it was recorded as finished.
+\* cut off before it was recorded as finished. A retry of a folder restore
+\* also skips the swap if the earlier attempt already put that folder back.
 CoreFindsFilesAlreadyBack ==
     /\ pc = "core_write"
-    /\ shape = "plain"
+    /\ shape \in {"plain", "journaled_swap"}
     /\ files = "restored"
     /\ GoTo(AfterCoreWrite)
     /\ UNCHANGED <<revertedBy, row, files, shape, plan, cur, force, asked, crashes, recovered>>

@@ -372,7 +372,7 @@ impl SqliteHistoryOpener {
         current: Option<&Path>,
         skill: Option<&SkillName>,
         limit: u32,
-        project: impl Fn(&dyn HistoryStore, EventRecord) -> Result<T, CoreError>,
+        mut project: impl FnMut(&dyn HistoryStore, EventRecord) -> Result<T, CoreError>,
     ) -> Result<Vec<T>, CoreError> {
         use std::os::unix::fs::MetadataExt as _;
 
