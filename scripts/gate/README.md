@@ -102,7 +102,8 @@ any check, test, or merge rule? yes/no, with the line." Write `"no"` or
 that a break which a check, a test or a merge rule stops today could merge after
 this PR. The rules for agents in AGENTS.md count as merge rules. It is a "no" to
 delete a test that another test repeats, a test of a feature that is gone, or a
-report that never blocks a PR, and to relax a lint inside test code only. With a "yes", a pass posts `gate/review` as
+report that never blocks a PR, and to relax a lint inside test code only.
+Deleting a test that is not one of the six kinds in AGENTS.md is a no. With a "yes", a pass posts `gate/review` as
 pending, so GitHub does not merge the PR. After the owner accepts it, run the
 command again with `--owner-approved "<what they said>"`.
 
