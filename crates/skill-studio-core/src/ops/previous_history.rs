@@ -6,7 +6,7 @@ use crate::events::{
     parse_restore_backup_inverse, EventFilter, EventKind, EventRecord, EventStatus,
 };
 use crate::identity::{
-    EventId, Fingerprint, RootScope, SkillDestination, SkillName, UNIVERSAL_ROOT_RELATIVE,
+    EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName, UNIVERSAL_ROOT_RELATIVE,
 };
 use crate::ports::{acquire_exclusive, FileKind, HistoryAccess, HistoryStore, OpContext, Runtime};
 use std::borrow::Cow;
@@ -277,6 +277,154 @@ fn folder_inverse(
     }
 }
 
+fn original_global_copy(rt: &Runtime, origin: &EventRecord, dir: &Path) -> bool {
+    // Earlier releases stored the scope only in the deployment ID.
+    if !matches!(origin.scope.as_deref(), None | Some("global"))
+        || origin.project_path.is_some()
+        || super::plugin_owns_path(rt, dir)
+    {
+        return false;
+    }
+    super::skills_folders(rt)
+        .into_iter()
+        .any(|(scope, kind, root)| {
+            if scope != RootScope::Global || dir.parent() != Some(&root) {
+                return false;
+            }
+            let destination = match kind {
+                RootKind::Universal => SkillDestination::Universal,
+                RootKind::Harness(_) | RootKind::Legacy(_) => SkillDestination::PerHarness,
+                _ => return false,
+            };
+            let slot = super::harness_slot_for_kind(&kind);
+            origin.payload["deployment_id"]
+                == crate::ops_install::copy_deployment_id(
+                    &scope,
+                    &origin.skill,
+                    dir,
+                    destination,
+                    &slot,
+                )
+        })
+}
+
+// The writer records only the files it changed. Either one can be the
+// primary file. A reversal must address the same files on the same copy.
+fn invocation_inverse(
+    rt: &Runtime,
+    store: &dyn HistoryStore,
+    origin: &EventRecord,
+    row: &EventRecord,
+) -> Result<bool, CoreError> {
+    let (Some(saved), Some(inverse), Some(backup)) =
+        (&origin.inverse, &row.inverse, row.backup_dir.as_deref())
+    else {
+        return Ok(false);
+    };
+    let Some((path, pre, post)) = parse_restore_backup_inverse(inverse) else {
+        return Ok(false);
+    };
+    if row.scope != origin.scope
+        || row.project_path.is_some()
+        || saved["invocation_files"] != true
+        || saved["path"] != inverse["path"]
+        || inverse["op"] != "restore_backup"
+        || inverse["invocation_files"] != true
+        || !inverse["pre_fingerprint"].is_string()
+        || !inverse["post_fingerprint"].is_string()
+        || !inverse.as_object().is_some_and(|obj| {
+            obj.keys().all(|key| {
+                matches!(
+                    key.as_str(),
+                    "op" | "path"
+                        | "pre_fingerprint"
+                        | "post_fingerprint"
+                        | "invocation_files"
+                        | "secondary_post"
+                )
+            })
+        })
+    {
+        return Ok(false);
+    }
+    let policy = Path::new("agents/openai.yaml");
+    let dir = if path.ends_with(policy) {
+        path.parent().and_then(Path::parent)
+    } else if path.ends_with("SKILL.md") && pre.is_some() && post.is_some() {
+        path.parent()
+    } else {
+        None
+    };
+    let Some(dir) = dir.filter(|dir| original_global_copy(rt, origin, dir)) else {
+        return Ok(false);
+    };
+    if !rt
+        .ports
+        .fs
+        .symlink_metadata(&dir.join("SKILL.md"))
+        .is_ok_and(|f| f.kind == FileKind::File)
+    {
+        return Ok(false);
+    }
+    let secondary = crate::events::parse_restore_secondary_post(inverse);
+    let yaml = dir.join(policy);
+    for edit in [saved, inverse] {
+        match edit.get("secondary_post") {
+            None if secondary.is_empty() => {}
+            Some(entries) if path.ends_with("SKILL.md") && secondary.len() == 1 => {
+                let Some([entry]) = entries.as_array().map(Vec::as_slice) else {
+                    return Ok(false);
+                };
+                if entry["path"].as_str().map(Path::new) != Some(&yaml) {
+                    return Ok(false);
+                }
+            }
+            _ => return Ok(false),
+        }
+    }
+    let manifest = store.read_manifest(backup)?;
+    if manifest.entries.len() != secondary.len() + 1 {
+        return Ok(false);
+    }
+    for (file, expected) in std::iter::once((&path, post.as_deref().unwrap_or("absent")))
+        .chain(secondary.iter().map(|(file, hash)| (file, hash.as_str())))
+    {
+        let Some(entry) = manifest
+            .entries
+            .iter()
+            .find(|entry| &entry.original == file)
+        else {
+            return Ok(false);
+        };
+        if (expected != "absent" && Fingerprint::parse(expected).is_err())
+            || super::bind_invocation_file(rt, file).is_err()
+            || entry.fingerprint.is_none() != entry.relative.is_empty()
+            || (file == &path
+                && entry.fingerprint.as_ref().map(Fingerprint::bare_hex) != pre.as_deref())
+        {
+            return Ok(false);
+        }
+        if let Some(hash) = &entry.fingerprint {
+            if entry.is_dir
+                || crate::events::regular_file_fingerprint(
+                    &store.read_backup_bytes(backup, &entry.relative)?,
+                ) != *hash
+            {
+                return Ok(false);
+            }
+        }
+    }
+    let mut live = super::LivePaths::new(rt);
+    let recovered;
+    let edit = if published_retry(store, row, false)? {
+        recovered = super::recover_saved_entries(&mut live, store, row, inverse, false)?;
+        &recovered
+    } else {
+        inverse
+    };
+    Ok(super::changed_since(&mut live, edit)?.is_none())
+}
+
 /// Newest-first pages shared by the rows of one Activity request.
 #[derive(Default)]
 pub struct PreviousHistory {
@@ -324,7 +472,13 @@ pub fn previous_history_refusal(
     if origin.status != EventStatus::Done || origin.skill != row.skill {
         return Ok(Some(READ_ONLY));
     }
-    if origin.kind() == Some(EventKind::ReviewDateChange) {
+    if origin.kind() == Some(EventKind::InvocationChange) {
+        if !matches!(invocation_inverse(rt, previous, &origin, row), Ok(true)) {
+            return Ok(Some(
+                "The original invocation files or their backups could not be verified.",
+            ));
+        }
+    } else if origin.kind() == Some(EventKind::ReviewDateChange) {
         // A clear saved an explicit null. Never infer a clear from missing data.
         let (Some(before), Some(after)) =
             (origin.payload.get("before"), origin.payload.get("after"))
@@ -534,7 +688,8 @@ pub(super) fn check_previous(
 }
 
 /// A retry must belong to this change. Repairs also require proof that
-/// the exchange landed. Folders compare each saved entry separately.
+/// the exchange landed. Recovery can stop after releasing the claim but
+/// before marking the attempt interrupted. The saved retry ID survives.
 pub(super) fn published_retry(
     store: &dyn HistoryStore,
     target: &EventRecord,
@@ -547,7 +702,7 @@ pub(super) fn published_retry(
         attempt.kind() == Some(EventKind::Restore)
             && matches!(
                 attempt.status,
-                EventStatus::Interrupted | EventStatus::Failed
+                EventStatus::Pending | EventStatus::Interrupted | EventStatus::Failed
             )
             && attempt.payload["target_event"] == target.id.0
             && attempt.backup_dir.as_deref() == Some(format!("backups/{id}").as_str())

@@ -240,8 +240,8 @@ RecoveryEnds ==
 
 \* A completed claim returns its receipt. Other claims refuse the request.
 \* Neither case writes. Drift still requires force. The force branch also
-\* covers a verified retry from the previous history when files = "restored":
-\* the original bytes are back, so Undo may finish or exchange them again.
+\* covers a verified retry from the previous history. Every saved path must
+\* match the recorded change or its backup, even between two file writes.
 CoreChecks ==
     /\ pc = "core_read"
     /\ GoTo(IF revertedBy # None \/ (files # "changed" /\ ~force)

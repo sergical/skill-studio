@@ -1092,6 +1092,8 @@ fn a_desktop_written_frontmatter_repair_undoes_through_the_desktop_and_restores_
 #[cfg(target_os = "macos")]
 #[test]
 fn activity_retries_an_older_change_and_can_redo_it() {
+    use skill_studio_core::frontmatter::InvocationPolicy;
+    use skill_studio_core::ops_invocation::{invocation, InvocationRequest};
     use skill_studio_core::review::{review, review_dates, ReviewRequest};
 
     if let Ok(id) = std::env::var("TEST_PREVIOUS_CHANGE") {
@@ -1283,6 +1285,41 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     let retry = restore(&change);
     restore(&retry);
     assert_eq!(dates(), both);
+
+    let skill = home.join(UNIVERSAL_ROOT_RELATIVE).join("alpha");
+    let header = skill.join("SKILL.md");
+    let policy = skill.join("agents/openai.yaml");
+    let original = std::fs::read(&header).unwrap();
+    let edit = invocation(
+        &rt,
+        &ctx(),
+        &InvocationRequest {
+            skill: Some(SkillName("alpha".into())),
+            policy: Some(InvocationPolicy::UserOnly),
+            deployment_id: None,
+        },
+    )
+    .unwrap();
+    let change = &edit.event_ids[0].0;
+    // 0.5.4 recorded the scope in the deployment ID alone.
+    previous
+        .conn
+        .execute("UPDATE events SET scope=NULL WHERE id=?1", [change])
+        .unwrap();
+    let manual = std::fs::read(&header).unwrap();
+    let yaml = std::fs::read(&policy).unwrap();
+    let first = restore(change);
+    assert_eq!(std::fs::read(&header).unwrap(), original);
+    assert!(!policy.exists());
+    // A stop between the writes left the old header and the new policy.
+    interrupt(&first);
+    std::fs::create_dir_all(policy.parent().unwrap()).unwrap();
+    std::fs::write(&policy, &yaml).unwrap();
+    let retry = restore(change);
+    assert!(!policy.exists());
+    restore(&retry);
+    assert_eq!(std::fs::read(header).unwrap(), manual);
+    assert_eq!(std::fs::read(policy).unwrap(), yaml);
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the

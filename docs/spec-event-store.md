@@ -244,6 +244,13 @@ value for that skill and change only its entry in the current dates file.
 An empty date is an explicit value. A retry after the write must match both
 the restored date and the attempt ID saved with it.
 
+An invocation change can name the skill file, its Codex policy or both.
+The saved deployment ID must match a known global copy, even in older
+records that have no separate scope field. Undo and Redo check every
+recorded file and its backup before writing any of them. On retry each
+file must match either the recorded change or the bytes already restored.
+Redo uses the first attempt’s backup.
+
 Activity can also undo and redo a global removal or update
 with known skill folders and a saved skills.sh lock entry or Skill Studio
 copy record. An update needs both versions of the entry, the Universal
