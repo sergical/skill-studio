@@ -17,11 +17,17 @@ export type ProjectRef = string;
 /**
  * What one harness shows the model for one skill.
  */
-export type ListingState = "described" | "truncated" | "name_only" | "omitted" | "hidden";
+export type ListingState =
+  | "described"
+  | "truncated"
+  | "name_and_path"
+  | "name_only"
+  | "omitted"
+  | "hidden";
 /**
  * How an agent's list shows one skill.
  */
-export type ListedAs = "full" | "hidden" | "shortened" | "name_only" | "left_out";
+export type ListedAs = "full" | "name_and_path" | "hidden" | "shortened" | "name_only" | "left_out";
 /**
  * A finding about one skill across sessions.
  */
@@ -558,9 +564,9 @@ export interface ListingThresholds {
   /**
    * The tier the budget puts the listing in.
    */
-  tier: "all_described" | "descriptions_shortened" | "names_only";
+  tier: "all_described" | "descriptions_shortened" | "names_only" | "descriptions_off";
   /**
-   * Cost with every description whole.
+   * Cost with nothing cut to fit the budget.
    */
   full_cost: number;
   /**
@@ -608,7 +614,7 @@ export interface ListingEntry {
   /**
    * Model listing state for a preview. For discovery, describes the scanned entry only.
    */
-  state: "described" | "truncated" | "name_only" | "omitted" | "hidden";
+  state: "described" | "truncated" | "name_and_path" | "name_only" | "omitted" | "hidden";
   /**
    * Why a hidden skill is hidden.
    */
@@ -958,6 +964,10 @@ export interface SkillSessionRollup {
    */
   name_only: number;
   /**
+   * Sessions that listed it by name and path, which is all that agent version shows of any skill.
+   */
+  name_and_path: number;
+  /**
    * Sessions with a listing that did not list it.
    */
   not_listed: number;
@@ -1044,6 +1054,10 @@ export interface SessionSummary {
    */
   name_only: number;
   /**
+   * Entries by name and path, which is all that agent version shows of any skill.
+   */
+  name_and_path: number;
+  /**
    * Every listing entry, in listing order, as recorded.
    */
   entries: SessionListedSkill[];
@@ -1075,7 +1089,7 @@ export interface SessionListedSkill {
   /**
    * How the session listed it.
    */
-  listed_as: "described" | "truncated" | "name_only" | "not_listed" | "unknown";
+  listed_as: "described" | "truncated" | "name_only" | "name_and_path" | "not_listed" | "unknown";
 }
 /**
  * One skill a session used.
@@ -1088,7 +1102,7 @@ export interface SessionSkillUse {
   /**
    * How this session listed the skill.
    */
-  listed_as: "described" | "truncated" | "name_only" | "not_listed" | "unknown";
+  listed_as: "described" | "truncated" | "name_only" | "name_and_path" | "not_listed" | "unknown";
   /**
    * How the first use started.
    */
@@ -1105,7 +1119,7 @@ export interface MissedSkill {
   /**
    * How this session listed the skill.
    */
-  listed_as: "described" | "truncated" | "name_only" | "not_listed" | "unknown";
+  listed_as: "described" | "truncated" | "name_only" | "name_and_path" | "not_listed" | "unknown";
   /**
    * Match score of the first prompt against the description (BM25).
    */
@@ -4205,11 +4219,12 @@ export const HARNESS_CATALOG = [
   {
     verifiedVisibility: [
       {
-        revision: "0.170.0",
-        exposure: "Budgeted skill descriptions and paths",
+        revision: "0.180.0",
+        exposure:
+          "Budgeted skill names and paths. Descriptions only before 0.176, or with features.omit_skill_descriptions = false",
         savedListing: "skills_instructions block",
         sources: [
-          "https://github.com/openai/codex/tree/rust-v0.170.0/codex-rs",
+          "https://github.com/openai/codex/tree/rust-v0.180.0/codex-rs",
           "docs/agent-skill-conventions.md",
         ],
       },

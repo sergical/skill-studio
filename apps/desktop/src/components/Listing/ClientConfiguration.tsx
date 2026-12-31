@@ -199,7 +199,10 @@ export function ClientConfiguration({
   const shortened = entries.filter((e) => e.state === "truncated").length;
   const namesOnly = entries.filter((e) => e.state === "name_only").length;
   const omitted = row.entries.filter((e) => e.state === "omitted").length;
-  const described = entries.length - namesOnly;
+  const nameAndPath = entries.filter((e) => e.state === "name_and_path").length;
+  const described = entries.length - namesOnly - nameAndPath;
+  // Codex since 0.176 describes no skill, so there the count is of the skills it lists.
+  const noDescriptions = row.thresholds?.tier === "descriptions_off";
   // Skills the budget left out still count: the agent would have listed them.
   const offered = entries.length + omitted;
   const session = row.observed_session;
@@ -207,6 +210,7 @@ export function ClientConfiguration({
   const fit = [
     { state: "described" as const, count: described - shortened, mark: "bg-data" },
     { state: "truncated" as const, count: shortened, mark: "bg-data/45" },
+    { state: "name_and_path" as const, count: nameAndPath, mark: "bg-data" },
     { state: "name_only" as const, count: namesOnly, mark: "bg-warning/45" },
     { state: "omitted" as const, count: omitted, mark: "bg-warning" },
   ].filter((part) => part.count > 0);
@@ -231,8 +235,12 @@ export function ClientConfiguration({
           <SummaryMetric value={budgetRule(row)} unit="budget, model window unknown" />
         ) : estimate ? (
           <SummaryMetric
-            value={`${described.toLocaleString()} of ${offered.toLocaleString()}`}
-            unit={`${offered === 1 ? "skill keeps" : "skills keep"} a description`}
+            value={`${(noDescriptions ? nameAndPath : described).toLocaleString()} of ${offered.toLocaleString()}`}
+            unit={
+              noDescriptions
+                ? `${offered === 1 ? "skill" : "skills"} listed by name and path`
+                : `${offered === 1 ? "skill keeps" : "skills keep"} a description`
+            }
           />
         ) : (
           <SummaryMetric

@@ -12,6 +12,7 @@ Open **Agents** and stay on **What it sees**. Pick an agent and scope. For Claud
 | ---------------- | ----------------------------------------------------------------- |
 | Full description | The complete description.                                         |
 | Shortened        | Part of the description.                                          |
+| Name and path    | Codex 0.176 and later list every skill this way. Nothing was cut. |
 | Name only        | A name without the description.                                   |
 | Not listed       | No entry. The budget ran out.                                     |
 | Hidden           | Excluded by design, for example a parked skill. This is expected. |

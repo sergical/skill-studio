@@ -16,6 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- Codex 0.176 and later lists every skill by name and path, without its description, and Skill Studio now says so. Lists, budgets, sessions and advice show those skills as "Name and path" instead of shortened or cut. Older Codex versions, and `omit_skill_descriptions = false` in Codex settings, still show descriptions.
 - Use MCP `check_updates` with `skills: []` for every skill's status or pass a list of names to check just those skills. Both skip pack lookups. The older `outdated` tool requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Use MCP `skills` with `conflicts: []` to compare every skill or pass a list of names to compare just those. Each folder appears once, grouped by identical content. The older `diagnose_conflict` tool remains available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `skills` with `mismatches: true` shows which agents require a request and which can load a skill automatically, including parked and disabled copies. Use `status: "mode_mismatch"` for active readers. The old `invocation_mismatches` call requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.

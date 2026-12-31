@@ -6003,6 +6003,11 @@
             "type": "string"
           },
           {
+            "const": "name_and_path",
+            "description": "Name and path: all this agent shows of any skill, at any budget.",
+            "type": "string"
+          },
+          {
             "const": "name_only",
             "description": "Name only.",
             "type": "string"
@@ -6044,7 +6049,7 @@
             ]
           },
           "full_cost": {
-            "description": "Cost with every description whole.",
+            "description": "Cost with nothing cut to fit the budget.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -6082,7 +6087,7 @@
         "type": "object"
       },
       "ListingTier": {
-        "description": "Which of Codex's three listing forms applies.",
+        "description": "Which of Codex's listing forms applies.",
         "oneOf": [
           {
             "const": "all_described",
@@ -6097,6 +6102,11 @@
           {
             "const": "names_only",
             "description": "No descriptions; skills past the budget are left out.",
+            "type": "string"
+          },
+          {
+            "const": "descriptions_off",
+            "description": "Codex lists names and paths at any budget: `omit_skill_descriptions`,\nits default since 0.176. Skills past the budget are left out.",
             "type": "string"
           }
         ]
@@ -9471,6 +9481,11 @@
             "type": "string"
           },
           {
+            "const": "name_and_path",
+            "description": "Name and path: all this agent shows of any skill, at any budget.",
+            "type": "string"
+          },
+          {
             "const": "name_only",
             "description": "Name only.",
             "type": "string"
@@ -9573,6 +9588,11 @@
           {
             "const": "name_only",
             "description": "Name only. The model guesses from the name.",
+            "type": "string"
+          },
+          {
+            "const": "name_and_path",
+            "description": "Name and path: all this version of the agent shows of any skill.",
             "type": "string"
           },
           {
@@ -9700,6 +9720,13 @@
             ],
             "x-untrusted": true
           },
+          "name_and_path": {
+            "default": 0,
+            "description": "Entries by name and path, which is all that agent version shows of any skill.",
+            "format": "uint",
+            "minimum": 0,
+            "type": "integer"
+          },
           "name_only": {
             "description": "Entries with a name only.",
             "format": "uint",
@@ -9808,6 +9835,13 @@
             "description": "Name as the agent lists it.",
             "type": "string",
             "x-untrusted": true
+          },
+          "name_and_path": {
+            "default": 0,
+            "description": "Sessions that listed it by name and path, which is all that agent version shows of any skill.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "name_only": {
             "description": "Sessions that listed it by name only.",

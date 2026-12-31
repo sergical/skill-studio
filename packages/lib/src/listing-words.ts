@@ -12,6 +12,7 @@ import type { ListingState, SessionSummary } from "./skill-types";
 export const LISTING_STATE_LABEL = {
   described: "Full description",
   truncated: "Shortened",
+  name_and_path: "Name and path",
   name_only: "Name only",
   omitted: "Not listed",
   hidden: "Hidden",
@@ -23,6 +24,7 @@ type SessionListedAs = SessionSummary["used"][number]["listed_as"];
 export const SESSION_LISTED_LABEL = {
   described: LISTING_STATE_LABEL.described,
   truncated: LISTING_STATE_LABEL.truncated,
+  name_and_path: LISTING_STATE_LABEL.name_and_path,
   name_only: LISTING_STATE_LABEL.name_only,
   not_listed: LISTING_STATE_LABEL.omitted,
   unknown: "Not recorded",

@@ -121,6 +121,10 @@ function Glossary({ findings }: { findings: Finding[] }) {
         description, so it can pick the skill from what you ask.
       </p>
       <p className="m-0">
+        <span className="text-text-primary">Name and path</span>: all that Codex 0.176 and later
+        show of any skill. The model can open the file to read more.
+      </p>
+      <p className="m-0">
         <span className="text-text-primary">Name only</span>: the model sees only the name. The
         skill can still run.
       </p>
@@ -163,6 +167,7 @@ function SkillRow({ skill, findings }: { skill: SkillSessionRollup; findings: Fi
   const counts = [
     skill.described > 0 && `full description in ${skill.described}`,
     skill.truncated > 0 && `shortened in ${skill.truncated}`,
+    skill.name_and_path > 0 && `name and path in ${skill.name_and_path}`,
     skill.name_only > 0 && `name only in ${skill.name_only}`,
     skill.used > 0 && `used in ${skill.used}`,
     skill.missed > 0 && `possibly missed in ${skill.missed}`,
@@ -368,7 +373,9 @@ function SessionRow({
         <div className="mb-3 ml-1 flex flex-col gap-2 border-l-2 border-border-subtle pl-3 text-small">
           <p>
             {session.listing_recorded
-              ? `Listed ${session.listed} skills · ${session.described} with a full description · ${session.name_only} name only`
+              ? session.name_and_path > 0
+                ? `Listed ${session.listed} skills by name and path`
+                : `Listed ${session.listed} skills · ${session.described} with a full description · ${session.name_only} name only`
               : "This session did not record its skill list."}
           </p>
           {session.used.map((u) => (
@@ -433,7 +440,9 @@ export function SessionsView({
   const shownSessions =
     onlyFindings && !guidance
       ? sessions.filter(
-          (s) => s.missed.length > 0 || s.used.some((u) => u.listed_as !== "described"),
+          (s) =>
+            s.missed.length > 0 ||
+            s.used.some((u) => u.listed_as !== "described" && u.listed_as !== "name_and_path"),
         )
       : sessions;
   const agents = clients.map(({ harness: id }) => ({

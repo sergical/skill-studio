@@ -39,7 +39,7 @@ test("a larger budget marks the skills that gain a description and gives the set
   await expect(setting).toContainText("chezmoi apply");
 });
 
-test("the Codex listing gives the tier and how far the budget is from the next one", async ({
+test("the Codex listing says it has no descriptions and how much of the budget is left", async ({
   page,
 }) => {
   await openApp(page);
@@ -49,9 +49,8 @@ test("the Codex listing gives the tier and how far the budget is from the next o
   await expect(page.getByRole("combobox", { name: "Agent" })).toContainText("Codex");
   await page.getByText("How the estimate was calculated", { exact: true }).click();
   const tier = page.getByRole("region", { name: "Skill list tier" });
-  await expect(tier).toContainText("Descriptions are shortened");
-  await expect(tier.getByText(/Names and paths only/)).toBeVisible();
-  await expect(page.getByText(/tokens are left before Codex drops all descriptions/)).toBeVisible();
+  await expect(tier).toContainText("Lists names and paths, not descriptions");
+  await expect(tier.getByText(/Every skill fits, and [\d,]+ tokens are left/)).toBeVisible();
 });
 
 test("a Grok Build-only setup can follow a scanned skill from Home and back", async ({ page }) => {

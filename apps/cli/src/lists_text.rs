@@ -537,6 +537,7 @@ fn compared_skill(
             (Some(ListedAs::Shortened), ..) => "part of the description".to_owned(),
             (Some(ListedAs::Full), ..) => "the full description".to_owned(),
             (Some(ListedAs::NameOnly), ..) => "only the name".to_owned(),
+            (Some(ListedAs::NameAndPath), ..) => "the name and path".to_owned(),
             (Some(ListedAs::LeftOut), ..) => "over budget".to_owned(),
             (Some(ListedAs::Hidden), ..) => "hidden".to_owned(),
             (None, ..) => "not known".to_owned(),
@@ -588,6 +589,7 @@ fn listed_words(state: ListingState) -> &'static str {
         ListingState::Described => "the description",
         ListingState::Truncated => "part of the description",
         ListingState::NameOnly => "only the name",
+        ListingState::NameAndPath => "the name and path",
         ListingState::Omitted | ListingState::Hidden => "nothing",
     }
 }
@@ -606,7 +608,7 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
     let is_cut = |entry: &ListingEntry| match entry.state {
         ListingState::Omitted | ListingState::Truncated => true,
         ListingState::NameOnly => entry.full_description_chars > 0,
-        ListingState::Described | ListingState::Hidden => false,
+        ListingState::Described | ListingState::NameAndPath | ListingState::Hidden => false,
     };
     let cut = |row: &HarnessListing| row.entries.iter().any(is_cut);
     let place = |row: &HarnessListing| match &row.scope {
@@ -648,6 +650,7 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
         "In full",
         "Shortened",
         "Name only",
+        "Name and path",
         "Left out",
         "Hidden",
         "Budget",
@@ -660,6 +663,7 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
             count(row, ListingState::Described).to_string(),
             count(row, ListingState::Truncated).to_string(),
             count(row, ListingState::NameOnly).to_string(),
+            count(row, ListingState::NameAndPath).to_string(),
             count(row, ListingState::Omitted).to_string(),
             count(row, ListingState::Hidden).to_string(),
             row.budget.map_or_else(

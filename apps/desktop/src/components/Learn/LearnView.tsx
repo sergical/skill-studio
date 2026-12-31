@@ -65,6 +65,10 @@ const EXAMPLE_DESCRIPTION = "Extract text and tables from PDF files and fill for
 const LADDER: { label: string; line: string | null }[] = [
   { label: LISTING_STATE_LABEL.described, line: `- ${EXAMPLE_SKILL}: ${EXAMPLE_DESCRIPTION}` },
   { label: LISTING_STATE_LABEL.truncated, line: `- ${EXAMPLE_SKILL}: Extract text…` },
+  {
+    label: LISTING_STATE_LABEL.name_and_path,
+    line: `- ${EXAMPLE_SKILL}: (file: ~/.agents/skills/${EXAMPLE_SKILL}/SKILL.md)`,
+  },
   { label: LISTING_STATE_LABEL.name_only, line: `- ${EXAMPLE_SKILL}` },
   { label: LISTING_STATE_LABEL.omitted, line: null },
 ];
@@ -164,7 +168,8 @@ export function LearnView() {
           <div className="flex flex-col gap-3">
             <p className="m-0">
               On every turn, an agent puts each skill’s name and description in its skill list. The
-              rest of SKILL.md loads only when the skill runs.{" "}
+              rest of SKILL.md loads only when the skill runs. Codex 0.176 and later puts in the
+              name and path, without the description.{" "}
               {joinNames(BUDGETED_AGENTS.map((row) => row.label))} cap the list with a budget; as it
               fills, descriptions step down:
             </p>

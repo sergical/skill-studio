@@ -25,6 +25,7 @@ export function mockSkillSessionsReport(snapshot: SkillSnapshot): SkillSessionsR
     path: null,
     described: 0,
     truncated: 0,
+    name_and_path: 0,
     name_only: 0,
     not_listed: 0,
     used: 0,
@@ -47,6 +48,7 @@ export function mockSkillSessionsReport(snapshot: SkillSnapshot): SkillSessionsR
     listing_recorded: true,
     listed: 3,
     described: 2,
+    name_and_path: 0,
     name_only: 1,
     entries: [
       { skill: used, listed_as: "name_only" as const },
@@ -88,6 +90,7 @@ export function mockSkillSessionsReport(snapshot: SkillSnapshot): SkillSessionsR
         listing_recorded: true,
         listed: 1,
         described: 1,
+        name_and_path: 0,
         name_only: 0,
         used: [],
         missed: [],

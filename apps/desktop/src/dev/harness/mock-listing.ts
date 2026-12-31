@@ -36,17 +36,26 @@ function entries(snapshot: SkillSnapshot, budget: number, harness: string): List
   return skills.map((skill) => {
     const full = skill.description?.length ?? 0;
     const hidden = skill.parked || skill.invocation === "user-only";
-    const fits = !hidden && full > 0 && full + 2 <= left;
+    // Codex since 0.176 lists every skill by name and path, whatever the budget.
+    const omitsDescriptions = harness === "codex";
+    const fits = !hidden && !omitsDescriptions && full > 0 && full + 2 <= left;
     if (fits) left -= full + 2;
+    const state = hidden
+      ? "hidden"
+      : omitsDescriptions
+        ? "name_and_path"
+        : fits
+          ? "described"
+          : "name_only";
     return {
       name: skill.name,
       path: copyOf(skill)?.path ?? null,
-      state: hidden ? "hidden" : fits ? "described" : "name_only",
+      state,
       hidden_reason: skill.parked ? "parked" : hidden ? "manual-only" : null,
       shown_description_chars: fits ? full : 0,
       full_description_chars: full,
       usage_score: 0,
-      observed: hidden ? "hidden" : fits ? "described" : "name_only",
+      observed: state,
       scanned: true,
       observed_description_chars: null,
       invocation_mismatch: null,
@@ -66,12 +75,12 @@ function row(
     list.push({
       name: "skill-installer",
       path: "~/.codex/skills/.system/skill-installer",
-      state: "name_only",
+      state: "name_and_path",
       hidden_reason: null,
       shown_description_chars: 0,
       full_description_chars: 0,
       usage_score: null,
-      observed: "name_only",
+      observed: "name_and_path",
       scanned: false,
       observed_description_chars: 0,
       invocation_mismatch: null,
@@ -110,15 +119,15 @@ function row(
     thresholds:
       harness === "codex"
         ? {
-            tier: "descriptions_shortened",
-            full_cost: 22042,
+            tier: "descriptions_off",
+            full_cost: 3214,
             names_only_cost: 3214,
             roots_table_cost: 212,
             average_line_cost: 17,
-            average_description_chars: 48,
+            average_description_chars: 0,
             cap: 10000,
             summary:
-              "Every skill is listed, and descriptions are cut to about 48 characters. 16,602 more tokens would keep every description whole. 2,226 tokens are left before Codex drops all descriptions, about 130 more skills. The setting is capped at 10,000 tokens.",
+              "Codex lists each skill by name and path, without its description. Every skill fits, and 2,226 tokens are left. The setting is capped at 10,000 tokens.",
           }
         : null,
     entries: list,

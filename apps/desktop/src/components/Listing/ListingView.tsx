@@ -41,6 +41,7 @@ import { listingReportKey, useAppStore } from "../../store/appStore";
 const STATE_CLASS = {
   described: "text-text-primary",
   truncated: "text-text-secondary",
+  name_and_path: "text-text-primary",
   name_only: "text-text-tertiary",
   omitted: "text-warning",
   hidden: "text-text-quaternary",
@@ -50,7 +51,14 @@ const GRID = "[grid-template-columns:minmax(0,1fr)_96px_96px_96px_76px] gap-x-3 
 const GLOBAL = "global";
 /** One row of the box that holds the tools for digging further. */
 const DISCLOSURE = "px-3 py-2";
-const STATE_ORDER = { omitted: 0, name_only: 1, truncated: 2, described: 3, hidden: 4 };
+const STATE_ORDER = {
+  omitted: 0,
+  name_only: 1,
+  truncated: 2,
+  name_and_path: 3,
+  described: 4,
+  hidden: 5,
+} satisfies Record<ListingState, number>;
 
 const hasDescription = (state: ListingState | undefined) =>
   state === "described" || state === "truncated";
@@ -108,6 +116,7 @@ const TIER_LABEL = {
   all_described: "Every description fits",
   descriptions_shortened: "Descriptions are shortened",
   names_only: "Names only, some skills left out",
+  descriptions_off: "Lists names and paths, not descriptions",
 } satisfies Record<NonNullable<HarnessListing["thresholds"]>["tier"], string>;
 
 function ClientReference({ harness }: { harness: string }) {
@@ -200,9 +209,10 @@ function Summary({ row, budget }: { row: HarnessListing; budget: number }) {
         >
           <p className="m-0 text-body text-text-primary">{TIER_LABEL[row.thresholds.tier]}</p>
           <p className="m-0 tabular-nums">
-            Full skill list {row.thresholds.full_cost.toLocaleString()} {row.budget_unit}. Names and
-            paths only {row.thresholds.names_only_cost.toLocaleString()}, of which the skill roots
-            table is {row.thresholds.roots_table_cost.toLocaleString()}.
+            Full skill list {row.thresholds.full_cost.toLocaleString()} {row.budget_unit}
+            {row.thresholds.tier !== "descriptions_off" &&
+              `. Names and paths only ${row.thresholds.names_only_cost.toLocaleString()}`}
+            , of which the skill roots table is {row.thresholds.roots_table_cost.toLocaleString()}.
           </p>
           <p className="m-0">{row.thresholds.summary}</p>
         </section>

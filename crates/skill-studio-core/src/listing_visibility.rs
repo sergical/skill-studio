@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, ProjectRef, RootScope};
 use crate::listing_cost::{
-    claude_budget, claude_settings, codex_budget, codex_listing_settings, listed_skills,
-    listed_skills_reusing, ClaudeBudget, ClaudeListingSettings, CodexLimit, DeploymentReads,
-    ListedSkill,
+    claude_budget, claude_settings, codex_budget, codex_listing_settings, codex_omits_by_default,
+    codex_omits_descriptions, listed_skills, listed_skills_reusing, ClaudeBudget,
+    ClaudeListingSettings, CodexLimit, DeploymentReads, ListedSkill,
 };
 use crate::ops::Operation;
 use crate::ports::{OpContext, Runtime};
@@ -30,6 +30,8 @@ pub enum ListingState {
     Described,
     /// Name and a shortened description.
     Truncated,
+    /// Name and path: all this agent shows of any skill, at any budget.
+    NameAndPath,
     /// Name only.
     NameOnly,
     /// Not listed: the budget ran out.
@@ -205,7 +207,7 @@ pub struct HarnessListing {
     pub entries: Vec<ListingEntry>,
 }
 
-/// Which of Codex's three listing forms applies.
+/// Which of Codex's listing forms applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ListingTier {
@@ -215,6 +217,9 @@ pub enum ListingTier {
     DescriptionsShortened,
     /// No descriptions; skills past the budget are left out.
     NamesOnly,
+    /// Codex lists names and paths at any budget: `omit_skill_descriptions`,
+    /// its default since 0.176. Skills past the budget are left out.
+    DescriptionsOff,
 }
 
 /// The listing costs, in the listing's `budget_unit`.
@@ -222,7 +227,7 @@ pub enum ListingTier {
 pub struct ListingThresholds {
     /// The tier the budget puts the listing in.
     pub tier: ListingTier,
-    /// Cost with every description whole.
+    /// Cost with nothing cut to fit the budget.
     pub full_cost: u64,
     /// Cost with names and paths only.
     pub names_only_cost: u64,
@@ -276,6 +281,14 @@ fn thresholds_summary(t: &ListingThresholds, budget: u64, unit: &str, omitted: u
         ListingTier::NamesOnly => format!(
             "No descriptions, and {omitted} skills are left out. {} more {unit} would list every skill with a shortened description.{cap}",
             grouped(t.names_only_cost - budget)
+        ),
+        ListingTier::DescriptionsOff if omitted == 0 => format!(
+            "Codex lists each skill by name and path, without its description. Every skill fits, and {} {unit} are left.{cap}",
+            grouped(budget.saturating_sub(t.names_only_cost))
+        ),
+        ListingTier::DescriptionsOff => format!(
+            "Codex lists each skill by name and path, without its description. {omitted} skills are left out. {} more {unit} would list every skill.{cap}",
+            grouped(t.names_only_cost.saturating_sub(budget))
         ),
     }
 }
@@ -1466,9 +1479,9 @@ pub(crate) fn codex_allocate(lines: &[CodexLine], limit: CodexLimit) -> Vec<Opti
         .collect()
 }
 
-/// `### Skills` intro when entries carry absolute paths.
+/// `### Skills` intro when entries carry absolute paths and descriptions.
 const CODEX_INTRO_ABSOLUTE: &str = "A skill is a set of instructions provided through a `SKILL.md` source. Below is the list of skills that can be used. Each entry includes a name, description, and source locator. `file` locators are on the host filesystem, `executor package` locators are owned by their execution environment, `cloud package` locators are opaque package identifiers, and `custom resource` locators use their provider's access mechanism.";
-/// `### Skills` intro when entries carry `rN/...` short paths.
+/// `### Skills` intro when entries carry `rN/...` short paths and descriptions.
 const CODEX_INTRO_ALIASES: &str = "A skill is a set of local instructions to follow that is stored in a `SKILL.md` file. Below is the list of skills that can be used. Each entry includes a name, description, and a short path that can be expanded into an absolute path using the skill roots table.";
 
 /// `render_available_skills_body` without skill lines.
@@ -1585,8 +1598,10 @@ struct CodexSkill {
 const CODEX_DESCRIPTION_CAP: usize = 1024;
 const CODEX_PREFIX_BEFORE_ELLIPSIS: usize = CODEX_DESCRIPTION_CAP - 3;
 
-fn codex_description_state(shown: u64, full: u64) -> ListingState {
-    if shown == 0 {
+fn codex_description_state(shown: u64, full: u64, omit_descriptions: bool) -> ListingState {
+    if shown == 0 && omit_descriptions {
+        ListingState::NameAndPath
+    } else if shown == 0 {
         ListingState::NameOnly
     } else if shown < full {
         ListingState::Truncated
@@ -1597,14 +1612,21 @@ fn codex_description_state(shown: u64, full: u64) -> ListingState {
 
 /// Renders `skills` both ways and keeps the better one, as Codex does.
 /// `known_roots` gives the alias order a recorded session used.
-fn codex_render(skills: &[CodexSkill], limit: CodexLimit, known_roots: &[PathBuf]) -> CodexRender {
+fn codex_render(
+    skills: &[CodexSkill],
+    limit: CodexLimit,
+    known_roots: &[PathBuf],
+    omit_descriptions: bool,
+) -> CodexRender {
     let base_lines: Vec<CodexLine> = skills
         .iter()
         .map(|s| {
             let chars: Vec<char> = s.description.chars().collect();
             CodexLine {
                 name: s.name.clone(),
-                description: if chars.len() > CODEX_DESCRIPTION_CAP {
+                description: if omit_descriptions {
+                    Vec::new()
+                } else if chars.len() > CODEX_DESCRIPTION_CAP {
                     chars[..CODEX_PREFIX_BEFORE_ELLIPSIS]
                         .iter()
                         .copied()
@@ -1656,8 +1678,17 @@ fn codex_render(skills: &[CodexSkill], limit: CodexLimit, known_roots: &[PathBuf
         .iter()
         .map(|i| format!("- `r{i}` = `{}`", plan[*i].display()))
         .collect();
-    let roots_cost = codex_cost(&codex_body(CODEX_INTRO_ALIASES, &root_lines), limit)
-        .saturating_sub(codex_cost(&codex_body(CODEX_INTRO_ABSOLUTE, &[]), limit));
+    let intro = |text: &str| {
+        if omit_descriptions {
+            text.replace("name, description, and", "name and")
+        } else {
+            text.to_owned()
+        }
+    };
+    let roots_cost =
+        codex_cost(&codex_body(&intro(CODEX_INTRO_ALIASES), &root_lines), limit).saturating_sub(
+            codex_cost(&codex_body(&intro(CODEX_INTRO_ABSOLUTE), &[]), limit),
+        );
     let max = codex_limit_value(limit);
     if root_lines.is_empty() || roots_cost >= max {
         return absolute;
@@ -1695,10 +1726,24 @@ pub(crate) struct CodexRecorded {
     /// The skill roots table, in alias order.
     pub roots: Vec<PathBuf>,
     pub entries: Vec<CodexRecordedEntry>,
-    /// True when the listing left no skill out: no omission line, and some
-    /// description kept. Only then does a missing plugin mean Codex did not
-    /// load it.
-    pub complete: bool,
+    /// Version of the Codex that ran the session.
+    pub cli_version: Option<String>,
+    /// No entry has a description, and that is this version's default.
+    pub omits_descriptions: bool,
+    /// Cost of the entries and the roots table.
+    lines: Vec<String>,
+}
+
+impl CodexRecorded {
+    /// True when the listing left no skill out: it kept some description, or
+    /// it has none by default and one more line would have fit `limit`. Only
+    /// then does a missing plugin mean Codex did not load it.
+    fn is_complete(&self, limit: CodexLimit) -> bool {
+        let costs = || self.lines.iter().map(|line| codex_cost(line, limit));
+        self.session.described > 0
+            || self.omits_descriptions
+                && costs().sum::<u64>() + costs().max().unwrap_or(0) <= codex_limit_value(limit)
+    }
 }
 
 /// Parses the `<skills_instructions>` text: the roots table and the
@@ -1763,6 +1808,7 @@ fn read_codex_recorded(rt: &Runtime, path: &Path) -> Option<CodexRecorded> {
     let mut at = None;
     let mut model = None;
     let mut window = None;
+    let mut cli_version = None;
     let mut block = None;
     for line in text.lines() {
         let wanted = (cwd.is_none() && line.contains("\"session_meta\""))
@@ -1784,6 +1830,7 @@ fn read_codex_recorded(rt: &Runtime, path: &Path) -> Option<CodexRecorded> {
             Some("session_meta") => {
                 cwd = payload["cwd"].as_str().map(str::to_string);
                 at = payload["timestamp"].as_str().map(str::to_string);
+                cli_version = payload["cli_version"].as_str().map(str::to_string);
             }
             Some("turn_context") => model = payload["model"].as_str().map(str::to_string),
             Some("response_item")
@@ -1804,17 +1851,24 @@ fn read_codex_recorded(rt: &Runtime, path: &Path) -> Option<CodexRecorded> {
     }
     let block = block?;
     let (roots, entries) = parse_codex_block(&block);
-    // Only the names-only tier leaves skills out, and it keeps no description.
-    let complete = entries.iter().any(|e| !e.description.is_empty());
+    let described = entries.iter().filter(|e| !e.description.is_empty()).count();
     Some(CodexRecorded {
         context_window: window,
-        complete,
+        omits_descriptions: described == 0
+            && cli_version.as_deref().is_some_and(codex_omits_by_default),
+        cli_version,
+        lines: block
+            .lines()
+            .take_while(|line| !line.starts_with("</skills_instructions>"))
+            .filter(|line| line.starts_with("- "))
+            .map(|line| format!("{line}\n"))
+            .collect(),
         session: ObservedSession {
             transcript: path.to_path_buf(),
             at,
             model,
             listed: entries.len(),
-            described: entries.iter().filter(|e| !e.description.is_empty()).count(),
+            described,
         },
         cwd,
         roots: roots.into_iter().map(|(_, p)| p).collect(),
@@ -1869,7 +1923,7 @@ fn newest_codex_recorded(rt: &Runtime, scope: &RootScope) -> Option<CodexRecorde
 
 /// The newest complete listing in any session (eval runs included): which
 /// plugins this Codex install loads does not depend on the folder.
-fn newest_complete_codex_recorded(rt: &Runtime) -> Option<CodexRecorded> {
+fn newest_complete_codex_recorded(rt: &Runtime, limit: CodexLimit) -> Option<CodexRecorded> {
     crate::skill_sessions::newest(
         crate::skill_sessions::codex_rollouts(rt),
         chrono::DateTime::<chrono::Utc>::MIN_UTC,
@@ -1878,7 +1932,7 @@ fn newest_complete_codex_recorded(rt: &Runtime) -> Option<CodexRecorded> {
     .into_iter()
     .take(50)
     .filter_map(|path| read_codex_recorded(rt, &path))
-    .find(|recorded| recorded.complete)
+    .find(|recorded| recorded.is_complete(limit))
 }
 
 /// The description a `SKILL.md` gives, read the way Codex reads it.
@@ -1966,6 +2020,11 @@ fn codex_listing(
                 })
         }),
     );
+    let omit_descriptions = codex_omits_descriptions(
+        rt,
+        &settings,
+        recorded.as_ref().and_then(|r| r.cli_version.as_deref()),
+    );
     // Compared after resolving links: a home can link `.codex/skills`.
     let system_root = rt
         .ports
@@ -1976,12 +2035,12 @@ fn codex_listing(
     // them all. A listing that left skills out is not evidence, so the
     // newest complete one is used instead.
     let load_evidence = match &recorded {
-        Some(r) if r.complete => None,
-        _ => newest_complete_codex_recorded(rt),
+        Some(r) if r.is_complete(budget.limit) => None,
+        _ => newest_complete_codex_recorded(rt, budget.limit),
     };
     let load_evidence = load_evidence
         .as_ref()
-        .or(recorded.as_ref().filter(|r| r.complete));
+        .or(recorded.as_ref().filter(|r| r.is_complete(budget.limit)));
     let mut hidden = Vec::new();
     let mut skills: Vec<CodexSkill> = Vec::new();
     for skill in listed_skills(rt, inventory, facts, scope, None)?.into_values() {
@@ -2104,7 +2163,7 @@ fn codex_listing(
             .map(PathBuf::from)
             .filter(|cwd| !home_agents.starts_with(cwd) && !rt.scope.codex_home.starts_with(cwd));
         let extra = load_evidence
-            .filter(|_| !recorded.complete)
+            .filter(|_| !recorded.is_complete(budget.limit))
             .map(|e| e.entries.as_slice())
             .unwrap_or_default()
             .iter()
@@ -2193,14 +2252,14 @@ fn codex_listing(
         .as_ref()
         .map(|r| r.roots.clone())
         .unwrap_or_default();
-    let render = codex_render(&skills, budget.limit, &known_roots);
+    let render = codex_render(&skills, budget.limit, &known_roots, omit_descriptions);
     let mut entries: Vec<ListingEntry> = Vec::new();
     for ((skill, line), alloc) in skills.iter().zip(&render.lines).zip(&render.alloc) {
         let mut entry = skill.entry.clone();
         let full = entry.full_description_chars as usize;
         entry.shown_description_chars = alloc.unwrap_or(0) as u64;
         entry.state = alloc.map_or(ListingState::Omitted, |n| {
-            codex_description_state(n as u64, entry.full_description_chars)
+            codex_description_state(n as u64, entry.full_description_chars, omit_descriptions)
         });
         if let Some(n) = *alloc {
             if n > 0 && entry.scanned {
@@ -2238,7 +2297,11 @@ fn codex_listing(
                 .copied();
             entry.observed_description_chars = chars;
             entry.observed = Some(chars.map_or(ListingState::Hidden, |n| {
-                codex_description_state(n, entry.full_description_chars)
+                codex_description_state(
+                    n,
+                    entry.full_description_chars,
+                    recorded.omits_descriptions,
+                )
             }));
         }
     }
@@ -2257,7 +2320,9 @@ fn codex_listing(
         render.roots_cost + render.lines.iter().map(|l| l.cost(0, limit)).sum::<u64>();
     let listed = render.included().max(1) as u64;
     let mut thresholds = ListingThresholds {
-        tier: if full_size <= max {
+        tier: if omit_descriptions {
+            ListingTier::DescriptionsOff
+        } else if full_size <= max {
             ListingTier::AllDescribed
         } else if names_only <= max {
             ListingTier::DescriptionsShortened
@@ -2305,7 +2370,11 @@ fn codex_listing(
         ),
     };
     let mut notes = vec![
-        "Codex lists every skill with its description when they all fit. When they do not, it keeps every skill and cuts all descriptions to about the same length. When even names and paths do not fit, it drops every description and leaves out the skills at the end of the list.".to_string(),
+        if omit_descriptions {
+            "Codex lists skills by name and path only, its default since 0.176. When they do not all fit, it leaves out the skills at the end of the list. To list descriptions too, set omit_skill_descriptions = false under [features] in config.toml.".to_string()
+        } else {
+            "Codex lists every skill with its description when they all fit. When they do not, it keeps every skill and cuts all descriptions to about the same length. When even names and paths do not fit, it drops every description and leaves out the skills at the end of the list.".to_string()
+        },
         "Paths are short (r0/name/SKILL.md) when the skill roots table makes the listing cheaper; the table is charged too.".to_string(),
         "skills.max_context_tokens is capped at 10000 tokens. Codex ignores disable-model-invocation; only policy.allow_implicit_invocation: false in agents/openai.yaml hides a skill.".to_string(),
     ];
@@ -2332,7 +2401,7 @@ fn codex_listing(
             .model
             .zip(settings.model_file)
             .map(|(name, file)| ConfiguredListingModel { name, file }),
-        description_char_limit: Some(CODEX_DESCRIPTION_CAP),
+        description_char_limit: (!omit_descriptions).then_some(CODEX_DESCRIPTION_CAP),
         description_limit_setting: None,
         context_source: if budget.default_context {
             "unknown".into()

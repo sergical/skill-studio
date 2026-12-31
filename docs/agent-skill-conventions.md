@@ -887,6 +887,20 @@ the `### Available skills` block of real sessions:
   difference between the aliased and the absolute `## Skills` header. A plugin
   version with one skill shares its `plugins/cache/<marketplace>` folder as
   its root.
+- **Descriptions off (0.176 and later).** The feature `omit_skill_descriptions`
+  is on by default since 0.176.0 (`features/src/lib.rs`; off by default through
+  0.175.0). Each line is then `- name: (file: path)` at any budget, the intro
+  says "a name and" instead of "a name, description, and", and skills past the
+  budget are left out in list order. `[features] omit_skill_descriptions =
+  false` in `config.toml` brings the descriptions and the tiers below back.
+  Checked on 2026-12-31 against the 0.171.0 to 0.180.0 source and 1,004
+  recorded lists: 189,805 of 189,805 entries from 0.177.1 to 0.180.0 have no
+  description, and 299 of 299 from 0.171.0 have one. Skill Studio follows the
+  setting, else the version of the compared session (`session_meta.cli_version`),
+  else that of the Codex that last wrote `models_cache.json`
+  (`client_version`), else the current default (`codex_omits_descriptions`).
+  It calls such an entry `name_and_path`, which is never a budget cut;
+  `name_only` stays the word for a description the budget removed.
 - **Tiers.** All lines fit: every description is whole. Otherwise, if every
   name-and-path line fits, every skill stays and the rest of the budget goes
   round robin, one character at a time, so descriptions end up about the same
@@ -910,7 +924,8 @@ the `### Available skills` block of real sessions:
   `SKILL.md` inside the home. It also gives the alias order, the observed
   state of each skill, and the model. `--codex-session <rollout>` compares
   with one chosen session instead. Codex prints paths with links resolved.
-- **Plugin load state.** A listing that kept some description left no skill
+- **Plugin load state.** A listing that kept some description, or that has none
+  by default and has room for one more line, left no skill
   out, so an installed plugin with no skill in it was not loaded ("plugin not
   loaded"; `codex exec` does not load the `openai-primary-runtime` plugins,
   the T3 Code app does, and only the curated-remote `visualize` of two copies
@@ -948,7 +963,7 @@ An unknown limit is null with source `no known limit`.
 
 `skill-studio listing`, the MCP `listing` tool and the desktop Agents page (What it sees)
 page report each skill's state per agent and scope: `described`, `truncated`,
-`name_only`, `omitted` or `hidden` (manual-only, off in settings, parked,
+`name_and_path`, `name_only`, `omitted` or `hidden` (manual-only, off in settings, parked,
 plugin off or installed for another project, or rejected by Codex). Inputs
 predict another Claude fraction, context window or Codex
 `skills.max_context_tokens`. The desktop saves supported numeric settings in regular JSON and

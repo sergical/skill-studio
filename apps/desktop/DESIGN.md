@@ -24,19 +24,19 @@ Read this before you add a page, a card or a string.
 Use these words in every string a person reads. Code identifiers may keep
 `harness`, `client` and `listing`; UI text may not.
 
-| Say                                                        | Never say                             | Means                                                  |
-| ---------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------ |
-| agent                                                      | client, harness                       | Claude Code, Codex, OpenCode, pi, Grok Build           |
-| use, used                                                  | load, loaded, invocation (as a count) | the model ran a skill in a recorded session            |
-| skill list                                                 | listing, allocation                   | the names and descriptions an agent puts in the prompt |
-| What it sees                                               | visibility, configuration             | an agent's skill list for one scope                    |
-| What it used                                               | sessions report                       | an agent's recorded sessions                           |
-| budget                                                     | allocation                            | the size limit of the skill list                       |
-| Full description, Shortened, Name only, Not listed, Hidden | Described, Omitted, Truncated         | a skill's state in a skill list                        |
-| Global, Project                                            | global scope                          | where a skill is installed                             |
-| session                                                    | transcript, capture                   | one recorded conversation with an agent                |
-| Broken, Warnings, Updates                                  | Has issues, problems                  | what needs the user, always in this order              |
-| Needs attention                                            | issues                                | Broken, Warnings and Updates together                  |
+| Say                                                                       | Never say                             | Means                                                  |
+| ------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------ |
+| agent                                                                     | client, harness                       | Claude Code, Codex, OpenCode, pi, Grok Build           |
+| use, used                                                                 | load, loaded, invocation (as a count) | the model ran a skill in a recorded session            |
+| skill list                                                                | listing, allocation                   | the names and descriptions an agent puts in the prompt |
+| What it sees                                                              | visibility, configuration             | an agent's skill list for one scope                    |
+| What it used                                                              | sessions report                       | an agent's recorded sessions                           |
+| budget                                                                    | allocation                            | the size limit of the skill list                       |
+| Full description, Shortened, Name and path, Name only, Not listed, Hidden | Described, Omitted, Truncated         | a skill's state in a skill list                        |
+| Global, Project                                                           | global scope                          | where a skill is installed                             |
+| session                                                                   | transcript, capture                   | one recorded conversation with an agent                |
+| Broken, Warnings, Updates                                                 | Has issues, problems                  | what needs the user, always in this order              |
+| Needs attention                                                           | issues                                | Broken, Warnings and Updates together                  |
 
 "Loads" keeps one meaning: an agent accepts a SKILL.md file ("Claude Code still
 loads it"). It never counts uses.
