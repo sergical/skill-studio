@@ -36,7 +36,8 @@ export type HealthIssueKind =
   | "lock-only"
   | "hidden-code"
   | "reported-source"
-  | "missing-skill";
+  | "missing-skill"
+  | "home-path";
 
 /** One flagged condition for one skill, with a short human-readable reason. */
 export interface HealthIssue {
@@ -81,6 +82,7 @@ export const HEALTH_ISSUE_KIND_ORDER: HealthIssueKind[] = [
   "spec-violation",
   "spec-warning",
   "missing-skill",
+  "home-path",
   "lock-only",
 ];
 
@@ -102,6 +104,7 @@ export const HEALTH_ISSUE_SEVERITY = {
   "reported-source": "warning",
   // Agents load the skill; a step of it has nothing to read or run.
   "missing-skill": "warning",
+  "home-path": "warning",
 } as const satisfies Record<HealthIssueKind, "error" | "warning">;
 
 /** Singular/plural copy for one issue kind, for chip and row labels. */
@@ -132,6 +135,10 @@ export const HEALTH_ISSUE_KIND_LABEL = {
   "reported-source": {
     singular: "skill from a source reported for malware",
     plural: "skills from a source reported for malware",
+  },
+  "home-path": {
+    singular: "skill with a path that may not work here",
+    plural: "skills with paths that may not work here",
   },
   "missing-skill": {
     singular: "skill that needs a skill that is not installed",
@@ -322,6 +329,11 @@ export function reportedSourceWarning(
   return problem ? { message: problem.message, copy: copyById(skill, problem.copy) } : null;
 }
 
+/** The instruction that depends on a path specific to a home folder. */
+export function homePathWarning(skill: HealthView): string | undefined {
+  return problemsWith(skill, ["home_path"])[0]?.message;
+}
+
 /** One sentence per skill that `skill` reads or runs and an agent cannot reach, as the core
  * wrote it: "SKILL.md:16 runs the skill grilling, which is not installed." */
 export function missingSkillMessages(skill: HealthView): string[] {
@@ -407,6 +419,8 @@ function skillIssues(skill: InstalledSkill): HealthIssue[] {
     problemsWith(skill, ["needs_missing_skill"]),
     missingSkillMessages(skill).join(" "),
   );
+  const paths = problemsWith(skill, ["home_path"]);
+  add("home-path", paths, paths[0]?.message ?? "");
   add(
     "lock-only",
     problemsWith(skill, ["no_folder"]),

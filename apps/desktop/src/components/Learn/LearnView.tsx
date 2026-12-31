@@ -53,6 +53,8 @@ const ISSUE_MEANING = {
     "A script in the skill unpacks hidden text and runs it, so you can’t read what it does. Malicious skills do this.",
   "reported-source":
     "The source the skill was installed from is on the list of sources reported for malware.",
+  "home-path":
+    "An instruction points to a different home folder or a skill missing from the shared folder. Check the path on the indicated line.",
   "missing-skill":
     "An agent can read this skill but can’t find another skill it needs to read or run.",
 } as const satisfies Record<HealthIssueKind, string>;

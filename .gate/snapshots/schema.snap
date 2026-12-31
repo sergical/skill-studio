@@ -1887,6 +1887,11 @@
             "const": "needs_missing_skill",
             "description": "The skill's text reads or runs a skill an agent cannot reach.",
             "type": "string"
+          },
+          {
+            "const": "home_path",
+            "description": "An instruction uses a path that may not work in this home.",
+            "type": "string"
           }
         ]
       },

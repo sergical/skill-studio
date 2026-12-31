@@ -70,6 +70,8 @@ pub enum IssueKind {
     ReportedSource,
     /// The skill's text reads or runs a skill an agent cannot reach.
     NeedsMissingSkill,
+    /// An instruction uses a path that may not work in this home.
+    HomePath,
 }
 
 /// What the user can do about an issue.
@@ -278,6 +280,9 @@ pub struct DeploymentDto {
     /// on the wire, through the existing untrusted message field.
     #[serde(skip)]
     pub missing_skills: Vec<MissingSkill>,
+    /// References in SKILL.md, without the paths supplied by its author.
+    #[serde(skip)]
+    pub home_paths: Vec<crate::skill_links::HomePath>,
     /// True when the skill's directory sits inside a git working tree (a
     /// `.git` file or directory on some ancestor). Distinguishes a
     /// version-controlled directory from a genuinely unmanaged one - see
