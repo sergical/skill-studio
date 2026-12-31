@@ -268,19 +268,37 @@ impl LockRowUndo {
         }
     }
 
-    pub fn from_inverse(inverse: &serde_json::Value) -> Result<Option<Self>, CoreError> {
-        inverse
-            .get("lock_row_undo")
-            .filter(|value| !value.is_null())
-            .map(|value| {
-                serde_json::from_value(value.clone()).map_err(|error| {
+    /// One lock file per change. Older events and ordinary installs store one row.
+    pub fn from_inverse(inverse: &serde_json::Value) -> Result<Vec<Self>, CoreError> {
+        let value = &inverse["lock_row_undo"];
+        if value.is_null() {
+            return Ok(Vec::new());
+        }
+        let rows = value
+            .as_array()
+            .map_or(std::slice::from_ref(value), Vec::as_slice);
+        rows.iter()
+            .map(|row| {
+                serde_json::from_value(row.clone()).map_err(|error| {
                     CoreError::new(
                         ErrorCode::InvalidRequest,
                         format!("invalid lock row inverse: {error}"),
                     )
                 })
             })
-            .transpose()
+            .collect()
+    }
+
+    pub fn record(inverse: &mut serde_json::Value, rows: &[Self]) {
+        match rows {
+            [] => {
+                if let Some(obj) = inverse.as_object_mut() {
+                    obj.remove("lock_row_undo");
+                }
+            }
+            [row] => inverse["lock_row_undo"] = serde_json::json!(row),
+            _ => inverse["lock_row_undo"] = serde_json::json!(rows),
+        }
     }
 
     /// The refusal when `current`, the row as it is now, is not the one the change left.
@@ -295,46 +313,56 @@ impl LockRowUndo {
         .at(&self.path)
     }
 
-    /// Puts the row back when it is still the `expected` one. The row
-    /// comparison and the write guard use the same bytes.
+    /// Compare all the rows against the same bytes and replace the file once.
     pub fn apply(
-        &self,
+        rows: &[Self],
         _guard: &ExclusiveGuard,
         fs: &dyn ScopeFs,
         scope: &NormalizedScope,
     ) -> Result<(), CoreError> {
-        let read = read_for_write(fs, &self.path)?;
+        let Some(first) = rows.first() else {
+            return Ok(());
+        };
+        let read = read_for_write(fs, &first.path)?;
         let mut document: serde_json::Value = match &read {
-            Some(bytes) => serde_json::from_slice(bytes)
-                .map_err(|error| CoreError::new(ErrorCode::Io, error.to_string()).at(&self.path))?,
-            None => serde_json::json!({"version":self.version,"skills":{}}),
+            Some(bytes) => serde_json::from_slice(bytes).map_err(|error| {
+                CoreError::new(ErrorCode::Io, error.to_string()).at(&first.path)
+            })?,
+            None => serde_json::json!({"version":first.version,"skills":{}}),
         };
         let skills = document
             .as_object_mut()
             .ok_or_else(|| {
-                CoreError::new(ErrorCode::Io, "lock file is not a JSON object").at(&self.path)
+                CoreError::new(ErrorCode::Io, "lock file is not a JSON object").at(&first.path)
             })?
             .entry("skills")
             .or_insert_with(|| serde_json::json!({}))
             .as_object_mut()
             .ok_or_else(|| {
-                CoreError::new(ErrorCode::Io, "lock skills is not a JSON object").at(&self.path)
+                CoreError::new(ErrorCode::Io, "lock skills is not a JSON object").at(&first.path)
             })?;
-        if skills.get(&self.skill) != self.expected.as_ref() {
-            return Err(self.row_changed());
+        let mut changed = false;
+        for row in rows {
+            if row.path != first.path || skills.get(&row.skill) != row.expected.as_ref() {
+                return Err(row.row_changed());
+            }
+            if row.expected == row.previous {
+                continue;
+            }
+            changed = true;
+            match &row.previous {
+                Some(previous) => {
+                    skills.insert(row.skill.clone(), previous.clone());
+                }
+                None => {
+                    skills.shift_remove(&row.skill);
+                }
+            }
         }
-        if skills.get(&self.skill) == self.previous.as_ref() {
+        if !changed {
             return Ok(());
         }
-        match &self.previous {
-            Some(previous) => {
-                skills.insert(self.skill.clone(), previous.clone());
-            }
-            None => {
-                skills.shift_remove(&self.skill);
-            }
-        }
-        write_lock_document(fs, scope, &self.path, read.as_deref(), &document).map_err(
+        write_lock_document(fs, scope, &first.path, read.as_deref(), &document).map_err(
             |mut error| {
                 // The rest of this undo is done by now, so the retry needs force.
                 error.force_restorable = true;

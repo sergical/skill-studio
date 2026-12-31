@@ -2857,9 +2857,9 @@ fn latest_undo_request(
         let events = ops::list_events(rt, ctx, &list_req)?;
         let page_len = events.len();
         let last_id = events.last().map(|event| event.id.clone());
-        // A failed run that changed nothing: the last change is an older one.
+        // When an unfinished run left nothing to undo, the last change is an older one.
         let changed_nothing = |event: &skill_studio_core::dto::EventDto| {
-            event.status == "failed"
+            matches!(event.status.as_str(), "failed" | "interrupted")
                 && event.restore == skill_studio_core::dto::RestoreCapability::NoInverse
         };
         let mut changes = events.into_iter().filter(|event| !changed_nothing(event));

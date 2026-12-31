@@ -191,8 +191,13 @@ pub fn activity_at(
     let mut events = Vec::new();
     if let Some(store) = store.as_deref() {
         let rows = store.list(&filter).map_err(|e| e.message)?;
-        let capabilities = skill_studio_core::ops_undo_move::undo_capabilities(store, &rows, true)
-            .map_err(|e| e.message)?;
+        let capabilities = skill_studio_core::ops_undo_move::undo_capabilities(
+            rt.ports.fs.as_ref(),
+            store,
+            &rows,
+            true,
+        )
+        .map_err(|e| e.message)?;
         events.extend(rows.into_iter().zip(capabilities).map(|(row, capability)| {
             (
                 row.ts,
