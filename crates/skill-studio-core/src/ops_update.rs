@@ -834,10 +834,8 @@ struct CopyRegistryRead {
 }
 
 impl CopyRegistryRead {
-    /// The `registry_undo` entry for this update's `copies` row, recorded
-    /// with the event before the write: the old row and no `expected`, so a
-    /// crash before [`write_copy_registry`]'s guarded entry is patched in
-    /// still lets undo put the old `content_hash` back with the old bytes.
+    /// Until the swap succeeds, the update can only vouch for the old row.
+    /// [`write_copy_registry`] records the new one before publishing it.
     fn undo_before_write(&self, rt: &Runtime, deployment_id: &str) -> Option<serde_json::Value> {
         let home_doc = self.home_document.as_ref().unwrap_or(&self.document);
         let previous = home_doc.get("copies")?.get(deployment_id)?;
@@ -883,34 +881,39 @@ fn read_copy_registry(
     })
 }
 
-/// `Copy` only: writes the `content_hash` `update_copy` produced (the same
-/// key `ops_install::install_and_link` writes on first install, R1/R2
-/// there) into the documents `read_copy_registry` already pulled before the
-/// first write - only this write itself has to wait for the swap, since the
-/// hash it records depends on the bytes the swap just landed.
 fn write_copy_registry(
     session: &mut MutationSession,
-    fs: &dyn ScopeFs,
+    id: &EventId,
     rt: &Runtime,
     req: &UpdateRequest,
     destination: &Path,
     mut read: CopyRegistryRead,
-    content_hash: String,
-) -> Result<Option<serde_json::Value>, CoreError> {
+    updated: UpdatedCopy,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
     let deployment_id = copy_registry_id(req, destination);
     let home_doc = read.home_document.as_mut().unwrap_or(&mut read.document);
-    let mut undo = None;
     if let Some(serde_json::Value::Object(copies)) = home_doc.get_mut("copies") {
         if let Some(entry) = copies.get_mut(&deployment_id) {
             let previous = entry.clone();
-            entry["content_hash"] = serde_json::Value::String(content_hash);
-            undo = Some(ops_install::guarded_registry_undo(
+            entry["content_hash"] = serde_json::Value::String(updated.content_hash);
+            let undo = ops_install::guarded_registry_undo(
                 &rt.scope.home.lexical,
                 "copies",
                 &deployment_id,
                 Some(&previous),
                 Some(&*entry),
-            ));
+            );
+            // A crash on either side of the registry write can leave the old
+            // row or this one alongside the swapped folder.
+            session.store.patch_inverse(
+                &session.guard,
+                id,
+                serde_json::json!({
+                    "registry_undo": [undo],
+                    "post_fingerprint": updated.fingerprint.as_ref().map_or("absent", |f| f.bare_hex()),
+                }),
+            )?;
         }
     }
     if let Some(home_document) = read.home_document {
@@ -923,7 +926,7 @@ fn write_copy_registry(
     } else {
         ops_install::write_registry_document(&session.guard, fs, &read.root, read.document)?;
     }
-    Ok(undo)
+    Ok(())
 }
 
 /// The write step every `update` call shares, once its journal row is
@@ -937,6 +940,7 @@ fn update_write(
     rt: &Runtime,
     ctx: &OpContext,
     session: &mut MutationSession,
+    id: &EventId,
     req: &UpdateRequest,
     from_source: Option<&str>,
     universal_root: &Path,
@@ -945,7 +949,7 @@ fn update_write(
     dotagents: Option<&DotagentsPlan>,
     siblings: &[PathBuf],
     settings: &SettingsBeforeUpdate,
-) -> Result<Option<serde_json::Value>, CoreError> {
+) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
     // The folders are listed and compared once more at the last moment
     // before they are replaced: the backup took time, and it does not hold
@@ -954,7 +958,7 @@ fn update_write(
         || refuse_changed_folders(rt, req, &replaced_folders(rt, req, destination, siblings));
     match req.method {
         InstallMethod::Copy => {
-            update_copy(
+            let updated = update_copy(
                 rt,
                 ctx,
                 &session.guard,
@@ -963,14 +967,13 @@ fn update_write(
                 &req.files,
                 |_| refuse_changed(),
             )?;
-            let content_hash = crate::ops::skill_content_hash(fs, ctx, destination)?;
             let read = copy_registry.ok_or_else(|| {
                 CoreError::new(
                     ErrorCode::Io,
                     "a copy update reached its write step with no pre-read registry documents",
                 )
             })?;
-            write_copy_registry(session, fs, rt, req, destination, read, content_hash)
+            write_copy_registry(session, id, rt, req, destination, read, updated)
         }
         InstallMethod::Dotagents | InstallMethod::SkillsSh => {
             refuse_changed()?;
@@ -1035,7 +1038,7 @@ fn update_write(
                 }
                 return Err(e);
             }
-            Ok(None)
+            Ok(())
         }
     }
 }
@@ -1370,6 +1373,7 @@ fn update_body(
         rt,
         ctx,
         &mut session,
+        &prepared.id,
         req,
         from_source,
         &prepared.universal_root,
@@ -1681,7 +1685,7 @@ fn finish_update(
     session: &mut MutationSession,
     req: &UpdateRequest,
     prepared: PreparedUpdate,
-    written: Result<Option<serde_json::Value>, CoreError>,
+    written: Result<(), CoreError>,
 ) -> Result<UpdateOutcome, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let PreparedUpdate {
@@ -1723,8 +1727,8 @@ fn finish_update(
     } else {
         written
     };
-    let (registry_undo, failed) = match written {
-        Ok(undo) => (undo, None),
+    let failed = match written {
+        Ok(()) => None,
         Err(e) => {
             // A stale proposal stops before the write: the change is the user's.
             let replaced = e.code != ErrorCode::StaleProposal
@@ -1751,19 +1755,9 @@ fn finish_update(
                     .finish(&session.guard, &id, EventStatus::Failed, None);
                 return Err(e);
             }
-            (None, Some(e))
+            Some(e)
         }
     };
-    if let Some(entry) = registry_undo {
-        // Adds `expected` to the entry recorded before the write, so undo
-        // refuses when the row changed since. Only that row: the file holds
-        // every other skill's row too.
-        let _ = session.store.patch_inverse(
-            &session.guard,
-            &id,
-            serde_json::json!({ "registry_undo": [entry] }),
-        );
-    }
     if let Some(plan) = &dotagents {
         // A path that now leads into the shared folder is no copy any more.
         let kept = |path: &&PathBuf| !moved_from.contains(path);
@@ -1787,8 +1781,7 @@ fn finish_update(
                 (path.clone(), after)
             })
             .collect();
-        // Best-effort like the registry patch above: the install already
-        // wrote, so the row must still finish for undo to find it.
+        // The install already wrote, so the row must still finish for Undo to find it.
         let _ = record_dotagents_side_effects(
             session,
             fs,
@@ -2556,7 +2549,7 @@ fn update_skills_sh_group(
                     CoreError::new(ErrorCode::Io, "the CLI removed the expected destination")
                         .at(&ready.destination),
                 ),
-                Ok(()) => cleaned.and(kept).map(|()| None),
+                Ok(()) => cleaned.and(kept),
             };
             results[index] = Some(finish_update(rt, &mut session, req, ready, written));
         }
