@@ -1,5 +1,5 @@
 {
-  "accepted_on_top_of": "22ac40cc595e592c1b0512858f1f6962b86a31fc",
+  "accepted_on_top_of": "c876f767c34a603e1893cfa7405c54d2c7c2a3cc",
   "functions": [
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -40,7 +40,7 @@
         "CoreFinishesDone",
         "CoreFindsFilesAlreadyBack"
       ],
-      "sha256": "7aea143325012d9990a1ccbdf895d6b466ca803b87ee3bd391205dce4b0dae10"
+      "sha256": "3fe08e60aba628b1e103ed1ce565f3b4eae8243a1633e499ee251471935cda68"
     },
     {
       "file": "crates/skill-studio-core/src/ops.rs",
@@ -172,6 +172,18 @@
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
+      "function": "original_global_copy",
+      "mirrors": ["CoreChecks"],
+      "sha256": "8684368975c2c3ad8464f90e0d3909682e58b07739694854acf0df4a28f9bccb"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ops/previous_history.rs",
+      "function": "invocation_inverse",
+      "mirrors": ["CoreChecks"],
+      "sha256": "bbcc0e06b75a0e6d4cd7adf443c700ef82d193aebb666816256f305e06654b8d"
+    },
+    {
+      "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "verify_folders",
       "mirrors": ["CoreChecks"],
       "sha256": "ff47e2efc94a75ef27849a4c3166fbffb651ebd0294e926a87e83f5d1efe5e74"
@@ -186,7 +198,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "previous_history_refusal",
       "mirrors": ["CoreChecks"],
-      "sha256": "9e9d3ed0ae891dc2068d7a0274dec9cf1215013048e9dab10967aa8860061009"
+      "sha256": "1875f673fad730168a8f981970a459cc114fdd647290d41dc84d91191a40855c"
     },
     {
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
@@ -198,7 +210,7 @@
       "file": "crates/skill-studio-core/src/ops/previous_history.rs",
       "function": "published_retry",
       "mirrors": ["CoreChecks"],
-      "sha256": "1e786b2a5e6ff6ab46b53d66e3e4c3bc7da05f116b21a875cbc5192c0005da1e"
+      "sha256": "1d2a397b813fe6543dc637e7cf6df826332449bd18300965cd62ccacd00aa24f"
     },
     {
       "file": "crates/skill-studio-core/src/ports.rs",

@@ -7513,17 +7513,19 @@ fn restore_event_body(
             origin.as_ref().and_then(crate::events::EventRecord::kind),
             Some(crate::events::EventKind::Remove | crate::events::EventKind::Update)
         );
+    let older_paths =
+        older_folder || (current.is_some() && recovered_inverse["invocation_files"] == true);
     if older_folder {
         previous_history::verify_folders(rt, session.store.as_ref(), &target, published_retry)?;
-        if published_retry {
-            recovered_inverse = recover_saved_entries(
-                &mut live,
-                session.store.as_ref(),
-                &target,
-                &recovered_inverse,
-                false,
-            )?;
-        }
+    }
+    if older_paths && published_retry {
+        recovered_inverse = recover_saved_entries(
+            &mut live,
+            session.store.as_ref(),
+            &target,
+            &recovered_inverse,
+            false,
+        )?;
     } else if repair && published_retry {
         recovered_inverse["post_fingerprint"] = recovered_inverse["pre_fingerprint"].clone();
     }
@@ -7874,7 +7876,7 @@ fn restore_event_body(
         session
             .store
             .backup_paths(&session.guard, &restore_id, &restore_backup_targets)?;
-    if older_folder && changed_since(&mut LivePaths::new(rt), inverse)?.is_some() {
+    if older_paths && changed_since(&mut LivePaths::new(rt), inverse)?.is_some() {
         return Err(CoreError::new(
             ErrorCode::DriftConflict,
             "This skill changed during Restore.",
@@ -8565,7 +8567,7 @@ fn restore_event_body(
         }
         let names: Vec<String> = unrestored.iter().map(|p| p.display().to_string()).collect();
         let paths = names.join(", ");
-        let message = if older_folder {
+        let message = if older_paths {
             format!("Restore could not put back {paths}. Fix the cause and try Restore again.")
         } else {
             format!("the restore is incomplete: could not put back {paths}. Fix the cause and restore again with force.")
