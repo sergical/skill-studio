@@ -134,6 +134,7 @@ fn problem_list(title: &str, skills: &[SkillIssues<'_>], view: &View<'_>) -> Str
                 n if rows[0].kind == IssueKind::Drift => {
                     format!("its copies differ in {n} places")
                 }
+                n if rows[0].kind == IssueKind::NeedsMissingSkill => missing_skills_words(n),
                 n => format!("{words} ({n} copies)"),
             })
             .map(|words| fold_home(&words, view.home))
@@ -174,6 +175,7 @@ fn issue_words(issue: &Issue) -> String {
         IssueKind::ReportedSource => {
             "from a source on the list of sources reported for malware".to_owned()
         }
+        IssueKind::NeedsMissingSkill => "needs a skill that is not installed".to_owned(),
         IssueKind::SpecViolation => header_words(&issue.message),
         IssueKind::LinkedRoot
         | IssueKind::RootUnreadable
@@ -181,6 +183,10 @@ fn issue_words(issue: &Issue) -> String {
         | IssueKind::Parked
         | IssueKind::Disabled => issue.message.clone(),
     }
+}
+
+fn missing_skills_words(count: usize) -> String {
+    format!("needs {count} skills that are not installed")
 }
 
 /// Two copies can have the same mistake on different lines; the line is a
@@ -209,6 +215,10 @@ fn skill_problems(diagnosis: &Diagnosis, name: &str, issues: &[&Issue], view: &V
             Severity::Error => view.style.error("error"),
             Severity::Warning | Severity::Off => view.style.warning("warning"),
         };
+        let words = match rows.len() {
+            n if n > 1 && rows[0].kind == IssueKind::NeedsMissingSkill => missing_skills_words(n),
+            _ => words,
+        };
         let _ = writeln!(out, "  {word}: {}", fold_home(&words, view.home));
         let shown = rows.len().min(view.rows());
         let mut lock_entries = diagnosis
@@ -221,9 +231,9 @@ fn skill_problems(diagnosis: &Diagnosis, name: &str, issues: &[&Issue], view: &V
                 IssueKind::NoFolder => lock_entries
                     .next()
                     .map(|entry| format!("{}, from {}", place(&entry.scope, view), entry.source)),
-                IssueKind::Drift | IssueKind::ParkedCopyLeftBehind => {
-                    Some(fold_home(&issue.message, view.home))
-                }
+                IssueKind::Drift
+                | IssueKind::ParkedCopyLeftBehind
+                | IssueKind::NeedsMissingSkill => Some(fold_home(&issue.message, view.home)),
                 IssueKind::HiddenCode => copy_of(diagnosis, issue).map(|copy| {
                     let script = copy.hidden_code.as_deref().unwrap_or_default();
                     view.home.display_path(&copy.path.join(script))
@@ -287,6 +297,10 @@ fn next_step(kind: IssueKind, name: &str, copy: Option<&DeploymentDto>) -> Optio
             Some("Choose which copy to keep in the Skill Studio app.".to_owned())
         }
         IssueKind::NoFolder => Some("Install it again to get its folder back.".to_owned()),
+        IssueKind::NeedsMissingSkill => Some(format!(
+            "Install the skill it names, or change the line. Every skill it names: {}",
+            command(&format!("links {name}"))
+        )),
         // By id: the name can match another copy from another source.
         IssueKind::ReportedSource => {
             let advice = "Do not use it until you have checked what it does, or remove it";

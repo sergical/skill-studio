@@ -46,10 +46,11 @@ export function scannedSkillHealth(skill: InstalledSkill): SkillHealth {
   const own = ownDeployments(skill);
   const counted = own.length > 0 ? own : skill.deployments;
   const live = counted.filter((d) => d.scope !== "parked");
-  // Script contents and the list of reported sources are not in the fixtures, so a fixture
-  // states these two problems itself.
+  // Script contents, the list of reported sources and the text of other files are not in the
+  // fixtures, so a fixture states these problems itself.
   const problems: HealthProblem[] = skill.health.problems.filter(
-    (p) => p.code === "hidden_code" || p.code === "reported_source",
+    (p) =>
+      p.code === "hidden_code" || p.code === "reported_source" || p.code === "needs_missing_skill",
   );
 
   for (const copy of live) {

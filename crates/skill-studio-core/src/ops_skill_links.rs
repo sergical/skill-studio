@@ -10,10 +10,10 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::dto::{Completeness, DeploymentDto, InstalledSkillDto, ScanRequest};
+use crate::dto::{Completeness, DeploymentDto, InstalledSkillDto, MissingSkill, ScanRequest};
 use crate::error::CoreError;
 use crate::harness::{deployment_visible_to, HarnessFacts};
-use crate::identity::{AgentId, ProjectRef, RootKind, RootScope};
+use crate::identity::{AgentId, DeploymentId, ProjectRef, RootKind, RootRef, RootScope};
 use crate::listing_cost::disables_reader;
 use crate::ops::Operation;
 use crate::pack::LinkRecords;
@@ -21,7 +21,7 @@ use crate::ports::{FileKind, OpContext, Runtime, ScopeFs, ScopedReads};
 use crate::skill_links::{LinkEvidence, LinkStrength, LinkVocabulary, SkillLink, SkillText};
 use crate::skill_update_check::run_pooled;
 
-const MAX_FILE_BYTES: u64 = 256 * 1024;
+pub(crate) const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// Published skills hold over 200 Markdown files (`sentry-instrument`) and
 /// nest seven folders deep (`sites`). A folder over either bound is read in
 /// part, and one such skill blocks every park suggestion.
@@ -554,17 +554,9 @@ fn resolve(
             Ok(None) => {}
         }
     }
-    let scoped = |d: &&DeploymentDto| same_scope(&d.root.scope, scope);
-    let loaded = |skill: &InstalledSkillDto| {
-        skill
-            .deployments
-            .iter()
-            .filter(scoped)
-            .any(|d| agent_loads_copy(d, facts))
-    };
     let target = skills.iter().find(|s| s.name.0 == link.to);
     if link.path.is_none() {
-        if target.is_some_and(loaded) {
+        if skill_loaded(target, facts, scope) {
             return LinkState::Ok;
         }
         if records.renamed(
@@ -584,6 +576,29 @@ fn resolve(
             return LinkState::Renamed;
         }
     }
+    missing_state(target, facts, scope)
+}
+
+fn skill_loaded(
+    target: Option<&InstalledSkillDto>,
+    facts: &HarnessFacts,
+    scope: &RootScope,
+) -> bool {
+    target.is_some_and(|skill| {
+        skill
+            .deployments
+            .iter()
+            .any(|d| same_scope(&d.root.scope, scope) && agent_loads_copy(d, facts))
+    })
+}
+
+/// What kept an agent from loading a target, after checking the literal name.
+fn missing_state(
+    target: Option<&InstalledSkillDto>,
+    facts: &HarnessFacts,
+    scope: &RootScope,
+) -> LinkState {
+    let scoped = |d: &&DeploymentDto| same_scope(&d.root.scope, scope);
     let Some(target) = target.filter(|t| t.deployments.iter().any(|d| !d.symlink_is_broken)) else {
         return LinkState::Missing;
     };
@@ -597,6 +612,87 @@ fn resolve(
     } else {
         LinkState::Elsewhere
     }
+}
+
+/// Check each agent that reads the copy. A filtered scan knows only the
+/// roots of skipped folders, so give the target the benefit of the doubt
+/// if the agent could read it there.
+pub(crate) fn missing_skills(
+    agents: &[&HarnessFacts],
+    skills: &BTreeMap<String, InstalledSkillDto>,
+    skipped: &HashMap<String, Vec<RootRef>>,
+    refs: &HashMap<DeploymentId, Vec<SkillLink>>,
+) -> HashMap<DeploymentId, Vec<MissingSkill>> {
+    let mut missing = HashMap::new();
+    for (from, copy) in skills
+        .values()
+        .flat_map(|skill| skill.deployments.iter().map(move |copy| (skill, copy)))
+    {
+        let Some(refs) = refs.get(&copy.id).filter(|_| readable(copy)) else {
+            continue;
+        };
+        let readers: Vec<_> = agents
+            .iter()
+            .copied()
+            .filter(|facts| agent_loads_copy(copy, facts))
+            .collect();
+        // Only a per-skill link can leave the scanned root. An alias
+        // for the whole home or skills root keeps the same siblings.
+        let external_link = copy.is_symlink
+            && copy
+                .resolved_path
+                .as_ref()
+                .is_some_and(|dir| dir.parent() != copy.path.parent());
+        let mut found: Vec<MissingSkill> = Vec::new();
+        for reference in refs {
+            let to = reference.to.as_str();
+            if to == from.name.0
+                || (reference.path.is_some() && external_link)
+                || found.iter().any(|known| known.name == to)
+            {
+                continue;
+            }
+            let scope = &copy.root.scope;
+            // Judge installation from the inventory alone. Never open a
+            // path supplied by the text. The links report checks individual files.
+            let target = skills.get(to);
+            let agents: Vec<AgentId> = readers
+                .iter()
+                .filter(|facts| {
+                    let possible = skipped.get(to).is_some_and(|roots| {
+                        roots.iter().any(|root| {
+                            let visible = match &root.kind {
+                                RootKind::Parked => true,
+                                RootKind::PluginCache(id) => *id == facts.id,
+                                kind => crate::harness::root_visible_to(kind, facts),
+                            };
+                            visible && same_scope(&root.scope, scope)
+                        })
+                    });
+                    !possible
+                        && !skill_loaded(target, facts, scope)
+                        && matches!(
+                            missing_state(target, facts, scope),
+                            LinkState::Missing | LinkState::Elsewhere
+                        )
+                })
+                .map(|facts| facts.id.clone())
+                .collect();
+            if !agents.is_empty() {
+                found.push(MissingSkill {
+                    name: to.to_string(),
+                    file: reference.evidence.file.clone(),
+                    line: reference.evidence.line,
+                    runs: reference.path.is_none(),
+                    agents,
+                });
+            }
+        }
+        if !found.is_empty() {
+            missing.insert(copy.id.clone(), found);
+        }
+    }
+    missing
 }
 
 fn folder_name(path: &Path) -> String {

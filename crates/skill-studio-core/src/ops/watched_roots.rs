@@ -92,7 +92,8 @@ impl WatchedRoots {
         result
     }
 
-    /// Names whose roots were read again, including names that disappeared.
+    /// Names whose roots were read again (including removed names), plus
+    /// skills whose health depends on another skill.
     pub fn refreshed_names(&self) -> &BTreeSet<String> {
         &self.refreshed_names
     }
@@ -187,7 +188,17 @@ impl WatchedRoots {
         accum.observations.extend_from_slice(&rows.observations);
         accum.unread_roots.extend_from_slice(&rows.unread_roots);
         accum.resolved_paths.extend(rows.resolved_paths.clone());
+        // Watched scans are unfiltered. A target in another root can
+        // change the health of a skill in this cached root.
+        accum.skill_refs.extend(rows.skill_refs.clone());
         for (name, skill) in &rows.skills {
+            if skill
+                .deployments
+                .iter()
+                .any(|copy| rows.skill_refs.contains_key(&copy.id))
+            {
+                cache.refreshed_names.insert(name.clone());
+            }
             match accum.skills.entry(name.clone()) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     entry.insert(skill.clone());

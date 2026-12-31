@@ -107,6 +107,14 @@ export function issueBrief(issue: HealthIssue): IssueBrief {
         text: "Source reported for malware",
         more: [{ text: "Do not use it until you have checked what it does" }],
       };
+    case "missing-skill":
+      return {
+        text:
+          issue.problems.length === 1
+            ? "Needs a skill that is not installed"
+            : `Needs ${issue.problems.length} skills that are not installed`,
+        more: issue.problems.map((problem) => ({ text: problem.message })),
+      };
     case "lock-only":
       return {
         text:

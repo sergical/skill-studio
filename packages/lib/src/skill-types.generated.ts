@@ -1681,7 +1681,8 @@ export interface HealthProblem {
     | "linked_root"
     | "no_folder"
     | "hidden_code"
-    | "reported_source";
+    | "reported_source"
+    | "needs_missing_skill";
   /**
    * The copy it is about.
    */

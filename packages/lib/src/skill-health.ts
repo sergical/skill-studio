@@ -35,7 +35,8 @@ export type HealthIssueKind =
   | "spec-warning"
   | "lock-only"
   | "hidden-code"
-  | "reported-source";
+  | "reported-source"
+  | "missing-skill";
 
 /** One flagged condition for one skill, with a short human-readable reason. */
 export interface HealthIssue {
@@ -79,6 +80,7 @@ export const HEALTH_ISSUE_KIND_ORDER: HealthIssueKind[] = [
   "broken-symlink",
   "spec-violation",
   "spec-warning",
+  "missing-skill",
   "lock-only",
 ];
 
@@ -98,6 +100,8 @@ export const HEALTH_ISSUE_SEVERITY = {
   // Agents load the skill; the script needs a person to look at it.
   "hidden-code": "warning",
   "reported-source": "warning",
+  // Agents load the skill; a step of it has nothing to read or run.
+  "missing-skill": "warning",
 } as const satisfies Record<HealthIssueKind, "error" | "warning">;
 
 /** Singular/plural copy for one issue kind, for chip and row labels. */
@@ -128,6 +132,10 @@ export const HEALTH_ISSUE_KIND_LABEL = {
   "reported-source": {
     singular: "skill from a source reported for malware",
     plural: "skills from a source reported for malware",
+  },
+  "missing-skill": {
+    singular: "skill that needs a skill that is not installed",
+    plural: "skills that need a skill that is not installed",
   },
 } as const satisfies Record<HealthIssueKind, { singular: string; plural: string }>;
 
@@ -314,6 +322,12 @@ export function reportedSourceWarning(
   return problem ? { message: problem.message, copy: copyById(skill, problem.copy) } : null;
 }
 
+/** One sentence per skill that `skill` reads or runs and an agent cannot reach, as the core
+ * wrote it: "SKILL.md:16 runs the skill grilling, which is not installed." */
+export function missingSkillMessages(skill: HealthView): string[] {
+  return problemsWith(skill, ["needs_missing_skill"]).map((problem) => problem.message);
+}
+
 /** The issue rows of one skill, one per kind (one per copy for broken links). */
 function skillIssues(skill: InstalledSkill): HealthIssue[] {
   const issues: HealthIssue[] = [];
@@ -388,6 +402,11 @@ function skillIssues(skill: InstalledSkill): HealthIssue[] {
   add("spec-violation", blocking, describeSpecViolations(blocking.map((p) => p.message)));
   const warnings = problemsWith(skill, ["header_warning"]);
   add("spec-warning", warnings, describeSpecViolations(warnings.map((p) => p.message)));
+  add(
+    "missing-skill",
+    problemsWith(skill, ["needs_missing_skill"]),
+    missingSkillMessages(skill).join(" "),
+  );
   add(
     "lock-only",
     problemsWith(skill, ["no_folder"]),

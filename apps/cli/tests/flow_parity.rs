@@ -1629,6 +1629,38 @@ fn exercise(flow: &str, surface: Surface) {
         "Scan" => {
             assert!(!f.deployment("universal").is_empty());
         }
+        // Claude Code cannot read gamma from the shared folder alone.
+        "Skill that needs a missing skill" => {
+            let claude = f.home.path().join(".claude/skills");
+            let write = |name: &str, body: &str| {
+                let folder = claude.join(name);
+                std::fs::create_dir_all(&folder).unwrap();
+                std::fs::write(folder.join("SKILL.md"), Fixture::md(name, body)).unwrap();
+            };
+            write("wrapper", r#"Call the Skill tool with "gamma"."#);
+            let warned = |args: &[&str], input: Value| {
+                let found = f.raw(args, "diagnose", "diagnose", &input);
+                found["data"]["issues"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|issue| {
+                        issue["kind"] == "needs_missing_skill"
+                            && issue["skill"] == "wrapper"
+                            && issue["message"].as_str().unwrap().contains("gamma")
+                    })
+            };
+            let detail = || {
+                warned(
+                    &["diagnose", "--skill", "wrapper"],
+                    json!({"skills":["wrapper"]}),
+                )
+            };
+            assert!(warned(&["diagnose"], json!({})));
+            assert!(detail());
+            write("gamma", "Now available to Claude Code.");
+            assert!(!detail());
+        }
         "Activity" => {
             let result = f.call(&["events"], "list_events", "list_events", &json!({}));
             assert!(result["data"]
@@ -2221,6 +2253,7 @@ executable_coverage! {
     "First launch harness detect" => (cli_harness_detection_reports_codex_or_names_the_missing_agent, mcp_harness_detection_reports_codex_or_names_the_missing_agent),
     "First launch requirements" => (cli_doctor_names_missing_node_and_gh_with_their_fix, mcp_doctor_names_missing_node_and_gh_with_their_fix),
     "Scan" => (cli_scan_reports_shared_gamma_or_names_the_missing_deployment, mcp_scan_reports_shared_gamma_or_names_the_missing_deployment),
+    "Skill that needs a missing skill" => (cli_diagnose_names_the_skill_that_is_not_installed, mcp_diagnose_names_the_skill_that_is_not_installed),
     "Activity" => (cli_activity_contains_install_or_names_the_missing_event, mcp_activity_contains_install_or_names_the_missing_event),
     "Outdated check" => (cli_outdated_reports_gamma_or_names_the_missing_result, mcp_outdated_reports_gamma_or_names_the_missing_result),
     "Install" => (cli_install_writes_gamma_or_names_the_missing_bytes, mcp_install_writes_gamma_or_names_the_missing_bytes),

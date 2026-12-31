@@ -1075,6 +1075,8 @@ fn scan_inventory(
         resolved_paths,
         content_cache: _,
         watched_links: _,
+        skill_refs,
+        skipped_folders,
     } = accum;
 
     // Every root has been walked, so every canonical universal deployment
@@ -1222,6 +1224,37 @@ fn scan_inventory(
         }
     }
     lock_only.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.scope.cmp(&b.scope)));
+    // Before the request's filters drop a skill that another one names. A
+    // scan that missed a root cannot tell a missing skill from an unread one.
+    if completeness == Completeness::Complete && !skill_refs.is_empty() {
+        let step_start = clock.monotonic();
+        // A shared folder alone does not mean every agent is installed.
+        // Check only agent directories, without launching any tools.
+        let agents: Vec<_> = rt
+            .ports
+            .catalog
+            .facts
+            .iter()
+            .filter(|facts| {
+                global_targets.iter().any(|target| {
+                    matches!(&target.kind, RootKind::Harness(id) if *id == facts.id)
+                        && target
+                            .path
+                            .parent()
+                            .is_some_and(|dir| fs.symlink_metadata(dir).is_ok())
+                }) || project_targets.iter().any(|target| {
+                    target.harness.as_ref() == Some(&facts.id)
+                        && fs.symlink_metadata(&target.path).is_ok()
+                })
+            })
+            .collect();
+        let mut missing =
+            crate::ops_skill_links::missing_skills(&agents, &skills, &skipped_folders, &skill_refs);
+        for copy in skills.values_mut().flat_map(|s| &mut s.deployments) {
+            copy.missing_skills = missing.remove(&copy.id).unwrap_or_default();
+        }
+        op_steps.push(crate::timing::step(clock, "missing_skills", step_start));
+    }
     let library = home.join(".agents/skills");
     let skills: Vec<InstalledSkillDto> = skills
         .into_values()
@@ -1546,6 +1579,11 @@ struct ScanAccum {
     /// this, the second listing would read the same `SKILL.md` again.
     content_cache: HashMap<PathBuf, CachedSkillRead>,
     watched_links: Option<std::collections::BTreeSet<PathBuf>>,
+    /// The lines of each copy that read or run another skill, checked once
+    /// every root has been walked.
+    skill_refs: HashMap<DeploymentId, Vec<crate::skill_links::SkillLink>>,
+    /// Skill folders a scan for some names only saw and did not read.
+    skipped_folders: HashMap<String, Vec<RootRef>>,
 }
 
 impl ScanAccum {
@@ -1562,6 +1600,8 @@ impl ScanAccum {
             resolved_paths: HashMap::new(),
             content_cache: HashMap::new(),
             watched_links: None,
+            skill_refs: HashMap::new(),
+            skipped_folders: HashMap::new(),
         }
     }
 }
@@ -1739,7 +1779,8 @@ fn scan_one_plugin_target(
         return Ok(());
     }
     let walk_start = sc.rt.ports.clock.monotonic();
-    let plugin_skills = enumerate_plugin_skills(sc.fs, target, &sc.req.skills);
+    let plugin_skills =
+        enumerate_plugin_skills(sc.fs, target, &sc.req.skills, &mut accum.skipped_folders);
     ScanTimings::add(
         &sc.timings.plugin_cache_walk,
         sc.rt.ports.clock.monotonic().saturating_sub(walk_start),
@@ -1839,6 +1880,7 @@ fn scan_one_plugin_target(
                     folder_truncated: facts.folder_truncated,
                     hidden_code: facts.hidden_code,
                     reported_source: false,
+                    missing_skills: Vec::new(),
                     // A plugin cache root is never walked through the
                     // `.skill-studio-disabled/` move-aside directory.
                     in_git_repo: in_git_repo(sc.fs, &sc.rt.scope, &plugin_skill.skill_dir),
@@ -1848,6 +1890,11 @@ fn scan_one_plugin_target(
                     parked_owner_kind: None,
                     copy_status: None,
                 };
+                if !facts.skill_refs.is_empty() {
+                    accum
+                        .skill_refs
+                        .insert(deployment.id.clone(), facts.skill_refs);
+                }
                 insert_deployment(
                     &mut accum.skills,
                     &plugin_skill.name,
@@ -2071,6 +2118,15 @@ fn process_entries(
         cx.ctx.checkpoint()?;
         if req.skills.is_empty() || req.skills.iter().any(|s| s.0 == entry.name) {
             entries.push(resolve_entry(cx, entry));
+        } else {
+            accum
+                .skipped_folders
+                .entry(entry.name.clone())
+                .or_default()
+                .push(RootRef {
+                    scope: cx.target.scope.clone(),
+                    kind: cx.target.kind.clone(),
+                });
         }
     }
     // The first entry of each folder that no earlier root has read.
@@ -2380,6 +2436,7 @@ fn process_entries(
             folder_truncated: facts.folder_truncated,
             hidden_code: facts.hidden_code,
             reported_source: false,
+            missing_skills: Vec::new(),
             in_git_repo,
             studio_disabled,
             source_kind,
@@ -2388,6 +2445,11 @@ fn process_entries(
             copy_status: None,
         };
 
+        if !facts.skill_refs.is_empty() {
+            accum
+                .skill_refs
+                .insert(deployment.id.clone(), facts.skill_refs);
+        }
         insert_deployment(&mut accum.skills, &entry.name, description, deployment);
     }
     Ok(())
@@ -2939,6 +3001,7 @@ fn enumerate_plugin_skills(
     fs: &dyn ScopeFs,
     target: &PluginCacheTarget,
     names: &[SkillName],
+    skipped_folders: &mut HashMap<String, Vec<RootRef>>,
 ) -> Vec<PluginSkillDir> {
     let mut plugin_roots = Vec::new();
     walk_for_plugin_roots(fs, &target.path, PLUGIN_CACHE_MAX_DEPTH, &mut plugin_roots);
@@ -2954,9 +3017,17 @@ fn enumerate_plugin_skills(
             continue;
         };
         for entry in entries {
-            if !matches!(entry.kind, FileKind::Dir)
-                || !(names.is_empty() || names.iter().any(|name| name.0 == entry.name))
-            {
+            if !matches!(entry.kind, FileKind::Dir) {
+                continue;
+            }
+            if !(names.is_empty() || names.iter().any(|name| name.0 == entry.name)) {
+                skipped_folders
+                    .entry(entry.name)
+                    .or_default()
+                    .push(RootRef {
+                        scope: target.scope.clone(),
+                        kind: RootKind::PluginCache(target.harness.clone()),
+                    });
                 continue;
             }
             let skill_dir = skills_dir.join(&entry.name);
@@ -3949,14 +4020,14 @@ fn walk_folder_for_facts(
 /// than a digest over a prefix of `files`, for the same reason
 /// [`walk_folder_for_facts`] never returns a partial `walk` as a success.
 /// Every file's bytes pass through here once, so this is also where the
-/// first script that hides its code is noted, when the caller asks for it.
+/// [`FolderNotes`] are taken, when the caller asks for them.
 fn content_hash_from_walk(
     mut files: Vec<HashableFile>,
     fs: &dyn ScopeFs,
     ctx: &OpContext,
     max_bytes: u64,
     skill_md: &SkillMdBytes,
-    mut hidden_code: Option<&mut Option<String>>,
+    mut notes: Option<&mut FolderNotes<'_>>,
 ) -> Result<String, CoreError> {
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     let mut hasher = Sha256::new();
@@ -3974,10 +4045,8 @@ fn content_hash_from_walk(
             Ok(bytes) => {
                 remaining = remaining.saturating_sub(bytes.len() as u64);
                 hasher.update(&bytes);
-                if let Some(found) = hidden_code.as_deref_mut().filter(|found| found.is_none()) {
-                    if crate::hidden_code::hides_code(&file.rel_path, &bytes) {
-                        *found = Some(file.rel_path.to_string_lossy().into_owned());
-                    }
+                if let Some(notes) = notes.as_deref_mut() {
+                    notes.read(&file.rel_path, &bytes);
                 }
             }
             Err(_) => remaining = 0,
@@ -3989,6 +4058,45 @@ fn content_hash_from_walk(
         write!(hex, "{byte:02x}").ok();
     }
     Ok(hex)
+}
+
+/// What the hash pass notes about a folder's files while it has their bytes.
+struct FolderNotes<'a> {
+    /// The folder's own name, which a path to a sibling folder never uses.
+    folder: &'a str,
+    /// The first script that hides its code.
+    hidden_code: Option<String>,
+    /// The lines that read or run another skill.
+    skill_refs: Vec<crate::skill_links::SkillLink>,
+}
+
+impl FolderNotes<'_> {
+    fn read(&mut self, rel_path: &Path, bytes: &[u8]) {
+        if self.hidden_code.is_none() && crate::hidden_code::hides_code(rel_path, bytes) {
+            self.hidden_code = Some(rel_path.to_string_lossy().into_owned());
+        }
+        let markdown = rel_path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"));
+        if !markdown
+            || rel_path == Path::new("SKILL.md")
+            || bytes.len() as u64 > crate::ops_skill_links::MAX_FILE_BYTES
+        {
+            return;
+        }
+        let skipped = rel_path.iter().any(|part| {
+            let part = part.to_string_lossy();
+            part == "node_modules" || part.starts_with('.')
+        });
+        if !skipped {
+            crate::skill_links::strong_refs(
+                self.folder,
+                &rel_path.to_string_lossy().replace('\\', "/"),
+                bytes,
+                &mut self.skill_refs,
+            );
+        }
+    }
 }
 
 /// Every content fact about a skill folder that [`DeploymentDto`] carries,
@@ -4011,6 +4119,8 @@ struct ContentFacts {
     modified_at: Option<DateTime<Utc>>,
     folder_truncated: bool,
     hidden_code: Option<String>,
+    /// The lines that read or run another skill, for the missing-skill check.
+    skill_refs: Vec<crate::skill_links::SkillLink>,
 }
 
 impl Default for ContentFacts {
@@ -4031,6 +4141,7 @@ impl Default for ContentFacts {
             modified_at: None,
             folder_truncated: false,
             hidden_code: None,
+            skill_refs: Vec::new(),
         }
     }
 }
@@ -4097,7 +4208,20 @@ fn compute_content_facts(
                 file.rel_path == *rel && file.abs_path == *abs && file.len == *len
             });
     let hash_start = clock.monotonic();
-    let mut hidden_code = None;
+    let folder = skill_dir.file_name().map(|name| name.to_string_lossy());
+    let mut notes = FolderNotes {
+        folder: folder.as_deref().unwrap_or_default(),
+        hidden_code: None,
+        skill_refs: Vec::new(),
+    };
+    // `SKILL.md` first: its lines must not lose their place to other files,
+    // and a linked `SKILL.md` is not among the hashed files at all.
+    crate::skill_links::strong_refs(
+        notes.folder,
+        "SKILL.md",
+        skill_md_bytes,
+        &mut notes.skill_refs,
+    );
     let hash_work = (|| -> Result<(String, Fingerprint), CoreError> {
         let content_hash = content_hash_from_walk(
             walk.hashable,
@@ -4105,7 +4229,7 @@ fn compute_content_facts(
             ctx,
             MAX_FOLDER_BYTES,
             &skill_md,
-            Some(&mut hidden_code),
+            Some(&mut notes),
         )?;
         let content_fingerprint = if same_files {
             Fingerprint::parse(&content_hash)?
@@ -4139,7 +4263,8 @@ fn compute_content_facts(
         content_hash,
         modified_at: walk.newest,
         folder_truncated: walk.truncated || skill_md_truncated,
-        hidden_code,
+        hidden_code: notes.hidden_code,
+        skill_refs: notes.skill_refs,
         frontmatter,
     })
 }
@@ -5222,6 +5347,9 @@ fn health_warning_issues(
                 ),
                 ProblemCode::ReportedSource => {
                     (IssueKind::ReportedSource, problem.message.clone())
+                }
+                ProblemCode::NeedsMissingSkill => {
+                    (IssueKind::NeedsMissingSkill, problem.message.clone())
                 }
                 _ => return None,
             };

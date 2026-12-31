@@ -289,7 +289,8 @@ pub(crate) fn problem_message(problem: &HealthProblem) -> String {
         ProblemCode::NoDescription
         | ProblemCode::UnreadableHeader
         | ProblemCode::HeaderWarning
-        | ProblemCode::ReportedSource => {
+        | ProblemCode::ReportedSource
+        | ProblemCode::NeedsMissingSkill => {
             problem.message.clone()
         }
     }
