@@ -924,19 +924,11 @@
       const stacked = matchMedia("(max-width: 760px) and (orientation: portrait)");
       let current = 0;
 
-      const watcher = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            current = slides.indexOf(entry.target);
-            dots.forEach((dot, index) =>
-              dot.setAttribute("aria-current", String(index === current)),
-            );
-          }
-        },
-        { threshold: 0.6 },
-      );
-      slides.forEach((slide) => watcher.observe(slide));
+      const mark = (index) => {
+        if (index < 0) return;
+        current = index;
+        dots.forEach((dot, at) => dot.setAttribute("aria-current", String(at === current)));
+      };
 
       const steps = {
         ArrowRight: 1,
@@ -969,22 +961,25 @@
           const box = slide.getBoundingClientRect();
           return box.top <= innerHeight / 2 && box.bottom > innerHeight / 2;
         });
-      let centered = 0;
       let wasStacked = stacked.matches;
       stacked.addEventListener("change", () => {
         wasStacked = stacked.matches;
-        const target = slides[centered];
-        requestAnimationFrame(() => target?.scrollIntoView({ behavior: "instant" }));
+        const kept = current;
+        requestAnimationFrame(() => {
+          slides[kept].scrollIntoView({ behavior: "instant" });
+          mark(kept);
+        });
       });
       addEventListener(
         "scroll",
         () => {
           if (scrollY !== lastY) direction = Math.sign(scrollY - lastY);
           lastY = scrollY;
-          if (stacked.matches === wasStacked) centered = slideAtCenter();
+          if (stacked.matches === wasStacked) mark(slideAtCenter());
         },
         { passive: true },
       );
+      mark(slideAtCenter());
       addEventListener("scrollend", () => {
         if (stacked.matches) return;
         const position = scrollY / innerHeight;
