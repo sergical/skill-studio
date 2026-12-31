@@ -485,6 +485,186 @@ impl Steps<'_> {
     }
 }
 
+// Import copies the link choices, but the original conversion belongs to
+// the previous history. A new conversion or a later turn-off takes priority.
+fn previous_folder_matches(
+    previous: &dyn HistoryStore,
+    current: &dyn HistoryStore,
+    target: &EventRecord,
+    row: &CopyRow,
+    agent: &AgentId,
+    shared: &Path,
+) -> Result<bool, CoreError> {
+    if target.payload["convert_whole_root"] != row.conversion.is_some() {
+        return Ok(false);
+    }
+    let old = previous.converted_root(&row.root)?;
+    let active = current.converted_root(&row.root)?;
+    match (old, active) {
+        (None, None) => Ok(row.conversion.is_none()),
+        (Some(old), Some(active)) => Ok(old.harness == agent.as_str()
+            && active.harness == old.harness
+            && old.shared_root == shared
+            && active.shared_root == shared
+            && active.created_by.is_none()
+            && row
+                .conversion
+                .as_ref()
+                .is_none_or(|id| old.created_by.as_ref() == Some(&id.0))
+            && !previous
+                .converted_skills_off(&row.root)?
+                .contains(&target.skill.0)
+            && !current
+                .converted_skills_off(&row.root)?
+                .contains(&target.skill.0)),
+        _ => Ok(false),
+    }
+}
+
+/// A previous history is not authoritative about the live installation.
+/// Bind its link, copy and ownership entry to the same global skill before
+/// allowing ordinary copy Undo to replace anything.
+pub(crate) fn previous_copy_matches(
+    rt: &Runtime,
+    previous: &dyn HistoryStore,
+    current: &dyn HistoryStore,
+    target: &EventRecord,
+    retry: Option<&EventRecord>,
+) -> Result<bool, CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    let home = &rt.scope.home.lexical;
+    let row = CopyRow::read(target)?;
+    let (Some(agent), Some(record), Some(print)) =
+        (&target.harness, &row.copy_record, &row.staged_print)
+    else {
+        return Ok(false);
+    };
+    check_root(fs, &row)?;
+    let shared = home.join(crate::identity::UNIVERSAL_ROOT_RELATIVE);
+    let source = shared.join(&target.skill.0);
+    let literal = row.link_target()?;
+    let slot = crate::ops::harness_slot(agent);
+    let registry = crate::ops_install::registry_path(home);
+    if target.scope.as_deref() != Some("global")
+        || target.project_path.is_some()
+        || target.backup_dir.is_some()
+        || row.real_root.as_ref() != Some(&row.root)
+        || row.path == source
+        || target.payload["source"] != json!(source)
+        || fs.canonicalize(&source).as_ref().ok() != Some(&source)
+        || !fs
+            .symlink_metadata(&source.join("SKILL.md"))
+            .is_ok_and(|m| m.kind == FileKind::File)
+        || (literal != source
+            && literal != crate::ops_materialize::relative_link_target(fs, &row.root, &source))
+        || target.inverse.as_ref()
+            != Some(&json!({
+                "op": "recreate_symlink", "link": row.path, "target": literal,
+                "pre_fingerprint": crate::events::link_fingerprint(literal).bare_hex(),
+                "post_fingerprint": print,
+            }))
+        || row.copy_id
+            != crate::ops_install::copy_deployment_id(
+                &RootScope::Global,
+                &target.skill,
+                &row.path,
+                SkillDestination::PerHarness,
+                &slot,
+            )
+        || record["deployment_id"] != row.copy_id
+        || record["path"] != json!(row.path)
+        || record["name"] != target.skill.0
+        || record["slot"] != slot
+        || record["scope"] != "global"
+        || record["destination"] != "per_harness"
+        || !record["project_path"].is_null()
+        || record["disabled"] != false
+        || record["content_hash"]
+            .as_str()
+            .is_none_or(|hash| crate::identity::Fingerprint::parse(hash).is_err())
+        || !previous_folder_matches(previous, current, target, &row, agent, &shared)?
+        || fs.canonicalize(&registry).as_ref().ok() != Some(&registry)
+        || fingerprint(fs, &source)? != *print
+    {
+        return Ok(false);
+    }
+    let registry = read_registry_document(fs, home)?;
+    let Some(entries) = copies(&registry) else {
+        return Ok(false);
+    };
+    if entries
+        .iter()
+        .any(|(id, other)| id != &row.copy_id && other["path"] == record["path"])
+    {
+        return Ok(false);
+    }
+    let owner = entries.get(&row.copy_id);
+    let intact = |path: &Path| {
+        fs.symlink_metadata(path)
+            .is_ok_and(|m| m.kind == FileKind::Dir)
+            && fingerprint(fs, path).is_ok_and(|hash| hash == *print)
+    };
+    let Some(attempt) = retry else {
+        return Ok(target.reverted_by.is_none() && owner == Some(record) && intact(&row.path));
+    };
+    // The writer drops ownership, stages the link, moves the copy aside,
+    // then publishes the link. Only resume a state those steps can leave.
+    let (staged, aside) = undo_paths(&row, &attempt.id);
+    if attempt.id.0.contains('/')
+        || attempt.skill != target.skill
+        || attempt.harness != target.harness
+        || attempt.scope != target.scope
+        || attempt.project_path.is_some()
+        || attempt.backup_dir.is_some()
+        || attempt.inverse.is_some()
+        || attempt.payload != undo_payload(target, &row, &staged)
+        || target
+            .reverted_by
+            .as_ref()
+            .is_some_and(|by| by != &attempt.id)
+    {
+        return Ok(false);
+    }
+    let staged_link = link_matches(fs, &staged, literal);
+    let unstaged = is_absent(fs, &staged);
+    if intact(&row.path) {
+        return Ok(is_absent(fs, &aside)
+            && match owner {
+                Some(live) => live == record && unstaged,
+                None => staged_link || unstaged,
+            });
+    }
+    if owner.is_some() {
+        return Ok(false);
+    }
+    if is_absent(fs, &row.path) {
+        return Ok(staged_link && intact(&aside));
+    }
+    Ok(unstaged
+        && link_matches(fs, &row.path, literal)
+        && (is_absent(fs, &aside) || intact(&aside)))
+}
+
+fn undo_paths(row: &CopyRow, id: &EventId) -> (PathBuf, PathBuf) {
+    (
+        row.root.join(format!("{RESTORE_LINK_PREFIX}{}", id.0)),
+        row.root.join(format!("{UNDONE_PREFIX}{}", id.0)),
+    )
+}
+
+fn undo_payload(target: &EventRecord, row: &CopyRow, staged: &Path) -> Value {
+    let mut payload = json!({
+        "target_event": target.id.0,
+        "copy_deployment_id": row.copy_id,
+        "copy_record": row.copy_record,
+        "staged_restore_link": staged,
+    });
+    for key in UNDO_KEYS {
+        payload[key] = target.payload[key].clone();
+    }
+    payload
+}
+
 fn undo(
     rt: &Runtime,
     guard: &ExclusiveGuard,
@@ -517,19 +697,7 @@ fn undo(
     }
     check_shared(fs, &row)?;
     let restore_id = rt.ports.ids.next_event_id();
-    let staged_link = row
-        .root
-        .join(format!("{RESTORE_LINK_PREFIX}{}", restore_id.0));
-    let aside = row.root.join(format!("{UNDONE_PREFIX}{}", restore_id.0));
-    let mut payload = json!({
-        "target_event": target.id.0,
-        "copy_deployment_id": row.copy_id,
-        "copy_record": row.copy_record,
-        "staged_restore_link": staged_link,
-    });
-    for key in UNDO_KEYS {
-        payload[key] = target.payload[key].clone();
-    }
+    let (staged_link, aside) = undo_paths(&row, &restore_id);
     store.record(
         guard,
         &restore_id,
@@ -539,7 +707,7 @@ fn undo(
             harness: target.harness.clone(),
             scope: target.scope.clone(),
             project_path: target.project_path.clone(),
-            payload,
+            payload: undo_payload(target, &row, &staged_link),
             inverse: None,
             backup_dir: None,
         },
@@ -750,7 +918,7 @@ fn claim_copy(
 /// Resumes an Undo of a copy. The Undo holds its claim while it runs and
 /// gives it back when the files cannot be accounted for, so the copy is
 /// never shown as undone when no Undo finished.
-fn recover_undo(
+pub(crate) fn recover_undo(
     rt: &Runtime,
     guard: &ExclusiveGuard,
     store: &mut dyn HistoryStore,
@@ -793,18 +961,14 @@ fn resume_undo(
     let home = &rt.scope.home.lexical;
     let row = CopyRow::read(target)?;
     check_root(fs, &row)?;
-    let staged_link = payload_path(restore, "staged_restore_link")?;
-    if staged_link
-        != row
-            .root
-            .join(format!("{RESTORE_LINK_PREFIX}{}", restore.id.0))
+    let (staged_link, aside) = undo_paths(&row, &restore.id);
+    if staged_link != payload_path(restore, "staged_restore_link")?
         || UNDO_KEYS
             .iter()
             .any(|key| restore.payload[key] != target.payload[key])
     {
         return Err(ambiguous("does not match the copy it undoes"));
     }
-    let aside = row.root.join(format!("{UNDONE_PREFIX}{}", restore.id.0));
     let link_target = row.link_target()?;
     let expected = target
         .inverse

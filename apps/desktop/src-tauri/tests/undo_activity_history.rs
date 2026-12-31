@@ -1443,6 +1443,27 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     );
     apply(&events[0].id);
     assert_eq!(read(), choices("off"));
+
+    // The old desktop saved the link and ownership entry on the copy
+    // event itself. Undo puts the link back and releases just this copy.
+    let name = "older-independent";
+    parkable_skill(&home, name);
+    let link = home.join(CLAUDE_ROOT_RELATIVE).join(name);
+    let target = std::fs::read_link(&link).unwrap();
+    let made =
+        record_legacy_independent_copy(&previous, &home, &link, name, "Claude Code", "claude-code")
+            .unwrap();
+    let registry = home.join(".agents/skill-studio.json");
+    let copies = || {
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&registry).unwrap()).unwrap();
+        doc["copies"].as_object().unwrap().clone()
+    };
+    let mut expected = copies();
+    expected.retain(|_, record| record["name"] != name);
+    restore(&made);
+    assert_eq!(std::fs::read_link(link).unwrap(), target);
+    assert_eq!(copies(), expected);
 }
 
 /// A malformed-frontmatter fixture: an unquoted `: ` in `description` is the
