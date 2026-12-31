@@ -1,187 +1,6 @@
 [
   {
     "inputSchema": {
-      "properties": {
-        "allow_reported_source": {
-          "default": false,
-          "description": "Installs from a source reported for malware. Set only after the\nperson saw the `reported_source` error and asked to install anyway.",
-          "type": "boolean"
-        },
-        "destination": {
-          "default": "universal",
-          "description": "`Universal` is the `skills` CLI's pick above. `PerHarness` (`Copy`\nonly) gives every chosen harness a real folder in its own skills\nfolder, Codex, `OpenCode`, and Cursor included, and writes no shared\ncopy; `link_mode` is ignored.",
-          "oneOf": [
-            {
-              "const": "universal",
-              "description": "The shared root.",
-              "type": "string"
-            },
-            {
-              "const": "per_harness",
-              "description": "A harness's own root.",
-              "type": "string"
-            }
-          ]
-        },
-        "files": {
-          "default": [],
-          "description": "`Copy` only: the folder's files, staged then swapped into place.",
-          "items": {
-            "properties": {
-              "contents": {
-                "description": "The file's bytes.",
-                "items": {
-                  "format": "uint8",
-                  "maximum": 255,
-                  "minimum": 0,
-                  "type": "integer"
-                },
-                "type": "array"
-              },
-              "mode": {
-                "description": "The `0o777` permission bits the source file had, so a copied\n`scripts/run.sh` stays executable. `None` gives the process default;\nignored off Unix.",
-                "format": "uint32",
-                "minimum": 0,
-                "type": [
-                  "integer",
-                  "null"
-                ]
-              },
-              "relative_path": {
-                "description": "Path relative to the skill folder's own root.",
-                "type": "string"
-              }
-            },
-            "required": [
-              "relative_path",
-              "contents"
-            ],
-            "type": "object"
-          },
-          "type": "array"
-        },
-        "harnesses": {
-          "default": [],
-          "description": "The harness set to install for, as the `skills` CLI's `--agent` list:\nharness ids plus the pseudo id `universal` for the shared\n`.agents/skills` folder alone. Empty means `universal` only. Codex,\n`OpenCode`, Cursor, and `universal` read the shared folder; Claude\nCode, pi, and Grok Build get their own folder (see `link_mode`).",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "link_mode": {
-          "default": "link",
-          "description": "How each chosen harness with its own folder receives the skill. See\n[`InstallLinkMode`].",
-          "oneOf": [
-            {
-              "const": "link",
-              "description": "One real folder at `<scope>/.agents/skills/<name>`, and a relative\nsymlink to it in each other chosen harness folder.",
-              "type": "string"
-            },
-            {
-              "const": "copy",
-              "description": "One real folder in each chosen harness folder. The shared folder\ngets one only when a harness that reads it is chosen.",
-              "type": "string"
-            }
-          ]
-        },
-        "method": {
-          "description": "Which method writes the bytes.",
-          "oneOf": [
-            {
-              "const": "copy",
-              "description": "Fetches or copies bytes and stages/swaps them into place directly -\nno external CLI.",
-              "type": "string"
-            },
-            {
-              "const": "dotagents",
-              "description": "`npx -y @sentry/dotagents add <source>`.",
-              "type": "string"
-            },
-            {
-              "const": "skills_sh",
-              "description": "`npx -y skills add <source>`.",
-              "type": "string"
-            }
-          ]
-        },
-        "save_as_preference": {
-          "default": true,
-          "description": "Saves this call's method and harnesses as the preference\n`install_preferences` returns for the next install. Defaults to\n`true` so a caller opts out, not in.",
-          "type": "boolean"
-        },
-        "scope": {
-          "description": "`Global` installs under the scope home; `Project` installs under one\nproject.",
-          "oneOf": [
-            {
-              "description": "Under the scope home.",
-              "properties": {
-                "scope": {
-                  "const": "global",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "scope"
-              ],
-              "type": "object"
-            },
-            {
-              "description": "Under one tracked project.",
-              "properties": {
-                "project": {
-                  "description": "Absolute path of a tracked project directory.\n\nInvariant: the path is canonical inside a [`crate::scope::NormalizedScope`].\nWire values are the lexical path the caller gave.",
-                  "type": "string",
-                  "x-untrusted": true
-                },
-                "scope": {
-                  "const": "project",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "scope",
-                "project"
-              ],
-              "type": "object"
-            }
-          ]
-        },
-        "skill": {
-          "description": "The folder name the skill will be installed under, both at\n`.agents/skills/<name>` and, for `Dotagents`/`SkillsSh`, the name the\nCLI is expected to create.",
-          "type": "string",
-          "x-untrusted": true
-        },
-        "source": {
-          "description": "Installer source or Copy origin. Omit for inline files.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "trust_confirmed": {
-          "default": false,
-          "description": "Confirms the trust prompt for `trust_identity`. A first call with\nthis `false` against an untrusted identity returns\n[`InstallOutcome::NeedsTrust`] instead of writing.",
-          "type": "boolean"
-        },
-        "trust_identity": {
-          "description": "The source's normalized repository identity, for the trust check\n(`None` for a source the policy never gates, like a local path).",
-          "type": [
-            "string",
-            "null"
-          ]
-        }
-      },
-      "required": [
-        "skill",
-        "method",
-        "scope"
-      ],
-      "type": "object"
-    },
-    "name": "add"
-  },
-  {
-    "inputSchema": {
       "additionalProperties": false,
       "properties": {
         "cursor": {
@@ -624,6 +443,202 @@
       "type": "object"
     },
     "name": "history"
+  },
+  {
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "default": [],
+          "description": "Agent IDs. Empty means shared only.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "allow_reported_source": {
+          "default": false,
+          "description": "Only after the person accepts the malware warning.",
+          "type": "boolean"
+        },
+        "destination": {
+          "default": "universal",
+          "description": "`per_harness` needs copy.",
+          "oneOf": [
+            {
+              "const": "universal",
+              "description": "The shared root.",
+              "type": "string"
+            },
+            {
+              "const": "per_harness",
+              "description": "A harness's own root.",
+              "type": "string"
+            }
+          ]
+        },
+        "detail": {
+          "default": "default",
+          "description": "Full shows more paths.",
+          "oneOf": [
+            {
+              "const": "default",
+              "description": "The fields the next decision needs, up to 4 KB.",
+              "type": "string"
+            },
+            {
+              "const": "full",
+              "description": "Every field, up to 32 KB.",
+              "type": "string"
+            }
+          ]
+        },
+        "dry_run": {
+          "default": false,
+          "description": "Preview only.",
+          "type": "boolean"
+        },
+        "files": {
+          "default": [],
+          "items": {
+            "properties": {
+              "contents": {
+                "description": "The file's bytes.",
+                "items": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              "mode": {
+                "description": "The `0o777` permission bits the source file had, so a copied\n`scripts/run.sh` stays executable. `None` gives the process default;\nignored off Unix.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "relative_path": {
+                "description": "Path relative to the skill folder's own root.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "relative_path",
+              "contents"
+            ],
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "link_mode": {
+          "default": "link",
+          "oneOf": [
+            {
+              "const": "link",
+              "description": "One real folder at `<scope>/.agents/skills/<name>`, and a relative\nsymlink to it in each other chosen harness folder.",
+              "type": "string"
+            },
+            {
+              "const": "copy",
+              "description": "One real folder in each chosen harness folder. The shared folder\ngets one only when a harness that reads it is chosen.",
+              "type": "string"
+            }
+          ]
+        },
+        "method": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "const": "copy",
+                  "description": "Fetches or copies bytes and stages/swaps them into place directly -\nno external CLI.",
+                  "type": "string"
+                },
+                {
+                  "const": "dotagents",
+                  "description": "`npx -y @sentry/dotagents add <source>`.",
+                  "type": "string"
+                },
+                {
+                  "const": "skills_sh",
+                  "description": "`npx -y skills add <source>`.",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pack": {
+          "description": "Git owner/repo or URL instead of skill and source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_path": {
+          "description": "Omit for home. Repeat for Undo and Redo.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref_pin": {
+          "description": "Pack branch, tag or commit.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "save_as_preference": {
+          "description": "Save method and agents. Defaults on for single skills.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "skill": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "skills": {
+          "default": [],
+          "description": "Pack subset. Omit for all missing skills.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "trust_confirmed": {
+          "default": false,
+          "description": "Only after the person confirms the source.",
+          "type": "boolean"
+        },
+        "trust_identity": {
+          "description": "Optional trust check. Dotagents always checks its source.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "name": "install"
   },
   {
     "inputSchema": {
@@ -1201,56 +1216,6 @@
       "type": "object"
     },
     "name": "overview"
-  },
-  {
-    "inputSchema": {
-      "properties": {
-        "dry_run": {
-          "default": false,
-          "description": "Return the plan and change nothing.",
-          "type": "boolean"
-        },
-        "harnesses": {
-          "default": [],
-          "description": "Agents to link, in the `skills` CLI's `--agent` spelling. Every skill\nalso gets the shared `.agents/skills` copy that update and remove use.\nEmpty: the shared copy only.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "project_path": {
-          "description": "Install into this tracked project. Absent: the home.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "ref_pin": {
-          "description": "Branch, tag, or commit to pin the pack to.",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "skills": {
-          "default": [],
-          "description": "Skills to install. Empty: every skill of the pack that is not\ninstalled yet, which needs git access to list them.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "source": {
-          "description": "Git source as `npx skills add` takes it: `owner/repo` or a git URL.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "source"
-      ],
-      "type": "object"
-    },
-    "name": "pack_add"
   },
   {
     "inputSchema": {

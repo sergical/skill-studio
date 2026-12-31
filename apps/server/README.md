@@ -70,7 +70,7 @@ The app, the CLI and the MCP server build the same file in
 ([`reported_sources.rs`](../../crates/skill-studio-core/src/reported_sources.rs)).
 An install that names a listed source installs nothing and says why, until the
 person allows it (`add --allow-reported-source`, or `allow_reported_source` on
-the MCP `add` tool). That check uses no network, so a new entry reaches them
+the MCP `install` tool). That check uses no network, so a new entry reaches them
 with the next release. A skill that is already installed from a listed source
 gets a warning (`diagnose` in the CLI and MCP, Warnings in the app), and an
 update leaves it as it is: `update <name>` gives the same error, `update --all`

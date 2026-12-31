@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
+- MCP `install` replaces `add` and `pack_add`. Preview one skill or a pack with `dry_run: true` to see the folders and agents that will read them. One `undo` handle reverses the whole install. The old calls remain available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `remove` now takes copy refs from `skill` in `skills` instead of a single `deployment_id`. To remove by name, include `where`. Preview affected files with `dry_run: true` and pass the result of a real removal to `undo` as `{"handle":"<undo>"}`.
 - MCP uses `set_review` to set or clear a review date. Pass `skills` as a list and `date` as `"YYYY-MM-DD"` or `"none"` to clear it. Scripts that still call `review_set` or `review_clear` need `SKILL_STUDIO_MCP_DEV_TOOLS=1` when starting the server.
 - Removing a pack is quicker: it runs `npx skills` once for all its skills instead of once per skill. One `skill-studio undo` brings the whole pack back.

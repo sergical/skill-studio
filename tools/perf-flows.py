@@ -1,4 +1,4 @@
-"""Cleanup-flow costs: remove, turn off for one agent, split, fix, set
+"""Pack install and update, then cleanup costs: remove, turn off for one agent, split, fix, set
 invocation and park, each with its undo, through the built CLI and `skill-studio mcp`,
 with the real `npx skills` and a local pack in a temporary home.
 
@@ -65,7 +65,7 @@ NO_NPX_STEPS = {"cli.park", "cli.unpark", "mcp.park", "mcp.unpark", "mcp.undo",
                 "mcp.turn_off_confirm", "mcp.turn_off_restore", "mcp.turn_on", "mcp.set_mode",
                 "mcp.set_mode_undo", "mcp.split", "mcp.split_restore", "mcp.fix", "mcp.fix_undo",
                 "mcp.set_review", "mcp.set_review_undo", "mcp.remove_lookup", "mcp.remove_preview",
-                "mcp.remove_restore"}
+                "mcp.remove_restore", "mcp.pack_preview"}
 TIMESTAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)")
 
 
@@ -191,8 +191,7 @@ class Mcp:
 
 
 class Run:
-    """One temporary home: filler skills, the pack added and tracked, and an
-    `npx` wrapper that logs each call."""
+    """One temporary home with filler skills and a wrapper that logs each npx call."""
 
     def __init__(self, cli, root, index, names, source, env, log, now):
         self.binary, self.env, self.log, self.names = cli, env, log, names
@@ -200,10 +199,30 @@ class Run:
         self.home.mkdir()
         self.skills = make_home(self.home, now) + len(names)
         pw.warm_cache(self.home, root / "warm-template", env)
-        self.cli_json(["pack", "add", source, *[f for n in names for f in ("--skill", n)]])
-        pw.write_lock_rows(self.home, names, source, pw.skills_folder_hashes(self.home, names))
         self.normalise = Normaliser(self.home, source)
         self.samples = {}
+
+    def prepare_cleanup(self, source):
+        self.cli_json(["pack", "add", source, *[f for n in self.names for f in ("--skill", n)]])
+        pw.write_lock_rows(self.home, self.names, source, pw.skills_folder_hashes(self.home, self.names))
+
+    def mcp_packs(self, server, root, source, revision, tools):
+        tool, key = ("install", "pack") if "install" in tools else ("pack_add", "source")
+        args = {key: source, "skills": self.names}
+        preview = self.mcp(server, "pack_preview", tool, {**args, "dry_run": True})
+        folders = [self.home / ".agents/skills" / name for name in self.names]
+        planned = preview.get("changed", preview.get("data", {}).get("steps", []))
+        if (sorted(row["skill"] for row in planned) != sorted(self.names)
+                or any(folder.exists() for folder in folders)
+                or self.samples["mcp.pack_preview"]["journal_events"]):
+            sys.exit(f"pack preview did not plan every skill without writing: {preview}")
+        self.mcp(server, "pack_install", tool, args)
+        pw.write_lock_rows(self.home, self.names, source, pw.skills_folder_hashes(self.home, self.names))
+        pw.bump_pack(root, self.names, revision)
+        self.mcp(server, "pack_update", "update", {"pack": source})
+        for folder in folders:
+            if f"Revision {revision}." not in (folder / "SKILL.md").read_text():
+                sys.exit(f"pack update did not install revision {revision} in {folder}")
 
     def cli_json(self, args):
         done = subprocess.run([str(self.binary), *args, "--home", str(self.home), "--json"],
@@ -469,13 +488,21 @@ def measure(cli, runs):
         try:
             for index in range(runs):
                 run = Run(cli, root, index, names, source, env, log, now)
+                run.prepare_cleanup(source)
                 run.cli_steps()
                 mcp = Mcp(cli, {**env, "HOME": str(run.home), "SKILL_STUDIO_HOME": str(run.home)})
                 try:
                     run.mcp_steps(mcp)
                 finally:
                     mcp.close()
-                samples.append(run.samples)
+                # A fresh home keeps the cleanup flows' files and history unchanged.
+                pack = Run(cli, root, index + runs, names, source, env, log, now)
+                mcp = Mcp(cli, {**env, "HOME": str(pack.home), "SKILL_STUDIO_HOME": str(pack.home)})
+                try:
+                    pack.mcp_packs(mcp, root, source, index + 1, run.tool_names)
+                finally:
+                    mcp.close()
+                samples.append({**run.samples, **pack.samples})
                 home_skills = run.skills
                 print(f"run {index + 1}/{runs} done", file=sys.stderr, flush=True)
         finally:

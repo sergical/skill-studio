@@ -159,6 +159,12 @@ session: bulk Park of 100 skills 3.3 s and 0.7 s, bulk Turn on 3.7 s and
 
 ## Cleanup flows
 
+The runner also measures MCP pack preview, install and update in a separate
+fresh home. It requests eight skills, checks the preview left no folders
+or history, installs them and checks each updated file against a new Git
+revision. It uses `install` when available and `pack_add` on older builds.
+It supplies the local Git lock entries as in the write jobs above.
+
 `tools/perf-flows.py` measures what each CLI and MCP cleanup flow costs:
 the reads an agent starts a tidy-up with (`library`, `diagnose`, and
 `diagnose` with `limit 0` and `count_by kind`), Remove, Turn off for one

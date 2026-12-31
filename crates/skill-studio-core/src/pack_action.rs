@@ -51,6 +51,32 @@ pub struct PackAddRequest {
     pub dry_run: bool,
 }
 
+impl PackAddRequest {
+    pub(crate) fn install_request(&self, step: &PackStep) -> InstallRequest {
+        let harnesses: Vec<AgentId> = std::iter::once(AgentId::from(UNIVERSAL_TARGET))
+            .chain(self.harnesses.iter().cloned())
+            .collect();
+        let source = match &self.ref_pin {
+            Some(git_ref) => format!("{}#{git_ref}", self.source),
+            None => self.source.clone(),
+        };
+        InstallRequest {
+            skill: SkillName(step.skill.clone()),
+            method: InstallMethod::SkillsSh,
+            scope: step.scope.clone(),
+            harnesses,
+            link_mode: InstallLinkMode::Link,
+            destination: SkillDestination::Universal,
+            files: Vec::new(),
+            source: Some(source),
+            trust_identity: None,
+            trust_confirmed: false,
+            allow_reported_source: false,
+            save_as_preference: false,
+        }
+    }
+}
+
 /// Input for `pack_update`. Give `source`, `skills` or both, or `all` alone.
 #[derive(Debug, Default, Deserialize, Serialize, JsonSchema)]
 pub struct PackUpdateRequest {
@@ -202,6 +228,12 @@ pub struct PackActionReport {
     /// moves, also in `summary`. Empty when it moves none.
     #[serde(skip)]
     pub moved_pins: String,
+    /// The revision seen when listing the pack to install.
+    #[serde(skip)]
+    pub(crate) revision: Option<String>,
+    /// What the pack ships separately from its skills.
+    #[serde(skip)]
+    pub(crate) subagents_note: Option<String>,
     /// One line for a person or agent.
     pub summary: String,
 }
@@ -266,6 +298,16 @@ pub fn pack_add(
     req: &PackAddRequest,
     remote: Option<&dyn PackRemote>,
 ) -> Result<PackActionReport, CoreError> {
+    pack_add_with_limit(rt, ctx, req, remote, false)
+}
+
+pub(crate) fn pack_add_with_limit(
+    rt: &Runtime,
+    ctx: &OpContext,
+    req: &PackAddRequest,
+    remote: Option<&dyn PackRemote>,
+    bounded: bool,
+) -> Result<PackActionReport, CoreError> {
     rt.run(Operation::PackAdd, ctx, || {
         crate::reported_sources::refuse_reported(Some(&req.source), false)?;
         crate::ops_install_cli::refuse_pack_page(&req.source)?;
@@ -274,8 +316,18 @@ pub fn pack_add(
             None => RootScope::Global,
         };
         crate::install_tools::require_skills_cli(rt, crate::install_tools::add_cwd(&scope))?;
+        let mut revision = None;
         let (names, subagents) = if req.skills.is_empty() {
-            upstream_skills(req, remote, ctx)?
+            let upstream = upstream_skills(req, remote, ctx)?;
+            revision = Some(upstream.commit);
+            (
+                upstream
+                    .skills
+                    .into_iter()
+                    .map(|skill| skill.name)
+                    .collect::<BTreeSet<_>>(),
+                upstream.subagents,
+            )
         } else {
             (req.skills.iter().cloned().collect(), Vec::new())
         };
@@ -301,18 +353,25 @@ pub fn pack_add(
                 }
             })
             .collect();
-        let harnesses: Vec<AgentId> = std::iter::once(AgentId::from(UNIVERSAL_TARGET))
-            .chain(req.harnesses.iter().cloned())
-            .collect();
-        let source = match &req.ref_pin {
-            Some(git_ref) => format!("{}#{git_ref}", req.source),
-            None => req.source.clone(),
-        };
         if !req.dry_run {
-            install_planned(rt, ctx, &mut steps, &harnesses, &source);
+            if bounded {
+                let missing = steps
+                    .iter()
+                    .filter(|s| s.state == PackStepState::Planned)
+                    .count();
+                crate::ops::check_batch_size(missing).map_err(|mut error| {
+                    error.message.push_str(
+                        " Preview with dry_run to get names, then pass a subset in skills.",
+                    );
+                    error
+                })?;
+            }
+            install_planned(rt, ctx, &mut steps, req);
         }
         let mut report = action_report(req.dry_run, PackStepAction::Install, steps);
-        if let Some(note) = pack::subagents_note(&subagents) {
+        report.revision = revision;
+        report.subagents_note = pack::subagents_note(&subagents);
+        if let Some(note) = &report.subagents_note {
             report.summary = format!("{} The pack {note}.", report.summary);
         }
         Ok(report)
@@ -1516,7 +1575,7 @@ fn upstream_skills(
     req: &PackAddRequest,
     remote: Option<&dyn PackRemote>,
     ctx: &OpContext,
-) -> Result<(BTreeSet<String>, Vec<String>), CoreError> {
+) -> Result<pack::RemotePack, CoreError> {
     let remote = remote.ok_or_else(|| {
         CoreError::new(
             ErrorCode::Unsupported,
@@ -1545,12 +1604,7 @@ fn upstream_skills(
             format!("{} has no SKILL.md at {}", req.source, upstream.commit),
         ));
     }
-    let names = upstream
-        .skills
-        .into_iter()
-        .map(|skill| skill.name)
-        .collect();
-    Ok((names, upstream.subagents))
+    Ok(upstream)
 }
 
 fn removable(inventory: &Inventory, skill: &PackSkill) -> Option<DeploymentId> {
@@ -1631,13 +1685,7 @@ fn run_each(
 /// Installs every planned step through [`crate::ops::install_batch`], so the
 /// pack's source is fetched once per scope (#687). Each skill still gets its
 /// own journal event.
-fn install_planned(
-    rt: &Runtime,
-    ctx: &OpContext,
-    steps: &mut [PackStep],
-    harnesses: &[AgentId],
-    source: &str,
-) {
+fn install_planned(rt: &Runtime, ctx: &OpContext, steps: &mut [PackStep], req: &PackAddRequest) {
     if let Err(err) = ctx.checkpoint() {
         for step in steps.iter_mut() {
             if step.state == PackStepState::Planned {
@@ -1651,20 +1699,7 @@ fn install_planned(
         .collect();
     let requests: Vec<InstallRequest> = planned
         .iter()
-        .map(|&i| InstallRequest {
-            skill: SkillName(steps[i].skill.clone()),
-            method: InstallMethod::SkillsSh,
-            scope: steps[i].scope.clone(),
-            harnesses: harnesses.to_vec(),
-            link_mode: InstallLinkMode::Link,
-            destination: SkillDestination::Universal,
-            files: Vec::new(),
-            source: Some(source.to_string()),
-            trust_identity: None,
-            trust_confirmed: false,
-            allow_reported_source: false,
-            save_as_preference: false,
-        })
+        .map(|&i| req.install_request(&steps[i]))
         .collect();
     let outcomes = crate::ops::install_batch(rt, ctx, &requests);
     for (&i, outcome) in planned.iter().zip(outcomes) {
@@ -1810,6 +1845,8 @@ pub(crate) fn action_report(
         up_to_date: 0,
         others_refreshed: 0,
         moved_pins: String::new(),
+        revision: None,
+        subagents_note: None,
         summary,
     }
 }
