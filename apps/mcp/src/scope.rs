@@ -47,14 +47,11 @@ pub fn resolve() -> (RuntimeScope, PathBuf) {
     let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/"));
     let data_root = data_root();
     let history_root = data_root.join("history");
-    let codex_home = skill_studio_host::codex_home(&home);
-    let mut scope = skill_studio_host::resolve_agent_homes(
-        RuntimeScope::live(home.clone(), history_root).with_codex_home(codex_home),
-    );
+    let mut scope =
+        skill_studio_host::resolve_agent_homes(RuntimeScope::live(home.clone(), history_root));
     if !projects.is_empty() {
         scope.projects = ProjectSelection::Explicit { paths: projects };
     }
-    scope.opencode_config_root = Some(skill_studio_host::opencode_config_dir(&home));
     scope.data_root = Some(data_root.clone());
     let lease_root = data_root.join("leases");
     (scope, lease_root)

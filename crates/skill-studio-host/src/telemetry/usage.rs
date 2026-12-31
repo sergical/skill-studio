@@ -151,16 +151,9 @@ fn has_cursor_cli(home: &Path) -> bool {
 /// Where a path of an agent is on this Mac. Each agent has an environment
 /// variable that moves its folder, such as `CODEX_HOME`.
 fn agent_folder(home: &Path, relative: &str) -> PathBuf {
-    let path = Path::new(relative);
-    let under = |prefix| path.strip_prefix(prefix).ok();
-    if let Some(rest) = under(".codex") {
-        crate::discovery::codex_home(home).join(rest)
-    } else if let Some(rest) = under(".config/opencode") {
-        crate::discovery::opencode_config_dir(home).join(rest)
-    } else if let Some(rest) = under(".local/share/opencode") {
-        crate::opencode_db::opencode_data_dir(home).join(rest)
-    } else {
-        crate::discovery::agent_path(home, relative)
+    match Path::new(relative).strip_prefix(".local/share/opencode") {
+        Ok(rest) => crate::opencode_db::opencode_data_dir(home).join(rest),
+        Err(_) => crate::discovery::agent_path(home, relative),
     }
 }
 
