@@ -771,7 +771,17 @@ case " $* " in
     : > agents.lock
     rm -r skills/editable
     ;;
-  *" add "*) touch "$HOME/reinstalled"; cp "$HOME/saved-lock" agents.lock; case " $* " in *" --ref "*) grep -v "^ref = " "$HOME/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;; *) cp "$HOME/saved-manifest" agents.toml ;; esac; mkdir -p skills/editable; cp -R "$HOME/upstream/skills/editable/." skills/editable/ ;;
+  *" add "*)
+    fixture="${SKILL_STUDIO_TOOL_HOME:-$HOME}"
+    touch "$fixture/reinstalled"
+    cp "$fixture/saved-lock" agents.lock
+    case " $* " in
+      *" --ref "*) grep -v "^ref = " "$fixture/saved-manifest" > agents.toml; echo "ref = \"$ref\"" >> agents.toml ;;
+      *) cp "$fixture/saved-manifest" agents.toml ;;
+    esac
+    mkdir -p skills/editable
+    cp -R "$fixture/upstream/skills/editable/." skills/editable/
+    ;;
   *) exit 1 ;;
 esac
 "#;

@@ -104,6 +104,29 @@ impl ProcessSpawner for FakeNpxSpawner {
             format!("---\nname: {skill}\ndescription: installed by a fake CLI\n---\nBody.\n"),
         )
         .unwrap();
+        if spec.args.iter().any(|a| a == "@sentry/dotagents") {
+            let source = &spec.args[spec.args.iter().position(|a| a == "add").unwrap() + 1];
+            let agents = cwd.join(".agents");
+            let manifest = agents.join("agents.toml");
+            if std::fs::read_to_string(&manifest)
+                .unwrap_or_default()
+                .contains("name = \"*\"")
+            {
+                let other = agents.join("skills/handwritten");
+                std::fs::create_dir_all(&other).unwrap();
+                std::fs::write(other.join("SKILL.md"), "From the wildcard source").unwrap();
+            }
+            std::fs::write(
+                manifest,
+                format!("[[skills]]\nname = {skill:?}\nsource = {source:?}\n"),
+            )
+            .unwrap();
+            std::fs::write(
+                agents.join("agents.lock"),
+                format!("[skills.{skill}]\nsource = {source:?}\nresolved_commit = \"abc\"\n"),
+            )
+            .unwrap();
+        }
         let has_claude_code_agent = spec
             .args
             .windows(2)
@@ -279,6 +302,48 @@ fn install_confirmed_dotagents_source_records_trust_and_installs_or_names_the_mi
     );
 
     std::fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn adding_one_dotagents_skill_keeps_my_handwritten_skill_and_undo_keeps_later_additions() {
+    let home = tempfile::tempdir().unwrap();
+    let agents = home.path().join(".agents");
+    let own = agents.join("skills/handwritten/SKILL.md");
+    std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+    std::fs::write(&own, "My notes").unwrap();
+    let wildcard = "[[skills]]\nname = \"*\"\nsource = \"other/pack\"\n";
+    let manifest = agents.join("agents.toml");
+    std::fs::write(&manifest, wildcard).unwrap();
+    let rt = runtime_for(home.path());
+    let add = |name: &str| {
+        ops::install(&rt, &ctx(), &cli_request(name, InstallMethod::Dotagents)).unwrap()
+    };
+    let InstallOutcome::Installed { event_id, .. } = add("first") else {
+        panic!("expected an install")
+    };
+    assert_eq!(std::fs::read_to_string(&own).unwrap(), "My notes");
+    assert!(matches!(add("second"), InstallOutcome::Installed { .. }));
+    ops::restore_event(
+        &rt,
+        &ctx(),
+        &RestoreRequest {
+            event_id,
+            force: false,
+        },
+    )
+    .unwrap();
+    assert!(!agents.join("skills/first").exists());
+    assert!(agents.join("skills/second/SKILL.md").is_file());
+    assert!(std::fs::read_to_string(manifest)
+        .unwrap()
+        .starts_with(wildcard));
+    for file in ["agents.toml", "agents.lock"] {
+        let text = std::fs::read_to_string(agents.join(file)).unwrap();
+        assert!(
+            !text.contains("first") && text.contains("second") && !text.contains("handwritten"),
+            "{text}"
+        );
+    }
 }
 
 /// `install_for_a_harness_folder_linked_out_of_the_scope_is_refused_before_its_journal_row_or_names_the_write`:

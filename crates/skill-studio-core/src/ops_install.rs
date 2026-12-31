@@ -8,13 +8,10 @@
 //! an `install` journal row - the destination's backup (normally "absent",
 //! see `docs/flows.md`) and the inverse that
 //! undoes a completed install - before the first byte moves. `Copy` stages
-//! its folder beside the destination and swaps it into place through
-//! [`crate::fsops`]'s `stage`/`swap`, journaled through [`journal_root`]'s
-//! `FsJournal`. `Dotagents`/`SkillsSh` call `npx ... add <source>` through
-//! the process-spawner port and let the CLI write its own files; this op
-//! does not stage-and-swap the CLI's own writes - redirecting it into a
-//! temporary home to force that would fight the CLI's own layout
-//! assumptions, see `docs/flows.md`.
+//! its folder beside the destination and swaps it into place
+//! through [`crate::fsops`], journaled through [`journal_root`]'s
+//! `FsJournal`. Dotagents Add runs in a temporary home. Only the
+//! requested skill and its entries are published. Skills.sh writes directly.
 //!
 //! Trust: a `Dotagents` install's identity is always derived from `req.source`
 //! itself (never the caller's own `trust_identity`, which a caller could
@@ -42,6 +39,8 @@
 //! `Map::remove`) keep every other untouched key's own position stable
 //! across a write. The shared registry writer owns the version check and
 //! the atomic replacement for CLI, MCP and desktop changes.
+
+mod dotagents;
 
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -660,7 +659,7 @@ pub(crate) fn preview_install(
     rt: &Runtime,
     ctx: &OpContext,
     req: &InstallRequest,
-) -> Result<ControlFlow<InstallOutcome, InstallPlan>, CoreError> {
+) -> Result<ControlFlow<InstallOutcome, (InstallPlan, Vec<PathBuf>)>, CoreError> {
     assert!(rt.ports.fs.is_dry_run());
     let mut pending = match start_install(rt, ctx, req, false)? {
         ControlFlow::Break(outcome) => return Ok(ControlFlow::Break(outcome)),
@@ -678,7 +677,12 @@ pub(crate) fn preview_install(
             pending.documents,
         )?;
     }
-    Ok(ControlFlow::Continue(pending.prepared.plan))
+    let records = pending
+        .prepared
+        .dotagents
+        .map(crate::dotagents_saved_entries::AddPlan::paths)
+        .unwrap_or_default();
+    Ok(ControlFlow::Continue((pending.prepared.plan, records)))
 }
 
 fn install_body(
@@ -737,6 +741,7 @@ type LockRows = Rc<BTreeMap<String, serde_json::Value>>;
 /// What [`prepare_install`] decided for one request before its first
 /// write: the plan, every path it writes, and its journal row.
 struct PreparedInstall {
+    dotagents: Option<crate::dotagents_saved_entries::AddPlan>,
     id: EventId,
     /// The name of the skill's folder: the requested one until [`Self::follow_the_cli`].
     skill: SkillName,
@@ -990,6 +995,12 @@ pub(crate) fn stopped_add_inverse(
     else {
         return Ok(StoppedAdd::Other);
     };
+    if event.payload["staged_dotagents"] == true && inverse.get("dotagents_saved_entries").is_none()
+    {
+        // The installer ran only in the stage. Anything now in the live
+        // folder was written by someone else.
+        return Ok(StoppedAdd::Empty);
+    }
     if inverse.get("registry_undo").is_some() {
         return Ok(StoppedAdd::Other);
     }
@@ -1159,6 +1170,9 @@ fn prepare_install(
             .map_err(CoreError::for_each_item)?;
     }
     let id = rt.ports.ids.next_event_id();
+    let dotagents = (req.method == InstallMethod::Dotagents)
+        .then(|| dotagents::plan(rt, req))
+        .transpose()?;
     // The row goes down before the first byte moves (F7): its backup is
     // whatever currently sits at every path the plan writes - normally
     // nothing, which `backup_paths` records as "absent", itself the
@@ -1209,6 +1223,9 @@ fn prepare_install(
         "harnesses": install_targets::requested_harnesses(&req.harnesses),
         "link_mode": mode,
     });
+    if dotagents.is_some() {
+        payload["staged_dotagents"] = true.into();
+    }
     if verified_revision {
         // Only the adapter that fetched this immutable revision can vouch for
         // these files. Inline MCP callers can supply an origin but not this receipt.
@@ -1234,6 +1251,7 @@ fn prepare_install(
     };
     session.store.record(&session.guard, &id, &draft)?;
     Ok(InstallPreparation::Ready(Box::new(PreparedInstall {
+        dotagents,
         id,
         skill: req.skill.clone(),
         root: root.to_path_buf(),
@@ -1836,7 +1854,11 @@ fn finish_install(
     } = prepared;
     match linked {
         Err(e) => {
-            remove_written(rt, session, fs, &written_paths);
+            // Nothing found in a live folder after a staged installer failed
+            // can be assumed to be ours. A partial publication has an inverse.
+            if req.method != InstallMethod::Dotagents {
+                remove_written(rt, session, fs, &written_paths);
+            }
             if let Some(lock) = &lock_undo {
                 let rows = lock_rows_of(fs, lock, &folders_of_more_skills, &lock_rows);
                 let _ = LockRowUndo::apply(&rows, &session.guard, fs, &rt.scope);
@@ -2116,7 +2138,9 @@ fn install_and_link(
         crate::ops::ensure_dir_all(rt, session, fs, &prepared.plan.universal_root)?;
     }
 
-    if !native {
+    if let Some(initial) = &prepared.dotagents {
+        dotagents::install(rt, ctx, session, req, prepared, initial)?;
+    } else if !native {
         let served = prepared.plan.served_harnesses();
         let ran = install_via_cli(rt, ctx, req, &served, &prepared.destination);
         let one_skill = prepared.refuse_more_than_one_skill(fs, req, &[]);
@@ -2408,6 +2432,32 @@ fn install_copy(
     skill: &SkillName,
     files: &[InstallFile],
 ) -> Result<(), CoreError> {
+    let contents: Vec<fsops::StageFile> = files
+        .iter()
+        .map(|f| fsops::StageFile {
+            relative: f.relative_path.clone(),
+            bytes: f.contents.clone(),
+            mode: f.mode,
+        })
+        .collect();
+    install_files(
+        rt,
+        guard,
+        skills_dir,
+        skill,
+        &contents,
+        Some(Path::new(".skill-studio-install-quarantine")),
+    )
+}
+
+fn install_files(
+    rt: &Runtime,
+    guard: &ExclusiveGuard,
+    skills_dir: &Path,
+    skill: &SkillName,
+    contents: &[fsops::StageFile],
+    quarantine: Option<&Path>,
+) -> Result<(), CoreError> {
     let fs = rt.ports.fs.clone();
     // R1 fallout: this journal is always rooted under the scope home (see
     // the doc on `journal_root`'s only call site in `MutationSession::begin`),
@@ -2432,20 +2482,14 @@ fn install_copy(
     )
     .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
 
-    let contents: Vec<fsops::StageFile> = files
-        .iter()
-        .map(|f| fsops::StageFile {
-            relative: f.relative_path.clone(),
-            bytes: f.contents.clone(),
-            mode: f.mode,
-        })
-        .collect();
-    let staged = fsops::stage_files(&root, &plan, &contents)
+    let staged = fsops::stage_files(&root, &plan, contents)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(skills_dir))?;
     let final_name = Path::new(&skill.0);
-    let quarantine_dir = Path::new(".skill-studio-install-quarantine");
-    fsops::swap(&root, &plan, final_name, &staged, quarantine_dir)
-        .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(skills_dir))?;
+    match quarantine {
+        Some(dir) => fsops::swap(&root, &plan, final_name, &staged, dir),
+        None => fsops::install_new(&root, &plan, final_name, &staged),
+    }
+    .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()).at(skills_dir))?;
     plan.finish(PlanStatus::Done)
         .map_err(|e| CoreError::new(ErrorCode::Io, e.to_string()))?;
     Ok(())

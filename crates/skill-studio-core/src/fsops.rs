@@ -516,6 +516,29 @@ fn stage_entries<'c>(
     Ok(Staged { path: tmp_path })
 }
 
+/// Add has no previous folder to replace. A folder created while the
+/// installer was running belongs to somebody else, even when it is empty.
+pub(crate) fn install_new(
+    root: &Root,
+    plan: &PlanWriter<'_>,
+    name: &Path,
+    staged: &Staged,
+) -> Result<(), FsOpsError> {
+    root.revalidate()?;
+    let path = root.confine(name)?;
+    let binding = root
+        .fs
+        .fsops_device_inode(&staged.path)
+        .fs_err(&staged.path)?;
+    plan.record_swap(&path, &staged.path, binding, None)
+        .map_err(FsOpsError::Journal)?;
+    root.writer()
+        .fsops_rename_new(&staged.path, &path)
+        .fs_err(&path)?;
+    fsync_up_to_root(root, root.path().to_owned())?;
+    root.revalidate()
+}
+
 /// Replaces the folder at `final_name` with `staged`. If one already sits
 /// at `final_name`, it is moved into `quarantine_dir` (never deleted in
 /// place); `staged` becomes `final_name`.

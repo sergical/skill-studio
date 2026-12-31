@@ -45,9 +45,7 @@ impl DotagentsPlan {
             .ok_or_else(missing)?;
         let mut options = read_toml::<toml::Table>(fs, &config)?.ok_or_else(missing)?;
         let rows = options.remove("skills").ok_or_else(missing)?;
-        for key in ["plugins", "subagents", "hooks", "mcp", "symlinks", "agents"] {
-            options.remove(key);
-        }
+        strip_unrelated(&mut options);
         let rows = rows.as_array().ok_or_else(missing)?;
         let mut matches = rows.iter().filter(|row| {
             let row_name = row.get("name").and_then(toml::Value::as_str);
@@ -138,25 +136,7 @@ impl DotagentsPlan {
             }
         }
         manifest.insert("skills".into(), toml::Value::Array(rows));
-        let dir = if cwd.as_os_str().is_empty() {
-            Path::new(".agents")
-        } else {
-            // Stop project discovery before it walks into a parent repository.
-            files.push(StageFile {
-                relative: cwd.join(".git/HEAD"),
-                bytes: b"ref: refs/heads/main\n".to_vec(),
-                mode: Some(0o600),
-            });
-            cwd
-        };
-        files.push(StageFile {
-            relative: dir.join("agents.toml"),
-            bytes: toml::to_string(&manifest)
-                .map_err(|e| invalid(&self.config, e.to_string()))?
-                .into_bytes(),
-            mode: Some(0o600),
-        });
-        Ok(())
+        seed_manifest(&self.config, &manifest, cwd, files)
     }
 
     // The local edit may already be upstream. Only a change outside this
@@ -258,4 +238,37 @@ impl DotagentsPlan {
         }
         Ok(writes)
     }
+}
+
+pub(crate) fn strip_unrelated(options: &mut toml::Table) {
+    for key in ["plugins", "subagents", "hooks", "mcp", "symlinks", "agents"] {
+        options.remove(key);
+    }
+}
+
+pub(crate) fn seed_manifest(
+    config: &Path,
+    manifest: &toml::Table,
+    cwd: &Path,
+    files: &mut Vec<StageFile>,
+) -> Result<(), CoreError> {
+    let dir = if cwd.as_os_str().is_empty() {
+        Path::new(".agents")
+    } else {
+        // Stop project discovery before it walks into a parent repository.
+        files.push(StageFile {
+            relative: cwd.join(".git/HEAD"),
+            bytes: b"ref: refs/heads/main\n".to_vec(),
+            mode: Some(0o600),
+        });
+        cwd
+    };
+    files.push(StageFile {
+        relative: dir.join("agents.toml"),
+        bytes: toml::to_string(manifest)
+            .map_err(|e| invalid(config, e.to_string()))?
+            .into_bytes(),
+        mode: Some(0o600),
+    });
+    Ok(())
 }

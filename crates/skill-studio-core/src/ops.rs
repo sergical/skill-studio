@@ -8381,6 +8381,17 @@ fn restore_event_body(
             }
             continue;
         }
+        if let Some(write) = saved_dotagents
+            .replacements
+            .iter()
+            .find(|w| w.path == *other_path)
+        {
+            if let Err(error) = write.write(rt) {
+                copy_errors.push(error.to_string());
+                unrestored.push(other_path.clone());
+            }
+            continue;
+        }
         let required = dotagents_paths.contains(other_path)
             || (secondary_post.iter().any(|(p, _)| p == other_path)
                 && !matches!(other_plan, RestorePlan::RemoveIfPresent));
@@ -8410,17 +8421,6 @@ fn restore_event_body(
             }
             continue;
         };
-        if let Some(write) = saved_dotagents
-            .replacements
-            .iter()
-            .find(|w| w.path == *other_path)
-        {
-            if let Err(error) = write.write(rt) {
-                copy_errors.push(error.to_string());
-                unrestored.push(other_path.clone());
-            }
-            continue;
-        }
         // A link there is replaced, not written through: its target was not
         // backed up.
         if fs
