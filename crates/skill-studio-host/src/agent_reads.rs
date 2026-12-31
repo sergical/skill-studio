@@ -16,7 +16,7 @@ use skill_studio_core::agent::overview::{
 use skill_studio_core::agent::skill_detail::{
     build_skill_detail, find_skill, SkillAnswer, SkillDetailRecords,
 };
-use skill_studio_core::agent::skill_facts::AgentReadInputs;
+use skill_studio_core::agent::skill_facts::{AgentReadInputs, DueReview, SkillStatus};
 use skill_studio_core::agent::skills_list::{build_skills_list, SkillsAnswer, SkillsRequest};
 use skill_studio_core::agent::usage::{UsageAnswer, UsageBy, UsageRequest, UsageWindow};
 use skill_studio_core::agent::usage_compare::{build_usage_compare, CompareEvidence};
@@ -29,7 +29,7 @@ use skill_studio_core::listing_visibility::{listing, ListingReport, ListingReque
 use skill_studio_core::ops::{OpStatus, Operation, Outcome};
 use skill_studio_core::ops_skill_links::{skill_links_by_name, NamedSkillLink};
 use skill_studio_core::ports::{OpContext, Runtime};
-use skill_studio_core::skill_uses::{SkillTriggerCounts, HISTORY_DAYS};
+use skill_studio_core::skill_uses::{SkillTriggerCounts, UsageObservation, HISTORY_DAYS};
 use skill_studio_core::timing::{op_timing, step, steps_inside, StepTiming};
 use skill_studio_core::view::ViewList;
 use skill_studio_core::{CoreError, ErrorCode};
@@ -45,7 +45,8 @@ struct AgentReadData {
     history_status: BTreeMap<String, skill_studio_core::skill_health::HistoryStatus>,
     triggers: BTreeMap<String, BTreeMap<String, SkillTriggerCounts>>,
     links: Vec<NamedSkillLink>,
-    review_due: BTreeSet<String>,
+    review_due: BTreeMap<String, DueReview>,
+    observations: Vec<UsageObservation>,
     review_dates: BTreeMap<String, chrono::NaiveDate>,
     window_days: u32,
     park_evidence_complete: bool,
@@ -159,6 +160,29 @@ fn gather_with_steps(
     );
     steps.push(step(clock, "history_refresh_and_tally", started));
     let started = clock.monotonic();
+    let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
+        Ok(dates) => dates,
+        Err(error) => {
+            partial = true;
+            notes.push(format!("Review dates could not be read: {}", error.text()));
+            BTreeMap::new()
+        }
+    };
+    let mut review_due: BTreeMap<_, _> = review_dates
+        .iter()
+        .filter(|(_, date)| **date < now.date_naive())
+        .map(|(name, &review_date)| {
+            (
+                name.clone(),
+                DueReview {
+                    review_date,
+                    sessions: 0,
+                },
+            )
+        })
+        .collect();
+    steps.push(step(clock, "review_dates", started));
+    let started = clock.monotonic();
     let history_notes =
         crate::usage_report::history_notes(&window.history_status, &rt.ports.catalog);
     partial |= !history_notes.is_empty();
@@ -168,6 +192,9 @@ fn gather_with_steps(
         .rows
         .into_iter()
         .map(|row| {
+            if let Some(review) = review_due.get_mut(&row.skill) {
+                review.sessions = row.sessions;
+            }
             triggers.insert(row.skill.clone(), row.agent_triggers);
             LibraryUses {
                 name: row.skill,
@@ -215,21 +242,6 @@ fn gather_with_steps(
     // any skill, so no skill is known to be free of that dependent.
     let park_evidence_complete = inventory.completeness != Completeness::Partial && links_complete;
     steps.push(step(clock, "skill_links", started));
-    let started = clock.monotonic();
-    let review_dates = match skill_studio_core::review::review_dates(rt, ctx) {
-        Ok(dates) => dates,
-        Err(error) => {
-            partial = true;
-            notes.push(format!("Review dates could not be read: {}", error.text()));
-            BTreeMap::new()
-        }
-    };
-    let review_due = review_dates
-        .iter()
-        .filter(|(_, date)| **date < now.date_naive())
-        .map(|(name, _)| name.clone())
-        .collect();
-    steps.push(step(clock, "review_dates", started));
     Ok(AgentReadData {
         inventory,
         library,
@@ -238,6 +250,7 @@ fn gather_with_steps(
         triggers,
         links,
         review_due,
+        observations: window.observations,
         review_dates,
         window_days,
         park_evidence_complete,
@@ -336,12 +349,15 @@ pub fn skills_answer(
         false,
         cache,
     )?;
-    Ok(build_skills_list(
-        &data.inputs(rt),
-        request,
-        data.partial,
-        data.notes.clone(),
-    ))
+    let mut answer = build_skills_list(&data.inputs(rt), request, data.partial, data.notes.clone());
+    if request.status == Some(SkillStatus::ReviewDue) {
+        answer.observations = data.observations;
+        answer.partial |= !answer.observations.is_empty();
+        for gap in &mut answer.observations {
+            gap.path = rt.scope.display_path(&gap.path).into();
+        }
+    }
+    Ok(answer)
 }
 
 /// The `skill` answer for a name, ref or full id, with the skill's last

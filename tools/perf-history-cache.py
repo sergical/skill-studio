@@ -7,7 +7,8 @@ Builds one temporary home with generated Claude Code transcripts and a desktop
 history cache an older version wrote, as after an update before the app runs
 again. Each run starts from that state and calls each MCP read twice, each in
 its own `skill-studio mcp`, as two agent sessions do. Prints the median wall
-time and the answer bytes. `npx` calls and journal events are 0 for a read.
+time and bytes for the model and the whole response. `npx` calls and journal
+events are 0 for a read.
 """
 import argparse
 import datetime
@@ -25,7 +26,10 @@ pf = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(pf)
 
 SKILLS = 20
-TOOLS = {"overview": {}, "library": {}, "usage": {}, "skill": {"name": "skill-0"}, "review_due": {}}
+TOOLS = {
+    "overview": {}, "library": {}, "usage": {}, "skill": {"name": "skill-0"},
+    "skills": {"status": "review_due", "fields": ["name", "review_date", "sessions"]},
+}
 
 
 def make_home(home, megabytes):
@@ -33,6 +37,7 @@ def make_home(home, megabytes):
         folder = home / f".agents/skills/skill-{n}"
         folder.mkdir(parents=True)
         (folder / "SKILL.md").write_text(f"---\nname: skill-{n}\ndescription: Skill {n}\n---\n\nBody.\n")
+    (home / ".agents/review-dates.json").write_text(json.dumps({"dates": {"skill-0": "2020-01-01"}}))
     sessions = home / ".claude/projects/-work"
     sessions.mkdir(parents=True)
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -56,13 +61,19 @@ def reset_caches(home):
 
 def call(cli, env, tool):
     mcp = pf.Mcp(cli, env)
+    args = TOOLS[tool]
+    if tool == "skills":
+        # Older builds needed a separate read for review dates and session counts.
+        listed, _ = mcp.request("tools/list", {})
+        if any(t["name"] == "review_due" for t in listed["tools"]):
+            tool, args = "review_due", {}
     started = time.perf_counter()
-    result, line = mcp.request("tools/call", {"name": tool, "arguments": TOOLS[tool]})
+    result, line = mcp.request("tools/call", {"name": tool, "arguments": args})
     elapsed = (time.perf_counter() - started) * 1000
     mcp.close()
     if result.get("isError"):
         raise SystemExit(f"{tool} failed: {line[:500]}")
-    return elapsed, len(line)
+    return elapsed, len(pf.model_view(result).encode()), len(line)
 
 
 def main():
@@ -84,13 +95,13 @@ def main():
                     for session in ("first", "second"):
                         samples.setdefault((tool, session, build), []).append(call(cli, env, tool))
     print(f"{args.runs} runs, {args.megabytes} MB of history, load {os.getloadavg()[0]:.0f}")
-    print("| MCP read | Session | base ms | change ms | base bytes | change bytes |\n|---|---|--:|--:|--:|--:|")
+    print("| MCP read | Session | base ms | change ms | base model B | change model B | base full B | change full B |")
+    print("|---|---|--:|--:|--:|--:|--:|--:|")
     for tool in TOOLS:
         for session in ("first", "second"):
             row = [samples[tool, session, build] for build in ("base", "change")]
-            ms = [round(statistics.median(s[0] for s in side)) for side in row]
-            size = [round(statistics.median(s[1] for s in side)) for side in row]
-            print(f"| `{tool}` | {session} | {ms[0]:,} | {ms[1]:,} | {size[0]:,} | {size[1]:,} |")
+            values = [round(statistics.median(s[i] for s in side)) for i in range(3) for side in row]
+            print(f"| `{tool}` | {session} | " + " | ".join(f"{v:,}" for v in values) + " |")
 
 
 if __name__ == "__main__":

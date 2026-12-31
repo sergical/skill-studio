@@ -28,6 +28,15 @@ pub use crate::skill_health::{
 };
 use crate::skill_links::LinkStrength;
 
+/// Evidence for a skill past its saved review date.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct DueReview {
+    /// Saved date, strictly before today in UTC.
+    pub review_date: chrono::NaiveDate,
+    /// Distinct sessions across agents in the requested window.
+    pub sessions: usize,
+}
+
 /// Everything the agent reads are built from: one scan and what the host
 /// read around it.
 #[derive(Debug, Clone, Copy)]
@@ -48,7 +57,7 @@ pub struct AgentReadInputs<'a> {
     /// Links between skills over the same scan.
     pub links: &'a [NamedSkillLink],
     /// Skills past their review date.
-    pub review_due: &'a BTreeSet<String>,
+    pub review_due: &'a BTreeMap<String, DueReview>,
     /// Agent facts, for which agents load each copy.
     pub catalog: &'a HarnessCatalog,
     /// Days the uses count over.
@@ -208,6 +217,13 @@ fn duplicate_copies<'a>(
 
 /// Facts for every own skill in the scan, in scan (name) order.
 pub fn own_skill_facts<'a>(inputs: &AgentReadInputs<'a>) -> Vec<SkillFacts<'a>> {
+    matching_skill_facts(inputs, |skill| skill.deployments.iter().any(is_own_copy))
+}
+
+pub(super) fn matching_skill_facts<'a>(
+    inputs: &AgentReadInputs<'a>,
+    include: impl Fn(&InstalledSkillDto) -> bool,
+) -> Vec<SkillFacts<'a>> {
     let rows: BTreeMap<&str, &LibraryRow> = inputs
         .library
         .rows
@@ -219,7 +235,7 @@ pub fn own_skill_facts<'a>(inputs: &AgentReadInputs<'a>) -> Vec<SkillFacts<'a>> 
         .inventory
         .skills
         .iter()
-        .filter(|skill| skill.deployments.iter().any(is_own_copy))
+        .filter(|skill| include(skill))
         .map(|skill| {
             let extra = linked.remove(skill.name.0.as_str()).unwrap_or_default();
             skill_facts(
@@ -390,7 +406,7 @@ fn skill_facts<'a>(
     {
         statuses.insert(SkillStatus::ModeMismatch);
     }
-    if inputs.review_due.contains(&skill.name.0) {
+    if inputs.review_due.contains_key(&skill.name.0) {
         statuses.insert(SkillStatus::ReviewDue);
     }
     let uses = row.map_or(0, |row| row.uses);

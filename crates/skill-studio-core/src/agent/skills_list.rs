@@ -12,11 +12,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::skill_facts::{
-    flagged_plugin_facts, own_skill_facts, AgentReadInputs, SkillFacts, SkillStatus, UsageState,
+    flagged_plugin_facts, matching_skill_facts, own_skill_facts, AgentReadInputs, DueReview,
+    SkillFacts, SkillStatus, UsageState,
 };
 use crate::agent::where_label::ProjectNames;
 use crate::identity::AgentId;
 use crate::ops_invocation::InvocationMode;
+use crate::skill_uses::UsageObservation;
 use crate::view::ViewList;
 
 /// How `skills` sorts its rows.
@@ -44,32 +46,27 @@ pub enum ModeFilter {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct SkillsRequest {
-    /// Keep skills whose name or description contains this text, any case.
+    /// Match name or description, ignoring case.
     pub query: Option<String>,
-    /// Keep skills not used in this many days (1 to 30) that an agent with
-    /// readable history reads.
+    /// Unused for 1–30 days by agents with readable history.
     pub unused: Option<u32>,
-    /// Keep skills this agent loads (`claude-code`, `codex`, ...).
+    /// Loaded by this agent, e.g. `codex`.
     pub agent: Option<AgentId>,
-    /// Keep skills from this source: owner/repo, or `manual`.
+    /// owner/repo or `manual`.
     pub source: Option<String>,
     /// Keep skills with this status.
     pub status: Option<SkillStatus>,
-    /// Keep skills read in this mode, by `agent` when given, else by any
-    /// agent.
+    /// Mode for `agent`, or any agent if omitted.
     pub mode: Option<ModeFilter>,
     /// `uses` (default) or `name`.
     pub sort: Option<SkillsSort>,
-    /// Rows to return; `0` returns only `count`. Without it, rows until
-    /// the answer is 4 KB (32 KB with `detail: "full"`).
+    /// Max rows. Use 0 for counts only.
     pub limit: Option<usize>,
-    /// Continue the list with the `next` of its `page`. Repeat the same
-    /// filters.
+    /// Pass `page.next` with the same filters.
     pub cursor: Option<String>,
     /// Row fields to keep; empty keeps every field.
     pub fields: Vec<String>,
-    /// `full` adds each row's `where` and `description` and raises the
-    /// size limit from 4 KB to 32 KB.
+    /// `full` adds `where` and `description`.
     pub detail: AnswerDetail,
 }
 
@@ -105,6 +102,9 @@ pub struct SkillsAnswer {
     pub window_days: u32,
     /// The rows.
     pub skills: Vec<SkillRow>,
+    /// Skipped history for `review_due`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<UsageObservation>,
     /// Some of the disk or history could not be read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub partial: bool,
@@ -115,7 +115,18 @@ pub struct SkillsAnswer {
 }
 
 impl AnswerPayload for SkillsAnswer {
-    const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/skills", &["/name"])];
+    const LISTS: &'static [ViewList<'static>] = &[
+        ViewList::new("/skills", &["/name"]),
+        ViewList::new("/observations", &["/path", "/reason"]),
+    ];
+
+    fn lists(&self) -> &'static [ViewList<'static>] {
+        if self.observations.is_empty() {
+            &Self::LISTS[..1]
+        } else {
+            Self::LISTS
+        }
+    }
 
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
@@ -141,6 +152,9 @@ pub struct SkillRow {
     pub status: Vec<SkillStatus>,
     /// Copies that are not parked.
     pub copies: usize,
+    /// Only for the `review_due` filter.
+    #[serde(flatten)]
+    pub review: Option<DueReview>,
     /// `detail: "full"`: where each copy is.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
@@ -159,7 +173,13 @@ pub fn build_skills_list(
     notes: Vec<String>,
 ) -> SkillsAnswer {
     let names = ProjectNames::for_inventory(inputs.inventory);
-    let mut facts = own_skill_facts(inputs);
+    // Review dates follow installed names, including skills only a plugin supplies.
+    let due = (request.status == Some(SkillStatus::ReviewDue)).then_some(inputs.review_due);
+    let mut facts = if let Some(reviews) = due {
+        matching_skill_facts(inputs, |skill| reviews.contains_key(&skill.name.0))
+    } else {
+        own_skill_facts(inputs)
+    };
     if request.status == Some(SkillStatus::Warning) {
         facts.extend(flagged_plugin_facts(inputs));
     }
@@ -214,7 +234,10 @@ pub fn build_skills_list(
                 .mode
                 .is_none_or(|mode| reads_in_mode(f, mode, request.agent.as_ref()))
         })
-        .map(|f| skill_row(f, &names, request.detail, uses(f)))
+        .map(|f| {
+            let review = due.and_then(|reviews| reviews.get(f.name())).copied();
+            skill_row(f, &names, request.detail, uses(f), review)
+        })
         .collect();
     if matches!(
         request.status,
@@ -248,6 +271,7 @@ pub fn build_skills_list(
                     source: Some(entry.source.clone()),
                     status: vec![SkillStatus::Missing, SkillStatus::Warning],
                     copies: 0,
+                    review: None,
                     r#where: Vec::new(),
                     description: None,
                 }),
@@ -263,6 +287,7 @@ pub fn build_skills_list(
         count: skills.len(),
         window_days: inputs.window_days,
         skills,
+        observations: Vec::new(),
         partial,
         notes,
     }
@@ -292,6 +317,7 @@ fn skill_row(
     names: &ProjectNames,
     detail: AnswerDetail,
     uses: u32,
+    review: Option<DueReview>,
 ) -> SkillRow {
     let full = detail == AnswerDetail::Full;
     SkillRow {
@@ -301,6 +327,7 @@ fn skill_row(
         source: skill_source(facts),
         status: facts.statuses.iter().copied().collect(),
         copies: facts.live.len(),
+        review,
         r#where: if full {
             facts.live.iter().map(|c| names.copy_label(c)).collect()
         } else {

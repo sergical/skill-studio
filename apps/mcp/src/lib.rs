@@ -93,6 +93,7 @@ pub const DEV_TOOLS: &[&str] = &[
     "install_preferences",
     "review_set",
     "review_clear",
+    "review_due",
     "add",
     "pack_add",
     "pack_remove",

@@ -360,7 +360,7 @@ over an existing copy.
 | ---------------------------------- | ------------------ | ------------------------------------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
 | Set a skill review date            | CLI/MCP-only       | `skill-studio review set <skill> <YYYY-MM-DD> [--json]` | `set_review` with a date, `review_set` (developer tool)                                    | `schema_2_fix_split_and_set_review_answer_exactly_and_undo` |
 | Clear a review date                | CLI/MCP-only       | `skill-studio review clear <skill> [--json]`            | `set_review` with `"none"`, `review_clear` (developer tool)                                |                                                             |
-| List skills past their review date | CLI/MCP-only       | `skill-studio review due [--json]`                      | `review_due`                                                                               |                                                             |
+| List skills past their review date | CLI/MCP-only       | `skill-studio review due [--json]`                      | `skills` with `status: "review_due"`, `review_due` (developer tool)                        | `schema_2_fix_split_and_set_review_answer_exactly_and_undo` |
 | Undo a change to a review date     | Activity → Restore | `skill-studio restore --event-id <id>`                  | `undo` with the handle from `set_review` or `history`, or `restore_event` with an event ID |                                                             |
 
 Dates use UTC. A date becomes due on the next day. Counts cover distinct

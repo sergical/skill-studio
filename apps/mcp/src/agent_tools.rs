@@ -468,7 +468,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "List skills",
-        description = "List and filter skills: by name or description (query), unused for N days, agent, source, status (broken, warning, update, duplicate, parked, turned_off, old_copy, changed_copy, mode_mismatch, review_due, missing) or mode (manual, auto). Sort by uses or name. Each row: name, uses, agents, source, status, copies. Pages with limit and cursor. Writes nothing.",
+        description = "List skills by name or description, agent, source, mode, unused days or status (broken, duplicate, parked and more). With status: review_due, get overdue dates, distinct sessions and history gaps. Sort by uses or name. Writes nothing.",
         annotations(read_only_hint = true, open_world_hint = false),
         output_schema = output_schema::<SkillsAnswer>()
     )]
@@ -1041,7 +1041,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Set review date",
-        description = "Set each skill's review date (YYYY-MM-DD), or clear it with date: none. review_due and skills list skills past their date. Takes up to 100 skill names or copy refs. Answer: what changed and one undo handle for the whole call. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Set a review date (YYYY-MM-DD) or clear it with date: none for up to 100 skill names or copy refs. List overdue skills with skills {status: review_due}. Preview with dry_run: true. Returns changes and one undo handle for the whole call.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = false),
         input_schema = input_schema::<SetReviewRequest>(),
         output_schema = write_schema(&["review"])

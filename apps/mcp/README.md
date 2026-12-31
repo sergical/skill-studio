@@ -10,7 +10,7 @@ not use those facts: they read the folders from disk.
 
 ## Tools
 
-The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 45 tools
+The [MCP contract snapshot](../../.gate/snapshots/mcp.snap) lists the 44 tools
 published by default and their input schemas:
 
 ```text
@@ -20,7 +20,7 @@ invocation_mismatches  library  list_events  listing
 outdated  overview  pack_restore  pack_switch_source
 packs  park  pull_upstream  recovery_drop
 recovery_list  remove  remove_pack  report_problem  restore_event
-review_due  scan  set_mode
+scan  set_mode
 set_review  skill  skill_links  skill_lists
 skill_sessions  skills  split  turn_off
 turn_on  undo  unfork  unpark  update  usage
@@ -38,7 +38,7 @@ agent writes; the privacy page lists what is scrubbed.
 
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
-`review_set`, `review_clear`, `add`, `pack_add`, `pack_remove`, `pack_export`,
+`review_set`, `review_clear`, `review_due`, `add`, `pack_add`, `pack_remove`, `pack_export`,
 `pack_list`, `pack_show` and `skill_usage` tools.
 See the [tool naming rules](../../docs/spec-core-primitives.md#82-mcp-tools)
 and the [flow map](../../docs/flows.md) for CLI equivalents. The server
@@ -111,6 +111,13 @@ tools keep the schema 1 envelope until later slices replace them.
   about the other copies. `updates_from` says how old the oldest answer is.
 - `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
   `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
+  For the old `review_due` report, pass
+  `{"status":"review_due","sort":"name","fields":["name","review_date","sessions"]}`.
+  This includes parked and plugin-only skills with a saved date before today
+  in UTC. `sessions` counts distinct sessions across agents in the last 30 days
+  or the shorter `unused` window. An `agent` filter narrows `uses` to that agent
+  and keeps the session total across agents. If history was skipped, check
+  `partial` and page through `observations` for the paths and reasons.
 - `skill`: one skill by name or by a copy's `ref`.
 - `skill_lists`: each agent's home skill list: budget, counts in full,
   shortened, by name only and left out, and the skills it cuts. `overview`
