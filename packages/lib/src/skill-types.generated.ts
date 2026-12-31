@@ -2860,6 +2860,11 @@ export interface PackStep {
         project: ProjectRef;
       };
   /**
+   * The agent whose own folder holds the skill's only copy. Absent for
+   * the shared copy.
+   */
+  agent?: AgentIdentity | null;
+  /**
    * What the step does.
    */
   action: "install" | "update" | "remove" | "pull_upstream" | "switch_source";

@@ -612,7 +612,7 @@ fn replaced_folders(rt: &Runtime, req: &UpdateRequest, destination: &Path) -> Ve
 
 /// The folders the caller shows before confirming the update.
 pub fn update_replaced_folders(rt: &Runtime, req: &UpdateRequest) -> Vec<PathBuf> {
-    replaced_folders(rt, req, &shared_root(rt, &req.scope).join(&req.skill.0))
+    replaced_folders(rt, req, &installed_folder(rt, req))
 }
 
 /// Refuses when a folder this update replaces is not what the caller saw:
@@ -721,8 +721,68 @@ fn refuse_parked(rt: &Runtime, req: &UpdateRequest) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// The shared skills folder at `scope`. The skills CLI and dotagents update
-/// only the copy in it, so an update needs that copy on disk.
+/// The folder an update of `req` starts from: the shared copy, or the one
+/// that skills.sh installed for a single agent ([`skills_sh_agent_copy`]).
+fn installed_folder(rt: &Runtime, req: &UpdateRequest) -> PathBuf {
+    (req.method == InstallMethod::SkillsSh)
+        .then(|| skills_sh_agent_copy(rt, &req.skill, &req.scope))
+        .flatten()
+        .unwrap_or_else(|| shared_root(rt, &req.scope).join(&req.skill.0))
+}
+
+/// The copy that `npx skills add --agent claude-code` made: for an agent that
+/// does not read the shared folder, the CLI writes only that agent's folder
+/// and the lock row, and its `remove` and `update` act on that folder. It must
+/// be the skill's only copy in the scope. The row of a shared copy, live or
+/// parked, belongs to that one, and the row of a split skill speaks for a copy
+/// in each agent's folder.
+pub(crate) fn skills_sh_agent_copy(
+    rt: &Runtime,
+    skill: &SkillName,
+    scope: &RootScope,
+) -> Option<PathBuf> {
+    if !has_no_shared_copy(rt, skill, scope)
+        || is_parked(rt, skill, scope)
+        || is_parked_from_an_agent(rt, skill, scope)
+    {
+        return None;
+    }
+    let fs = rt.ports.fs.as_ref();
+    let is_folder = |path: &Path| {
+        fs.symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind == FileKind::Dir)
+    };
+    let home = &rt.scope.home.lexical;
+    let cli_folders: Vec<PathBuf> =
+        crate::skills_cli_agents::cli_removal_targets(home, scope, &skill.0)
+            .into_iter()
+            .map(|path| crate::ops_remove::cli_folder(&rt.scope, scope, path))
+            .collect();
+    // The CLI also acts on agents that Skill Studio does not scan, so a
+    // folder of any of them counts as another copy.
+    let mut copies: Vec<PathBuf> = crate::ops::harness_own_skill_roots(rt, scope)
+        .into_iter()
+        .map(|root| root.join(&skill.0))
+        .chain(cli_folders.iter().cloned())
+        .filter(|path| is_folder(path))
+        .collect();
+    copies.sort_unstable();
+    copies.dedup();
+    let [copy] = copies.as_slice() else {
+        return None;
+    };
+    let lock = match scope {
+        RootScope::Global => crate::lock_file::global_lock_file_path(&rt.scope),
+        RootScope::Project(project) => crate::lock_file::project_lock_file_path(&project.0),
+    };
+    let installed = cli_folders.contains(copy)
+        && copy.parent().is_some_and(is_folder)
+        && crate::lock_file::read_lock_rows(fs, &lock)
+            .is_ok_and(|rows| rows.get(&skill.0).is_some());
+    installed.then(|| copy.clone())
+}
+
+/// The shared skills folder at `scope`. dotagents updates only the copy in it.
 fn shared_root(rt: &Runtime, scope: &RootScope) -> PathBuf {
     ops_install::scope_root(rt, scope).join(UNIVERSAL_ROOT_RELATIVE)
 }
@@ -863,7 +923,12 @@ fn prepare_update(
 ) -> Result<PreparedUpdate, CoreError> {
     let fs = rt.ports.fs.as_ref();
     let universal_root = shared_root(rt, &req.scope);
-    let destination = universal_root.join(&req.skill.0);
+    // A new source installs into the shared folder.
+    let destination = if from_source.is_some() {
+        universal_root.join(&req.skill.0)
+    } else {
+        installed_folder(rt, req)
+    };
     if fs.symlink_metadata(&destination).is_err() {
         return Err(CoreError::new(
             // A confirmed folder that is gone has changed since it was confirmed.
@@ -1761,10 +1826,7 @@ fn update_all_body(
                 errors.insert(req.skill.0.clone(), e.text());
                 items.push(UpdateAllItem {
                     skill: req.skill.clone(),
-                    target_path: Some(
-                        rt.scope
-                            .display_path(&shared_root(rt, &req.scope).join(&req.skill.0)),
-                    ),
+                    target_path: Some(rt.scope.display_path(&installed_folder(rt, req))),
                     error: Some(e.sanitized(&rt.scope)),
                     outcome: None,
                 });

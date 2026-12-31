@@ -2401,7 +2401,6 @@ fn process_entries(
             skill_dir: &skill_dir,
             destination,
             is_link,
-            whole_dir_link: cx.whole_dir_link,
             link_target: link_target.as_deref(),
             id: &id,
             content_fingerprint: content_fingerprint.as_ref(),
@@ -3483,8 +3482,6 @@ struct OwnerClassifyContext<'a> {
     /// whole-directory link (whose entries are canonical directories one
     /// level down).
     is_link: bool,
-    /// True when the root itself is a link to another folder.
-    whole_dir_link: bool,
     /// Where a per-skill symlink points, when it is one. A link into the
     /// universal root makes the owner ambiguous - see `classify_owner`.
     link_target: Option<&'a Path>,
@@ -3695,45 +3692,21 @@ fn classify_owner(cx: &OwnerClassifyContext) -> (LifecycleOwnerKind, Option<Owne
     }
 }
 
-/// Whether this is the copy that `npx skills add --agent claude-code` made:
-/// for an agent that does not read the shared folder, the CLI writes only
-/// that agent's folder and the lock row, and its `remove` and `update` act on
-/// that folder. It must be the skill's only copy in the scope. The row of a
-/// shared copy, live or parked, belongs to that one, and the row of a split
-/// skill speaks for a copy in each agent's folder.
+/// Whether this is the one copy that skills.sh installed for a single agent.
 fn skills_sh_installed_for_one_agent(cx: &OwnerClassifyContext) -> bool {
     let Some(ledger) = cx.scope_ledgers.get(cx.scope) else {
         return false;
     };
-    if !matches!(cx.kind, RootKind::Harness(_))
-        || cx.is_link
-        || cx.whole_dir_link
-        || !has_skills_sh_row(ledger, cx.skill_name)
-        || ledger.dotagents.iter().any(|d| d.name == cx.skill_name)
-    {
-        return false;
-    }
-    let name = SkillName(cx.skill_name.to_string());
-    let cli_folders: Vec<PathBuf> =
-        crate::skills_cli_agents::cli_removal_targets(cx.home, cx.scope, cx.skill_name)
-            .into_iter()
-            .map(|path| crate::ops_remove::cli_folder(&cx.rt.scope, cx.scope, path))
-            .collect();
-    // The CLI also acts on agents that Skill Studio does not scan, so a
-    // folder of any of them counts as another copy.
-    cli_folders.iter().any(|folder| folder == cx.skill_dir)
-        && crate::ops_update::has_no_shared_copy(cx.rt, &name, cx.scope)
-        && !crate::ops_update::is_parked(cx.rt, &name, cx.scope)
-        && !crate::ops_update::is_parked_from_an_agent(cx.rt, &name, cx.scope)
-        && !harness_own_skill_roots(cx.rt, cx.scope)
-            .into_iter()
-            .map(|root| root.join(cx.skill_name))
-            .chain(cli_folders)
-            .any(|other| {
-                other != cx.skill_dir
-                    && (cx.fs.symlink_metadata(&other))
-                        .is_ok_and(|facts| facts.kind == FileKind::Dir)
-            })
+    matches!(cx.kind, RootKind::Harness(_))
+        && !cx.is_link
+        && has_skills_sh_row(ledger, cx.skill_name)
+        && !ledger.dotagents.iter().any(|d| d.name == cx.skill_name)
+        && crate::ops_update::skills_sh_agent_copy(
+            cx.rt,
+            &SkillName(cx.skill_name.to_string()),
+            cx.scope,
+        )
+        .is_some_and(|copy| copy == cx.skill_dir)
 }
 
 fn has_skills_sh_row(ledger: &ownership::ScopeLedgers, name: &str) -> bool {
@@ -5173,12 +5146,6 @@ impl crate::skill_update_check::PluginManifestLookup for OwnersHaveNoPlugins {
 fn update_owner(deployment: &DeploymentDto) -> (SourceKind, Option<OwnerId>) {
     match (deployment.owner_kind, &deployment.owner_id) {
         (LifecycleOwnerKind::Copy, Some(owner)) => (SourceKind::SkillsSh, Some(owner.clone())),
-        // Update writes only the shared copy, so it has no owner to offer here.
-        (LifecycleOwnerKind::SkillsSh, _)
-            if matches!(deployment.root.kind, RootKind::Harness(_)) =>
-        {
-            (SourceKind::SkillsSh, None)
-        }
         _ => (deployment.source_kind, deployment.owner_id.clone()),
     }
 }

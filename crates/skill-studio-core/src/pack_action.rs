@@ -13,8 +13,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dto::{
-    ExpectedFolder, InstallLinkMode, InstallMethod, InstallOutcome, InstallRequest, Inventory,
-    UpdateRequest,
+    DeploymentDto, ExpectedFolder, InstallLinkMode, InstallMethod, InstallOutcome, InstallRequest,
+    Inventory, UpdateRequest,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::identity::{
@@ -190,6 +190,10 @@ pub struct PackStep {
     pub skill: String,
     /// Global or one project.
     pub scope: RootScope,
+    /// The agent whose own folder holds the skill's only copy. Absent for
+    /// the shared copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentId>,
     /// What the step does.
     pub action: PackStepAction,
     /// How this planned update changes automatic invocation in SKILL.md.
@@ -345,6 +349,7 @@ pub(crate) fn pack_add_with_limit(
                     ),
                     skill: name,
                     scope: scope.clone(),
+                    agent: None,
                     action: PackStepAction::Install,
                 }
             })
@@ -551,11 +556,15 @@ fn pack_update_with_limit(
                 let (from, to) = (short_commit(from), short_commit(to));
                 moved_pins.push((steps.len(), format!("{} from {from} to {to}", skill.name)));
             }
+            let agent = replaced.as_ref().and_then(|folders| {
+                agent_of(&inventory, skill, |copy| copy.path == folders.installed)
+            });
             let mut expected = Vec::new();
             if let (None, Some(folders)) = (&skip, replaced) {
                 expected = folders.seen;
             }
             let mut update = step(pack, skill, PackStepAction::Update, skip);
+            update.agent = agent;
             if req.dry_run && update.state == PackStepState::Planned {
                 update
                     .invocation_change
@@ -765,7 +774,8 @@ struct Losses {
 /// Every folder one update replaces.
 struct ReplacedFolders {
     seen: Vec<ExpectedFolder>,
-    shared: PathBuf,
+    /// The shared copy, or the only one in an agent's own folder.
+    installed: PathBuf,
     /// Real folders of the same skill in agents' own skill folders.
     copies: Vec<PathBuf>,
 }
@@ -811,20 +821,20 @@ impl ReplacedFolders {
             })
             .collect();
         let mut folders = folders.into_iter();
-        // The shared copy is always first.
-        let shared = folders.next().unwrap_or_default();
-        let root = shared.parent();
+        // The copy the update starts from is always first.
+        let installed = folders.next().unwrap_or_default();
+        let root = installed.parent();
         let copies = folders.filter(|folder| folder.parent() != root).collect();
         Self {
             seen,
-            shared,
+            installed,
             copies,
         }
     }
 
     /// Every folder it replaces that agents share, by skill name.
     fn shared_skills(&self) -> impl Iterator<Item = (&str, &ExpectedFolder)> {
-        let root = self.shared.parent();
+        let root = self.installed.parent();
         self.seen
             .iter()
             .filter(move |folder| folder.path.parent() == root)
@@ -865,11 +875,11 @@ impl ReplacedFolders {
             let seen = self.seen.iter().find(|seen| seen.path == folder)?;
             Some(&seen.tree_hash)
         };
-        let shared = hash(&self.shared)?;
+        let shared = hash(&self.installed)?;
         let home = &rt.scope.home.lexical;
         let fs = rt.ports.fs.as_ref();
         let untouched_eve = |copy| {
-            crate::skills_cli_agents::is_untouched_eve_copy(fs, &self.shared, copy) == Some(true)
+            crate::skills_cli_agents::is_untouched_eve_copy(fs, &self.installed, copy) == Some(true)
         };
         let differing: Vec<String> = self
             .copies
@@ -1118,10 +1128,12 @@ pub(crate) fn removal_plan(
                 (_, None) => Some("no installed copy to remove".to_string()),
                 (_, Some(_)) => edited_reason(skill),
             };
-            if skip.is_none() {
+            let mut remove = step(pack, skill, PackStepAction::Remove, skip);
+            remove.agent = agent_of(inventory, skill, |copy| Some(&copy.id) == target.as_ref());
+            if remove.state == PackStepState::Planned {
                 targets.extend(target);
             }
-            steps.push(step(pack, skill, PackStepAction::Remove, skip));
+            steps.push(remove);
             methods.push(match pack.kind {
                 PackKind::Dotagents => InstallMethod::Dotagents,
                 _ => InstallMethod::SkillsSh,
@@ -1262,16 +1274,14 @@ pub fn pack_switch_source(
                 }
                 let skip = match pack.kind {
                     _ if skill.forked => Some("a local fork; un-fork it before moving it with the pack".into()),
-                    // The move goes through Update, which writes only the shared copy.
+                    // A new source installs into the shared folder.
                     PackKind::SkillsSh
                         if removable(&inventory, skill).is_none()
-                            || cannot_update_reason(
+                            || crate::ops_update::has_no_shared_copy(
                                 rt,
-                                InstallMethod::SkillsSh,
-                                &skill.name,
+                                &SkillName(skill.name.clone()),
                                 &skill.scope,
-                            )
-                            .is_some() =>
+                            ) =>
                     {
                         Some("no copy in .agents/skills to switch".to_string())
                     }
@@ -1439,8 +1449,10 @@ pub(crate) fn cannot_update_reason(
     if crate::ops_update::is_parked(rt, &name, scope) {
         return Some("parked, so Update leaves it alone; turn it on first");
     }
-    (method == InstallMethod::SkillsSh && crate::ops_update::has_no_shared_copy(rt, &name, scope))
-        .then_some("no shared copy in .agents/skills (turned off for an agent, split, or deleted), and npx skills updates only that copy; Update in the Skill Studio app also updates split copies")
+    (method == InstallMethod::SkillsSh
+        && crate::ops_update::has_no_shared_copy(rt, &name, scope)
+        && crate::ops_update::skills_sh_agent_copy(rt, &name, scope).is_none())
+        .then_some("no shared copy in .agents/skills (turned off for an agent, split, or deleted); Update in the Skill Studio app also updates split copies")
 }
 
 fn planned_or_skipped(skip: Option<String>) -> PackStepState {
@@ -1458,8 +1470,23 @@ fn step(pack: &Pack, skill: &PackSkill, action: PackStepAction, skip: Option<Str
         source: pack.source.clone(),
         skill: skill.name.clone(),
         scope: skill.scope.clone(),
+        agent: None,
         action,
         state: planned_or_skipped(skip),
+    }
+}
+
+/// The agent whose own folder holds the copy of `skill` that `is_target` picks.
+fn agent_of(
+    inventory: &Inventory,
+    skill: &PackSkill,
+    is_target: impl Fn(&DeploymentDto) -> bool,
+) -> Option<AgentId> {
+    let found = inventory.skills.iter().find(|s| s.name.0 == skill.name)?;
+    let copy = found.deployments.iter().find(|copy| is_target(copy))?;
+    match &copy.root.kind {
+        RootKind::Harness(agent) => Some(agent.clone()),
+        _ => None,
     }
 }
 

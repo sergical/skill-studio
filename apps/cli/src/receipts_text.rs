@@ -896,9 +896,15 @@ pub(super) fn pack_changed(report: &PackActionReport, view: &View<'_>) -> Receip
         0 if report.steps.iter().all(not_run) => "Nothing changed.\n".to_owned(),
         _ => format!("{summary}\n"),
     };
-    let label = |step: &PackStep| match &step.scope {
-        RootScope::Global => step.skill.clone(),
-        RootScope::Project(project) => format!("{} in {}", step.skill, shown(&project.0, view)),
+    let label = |step: &PackStep| {
+        let mut label = step.skill.clone();
+        if let Some(agent) = &step.agent {
+            let _ = write!(label, " for {agent}");
+        }
+        if let RootScope::Project(project) = &step.scope {
+            let _ = write!(label, " in {}", shown(&project.0, view));
+        }
+        label
     };
     let mut planned = Vec::new();
     let mut skipped: BTreeMap<&str, Vec<String>> = BTreeMap::new();

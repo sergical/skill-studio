@@ -50,6 +50,17 @@
           "description": "Global or one project.",
           "$ref": "#/$defs/RootScope"
         },
+        "agent": {
+          "description": "The agent whose own folder holds the skill's only copy. Absent for\nthe shared copy.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentIdentity"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "action": {
           "description": "What the step does.",
           "$ref": "#/$defs/PackStepAction"
@@ -132,6 +143,10 @@
       "description": "Absolute path of a tracked project directory.\n\nInvariant: the path is canonical inside a [`crate::scope::NormalizedScope`].\nWire values are the lexical path the caller gave.",
       "type": "string",
       "x-untrusted": true
+    },
+    "AgentIdentity": {
+      "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
+      "type": "string"
     },
     "PackStepAction": {
       "description": "What one step does to one skill.",

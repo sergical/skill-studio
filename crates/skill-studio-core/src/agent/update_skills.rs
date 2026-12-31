@@ -11,7 +11,7 @@ use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{Change, Failed, SkippedSkills, WriteAnswer};
 use crate::error::CoreError;
-use crate::identity::RootScope;
+use crate::identity::{RootKind, RootRef, RootScope};
 use crate::ops::Outcome;
 use crate::pack_action::{
     pack_update_bounded, PackStep, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE,
@@ -82,9 +82,13 @@ pub fn update(
         })
         .collect();
     let names = ProjectNames::for_paths(&projects);
-    let place = |step: &PackStep| match &step.scope {
-        RootScope::Global => "global".to_owned(),
-        RootScope::Project(project) => format!("project:{}", names.project_label(&project.0)),
+    let place = |step: &PackStep| {
+        let kind = match &step.agent {
+            Some(agent) => RootKind::Harness(agent.clone()),
+            None => RootKind::Universal,
+        };
+        let scope = step.scope.clone();
+        names.root_label(&RootRef { scope, kind })
     };
     let mut answer = WriteAnswer {
         dry_run: req.dry_run,

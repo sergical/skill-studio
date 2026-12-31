@@ -388,8 +388,8 @@ fn removing_a_pack_selects_only_the_requested_git_host() {
 }
 
 /// `npx skills add --agent claude-code` writes only `.claude/skills` and the
-/// lock row. Both surfaces refused to remove such a skill.
-fn remove_a_skill_added_for_one_agent(f: &Fixture) {
+/// lock row. Both surfaces refused to update or remove such a skill.
+fn change_a_skill_added_for_one_agent(f: &Fixture, job: &str) {
     let home = f.home.path();
     let solo = home.join(".claude/skills/solo/SKILL.md");
     std::fs::create_dir_all(solo.parent().unwrap()).unwrap();
@@ -405,35 +405,52 @@ fn remove_a_skill_added_for_one_agent(f: &Fixture) {
     .unwrap();
     let installer = r#"#!/bin/sh
 set -eu
-case " $* " in *" remove solo "*) ;; *) exit 3 ;; esac
-rm -r "$HOME/.claude/skills/solo"
-echo '{"version":3,"skills":{}}' > "$HOME/.agents/.skill-lock.json"
+case " $* " in
+*" remove solo "*)
+    rm -r "$HOME/.claude/skills/solo"
+    echo '{"version":3,"skills":{}}' > "$HOME/.agents/.skill-lock.json" ;;
+*" update solo "*)
+    echo "Newer" >> "$HOME/.claude/skills/solo/SKILL.md"
+    sed s/2024-01-01/2024-02-02/g "$HOME/.agents/.skill-lock.json" > "$HOME/new-lock"
+    mv "$HOME/new-lock" "$HOME/.agents/.skill-lock.json" ;;
+*) exit 3 ;;
+esac
 "#;
     let env = pack_installer_env(home, installer);
     let state = || {
         let lock: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
-        (std::fs::read(&solo).ok(), lock["skills"]["solo"].clone())
+        let text = std::fs::read_to_string(&solo).ok();
+        (text, lock["skills"]["solo"].clone())
     };
     let before = state();
-    let remove = |dry_run| {
-        f.raw_with_env(
-            &["remove", "solo"],
-            "remove",
-            "remove",
-            &json!({"skills":["solo"],"where":"global/claude-code","dry_run":dry_run}),
-            &env,
-        )
+    let change = |dry_run| {
+        let mut args = json!({"skills":["solo"],"dry_run":dry_run});
+        if job == "remove" {
+            args["where"] = json!("global/claude-code");
+        }
+        f.raw_with_env(&[job, "solo"], job, job, &args, &env)
     };
     if matches!(f.surface, Surface::Mcp) {
-        let preview = remove(true).to_string();
-        assert!(preview.contains("~/.claude/skills/solo"), "{preview}");
+        let preview = change(true).to_string();
+        let names = match job {
+            "remove" => "~/.claude/skills/solo",
+            _ => "global/claude-code",
+        };
+        assert!(preview.contains(names), "{preview}");
         assert_eq!(state(), before);
     }
-    let removed = remove(false);
-    assert_eq!(state(), (None, Value::Null), "{removed}");
+    let changed = change(false);
+    let (text, row) = state();
+    if job == "remove" {
+        assert_eq!(state(), (None, Value::Null), "{changed}");
+    } else {
+        assert!(text.unwrap().ends_with("Newer\n"), "{changed}");
+        assert_ne!(row, before.1);
+        assert!(!home.join(".agents/skills/solo").exists());
+    }
     let undone = match f.surface {
         Surface::Cli => f.raw(&["undo"], "undo", "undo", &json!({})),
-        Surface::Mcp => f.raw(&[], "undo", "undo", &json!({"handle":removed["undo"]})),
+        Surface::Mcp => f.raw(&[], "undo", "undo", &json!({"handle":changed["undo"]})),
     };
     assert_eq!(state(), before, "{undone}");
 }
@@ -1912,8 +1929,11 @@ fn exercise(flow: &str, surface: Surface) {
     if flow == "Remove a pack" {
         return remove_pack(&f);
     }
+    if flow == "Update a skill added for one agent" {
+        return change_a_skill_added_for_one_agent(&f, "update");
+    }
     if flow == "Remove a skill added for one agent" {
-        return remove_a_skill_added_for_one_agent(&f);
+        return change_a_skill_added_for_one_agent(&f, "remove");
     }
     if flow == "Install a pack" {
         return install_pack(&f);
@@ -3110,6 +3130,7 @@ executable_coverage! {
     "Update one" => (cli_update_replaces_gamma_bytes_or_names_the_stale_copy, mcp_update_replaces_gamma_bytes_or_names_the_stale_copy),
     "Update all" => (cli_update_all_replaces_each_copy_or_names_the_stale_skill, mcp_update_all_replaces_each_copy_or_names_the_stale_skill),
     "Update a skill pinned to a commit" => (cli_update_moves_a_commit_pin_and_installs_the_newest_files, mcp_update_moves_a_commit_pin_and_installs_the_newest_files),
+    "Update a skill added for one agent" => (cli_updates_and_restores_a_skill_added_for_one_agent, mcp_updates_and_restores_a_skill_added_for_one_agent),
     "Park / unpark" => (cli_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path, mcp_park_unpark_moves_and_restores_gamma_or_names_the_wrong_path),
     "Park for every agent" => (cli_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path, mcp_park_all_removes_and_restores_shared_bytes_or_names_the_wrong_path),
     "Turn off for one agent" => (cli_agent_off_changes_only_its_settings_or_names_the_moved_skill, mcp_agent_off_changes_only_its_settings_or_names_the_moved_skill),
