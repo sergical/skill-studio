@@ -169,6 +169,7 @@ the command that prints the rest. `--json` never prompts and never colors.
 | ------------------------ | --------------------------- | ------------------------------------------------ |
 | `status`                 | `overview`                  | every place, copy and dependent of a candidate   |
 | `show`                   | `skill`                     | each copy's full ID and path                     |
+| `scan`                   | `skills`                    | descriptions, and where each copy is             |
 | `usage`                  | `usage`                     | who asked for each use, and gaps in the history  |
 | `events`                 | `history`                   | event IDs, whether each can be undone, and paths |
 | `listing`                | `skill_lists`               | every skill, hidden ones too                     |
@@ -220,6 +221,16 @@ With `--project`, it adds the project's skills but counts uses everywhere, so a
 skill used in another project is not called unused. The text and `--json=full`
 count uses in the named projects only.
 
+`scan --json` lists the skills that are not parked, most used first, with their
+uses, agents, source, status and number of copies. Filter them with `--query`,
+`--unused DAYS`, `--agent`, `--source`, `--status` and `--mode manual|auto`;
+sort them with `--sort name`. Two questions have their own rows and take no
+other filter: `--mismatches` (skills that are manual for one agent and auto for
+another) and `--conflicts` (skills whose copies differ, of all or of the skills
+you name). For the paths of one skill, use `show NAME --json --detail full`. The
+text and `--json=full` list every copy with its ID and take `--root` and
+`--copy-status` instead.
+
 `usage --json` lists the skills that were used. Add `--include-zero` for the
 rest, `--by agent` or `--by project` for other rows, `--sessions` for recent
 sessions, or name one skill. It counts uses in one `--project`.
@@ -266,7 +277,7 @@ creates files in the new folder.
 
 ### Bounded answers
 
-`scan`, `diagnose`, `library`, `usage --json=full`, `outdated --json=full`, `invocation`,
+`scan --json=full`, `diagnose`, `library`, `usage --json=full`, `outdated --json=full`, `invocation`,
 `conflicts`, `doctor`, `extras --json=full`, `links`, `listing --json=full`, `sessions`,
 `recovery list` and `pack list|show --json=full` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
 space that is left. Without view flags, the

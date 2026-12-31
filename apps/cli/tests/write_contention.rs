@@ -9,7 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 fn run(home: &Path, args: &[&str]) -> (i32, Value) {
-    let json = if args[0] == "split" {
+    let json = if ["scan", "split"].contains(&args[0]) {
         "--json=full"
     } else {
         "--json"

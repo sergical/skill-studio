@@ -184,7 +184,7 @@ impl Fixture {
             .join("SKILL.md")
     }
     fn deployment(&self, kind: &str) -> String {
-        let scan = self.call(&["scan"], "scan", "scan", &json!({}));
+        let scan = self.call(&["scan", "--json=full"], "scan", "scan", &json!({}));
         scan["data"]["skills"]
             .as_array()
             .unwrap()

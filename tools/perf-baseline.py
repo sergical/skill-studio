@@ -64,7 +64,7 @@ def scan_counts(operation, envelope, expected):
 
 
 def measured_cli(binary, verb, home, projects, env, expected):
-    envelope = "--json=full" if verb == "events" else "--json"
+    envelope = "--json" if verb == "doctor" else "--json=full"
     args = [str(binary), verb, "--fixture", str(home), envelope]
     for project in projects:
         args += ["--project", project]

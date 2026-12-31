@@ -254,8 +254,8 @@ class Run:
         if jobs.snapshot(self.home, projects) != start:
             sys.exit("undoing the tidy-up did not bring every folder and link back")
 
-    def cli_json(self, args):
-        done = subprocess.run([str(self.binary), *args, "--home", str(self.home), "--json"],
+    def cli_json(self, args, answer="--json"):
+        done = subprocess.run([str(self.binary), *args, "--home", str(self.home), answer],
                               env=self.env, capture_output=True, check=False)
         try:
             envelope = json.loads(done.stdout)
@@ -268,7 +268,7 @@ class Run:
         return envelope, done.stdout
 
     def deployment(self, skill):
-        envelope, _ = self.cli_json(["scan", skill])
+        envelope, _ = self.cli_json(["scan", skill], "--json=full")
         ids = [d["id"] for s in envelope["data"]["skills"] if s["name"] == skill
                for d in s["deployments"] if d["root"]["kind"]["kind"] == "universal"
                and d["root"]["scope"]["scope"] == "global"]

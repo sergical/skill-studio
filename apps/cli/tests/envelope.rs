@@ -170,7 +170,7 @@ fn home_flag_writes_nothing_outside_the_given_directory() {
     let home = repairable_live_home();
     // The deployment id is opaque (embeds the percent-encoded home path);
     // read it back from a scan instead of hardcoding it.
-    let scan = run(&["scan", "--home", home.to_str().unwrap(), "--json"]);
+    let scan = run(&["scan", "--home", home.to_str().unwrap(), "--json=full"]);
     let deployment_id = scan.json["data"]["skills"][0]["deployments"][0]["id"]
         .as_str()
         .unwrap()
