@@ -62,12 +62,17 @@ pub struct Report {
     pub failed: usize,
     /// Attempts without a conclusive result.
     pub unknown: usize,
+    /// Confirmed creations preceded by each skill, across both agents.
+    pub confirmed_by_skill: BTreeMap<String, usize>,
     /// Calls by agent, newest session first, in file order within each session.
     pub attempts: Vec<Attempt>,
 }
 
 impl crate::ops::Outcome for Report {
-    const LISTS: &'static [ViewList<'static>] = &[ViewList::new("/attempts", &[""])];
+    const LISTS: &'static [ViewList<'static>] = &[
+        ViewList::new("/attempts", &[""]),
+        ViewList::new("/confirmed_by_skill", &[]),
+    ];
 }
 
 /// Read the same files and apply the same project and history limits as sessions.
@@ -111,7 +116,12 @@ pub fn report(
         );
         for attempt in &report.attempts {
             match attempt.status {
-                Status::Confirmed => report.confirmed += 1,
+                Status::Confirmed => {
+                    report.confirmed += 1;
+                    for skill in &attempt.skills_before {
+                        *report.confirmed_by_skill.entry(skill.clone()).or_default() += 1;
+                    }
+                }
                 Status::Failed => report.failed += 1,
                 Status::Unknown => report.unknown += 1,
             }

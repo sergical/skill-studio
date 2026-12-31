@@ -243,6 +243,13 @@ per agent and the `--sessions` cap. Copies of a call with the same tool ID
 count once per agent in the selected files. Skills appear once in order of
 first use. A skill used after the call cannot count toward it.
 
+The first table shows how often each skill ran before a confirmed creation.
+For example, `3 of 5` means the skill ran before three of the five confirmed
+PRs, even if it ran repeatedly. Both agents contribute to the same exact
+skill name. The JSON field `confirmed_by_skill` gives these counts across
+all selected sessions before paging. `confirmed` gives the total, including
+PRs with no recorded skill use.
+
 A direct `gh pr create` call needs a GitHub pull request URL on its
 own line. Warnings and the GitHub CLI hint can accompany it. T3 Code’s
 `pull_request_create` must report that it created the PR and return its URL.

@@ -816,6 +816,21 @@ pub(super) fn actions_text(report: &actions::Report, view: &View<'_>) -> String 
             counted(*count, "session")
         );
     }
+    let mut skills: Vec<_> = report.confirmed_by_skill.iter().collect();
+    skills.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+    let shown = skills.len().min(view.rows());
+    if shown > 0 {
+        let mut rows = vec![["Skill", "Used before confirmed PRs"].map(str::to_owned)];
+        for (name, count) in &skills[..shown] {
+            rows.push([(*name).clone(), format!("{count} of {}", report.confirmed)]);
+        }
+        let _ = write!(
+            out,
+            "\n{}{}",
+            table(view.style, &rows),
+            more(view.style, shown, skills.len())
+        );
+    }
     let total = report.attempts.len();
     let shown = total.min(view.rows());
     if shown > 0 {
