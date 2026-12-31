@@ -116,26 +116,19 @@ impl Fixture {
         }
     }
     fn events(&self) -> Value {
-        match self.surface {
-            Surface::Cli => {
-                self.call(&["events"], "list_events", "list_events", &json!({}))["data"].clone()
-            }
-            Surface::Mcp => {
-                let answer = self.raw(
-                    &[],
-                    "history",
-                    "list_events",
-                    &json!({"since":"1970-01-01","detail":"full"}),
-                );
-                assert!(
-                    answer.get("error").is_none()
-                        && answer["partial"] != true
-                        && answer["changes"].is_array(),
-                    "{answer}"
-                );
-                answer["changes"].clone()
-            }
-        }
+        let answer = self.raw(
+            &["events", "--since", "1970-01-01", "--detail", "full"],
+            "history",
+            "list_events",
+            &json!({"since":"1970-01-01","detail":"full"}),
+        );
+        assert!(
+            answer.get("error").is_none()
+                && answer["partial"] != true
+                && answer["changes"].is_array(),
+            "{answer}"
+        );
+        answer["changes"].clone()
     }
     fn check_updates(&self, skills: &[&str], env: &[(String, String)]) -> Value {
         let mut args = vec!["outdated", "--detail", "full"];

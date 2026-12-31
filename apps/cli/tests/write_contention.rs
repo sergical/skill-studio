@@ -87,7 +87,7 @@ fn copy_and_undo_refuse_another_process_lease_then_succeed_after_release() {
     let (status, after) = run(&home, &["events"]);
     assert_eq!(status, 0, "{after}");
     assert_eq!(
-        after["data"], before["data"],
+        after["changes"], before["changes"],
         "busy undo must not add an event"
     );
     let (status, undone) = run(&home, &["undo"]);

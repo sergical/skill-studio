@@ -209,9 +209,15 @@ fn home_flag_writes_nothing_outside_the_given_directory() {
         "history_root {history_root} is not under {}",
         home.display()
     );
-    let events = run(&["events", "--home", home.to_str().unwrap(), "--json"]);
-    assert_eq!(events.json["status"], "ok", "{:?}", events.json);
-    assert!(events.json["data"]
+    let events = run(&[
+        "events",
+        "--home",
+        home.to_str().unwrap(),
+        "--json",
+        "--detail",
+        "full",
+    ]);
+    assert!(events.json["changes"]
         .as_array()
         .unwrap()
         .iter()
