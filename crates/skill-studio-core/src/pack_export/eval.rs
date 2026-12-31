@@ -173,7 +173,13 @@ impl Plan {
                     self.add(into.join(path), file)?;
                     self.report.resources.push(resource.to_owned());
                 }
-                Err(e) if !explicit && e.kind() == std::io::ErrorKind::NotFound => {
+                Err(e)
+                    if !explicit
+                        && matches!(
+                            e.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::IsADirectory
+                        ) =>
+                {
                     self.report.unresolved.push(resource.to_owned());
                 }
                 Err(e) => return Err(CoreError::io(path, e)),
@@ -314,8 +320,7 @@ fn references(text: &str) -> BTreeSet<&str> {
             .next()
             .unwrap_or_default()
             .trim_end_matches([',', '.', ':', ';']);
-        if (prefixed.is_some() || standard_folder(word)) && !word.ends_with('/') && !word.is_empty()
-        {
+        if (prefixed.is_some() || standard_folder(word)) && !word.is_empty() {
             paths.insert(word);
         }
     }
@@ -325,8 +330,12 @@ fn references(text: &str) -> BTreeSet<&str> {
             .split('#')
             .next()
             .unwrap_or_default()
+            .trim_start_matches("${CLAUDE_SKILL_DIR}/")
             .trim_start_matches("./");
-        if !path.contains('/') && !path.contains(':') && Path::new(path).extension().is_some() {
+        if !path.contains(':')
+            && !path.starts_with('/')
+            && (path.contains('/') || Path::new(path).extension().is_some())
+        {
             paths.insert(path);
         }
     }
@@ -344,6 +353,11 @@ fn allowed_resource(path: &str) -> bool {
         && path.split('/').all(|name| {
             let lower = name.to_ascii_lowercase();
             let stem = lower.split('.').next().unwrap_or_default();
+            let extension = lower.rsplit_once('.').map(|(_, ext)| ext);
+            let source_file = matches!(
+                extension,
+                Some("md" | "sh" | "py" | "js" | "ts" | "mjs" | "rb")
+            );
             !name.is_empty()
                 && !name.starts_with('.')
                 && !name.contains(char::is_control)
@@ -356,26 +370,27 @@ fn allowed_resource(path: &str) -> bool {
                         | "result.json"
                         | "report.html"
                 )
-                && !matches!(
-                    stem,
-                    "id_rsa" | "id_ed25519" | "auth" | "env" | "tokens" | "api-key" | "api_key"
-                )
+                && !matches!(stem, "id_rsa" | "id_ed25519" | "api-key" | "api_key")
+                && (source_file || !matches!(stem, "auth" | "env" | "tokens"))
                 && !stem.split(['-', '_']).any(|part| {
                     matches!(
                         part,
                         "credential" | "credentials" | "secret" | "secrets" | "token" | "password"
                     )
                 })
-                && !matches!(
-                    lower.rsplit('.').next(),
-                    Some("pem" | "key" | "p12" | "pfx")
-                )
+                && !matches!(extension, Some("pem" | "key" | "p12" | "pfx"))
         })
 }
 
 fn read_resource(source: &dyn DirHandle, path: &str) -> std::io::Result<(Vec<u8>, u32)> {
+    let read = |dir: &dyn DirHandle, name: &str| {
+        if dir.kind(name)? == FileKind::Dir {
+            return Err(std::io::ErrorKind::IsADirectory.into());
+        }
+        dir.read_file(name, MAX_FILE_BYTES)
+    };
     let Some((folder, rest)) = path.split_once('/') else {
-        return source.read_file(path, MAX_FILE_BYTES);
+        return read(source, path);
     };
     let mut dir = source.open_dir(folder)?;
     let mut parts = rest.split('/');
@@ -383,5 +398,5 @@ fn read_resource(source: &dyn DirHandle, path: &str) -> std::io::Result<(Vec<u8>
     for part in parts {
         dir = dir.open_dir(part)?;
     }
-    dir.read_file(leaf, MAX_FILE_BYTES)
+    read(&*dir, leaf)
 }

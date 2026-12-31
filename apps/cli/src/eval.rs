@@ -86,7 +86,7 @@ pub(crate) fn run(args: &Args) -> ExitCode {
         println!("Cases: {}", cases.join(", "));
         println!("Models: {}", args.model.join(", "));
         println!(
-            "{} repetitions per case and model, with and without the skill",
+            "Repetitions per case and model, with and without the skill: {}",
             args.runs
         );
         println!(

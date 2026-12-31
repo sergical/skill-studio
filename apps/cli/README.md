@@ -62,7 +62,8 @@ for name, runs, model, plugins or environment.
 The command copies `SKILL.md` and looks for literal paths under `scripts/`,
 `references/` and `assets/`, including paths starting with `${CLAUDE_SKILL_DIR}/`.
 It also recognizes Markdown links to files beside `SKILL.md`. Check the lists
-of copied and unresolved references. It never expands a pattern or copies
+of copied and unresolved references. Links into other folders appear as
+unresolved. The command never expands a pattern or copies
 a whole directory. Repeat `--resource scripts/helper.py` for dependencies and
 paths with spaces. A missing explicit file stops preparation.
 
