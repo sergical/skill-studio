@@ -73,6 +73,13 @@ pub trait AnswerPayload: Serialize + JsonSchema + 'static {
 
     /// Sets `partial` and adds `note`: the read went past a running change.
     fn mark_partial(&mut self, note: String);
+
+    /// The CLI's exit status for a finished call, as
+    /// [`crate::ops::ResultEnvelope::exit_status`] gives it: 4 when a part
+    /// failed, 1 when problems stay.
+    fn exit_status(&self) -> i32 {
+        0
+    }
 }
 
 /// The scope an answer was read from, for `_meta`: id, kind and home,

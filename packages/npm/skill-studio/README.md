@@ -23,7 +23,7 @@ Some commands:
 - `skill-studio diagnose` finds broken skills and says what is wrong with each.
 - `skill-studio usage` shows which skills your agents used, and which they never used.
 - `skill-studio park <skill>` turns a skill off for all agents. `skill-studio unpark <skill>` turns it on again.
-- `skill-studio turn-off <skill> --agent <agent> --check` shows how a skill goes off for one agent only. Run it again with `--confirm` to do it.
+- `skill-studio turn-off <skill> --agent <agent> --dry-run` shows how a skill goes off for one agent only. Run it again with `--confirm` to do it.
 - `skill-studio doctor` checks how much of each agent's skill listing budget your skills use.
 - `skill-studio undo` reverses your last change. Undoing a park turns the skill back on, and every skill it parked in the same command; undoing an unpark parks it again.
 

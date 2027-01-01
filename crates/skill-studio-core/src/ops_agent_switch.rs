@@ -1056,7 +1056,7 @@ pub(crate) fn reverse(
     else {
         return Ok(None);
     };
-    let draft = EventDraft {
+    let mut draft = EventDraft {
         kind: if row.kind() == Some(EventKind::AgentSwitchOff) {
             EventKind::AgentSwitchOn
         } else {
@@ -1075,6 +1075,9 @@ pub(crate) fn reverse(
         inverse: None,
         backup_dir: None,
     };
+    if let Some(batch) = ctx.batch() {
+        draft.payload["batch"] = serde_json::json!(batch.0);
+    }
     let to = draft.kind == EventKind::AgentSwitchOn;
     let (id, open_sessions) = write_change(
         rt,

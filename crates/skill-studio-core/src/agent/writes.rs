@@ -166,6 +166,9 @@ pub struct WriteAnswer {
     /// It is not part of the answer.
     #[serde(skip)]
     pub(crate) did_change: bool,
+    /// `left` had rows before the size limit cut them. Not part of the answer.
+    #[serde(skip)]
+    pub(crate) problems_left: bool,
 }
 
 impl Outcome for WriteAnswer {
@@ -178,6 +181,16 @@ impl AnswerPayload for WriteAnswer {
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
         self.notes.push(note);
+    }
+
+    // `finish` turns a call where nothing worked into an error, so an answer
+    // with a failed item did a part of its work.
+    fn exit_status(&self) -> i32 {
+        if self.failed.is_some() {
+            ErrorCode::Incomplete.exit_status()
+        } else {
+            i32::from(self.problems_left)
+        }
     }
 }
 
@@ -350,7 +363,8 @@ impl WriteAnswer {
     ) -> Result<Self, CoreError> {
         // Collect folder warnings before turning a total failure into an
         // error, so MCP and desktop still see them on the failed response.
-        let answer = self.with_reconcile_warnings(ctx);
+        let mut answer = self.with_reconcile_warnings(ctx);
+        answer.problems_left = !answer.left.is_empty();
         if answer.changed.is_empty() && ids.is_empty() {
             if let Some(failed) = &answer.failed {
                 let mut error =

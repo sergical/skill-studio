@@ -4814,6 +4814,7 @@ impl<'a> CompactCall<'a> {
             }
         }
         let read_error = result.as_ref().err().map(|error| error.code);
+        let done_status = result.as_ref().map_or(0, AnswerPayload::exit_status);
         let meta = AnswerMeta {
             correlation_id: ctx.correlation_id.0.clone(),
             scope,
@@ -4828,21 +4829,15 @@ impl<'a> CompactCall<'a> {
         // `pack --remote` that could not check a pack is incomplete.
         let unchecked_pack = matches!(self.operation, Operation::PackList | Operation::PackShow)
             && answer.structured["packs_unknown"].is_u64();
-        // A write that stopped halfway answers with what it did and what failed.
-        let failed = self.write.and_then(|_| {
-            serde_json::from_value::<ErrorCode>(answer.structured["failed"]["code"].clone()).ok()
-        });
         // A bad view (e.g. a stale cursor) overrides even a partial read.
         let status = if answer.is_error {
             read_error
                 .unwrap_or(ErrorCode::InvalidRequest)
                 .exit_status()
-        } else if let Some(code) = failed {
-            code.exit_status()
         } else if unchecked_pack || answer.structured["partial"] == true {
             ErrorCode::Incomplete.exit_status()
         } else {
-            0
+            done_status
         };
         answer.structured["meta"] = answer.meta;
         output::write_json(&answer.structured);

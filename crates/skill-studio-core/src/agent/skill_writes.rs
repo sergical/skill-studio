@@ -19,7 +19,7 @@ use crate::agent::writes::{Change, Left, WriteAnswer};
 use crate::dto::{FixApplied, FixSkillRequest, ScanRequest, SplitRequest};
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, DeploymentId, RootKind, SkillName};
-use crate::ops::{self, MAX_BATCH_ITEMS};
+use crate::ops;
 use crate::ops_split;
 use crate::ports::{OpContext, Runtime};
 
@@ -116,8 +116,8 @@ pub fn fix(rt: &Runtime, ctx: &OpContext, req: &FixRequest) -> Result<WriteAnswe
     apply(rt, ctx, &targets, plans, req.detail)
 }
 
-/// The skills `overview` and `skills` call Broken or Warning, at most 100:
-/// installed skills with a problem, and lock entries with no folder.
+/// The skills `overview` and `skills` call Broken or Warning: installed
+/// skills with a problem, and lock entries with no folder.
 fn every_skill_with_problems(rt: &Runtime, ctx: &OpContext) -> Result<Targets, CoreError> {
     let inventory = ops::scan(
         rt,
@@ -140,7 +140,6 @@ fn every_skill_with_problems(rt: &Runtime, ctx: &OpContext) -> Result<Targets, C
             items.push((entry.name.clone(), None));
         }
     }
-    items.truncate(MAX_BATCH_ITEMS);
     Ok(Targets {
         inventory,
         items,
