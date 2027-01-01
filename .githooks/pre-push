@@ -42,11 +42,12 @@ run() {
   fi
 }
 
-# Linux skips Rust code for macOS only. A change is such code when its function says so, or when
-# its whole file does, in the file itself or in the `mod` line that loads it.
+# Linux skips Rust code for macOS only. A change is such code when its function names macOS, or
+# Linux as in `not(target_os = "linux")`, or when its whole file is, by its own first line or the
+# `mod` line that loads it.
 changes_macos_code() {
   [ -n "$base" ] || return 0
-  ! git diff -W "$base" -- '*.rs' | grep -q 'target_os = "macos"' || return 0
+  ! git diff -W "$base" -- '*.rs' | grep -qE 'target_os = "(macos|linux)"' || return 0
   files=$(
     git grep -lE '^#!\[cfg\(target_os = "macos"' -- '*.rs'
     git grep -hA3 '^ *#\[cfg(target_os = "macos")\]' -- '*.rs' |
