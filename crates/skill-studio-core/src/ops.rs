@@ -7985,7 +7985,6 @@ fn restore_event_body(
         && remove_copies.iter().any(|(copy, hash)| {
             !manifest.entries.iter().any(|entry| {
                 entry.original == *copy
-                    && entry.is_dir
                     && entry
                         .fingerprint
                         .as_ref()
@@ -8461,9 +8460,19 @@ fn restore_event_body(
     // a user folder a forced restore backed up, which goes back last.
     for (copy, _) in &remove_copies {
         if older_folder {
-            if previous_history::quarantine_folder(rt, &session.guard, copy, &manifest, target.ts)
-                .is_err()
-            {
+            // A retry can have only the note left, without its folder.
+            let note = agent_off_parked
+                .as_ref()
+                .and_then(|parked| parked.parent())
+                .is_some_and(|slot| {
+                    copy.parent() == Some(&slot.join(crate::park_layout::COPY_ORIGIN_DIR))
+                });
+            let removed = if note {
+                previous_history::remove_parked_note(rt, &session.guard, copy, target.ts)
+            } else {
+                previous_history::quarantine_folder(rt, &session.guard, copy, &manifest, target.ts)
+            };
+            if removed.is_err() {
                 unrestored.push(copy.clone());
             }
             continue;

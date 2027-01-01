@@ -1589,6 +1589,60 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         .join(CLAUDE_ROOT_RELATIVE)
         .join("gamma/SKILL.md")
         .is_file());
+    // Releases up to 0.5.6 turned a project skill off for one agent with a
+    // Split and a Park of that agent's copy. The Split's row covers both.
+    let agents =
+        ["claude-code", "pi"].map(|id| skill_studio_core::identity::AgentId::parse(id).unwrap());
+    let split = ops::split(
+        &project_rt,
+        &ctx(),
+        &skill_studio_core::dto::SplitRequest {
+            deployment_id: resolve_universal_deployment_id(&project_rt, "gamma"),
+            harnesses: agents.into(),
+        },
+    )
+    .unwrap();
+    let own = project.join(".pi/skills/gamma");
+    let scan = ops::scan(&project_rt, &ctx(), &Default::default()).unwrap();
+    let copy = scan
+        .skills
+        .iter()
+        .flat_map(|skill| &skill.deployments)
+        .find(|copy| copy.path == own)
+        .unwrap();
+    let request = skill_studio_core::dto::ParkRequest {
+        deployment_id: copy.id.clone(),
+    };
+    let park = ops::park(&project_rt, &ctx(), &request).unwrap();
+    let parked = park.parked_path;
+    let note = parked.parent().unwrap().join(".origin/gamma");
+    let row = previous.get(&split.event_id.0).unwrap().unwrap();
+    let mut payload = row.payload;
+    payload["agent_off"] = serde_json::json!({"agent": "pi", "parked_to": parked});
+    let mut inverse = row.inverse.unwrap();
+    for path in [&parked, &note] {
+        inverse["remove_copies"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({"path": path, "fingerprint": fingerprint_path(path)}));
+    }
+    previous
+        .conn
+        .execute(
+            "UPDATE events SET harness='pi', payload=?1, inverse=?2 WHERE id=?3",
+            [
+                payload.to_string(),
+                inverse.to_string(),
+                split.event_id.0.clone(),
+            ],
+        )
+        .unwrap();
+    let undo = restore(&split.event_id.0);
+    assert_eq!(std::fs::read(&header).unwrap(), edited);
+    assert!(!parked.exists() && !note.exists());
+    restore(&undo);
+    assert_eq!(std::fs::read(parked.join("SKILL.md")).unwrap(), edited);
+    assert!(note.exists() && !own.exists() && !header.exists());
     std::fs::remove_file(&codex).unwrap();
 
     // Undo of a first listing limit removes the file. Redo must recreate

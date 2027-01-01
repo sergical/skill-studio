@@ -193,6 +193,19 @@ fn leads_to(fs: &dyn crate::ports::ScopeFs, link: &Path, text: &Path, place: &Pa
             && real_parent(&named).is_some_and(|real| real_parent(place) == Some(real)))
 }
 
+// Undo removes a parked folder's empty parents. Redo makes them again, below
+// the nearest one that is still there.
+fn original_way(rt: &Runtime, path: &Path, since: DateTime<Utc>) -> bool {
+    let fs = rt.ports.fs.as_ref();
+    path.ancestors()
+        .find(|place| {
+            place
+                .parent()
+                .is_none_or(|parent| fs.symlink_metadata(parent).is_ok())
+        })
+        .is_some_and(|place| original_parent(rt, place, since))
+}
+
 // Where a change was made: the global folders, or a project this app still
 // knows. A project it does not know has no folders to check the record against.
 pub(crate) fn recorded_scope(rt: &Runtime, row: &EventRecord) -> Option<RootScope> {
@@ -284,6 +297,7 @@ fn registered_split(
     origin: &EventRecord,
     scope: &RootScope,
     paths: &[PathBuf],
+    parked: Option<&ParkedSplit>,
     content: &str,
     since: DateTime<Utc>,
 ) -> bool {
@@ -327,6 +341,13 @@ fn registered_split(
     };
     copies.iter().zip(paths).all(|(copy, path)| {
         let slot = super::harness_slot(&copy.harness);
+        // A turn-off parks the agent's copy instead of registering it.
+        if parked.is_some_and(|parked| parked.slot == *path) {
+            return copy.path == *path
+                && original_parent(rt, path, since)
+                && crate::ops_split::split_target_root(rt, scope, &copy.harness)
+                    .is_some_and(|root| root.join(&origin.skill.0) == *path);
+        }
         let id = crate::ops_install::copy_deployment_id(
             scope,
             &origin.skill,
@@ -351,11 +372,76 @@ fn original_file(rt: &Runtime, file: &Path, since: DateTime<Utc>) -> bool {
             .is_ok_and(|path| path == file)
 }
 
-fn saved_folder(rt: &Runtime, backup: &Path, entry: &crate::events::BackupEntry) -> bool {
-    entry.is_dir
-        && entry.fingerprint.is_some()
+fn saved_entry(rt: &Runtime, backup: &Path, entry: &crate::events::BackupEntry) -> bool {
+    entry.fingerprint.is_some()
         && crate::events::fingerprint_path(rt.ports.fs.as_ref(), &backup.join(&entry.relative))
             .is_ok_and(|hash| hash == entry.fingerprint)
+}
+
+fn saved_folder(rt: &Runtime, backup: &Path, entry: &crate::events::BackupEntry) -> bool {
+    entry.is_dir && saved_entry(rt, backup, entry)
+}
+
+// Turning a shared skill off for one agent splits it, then parks that
+// agent's copy with a note of where it came from. One Undo covers both.
+struct ParkedSplit {
+    slot: PathBuf,
+    folder: PathBuf,
+    note: PathBuf,
+    // Names the project for every copy parked from it.
+    marker: Option<PathBuf>,
+}
+
+fn parked_split(rt: &Runtime, origin: &EventRecord, scope: &RootScope) -> Option<ParkedSplit> {
+    let off = &origin.payload["agent_off"];
+    let agent = origin
+        .harness
+        .as_ref()
+        .filter(|agent| off["agent"] == agent.as_str())?;
+    let slot = origin.payload["copies"]
+        .as_array()?
+        .iter()
+        .find(|copy| copy["harness"] == off["agent"])
+        .and_then(|copy| copy["path"].as_str())
+        .map(PathBuf::from)?;
+    let key = match scope {
+        RootScope::Global => None,
+        RootScope::Project(project) => Some(crate::park_layout::project_key(
+            &rt.ports.fs.canonicalize(&project.0).ok()?,
+        )),
+    };
+    let root = crate::identity::RootRef {
+        scope: scope.clone(),
+        kind: RootKind::Harness(agent.clone()),
+    };
+    let parked = rt.scope.home.lexical.join(super::PARKED_ROOT_RELATIVE);
+    let dir = crate::park_layout::parked_slot_dir(&parked, &root, key.as_deref())?;
+    let folder = dir.join(&origin.skill.0);
+    (off["parked_to"] == serde_json::json!(folder)).then(|| ParkedSplit {
+        slot,
+        folder,
+        note: dir
+            .join(crate::park_layout::COPY_ORIGIN_DIR)
+            .join(&origin.skill.0),
+        marker: key
+            .and(dir.parent())
+            .map(|project| project.join(crate::park_layout::PROJECT_ORIGIN_MARKER)),
+    })
+}
+
+/// The backup holds this note, so it needs no second copy beside itself.
+pub(super) fn remove_parked_note(
+    rt: &Runtime,
+    guard: &crate::ports::ExclusiveGuard,
+    note: &Path,
+    since: DateTime<Utc>,
+) -> Result<(), CoreError> {
+    let fs = rt.ports.fs.as_ref();
+    if !original_file(rt, note, since) {
+        return Err(move_changed());
+    }
+    fs.remove_file(guard, &crate::ports::confine(&rt.scope, fs, note)?)
+        .map_err(|error| CoreError::io(note, error))
 }
 
 // A Split exchanges a shared folder and its links for real copies. A
@@ -395,8 +481,9 @@ pub(super) fn split_restore(
     if [origin, row].iter().any(|event| {
         event.scope != origin.scope
             || event.project_path != origin.project_path
-            || event.harness.is_some()
-            || !event.payload["agent_off"].is_null()
+            || event.harness != origin.harness
+            || event.payload["agent_off"] != origin.payload["agent_off"]
+            || event.harness.is_some() != event.payload["agent_off"].is_object()
     }) || shared != base.join(UNIVERSAL_ROOT_RELATIVE).join(&row.skill.0)
         || origin.payload["from"] != saved["path"]
         || !original_copy(rt, origin, &shared)
@@ -404,24 +491,53 @@ pub(super) fn split_restore(
     {
         return None;
     }
-    let copies = parse_restore_remove_copies(saved)
+    let mut copies = parse_restore_remove_copies(saved)
         .into_iter()
         .map(|(path, hash)| Some((path, Fingerprint::parse(&hash).ok()?)))
         .collect::<Option<Vec<_>>>()?;
+    let parked = if origin.harness.is_some() {
+        Some(parked_split(rt, origin, &scope)?)
+    } else {
+        None
+    };
+    let recorded = copies.clone();
+    let mut slots: Vec<_> = copies.iter().map(|(path, _)| path.clone()).collect();
+    if let Some(parked) = &parked {
+        if slots.pop()? != parked.note
+            || slots.pop()? != parked.folder
+            || !original_way(rt, &parked.folder, row.ts)
+            || !original_way(rt, &parked.note, row.ts)
+        {
+            return None;
+        }
+        copies.retain(|(path, _)| *path != parked.slot);
+    }
     let paths: Vec<_> = copies.iter().map(|(path, _)| path.clone()).collect();
     let links = parse_restore_links(saved);
     let link_paths: Vec<_> = links.iter().map(|(path, _)| path).collect();
-    let undo = with_remove_copies(
-        restore_backup_inverse_with_links(&shared, Some(&before), None, &links),
-        &copies,
-    );
-    let redo = with_remove_links(
-        with_write_back(restore_backup_inverse(&shared, None, Some(&before)), &paths),
-        &links,
-    );
-    let restoring_shared = *inverse == undo;
-    if *saved != undo
-        || (!restoring_shared && *inverse != redo)
+    let undo = |copies: &[(PathBuf, Fingerprint)]| {
+        with_remove_copies(
+            restore_backup_inverse_with_links(&shared, Some(&before), None, &links),
+            copies,
+        )
+    };
+    let redo = |paths: &[PathBuf]| {
+        with_remove_links(
+            with_write_back(restore_backup_inverse(&shared, None, Some(&before)), paths),
+            &links,
+        )
+    };
+    // The turn-off names the slot it parked from. Its reversals do not.
+    let restoring_shared = *inverse == undo(&recorded) || *inverse == undo(&copies);
+    // An ordinary Undo also takes down the marker of a project's last copy.
+    let marker = parked
+        .as_ref()
+        .and_then(|parked| parked.marker.clone())
+        .filter(|marker| {
+            *inverse == redo(&[paths.as_slice(), std::slice::from_ref(marker)].concat())
+        });
+    if *saved != undo(&recorded)
+        || (!restoring_shared && marker.is_none() && *inverse != redo(&paths))
         || paths.is_empty()
         || paths.iter().collect::<HashSet<_>>().len() != paths.len()
         || link_paths.iter().collect::<HashSet<_>>().len() != links.len()
@@ -438,11 +554,13 @@ pub(super) fn split_restore(
     let original = entry(&shared)?;
     // Earlier Redos also backed up the slots a copy would occupy. Their
     // links come from the literal targets, never from file backups.
-    if manifest
-        .entries
-        .iter()
-        .any(|e| e.original != shared && !paths.contains(&e.original))
-    {
+    if manifest.entries.iter().any(|e| {
+        e.original != shared
+            && !paths.contains(&e.original)
+            && parked.as_ref().is_none_or(|parked| {
+                e.original != parked.slot && Some(&e.original) != parked.marker.as_ref()
+            })
+    }) {
         return None;
     }
     let sample = if restoring_shared {
@@ -456,7 +574,11 @@ pub(super) fn split_restore(
         }
         for (path, expected) in &copies {
             let copy = entry(path)?;
-            if copy.fingerprint.as_ref() != Some(expected) || !saved_folder(rt, &backup, copy) {
+            let note = parked.as_ref().is_some_and(|parked| parked.note == *path);
+            if copy.fingerprint.as_ref() != Some(expected)
+                || copy.is_dir == note
+                || !saved_entry(rt, &backup, copy)
+            {
                 return None;
             }
         }
@@ -464,7 +586,15 @@ pub(super) fn split_restore(
     };
     let ctx = OpContext::uncancellable(crate::identity::CorrelationId(row.id.0.clone()));
     let content = super::skill_content_hash(fs, &ctx, &backup.join(&sample.relative)).ok()?;
-    if !registered_split(rt, origin, &scope, &paths, &content, row.ts) {
+    if !registered_split(
+        rt,
+        origin,
+        &scope,
+        &slots,
+        parked.as_ref(),
+        &content,
+        row.ts,
+    ) {
         return None;
     }
 
@@ -494,10 +624,40 @@ pub(super) fn split_restore(
             return None;
         }
     }
-    for path in paths
-        .iter()
-        .chain(link_paths.into_iter().filter(|p| !paths.contains(p)))
-    {
+    if let Some(marker) = &marker {
+        let named = entry(marker)?;
+        let live = fingerprint_path(fs, marker).ok()?;
+        if named.is_dir
+            || !original_way(rt, marker, row.ts)
+            || !saved_entry(rt, &backup, named)
+            || (live.is_some() && live != named.fingerprint)
+        {
+            return None;
+        }
+        if live.is_none() {
+            write_back.push(marker.clone());
+        }
+    } else if !restoring_shared {
+        // Another parked copy kept the marker then, so this record has no
+        // backup of it. Without the marker no scan finds the copy Redo parks.
+        if let (RootScope::Project(project), Some(marker)) = (
+            &scope,
+            parked.as_ref().and_then(|parked| parked.marker.as_ref()),
+        ) {
+            if !original_way(rt, marker, row.ts)
+                || fs.read_capped(marker, 4096).ok()? != project.0.to_string_lossy().as_bytes()
+            {
+                return None;
+            }
+        }
+    }
+    let slot = parked.as_ref().map(|parked| &parked.slot);
+    for path in paths.iter().chain(
+        link_paths
+            .into_iter()
+            .chain(slot.filter(|slot| links.iter().all(|(link, _)| link != *slot)))
+            .filter(|p| !paths.contains(p)),
+    ) {
         let live = fingerprint_path(fs, path).ok()?;
         let link = links.iter().find(|(p, _)| p == path);
         let copy = copies.iter().find(|(p, _)| p == path);
@@ -524,7 +684,7 @@ pub(super) fn split_restore(
             }
         }
     }
-    if retry {
+    if retry || parked.is_some() {
         let obj = work.as_object_mut()?;
         obj.remove("remove_copies");
         obj.remove("remove_links");
@@ -536,7 +696,11 @@ pub(super) fn split_restore(
     }
     Some(SplitRestore {
         work,
-        reverse: if restoring_shared { redo } else { undo },
+        reverse: if restoring_shared {
+            redo(&paths)
+        } else {
+            undo(&copies)
+        },
     })
 }
 
@@ -1950,6 +2114,12 @@ fn newer_change(
                     .payload
                     .get(crate::ops_undo_move::PART_OF_TURN_OFF)
                     .is_none()
+            {
+                continue;
+            }
+            // The turn-off that parked this copy answers for both changes.
+            if crate::ops_undo_move::turn_off_split_id(previous, newer)?
+                .is_some_and(|split| split == row.id || cancelled.contains_key(&split))
             {
                 continue;
             }
