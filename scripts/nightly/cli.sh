@@ -34,13 +34,13 @@ grep -F 'Revision 0.' "$installed"
 # before changing its upstream. The public install below checks real tracking.
 "$control" track
 "$control" bump
-check_cli pack list --remote
+check_cli pack list --remote --detail full
 python3 - "$run/evidence" "$skill" <<'PYTHON'
 import json, sys
 from pathlib import Path
 
 report = json.loads(next(Path(sys.argv[1]).glob("*-pack-list.json")).read_text())
-rows = [row for pack in report["data"]["packs"] for row in pack["skills"]]
+rows = [row for pack in report["packs"] for row in pack["skills"]]
 assert any(row["name"] == sys.argv[2] and row["behind"] is True for row in rows), rows
 PYTHON
 check_cli pack update --all

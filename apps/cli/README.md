@@ -154,7 +154,7 @@ when an agent runs the CLI and gets that line. Other values of
 ## Output
 
 `--json` prints one JSON document with a trailing newline. Most commands
-print a `ResultEnvelope`. `extras`, `pack list` and `pack show` print the
+print a `ResultEnvelope`. `extras`, `outdated`, `pack list` and `pack show` print the
 [compact answer](#compact-answers) of the matching MCP tool, and the envelope
 with `--json=full`. Without
 `--json`, it prints text for a person or an agent and uses the same exit
@@ -164,10 +164,12 @@ the command that prints the rest. `--json` never prompts and never colors.
 
 ### Compact answers
 
-| Command                  | MCP tool | `--detail full` adds                            |
-| ------------------------ | -------- | ----------------------------------------------- |
-| `extras`                 | `extras` | each row's `file`                               |
-| `pack list`, `pack show` | `packs`  | each pack's copies, readers and install command |
+| Command                  | MCP tool                    | `--detail full` adds                            |
+| ------------------------ | --------------------------- | ----------------------------------------------- |
+| `extras`                 | `extras`                    | each row's `file`                               |
+| `pack list`, `pack show` | `packs`                     | each pack's copies, readers and install command |
+| the same with `--remote` | `check_updates` with `pack` | each copy's result                              |
+| `outdated`               | `check_updates`             | versions, and why a check could not run         |
 
 The answer has the fields of the MCP tool, with its schema, correlation ID and
 scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
@@ -175,17 +177,22 @@ scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
 `--cursor <page.next>`. `--limit`, `--fields` and `--count-by` work as below.
 
 An answer that could not read everything, or that met a change still running
-after a 2 second wait, has `partial: true` and `notes`, and exits 4. An error
+after a 2 second wait, has `partial: true` and `notes`, and exits 4. So does `pack list|show --remote`
+when `packs_unknown` says that a source could not be asked. An error
 prints `error.code` and `error.message`.
 
 Scripts that read `data`, `page.next_cursor`, `errors` or `timings` should use
 `--json=full`. It keeps the original fields, paging and filters. Start a new
-page sequence when you switch formats. `pack list --remote` and
-`pack show --remote` ask each source and always print the envelope.
+page sequence when you switch formats.
+
+`outdated --json` gives the counts, the skills and packs with an update, and
+the skills missing from disk. It asks each pack's source too, which the text
+output and `--json=full` leave to `pack list --remote`. With `--skill` it gives one verdict per named skill, and `--count-by currency
+--limit 0` counts the verdicts of all skills.
 
 ### Bounded answers
 
-`scan`, `diagnose`, `library`, `usage`, `outdated`, `invocation`,
+`scan`, `diagnose`, `library`, `usage`, `outdated --json=full`, `invocation`,
 `conflicts`, `doctor`, `extras --json=full`, `links`, `listing`, `sessions`,
 `recovery list` and `pack list|show --json=full` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
 space that is left. Without view flags, the

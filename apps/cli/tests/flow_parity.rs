@@ -26,36 +26,18 @@ enum Surface {
 }
 
 /// Verdict, installed version and newest version for one named skill.
-fn skill_update<'a>(
-    surface: Surface,
-    report: &'a Value,
-    name: &str,
-) -> (&'a Value, &'a Value, &'a Value) {
-    match surface {
-        Surface::Cli => {
-            let row = report["data"]
-                .get(name)
-                .unwrap_or_else(|| panic!("{report}"));
-            (
-                &row["currency"],
-                &row["installed_commit"],
-                &row["latest_commit"],
-            )
-        }
-        Surface::Mcp => {
-            assert!(
-                report.get("error").is_none() && report["partial"] != true,
-                "{report}"
-            );
-            let row = report["skills"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["name"] == name)
-                .unwrap_or_else(|| panic!("{report}"));
-            (&row["currency"], &row["installed"], &row["latest"])
-        }
-    }
+fn skill_update<'a>(report: &'a Value, name: &str) -> (&'a Value, &'a Value, &'a Value) {
+    assert!(
+        report.get("error").is_none() && report["partial"] != true,
+        "{report}"
+    );
+    let row = report["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("{report}"));
+    (&row["currency"], &row["installed"], &row["latest"])
 }
 
 struct Fixture {
@@ -155,16 +137,11 @@ impl Fixture {
             }
         }
     }
-    fn check_updates(&self, args: &[&str], skills: &[&str]) -> Value {
-        match self.surface {
-            Surface::Cli => self.call(args, "check_updates", "outdated", &json!({})),
-            Surface::Mcp => self.raw(
-                &[],
-                "check_updates",
-                "outdated",
-                &json!({"skills": skills, "detail":"full"}),
-            ),
-        }
+    fn check_updates(&self, skills: &[&str], env: &[(String, String)]) -> Value {
+        let mut args = vec!["outdated", "--detail", "full"];
+        args.extend(skills.iter().flat_map(|skill| ["--skill", skill]));
+        let input = json!({"skills": skills, "detail": "full"});
+        self.raw_with_env(&args, "check_updates", "outdated", &input, env)
     }
     fn install(&self, name: &str) -> Value {
         let source = self.source(name, "Original");
@@ -181,29 +158,18 @@ impl Fixture {
         remote: bool,
         env: &[(String, String)],
     ) -> Value {
-        let mut args = vec!["pack", "show", source];
+        let mut args = vec!["pack", "show", source, "--detail", "full"];
         let (tool, input) = if remote {
             args.push("--remote");
             ("check_updates", json!({"pack":source,"detail":"full"}))
         } else {
-            args.extend(["--detail", "full"]);
             ("packs", json!({"source":source,"detail":"full"}))
         };
         let shown = self.raw_with_env(&args, tool, "pack_show", &input, env);
-        let report = match self.surface {
-            Surface::Cli if remote => {
-                assert_eq!(shown["operation"], "pack_show", "{shown}");
-                assert_eq!(shown["status"], "ok", "{shown}");
-                assert_eq!(shown["errors"], json!([]), "{shown}");
-                &shown["data"]
-            }
-            _ => {
-                assert!(shown.get("error").is_none(), "{shown}");
-                assert_ne!(shown["partial"], true, "{shown}");
-                &shown
-            }
-        };
-        let pack = &report["packs"][0];
+        assert!(shown.get("error").is_none(), "{shown}");
+        assert_ne!(shown["partial"], true, "{shown}");
+        assert!(shown.get("packs_unknown").is_none(), "{shown}");
+        let pack = &shown["packs"][0];
         assert_eq!(pack["source"], shown_source, "{shown}");
         pack.clone()
     }
@@ -1981,7 +1947,8 @@ fn exercise(flow: &str, surface: Surface) {
                 br#"{"version":3,"skills":{"missing":{"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"hash","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#,
             )
             .unwrap();
-            let outdated = f.check_updates(&["outdated", "--skill", "missing"], &["missing"]);
+            let outdated =
+                f.check_updates(&["missing"], &[("PATH".into(), "/usr/bin:/bin".into())]);
             let library = f.call(
                 &["library", "--source", "owner/repo"],
                 "library",
@@ -1989,7 +1956,7 @@ fn exercise(flow: &str, surface: Surface) {
                 &json!({"source": "owner/repo"}),
             );
             assert_eq!(
-                skill_update(f.surface, &outdated, "missing").0,
+                skill_update(&outdated, "missing").0,
                 "missing_on_disk",
                 "{outdated}"
             );
@@ -2329,9 +2296,21 @@ fn exercise(flow: &str, surface: Surface) {
                     installed.to_string(),
                 )
                 .unwrap();
-                let result = f.check_updates(&["outdated"], &[]);
-                skill_update(f.surface, &result, "gamma");
-                let (currency, installed, latest) = skill_update(f.surface, &result, "example");
+                let result = f.check_updates(
+                    &["gamma", "example"],
+                    &[("PATH".into(), "/usr/bin:/bin".into())],
+                );
+                let all = f.raw_with_env(
+                    &["outdated"],
+                    "check_updates",
+                    "outdated",
+                    &json!({}),
+                    &[("PATH".into(), "/usr/bin:/bin".into())],
+                );
+                assert_eq!(all["updates"][0]["name"], "example", "{all}");
+                assert_ne!(all["partial"], true, "{all}");
+                skill_update(&result, "gamma");
+                let (currency, installed, latest) = skill_update(&result, "example");
                 assert_eq!(currency, "update_available", "{result}");
                 assert_eq!(installed, "1.0.0");
                 assert_eq!(latest, "2.0.0");
@@ -2373,22 +2352,14 @@ esac
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
             let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
-            let read = || {
-                f.raw_with_env(
-                    &["outdated", "--skill", "example"],
-                    "check_updates",
-                    "outdated",
-                    &json!({"skills":["example"], "detail":"full"}),
-                    &env,
-                )
-            };
+            let read = || f.check_updates(&["example"], &env);
             let online = read();
-            let (currency, _, latest) = skill_update(f.surface, &online, "example");
+            let (currency, _, latest) = skill_update(&online, "example");
             assert_eq!(currency, "update_available", "{online}");
             assert_eq!(latest, "3.0.0");
             std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
             let offline = read();
-            let (currency, _, latest) = skill_update(f.surface, &offline, "example");
+            let (currency, _, latest) = skill_update(&offline, "example");
             assert_eq!(currency, "unknown", "{offline}");
             assert!(latest.is_null());
         }
@@ -3322,20 +3293,25 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
     ];
     let cli = headless::cli_with_env(
         &home,
-        &["outdated", "--project", project.to_str().unwrap()],
+        &[
+            "outdated",
+            "--skill",
+            "shared",
+            "--detail",
+            "full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
         &env,
     );
     let mcp = headless::mcp_with_env(
         &home,
         "check_updates",
-        &json!({"skills":[],"detail":"full"}),
+        &json!({"skills":["shared"],"detail":"full"}),
         &env,
     );
-    for (surface, answer) in [
-        (Surface::Cli, &cli),
-        (Surface::Mcp, &mcp["result"]["structuredContent"]),
-    ] {
-        let (currency, installed, latest) = skill_update(surface, answer, "shared");
+    for answer in [&cli, &mcp["result"]["structuredContent"]] {
+        let (currency, installed, latest) = skill_update(answer, "shared");
         assert_eq!(currency, "update_available", "{answer}");
         assert_eq!(installed, "old");
         assert_eq!(latest, "current");
