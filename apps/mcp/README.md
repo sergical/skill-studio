@@ -286,12 +286,13 @@ copy refs or full IDs in `skills` (`update` takes names only).
   where it still loads the skill, `warnings` says so; a skill that only the
   app loads is refused; and a skill that is only in Grok Build's own folder
   is parked. The `changed` row names the agents that keep it in `kept_by`.
-- To change a global skill in just one repo, pass its absolute folder as
-  `project_path` to `turn_off` or `turn_on` with `agent: "claude-code"` or
-  `agent: "opencode"`. Only the repo setting changes. If the agent reads
-  a copy in that repo, use that copy's ref instead.
-- For a skill in a repo, use its copy ref from `skill` when the name matches
-  more than one place. Both directions leave the files in place and use a
+- To change a skill in just one repo, pass the repo's absolute folder as
+  `project_path` to `turn_off` or `turn_on`. For a skill that the agent reads
+  only in that repo, this is the same as its copy ref from `skill`. For a
+  global skill, only the repo setting changes, and the agent must be
+  `claude-code` or `opencode`. If the agent reads both a global copy and one in
+  that repo, use the copy ref.
+- For a skill in a repo, both directions leave the files in place and use a
   repo setting or a Codex path rule. The tool stops before writing if Git
   tracks the setting or the check fails. Ask the person before repeating with
   `confirm_shared: true`. An agent without a repo switch gets a refusal.

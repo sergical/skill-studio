@@ -9,7 +9,7 @@
       "$ref": "#/$defs/DeploymentId"
     },
     "project_path": {
-      "description": "Restrict a global skill's switch to this project.",
+      "description": "Change only this project: its own copy, or how it sees a global skill.",
       "type": [
         "string",
         "null"

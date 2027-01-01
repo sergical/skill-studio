@@ -140,6 +140,40 @@ pub(crate) fn copies_read<'a>(
     copies
 }
 
+/// The copies of `skill` in the repo at `project` when a request for that repo
+/// means those, as [`copies_read`] lists them. Empty when `agent` also reads a
+/// global copy, which a repo setting can turn off too
+/// ([`Switch::for_home_skill`]), or reads no copy there.
+pub fn copies_in_repo<'a>(
+    rt: &Runtime,
+    skill: &'a InstalledSkillDto,
+    agent: &AgentId,
+    only: Option<&crate::identity::DeploymentId>,
+    project: &Path,
+) -> Vec<&'a DeploymentDto> {
+    let mut copies = copies_read(rt, skill, agent, only);
+    if copies
+        .iter()
+        .any(|copy| copy.root.scope == RootScope::Global && copy.plugin.is_none())
+    {
+        return Vec::new();
+    }
+    copies.retain(|copy| is_in_repo(rt, copy, project));
+    copies
+}
+
+/// Whether `copy` belongs to the repo at `project`, a path as typed or with
+/// its links resolved.
+pub(crate) fn is_in_repo(rt: &Runtime, copy: &DeploymentDto, project: &Path) -> bool {
+    let RootScope::Project(at) = &copy.root.scope else {
+        return false;
+    };
+    rt.scope.projects.iter().any(|root| {
+        (root.lexical == project || root.canonical == project)
+            && (root.lexical == at.0 || root.canonical == at.0)
+    })
+}
+
 /// Turns the copy `req` names off for `req.agent`: in the agent's settings, or
 /// by parking the copy in its own folder. Writes nothing when neither works.
 pub fn turn_off_for_agent(
@@ -450,7 +484,12 @@ fn switch_in(
     {
         return Err(CoreError::new(ErrorCode::Unsupported, why));
     }
-    if let Some(project) = &req.project_path {
+    let only = Some(&req.deployment_id);
+    let global_in_repo = req
+        .project_path
+        .as_ref()
+        .filter(|project| copies_in_repo(rt, skill, &req.agent, only, project).is_empty());
+    if let Some(project) = global_in_repo {
         return Switch::for_home_skill(rt, skill, Some(&req.deployment_id), &req.agent, project)
             .map(Some);
     }

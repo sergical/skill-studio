@@ -24,7 +24,9 @@ use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
-use crate::ops_agent_off::{app_only_refusal, is_link, off_by_project, parks_own_copy};
+use crate::ops_agent_off::{
+    app_only_refusal, copies_in_repo, is_in_repo, is_link, off_by_project, parks_own_copy,
+};
 use crate::ops_agent_switch::{exception_notes, plugin_refusal, Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::{agent_loads_copy, plugin_is_off};
@@ -39,7 +41,7 @@ pub struct AgentWriteRequest {
     pub skills: Vec<String>,
     /// One agent, such as `codex` or `claude-code`.
     pub agent: String,
-    /// Absolute repo path (claude-code or opencode).
+    /// Absolute repo path. Changes only that repo.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_path: Option<std::path::PathBuf>,
     /// Confirm a tracked or possibly shared repo setting.
@@ -1185,40 +1187,39 @@ fn check_projects(
     rt: &Runtime,
     ctx: &OpContext,
     targets: &Targets,
+    (name, only): &(SkillName, Option<DeploymentId>),
     agent: &AgentId,
     req: &AgentWriteRequest,
     off: bool,
 ) -> Result<(), CoreError> {
-    for (name, only) in &targets.items {
-        let skill = skill_in(&targets.inventory, name)?;
-        if let Some(why) = off.then(|| app_only_refusal(rt, skill, agent)).flatten() {
-            return Err(CoreError::new(ErrorCode::Unsupported, why));
-        }
-        let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref());
-        // Grok Build has one setting by name. It covers the repo copies too,
-        // but a request for only a repo copy must still be refused.
-        if agent.as_str() == AgentId::GROK_BUILD
-            && copies
-                .iter()
-                .any(|copy| copy.root.scope == RootScope::Global && copy.plugin.is_none())
-        {
-            continue;
-        }
-        for copy in copies
+    let skill = skill_in(&targets.inventory, name)?;
+    if let Some(why) = off.then(|| app_only_refusal(rt, skill, agent)).flatten() {
+        return Err(CoreError::new(ErrorCode::Unsupported, why));
+    }
+    let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref());
+    // Grok Build has one setting by name. It covers the repo copies too,
+    // but a request for only a repo copy must still be refused.
+    if agent.as_str() == AgentId::GROK_BUILD
+        && copies
             .iter()
-            .filter(|copy| copy.root.scope != RootScope::Global)
+            .any(|copy| copy.root.scope == RootScope::Global && copy.plugin.is_none())
+    {
+        return Ok(());
+    }
+    for copy in copies
+        .iter()
+        .filter(|copy| copy.root.scope != RootScope::Global)
+    {
+        crate::ops_agent_off::check_project_agent(rt, copy, agent)?;
+        if copies
+            .iter()
+            .any(|other| other.root.scope != copy.root.scope)
         {
-            crate::ops_agent_off::check_project_agent(rt, copy, agent)?;
-            if copies
-                .iter()
-                .any(|other| other.root.scope != copy.root.scope)
-            {
-                return Err(CoreError::new(ErrorCode::InvalidRequest, format!("{name} is in more than one place. Pass the copy ref from skill for the global or repo copy you want.")));
-            }
-            if !req.confirm_shared {
-                if let Some(switch) = Switch::find(rt, skill, copy, agent) {
-                    switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
-                }
+            return Err(CoreError::new(ErrorCode::InvalidRequest, format!("{name} is in more than one place. Pass the copy ref from skill for the global or repo copy you want.")));
+        }
+        if !req.confirm_shared {
+            if let Some(switch) = Switch::find(rt, skill, copy, agent) {
+                switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
             }
         }
     }
@@ -1251,49 +1252,74 @@ fn turn(
     off: bool,
 ) -> Result<WriteAnswer, CoreError> {
     let (agent, facts) = agent_facts(rt, &req.agent)?;
-    let targets = resolve_targets(rt, ctx, &req.skills)?;
+    let mut targets = resolve_targets(rt, ctx, &req.skills)?;
     let names = ProjectNames::for_inventory(&targets.inventory);
-    let plans = if let Some(project) = &req.project_path {
-        let mut settings = SwitchPlan::new(off);
-        targets
-            .items
-            .iter()
-            .map(|(name, only)| {
-                let skill = skill_in(&targets.inventory, name)?;
-                let switch = Switch::for_home_skill(rt, skill, only.as_ref(), &agent, project)?;
-                if !settings.add(rt, &switch)? {
-                    return Ok(Plan::Unchanged(
-                        switch.already(rt, !off, &label(rt, &agent)).0,
-                    ));
-                }
-                if !req.confirm_shared {
-                    switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
-                }
-                let place = names.project_label(project);
-                let change = Change {
-                    skill: name.0.clone(),
-                    from: Some(format!(
-                        "project:{place}/{}",
-                        if off { "on" } else { "off" }
-                    )),
-                    to: Some(format!(
-                        "project:{place}/{}",
-                        if off { "off" } else { "on" }
-                    )),
-                    ..Change::default()
-                };
-                Ok(Plan::Steps(vec![(Step::Switch { switch, off }, change)]))
-            })
-            .collect::<Result<Vec<_>, CoreError>>()?
-    } else {
-        check_projects(rt, ctx, &targets, &agent, req, off)?;
-        let plan = if off { plan_turn_off } else { plan_turn_on };
-        targets
-            .items
-            .iter()
-            .map(|item| plan(rt, &targets, &names, item, &agent, facts))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+    // With `project_path`, a skill the agent reads only in that repo changes as
+    // by its own copy ref. For any other, the repo gets a rule of its own.
+    let rules = targets
+        .items
+        .iter()
+        .map(|(name, only)| {
+            let Some(project) = req.project_path.as_deref() else {
+                return Ok(None);
+            };
+            let skill = skill_in(&targets.inventory, name)?;
+            let in_repo = copies_in_repo(rt, skill, &agent, only.as_ref(), project);
+            Ok(in_repo.is_empty().then_some(project))
+        })
+        .collect::<Result<Vec<_>, CoreError>>()?;
+    if let Some(project) = &req.project_path {
+        for ((name, _), rule) in targets.items.iter().zip(&rules) {
+            let skills = targets.inventory.skills.iter_mut();
+            for skill in skills.filter(|skill| rule.is_none() && skill.name == *name) {
+                skill
+                    .deployments
+                    .retain(|copy| is_in_repo(rt, copy, project));
+            }
+        }
+    }
+    for (item, rule) in targets.items.iter().zip(&rules) {
+        if rule.is_none() {
+            check_projects(rt, ctx, &targets, item, &agent, req, off)?;
+        }
+    }
+    let plan = if off { plan_turn_off } else { plan_turn_on };
+    let mut settings = SwitchPlan::new(off);
+    let plans = targets
+        .items
+        .iter()
+        .zip(rules)
+        .map(|(item, rule)| {
+            let Some(project) = rule else {
+                return plan(rt, &targets, &names, item, &agent, facts);
+            };
+            let (name, only) = item;
+            let skill = skill_in(&targets.inventory, name)?;
+            let switch = Switch::for_home_skill(rt, skill, only.as_ref(), &agent, project)?;
+            if !settings.add(rt, &switch)? {
+                return Ok(Plan::Unchanged(
+                    switch.already(rt, !off, &label(rt, &agent)).0,
+                ));
+            }
+            if !req.confirm_shared {
+                switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
+            }
+            let place = names.project_label(project);
+            let change = Change {
+                skill: name.0.clone(),
+                from: Some(format!(
+                    "project:{place}/{}",
+                    if off { "on" } else { "off" }
+                )),
+                to: Some(format!(
+                    "project:{place}/{}",
+                    if off { "off" } else { "on" }
+                )),
+                ..Change::default()
+            };
+            Ok(Plan::Steps(vec![(Step::Switch { switch, off }, change)]))
+        })
+        .collect::<Result<Vec<_>, CoreError>>()?;
     apply(rt, ctx, &targets, plans, req.detail)
 }
 
