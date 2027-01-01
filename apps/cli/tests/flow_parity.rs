@@ -1994,12 +1994,8 @@ fn exercise(flow: &str, surface: Surface) {
                 "show",
                 &json!({"name":"missing"}),
             );
-            let skill = match f.surface {
-                Surface::Cli => &shown["data"],
-                Surface::Mcp => &shown,
-            };
-            assert_eq!(skill["dependents"], json!(["gamma"]), "{shown}");
-            assert_eq!(skill["mentioned_by"], json!(["optional"]), "{shown}");
+            assert_eq!(shown["dependents"], json!(["gamma"]), "{shown}");
+            assert_eq!(shown["mentioned_by"], json!(["optional"]), "{shown}");
         }
 
         "Usage history" => {

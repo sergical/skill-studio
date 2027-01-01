@@ -259,9 +259,10 @@ class Run:
             envelope = json.loads(done.stdout)
         except json.JSONDecodeError:
             sys.exit(f"{' '.join(args)} printed no JSON:\n{done.stdout!r}\n{done.stderr!r}")
-        if envelope.get("status") != "ok":
-            sys.exit(f"{' '.join(args)} ended with status {envelope.get('status')}: "
-                     f"{json.dumps(envelope.get('errors'))[:800]} {json.dumps(envelope.get('data'))[:800]}")
+        # A compact answer has no status: it exits 0 when it is complete.
+        failed = envelope["status"] != "ok" if "operation" in envelope else done.returncode != 0
+        if failed:
+            sys.exit(f"{' '.join(args)} exited {done.returncode}: {json.dumps(envelope)[:1600]}")
         return envelope, done.stdout
 
     def deployment(self, skill):

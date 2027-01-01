@@ -479,6 +479,7 @@ impl SkillStudioServer {
                         ctx,
                         req.detail,
                         cache.as_deref(),
+                        true,
                     )
                 },
             )
