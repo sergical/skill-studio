@@ -48,6 +48,12 @@ published only while telemetry is on, because the report goes to Sentry. It
 holds the task, kind, impact, description and optional tool name that the
 agent writes; the privacy page lists what is scrubbed.
 
+The server also serves a usage skill, `skill-studio`, over the MCP
+[Skills extension](https://modelcontextprotocol.io/extensions/skills/overview):
+the main jobs step by step, and how to read an answer. Claude Code lists it as
+`/skill-studio:skill-studio`. A client that does not support the extension
+sees the same file as the resource `skill://skill-studio/SKILL.md`.
+
 Set `SKILL_STUDIO_MCP_DEV_TOOLS=1` to also publish `capabilities`,
 `harnesses`, `sweep_quarantine`, `install_preferences` and the older
 `review_set`, `review_clear`, `review_due`, `add`, `pack_add`, `pack_remove`, `pack_export`,

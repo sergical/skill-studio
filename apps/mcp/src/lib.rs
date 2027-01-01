@@ -27,6 +27,7 @@
 mod agent_tools;
 mod arguments;
 pub mod scope;
+mod usage_skill;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1733,6 +1734,17 @@ impl std::io::Write for AnswerBytes {
     }
 }
 
+/// Nothing is cached between calls. Protocols before 2026-07-28 have no hints.
+fn cache_hints(context: &RequestContext<RoleServer>) -> usage_skill::CacheHints {
+    let supported = context
+        .protocol_version()
+        .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
+    (
+        supported.then_some(0),
+        supported.then_some(rmcp::model::CacheScope::Public),
+    )
+}
+
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for SkillStudioServer {
     async fn list_tools(
@@ -1740,9 +1752,7 @@ impl ServerHandler for SkillStudioServer {
         _request: Option<rmcp::model::PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<rmcp::model::ListToolsResult, rmcp::ErrorData> {
-        let supports_cache_hints = context
-            .protocol_version()
-            .is_some_and(|version| version >= rmcp::model::ProtocolVersion::V_2026_07_28);
+        let (ttl_ms, cache_scope) = cache_hints(&context);
         let mut tools = self.tool_router.list_all();
         if !skill_studio_host::telemetry::feedback_offered() {
             tools.retain(|tool| tool.name.as_ref() != "send_feedback");
@@ -1752,9 +1762,41 @@ impl ServerHandler for SkillStudioServer {
             tools,
             meta: None,
             next_cursor: None,
-            ttl_ms: supports_cache_hints.then_some(0),
-            cache_scope: supports_cache_hints.then_some(rmcp::model::CacheScope::Public),
+            ttl_ms,
+            cache_scope,
         })
+    }
+
+    async fn list_skills(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListSkillsResult, rmcp::ErrorData> {
+        Ok(usage_skill::list_skills(cache_hints(&context)))
+    }
+
+    async fn get_skill(
+        &self,
+        request: rmcp::model::GetSkillRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::GetSkillResult, rmcp::ErrorData> {
+        usage_skill::get_skill(&request.uri, cache_hints(&context))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ListResourcesResult, rmcp::ErrorData> {
+        Ok(usage_skill::list_resources(cache_hints(&context)))
+    }
+
+    async fn read_resource(
+        &self,
+        request: rmcp::model::ReadResourceRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<rmcp::model::ReadResourceResponse, rmcp::ErrorData> {
+        usage_skill::read_resource(&request.uri, cache_hints(&context)).map(Into::into)
     }
 
     fn get_tool(&self, name: &str) -> Option<rmcp::model::Tool> {
@@ -1860,7 +1902,12 @@ impl ServerHandler for SkillStudioServer {
     }
 
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        let capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .enable_skills()
+            .build();
+        ServerConfig::new(capabilities)
             .with_server_info(Implementation::new(
                 "skill-studio",
                 env!("CARGO_PKG_VERSION"),

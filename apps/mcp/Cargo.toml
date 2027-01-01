@@ -20,7 +20,7 @@ workspace = true
 [dependencies]
 skill-studio-core = { path = "../../crates/skill-studio-core" }
 skill-studio-host = { path = "../../crates/skill-studio-host", features = ["telemetry"] }
-rmcp = { version = "3.5", features = ["server", "transport-io", "macros"] }
+rmcp = { version = "3.16", features = ["server", "transport-io", "macros", "skill-digest"] }
 tokio = { version = "1", features = [
   "rt-multi-thread",
   "macros",
