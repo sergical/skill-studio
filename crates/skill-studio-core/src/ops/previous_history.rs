@@ -340,7 +340,7 @@ fn registered_split(
         None => &serde_json::Value::Null,
     };
     copies.iter().zip(paths).all(|(copy, path)| {
-        let slot = super::harness_slot(&copy.harness);
+        let folder = super::own_folder_holding(rt, scope, &copy.harness, path);
         // A turn-off parks the agent's copy instead of registering it.
         if parked.is_some_and(|parked| parked.slot == *path) {
             return copy.path == *path
@@ -353,7 +353,7 @@ fn registered_split(
             &origin.skill,
             path,
             SkillDestination::PerHarness,
-            &slot,
+            folder.key(),
         );
         let Some(entry) = registry.get("copies").and_then(|rows| rows.get(&id)) else {
             return false;
@@ -412,7 +412,7 @@ fn parked_split(rt: &Runtime, origin: &EventRecord, scope: &RootScope) -> Option
     };
     let root = crate::identity::RootRef {
         scope: scope.clone(),
-        kind: RootKind::Harness(agent.clone()),
+        kind: RootKind::Harness(super::own_folder_holding(rt, scope, agent, &slot)),
     };
     let parked = rt.scope.home.lexical.join(super::PARKED_ROOT_RELATIVE);
     let dir = crate::park_layout::parked_slot_dir(&parked, &root, key.as_deref())?;
@@ -1254,8 +1254,10 @@ fn original_agent_folder(
     folder: &Path,
 ) -> bool {
     roots.iter().any(|(scope, kind, dir)| {
-        *scope == RootScope::Global && dir == folder
-            && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if Some(id) == row.harness.as_ref())
+        *scope == RootScope::Global
+            && dir == folder
+            && kind.owner().is_some()
+            && kind.owner() == row.harness.as_ref()
     })
 }
 

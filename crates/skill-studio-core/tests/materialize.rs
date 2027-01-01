@@ -520,10 +520,9 @@ fn parking_an_agent_copy_keeps_the_split_slot_empty_through_reconcile() {
         .into_iter()
         .find(|found| found.name.0 == "beta")
         .and_then(|found| {
-            found
-                .deployments
-                .into_iter()
-                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+            found.deployments.into_iter().find(|d| {
+                d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap().into())
+            })
         })
         .expect("agent own copy of beta");
     ops::park(
@@ -647,10 +646,9 @@ fn parking_keeps_a_custom_claude_home_slot_empty_through_reconcile() {
         .into_iter()
         .find(|found| found.name.0 == "beta")
         .and_then(|found| {
-            found
-                .deployments
-                .into_iter()
-                .find(|d| d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap()))
+            found.deployments.into_iter().find(|d| {
+                d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap().into())
+            })
         })
         .expect("agent own copy of beta");
     ops::park(
@@ -729,7 +727,7 @@ fn a_project_park_stays_empty_when_another_project_is_selected() {
         .find(|found| found.name.0 == "beta")
         .and_then(|found| {
             found.deployments.into_iter().find(|d| {
-                d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap())
+                d.root.kind == RootKind::Harness(AgentId::parse("claude-code").unwrap().into())
                     && d.path.starts_with(&project_a)
             })
         })

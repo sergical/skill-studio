@@ -5,7 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use rusqlite::params;
-use skill_studio_core::identity::{AgentId, RootKind, UNIVERSAL_ROOT_RELATIVE};
+use skill_studio_core::identity::{AgentId, UNIVERSAL_ROOT_RELATIVE};
 use skill_studio_core::ports::{HistoryAccess, HistoryOpener};
 use skill_studio_host::SqliteHistoryOpener;
 
@@ -87,10 +87,10 @@ pub(crate) fn import(
         };
         // Never let an older row choose a write destination or link across
         // projects. Conversion stores the canonical shared folder.
-        let Some((scope, _, root)) = folders.iter().find(|(_, kind, path)| {
-            path == &record.root
-                && matches!(kind, RootKind::Harness(id) | RootKind::Legacy(id) if id == &agent)
-        }) else {
+        let Some((scope, _, root)) = folders
+            .iter()
+            .find(|(_, kind, path)| path == &record.root && kind.owner() == Some(&agent))
+        else {
             continue;
         };
         let base = scope.project().unwrap_or(&home);

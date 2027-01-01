@@ -543,7 +543,8 @@ pub(crate) fn previous_copy_matches(
     let shared = home.join(crate::identity::UNIVERSAL_ROOT_RELATIVE);
     let source = shared.join(&target.skill.0);
     let literal = row.link_target()?;
-    let slot = crate::ops::harness_slot(agent);
+    let folder = crate::ops::own_folder_holding(rt, &RootScope::Global, agent, &row.path);
+    let slot = folder.key();
     let registry = crate::ops_install::registry_path(home);
     if target.scope.as_deref() != Some("global")
         || target.project_path.is_some()
@@ -569,7 +570,7 @@ pub(crate) fn previous_copy_matches(
                 &target.skill,
                 &row.path,
                 SkillDestination::PerHarness,
-                &slot,
+                slot,
             )
         || record["deployment_id"] != row.copy_id
         || record["path"] != json!(row.path)

@@ -434,10 +434,7 @@ fn other_readers(
 /// `copy` as if it stood in the skills folder of `kind` at `scope`.
 fn copy_in(copy: &DeploymentDto, kind: RootKind, scope: &RootScope) -> DeploymentDto {
     let mut moved = copy.clone();
-    moved.harness = match &kind {
-        RootKind::Harness(owner) | RootKind::Legacy(owner) => Some(owner.clone()),
-        _ => None,
-    };
+    moved.harness = kind.owner().cloned();
     moved.root.kind = kind;
     moved.root.scope = scope.clone();
     moved
@@ -817,7 +814,7 @@ fn gainers(
         .and_then(|(_, _, folder)| {
             Some(fs.canonicalize(folder).ok()?.join(copy.path.file_name()?))
         });
-    let is_own_root = |kind: &RootKind, id: &AgentId| matches!(kind, RootKind::Harness(owner) | RootKind::Legacy(owner) if owner == id);
+    let is_own_root = |kind: &RootKind, id: &AgentId| kind.owner() == Some(id);
     let recorded_in = recorded.iter().filter_map(|link| {
         let load_name = link.file_name()?.to_str()?.to_owned();
         let same_name = load_name == skill.name.0;

@@ -84,7 +84,8 @@ impl ProjectNames {
         let place = self.scope_label(&root.scope);
         match &root.kind {
             RootKind::Universal => place,
-            RootKind::Harness(agent) | RootKind::Legacy(agent) => format!("{place}/{agent}"),
+            RootKind::Harness(folder) => format!("{place}/{}", folder.agent()),
+            RootKind::Legacy(agent) => format!("{place}/{agent}"),
             RootKind::Parked => "parked".to_owned(),
             RootKind::PluginCache(agent) => format!("plugin/{agent}"),
         }
@@ -96,9 +97,10 @@ impl ProjectNames {
         if copy.root.kind != RootKind::Parked {
             return self.root_label(&copy.root);
         }
-        match copy.parked_origin.as_ref().map(|origin| &origin.kind) {
-            Some(RootKind::Harness(agent) | RootKind::Legacy(agent)) => format!("parked/{agent}"),
-            _ => "parked".to_owned(),
+        let origin = copy.parked_origin.as_ref();
+        match origin.and_then(|origin| origin.kind.owner()) {
+            Some(agent) => format!("parked/{agent}"),
+            None => "parked".to_owned(),
         }
     }
 }

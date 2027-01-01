@@ -73,7 +73,7 @@ fn deployment_in<'a>(inventory: &'a Inventory, name: &str, kind: &RootKind) -> &
 }
 
 fn codex_root() -> RootKind {
-    RootKind::Harness(AgentId::from(AgentId::CODEX))
+    RootKind::Harness(AgentId::from(AgentId::CODEX).into())
 }
 
 /// The overlay's question, asked the way the desktop asks it: does Codex's
@@ -141,7 +141,7 @@ fn codex_row_for_a_skill_in_a_symlinked_universal_folder_reads_as_off_in_the_ove
 }
 
 fn opencode_root() -> RootKind {
-    RootKind::Harness(AgentId::from(AgentId::OPEN_CODE))
+    RootKind::Harness(AgentId::from(AgentId::OPEN_CODE).into())
 }
 
 #[test]

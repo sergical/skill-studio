@@ -495,7 +495,7 @@ fn scan_ignores_project_root_skills_dir_and_cursor_root_or_names_the_row() {
         .collect();
     assert_eq!(
         cursor_rows,
-        vec![&RootKind::Harness(AgentId::from(AgentId::CURSOR))],
+        vec![&RootKind::Harness(AgentId::from(AgentId::CURSOR).into())],
         "`.cursor/skills` is Cursor's documented project root, so `{}` belongs to Cursor",
         shapes::CURSOR_SKILL_NAME
     );
@@ -503,11 +503,11 @@ fn scan_ignores_project_root_skills_dir_and_cursor_root_or_names_the_row() {
         ("project-shared-skill", RootKind::Universal),
         (
             "project-claude-skill",
-            RootKind::Harness(AgentId::from(AgentId::CLAUDE_CODE)),
+            RootKind::Harness(AgentId::from(AgentId::CLAUDE_CODE).into()),
         ),
         (
             "project-codex-skill",
-            RootKind::Harness(AgentId::from(AgentId::CODEX)),
+            RootKind::Harness(AgentId::from(AgentId::CODEX).into()),
         ),
     ] {
         let found = inventory

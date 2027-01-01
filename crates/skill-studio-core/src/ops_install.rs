@@ -59,7 +59,9 @@ use crate::error::{CoreError, ErrorCode};
 use crate::events::{EventDraft, EventKind, EventRecord, EventStatus};
 use crate::fsops::{self, Root};
 use crate::identity::EventId;
-use crate::identity::{AgentId, LifecycleOwnerKind, RootScope, SkillDestination, SkillName};
+use crate::identity::{
+    AgentFolder, AgentId, LifecycleOwnerKind, RootScope, SkillDestination, SkillName,
+};
 use crate::install_targets::{self, InstallPlan, StepAction};
 use crate::journal::{FsJournal, PlanWriter};
 use crate::lock_file::{read_lock_entry_value, LockRowUndo};
@@ -193,7 +195,7 @@ fn method_from_wire_name(name: &str) -> Option<InstallMethod> {
 /// {lexical-entry}` id the desktop's `skill_deployment::deployment_id` does,
 /// via `ops::deployment_id`, for one real folder a `Copy` install wrote:
 /// the shared copy (`Universal`, slot `universal`) or a harness's own copy
-/// (`PerHarness`, slot `ops::harness_slot`).
+/// (`PerHarness`, slot the key of the folder that holds it).
 pub(crate) fn copy_deployment_id(
     scope: &RootScope,
     skill: &SkillName,
@@ -2167,6 +2169,9 @@ fn install_and_link(
         let home_root = rt.scope.home.lexical.clone();
         let home_doc = home_document.as_mut().unwrap_or(&mut document);
         for (path, harness) in &real_folders {
+            let folder = harness
+                .as_ref()
+                .map(|agent| crate::ops::own_folder_holding(rt, &req.scope, agent, path));
             let (id, replaced) = record_copy(
                 fs,
                 ctx,
@@ -2174,7 +2179,7 @@ fn install_and_link(
                 &req.scope,
                 &req.skill,
                 path,
-                harness.as_ref(),
+                folder.as_ref(),
             )?;
             undo.push(&home_root, "copies", Some(&id), replaced.as_ref());
         }
@@ -2383,14 +2388,11 @@ pub(crate) fn record_copy(
     scope: &RootScope,
     skill: &SkillName,
     path: &Path,
-    harness: Option<&AgentId>,
+    folder: Option<&AgentFolder>,
 ) -> Result<(String, Option<serde_json::Value>), CoreError> {
-    let (destination, slot) = match harness {
+    let (destination, slot) = match folder {
         None => (SkillDestination::Universal, "universal".to_string()),
-        Some(harness) => (
-            SkillDestination::PerHarness,
-            crate::ops::harness_slot(harness),
-        ),
+        Some(folder) => (SkillDestination::PerHarness, folder.key().to_string()),
     };
     let deployment_id = copy_deployment_id(scope, skill, path, destination, &slot);
     let content_hash = crate::ops::skill_content_hash(fs, ctx, path)?;

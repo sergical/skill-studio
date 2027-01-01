@@ -122,7 +122,7 @@ fn project_path_from_core(root: &RootRef) -> Option<String> {
 fn parked_origin_from_core(origin: &RootRef) -> ParkedOrigin {
     ParkedOrigin {
         kind: match &origin.kind {
-            RootKind::Harness(id) => id.as_str().to_string(),
+            RootKind::Harness(folder) => folder.agent().to_string(),
             _ => "universal".to_string(),
         },
         scope: match &origin.scope {

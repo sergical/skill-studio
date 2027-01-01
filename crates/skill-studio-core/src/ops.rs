@@ -40,9 +40,9 @@ use crate::harness::{
     HarnessObserved, HarnessReport, RootRole, ScopeLevel, Support, ToolAvailability,
 };
 use crate::identity::{
-    AgentId, BackingRelationship, CorrelationId, DeploymentId, DeploymentMutability, EventId,
-    Fingerprint, LifecycleOwnerKind, OwnerId, PlanId, ProjectRef, RootKind, RootRef, RootScope,
-    SkillDestination, SkillName, SourceKind, MOVE_ASIDE_DIR_NAME, PARKED_ROOT_RELATIVE,
+    AgentFolder, AgentId, BackingRelationship, CorrelationId, DeploymentId, DeploymentMutability,
+    EventId, Fingerprint, LifecycleOwnerKind, OwnerId, PlanId, ProjectRef, RootKind, RootRef,
+    RootScope, SkillDestination, SkillName, SourceKind, MOVE_ASIDE_DIR_NAME, PARKED_ROOT_RELATIVE,
     UNIVERSAL_ROOT_RELATIVE,
 };
 use crate::journal::{FsJournal, PlanWriter};
@@ -1154,7 +1154,7 @@ fn scan_inventory(
                 skill.exceptions.extend(found);
             }
             for (index, deployment) in skill.deployments.iter().enumerate() {
-                let own = matches!(&deployment.root.kind, RootKind::Harness(id) | RootKind::Legacy(id) if *id == facts.id);
+                let own = deployment.root.kind.owner() == Some(&facts.id);
                 if crate::harness::deployment_visible_to(deployment, facts) {
                     let copy = skill_copy(&skill.deployments, deployment, facts);
                     let by = settings.turned_off(fs, &facts.id, &copy);
@@ -1248,7 +1248,7 @@ fn scan_inventory(
             .iter()
             .filter(|facts| {
                 global_targets.iter().any(|target| {
-                    matches!(&target.kind, RootKind::Harness(id) if *id == facts.id)
+                    matches!(&target.kind, RootKind::Harness(folder) if *folder.agent() == facts.id)
                         && target
                             .path
                             .parent()
@@ -2838,7 +2838,10 @@ fn catalog_skill_targets(rt: &Runtime) -> Vec<ScanTarget> {
     for facts in &rt.ports.catalog.facts {
         for root_spec in &facts.roots {
             let (kind, harness) = match root_spec.role {
-                RootRole::Own => (RootKind::Harness(facts.id.clone()), Some(facts.id.clone())),
+                RootRole::Own => (
+                    RootKind::Harness(AgentFolder::new(facts.id.clone(), root_spec.folder_key)),
+                    Some(facts.id.clone()),
+                ),
                 RootRole::Universal => (RootKind::Universal, None),
                 RootRole::Legacy => (RootKind::Legacy(facts.id.clone()), Some(facts.id.clone())),
                 RootRole::PluginCache | RootRole::CrossHarness => continue,
@@ -2912,7 +2915,8 @@ fn parked_scan_targets(rt: &Runtime) -> Vec<ScanTarget> {
                 .catalog
                 .facts
                 .iter()
-                .map(|facts| RootKind::Harness(facts.id.clone())),
+                .flat_map(HarnessFacts::own_folders)
+                .map(RootKind::Harness),
         );
         for kind in slots {
             let Some(slot) = crate::park_layout::slot_for(&kind) else {
@@ -3431,9 +3435,7 @@ fn native_disabled_by(
     kind: &RootKind,
     copy: &crate::harness_switch::SkillCopy<'_>,
 ) -> Option<DisabledBy> {
-    let (RootKind::Harness(id) | RootKind::Legacy(id)) = kind else {
-        return None;
-    };
+    let id = kind.owner()?;
     let by = match id.as_str() {
         AgentId::CODEX => DisabledBy::CodexConfig,
         AgentId::OPEN_CODE => DisabledBy::OpencodePermission,
@@ -3740,9 +3742,8 @@ pub(crate) fn harness_slot(id: &AgentId) -> String {
 
 fn harness_slot_for_kind(kind: &RootKind) -> String {
     match kind {
-        RootKind::Harness(id) | RootKind::Legacy(id) | RootKind::PluginCache(id) => {
-            harness_slot(id)
-        }
+        RootKind::Harness(folder) => folder.key().to_string(),
+        RootKind::Legacy(id) | RootKind::PluginCache(id) => harness_slot(id),
         RootKind::Universal | RootKind::Parked => "universal".to_string(),
     }
 }
@@ -10422,14 +10423,17 @@ fn origin_roots(rt: &Runtime, origin: &RootRef) -> Vec<(String, PathBuf)> {
             UNIVERSAL_ROOT_RELATIVE.to_string(),
             universal_base.join(UNIVERSAL_ROOT_RELATIVE),
         )],
-        RootKind::Harness(id) => rt
+        RootKind::Harness(folder) => rt
             .ports
             .catalog
-            .facts
-            .iter()
-            .filter(|facts| &facts.id == id)
+            .get(folder.agent())
+            .into_iter()
             .flat_map(|facts| &facts.roots)
-            .filter(|spec| spec.role == RootRole::Own && spec.level == level)
+            .filter(|spec| {
+                spec.role == RootRole::Own
+                    && spec.level == level
+                    && spec.folder_key.unwrap_or(folder.agent().as_str()) == folder.key()
+            })
             .map(|spec| {
                 let path = match &origin.scope {
                     RootScope::Global => rt.scope.global_root_path(Path::new(&spec.relative_path)),
@@ -10440,6 +10444,28 @@ fn origin_roots(rt: &Runtime, origin: &RootRef) -> Vec<(String, PathBuf)> {
             .collect(),
         _ => Vec::new(),
     }
+}
+
+/// The folder of `agent`'s own at `scope` that holds `copy`, a skill's
+/// folder; its main one when none does.
+pub(crate) fn own_folder_holding(
+    rt: &Runtime,
+    scope: &RootScope,
+    agent: &AgentId,
+    copy: &Path,
+) -> AgentFolder {
+    let folders = rt.ports.catalog.get(agent).map(HarnessFacts::own_folders);
+    folders
+        .unwrap_or_default()
+        .into_iter()
+        .find(|folder| {
+            let origin = RootRef {
+                scope: scope.clone(),
+                kind: RootKind::Harness(folder.clone()),
+            };
+            origin_root_relative(rt, &origin, copy).is_some()
+        })
+        .unwrap_or_else(|| agent.clone().into())
 }
 
 /// The catalog spelling of the folder `copy_parent` is, among `origin`'s

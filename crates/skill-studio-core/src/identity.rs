@@ -162,6 +162,68 @@ impl RootScope {
     }
 }
 
+/// A skills folder of an agent's own, such as `~/.claude/skills`.
+///
+/// Parked paths, copy ids and history rows hold the folder's key, not the
+/// agent, so a copy goes back to the folder it came from when an agent has
+/// more than one. The key is the agent's id, except for a second folder
+/// ([`crate::harness::RootSpec::folder_key`]).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AgentFolder {
+    agent: AgentId,
+    key: String,
+}
+
+impl AgentFolder {
+    /// The folder of `agent` with `key`, or its main one.
+    pub(crate) fn new(agent: AgentId, key: Option<&str>) -> Self {
+        let key = key.unwrap_or(agent.as_str()).to_string();
+        AgentFolder { agent, key }
+    }
+
+    /// The agent the folder belongs to.
+    pub fn agent(&self) -> &AgentId {
+        &self.agent
+    }
+
+    /// The folder's name in parked paths, copy ids and history rows.
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+}
+
+impl From<AgentId> for AgentFolder {
+    fn from(agent: AgentId) -> Self {
+        AgentFolder::new(agent, None)
+    }
+}
+
+impl Serialize for AgentFolder {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.key)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentFolder {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentId::deserialize(deserializer).map(Self::from)
+    }
+}
+
+impl JsonSchema for AgentFolder {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        AgentId::schema_name()
+    }
+
+    fn schema_id() -> std::borrow::Cow<'static, str> {
+        AgentId::schema_id()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        AgentId::json_schema(generator)
+    }
+}
+
 /// What kind of root a path is.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
@@ -169,7 +231,7 @@ impl RootScope {
 #[serde(rename_all = "snake_case", tag = "kind", content = "harness")]
 pub enum RootKind {
     /// A harness's own skills directory (`~/.claude/skills`).
-    Harness(AgentId),
+    Harness(AgentFolder),
     /// The shared `.agents/skills` root.
     Universal,
     /// The `.agents/skills-parked` holding root (global only).
@@ -178,6 +240,17 @@ pub enum RootKind {
     Legacy(AgentId),
     /// A plugin cache the harness ships skills in.
     PluginCache(AgentId),
+}
+
+impl RootKind {
+    /// The agent whose own folder this is, its legacy folder included.
+    pub fn owner(&self) -> Option<&AgentId> {
+        match self {
+            RootKind::Harness(folder) => Some(folder.agent()),
+            RootKind::Legacy(agent) => Some(agent),
+            RootKind::Universal | RootKind::Parked | RootKind::PluginCache(_) => None,
+        }
+    }
 }
 
 /// Relative path of the universal root under the home or a project.

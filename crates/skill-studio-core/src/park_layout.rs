@@ -3,8 +3,9 @@
 //! Every parked copy sits under the global `~/.agents/skills-parked/`:
 //!
 //! - `universal/<name>`: the global `~/.agents/skills/<name>`;
-//! - `<agent-id>/<name>`: a global agent folder (`~/.codex/skills/<name>`);
-//! - `projects/<project-key>/<universal|agent-id>/<name>`: a project copy.
+//! - `<folder-key>/<name>`: a global agent folder (`~/.codex/skills/<name>`);
+//!   the key is the agent's id, except for an agent's second folder;
+//! - `projects/<project-key>/<universal|folder-key>/<name>`: a project copy.
 //!
 //! The old flat `<name>` layout (global Universal only) is still scanned and
 //! unparked; nothing migrates it.
@@ -37,7 +38,7 @@ const UNIVERSAL_SLOT: &str = "universal";
 pub(crate) fn slot_for(kind: &RootKind) -> Option<String> {
     match kind {
         RootKind::Universal => Some(UNIVERSAL_SLOT.to_string()),
-        RootKind::Harness(id) => Some(id.as_str().to_string()),
+        RootKind::Harness(folder) => Some(folder.key().to_string()),
         RootKind::Parked | RootKind::Legacy(_) | RootKind::PluginCache(_) => None,
     }
 }
