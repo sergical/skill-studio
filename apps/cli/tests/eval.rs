@@ -83,7 +83,7 @@ fn scores_and_errors_keep_report_text_and_paths_private() {
 }
 
 #[test]
-fn saved_scores_leave_the_prompts_and_answers_of_a_run_out_of_the_store() {
+fn the_printed_commands_lead_to_saved_scores_without_prompts_or_answers() {
     let home = TestHome::default();
     let root = home.0.path();
     let skill = root.join(".claude/skills/demo");
@@ -92,53 +92,71 @@ fn saved_scores_leave_the_prompts_and_answers_of_a_run_out_of_the_store() {
     fs::write(skill.join("evals/private-case/prompt.md"), "private prompt").unwrap();
     let grader = skill.join("evals/private-case/graders/a.md");
     fs::write(grader, "---\ntype: llm\n---\nprivate rubric").unwrap();
-    let run = |args: &[&str]| {
+    let run = |args: &[&str], success: bool| -> serde_json::Value {
         let out = home
             .command(env!("CARGO_BIN_EXE_skill-studio"))
             .current_dir(root)
             .args(args)
+            .arg("--json")
             .output()
             .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap()
+        assert_eq!(out.status.success(), success, "{out:?}");
+        serde_json::from_slice(&out.stdout).unwrap()
     };
     let skill = skill.to_str().unwrap();
-    run(&[
-        "eval",
-        skill,
-        "--prepare",
-        "cmp",
-        "--model",
-        "opus",
-        "--max-cost-usd",
-        "1",
-    ]);
-    // The shape Claude Code 2.1.358 writes, with one finished and one stopped run.
-    let mut report = serde_json::json!({
-        "schemaVersion": 1, "startedAt": "2026-12-31T20:01:12.372Z", "costUsd": 0.5,
-        "partial": false, "suite": {"root": "/private/x", "modelOverride": "opus", "judgeModel": "haiku"},
-        "cases": [{
-            "name": "private-case", "promptMarkdown": "private prompt",
-            "aggregates": {"score": 1, "delta": 0.75},
-            "arms": {"with": [{"error": null, "graders": [{"explanation": "private answer"}]}],
-                     "without": [{"error": null}]}
-        }]
-    });
-    for (folder, partial) in [("first", false), ("second", true)] {
-        report["partial"] = partial.into();
-        let folder = root.join("cmp/evals/results").join(folder);
-        fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("aggregate-result.json"), report.to_string()).unwrap();
-    }
-    let saved: serde_json::Value =
-        serde_json::from_str(&run(&["eval", "--save", "cmp", "--json"])).unwrap();
-    assert_eq!(saved["saved"], 1);
-    assert_eq!(saved["left_out"][0]["result"], "second");
+    let plan = run(
+        &[
+            "eval",
+            skill,
+            "--prepare",
+            "cmp",
+            "--model",
+            "opus,sonnet",
+            "--max-cost-usd",
+            "1",
+        ],
+        true,
+    );
+    let commands = plan["commands"].as_array().unwrap();
+    assert_eq!(commands.len(), 2);
+    // Do what Claude Code 2.1.358 does with each command: write a report to
+    // its folder. A capped run stops early and says so.
+    let write_reports = |opus_stopped: bool, sonnet_stopped: bool| {
+        for (command, stopped) in commands.iter().zip([opus_stopped, sonnet_stopped]) {
+            let words: Vec<&str> = command.as_str().unwrap().split(' ').collect();
+            let flag = |name| words[words.iter().position(|w| *w == name).unwrap() + 1];
+            assert_eq!(words[..4], ["claude", "plugin", "eval", "cmp"]);
+            assert_eq!(flag("--max-cost-usd"), "0.50");
+            let report = serde_json::json!({
+                "schemaVersion": 1, "startedAt": "2026-12-31T20:01:12.372Z", "costUsd": 0.5,
+                "partial": stopped,
+                "suite": {"root": "/private/x", "modelOverride": flag("--model"), "judgeModel": "haiku"},
+                "cases": [{
+                    "name": "private-case", "promptMarkdown": "private prompt",
+                    "aggregates": {"score": 1, "delta": 0.75},
+                    "arms": {"with": [{"error": null, "graders": [{"explanation": "private answer"}]}],
+                             "without": [{"error": null}]}
+                }]
+            });
+            let folder = root.join(flag("--output-dir"));
+            fs::create_dir_all(&folder).unwrap();
+            fs::write(folder.join("aggregate-result.json"), report.to_string()).unwrap();
+        }
+    };
+    write_reports(true, true);
+    let none = run(&["eval", "--save", "cmp"], false);
+    assert_eq!(none["left_out"].as_array().unwrap().len(), 2);
+    assert!(none["error"].is_object());
+    write_reports(false, true);
+    assert_eq!(run(&["eval", "--save", "cmp"], true)["saved"], 1);
+    write_reports(false, false);
+    assert_eq!(run(&["eval", "--save", "cmp"], true)["saved"], 1);
     let store = fs::read_to_string(root.join(".agents/skill-evals.json")).unwrap();
     assert!(!store.contains("private"), "{store}");
-    let shown = run(&["show", "demo", "--json"]);
-    assert!(
-        shown.contains(r#""with_skill":1.0,"without_skill":0.25"#),
+    let shown = run(&["show", "demo"], true).to_string();
+    assert_eq!(
+        shown.matches(r#""without_skill":0.25"#).count(),
+        2,
         "{shown}"
     );
 }

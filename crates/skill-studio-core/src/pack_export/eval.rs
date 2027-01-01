@@ -15,6 +15,9 @@ use crate::ports::{DirHandle, FileKind, ScopeFs};
 use crate::skill_evals::{skill_md_digest, CaseScore, SavedScore};
 use crate::yaml;
 
+/// Holds the digest of the SKILL.md a comparison was prepared with.
+const PREPARED_DIGEST: &str = "skill-md.sha256";
+
 /// What was included in the local plugin and what the author should check.
 #[derive(Default)]
 pub struct Preparation {
@@ -123,6 +126,15 @@ pub fn finished(fs: &dyn ScopeFs, comparison: &Path) -> Result<Finished, CoreErr
         .and_then(|dir| dir.read_file("SKILL.md", MAX_FILE_BYTES))
         .map_err(|_| unprepared())?;
     let digest = skill_md_digest(&text);
+    let (prepared, _) = folder
+        .read_file(PREPARED_DIGEST, MAX_FILE_BYTES)
+        .map_err(|_| unprepared())?;
+    if prepared != digest.as_bytes() {
+        return Err(refuse(
+            &comparison.join("skills").join(&skill).join("SKILL.md"),
+            "changed after this comparison was prepared, so its scores may be for another text. Prepare a new one",
+        ));
+    }
     let results = root.join("evals/results");
     let mut folders: Vec<String> = match folder
         .open_dir("evals")
@@ -255,6 +267,8 @@ impl Plan {
             .filter(|s| is_valid_skill_name(s))
             .ok_or_else(|| refuse(path, "give the skill a valid name in its frontmatter"))?;
         name.clone_into(&mut self.report.skill);
+        let digest = skill_md_digest(&file.0).into_bytes();
+        self.add(PREPARED_DIGEST.into(), (digest, 0o600))?;
         let into = Path::new("skills").join(name);
         let mut paths = references(text);
         paths.extend(resources.iter().map(String::as_str));

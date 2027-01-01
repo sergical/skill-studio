@@ -9,7 +9,8 @@ use skill_studio_core::pack_export::eval::{finished, prepare, scores};
 use skill_studio_core::skill_evals;
 use skill_studio_host::{FileLease, RealFs};
 
-use crate::text::{counted, shell_word};
+use crate::show_text::eval_scores;
+use crate::text::{counted, shell_word, Style, View};
 
 #[derive(clap::Args)]
 #[command(
@@ -68,8 +69,12 @@ fn dollars(value: &str) -> Result<f64, String> {
 }
 
 pub(crate) fn run(args: &Args) -> ExitCode {
-    match execute(args) {
-        Ok(()) => ExitCode::SUCCESS,
+    let done = match &args.save {
+        Some(comparison) => save(comparison, args.json),
+        None => execute(args).map(|()| ExitCode::SUCCESS),
+    };
+    match done {
+        Ok(status) => status,
         Err(e) => {
             let message = e.text();
             if args.json {
@@ -88,9 +93,6 @@ pub(crate) fn run(args: &Args) -> ExitCode {
 }
 
 fn execute(args: &Args) -> Result<(), CoreError> {
-    if let Some(comparison) = &args.save {
-        return save(comparison, args.json);
-    }
     let (Some(skill), Some(destination), Some(cap)) =
         (&args.skill, &args.prepare, args.max_cost_usd)
     else {
@@ -251,48 +253,69 @@ fn home() -> Result<PathBuf, CoreError> {
     home.canonicalize().map_err(|e| CoreError::io(&home, e))
 }
 
-fn save(comparison: &Path, json: bool) -> Result<(), CoreError> {
+/// Save what finished, then show the newest score per model. A draft that is
+/// not installed has no other place to show them.
+fn save(comparison: &Path, json: bool) -> Result<ExitCode, CoreError> {
     let fs = RealFs::new();
     let found = finished(&fs, comparison)?;
+    let skill = &found.skill;
     let complete = found.scores.len();
+    let home = home()?;
     let added = if complete == 0 {
         0
     } else {
         let leases = FileLease::new(crate::scope::machine_lease_root());
-        skill_evals::save(&leases, &fs, &home()?, &found.skill, found.scores)?
+        skill_evals::save(&leases, &fs, &home, skill, found.scores)?
     };
+    let error = (complete == 0).then(|| {
+        CoreError::new(
+            ErrorCode::InvalidRequest,
+            "No complete comparison to save. Run the commands again",
+        )
+    });
+    let copy = comparison.join("skills").join(skill);
+    let scores = skill_evals::latest(&fs, &home, skill, [copy.as_path()])?;
     if json {
         let left_out: Vec<_> = found
             .left_out
             .iter()
             .map(|(result, reason)| json!({"result":result, "reason":reason}))
             .collect();
-        println!(
-            "{}",
-            json!({"skill":found.skill, "saved":added, "already_saved":complete - added, "left_out":left_out})
-        );
-    } else {
-        match (added, complete) {
-            (0, 0) => println!("Saved nothing for {}.", found.skill),
-            (0, _) => println!("These scores of {} were saved before.", found.skill),
-            _ => println!(
-                "Saved {} of {}. See them with: skill-studio show {}",
-                counted(added, "comparison"),
-                found.skill,
-                found.skill
-            ),
+        let mut answer = json!({
+            "skill":skill, "saved":added, "already_saved":complete - added,
+            "left_out":left_out, "evals":scores
+        });
+        if let Some(error) = &error {
+            answer["error"] = json!({"code":error.code, "message":error.text()});
         }
+        println!("{answer}");
+    } else {
         for (result, reason) in &found.left_out {
             println!("Left out {result}: {reason}.");
         }
+        if let Some(error) = &error {
+            eprintln!("{}", error.text());
+        } else {
+            println!(
+                "Saved {} of {skill}, {} saved before.",
+                counted(added, "comparison"),
+                complete - added
+            );
+            let view = View {
+                limit: None,
+                home: &home,
+                style: Style::stdout(),
+                partial: false,
+            };
+            print!("{}", eval_scores(&scores, &view));
+            println!(
+                "\nWhen {skill} is installed, this lists them again: skill-studio show {skill}"
+            );
+        }
     }
-    if complete == 0 {
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "No complete comparison to save. Run the commands again",
-        ));
-    }
-    Ok(())
+    Ok(error.map_or(ExitCode::SUCCESS, |e| {
+        crate::exit_code(e.code.exit_status())
+    }))
 }
 
 #[derive(serde::Serialize)]

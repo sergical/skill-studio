@@ -91,7 +91,6 @@ After you ran the printed commands:
 
 ```sh
 skill-studio eval --save ./comparison
-skill-studio show draft
 ```
 
 `--save` reads the results in the comparison folder and keeps the complete
@@ -102,8 +101,11 @@ starts no runs and sends nothing. Partial or failed results are left out, with
 the reason. Saving the same result twice changes nothing. The newest 50 results
 of each skill stay; delete the file to clear them all.
 
-`show` and the MCP tool `skill` list the newest score per model, as the
-average over the cases. They say when SKILL.md has changed since.
+It then prints the newest score per model, as the average over the cases, also
+for a draft that is not installed. Once the skill is installed,
+`skill-studio show draft` and the MCP tool `skill` list the scores too, and say
+when SKILL.md has changed since. Do not edit SKILL.md inside the comparison
+folder: `--save` refuses then, because it cannot know which text was scored.
 
 ## Read local comparison scores
 
