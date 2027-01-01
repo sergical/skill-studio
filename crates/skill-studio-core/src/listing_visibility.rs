@@ -14,9 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, ErrorCode};
 use crate::identity::{AgentId, ProjectRef, RootScope};
 use crate::listing_cost::{
-    claude_budget, claude_settings, codex_budget, codex_listing_settings, codex_omits_by_default,
-    codex_omits_descriptions, listed_skills, listed_skills_reusing, ClaudeBudget,
-    ClaudeListingSettings, CodexLimit, DeploymentReads, ListedSkill,
+    claude_budget, claude_settings, codex_budget, codex_listing_settings, codex_omits_descriptions,
+    listed_skills, listed_skills_reusing, ClaudeBudget, ClaudeListingSettings, CodexLimit,
+    CodexListingSettings, DeploymentReads, ListedSkill,
 };
 use crate::ops::Operation;
 use crate::ports::{OpContext, Runtime};
@@ -1595,6 +1595,86 @@ struct CodexSkill {
     entry: ListingEntry,
 }
 
+fn codex_skill_name(skill: &ListedSkill) -> String {
+    // Codex names a plugin skill `plugin:name`.
+    match &skill.plugin {
+        Some(plugin) => format!("{plugin}:{}", skill.name),
+        None => skill.name.clone(),
+    }
+}
+
+/// The folder as Codex prints it, with links resolved (a linked `~/.agents`
+/// shows its target).
+fn codex_skill_folder(rt: &Runtime, path: &Path) -> PathBuf {
+    rt.ports
+        .fs
+        .canonicalize(path)
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn codex_skill(skill: ListedSkill, name: String, folder: &Path) -> CodexSkill {
+    let chars = skill.description.chars().count() as u64;
+    CodexSkill {
+            rank: if skill.project_root { 2 } else { 3 },
+            root: folder.parent().map(Path::to_path_buf).unwrap_or_default(),
+            skill_md: folder.join("SKILL.md"),
+            entry: ListingEntry {
+                name: name.clone(),
+                path: Some(skill.path.clone()),
+                state: ListingState::Described,
+                hidden_reason: None,
+                description_preview: None,
+                shown_description_chars: chars,
+                full_description_chars: chars,
+                usage_score: None,
+                observed: None,
+                plugin: skill.plugin.clone(),
+                scanned: true,
+                observed_description_chars: None,
+                invocation_mismatch: skill.claude_manual.then(|| {
+                    format!(
+                        "Manual-only in Claude Code (disable-model-invocation), but Codex lists it: Codex reads only policy.allow_implicit_invocation in agents/openai.yaml. Run `skill-studio invocation {} --manual` to set both.",
+                        skill.name
+                    )
+                }),
+            },
+            name,
+            description: skill.description,
+        }
+}
+
+/// What each skill costs in Codex's list with nothing cut to fit `limit`, in
+/// the unit of `limit`, and the cost of the skill roots table. `folders` keeps
+/// resolved folders for the next project, which lists the same global skills.
+pub(crate) fn codex_list_costs(
+    rt: &Runtime,
+    folders: &mut BTreeMap<PathBuf, PathBuf>,
+    skills: impl IntoIterator<Item = ListedSkill>,
+    limit: CodexLimit,
+    omit_descriptions: bool,
+) -> (Vec<(String, u64)>, u64) {
+    let skills: Vec<CodexSkill> = skills
+        .into_iter()
+        .map(|skill| {
+            let name = codex_skill_name(&skill);
+            let folder = folders
+                .entry(skill.path.clone())
+                .or_insert_with_key(|path| codex_skill_folder(rt, path));
+            codex_skill(skill, name, folder)
+        })
+        .collect();
+    let render = codex_render(&skills, limit, &[], omit_descriptions);
+    let costs = render
+        .lines
+        .into_iter()
+        .map(|line| {
+            let cost = line.cost(line.description.len(), limit);
+            (line.name, cost)
+        })
+        .collect();
+    (costs, render.roots_cost)
+}
+
 const CODEX_DESCRIPTION_CAP: usize = 1024;
 const CODEX_PREFIX_BEFORE_ELLIPSIS: usize = CODEX_DESCRIPTION_CAP - 3;
 
@@ -1728,22 +1808,51 @@ pub(crate) struct CodexRecorded {
     pub entries: Vec<CodexRecordedEntry>,
     /// Version of the Codex that ran the session.
     pub cli_version: Option<String>,
-    /// No entry has a description, and that is this version's default.
+    /// Codex listed names and paths by design ([`codex_block_omits`]).
     pub omits_descriptions: bool,
     /// Cost of the entries and the roots table.
     lines: Vec<String>,
 }
 
 impl CodexRecorded {
+    /// The session's model window from Codex's model cache (500000 for
+    /// gpt-6.1-sol gives the 10000 tokens real sessions show); the smaller
+    /// `model_context_window` a session logs is the usable part.
+    fn window(&self, rt: &Runtime) -> Option<(u64, String)> {
+        let transcript = self.session.transcript.display();
+        let model = self.session.model.as_deref();
+        model
+            .and_then(|m| {
+                let (window, _) = crate::listing_cost::codex_model_window(rt, m)?;
+                let source = format!("{m} context window of the newest session ({transcript})");
+                Some((window, source))
+            })
+            .or_else(|| {
+                self.context_window
+                    .map(|v| (v, format!("model_context_window logged in {transcript}")))
+            })
+    }
+
     /// True when the listing left no skill out: it kept some description, or
-    /// it has none by default and one more line would have fit `limit`. Only
-    /// then does a missing plugin mean Codex did not load it.
-    fn is_complete(&self, limit: CodexLimit) -> bool {
+    /// it has none by design and one more line would have fit the budget the
+    /// session had. Only then does a missing plugin mean Codex did not load it.
+    fn is_complete(&self, rt: &Runtime, settings: &CodexListingSettings) -> bool {
+        let limit = codex_budget(rt, settings, None, self.window(rt)).limit;
         let costs = || self.lines.iter().map(|line| codex_cost(line, limit));
         self.session.described > 0
             || self.omits_descriptions
                 && costs().sum::<u64>() + costs().max().unwrap_or(0) <= codex_limit_value(limit)
     }
+}
+
+/// Whether a recorded `<skills_instructions>` text lists names and paths by
+/// design. Its intro then says "a name and" instead of "a name, description,
+/// and"; a list whose budget removed every description keeps the long form.
+pub(crate) fn codex_block_omits(block: &str) -> bool {
+    block
+        .split("### Available skills")
+        .next()
+        .is_some_and(|intro| intro.contains("Each entry includes a name and "))
 }
 
 /// Parses the `<skills_instructions>` text: the roots table and the
@@ -1854,8 +1963,7 @@ fn read_codex_recorded(rt: &Runtime, path: &Path) -> Option<CodexRecorded> {
     let described = entries.iter().filter(|e| !e.description.is_empty()).count();
     Some(CodexRecorded {
         context_window: window,
-        omits_descriptions: described == 0
-            && cli_version.as_deref().is_some_and(codex_omits_by_default),
+        omits_descriptions: codex_block_omits(&block),
         cli_version,
         lines: block
             .lines()
@@ -1923,7 +2031,10 @@ fn newest_codex_recorded(rt: &Runtime, scope: &RootScope) -> Option<CodexRecorde
 
 /// The newest complete listing in any session (eval runs included): which
 /// plugins this Codex install loads does not depend on the folder.
-fn newest_complete_codex_recorded(rt: &Runtime, limit: CodexLimit) -> Option<CodexRecorded> {
+fn newest_complete_codex_recorded(
+    rt: &Runtime,
+    is_complete: impl Fn(&CodexRecorded) -> bool,
+) -> Option<CodexRecorded> {
     crate::skill_sessions::newest(
         crate::skill_sessions::codex_rollouts(rt),
         chrono::DateTime::<chrono::Utc>::MIN_UTC,
@@ -1932,7 +2043,7 @@ fn newest_complete_codex_recorded(rt: &Runtime, limit: CodexLimit) -> Option<Cod
     .into_iter()
     .take(50)
     .filter_map(|path| read_codex_recorded(rt, &path))
-    .find(|recorded| recorded.is_complete(limit))
+    .find(is_complete)
 }
 
 /// The description a `SKILL.md` gives, read the way Codex reads it.
@@ -1998,28 +2109,9 @@ fn codex_listing(
         rt,
         &settings,
         req.codex_max_context_tokens,
-        // The session's model window from Codex's model cache (500000 for
-        // gpt-6.1-sol gives the 10000 tokens real sessions show); the
-        // smaller `model_context_window` a session logs is the usable part.
-        recorded.as_ref().and_then(|r| {
-            let transcript = r.session.transcript.display();
-            r.session
-                .model
-                .as_deref()
-                .and_then(|m| {
-                    crate::listing_cost::codex_model_window(rt, m).map(|(v, _)| {
-                        (
-                            v,
-                            format!("{m} context window of the newest session ({transcript})"),
-                        )
-                    })
-                })
-                .or_else(|| {
-                    r.context_window
-                        .map(|v| (v, format!("model_context_window logged in {transcript}")))
-                })
-        }),
+        recorded.as_ref().and_then(|r| r.window(rt)),
     );
+    let is_complete = |r: &CodexRecorded| r.is_complete(rt, &settings);
     let omit_descriptions = codex_omits_descriptions(
         rt,
         &settings,
@@ -2035,20 +2127,16 @@ fn codex_listing(
     // them all. A listing that left skills out is not evidence, so the
     // newest complete one is used instead.
     let load_evidence = match &recorded {
-        Some(r) if r.is_complete(budget.limit) => None,
-        _ => newest_complete_codex_recorded(rt, budget.limit),
+        Some(r) if is_complete(r) => None,
+        _ => newest_complete_codex_recorded(rt, is_complete),
     };
     let load_evidence = load_evidence
         .as_ref()
-        .or(recorded.as_ref().filter(|r| r.is_complete(budget.limit)));
+        .or(recorded.as_ref().filter(|r| is_complete(r)));
     let mut hidden = Vec::new();
     let mut skills: Vec<CodexSkill> = Vec::new();
     for skill in listed_skills(rt, inventory, facts, scope, None)?.into_values() {
-        // Codex names a plugin skill `plugin:name`.
-        let name = match &skill.plugin {
-            Some(plugin) => format!("{plugin}:{}", skill.name),
-            None => skill.name.clone(),
-        };
+        let name = codex_skill_name(&skill);
         if skill.hidden.is_some() {
             let mut entry = hidden_entry(&skill, name);
             if skill.hidden == Some("manual-only") {
@@ -2083,41 +2171,8 @@ fn codex_listing(
                 continue;
             }
         }
-        let chars = skill.description.chars().count() as u64;
-        // Codex prints paths with links resolved (a linked `~/.agents`
-        // shows its target).
-        let folder = rt
-            .ports
-            .fs
-            .canonicalize(&skill.path)
-            .unwrap_or_else(|_| skill.path.clone());
-        skills.push(CodexSkill {
-            rank: if skill.project_root { 2 } else { 3 },
-            root: folder.parent().map(Path::to_path_buf).unwrap_or_default(),
-            skill_md: folder.join("SKILL.md"),
-            entry: ListingEntry {
-                name: name.clone(),
-                path: Some(skill.path.clone()),
-                state: ListingState::Described,
-                hidden_reason: None,
-                description_preview: None,
-                shown_description_chars: chars,
-                full_description_chars: chars,
-                usage_score: None,
-                observed: None,
-                plugin: skill.plugin.clone(),
-                scanned: true,
-                observed_description_chars: None,
-                invocation_mismatch: skill.claude_manual.then(|| {
-                    format!(
-                        "Manual-only in Claude Code (disable-model-invocation), but Codex lists it: Codex reads only policy.allow_implicit_invocation in agents/openai.yaml. Run `skill-studio invocation {} --manual` to set both.",
-                        skill.name
-                    )
-                }),
-            },
-            name,
-            description: skill.description,
-        });
+        let folder = codex_skill_folder(rt, &skill.path);
+        skills.push(codex_skill(skill, name, &folder));
     }
     // Entries Skill Studio does not scan (Codex system skills, skills in
     // nested folders) come from the newest recorded session, with the
@@ -2163,7 +2218,7 @@ fn codex_listing(
             .map(PathBuf::from)
             .filter(|cwd| !home_agents.starts_with(cwd) && !rt.scope.codex_home.starts_with(cwd));
         let extra = load_evidence
-            .filter(|_| !recorded.is_complete(budget.limit))
+            .filter(|_| !is_complete(recorded))
             .map(|e| e.entries.as_slice())
             .unwrap_or_default()
             .iter()

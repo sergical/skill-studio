@@ -56,7 +56,7 @@ export function RowGlyph({ state, size: sizeProp }: { state: RowState; size?: nu
 }
 
 /** The Tokens cell's tooltip: the two costs a skill's Tokens column tracks - the prompt line
- * every harness loads on every turn, and the full SKILL.md paid only when the skill runs. */
+ * an agent loads on every turn, and the full SKILL.md paid only when the skill runs. */
 function TokensTooltip({ skill }: { skill: InstalledSkill }) {
   return (
     <div className="grid grid-cols-1 gap-1 text-small">
@@ -65,7 +65,7 @@ function TokensTooltip({ skill }: { skill: InstalledSkill }) {
           {skill.description_tokens.toLocaleString()} tokens · prompt cost
         </span>
         <span className="text-caption text-text-tertiary">
-          name + description, loaded every turn by every agent that reaches it
+          name + description, loaded every turn. Codex 0.176 and later loads only the name and path
         </span>
       </div>
       <div className="flex flex-col gap-0.5">

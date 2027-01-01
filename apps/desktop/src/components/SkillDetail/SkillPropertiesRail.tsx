@@ -33,7 +33,8 @@ export function SkillPropertiesRail({ skill, selectedPlugin }: SkillPropertiesRa
           {ledger.lifecycleOwner} · {ledger.lifecycleManagement}
         </PropertyRow>
         <PropertyRow label="Skill list">
-          <span className="tabular-nums">{formatTokens(skill.description_tokens)} tokens</span>
+          <span className="tabular-nums">{formatTokens(skill.description_tokens)} tokens</span> with
+          its description
         </PropertyRow>
         <PropertyRow label="SKILL.md">
           <span className="tabular-nums">{formatTokens(skill.skill_md_tokens)} tokens</span>

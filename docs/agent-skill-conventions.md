@@ -900,7 +900,9 @@ the `### Available skills` block of real sessions:
   else that of the Codex that last wrote `models_cache.json`
   (`client_version`), else the current default (`codex_omits_descriptions`).
   It calls such an entry `name_and_path`, which is never a budget cut;
-  `name_only` stays the word for a description the budget removed.
+  `name_only` stays the word for a description the budget removed. For what a
+  recorded session showed, the intro of its own list decides
+  (`codex_block_omits`), not the version or today's setting.
 - **Tiers.** All lines fit: every description is whole. Otherwise, if every
   name-and-path line fits, every skill stays and the rest of the budget goes
   round robin, one character at a time, so descriptions end up about the same
@@ -925,8 +927,8 @@ the `### Available skills` block of real sessions:
   state of each skill, and the model. `--codex-session <rollout>` compares
   with one chosen session instead. Codex prints paths with links resolved.
 - **Plugin load state.** A listing that kept some description, or that has none
-  by default and has room for one more line, left no skill
-  out, so an installed plugin with no skill in it was not loaded ("plugin not
+  by default and has room for one more line in that session's own budget, left
+  no skill out, so an installed plugin with no skill in it was not loaded ("plugin not
   loaded"; `codex exec` does not load the `openai-primary-runtime` plugins,
   the T3 Code app does, and only the curated-remote `visualize` of two copies
   is loaded). A names-only listing is not evidence: the newest complete

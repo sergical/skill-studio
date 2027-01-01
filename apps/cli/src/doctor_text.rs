@@ -220,7 +220,7 @@ fn budget_problems(rows: &[ListingCost], warning: &str, home: &Path) -> Vec<Stri
             if over {
                 let _ = writeln!(
                     text,
-                    "  {agent} shortens or leaves out descriptions, so it can miss the right skill."
+                    "  {agent} shortens descriptions or leaves skills out, so it can miss the right skill."
                 );
             }
             // Both commands read only projects in their scope, and this one may

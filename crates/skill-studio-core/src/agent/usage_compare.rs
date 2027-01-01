@@ -345,7 +345,10 @@ fn advise(
         (UsageAdvice::Keep, None, why)
     } else if total == 0 {
         let why = if let Some(agent) = cut_by(evidence.listing, facts) {
-            format!("No uses, but {} cuts its description short.", name(agent))
+            format!(
+                "No uses, but {} cuts it short in its skill list or leaves it out.",
+                name(agent)
+            )
         } else if !complete {
             "Skill Studio could not check all skill folders, links or lists.".to_owned()
         } else if facts.live.iter().any(|copy| copy.in_git_repo) {

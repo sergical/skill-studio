@@ -356,7 +356,7 @@ function EntryRow({
 
 /** A prompt for the user's agent: it can read the same report through the Skill Studio MCP. */
 function parkPrompt(agent: string, names: string[]) {
-  return `Use the Skill Studio MCP listing tool to check which skills ${agent} lists by name only or not at all. Then help me decide which to park so the rest keep their descriptions. They are: ${names.join(", ")}.`;
+  return `Use the Skill Studio MCP listing tool to check which skills ${agent} lists by name only or not at all. Then help me decide which to park so the rest fit in the list. They are: ${names.join(", ")}.`;
 }
 
 /** The skills past the line: the ones this agent knows by name only, or not at all. Without a

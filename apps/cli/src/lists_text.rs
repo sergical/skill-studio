@@ -632,12 +632,12 @@ pub(super) fn listing_text(report: &ListingReport, view: &View<'_>) -> String {
         ((0, _), (0, _)) => "What agents show of each skill is not known.".to_owned(),
         ((0, _), (_, all)) => view
             .verdict(
-                &format!("No description is cut for {all}."),
-                &format!("No description is cut for {all} in what could be read."),
+                &format!("Nothing is cut from the skill lists of {all}."),
+                &format!("Nothing is cut from the skill lists of {all} in what could be read."),
             )
             .to_owned(),
-        ((1, one), _) => format!("{one} cuts descriptions to fit its skill list."),
-        ((_, many), _) => format!("{many} cut descriptions to fit their skill lists."),
+        ((1, one), _) => format!("{one} cuts its skill list to fit the budget."),
+        ((_, many), _) => format!("{many} cut their skill lists to fit the budget."),
     };
     let mut out = format!(
         "{} Estimated from skill folders and settings.\n",

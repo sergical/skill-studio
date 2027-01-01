@@ -669,8 +669,6 @@ fn parse_codex_listing(block: &str) -> Vec<(String, RecordedEntry)> {
 pub struct CodexSessionParser {
     session: ParsedSession,
     context: TranscriptContext,
-    /// This Codex version lists skills by name and path only, by default.
-    omits_by_default: bool,
 }
 
 impl CodexSessionParser {
@@ -728,8 +726,6 @@ impl CodexSessionParser {
             Some("session_meta") => {
                 session.id = str_at(payload, &["id"]).map(str::to_string);
                 session.project_path = str_at(payload, &["cwd"]).map(str::to_string);
-                self.omits_by_default = str_at(payload, &["cli_version"])
-                    .is_some_and(crate::listing_cost::codex_omits_by_default);
                 session.at = str_at(payload, &["timestamp"])
                     .or_else(|| str_at(&row, &["timestamp"]))
                     .map(str::to_string);
@@ -751,9 +747,7 @@ impl CodexSessionParser {
                 });
                 if let Some(block) = block {
                     let mut listing = parse_codex_listing(block);
-                    if self.omits_by_default
-                        && listing.iter().all(|(_, e)| *e == RecordedEntry::NameOnly)
-                    {
+                    if crate::listing_visibility::codex_block_omits(block) {
                         for (_, entry) in &mut listing {
                             *entry = RecordedEntry::NameAndPath;
                         }

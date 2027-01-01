@@ -375,7 +375,7 @@ function SessionRow({
             {session.listing_recorded
               ? session.name_and_path > 0
                 ? `Listed ${session.listed} skills by name and path`
-                : `Listed ${session.listed} skills · ${session.described} with a full description · ${session.name_only} name only`
+                : `Listed ${session.listed} skills · ${session.described} with a description · ${session.name_only} name only`
               : "This session did not record its skill list."}
           </p>
           {session.used.map((u) => (
@@ -565,7 +565,7 @@ export function SessionsView({
                 {shownSessions.length === 0 ? (
                   <p className="m-0 text-small text-text-secondary">
                     {onlyFindings && !guidance
-                      ? "No session used a skill without its description or possibly missed one."
+                      ? "No session used a skill that its list cut short or left out, or possibly missed one."
                       : guidance
                         ? "No readable session files in the last 30 days."
                         : "No sessions in the last 30 days."}
