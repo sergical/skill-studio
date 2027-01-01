@@ -1120,8 +1120,8 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     let previous = desktop_store(&home, &skill_studio_host::default_data_root(&home));
     let (id, file, original) = write_desktop_frontmatter_repair(&home, &previous);
     let repaired = std::fs::read(&file).unwrap();
-    let apply = |id: &str| {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+    let try_apply = |id: &str| {
+        std::process::Command::new(std::env::current_exe().unwrap())
             .env_clear()
             .env("HOME", &home)
             .env("PATH", "/usr/bin:/bin")
@@ -1131,9 +1131,10 @@ fn activity_retries_an_older_change_and_can_redo_it() {
             .current_dir(&home)
             .args(["--exact", std::thread::current().name().unwrap()])
             .status()
-            .unwrap();
-        assert!(status.success());
+            .unwrap()
+            .success()
     };
+    let apply = |id: &str| assert!(try_apply(id));
     let restore = |id: &str| {
         apply(id);
         previous.get(id).unwrap().unwrap().reverted_by.unwrap()
@@ -1461,8 +1462,42 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     let retry = restore(change);
     assert!(!policy.exists());
     restore(&retry);
-    assert_eq!(std::fs::read(header).unwrap(), manual);
+    assert_eq!(std::fs::read(&header).unwrap(), manual);
     assert_eq!(std::fs::read(policy).unwrap(), yaml);
+
+    // `~/.agents` can be a link into a dotfiles folder. The invocation record
+    // names the file there, the date record the path through the link.
+    let agents = home.join(".agents");
+    let dotfiles = home.join("dotfiles");
+    std::fs::rename(&agents, &dotfiles).unwrap();
+    std::os::unix::fs::symlink("dotfiles", &agents).unwrap();
+    let date = set_date("alpha", "2031-06-01");
+    restore(&date);
+    assert_eq!(dates(), both);
+    let before = std::fs::read(&header).unwrap();
+    let edit = invocation(
+        &rt,
+        &ctx(),
+        &InvocationRequest {
+            skill: Some(SkillName("alpha".into())),
+            policy: Some(InvocationPolicy::UserOnly),
+            deployment_id: None,
+        },
+    )
+    .unwrap();
+    let edited = std::fs::read(&header).unwrap();
+    assert_ne!(edited, before);
+    let undo = restore(&edit.event_ids[0].0);
+    assert_eq!(std::fs::read(&header).unwrap(), before);
+    restore(&undo);
+    assert_eq!(std::fs::read(&header).unwrap(), edited);
+    // A link made after the change could lead to another copy.
+    let change = set_date("alpha", "2031-07-01");
+    std::fs::remove_file(&agents).unwrap();
+    std::os::unix::fs::symlink("dotfiles", &agents).unwrap();
+    assert!(!try_apply(&change));
+    std::fs::remove_file(&agents).unwrap();
+    std::fs::rename(&dotfiles, &agents).unwrap();
 
     // Undo of a first listing limit removes the file. Redo must recreate
     // it with the same private permissions as the settings editor.

@@ -244,6 +244,14 @@ value for that skill and change only its entry in the current dates file.
 An empty date is an explicit value. A retry after the write must match both
 the restored date and the attempt ID saved with it.
 
+A global folder such as `~/.agents` or `~/.claude` can be a link into a
+dotfiles folder. A record may name the path through the link or the real
+folder behind it. Both count as the original place while every link on the way
+there is older than the recorded change: the file system sets a link's status
+change time when the link is made, and no program can set it back. A link made
+or replaced after the change could lead to another copy, so older changes
+through it stay read-only.
+
 An invocation change can name the skill file, its Codex policy or both.
 The saved deployment ID must match a known global copy, even in older
 records that have no separate scope field. Undo and Redo check every

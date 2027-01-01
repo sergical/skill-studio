@@ -13,6 +13,7 @@ use crate::ports::{
     acquire_exclusive, ExclusiveGuard, FileKind, HistoryAccess, HistoryStore, MutationSession,
     OpContext, Runtime, WriteHold,
 };
+use chrono::{DateTime, Utc};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -123,10 +124,85 @@ pub(super) fn guarded_inverse<'a>(
     Some(Cow::Owned(guarded))
 }
 
+// Where `path` really is, when every link on the way there is older than the
+// change. Pointing a link elsewhere makes a new link, and its status change
+// time cannot be set back, so an older one still leads where it did then.
+fn place_since(
+    fs: &dyn crate::ports::ScopeFs,
+    path: &Path,
+    since: DateTime<Utc>,
+    links_left: u8,
+) -> Option<PathBuf> {
+    let mut here = PathBuf::new();
+    for part in path.components() {
+        here.push(part);
+        let facts = fs.symlink_metadata(&here).ok()?;
+        if facts.kind != FileKind::Symlink {
+            continue;
+        }
+        if facts.changed.is_none_or(|changed| changed >= since) {
+            return None;
+        }
+        let target = crate::fsops::join_lexical(here.parent()?, &fs.read_link(&here).ok()?);
+        let rest = path.strip_prefix(&here).ok()?;
+        return place_since(fs, &target.join(rest), since, links_left.checked_sub(1)?);
+    }
+    Some(here)
+}
+
 // A linked parent could now route the same name to a different installation.
-pub(super) fn original_parent(rt: &Runtime, path: &Path) -> bool {
-    crate::ports::confine(&rt.scope, rt.ports.fs.as_ref(), path)
-        .is_ok_and(|bound| bound.root().join(bound.in_root()) == path)
+// A global folder kept as a link into a dotfiles folder is fine while that
+// link predates the change.
+pub(super) fn original_parent(rt: &Runtime, path: &Path, since: DateTime<Utc>) -> bool {
+    let fs = rt.ports.fs.as_ref();
+    crate::ports::confine(&rt.scope, fs, path).is_ok_and(|bound| {
+        let place = bound.root().join(bound.in_root());
+        place == path
+            || path
+                .parent()
+                .and_then(|parent| place_since(fs, parent, since, 8))
+                .is_some_and(|parent| place.parent() == Some(&parent))
+    })
+}
+
+// Whether this text in `link` leads to the skill at `place`. The text can name
+// the real folder behind a linked `~/.agents`. The skill itself may be gone for now.
+fn leads_to(fs: &dyn crate::ports::ScopeFs, link: &Path, text: &Path, place: &Path) -> bool {
+    let named = super::link_destination(fs, link, text);
+    let real_parent = |path: &Path| fs.canonicalize(path.parent()?).ok();
+    named == place
+        || (named.file_name() == place.file_name()
+            && real_parent(&named).is_some_and(|real| real_parent(place) == Some(real)))
+}
+
+// Some records name the folder a skill is really in. It still belongs to
+// `root` when that global folder was already a link to it.
+pub(crate) fn in_original_root(
+    rt: &Runtime,
+    dir: &Path,
+    root: &Path,
+    since: DateTime<Utc>,
+) -> bool {
+    dir.parent().is_some_and(|parent| {
+        parent == root
+            || place_since(rt.ports.fs.as_ref(), root, since, 8).as_deref() == Some(parent)
+    })
+}
+
+// The entry itself is a real folder or file, not a link to one.
+fn original_entry(rt: &Runtime, path: &Path, since: DateTime<Utc>) -> bool {
+    original_parent(rt, path, since)
+        && rt
+            .ports
+            .fs
+            .symlink_metadata(path)
+            .is_ok_and(|facts| facts.kind != FileKind::Symlink)
+}
+
+fn same_place(rt: &Runtime, one: &Path, other: &Path) -> bool {
+    let fs = rt.ports.fs.as_ref();
+    fs.canonicalize(one)
+        .is_ok_and(|place| fs.canonicalize(other).is_ok_and(|other| place == other))
 }
 
 fn split_copy_matches(
@@ -165,7 +241,13 @@ fn split_copy_matches(
 
 // Split and its reversal leave the copy registrations in place. The
 // saved deployment, each registered agent and the shared source must agree.
-fn registered_split(rt: &Runtime, origin: &EventRecord, paths: &[PathBuf], content: &str) -> bool {
+fn registered_split(
+    rt: &Runtime,
+    origin: &EventRecord,
+    paths: &[PathBuf],
+    content: &str,
+    since: DateTime<Utc>,
+) -> bool {
     let Ok(copies) =
         serde_json::from_value::<Vec<crate::dto::SplitCopy>>(origin.payload["copies"].clone())
     else {
@@ -175,8 +257,8 @@ fn registered_split(rt: &Runtime, origin: &EventRecord, paths: &[PathBuf], conte
     let fs = rt.ports.fs.as_ref();
     let lock_path = crate::lock_file::global_lock_file_path(&rt.scope);
     if copies.len() != paths.len()
-        || !original_file(rt, &crate::ops_install::registry_path(home))
-        || !original_file(rt, &lock_path)
+        || !original_file(rt, &crate::ops_install::registry_path(home), since)
+        || !original_file(rt, &lock_path, since)
     {
         return false;
     }
@@ -210,15 +292,15 @@ fn registered_split(rt: &Runtime, origin: &EventRecord, paths: &[PathBuf], conte
             return false;
         };
         copy.path == *path
-            && original_parent(rt, path)
+            && original_parent(rt, path, since)
             && split_copy_matches(rt, &origin.skill, path, &id, entry)
             && entry["content_hash"] == content
             && entry["split_source"] == *source
     })
 }
 
-fn original_file(rt: &Runtime, file: &Path) -> bool {
-    original_parent(rt, file)
+fn original_file(rt: &Runtime, file: &Path, since: DateTime<Utc>) -> bool {
+    original_parent(rt, file, since)
         && crate::ports::resolve_config_link(rt.ports.fs.as_ref(), file)
             .is_ok_and(|path| path == file)
 }
@@ -268,7 +350,7 @@ pub(super) fn split_restore(
     }) || shared != home.join(UNIVERSAL_ROOT_RELATIVE).join(&row.skill.0)
         || origin.payload["from"] != saved["path"]
         || !original_global_copy(rt, origin, &shared)
-        || !original_parent(rt, &shared)
+        || !original_parent(rt, &shared, row.ts)
     {
         return None;
     }
@@ -332,7 +414,7 @@ pub(super) fn split_restore(
     };
     let ctx = OpContext::uncancellable(crate::identity::CorrelationId(row.id.0.clone()));
     let content = super::skill_content_hash(fs, &ctx, &backup.join(&sample.relative)).ok()?;
-    if !registered_split(rt, origin, &paths, &content) {
+    if !registered_split(rt, origin, &paths, &content, row.ts) {
         return None;
     }
 
@@ -350,14 +432,14 @@ pub(super) fn split_restore(
     }
     for (link, target) in &links {
         let parent = link.parent()?;
-        if !original_parent(rt, link)
+        if !original_parent(rt, link, row.ts)
             || link.file_name() != shared.file_name()
             || !roots.iter().any(|(scope, kind, root)| {
                 *scope == RootScope::Global
                     && root == parent
                     && matches!(kind, RootKind::Harness(_) | RootKind::Legacy(_))
             })
-            || crate::fsops::join_lexical(parent, target) != shared
+            || !leads_to(fs, link, target, &shared)
         {
             return None;
         }
@@ -577,16 +659,16 @@ fn folder_inverse(
     if distinct.len() != 1 + copies.len() + links.len() + remove.len()
         || distinct
             .iter()
-            .any(|p| !targets.contains(*p) || !original_parent(rt, p))
+            .any(|p| !targets.contains(*p) || !original_parent(rt, p, row.ts))
         || (pre.is_some() && !remove.is_empty())
         || (post.is_some() && !links.is_empty())
         || count("links") != Some(links.len())
         || count("remove_links") != Some(remove.len())
         || count("secondary_post") != Some(copies.len())
-        || links.iter().chain(&remove).any(|(link, to)| {
-            link.parent()
-                .is_none_or(|dir| crate::fsops::join_lexical(dir, to) != path)
-        })
+        || links
+            .iter()
+            .chain(&remove)
+            .any(|(link, to)| !leads_to(fs, link, to, &path))
         || copies.iter().any(|(_, fingerprint)| {
             if post.is_some() {
                 Fingerprint::parse(fingerprint).is_err()
@@ -610,8 +692,12 @@ fn folder_inverse(
             let paths = std::iter::once(&path)
                 .chain(copies.iter().map(|(p, _)| p))
                 .collect::<Vec<_>>();
-            return original_file(rt, &crate::ops_install::registry_path(home))
-                && original_file(rt, &crate::lock_file::global_lock_file_path(&rt.scope))
+            return original_file(rt, &crate::ops_install::registry_path(home), row.ts)
+                && original_file(
+                    rt,
+                    &crate::lock_file::global_lock_file_path(&rt.scope),
+                    row.ts,
+                )
                 && split_update_matches(rt, origin, inverse, &paths);
         }
         if !copies.is_empty() {
@@ -680,7 +766,7 @@ fn folder_inverse(
             };
             slots_match
                 && lock.path == crate::lock_file::global_lock_file_path(&rt.scope)
-                && original_file(rt, &lock.path)
+                && original_file(rt, &lock.path, row.ts)
                 && lock.version == 3
                 && lock.skill == *name
                 && lock
@@ -716,7 +802,7 @@ fn folder_inverse(
                 })
             };
             inverse["lock_row_undo"].is_null()
-                && original_file(rt, &crate::ops_install::registry_path(home))
+                && original_file(rt, &crate::ops_install::registry_path(home), row.ts)
                 && (!update || copies.is_empty())
                 && count("registry_undo") == Some(1)
                 && edit["root"] == serde_json::json!(home)
@@ -741,7 +827,10 @@ fn original_global_copy(rt: &Runtime, origin: &EventRecord, dir: &Path) -> bool 
     super::skills_folders(rt)
         .into_iter()
         .any(|(scope, kind, root)| {
-            if scope != RootScope::Global || dir.parent() != Some(&root) {
+            let Some(name) = dir.file_name() else {
+                return false;
+            };
+            if scope != RootScope::Global || !in_original_root(rt, dir, &root, origin.ts) {
                 return false;
             }
             let destination = match kind {
@@ -754,7 +843,7 @@ fn original_global_copy(rt: &Runtime, origin: &EventRecord, dir: &Path) -> bool 
                 == crate::ops_install::copy_deployment_id(
                     &scope,
                     &origin.skill,
-                    dir,
+                    &root.join(name),
                     destination,
                     &slot,
                 )
@@ -955,7 +1044,7 @@ fn original_agent_link(
         && link
             .parent()
             .is_some_and(|dir| original_agent_folder(roots, row, dir))
-        && original_parent(rt, link)
+        && original_parent(rt, link, row.ts)
         && !super::plugin_owns_path(rt, link)
 }
 
@@ -1031,9 +1120,9 @@ fn converted_link(
             || (row.reverted_by.is_some() && retry.is_none())
             || !row.skill.0.is_empty()
             || !original_agent_folder(&roots, row, root)
-            || !original_parent(rt, root)
+            || !original_parent(rt, root, row.ts)
             || super::plugin_owns_path(rt, root)
-            || fs.canonicalize(&shared).as_ref().ok() != Some(&shared)
+            || !original_entry(rt, &shared, row.ts)
         {
             return Ok(None);
         }
@@ -1051,8 +1140,8 @@ fn converted_link(
     let source = shared.join(name);
     if active.is_none()
         || !original_agent_link(rt, &roots, row, &link)
-        || fs.canonicalize(root).as_deref().ok() != Some(root)
-        || fs.canonicalize(&source).as_ref().ok() != Some(&source)
+        || !original_entry(rt, root, row.ts)
+        || !original_entry(rt, &source, row.ts)
         || !fs
             .symlink_metadata(&source.join("SKILL.md"))
             .is_ok_and(|m| m.kind == FileKind::File)
@@ -1158,8 +1247,7 @@ fn link_repair_matches(
                 return false;
             };
             if !known_copy(path)
-                || !original_parent(rt, path)
-                || !fs.canonicalize(path).is_ok_and(|p| p == path)
+                || !original_entry(rt, path, row.ts)
                 || !fs
                     .symlink_metadata(&path.join("SKILL.md"))
                     .is_ok_and(|f| f.kind == FileKind::File)
@@ -1212,10 +1300,9 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         || row.payload.get("dotagents").is_some()
         || row.inverse.is_some()
         || active.file_name().and_then(|n| n.to_str()) != Some(name)
-        || !original_parent(rt, from)
-        || !original_parent(rt, to)
+        || !original_parent(rt, from, row.ts)
         || !vacant(from)
-        || !fs.canonicalize(to).is_ok_and(|path| path == to)
+        || !original_entry(rt, to, row.ts)
         || !fs
             .symlink_metadata(&to.join("SKILL.md"))
             .is_ok_and(|f| f.kind == FileKind::File)
@@ -1243,7 +1330,10 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
     let marker = dir.join(crate::park_layout::COPY_ORIGIN_DIR).join(name);
     // A legacy flat copy can occupy the slot itself. Undo must leave that
     // second skill in place even when Park would normally migrate it.
-    if slot != dir.join(name) || !vacant(&dir.join("SKILL.md")) || !original_parent(rt, &marker) {
+    if slot != dir.join(name)
+        || !vacant(&dir.join("SKILL.md"))
+        || !original_parent(rt, &marker, row.ts)
+    {
         return false;
     }
     if parked {
@@ -1290,12 +1380,9 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         let Some(path) = link.as_str().map(Path::new) else {
             return false;
         };
-        let Some(parent) = path.parent() else {
-            return false;
-        };
         if path == active
             || !recorded.insert(path)
-            || !original_parent(rt, path)
+            || !original_parent(rt, path, row.ts)
             || !roots
                 .iter()
                 .any(|(scope, _, root)| *scope == RootScope::Global && root.join(name) == path)
@@ -1311,12 +1398,12 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
                 .and_then(|t| t.as_str())
                 .map(std::path::PathBuf::from)
         } else {
-            if !fs.canonicalize(path).is_ok_and(|dest| dest == active) {
+            if !same_place(rt, path, active) {
                 return false;
             }
             fs.read_link(path).ok()
         };
-        if target.is_none_or(|t| crate::fsops::join_lexical(parent, &t) != active) {
+        if target.is_none_or(|t| !leads_to(fs, path, &t, active)) {
             return false;
         }
     }
@@ -1329,7 +1416,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
                 && fs
                     .symlink_metadata(&path)
                     .is_ok_and(|f| f.kind == FileKind::Symlink)
-                && fs.canonicalize(&path).is_ok_and(|dest| dest == active)
+                && same_place(rt, &path, active)
         })
 }
 
@@ -1597,7 +1684,7 @@ pub fn previous_history_refusal(
         if before == after
             || (!reverse && pair != (Some(before), Some(after)))
             || inverse["path"].as_str().map(Path::new) != Some(&path)
-            || !original_parent(rt, &path)
+            || !original_parent(rt, &path, row.ts)
             || !rt
                 .ports
                 .fs
@@ -1960,7 +2047,11 @@ pub(super) fn verify_folders(
     let (path, pre, _) = parse_restore_backup_inverse(inverse).ok_or_else(refused)?;
     let copies = crate::events::parse_restore_secondary_post(inverse);
     let fs = rt.ports.fs.as_ref();
-    let bind = |p: &Path| original_parent(rt, p).then_some(()).ok_or_else(refused);
+    let bind = |p: &Path| {
+        original_parent(rt, p, row.ts)
+            .then_some(())
+            .ok_or_else(refused)
+    };
     // Add recorded an empty slot for every link. A Restore saves only
     // the folder contents and records the literal links in its inverse.
     let removed = crate::events::parse_restore_remove_links(inverse);
@@ -2014,6 +2105,7 @@ pub(super) fn quarantine_folder(
     guard: &crate::ports::ExclusiveGuard,
     path: &Path,
     backup: &crate::events::BackupManifest,
+    since: DateTime<Utc>,
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
     let changed = || {
@@ -2044,10 +2136,8 @@ pub(super) fn quarantine_folder(
     super::ensure_dir_all_locked(rt, guard, fs, &dir)?;
     let from = crate::ports::confine(&rt.scope, fs, path)?;
     let to = crate::ports::confine(&rt.scope, fs, &target)?;
-    if from.root().join(from.in_root()) != path
-        || to.root().join(to.in_root()) != target
-        || !entry.is_dir
-    {
+    // The quarantine folder is made here, so only its parent is older.
+    if !original_parent(rt, path, since) || !original_entry(rt, &dir, since) || !entry.is_dir {
         return Err(changed());
     }
     fs.rename(guard, &from, &to)
