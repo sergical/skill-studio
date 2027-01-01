@@ -738,7 +738,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Remove skills",
-        description = "Remove shared copies. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
+        description = "Remove shared copies, or one installed for a single agent. If it refuses an extra copy, use the fix in the error. The installer may also delete agent folders and links. Preview with dry_run: true. One undo handle restores all changes.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<RemoveSkillsRequest>(),
         output_schema = batch_schema(&["where", "warnings"])
@@ -786,7 +786,7 @@ impl SkillStudioServer {
 
     #[tool(
         title = "Park skills",
-        description = "Park skills for every agent: moves each copy into Skill Studio's parked folder, so no agent loads it. Takes up to 100 skill names, or copy refs from skill when a skill has copies in several places. Checks every one before moving any. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
+        description = "Park skills: moves them into Skill Studio's parked folder. A skill name parks it for every agent. When a skill has several copies, pass a copy ref from skill: only that copy moves. With refs from overview's duplicate.call, every agent keeps the skill. Up to 100, all checked before any moves. Answer: what changed, from where to where, and one undo handle for the whole call; undo reverses it. For a large or unfamiliar change, try dry_run: true first; it changes nothing.",
         annotations(read_only_hint = false, destructive_hint = true, open_world_hint = true),
         input_schema = input_schema::<SkillsWriteRequest>(),
         output_schema = write_schema(&["from", "to", "warnings"])

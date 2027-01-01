@@ -178,7 +178,7 @@ impl SkillFacts<'_> {
 /// project copy can overlap, while copies in two different projects cannot.
 /// Two links to the same physical folder are one copy. Prefer keeping a
 /// global shared copy when several locations provide the same skill.
-fn duplicate_copies<'a>(
+pub(crate) fn duplicate_copies<'a>(
     live: &[&'a DeploymentDto],
     catalog: &HarnessCatalog,
 ) -> Vec<&'a DeploymentDto> {

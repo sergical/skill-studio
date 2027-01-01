@@ -137,6 +137,7 @@ impl AnswerPayload for OverviewAnswer {
         self.notes.push(note);
         self.unused.call = None;
         self.duplicate.call = None;
+        self.duplicate.call_effect = None;
         self.unused.skills.clear();
         if self.unused.total > 0 {
             self.unused
@@ -168,6 +169,7 @@ fn keep_visible_targets(group: &mut serde_json::Value) {
     if visible.is_empty() {
         if let Some(group) = group.as_object_mut() {
             group.remove("call");
+            group.remove("call_effect");
         }
     } else {
         group["call"]["args"]["skills"] = visible.into();
@@ -223,6 +225,9 @@ pub struct CandidateGroup {
     /// Show it to the person first.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call: Option<FixCall>,
+    /// What `call` changes, when its tool alone does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub call_effect: Option<String>,
 }
 
 /// One skill worth acting on.
@@ -447,6 +452,10 @@ pub fn build_overview(
         .collect();
     if inputs.live_scope && !extra.is_empty() {
         duplicate.call = Some(FixCall::new("park", serde_json::json!({ "skills": extra })));
+        duplicate.call_effect = Some(
+            "Moves only these extra copies. Every agent keeps each skill through its other copy."
+                .to_owned(),
+        );
     }
 
     let mut broken: Vec<&SkillFacts<'_>> = live.iter().copied().filter(|f| f.is_broken()).collect();
