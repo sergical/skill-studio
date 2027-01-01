@@ -68,23 +68,6 @@ fn output_schema<T: AnswerPayload>() -> Arc<serde_json::Map<String, serde_json::
     Arc::new(agent_output_schema::<T>())
 }
 
-/// Keep shared types and state names without repeating the CLI's explanations.
-fn omit_docs(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::Object(fields) => {
-            if fields
-                .get("description")
-                .is_some_and(serde_json::Value::is_string)
-            {
-                fields.remove("description");
-            }
-            fields.values_mut().for_each(omit_docs);
-        }
-        serde_json::Value::Array(items) => items.iter_mut().for_each(omit_docs),
-        _ => {}
-    }
-}
-
 /// Keep the existing usage fields at the top level. The action report
 /// shares `window.days` and adds the number of undated attempts.
 fn usage_output_schema() -> Arc<JsonObject> {
@@ -94,35 +77,11 @@ fn usage_output_schema() -> Arc<JsonObject> {
     if let (Some(Value::Object(fields)), Some(Value::Object(extra))) =
         (schema.get_mut("properties"), actions.remove("properties"))
     {
-        for (key, mut field) in extra {
-            omit_docs(&mut field);
+        for (key, field) in extra {
             if key == "window" {
-                fields["window"]["properties"]["undated"] = field["properties"]["undated"].take();
+                fields["window"]["properties"]["undated"] = field["properties"]["undated"].clone();
             } else {
                 fields.entry(key).or_insert(field);
-            }
-        }
-    }
-    Arc::new(schema)
-}
-
-fn compact_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
-    let mut schema = agent_output_schema::<T>();
-    if let Some(defs) = schema.get_mut("$defs") {
-        for name in [
-            "PackKind",
-            "RemoteState",
-            "PackOriginal",
-            "RestoreCapability",
-            "DriftState",
-            "HistoryChange",
-            "EventId",
-            "Currency",
-            "SkillVersion",
-            "UpdateRow",
-        ] {
-            if let Some(def) = defs.get_mut(name) {
-                omit_docs(def);
             }
         }
     }
@@ -132,8 +91,6 @@ fn compact_output_schema<T: AnswerPayload>() -> Arc<JsonObject> {
 /// Writes never page. Each tool already describes the write.
 fn write_output_schema<T: AnswerPayload>() -> JsonObject {
     let mut schema = agent_output_schema::<T>();
-    schema.remove("title");
-    schema.remove("description");
     if let Some(properties) = schema
         .get_mut("properties")
         .and_then(serde_json::Value::as_object_mut)
@@ -398,6 +355,23 @@ fn tool_result(answer: skill_studio_core::agent::AgentAnswer) -> CallToolResult 
         CallToolResult::structured(answer.structured)
     };
     result.with_meta(meta)
+}
+
+/// Drops every description at or below `value`.
+fn omit_docs(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if fields
+                .get("description")
+                .is_some_and(serde_json::Value::is_string)
+            {
+                fields.remove("description");
+            }
+            fields.values_mut().for_each(omit_docs);
+        }
+        serde_json::Value::Array(items) => items.iter_mut().for_each(omit_docs),
+        _ => {}
+    }
 }
 
 /// Keep the filter descriptions without repeating the CLI's enum docs.
@@ -666,7 +640,7 @@ impl SkillStudioServer {
         title = "Change history",
         description = "Changes, newest first, and interrupted writes that block changes. Missing status means done. Pass the undo handle to undo. Use check_drift to check files first. Page older changes with page.next as cursor.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = compact_output_schema::<HistoryAnswer>()
+        output_schema = output_schema::<HistoryAnswer>()
     )]
     async fn history(
         &self,
@@ -694,7 +668,7 @@ impl SkillStudioServer {
         title = "Installed packs",
         description = "Installed packs, pins, places, skills, edits and forks. Full detail adds copies, readers and install commands. Local only. Use check_updates with pack for upstream.",
         annotations(read_only_hint = true, open_world_hint = false),
-        output_schema = compact_output_schema::<PacksAnswer>()
+        output_schema = output_schema::<PacksAnswer>()
     )]
     async fn packs(
         &self,
@@ -724,7 +698,7 @@ impl SkillStudioServer {
         description = "Updates and missing installs. Skill filters give each skill's status without pack checks. With pack, compare only packs, including new skills, subagents and fork differences. GitHub skills use gh, packs use git. Full detail adds versions or copies.",
         annotations(read_only_hint = true, open_world_hint = true),
         input_schema = check_updates_input_schema(),
-        output_schema = compact_output_schema::<CheckUpdatesAnswer>()
+        output_schema = output_schema::<CheckUpdatesAnswer>()
     )]
     async fn check_updates(
         &self,

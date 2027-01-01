@@ -135,8 +135,9 @@ pub struct WriteAnswer {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[schemars(extend("x-untrusted" = true))]
     pub not_tried: Vec<String>,
-    /// For `turn_off`, `turn_on` and `undo`: what the agent's sessions that
-    /// are already open do now. Tell the person when they must do something.
+    /// What the agent's open sessions do now: `updated`, `terminal_updated`
+    /// (restart those another app runs), type `command`, or `restart`. Tell
+    /// the person.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_sessions: Option<OpenSessions>,
     /// Tell the person.
