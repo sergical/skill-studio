@@ -4,33 +4,35 @@
 // kept scores for this skill.
 // ============================================================================
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAppStore } from "../../store/appStore";
 import { PageSection } from "../Shell/PageSection";
 import type { EvalScore } from "@skill-studio/lib";
 
+/** Mount with a key of `name` and `path`, so one copy never shows another's scores. */
 interface SkillEvalScoresProps {
   name: string;
   /** Folder of the copy on screen. Scores say if they are for its text. */
   path: string;
+  /** Changes when the skills are read again, such as after Sync. */
+  skillsRevision?: number;
 }
 
 const day = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 
-export function SkillEvalScores({ name, path }: SkillEvalScoresProps) {
+export function SkillEvalScores({ name, path, skillsRevision }: SkillEvalScoresProps) {
   const [scores, setScores] = useState<EvalScore[]>([]);
   const readScores = useAppStore((s) => s.readEvalScores);
+  const asked = useRef(skillsRevision);
   useEffect(() => {
-    let current = true;
-    readScores(name, path).then(
-      (found) => current && setScores(found),
-      // The page works without them, and `skill-studio show` says what is wrong.
-      () => current && setScores([]),
-    );
-    return () => {
-      current = false;
+    asked.current = skillsRevision;
+    const show = (found: EvalScore[]) => {
+      // A read for an older revision can finish last.
+      if (asked.current === skillsRevision) setScores(found);
     };
-  }, [name, path, readScores]);
+    // The page works without them, and `skill-studio show` says what is wrong.
+    readScores(name, path).then(show, () => show([]));
+  }, [name, path, skillsRevision, readScores]);
   if (scores.length === 0) return null;
   return (
     <PageSection title="Eval scores" meta="Average over the test cases, from 0 to 1">
@@ -50,7 +52,7 @@ export function SkillEvalScores({ name, path }: SkillEvalScoresProps) {
               <th className="text-left font-normal wrap-anywhere">
                 {score.model}
                 {!score.same_text && (
-                  <span className="text-text-secondary"> · SKILL.md changed since</span>
+                  <span className="text-text-secondary"> · another version was tested</span>
                 )}
               </th>
               <td className="text-right">{score.with_skill.toFixed(2)}</td>
