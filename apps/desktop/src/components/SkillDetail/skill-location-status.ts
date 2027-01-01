@@ -36,7 +36,7 @@ import type {
   LifecycleTarget,
 } from "@skill-studio/lib";
 import type { TooltipLine } from "../ui/TooltipControl";
-import { skillPluginUpdateTargets } from "../../lib/skill-lifecycle-target";
+import { isRemovableCopy, skillPluginUpdateTargets } from "../../lib/skill-lifecycle-target";
 import type { PluginUpdateTarget } from "../../lib/skill-lifecycle-target";
 
 export type StatusLevel = "error" | "warning" | "off";
@@ -1278,11 +1278,7 @@ export function rowMenu(
         false,
       );
     }
-    if (
-      row.kind === "copy" &&
-      row.deployment?.owner_kind === "copy" &&
-      row.deployment.destination === "universal"
-    ) {
+    if (row.kind === "copy" && row.deployment && isRemovableCopy(row.deployment)) {
       push(
         {
           label: `Remove ${row.harnessLabel} copy…`,

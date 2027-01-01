@@ -165,7 +165,7 @@ describe("lifecycleTargetForSkill", () => {
       expect(preview.staying).toEqual([]);
     });
 
-    it("never offers to remove a per-agent folder, which the backend refuses", () => {
+    it("removes the only copy of a skill that was added for one agent", () => {
       const perAgent = {
         ...globalFolder,
         id: "claude-folder",
@@ -180,9 +180,9 @@ describe("lifecycleTargetForSkill", () => {
         deployments: [perAgent],
       } satisfies Pick<InstalledSkill, "name" | "deployments" | "source_kind">;
 
-      expect(() => lifecycleTargetForSkill(skill, "global")).toThrow("no single Universal folder");
+      expect(lifecycleTargetForSkill(skill, "global")).toEqual({ deployment_id: "claude-folder" });
       expect(skillDeploymentRemovalAvailability(skill, perAgent)).toMatchObject({
-        available: false,
+        available: true,
       });
     });
   });
@@ -958,16 +958,6 @@ describe("removing a skills.sh skill that has other real folders", () => {
       scope,
     );
     expect(preview.staying.map(({ id }) => id)).toEqual(["Cursor-folder"]);
-  });
-
-  it("offers no Remove target for a per-agent Copy alone, or the backend refuses it", () => {
-    const perAgentCopy = realFolder("Claude Code", "/home/u/.claude/skills/x", {
-      owner_kind: "copy",
-      mutability: "mutable",
-    });
-    expect(skillRemovalAvailability(skillOf([perAgentCopy], "manual"), scope).available).toBe(
-      false,
-    );
   });
 
   it("targets the universal Copy when a per-agent Copy sits beside it, or Remove reads as ambiguous", () => {

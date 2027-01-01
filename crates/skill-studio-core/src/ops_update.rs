@@ -747,6 +747,23 @@ pub(crate) fn has_no_shared_copy(rt: &Runtime, skill: &SkillName, scope: &RootSc
 /// a lock file, is never parked, so the check never looks outside the parked
 /// root.
 pub(crate) fn is_parked(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> bool {
+    is_parked_from(rt, skill, scope, crate::identity::RootKind::Universal)
+}
+
+/// [`is_parked`] for a copy from any agent's own folder.
+pub(crate) fn is_parked_from_an_agent(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> bool {
+    rt.ports.catalog.facts.iter().any(|agent| {
+        let kind = crate::identity::RootKind::Harness(agent.id.clone());
+        is_parked_from(rt, skill, scope, kind)
+    })
+}
+
+fn is_parked_from(
+    rt: &Runtime,
+    skill: &SkillName,
+    scope: &RootScope,
+    kind: crate::identity::RootKind,
+) -> bool {
     let mut parts = std::path::Path::new(&skill.0).components();
     if !matches!(parts.next(), Some(std::path::Component::Normal(_))) || parts.next().is_some() {
         return false;
@@ -758,7 +775,10 @@ pub(crate) fn is_parked(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> b
         .lexical
         .join(crate::identity::PARKED_ROOT_RELATIVE);
     let (project_key, legacy_flat) = match scope {
-        RootScope::Global => (None, parked_root.join(&skill.0).join("SKILL.md")),
+        RootScope::Global if kind == crate::identity::RootKind::Universal => {
+            (None, parked_root.join(&skill.0).join("SKILL.md"))
+        }
+        RootScope::Global => (None, PathBuf::new()),
         RootScope::Project(project) => (
             Some(crate::park_layout::project_key(
                 &fs.canonicalize(&project.0)
@@ -769,7 +789,7 @@ pub(crate) fn is_parked(rt: &Runtime, skill: &SkillName, scope: &RootScope) -> b
     };
     let origin = crate::identity::RootRef {
         scope: scope.clone(),
-        kind: crate::identity::RootKind::Universal,
+        kind,
     };
     let slot = crate::park_layout::parked_slot_dir(&parked_root, &origin, project_key.as_deref());
     slot.is_some_and(|slot| fs.symlink_metadata(&slot.join(&skill.0)).is_ok())

@@ -700,7 +700,7 @@ describe("rowMenu", () => {
     }
   });
 
-  it("hides Remove copy on a per-agent copy row, or the menu offers a Remove the backend refuses", () => {
+  it("offers Remove copy on the row of a copy in one agent's own folder", () => {
     const perAgent = realCopyDeployment(
       { agent: "Claude Code", path: "/home/.claude/skills/find-bugs" },
       { owner_kind: "copy", mutability: "mutable" },
@@ -711,7 +711,7 @@ describe("rowMenu", () => {
     const row = group.rows.find((candidate) => candidate.kind === "copy")!;
     const menu = rowMenu(row, group.label);
 
-    expect([...menu.entries, ...menu.danger].map((entry) => entry.label)).not.toContain(
+    expect([...menu.entries, ...menu.danger].map((entry) => entry.label)).toContain(
       "Remove Claude Code copy…",
     );
   });

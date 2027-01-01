@@ -102,6 +102,10 @@ fn apply_modes(deployment: &Deployment) -> Vec<FrontmatterRepairApplyMode> {
         return vec![];
     }
     match deployment.owner_kind {
+        // The one copy skills.sh put in an agent's own folder cannot be forked.
+        LifecycleOwnerKind::SkillsSh if deployment.destination == SkillDestination::PerHarness => {
+            vec![FrontmatterRepairApplyMode::ApplyFix]
+        }
         LifecycleOwnerKind::SkillsSh | LifecycleOwnerKind::Dotagents => {
             if deployment.scope == "global"
                 && deployment.destination == SkillDestination::Universal

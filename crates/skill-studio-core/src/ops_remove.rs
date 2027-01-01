@@ -295,7 +295,7 @@ pub(crate) fn cli_agent_folder_backups(
 
 /// Where the CLI looks for `path`, a folder of its table: it reads `CLAUDE_CONFIG_DIR` and
 /// `GROK_HOME`, but no env var that moves pi's or `OpenCode`'s folder.
-fn cli_folder(
+pub(crate) fn cli_folder(
     normalized: &crate::scope::NormalizedScope,
     scope: &RootScope,
     path: PathBuf,
@@ -703,9 +703,7 @@ struct PreparedRemoval {
 /// this needs an ordered write, not just a call.
 ///
 /// Preconditions: exclusive lease; the deployment must resolve exactly once,
-/// live at the universal root ([`RootKind::Universal`]), hold its own bytes
-/// ([`BackingRelationship::Canonical`]), and have a mutable owner kind
-/// ([`LifecycleOwnerKind::is_mutable`]).
+/// hold its own bytes, and be a copy that `check_removable` accepts.
 pub fn remove(
     rt: &Runtime,
     ctx: &OpContext,
@@ -850,11 +848,25 @@ pub(crate) fn remove_in_session(
     results.into_values().collect()
 }
 
+/// `remove` takes a real folder in a Universal root whose owner allows it, and
+/// a copy that skills.sh or Skill Studio installed in one agent's own folder.
+/// A copy that Split made from a skills.sh skill keeps that skill's owner id:
+/// its lock row speaks for all the split copies, so it stays.
 pub(crate) fn check_removable(deployment: &DeploymentDto) -> Result<(), CoreError> {
+    let installed_for_one_agent = matches!(deployment.root.kind, RootKind::Harness(_))
+        && deployment.backing == BackingRelationship::Independent
+        && match deployment.owner_kind {
+            LifecycleOwnerKind::SkillsSh => true,
+            LifecycleOwnerKind::Copy => deployment.owner_id.is_none(),
+            _ => false,
+        };
+    if installed_for_one_agent {
+        return Ok(());
+    }
     if deployment.root.kind != RootKind::Universal {
         return Err(CoreError::new(
             ErrorCode::Unsupported,
-            "only a universal folder copy can be removed",
+            "Skill Studio removes a copy in the shared folder, or one that it or npx skills installed for one agent; this is neither, so delete the folder yourself",
         )
         .at(&deployment.path));
     }
@@ -979,14 +991,13 @@ fn prepare_removal(
         RootScope::Project(project) => Some(project.0.clone()),
     };
 
-    let universal_root = deployment
-        .path
-        .parent()
-        .ok_or_else(|| {
-            CoreError::new(ErrorCode::Io, "a universal folder copy path has no parent")
-                .at(&deployment.path)
-        })?
-        .to_path_buf();
+    // A copy from an agent's own folder goes to the shared folder's quarantine
+    // too: the sweep looks there, and the agent does not.
+    let universal_root = match (&deployment.root.kind, deployment.path.parent()) {
+        (RootKind::Universal, Some(parent)) => parent.to_path_buf(),
+        _ => crate::ops_install::scope_root(rt, &deployment.root.scope)
+            .join(crate::identity::UNIVERSAL_ROOT_RELATIVE),
+    };
     let quarantine_dir = universal_root.join(crate::doctor::QUARANTINE_DIR_NAME);
 
     let id = rt.ports.ids.next_event_id();
