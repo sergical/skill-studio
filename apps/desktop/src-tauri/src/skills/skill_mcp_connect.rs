@@ -178,11 +178,24 @@ pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
     {
         return Ok(());
     }
-    run(
-        spawner,
-        &commands.add,
-        &format!("{} couldn't add the server.", commands.display_name),
-    )
+    let summary = format!("{} couldn't add the server.", commands.display_name);
+    let added = run(spawner, &commands.add, &summary);
+    if added.is_err() && commands.add.program == "opencode" && opencode_is_v1(spawner, &home) {
+        let mut add = commands.add;
+        add.args.retain(|arg| arg != "--global");
+        return run(spawner, &add, &summary);
+    }
+    added
+}
+
+/// `OpenCode` 1, which `npm i -g opencode-ai` still installs, has no
+/// `--global`: from the home folder its `mcp add` writes the global config.
+/// `OpenCode` 2 without `--global` writes a project config there instead.
+fn opencode_is_v1(spawner: &dyn ProcessSpawner, home: &Path) -> bool {
+    let version = spec("opencode", &["--version"], home, ADD_TIMEOUT_MS);
+    spawner
+        .run(&version, &NeverCancel)
+        .is_ok_and(|output| output.stdout.trim().starts_with("1."))
 }
 
 #[tauri::command]
