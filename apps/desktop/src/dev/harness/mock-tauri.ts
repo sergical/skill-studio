@@ -681,7 +681,11 @@ export function installMockTauri(
 
   /** Mirrors `ops_agent_off::app_only_refusal`: of these folders only the Grok Build app, not its
    * terminal command, reads Codex's. */
-  function appOnlyRefusal(item: InstalledSkill, agent: AgentId): AgentOffRefusal | null {
+  function appOnlyRefusal(
+    item: InstalledSkill,
+    copy: Deployment,
+    agent: AgentId,
+  ): AgentOffRefusal | null {
     const label = deploymentLabelFromAgentId(agent);
     const read = item.deployments.filter((d) => d.scope !== "parked" && readsCopy(item, d, agent));
     const isOnlyInApp =
@@ -691,7 +695,7 @@ export function installMockTauri(
     if (!isOnlyInApp) return null;
     return {
       reason: `${label} loads ${item.name} in the app only, and the app has no setting for one skill.`,
-      off_everywhere: true,
+      off_everywhere: !copy.is_symlink,
     };
   }
 
@@ -1999,9 +2003,9 @@ export function installMockTauri(
           );
           const own = agentSwitch(shared, agent);
           const park = parksOwnCopy(item, shared, agent);
-          if (!park && !(own && readsCopy(item, shared, agent)))
+          const appOnly = appOnlyRefusal(item, shared, agent);
+          if (!park && !appOnly && !(own && readsCopy(item, shared, agent)))
             throw new Error(`${agentDisplayName(agent)} does not read this copy.`);
-          const appOnly = appOnlyRefusal(item, agent);
           const file = park || appOnly ? null : (own?.file ?? null);
           return {
             exceptions: file ? appStillLoads(agent, file) : [],
@@ -2022,7 +2026,7 @@ export function installMockTauri(
             z.string().nullish().parse(payload.projectPath),
           );
           if (!parksOwnCopy(item, shared, agent)) {
-            const refused = appOnlyRefusal(item, agent);
+            const refused = appOnlyRefusal(item, shared, agent);
             if (refused) throw new Error(refused.reason);
             const { event, file } = await setAgentSwitch(item, shared, agent, true);
             return {

@@ -196,21 +196,25 @@ pub fn switch_check(
     off: bool,
 ) -> Result<AgentOffCheck, CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
+    let skill = ops::resolve_skill(&inventory, &req.deployment_id)?;
+    if let Some(why) = off
+        .then(|| app_only_refusal(rt, skill, &req.agent))
+        .flatten()
+    {
+        let parkable = skill
+            .deployments
+            .iter()
+            .any(|copy| copy.id == req.deployment_id && ops::refuse_unparkable(copy).is_ok());
+        return Ok(AgentOffCheck {
+            refusal: Some(refusal(why, parkable)),
+            way: TurnOffWay::Setting,
+            settings_file: None,
+            git_tracked: None,
+            project: None,
+            exceptions: Vec::new(),
+        });
+    }
     if let Some(switch) = switch_in(rt, &inventory, req, off)? {
-        let skill = ops::resolve_skill(&inventory, &req.deployment_id)?;
-        if let Some(why) = off
-            .then(|| app_only_refusal(rt, skill, &req.agent))
-            .flatten()
-        {
-            return Ok(AgentOffCheck {
-                refusal: Some(refusal(why, true)),
-                way: TurnOffWay::Setting,
-                settings_file: None,
-                git_tracked: None,
-                project: None,
-                exceptions: Vec::new(),
-            });
-        }
         let checked = match off.then(|| already_off(rt, &switch)).flatten() {
             Some(why) => Err(why),
             None => switch.check(rt, off).map_err(|error| error.message),
@@ -432,7 +436,7 @@ fn scan_target(
 }
 
 /// The agent's own switch that turns the copy `req` names `off`, or on, if it
-/// has one.
+/// has one. Fails for a skill that only the agent's app loads, off only.
 fn switch_in(
     rt: &Runtime,
     inventory: &Inventory,
@@ -440,6 +444,12 @@ fn switch_in(
     off: bool,
 ) -> Result<Option<Switch>, CoreError> {
     let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
+    if let Some(why) = off
+        .then(|| app_only_refusal(rt, skill, &req.agent))
+        .flatten()
+    {
+        return Err(CoreError::new(ErrorCode::Unsupported, why));
+    }
     if let Some(project) = &req.project_path {
         return Switch::for_home_skill(rt, skill, Some(&req.deployment_id), &req.agent, project)
             .map(Some);
@@ -562,10 +572,7 @@ fn turn_off_for_agent_body(
     ctx.checkpoint()?;
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req, true)? {
-        let skill = ops::resolve_skill(&inventory, &req.deployment_id)?;
-        if let Some(why) =
-            app_only_refusal(rt, skill, &req.agent).or_else(|| already_off(rt, &switch))
-        {
+        if let Some(why) = already_off(rt, &switch) {
             return Err(CoreError::new(ErrorCode::Unsupported, why));
         }
         let (event_id, open_sessions) = switch.set(rt, ctx, true)?.ok_or_else(|| {

@@ -511,9 +511,6 @@ fn plan_turn_off(
         ..Change::default()
     };
     let named = |why: &str| CoreError::new(ErrorCode::Unsupported, format!("{}: {why}", name.0));
-    if let Some(why) = app_only_refusal(rt, skill, agent) {
-        return Err(CoreError::new(ErrorCode::Unsupported, why));
-    }
     let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref())
         .into_iter()
         .filter(|copy| loads_files_of(skill, copy, facts));
@@ -1190,9 +1187,13 @@ fn check_projects(
     targets: &Targets,
     agent: &AgentId,
     req: &AgentWriteRequest,
+    off: bool,
 ) -> Result<(), CoreError> {
     for (name, only) in &targets.items {
         let skill = skill_in(&targets.inventory, name)?;
+        if let Some(why) = off.then(|| app_only_refusal(rt, skill, agent)).flatten() {
+            return Err(CoreError::new(ErrorCode::Unsupported, why));
+        }
         let copies = crate::ops_agent_off::copies_read(rt, skill, agent, only.as_ref());
         // Grok Build has one setting by name. It covers the repo copies too,
         // but a request for only a repo copy must still be refused.
@@ -1285,7 +1286,7 @@ fn turn(
             })
             .collect::<Result<Vec<_>, CoreError>>()?
     } else {
-        check_projects(rt, ctx, &targets, &agent, req)?;
+        check_projects(rt, ctx, &targets, &agent, req, off)?;
         let plan = if off { plan_turn_off } else { plan_turn_on };
         targets
             .items

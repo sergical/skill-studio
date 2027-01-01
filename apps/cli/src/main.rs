@@ -2231,10 +2231,9 @@ fn build_runtime_with_project<T: ops::Outcome + serde::Serialize>(
     build_runtime_with_project_and_history::<T>(scope, operation, json, extra_project, false)
 }
 
-/// Read runtime with a real `SQLite` history opener for previews that need
-/// converted-folder rows (`turn-off --dry-run`). Unlike
-/// [`build_runtime_write`], fixture scope stays allowed: the preview only
-/// opens history read-if-exists and writes nothing.
+/// Read runtime with a real `SQLite` history opener, for `show`. Unlike
+/// [`build_runtime_write`], fixture scope stays allowed: it only opens
+/// history read-if-exists and writes nothing.
 fn build_runtime_history_read<T: ops::Outcome + serde::Serialize>(
     scope: &ScopeArgs,
     operation: Operation,
@@ -4480,13 +4479,10 @@ fn run_turn_off(
     use skill_studio_core::ops_agent_off;
     let operation = Operation::TurnOffForAgent;
     let in_project = project.is_none() && !scope.project_paths().is_empty();
-    // Check needs SQLite history for pending converted-folder links, but
-    // must stay fixture-safe (unlike build_runtime_write). Confirm still
-    // uses the write runtime.
+    // A check writes nothing, so it also works on a fixture. Confirm needs
+    // the write runtime.
     let rt = if mode == TurnOffMode::Check {
-        build_runtime_with_project_and_history::<AgentOffCheck>(
-            scope, operation, json, project, true,
-        )
+        build_runtime_with_project::<AgentOffCheck>(scope, operation, json, project)
     } else {
         build_runtime_write_with_project::<AgentOffOutcome>(scope, operation, json, project)
     };

@@ -895,8 +895,9 @@ export async function splitSkillTargets(
 
 /**
  * Turn the skill off for one agent that reads the copy `target` names: in the
- * agent's own settings, or, when it has no switch there, by a park of its own
- * copy or a split of the shared folder. One Activity event holds the undo.
+ * agent's own settings, or by a park of the one copy it reads when that copy is
+ * in its own folder and its app ignores the setting. One Activity event holds the
+ * undo.
  */
 export async function turnOffForAgent(
   target: LifecycleTarget,
