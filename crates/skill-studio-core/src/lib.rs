@@ -63,6 +63,7 @@ pub mod listing_cost;
 pub mod listing_setting_edit;
 pub mod listing_visibility;
 pub mod lock_file;
+pub mod mcp_server_entry;
 pub mod missing_skill;
 pub mod opencode_config;
 pub mod ops;

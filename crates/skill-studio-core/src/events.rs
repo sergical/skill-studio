@@ -46,6 +46,8 @@ pub enum EventKind {
     InvocationChange,
     /// A client listing setting changed.
     ListingSettingChange,
+    /// An agent's MCP server entry pointed at a new command.
+    McpServerChange,
     /// A skill turned off in one agent's own settings.
     AgentSwitchOff,
     /// A skill turned back on in one agent's own settings.
@@ -88,7 +90,7 @@ pub enum EventKind {
 
 impl EventKind {
     /// Every kind, in declaration order.
-    pub const ALL: [EventKind; 29] = [
+    pub const ALL: [EventKind; 30] = [
         EventKind::Install,
         EventKind::Remove,
         EventKind::Update,
@@ -100,6 +102,7 @@ impl EventKind {
         EventKind::MoveAsideRestore,
         EventKind::InvocationChange,
         EventKind::ListingSettingChange,
+        EventKind::McpServerChange,
         EventKind::AgentSwitchOff,
         EventKind::AgentSwitchOn,
         EventKind::Fork,
@@ -134,6 +137,7 @@ impl EventKind {
             EventKind::MoveAsideRestore => "move_aside_restore",
             EventKind::InvocationChange => "invocation_change",
             EventKind::ListingSettingChange => "listing_setting_change",
+            EventKind::McpServerChange => "mcp_server_change",
             EventKind::AgentSwitchOff => "agent_switch_off",
             EventKind::AgentSwitchOn => "agent_switch_on",
             EventKind::Fork => "fork",

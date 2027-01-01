@@ -326,7 +326,7 @@ export async function getMcpConnections(): Promise<string[]> {
   return callCommand("get_mcp_connections");
 }
 
-/** Runs the agent's own `mcp add` command for the Skill Studio MCP server. */
+/** Adds the Skill Studio MCP server through the agent's own `mcp add`, or changes only the command of an entry that is there. */
 export async function connectMcp(harness: string): Promise<void> {
   await callCommand("connect_mcp", { harness });
 }

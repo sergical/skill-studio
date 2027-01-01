@@ -43,6 +43,7 @@ const EVENT_LABELS = new Map([
   ["move_aside_disable", "Moved aside"],
   ["move_aside_restore", "Moved back"],
   ["listing_setting_change", "Agent setting changed"],
+  ["mcp_server_change", "MCP server command changed"],
   ["invocation_change", "Invocation changed"],
   ["fork", "Forked"],
   ["unlink_harness", "Agent link removed"],

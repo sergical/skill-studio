@@ -32,7 +32,7 @@ function agentSection(setup: AgentSetup): string {
   }
   if (setup.remove) {
     parts.push(
-      `If ${setup.name} already has a \`skill-studio\` entry, remove it first with \`${setup.remove}\`.`,
+      `If ${setup.name} already has a \`skill-studio\` entry, change its command there to keep settings such as \`env\`. To start over, remove it first with \`${setup.remove}\`.`,
     );
   }
   if (setup.configFile) {

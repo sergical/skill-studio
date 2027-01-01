@@ -154,11 +154,9 @@ export function agentDisplayName(id: string): string {
 export const AGENT_SETUP_PROMPT = [
   "Set up Skill Studio for me. Skill Studio finds broken, duplicate and unused agent skills on this Mac and fixes or parks them, with undo. It runs as an MCP server and a CLI.",
   "",
-  `1. Add the Skill Studio MCP server to yourself at user scope. The server name is "${MCP_SERVER_NAME}" and the stdio command is \`${MCP_SERVER_COMMAND_LINE}\`. Run the line for the agent you are.`,
+  `1. Add the Skill Studio MCP server to yourself at user scope. The server name is "${MCP_SERVER_NAME}" and the stdio command is \`${MCP_SERVER_COMMAND_LINE}\`. Run the line for the agent you are. If you already have a server with that name, do not run it: it would drop settings such as env and timeouts. Change only the entry's command and arguments instead.`,
   ...AGENT_SETUPS.filter((setup) => setup.command).map(
-    (setup) =>
-      `   - ${setup.name}: ${setup.command}` +
-      (setup.remove ? ` (if it says the server exists, run ${setup.remove} first)` : ""),
+    (setup) => `   - ${setup.name}: ${setup.command}`,
   ),
   `   For any other agent, follow ${MCP_DOCS_MARKDOWN_URL}.`,
   `2. Check my skills now, without changing anything: run \`${CLI_COMMAND_PREFIX} diagnose\` and give me a short list of the problems it found. It exits with code 1 when it finds problems; that is not a failure.`,
