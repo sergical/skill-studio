@@ -4,7 +4,12 @@
 // duration, action })` call-site shape every caller already uses.
 // ============================================================================
 
+import { createElement } from "react";
+
 import { toast } from "sonner";
+
+import { ToastMessage } from "../components/ui/ToastMessage";
+
 import type { Toast } from "@skill-studio/lib";
 
 /** Long enough to read a message and reach its button. Sonner pauses the time while the pointer
@@ -39,7 +44,7 @@ function showToast(id: string, input: Omit<Toast, "id">): string {
 
   toast[type](title, {
     id,
-    description: message,
+    description: message ? createElement(ToastMessage, { text: message }) : undefined,
     duration,
     // A toast that stays needs a way to go away.
     closeButton: duration === Infinity && !action,

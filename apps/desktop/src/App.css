@@ -426,11 +426,6 @@ details[open] > summary:not([data-own-marker])::before {
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-content] {
   flex-basis: calc(100% - 24px);
 }
-/* A long error scrolls, so the toast stays below the sidebar's places. */
-[data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-description] {
-  max-height: 200px;
-  overflow-y: auto;
-}
 /* The same shape as the app's small outline button. */
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] [data-button] {
   height: 28px;
