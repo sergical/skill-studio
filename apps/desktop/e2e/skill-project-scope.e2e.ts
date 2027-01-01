@@ -43,7 +43,9 @@ test("an edit of a skills.sh skill that is only in a repo is saved", async ({ pa
     window.__harness!.updateSkill("commit", (skill) => ({
       ...skill,
       source_kind: "skills-sh",
-      deployments: skill.deployments.filter((copy) => copy.scope === "project"),
+      deployments: skill.deployments
+        .filter((copy) => copy.scope === "project")
+        .map((copy) => ({ ...copy, owner_kind: "skills-sh" as const })),
     })),
   );
   await openSkillPage(page, "commit");

@@ -34,6 +34,7 @@ import { SkillEvalScores } from "./SkillEvalScores";
 import { SkillVisibility } from "./SkillVisibility";
 import { SkillPropertiesRail } from "./SkillPropertiesRail";
 import { SkillRepairCard } from "./SkillRepairCard";
+import { hasUpstreamOwner } from "./skill-location-status";
 import { saveSkillEditorDraft } from "./skill-editor-save";
 import { useSkillPageActions } from "./skill-page-actions";
 import { repinDeployment, resolveSkillPageDeployment } from "./skill-page-deployment";
@@ -398,6 +399,11 @@ export function SkillPage({
                 }
                 onStartEdit={startEditing}
                 saveLabel={needsForkToSave ? "Fork and save" : "Save"}
+                saveNote={
+                  deployment && !needsForkToSave && hasUpstreamOwner(deployment)
+                    ? "Updating this skill in a terminal replaces your edit."
+                    : undefined
+                }
                 onSave={handleSave}
                 onCancelEdit={() => {
                   setEditorOpenedContent(null);
