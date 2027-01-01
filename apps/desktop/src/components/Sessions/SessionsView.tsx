@@ -122,7 +122,7 @@ function Glossary({ findings }: { findings: Finding[] }) {
       </p>
       <p className="m-0">
         <span className="text-text-primary">Name and path</span>: all that Codex 0.176 and later
-        show of any skill. The model can open the file to read more.
+        show of any skill by default. The model can open the file to read more.
       </p>
       <p className="m-0">
         <span className="text-text-primary">Name only</span>: the model sees only the name. The

@@ -1837,11 +1837,38 @@ impl CodexRecorded {
     /// it has none by design and one more line would have fit the budget the
     /// session had. Only then does a missing plugin mean Codex did not load it.
     fn is_complete(&self, rt: &Runtime, settings: &CodexListingSettings) -> bool {
+        if self.session.described > 0 {
+            return true;
+        }
+        if !self.omits_descriptions || !self.ran_with(rt, settings) {
+            return false;
+        }
         let limit = codex_budget(rt, settings, None, self.window(rt)).limit;
         let costs = || self.lines.iter().map(|line| codex_cost(line, limit));
-        self.session.described > 0
-            || self.omits_descriptions
-                && costs().sum::<u64>() + costs().max().unwrap_or(0) <= codex_limit_value(limit)
+        costs().sum::<u64>() + costs().max().unwrap_or(0) <= codex_limit_value(limit)
+    }
+
+    /// Whether the session started after the last change to the settings. Codex
+    /// does not record a session's budget, so today's tells nothing about an
+    /// older session.
+    fn ran_with(&self, rt: &Runtime, settings: &CodexListingSettings) -> bool {
+        let started = self
+            .session
+            .at
+            .as_deref()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok());
+        let fs = &rt.ports.fs;
+        let unchanged_since_start = |path: &PathBuf| {
+            let Ok(file) = fs.canonicalize(path) else {
+                return true;
+            };
+            let changed = fs.symlink_metadata(&file).ok().and_then(|f| f.modified);
+            matches!((started, changed), (Some(started), Some(changed)) if changed <= started)
+        };
+        std::iter::once(&settings.user_path)
+            .chain(settings.context_window.iter().map(|(_, path)| path))
+            .chain(settings.max_context_tokens.iter().map(|(_, path)| path))
+            .all(unchanged_since_start)
     }
 }
 

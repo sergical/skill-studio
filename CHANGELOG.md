@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed
 
-- Codex 0.176 and later lists every skill by name and path, without its description, and Skill Studio now says so. Lists, budgets, sessions and advice show those skills as "Name and path" instead of shortened or cut. Older Codex versions, and `omit_skill_descriptions = false` in Codex settings, still show descriptions.
+- Codex 0.176 and later lists every skill by name and path by default, without its description, and Skill Studio now says so. Lists, budgets, sessions and advice show those skills as "Name and path" instead of shortened or cut. Older Codex versions, and `omit_skill_descriptions = false` in Codex settings, still show descriptions.
 - Forking a skill and pulling its upstream changes download all of the skill's files in one request instead of one request per file.
 - `skill-studio extras`, `outdated`, `pack list` and `pack show` print the same short JSON as the MCP tools `extras`, `check_updates` and `packs` with `--json`. Add `--detail full` for file paths, versions, copies and install commands. Scripts that read the old fields under `data` should use `--json=full`.
 - Use MCP `check_updates` with `skills: []` for every skill's status or pass a list of names to check just those skills. Both skip pack lookups. The older `outdated` tool requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.

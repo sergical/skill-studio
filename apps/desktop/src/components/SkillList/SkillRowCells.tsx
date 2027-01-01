@@ -66,6 +66,7 @@ function TokensTooltip({ skill }: { skill: InstalledSkill }) {
         </span>
         <span className="text-caption text-text-tertiary">
           name + description, loaded every turn. Codex 0.176 and later loads only the name and path
+          by default
         </span>
       </div>
       <div className="flex flex-col gap-0.5">

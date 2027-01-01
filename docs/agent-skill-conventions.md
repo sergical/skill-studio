@@ -928,7 +928,8 @@ the `### Available skills` block of real sessions:
   with one chosen session instead. Codex prints paths with links resolved.
 - **Plugin load state.** A listing that kept some description, or that has none
   by default and has room for one more line in that session's own budget, left
-  no skill out, so an installed plugin with no skill in it was not loaded ("plugin not
+  no skill out (Codex does not record the budget, so a session from before the
+  last change to `config.toml` is not evidence), so an installed plugin with no skill in it was not loaded ("plugin not
   loaded"; `codex exec` does not load the `openai-primary-runtime` plugins,
   the T3 Code app does, and only the curated-remote `visualize` of two copies
   is loaded). A names-only listing is not evidence: the newest complete

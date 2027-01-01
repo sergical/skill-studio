@@ -169,7 +169,7 @@ export function LearnView() {
             <p className="m-0">
               On every turn, an agent puts each skill’s name and description in its skill list. The
               rest of SKILL.md loads only when the skill runs. Codex 0.176 and later puts in the
-              name and path, without the description.{" "}
+              name and path by default, without the description.{" "}
               {joinNames(BUDGETED_AGENTS.map((row) => row.label))} cap the list with a budget; as it
               fills, descriptions step down:
             </p>

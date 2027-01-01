@@ -8,14 +8,14 @@ A description budget limits how much text an agent includes in the list of skill
 
 Open **Agents** and stay on **What it sees**. Pick an agent and scope. For Claude Code or Codex, open **Every skill** and check the entries:
 
-| State            | What the model's list gets                                        |
-| ---------------- | ----------------------------------------------------------------- |
-| Full description | The complete description.                                         |
-| Shortened        | Part of the description.                                          |
-| Name and path    | Codex 0.176 and later list every skill this way. Nothing was cut. |
-| Name only        | A name without the description.                                   |
-| Not listed       | No entry. The budget ran out.                                     |
-| Hidden           | Excluded by design, for example a parked skill. This is expected. |
+| State            | What the model's list gets                                              |
+| ---------------- | ----------------------------------------------------------------------- |
+| Full description | The complete description.                                               |
+| Shortened        | Part of the description.                                                |
+| Name and path    | How Codex 0.176 and later list every skill by default. Nothing was cut. |
+| Name only        | A name without the description.                                         |
+| Not listed       | No entry. The budget ran out.                                           |
+| Hidden           | Excluded by design, for example a parked skill. This is expected.       |
 
 ## CLI
 

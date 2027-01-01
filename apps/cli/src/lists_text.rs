@@ -560,7 +560,7 @@ fn compared_skill(
 
 fn advice_words(advice: UsageAdvice) -> &'static str {
     match advice {
-        UsageAdvice::MakeVisible => "Show the full description",
+        UsageAdvice::MakeVisible => "Make visible",
         UsageAdvice::TurnOff => "Turn off for one agent",
         UsageAdvice::ManualOnly => "Make manual only",
         UsageAdvice::Park => "Park",

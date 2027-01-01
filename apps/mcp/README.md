@@ -460,7 +460,7 @@ instruction contents.
 
 The read-only `listing` tool returns, for each agent and scope, the state of
 each skill in the model's skill list: `described`, `truncated`,
-`name_and_path` (all that Codex 0.176 and later shows of any skill), `name_only`,
+`name_and_path` (all that Codex 0.176 and later shows of any skill by default), `name_only`,
 `omitted` or `hidden`. Optional `claude_budget_fraction`,
 `claude_context_window_tokens` and `codex_max_context_tokens` predict another
 budget. `claude_transcript` compares with one Claude Code session and
