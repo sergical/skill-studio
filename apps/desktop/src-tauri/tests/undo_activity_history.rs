@@ -1499,6 +1499,57 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     std::fs::remove_file(&agents).unwrap();
     std::fs::rename(&dotfiles, &agents).unwrap();
 
+    // A project's changes come back too, while the app still finds the project.
+    let project = home.join("app");
+    parkable_skill(&project, "gamma");
+    let codex = home.join(".codex/config.toml");
+    std::fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    let known = format!("[projects.{project:?}]\ntrust_level = \"trusted\"\n");
+    std::fs::write(&codex, &known).unwrap();
+    let project_rt = build_runtime_for_projects_at(
+        &home,
+        &skill_studio_host::default_data_root(&home),
+        Vec::new(),
+        std::slice::from_ref(&project),
+    )
+    .unwrap();
+    let header = project.join(UNIVERSAL_ROOT_RELATIVE).join("gamma/SKILL.md");
+    let before = std::fs::read(&header).unwrap();
+    let edit = invocation(
+        &project_rt,
+        &ctx(),
+        &InvocationRequest {
+            skill: Some(SkillName("gamma".into())),
+            policy: Some(InvocationPolicy::UserOnly),
+            deployment_id: None,
+        },
+    )
+    .unwrap();
+    let edited = std::fs::read(&header).unwrap();
+    let undo = restore(&edit.event_ids[0].0);
+    assert_eq!(std::fs::read(&header).unwrap(), before);
+    restore(&undo);
+    assert_eq!(std::fs::read(&header).unwrap(), edited);
+    let parked = skill_studio_core::ops::park(
+        &project_rt,
+        &ctx(),
+        &skill_studio_core::dto::ParkRequest {
+            deployment_id: resolve_universal_deployment_id(&project_rt, "gamma"),
+        },
+    )
+    .unwrap();
+    let park = parked.event_id.unwrap().0;
+    std::fs::remove_file(&codex).unwrap();
+    assert!(!try_apply(&park));
+    std::fs::write(&codex, &known).unwrap();
+    apply(&park);
+    assert_eq!(std::fs::read(&header).unwrap(), edited);
+    assert!(project
+        .join(CLAUDE_ROOT_RELATIVE)
+        .join("gamma/SKILL.md")
+        .is_file());
+    std::fs::remove_file(&codex).unwrap();
+
     // Undo of a first listing limit removes the file. Redo must recreate
     // it with the same private permissions as the settings editor.
     let settings = home.join(".claude/settings.json");

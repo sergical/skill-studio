@@ -901,9 +901,10 @@ fn previous_binding(rt: &Runtime, row: &EventRecord, agent: &AgentId, file: &Pat
         return false;
     };
     let fs = rt.ports.fs.as_ref();
-    if row.scope.as_deref() != Some("global")
-        || row.project_path.is_some()
-        || row.inverse.is_some()
+    let Some(owner) = crate::ops::previous_history::recorded_scope(rt, row) else {
+        return false;
+    };
+    if row.inverse.is_some()
         || row.backup_dir.is_some()
         || !row.payload["plugin"].is_null()
         || harness_switch::settings_file(agent)
@@ -914,22 +915,22 @@ fn previous_binding(rt: &Runtime, row: &EventRecord, agent: &AgentId, file: &Pat
         return false;
     }
     let roots = crate::ops::skills_folders(rt);
-    let global = |scope: &RootScope, kind: &RootKind| {
-        *scope == RootScope::Global
+    let owned = |scope: &RootScope, kind: &RootKind| {
+        *scope == owner
             && matches!(
                 kind,
                 RootKind::Universal | RootKind::Harness(_) | RootKind::Legacy(_)
             )
     };
     roots.iter().any(|(scope, kind, root)| {
-        global(scope, kind) && crate::ops::previous_history::in_original_root(rt, dir, root, row.ts)
+        owned(scope, kind) && crate::ops::previous_history::in_original_root(rt, dir, root, row.ts)
     }) && fs.canonicalize(md).is_ok_and(|path| path == md)
         && fs
             .symlink_metadata(md)
             .is_ok_and(|f| f.kind == FileKind::File)
         && !crate::ops::plugin_owns_path(rt, dir)
         && roots.iter().any(|(scope, kind, root)| {
-            global(scope, kind)
+            owned(scope, kind)
                 && root_visible_to(kind, facts)
                 && fs
                     .canonicalize(&root.join(&row.skill.0))

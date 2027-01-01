@@ -252,8 +252,13 @@ change time when the link is made, and no program can set it back. A link made
 or replaced after the change could lead to another copy, so older changes
 through it stay read-only.
 
+A manual or automatic change, a Park or Unpark, a Split and one agent's own
+setting can belong to a project. The record names the project, and the app
+must still find it: a project that moved or is no longer known has no folders
+to check the record against, so its changes stay read-only.
+
 An invocation change can name the skill file, its Codex policy or both.
-The saved deployment ID must match a known global copy, even in older
+The saved deployment ID must match a known copy, even in older global
 records that have no separate scope field. Undo and Redo check every
 recorded file and its backup before writing any of them. On retry each
 file must match either the recorded change or the bytes already restored.
@@ -287,7 +292,7 @@ stops maintaining that folder first. The original history removes its
 folder settings and finishes Undo together. Retry verifies both names
 against the recorded attempt. To reverse this Undo, run Convert again.
 
-An ordinary global Park or Unpark records the opposite move in the same
+An ordinary Park or Unpark records the opposite move in the same
 history. It moves the live copy with its edits. The original folder,
 parked slot, origin note and agent links must agree with the move.
 A later completed move in either history spends the older action even if
@@ -303,7 +308,7 @@ folder and every agent copy it replaced. A folder that became a link stays
 read-only in both directions because Redo cannot restore a link from a
 folder backup.
 
-An ordinary global Split can return the shared folder and its original links
+An ordinary Split can return the shared folder and its original links
 while each registered copy still matches the split. Undo moves the copies
 whole into quarantine before recreating the links. Redo uses the copies
 saved by Undo and checks the literal targets before removing any links.
@@ -329,7 +334,7 @@ Older removals saved only the global lock entry. Restore expects its slot
 to be empty and records the row for Redo. Undo of an Add and Redo of a
 removal move each folder whole into the usual quarantine so an interruption
 cannot leave half a folder.
-A fresh installer run, a project selection, fork ownership or unverified config files need
+A fresh installer run, a project add, update or removal, fork ownership or unverified config files need
 information the old history cannot verify, so those rows stay read-only.
 
 The app resolves the event ID itself, locks both history folders in host order,

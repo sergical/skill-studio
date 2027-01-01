@@ -210,7 +210,19 @@ pub fn activity_at(
         limit: u32::try_from(limit).unwrap_or(u32::MAX),
         after: None,
     };
-    let full = std::cell::OnceCell::new();
+    // Finding every project is slow, so only a row that needs them pays for it.
+    let full = std::cell::OnceCell::<Result<Runtime, String>>::new();
+    let core = || {
+        full.get_or_init(|| {
+            super::core_runtime::build_runtime_write_at_with_search_dirs(
+                home,
+                data_root,
+                Vec::new(),
+            )
+        })
+        .as_ref()
+        .ok()
+    };
     let mut events = Vec::new();
     if let Some(store) = store.as_deref() {
         let rows = store.list(&filter).map_err(|e| e.message)?;
@@ -225,11 +237,10 @@ pub fn activity_at(
             (
                 row.ts,
                 project_event(
-                    &full,
+                    &core,
                     store,
                     rt.ports.fs.as_ref(),
                     &rt.scope,
-                    data_root,
                     app_data,
                     (row, capability),
                 ),
@@ -247,8 +258,9 @@ pub fn activity_at(
             filter.skill.as_ref(),
             filter.limit,
             |previous, row| {
+                let project = row.project_path.as_ref().and_then(|_| core());
                 let reason = skill_studio_core::ops::previous_history_refusal(
-                    &rt,
+                    project.unwrap_or(&rt),
                     folder,
                     &mut history,
                     previous,
@@ -283,27 +295,14 @@ pub fn activity_at(
     })
 }
 
-fn project_event(
-    full: &std::cell::OnceCell<Result<Runtime, String>>,
+fn project_event<'a>(
+    core: &dyn Fn() -> Option<&'a Runtime>,
     store: &dyn HistoryStore,
     fs: &dyn skill_studio_core::ports::ScopeFs,
     scope: &skill_studio_core::scope::NormalizedScope,
-    data_root: &Path,
     app_data: &Path,
     (row, capability): (EventRecord, RestoreCapability),
 ) -> SkillEventDto {
-    let home = scope.home.lexical.as_path();
-    let core = || {
-        full.get_or_init(|| {
-            super::core_runtime::build_runtime_write_at_with_search_dirs(
-                home,
-                data_root,
-                Vec::new(),
-            )
-        })
-        .as_ref()
-        .ok()
-    };
     let restorable = capability == RestoreCapability::Yes && !is_agent_config_event(store, &row);
     let force_restorable = restorable
         && !matches!(
