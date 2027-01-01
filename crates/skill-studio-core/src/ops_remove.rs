@@ -961,7 +961,7 @@ fn prepare_removal(
     // Undo recreates each saved link through `recreate_link`'s confinement; a link whose
     // target it would refuse must not be deleted first.
     if let Some((link, _)) = link_targets.iter().find(|(link, target)| {
-        let resolved = crate::fsops::join_lexical(link.parent().unwrap_or(link), target);
+        let resolved = crate::ops::link_destination(fs, link, target);
         crate::ports::confine(&rt.scope, fs, &resolved).is_err()
     }) {
         return Err(CoreError::new(

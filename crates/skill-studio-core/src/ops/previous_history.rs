@@ -165,12 +165,12 @@ pub(super) fn original_parent(rt: &Runtime, path: &Path, since: DateTime<Utc>) -
     })
 }
 
-// Whether a link in `dir` with this text leads to the skill at `place`. The text can name
+// Whether this text in `link` leads to the skill at `place`. The text can name
 // the real folder behind a linked `~/.agents`. The skill itself may be gone for now.
-fn leads_to(fs: &dyn crate::ports::ScopeFs, dir: &Path, text: &Path, place: &Path) -> bool {
-    let named = dir.join(text);
+fn leads_to(fs: &dyn crate::ports::ScopeFs, link: &Path, text: &Path, place: &Path) -> bool {
+    let named = super::link_destination(fs, link, text);
     let real_parent = |path: &Path| fs.canonicalize(path.parent()?).ok();
-    crate::fsops::join_lexical(dir, text) == place
+    named == place
         || (named.file_name() == place.file_name()
             && real_parent(&named).is_some_and(|real| real_parent(place) == Some(real)))
 }
@@ -439,7 +439,7 @@ pub(super) fn split_restore(
                     && root == parent
                     && matches!(kind, RootKind::Harness(_) | RootKind::Legacy(_))
             })
-            || !leads_to(fs, parent, target, &shared)
+            || !leads_to(fs, link, target, &shared)
         {
             return None;
         }
@@ -665,10 +665,10 @@ fn folder_inverse(
         || count("links") != Some(links.len())
         || count("remove_links") != Some(remove.len())
         || count("secondary_post") != Some(copies.len())
-        || links.iter().chain(&remove).any(|(link, to)| {
-            link.parent()
-                .is_none_or(|dir| !leads_to(fs, dir, to, &path))
-        })
+        || links
+            .iter()
+            .chain(&remove)
+            .any(|(link, to)| !leads_to(fs, link, to, &path))
         || copies.iter().any(|(_, fingerprint)| {
             if post.is_some() {
                 Fingerprint::parse(fingerprint).is_err()
@@ -1380,9 +1380,6 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         let Some(path) = link.as_str().map(Path::new) else {
             return false;
         };
-        let Some(parent) = path.parent() else {
-            return false;
-        };
         if path == active
             || !recorded.insert(path)
             || !original_parent(rt, path, row.ts)
@@ -1406,7 +1403,7 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
             }
             fs.read_link(path).ok()
         };
-        if target.is_none_or(|t| !leads_to(fs, parent, &t, active)) {
+        if target.is_none_or(|t| !leads_to(fs, path, &t, active)) {
             return false;
         }
     }

@@ -6668,10 +6668,19 @@ fn apply_backup_content(
     }
 }
 
+/// Where a link at `link_path` with this text leads. The system reads a
+/// relative text from the real folder that holds the link, which differs when
+/// `~/.claude` is itself a link into a dotfiles folder.
+pub(crate) fn link_destination(fs: &dyn ScopeFs, link_path: &Path, text: &Path) -> PathBuf {
+    let dir = link_path.parent().unwrap_or(link_path);
+    let real = fs.canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    crate::fsops::join_lexical(&real, text)
+}
+
 /// Puts back a link an op took down, with the target text `read_link`
 /// returned before it did. A relative target stays relative, so a link the
 /// skills CLI wrote keeps working when the user moves the home. The target
-/// is confined as resolved from `link_path`'s parent.
+/// is confined where [`link_destination`] says it leads.
 pub(crate) fn recreate_link(
     rt: &Runtime,
     guard: &ExclusiveGuard,
@@ -6679,8 +6688,7 @@ pub(crate) fn recreate_link(
     recorded_target: &Path,
 ) -> Result<(), CoreError> {
     let fs = rt.ports.fs.as_ref();
-    let resolved_target =
-        crate::fsops::join_lexical(link_path.parent().unwrap_or(link_path), recorded_target);
+    let resolved_target = link_destination(fs, link_path, recorded_target);
     let scoped_link = crate::ports::confine(&rt.scope, fs, link_path)?;
     let scoped_target = crate::ports::confine(&rt.scope, fs, &resolved_target)?;
     if recorded_target.is_relative() {
@@ -8359,12 +8367,22 @@ fn restore_event_body(
     // The mirror of an earlier restore, in the order that restore's own
     // steps ran backwards: its links come down, its removed copies come
     // back (possibly where a link was), then its removed Codex rows.
-    for (link, target) in &links_to_remove {
-        if older_folder && !crate::fsops::link_text_unchanged(fs, link, target).unwrap_or(false) {
-            unrestored.push(link.clone());
-            continue;
-        }
+    for (link, text) in &links_to_remove {
         match crate::ports::confine(&rt.scope, fs, link) {
+            // The check opens each folder without following links, so it
+            // gets the real place of a link behind a linked `~/.claude`.
+            Ok(scoped)
+                if older_folder
+                    && !(previous_history::original_parent(rt, link, target.ts)
+                        && crate::fsops::link_text_unchanged(
+                            fs,
+                            &scoped.root().join(scoped.in_root()),
+                            text,
+                        )
+                        .unwrap_or(false)) =>
+            {
+                unrestored.push(link.clone());
+            }
             Ok(scoped) => {
                 if let Err(error) = fs.remove_file(&session.guard, &scoped) {
                     copy_errors.push(format!("could not remove {}: {error}", link.display()));
