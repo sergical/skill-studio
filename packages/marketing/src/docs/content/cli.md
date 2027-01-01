@@ -67,7 +67,7 @@ npx skill-studio@latest usage --days 7
 ## Fix a skill
 
 ```sh
-npx skill-studio@latest fix --skill my-skill
+npx skill-studio@latest fix my-skill
 ```
 
 The CLI repairs what it can. If it cannot fix a problem, it prints the path to the file, so you can fix it yourself.
@@ -115,7 +115,7 @@ npx skill-studio@latest turn-on my-skill --agent codex
 
 For Codex, Claude Code and OpenCode this changes one line in that agent's settings. For Claude Code and OpenCode it applies in every project.
 
-For other agents, add `--check` to see what would happen, then `--confirm`. This splits a shared skill into one copy for each agent, then parks the copy of the agent you name. After this, `npx skills update` does not update these copies.
+For other agents, add `--dry-run` to see what would happen, then `--confirm`. This splits a shared skill into one copy for each agent, then parks the copy of the agent you name. After this, `npx skills update` does not update these copies.
 
 ## Undo
 

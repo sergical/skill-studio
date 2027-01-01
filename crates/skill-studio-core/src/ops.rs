@@ -6835,6 +6835,14 @@ pub fn restore_event_and_batch(
     })
 }
 
+/// The changes that [`restore_event_and_batch`] would reverse for
+/// `event_id`, oldest first; empty when it is no part of a batch or all of
+/// the batch is already undone.
+pub fn undo_group(rt: &Runtime, event_id: &EventId) -> Result<Vec<EventId>, CoreError> {
+    let rows = batch_rows(rt, event_id)?.unwrap_or_default();
+    Ok(rows.into_iter().rev().map(|row| row.id).collect())
+}
+
 /// The body of one `restore_event`, inside the caller's operation.
 fn restore_one(
     rt: &Runtime,

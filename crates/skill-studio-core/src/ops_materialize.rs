@@ -641,7 +641,7 @@ pub fn reconcile(rt: &Runtime, ctx: &OpContext) -> Result<(), CoreError> {
 }
 
 /// Pending reconcile link changes for `skill` under `shared_canonical`,
-/// without writing. Turn-off `--check` folds these into its reader list so
+/// without writing. Turn-off `--dry-run` folds these into its reader list so
 /// the preview matches confirm.
 pub(crate) struct PendingLinkAdjustments {
     pub add: Vec<AgentId>,
@@ -690,7 +690,7 @@ pub(crate) fn pending_link_adjustments(
         };
         // Only count pending Adds/Removes when confirm could write the
         // folder. A read-only converted folder must not invent or drop
-        // readers that make --check disagree with --confirm.
+        // readers that make --dry-run disagree with --confirm.
         let can_write = fs.check_dir_write_access(&record.root).is_ok();
         for (name, change) in &plan {
             if name != skill {

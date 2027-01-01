@@ -24,7 +24,7 @@ npx -y skill-studio@latest turn-on example-review --agent codex
 For an agent without a setting for this, such as Grok Build Desktop, check before you confirm the split. Desktop still uses the `cursor` agent ID.
 
 ```sh
-npx -y skill-studio@latest turn-off example-review --agent cursor --check
+npx -y skill-studio@latest turn-off example-review --agent cursor --dry-run
 npx -y skill-studio@latest turn-off example-review --agent cursor --confirm
 ```
 

@@ -23,9 +23,8 @@ fn invocation_set_refuses_external_sidecar_instead_of_writing_outside_scope() {
     std::fs::remove_file(&sidecar).unwrap();
     std::os::unix::fs::symlink(outside.path().join("openai.yaml"), &sidecar).unwrap();
     let result = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
-    assert_eq!(result["status"], "error", "{result}");
     assert!(
-        result["errors"][0]["message"]
+        result["error"]["message"]
             .as_str()
             .unwrap()
             .contains("symlink"),
@@ -54,10 +53,12 @@ fn a_linked_agents_folder_takes_a_change_and_its_undo() {
     std::os::unix::fs::symlink(&real, &link).unwrap();
 
     let changed = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
-    assert_eq!(changed["status"], "ok", "{changed}");
+    assert!(changed["undo"].is_string(), "{changed}");
+    assert!(changed["failed"].is_null(), "{changed}");
     assert_ne!(std::fs::read_to_string(&file).unwrap(), MD);
     let undone = headless::cli(home.path(), &["undo"]);
-    assert_eq!(undone["status"], "ok", "{undone}");
+    assert!(undone["undo"].is_string(), "{undone}");
+    assert!(undone["failed"].is_null(), "{undone}");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), MD);
     assert_eq!(std::fs::read_link(&link).unwrap(), real);
 }
@@ -71,7 +72,7 @@ fn a_journal_folder_linked_outside_the_home_takes_no_write() {
     std::os::unix::fs::symlink(outside.path(), agents.join("skill-studio-journal")).unwrap();
 
     let result = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
-    assert_eq!(result["status"], "error", "{result}");
+    assert!(result["error"]["code"].is_string(), "{result}");
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     let skill = home.path().join(".claude/skills/gamma/SKILL.md");
     assert_eq!(std::fs::read_to_string(skill).unwrap(), MD);

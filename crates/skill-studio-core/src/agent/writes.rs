@@ -166,6 +166,9 @@ pub struct WriteAnswer {
     /// It is not part of the answer.
     #[serde(skip)]
     pub(crate) did_change: bool,
+    /// `left` had rows before the size limit cut them. Not part of the answer.
+    #[serde(skip)]
+    pub(crate) problems_left: bool,
 }
 
 impl Outcome for WriteAnswer {
@@ -178,6 +181,16 @@ impl AnswerPayload for WriteAnswer {
     fn mark_partial(&mut self, note: String) {
         self.partial = true;
         self.notes.push(note);
+    }
+
+    // `finish` turns a call where nothing worked into an error, so an answer
+    // with a failed item did a part of its work.
+    fn exit_status(&self) -> i32 {
+        if self.failed.is_some() {
+            ErrorCode::Incomplete.exit_status()
+        } else {
+            i32::from(self.problems_left)
+        }
     }
 }
 
@@ -350,8 +363,13 @@ impl WriteAnswer {
     ) -> Result<Self, CoreError> {
         // Collect folder warnings before turning a total failure into an
         // error, so MCP and desktop still see them on the failed response.
-        let answer = self.with_reconcile_warnings(ctx);
-        if answer.changed.is_empty() && ids.is_empty() {
+        let mut answer = self.with_reconcile_warnings(ctx);
+        answer.problems_left = !answer.left.is_empty();
+        let nothing_worked = answer.changed.is_empty()
+            && ids.is_empty()
+            && answer.unchanged.is_empty()
+            && answer.up_to_date.is_none();
+        if nothing_worked {
             if let Some(failed) = &answer.failed {
                 let mut error =
                     CoreError::new(failed.code, format!("{}: {}", failed.skill, failed.message));
@@ -1047,6 +1065,10 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     let mut redo = Vec::new();
     let mut batch = ops_undo_move::move_batch(rows.iter().map(|(row, _)| row));
     let mut remaining = rows.iter().rev();
+    // As in `ops::restore_event_and_batch`: the next undo reverses all of them.
+    if rows.len() > 1 {
+        ctx.set_batch(Some(rt.ports.ids.next_event_id()));
+    }
     while let Some((row, how)) = remaining.next() {
         match reverse_one(rt, ctx, row, how, req.force, &projects, batch.as_mut()) {
             Ok(Reversed::Changed(change, event, switched)) => {
@@ -1083,6 +1105,7 @@ pub fn undo(rt: &Runtime, ctx: &OpContext, req: &UndoRequest) -> Result<WriteAns
     if let Some(batch) = batch {
         batch.finish(rt, ctx, !redo.is_empty());
     }
+    ctx.set_batch(None);
     let kept = redoable(rt, &redo)?;
     if kept.len() < redo.len() {
         answer.notes.push(NO_REDO_NOTE.to_owned());

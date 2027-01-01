@@ -88,8 +88,11 @@ def same_name(a, b):
 
 
 def event_ids(answer):
-    """Every change a command recorded, wherever its answer names it."""
+    """Every change a command recorded, wherever its answer names it. The
+    `undo` of a compact answer names all of them at once."""
     if isinstance(answer, dict):
+        if isinstance(answer.get("undo"), str):
+            return {answer["undo"]}
         found = {answer["event_id"]} if isinstance(answer.get("event_id"), str) else set()
         return found.union(*(event_ids(value) for value in answer.values()))
     if isinstance(answer, list):
@@ -130,6 +133,9 @@ class Sequence:
             answer = json.loads(done.stdout)
         except json.JSONDecodeError:
             answer = {"status": "no JSON", "errors": [done.stdout[-300:], done.stderr[-300:]]}
+        if "status" not in answer:  # a compact answer: `failed` stopped halfway
+            error = answer.get("error") or answer.get("failed")
+            answer |= {"status": "error" if error else "ok", "errors": [error] if error else []}
         self.log.append(f"skill-studio {' '.join(args)}  -> {answer.get('status')}"
                         f" {json.dumps(answer.get('errors'))[:200] if answer.get('status') != 'ok' else ''}")
         if self.verbose:

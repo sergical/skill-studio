@@ -835,7 +835,7 @@ fn a_feature_is_counted_once_without_the_name_of_its_skill() {
     let features = || sink.counts("skill_studio.usage.feature_used", ["feature", "caller"]);
     let row = |feature: &str| [feature, "claude-code"].map(str::to_owned);
 
-    let check = ["turn-off", "private-name", "--agent", "codex", "--check"];
+    let check = ["turn-off", "private-name", "--agent", "codex", "--dry-run"];
     let untrusted = [
         "add",
         "acme/tools",

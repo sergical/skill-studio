@@ -224,7 +224,7 @@ def targets(truth: dict) -> dict:
 def cli(binary: Path, home: Path, args: list[str]) -> dict:
     env = {**os.environ, "SKILL_STUDIO_TELEMETRY": "0", "CODEX_HOME": str(home / ".codex"),
            "XDG_DATA_HOME": str(home / ".local/share"), "XDG_CONFIG_HOME": str(home / ".config")}
-    done = subprocess.run([str(binary), *args, "--home", str(home), "--json"], capture_output=True, text=True,
+    done = subprocess.run([str(binary), *args, "--home", str(home), "--json=full"], capture_output=True, text=True,
                           env=env, timeout=300, check=False)
     out = json.loads(done.stdout)
     if out.get("status") != "ok":
@@ -359,9 +359,9 @@ def score(job: str, truth: dict, home: Path, answer: dict | None) -> dict:
 # What the agent did: calls, wrong calls, tool-result bytes
 # ----------------------------------------------------------------------------
 
-# CLI subcommands that change files. `turn-off` and `invocation` change files
-# only with --confirm or a policy flag.
-CLI_WRITES = {"park", "unpark", "remove", "restore", "split", "fix", "add", "update", "pack", "review", "recovery"}
+# CLI subcommands that change files. `invocation` changes files only with a
+# policy flag, and `--dry-run` never does.
+CLI_WRITES = {"park", "unpark", "turn-off", "turn-on", "undo", "remove", "restore", "split", "fix", "add", "update", "pack", "review", "recovery"}
 TARGET_KEYS = ("skill", "skills", "name", "names", "deployment_id", "deployment_ids", "event_id", "id")
 def call_targets(arguments: dict) -> set[str]:
     out = set()
@@ -392,8 +392,8 @@ def cli_call(argv: list[str]) -> tuple[str, set[str], bool]:
         if not word.startswith("-"):
             found.add(word)
         i += 1
-    writes = sub in CLI_WRITES or (sub == "turn-off" and "--confirm" in rest) or (
-        sub == "invocation" and any(w in rest for w in ("--manual", "--auto", "--policy")))
+    writes = "--dry-run" not in rest and (sub in CLI_WRITES or (
+        sub == "invocation" and any(w in rest for w in ("--manual", "--auto", "--policy"))))
     return (sub, found, writes)
 
 

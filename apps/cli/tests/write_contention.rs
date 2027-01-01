@@ -9,12 +9,17 @@ use std::path::Path;
 use std::time::Duration;
 
 fn run(home: &Path, args: &[&str]) -> (i32, Value) {
+    let json = if args[0] == "split" {
+        "--json=full"
+    } else {
+        "--json"
+    };
     let output = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home)
         .args(args)
         .args([
             "--home",
             home.to_str().unwrap(),
-            "--json",
+            json,
             "--write-timeout-ms",
             "100",
             "--read-timeout-ms",
@@ -77,7 +82,7 @@ fn copy_and_undo_refuse_another_process_lease_then_succeed_after_release() {
         .unwrap();
     let (status, busy) = run(&home, &["undo"]);
     assert_eq!(status, 3, "{busy}");
-    assert_eq!(busy["errors"][0]["code"], "scope_busy");
+    assert_eq!(busy["error"]["code"], "scope_busy");
     assert!(!source.exists());
     assert_eq!(
         std::fs::read_to_string(copy.join("SKILL.md")).unwrap(),

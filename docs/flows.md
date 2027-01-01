@@ -8,12 +8,12 @@ adds no test.
 The CLI and MCP columns name shared core calls. Gap rows are known missing
 adapters or desktop integrations, not claims of feature parity. The flow_parity
 integration test fails when a supported flow has no named CLI and MCP
-scenario, or when a Gap row still lists a command. Those tests check result
-envelopes and file effects.
+scenario, or when a Gap row still lists a command. Those tests check answers
+and file effects.
 Coverage test names below are in apps/cli/tests/flow_parity.rs. Agent ids use opencode;
 open-code remains an accepted input alias for compatibility.
 
-For a global skill in one repo, preview with `turn-off --project-path <repo> --check`.
+For a global skill in one repo, preview with `turn-off --project-path <repo> --dry-run`.
 Use `--confirm` when Git tracks the settings file or cannot tell. MCP takes
 `confirm_shared` for that case. Repeat `project_path` on MCP Undo and Redo.
 

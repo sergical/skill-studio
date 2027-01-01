@@ -902,7 +902,7 @@ fn cli_restores_a_desktop_repair_whose_backup_still_lives_in_app_data() {
             .env("XDG_DATA_HOME", &data)
             .env("SKILL_STUDIO_TELEMETRY", "0")
             .current_dir(&home)
-            .args(["restore", "--event-id", id, "--json"])
+            .args(["restore", "--event-id", id, "--json=full"])
             .output()
             .unwrap();
         assert!(
@@ -966,7 +966,7 @@ fn cli_undoes_a_link_removal_the_desktop_wrote() {
         .env("XDG_DATA_HOME", &data)
         .env("SKILL_STUDIO_TELEMETRY", "0")
         .current_dir(&home)
-        .args(["restore", "--event-id", &event_id, "--json"])
+        .args(["restore", "--event-id", &event_id, "--json=full"])
         .output()
         .unwrap();
     assert!(
@@ -1002,7 +1002,7 @@ fn cli_undoes_a_conversion_and_turn_off_the_desktop_wrote() {
             .env("XDG_DATA_HOME", &data)
             .env("SKILL_STUDIO_TELEMETRY", "0")
             .current_dir(&home)
-            .args(["restore", "--event-id", id, "--json"])
+            .args(["restore", "--event-id", id, "--json=full"])
             .output()
             .unwrap();
         assert!(
@@ -1049,7 +1049,7 @@ fn cli_undoes_an_independent_copy_the_desktop_wrote() {
         .env("XDG_DATA_HOME", &data)
         .env("SKILL_STUDIO_TELEMETRY", "0")
         .current_dir(&home)
-        .args(["restore", "--event-id", &event_id, "--json"])
+        .args(["restore", "--event-id", &event_id, "--json=full"])
         .output()
         .unwrap();
     assert!(

@@ -62,7 +62,9 @@ impl Fixture {
         dir
     }
     fn call(&self, args: &[&str], tool: &str, operation: &str, input: &Value) -> Value {
-        let result = self.raw(args, tool, operation, input);
+        Self::done(self.raw(args, tool, operation, input), operation)
+    }
+    fn done(result: Value, operation: &str) -> Value {
         assert!(
             matches!(result["status"].as_str(), Some("ok" | "issues_found")),
             "{operation}: {result}"
@@ -72,18 +74,21 @@ impl Fixture {
         assert!(!result["data"].is_null(), "{result}");
         result
     }
-    /// A write that answers in schema 2 over MCP: the CLI's envelope, or
-    /// the MCP answer, each checked to have succeeded.
+    /// A write that answers in schema 2 over MCP, checked to have succeeded.
+    /// A CLI command that has no such answer yet prints its envelope.
     fn write(&self, args: &[&str], tool: &str, operation: &str, input: &Value) -> Value {
-        match self.surface {
-            Surface::Cli => self.call(args, tool, operation, input),
-            Surface::Mcp => {
-                let answer = self.raw(args, tool, operation, input);
-                assert!(answer.get("error").is_none(), "{tool}: {answer}");
-                assert!(answer.get("failed").is_none(), "{tool}: {answer}");
-                answer
-            }
+        let answer = self.raw(args, tool, operation, input);
+        if answer.get("operation").is_some() {
+            return Self::done(answer, operation);
         }
+        assert!(answer.get("error").is_none(), "{tool}: {answer}");
+        assert!(answer.get("failed").is_none(), "{tool}: {answer}");
+        answer
+    }
+    /// Undoes every change of an answer.
+    fn undo(&self, answer: &Value) -> Value {
+        let handle = answer["undo"].as_str().unwrap();
+        self.write(&["undo", handle], "undo", "undo", &json!({"handle":handle}))
     }
     fn raw(&self, args: &[&str], tool: &str, operation: &str, input: &Value) -> Value {
         let env = [("PATH".to_string(), "/usr/bin:/bin".to_string())];
@@ -97,6 +102,11 @@ impl Fixture {
         input: &Value,
         env: &[(String, String)],
     ) -> Value {
+        // The developer tool `restore_event` answers with the envelope.
+        let args: &[&str] = &match tool {
+            "restore_event" => [args, &["--json=full"]].concat(),
+            _ => args.to_vec(),
+        };
         match self.surface {
             Surface::Cli if operation == "scan" => headless::cli(self.home.path(), args),
             Surface::Cli => headless::cli_with_env(self.home.path(), args, env),
@@ -2535,23 +2545,13 @@ esac
             let first = f.write(&args, "park", "park", &input);
             let before = f.events();
             let retry = f.write(&args, "park", "park", &input);
-            match f.surface {
-                Surface::Cli => {
-                    assert_eq!(retry["data"]["already_parked"], true, "{retry}");
-                    assert!(retry["event_id"].is_null(), "{retry}");
-                    assert_eq!(retry["data"]["parked_path"], first["data"]["parked_path"]);
-                    assert!(retry["data"].get("warnings").is_none(), "{retry}");
-                }
-                Surface::Mcp => {
-                    assert_eq!(first["changed"][0]["to"], "parked", "{first}");
-                    assert_eq!(
-                        retry["unchanged"],
-                        json!([{"skill":"gamma","why":"already parked"}]),
-                        "{retry}"
-                    );
-                    assert!(retry.get("undo").is_none(), "{retry}");
-                }
-            }
+            assert_eq!(first["changed"][0]["to"], "parked", "{first}");
+            assert_eq!(
+                retry["unchanged"],
+                json!([{"skill":"gamma","why":"already parked"}]),
+                "{retry}"
+            );
+            assert!(retry.get("undo").is_none(), "{retry}");
             assert!(!f.path("gamma").exists());
             assert_eq!(f.events(), before);
             let id = f.deployment("parked");
@@ -2605,11 +2605,10 @@ esac
                         operation,
                         &input,
                     );
-                    let said = match f.surface {
-                        Surface::Cli => &answer["data"]["open_sessions"],
-                        Surface::Mcp => &answer["open_sessions"],
-                    };
-                    assert_eq!(*said, open_sessions, "{agent} {args}: {answer}");
+                    assert_eq!(
+                        answer["open_sessions"], open_sessions,
+                        "{agent} {args}: {answer}"
+                    );
                     let text = std::fs::read_to_string(&config).unwrap();
                     let settings: Value = if agent == "pi" {
                         serde_json::from_str(&text).unwrap()
@@ -2731,10 +2730,7 @@ esac
                     };
                     let before = std::fs::read(&file).unwrap();
                     let refused = change(false);
-                    assert!(
-                        refused["status"] == "error" || refused["error"].is_object(),
-                        "{refused}"
-                    );
+                    assert!(refused["error"].is_object(), "{refused}");
                     assert_eq!(std::fs::read(&file).unwrap(), before);
                     let answer = change(true);
                     let after = std::fs::read(&file).unwrap();
@@ -2746,13 +2742,13 @@ esac
                     );
                     assert_eq!(std::fs::read_to_string(&md).unwrap(), original);
                     if off {
-                        let event = answer["event_id"].as_str().unwrap_or_default();
-                        let mut undo = json!({"handle":answer["undo"]});
+                        let handle = answer["undo"].as_str().unwrap();
+                        let mut undo = json!({"handle":handle});
                         if global {
                             undo["project_path"] = json!(path);
                         }
                         let undone = f.raw_with_env(
-                            &["undo", event, "--project", path],
+                            &["undo", handle, "--project", path],
                             "undo",
                             "undo",
                             &undo,
@@ -2769,37 +2765,16 @@ esac
             }
         }
         "Split" => {
-            let id = f.deployment("universal");
-            // MCP's split gives every agent that reads the shared copy its own.
-            let split = f.write(
-                &[
-                    "split",
-                    "--deployment-id",
-                    &id,
-                    "--harness",
-                    "claude-code",
-                    "--harness",
-                    "codex",
-                ],
-                "split",
-                "split",
-                &json!({"skills":["gamma"]}),
-            );
+            // Every agent that reads the shared copy gets its own; here that
+            // does not include Claude Code.
+            let args = ["split", "gamma"];
+            let split = f.write(&args, "split", "split", &json!({"skills":["gamma"]}));
+            let copy = f.home.path().join(".codex/skills/gamma/SKILL.md");
             assert!(!f.path("gamma").exists());
-            // The CLI copies to the named agents; MCP to the agents that read
-            // the shared folder, which here does not include Claude Code.
-            let roots: &[&str] = match f.surface {
-                Surface::Cli => &[".claude/skills", ".codex/skills"],
-                Surface::Mcp => &[".codex/skills"],
-            };
-            for root in roots {
-                assert!(f.home.path().join(root).join("gamma/SKILL.md").exists());
-            }
-            if matches!(f.surface, Surface::Mcp) {
-                f.write(&[], "undo", "undo", &json!({"handle":split["undo"]}));
-                assert!(f.path("gamma").exists());
-                assert!(!f.home.path().join(".codex/skills/gamma").exists());
-            }
+            assert!(copy.exists());
+            f.undo(&split);
+            assert!(f.path("gamma").exists());
+            assert!(!copy.exists());
         }
         "Remove + undo" | "Undo from Activity" => {
             let removed =
@@ -2937,13 +2912,12 @@ esac
             assert_eq!(std::fs::read(&sentinel).unwrap(), b"foreign bytes stay");
         }
         "Invocation policy" => {
-            let result = f.call(
+            f.write(
                 &["invocation", "gamma", "--manual"],
+                "set_mode",
                 "invocation",
-                "invocation",
-                &json!({"skill":"gamma","policy":"user-only"}),
+                &json!({"skills":["gamma"],"mode":"manual"}),
             );
-            assert_eq!(result["data"]["skills"][0]["mismatch"], false, "{result}");
             assert!(std::fs::read_to_string(f.path("gamma"))
                 .unwrap()
                 .contains("disable-model-invocation: true"));
@@ -3012,7 +2986,7 @@ esac
                 std::fs::create_dir_all(&copy).unwrap();
                 std::fs::write(copy.join("SKILL.md"), malformed).unwrap();
                 let fixed = f.write(
-                    &["fix", "--skill", "gamma"],
+                    &["fix", "gamma"],
                     "fix",
                     "fix_skill",
                     &json!({"skills":["gamma"]}),
@@ -3023,25 +2997,9 @@ esac
                         .unwrap()
                         .contains("description: Use this:"));
                 }
-                if matches!(f.surface, Surface::Mcp) {
-                    assert_eq!(fixed["changed"].as_array().unwrap().len(), 2, "{fixed}");
-                    assert!(fixed.get("left").is_none(), "{fixed}");
-                    f.write(&[], "undo", "undo", &json!({"handle":fixed["undo"]}));
-                } else {
-                    let applied = fixed["data"]["applied"].as_array().unwrap();
-                    assert_eq!(applied.len(), 2, "{fixed}");
-                    let ids: Vec<_> = applied.iter().map(|repair| &repair["event_id"]).collect();
-                    assert_eq!(fixed["event_ids"], json!(ids), "{fixed}");
-                    assert_eq!(fixed["data"]["unrepaired"], json!([]), "{fixed}");
-                    for id in fixed["event_ids"].as_array().unwrap() {
-                        f.call(
-                            &["restore", "--event-id", id.as_str().unwrap()],
-                            "restore_event",
-                            "restore_event",
-                            &json!({"event_id":id}),
-                        );
-                    }
-                }
+                assert_eq!(fixed["changed"].as_array().unwrap().len(), 2, "{fixed}");
+                assert!(fixed.get("left").is_none(), "{fixed}");
+                f.undo(&fixed);
                 for path in &paths {
                     assert_eq!(std::fs::read_to_string(path).unwrap(), malformed);
                 }
