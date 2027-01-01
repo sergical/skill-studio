@@ -1,5 +1,5 @@
 {
-  "label": "824cca5553959e14138e664287082ba9d4cf4bcb",
+  "label": "compact-status-and-show",
   "skills_cli": "skills@1.12.2",
   "fixture_version": "realistic-home-v1",
   "home_skills": 190,
@@ -59,7 +59,7 @@
     "cli.unpark.journal_events": 1,
     "cli.unpark.answer_bytes": 573,
     "mcp.connect.tools": 40,
-    "mcp.connect.tools_list_bytes": 137613,
+    "mcp.connect.tools_list_bytes": 141988,
     "mcp.connect.instructions_bytes": 1084,
     "mcp.remove_lookup.npx_calls": 0,
     "mcp.remove_lookup.journal_events": 0,
