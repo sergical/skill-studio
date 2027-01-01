@@ -295,6 +295,14 @@ folder and every agent copy it replaced. A folder that became a link stays
 read-only in both directions because Redo cannot restore a link from a
 folder backup.
 
+An ordinary global Split can return the shared folder and its original links
+while each registered copy still matches the split. Undo moves the copies
+whole into quarantine before recreating the links. Redo uses the copies
+saved by Undo and checks the literal targets before removing any links.
+On retry, only unfinished moves and writes run again. The first backup
+still covers all copies. A Split that also parked a copy for an agent
+has different ownership records and stays read-only here.
+
 An update to split copies records the agent folders it changed. Each needs
 a verified backup and both versions of its registration for the same skill,
 agent and source. Undo and Redo leave skipped copies alone. They change the

@@ -172,7 +172,10 @@ SANDBOX_ALLOW = {
 
 
 def sandbox_profile(run: Run) -> str:
-    """A macOS sandbox that blocks reads and writes in the real home, except this agent's program and sign-in."""
+    """A macOS sandbox that blocks reads and writes in the real home, except this agent's program and sign-in.
+
+    The folder of all runs can be listed, because Skill Studio opens it on a write:
+    it is above the home. The other runs in it stay closed."""
     home = Path.home().resolve()
     allow = SANDBOX_ALLOW[run.harness]
     programs = " ".join(f'(subpath "{home / d}")' for d in allow["programs"])
@@ -181,7 +184,7 @@ def sandbox_profile(run: Run) -> str:
 (allow default)
 (deny file-read-data file-write* (subpath "{home}") (subpath "{run.cwd.parent.parent.resolve()}"))
 (allow file-read-data file-write* (subpath "{run.cwd.parent.resolve()}"))
-(allow file-read-data {programs} (literal "{run.skill_studio.resolve()}"))
+(allow file-read-data {programs} (literal "{run.skill_studio.resolve()}") (literal "{run.cwd.parent.parent.resolve()}"))
 {f"(allow file-read-data file-write* {sign_ins})" if sign_ins else ""}
 """
 

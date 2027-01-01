@@ -112,12 +112,14 @@ python3 tools/agent-bench/bench.py contract --size 40 --size 400 --check
 python3 tools/agent-bench/bench.py contract --size 4000
 ```
 
-Each question gets one CLI call and one MCP tool call. The runner extracts an
+Each question gets one CLI `library` call and one MCP `skills` call. The runner extracts an
 answer from that output and uses the existing scorer. Use `--profile release` to reuse the release binaries. A pass needs a correct
 answer and at most 2,048 output bytes. The table
 shows missing answers, wrong counts and output over the limit. MCP bytes count
-the complete tool result, including text and structured content, without the
-JSON-RPC envelope or handshake. CLI bytes count stdout, including its newline.
+what Claude Code, VS Code and Codex direct calls show the model: the structured
+content as compact JSON. `whole_bytes` in the report also counts the text copy
+and metadata, which Codex code mode can read. CLI bytes count stdout, including
+its newline.
 Both include the temporary home path. The runner uses a fixed-length path under
 `/tmp` to reduce differences between runs.
 

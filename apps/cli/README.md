@@ -50,7 +50,7 @@ DTO schemas.
 ## Prepare a local skill comparison
 
 ```sh
-skill-studio eval ./draft --prepare ./comparison --model opus,sonnet --runs 2
+skill-studio eval ./draft --prepare ./comparison --model opus,sonnet --runs 2 --max-cost-usd 5
 ```
 
 This creates a [Claude Code plugin](https://code.claude.com/docs/en/plugin-evals)
@@ -58,6 +58,15 @@ in a new folder outside both inputs. It starts no runs, sends nothing and
 needs no Claude installation. Three cases in this example would mean 12 runs
 with the skill and 12 without, before grading. Model names describe the plan
 only. Add `--json` to save the plan from stdout.
+
+It then prints one `claude plugin eval` command per model, a rough cost and
+the cap for each. You run the commands yourself. They use your Claude plan or
+API credit, and send the skill and its cases to the model. `--max-cost-usd` is
+required and split evenly over the models. Claude Code checks it before each
+run, so the last run can pass it. The cost is a guess from two other
+comparisons until this skill has saved scores for every model. `--judge-model`
+picks the model that grades (`haiku` by default). If a case needs a tool such
+as Bash, add `--allow-tools` to the printed command.
 
 Each case needs `evals/<case>/prompt.md` and at least one `graders/*.md`
 with a grader type in its frontmatter. Use `--cases ./my-cases` instead of
@@ -75,6 +84,28 @@ paths with spaces. A missing explicit file stops preparation.
 
 Keep credentials out of the input files. Check the copy before using it
 elsewhere. Delete the new folder to discard the comparison.
+
+## Save the scores of a comparison
+
+After you ran the printed commands:
+
+```sh
+skill-studio eval --save ./comparison
+```
+
+`--save` reads the results in the comparison folder and keeps the complete
+ones in `~/.agents/skill-evals.json`: the model, the judge, the date, the
+cost, a score with and without the skill for each case, and a fingerprint of
+the SKILL.md that was compared. It keeps no prompts, answers or case names,
+starts no runs and sends nothing. Partial or failed results are left out, with
+the reason. Saving the same result twice changes nothing. The newest 50 results
+of each skill stay; delete the file to clear them all.
+
+It then prints the newest score per model, as the average over the cases, also
+for a draft that is not installed. Once the skill is installed,
+`skill-studio show draft` and the MCP tool `skill` list the scores too, and say
+when SKILL.md has changed since. Do not edit SKILL.md inside the comparison
+folder: `--save` refuses then, because it cannot know which text was scored.
 
 ## Read local comparison scores
 
@@ -123,18 +154,47 @@ when an agent runs the CLI and gets that line. Other values of
 ## Output
 
 `--json` prints one JSON document with a trailing newline. Most commands
-print a `ResultEnvelope`. [Extras](#extras) prints the compact MCP answer
-by default. Use `extras --json=full` for the original envelope. Without
+print a `ResultEnvelope`. `extras`, `outdated`, `pack list` and `pack show` print the
+[compact answer](#compact-answers) of the matching MCP tool, and the envelope
+with `--json=full`. Without
 `--json`, it prints text for a person or an agent and uses the same exit
 status. `diagnose`, `conflicts`, `outdated` and `links` follow the rules in
 [CLI output](../../docs/cli-output.md): the counts first, then ten rows, then
 the command that prints the rest. `--json` never prompts and never colors.
 
+### Compact answers
+
+| Command                  | MCP tool                    | `--detail full` adds                            |
+| ------------------------ | --------------------------- | ----------------------------------------------- |
+| `extras`                 | `extras`                    | each row's `file`                               |
+| `pack list`, `pack show` | `packs`                     | each pack's copies, readers and install command |
+| the same with `--remote` | `check_updates` with `pack` | each copy's result                              |
+| `outdated`               | `check_updates`             | versions, and why a check could not run         |
+
+The answer has the fields of the MCP tool, with its schema, correlation ID and
+scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
+`--detail full`. To continue a cut list, repeat the scope and filters with
+`--cursor <page.next>`. `--limit`, `--fields` and `--count-by` work as below.
+
+An answer that could not read everything, or that met a change still running
+after a 2 second wait, has `partial: true` and `notes`, and exits 4. So does `pack list|show --remote`
+when `packs_unknown` says that a source could not be asked. An error
+prints `error.code` and `error.message`.
+
+Scripts that read `data`, `page.next_cursor`, `errors` or `timings` should use
+`--json=full`. It keeps the original fields, paging and filters. Start a new
+page sequence when you switch formats.
+
+`outdated --json` gives the counts, the skills and packs with an update, and
+the skills missing from disk. It asks each pack's source too, which the text
+output and `--json=full` leave to `pack list --remote`. With `--skill` it gives one verdict per named skill, and `--count-by currency
+--limit 0` counts the verdicts of all skills.
+
 ### Bounded answers
 
-`scan`, `diagnose`, `library`, `usage`, `outdated`, `invocation`,
+`scan`, `diagnose`, `library`, `usage`, `outdated --json=full`, `invocation`,
 `conflicts`, `doctor`, `extras --json=full`, `links`, `listing`, `sessions`,
-`recovery list` and `pack list|show` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
+`recovery list` and `pack list|show --json=full` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
 space that is left. Without view flags, the
 lists keep the rows that fit in a 32 KB answer, `page` included, main list
 first. When a list loses rows, the envelope gets a top-level `page`:
@@ -231,20 +291,10 @@ skill-studio extras --json --agent codex --detail full
 skill-studio extras --json=full --fields harness,path
 ```
 
-`extras --json` returns the MCP answer with per-agent counts in `agents`,
-rows in `extras` and schema, correlation ID and scope in `meta`. The rows use
-`agent`, `where`, `kind`, `name` and optional `handlers`. Add `--detail full`
-for each row’s `file` and a 32 KB page instead of 4 KB. Use `--agent` to
-filter, `--fields` to select keys or `--count-by agent --limit 0` for totals.
-Repeat the scope and filters with `--cursor <page.next>` to continue.
-Unreadable files in the selected results give a partial answer and exit 4.
-Like MCP, compact JSON also reports a partial answer if a change is still
-running after the read waits. Check `partial` and `notes` before using the
-results. Errors carry `error.code` and `error.message`.
-
-Scripts that read `data.entries`, `page.next_cursor`, `errors` or `timings`
-should use `extras --json=full`. It keeps the original fields, paging and
-filters. Start a new page sequence when switching formats.
+The [compact answer](#compact-answers) has per-agent counts in `agents` and
+rows with `agent`, `where`, `kind`, `name` and optional `handlers` in `extras`.
+Use `--agent` to filter or `--count-by agent --limit 0` for totals. Unreadable
+files in the selected results give a partial answer.
 
 This reads declarations only. It does not show config values or instruction
 contents. Unreadable files have an `unreadable` row. Agent trust and enable

@@ -6,7 +6,7 @@ Usage:
   tools/cost-report.py --flows flows.json [--flows-before flows.json]
                        [--ui ui.json] [--ui-before ui.json]
                        [--flows-before-run <url>] [--ui-before-run <url>]
-                       [--out report.md]
+                       [--out report.md] [--issue-title title.txt]
 
 Reads the results of tools/perf-flows.py (CLI and MCP cleanup flows) and of
 `pnpm --filter skill-studio run perf:ui` (desktop interactions). Every
@@ -20,12 +20,16 @@ Codex direct calls give the model (`structuredContent`). A shared runner
 moves timings by tens of percent between runs, so a smaller timing increase
 is listed but not picked. Without earlier results the report says it is the
 first one: its numbers are the baseline.
+
+`--issue-title` writes the title of the issue this week needs, or an empty
+file: see `issue_title`.
 """
 
 import argparse
 import json
 from pathlib import Path
 
+THRESHOLDS = Path(__file__).resolve().parent.parent / "docs/perf/timing-thresholds.json"
 NOISE_PCT = 20
 TOP = 5
 
@@ -45,11 +49,18 @@ def platform_key(machine):
     return None
 
 
+def past_timing_limit(group, was, ms):
+    """Whether a timing rose past the limits the timing gate uses, which are
+    tuned so that a shared runner's noise stays under them."""
+    limit = json.loads(THRESHOLDS.read_text())[group]
+    return ms >= was * limit["ratio"] and ms - was >= limit["floor_ms"]
+
+
 def flow_rises(now, before, compare_time=True):
-    """(fixed, pct, line, pickable) for each flow metric that rose. fixed is
-    True for a metric that does not vary between runs. The whole MCP answer
-    is listed but not picked when its step has model bytes: the pick follows
-    what the model reads."""
+    """(fixed, pct, line, pickable, needs_issue) for each flow metric that
+    rose. fixed is True for a metric that does not vary between runs. The
+    whole MCP answer is listed but not picked when its step has model bytes:
+    the pick follows what the model reads."""
     rises = []
     det = now["deterministic"]
     for metric, value in det.items():
@@ -58,7 +69,8 @@ def flow_rises(now, before, compare_time=True):
             pct = (value - was) / was * 100 if was else 100.0
             step = metric.rsplit(".", 1)[0]
             pickable = not (metric.endswith(".answer_bytes") and f"{step}.model_bytes" in det)
-            rises.append((True, pct, f"`{metric}` {was:,} → {value:,} ({pct:+.0f}%)", pickable))
+            rises.append((True, pct, f"`{metric}` {was:,} → {value:,} ({pct:+.0f}%)", pickable,
+                          pickable and pct > NOISE_PCT))
     if not compare_time:
         return rises
     for step, timing in now["timings"].items():
@@ -66,7 +78,8 @@ def flow_rises(now, before, compare_time=True):
         if was and was["median_ms"] and timing["median_ms"] > was["median_ms"]:
             pct = (timing["median_ms"] - was["median_ms"]) / was["median_ms"] * 100
             rises.append((False, pct, f"`{step}` median {was['median_ms']:,.0f} → "
-                                      f"{timing['median_ms']:,.0f} ms ({pct:+.0f}%)", True))
+                                      f"{timing['median_ms']:,.0f} ms ({pct:+.0f}%)", True,
+                          past_timing_limit("cli_mcp", was["median_ms"], timing["median_ms"])))
     return rises
 
 
@@ -84,7 +97,8 @@ def ui_rises(now, before):
         if old and ms > old:
             pct = (ms - old) / old * 100
             rises.append((False, pct, f"desktop `{name}` ({browser}) median {old:,.0f} → "
-                                      f"{ms:,.0f} ms ({pct:+.0f}%)", True))
+                                      f"{ms:,.0f} ms ({pct:+.0f}%)", True,
+                          past_timing_limit("desktop", old, ms)))
     return rises
 
 
@@ -108,16 +122,16 @@ def connect_bytes(det):
     return det["mcp.connect.tools_list_bytes"] + det.get("mcp.connect.instructions_bytes", 0)
 
 
-def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
-    lines = ["# Weekly cost report", ""]
-    det = flows["deterministic"]
-    sizes = answers(det)
+def fixture_changed(flows, flows_before):
+    return bool(flows_before) and (not flows.get("fixture_version")
+        or flows["fixture_version"] != flows_before.get("fixture_version"))
+
+
+def comparable_rises(flows, flows_before, ui, ui_before):
+    """(rises, largest first; the groups whose timings cannot be compared)."""
     rises = []
     skipped = []
-    different_fixture = bool(flows_before) and (not flows.get("fixture_version")
-        or flows["fixture_version"] != flows_before.get("fixture_version"))
-    if different_fixture:
-        lines += ["CLI/MCP costs start a new baseline because the fixture versions differ or are missing.", ""]
+    if fixture_changed(flows, flows_before):
         flows_before = None
     if flows_before:
         platform = platform_key(flows.get("machine"))
@@ -131,7 +145,29 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
             rises += ui_rises(ui, ui_before)
         else:
             skipped.append("desktop")
-    rises.sort(key=lambda r: (r[0], r[1]), reverse=True)
+    return sorted(rises, key=lambda r: (r[0], r[1]), reverse=True), skipped
+
+
+def issue_title(rises):
+    """The title of the issue this week needs, or "" when it needs none: a
+    size or a count rose past NOISE_PCT, or a timing past the timing gate's
+    limits. It names the largest rise."""
+    past = [text for _, _, text, _, needs_issue in rises if needs_issue]
+    if not past:
+        return ""
+    more = f", and {len(past) - 1} more" if len(past) > 1 else ""
+    return f"Cost rose: {past[0].replace('`', '')}{more}"
+
+
+def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
+    lines = ["# Weekly cost report", ""]
+    det = flows["deterministic"]
+    sizes = answers(det)
+    rises, skipped = comparable_rises(flows, flows_before, ui, ui_before)
+    different_fixture = fixture_changed(flows, flows_before)
+    if different_fixture:
+        lines += ["CLI/MCP costs start a new baseline because the fixture versions differ or are missing.", ""]
+        flows_before = None
     picks = [r for r in rises if r[3] and (r[0] or r[1] > NOISE_PCT)]
     first = not (flows_before or (ui and ui_before))
 
@@ -170,7 +206,7 @@ def report(flows, flows_before, ui, ui_before, flows_run=None, ui_run=None):
                       "descriptions differ or are missing. The tables below give the current medians.", ""]
         if rises:
             lines += [f"- {text}{'' if fixed or pct > NOISE_PCT else ' (within timing noise)'}"
-                      for fixed, pct, text, _ in rises] + [""]
+                      for fixed, pct, text, *_ in rises] + [""]
         else:
             lines += ["Nothing rose among the comparable metrics.", ""]
 
@@ -206,9 +242,12 @@ def main():
     parser.add_argument("--flows-before-run", help="URL of the run --flows-before came from")
     parser.add_argument("--ui-before-run", help="URL of the run --ui-before came from")
     parser.add_argument("--out")
+    parser.add_argument("--issue-title", help="file for the title of the issue this week needs")
     args = parser.parse_args()
-    text = report(load(args.flows), load(args.flows_before), load(args.ui), load(args.ui_before),
-                  args.flows_before_run, args.ui_before_run)
+    results = [load(path) for path in (args.flows, args.flows_before, args.ui, args.ui_before)]
+    text = report(*results, args.flows_before_run, args.ui_before_run)
+    if args.issue_title:
+        Path(args.issue_title).write_text(issue_title(comparable_rises(*results)[0]))
     if args.out:
         Path(args.out).write_text(text)
     print(text)

@@ -11,6 +11,7 @@ use skill_studio_core::identity::EventId;
 use skill_studio_core::ops::UndoEffect;
 use skill_studio_core::ops_invocation::InvocationMode;
 use skill_studio_core::scope::ScopePathDisplay;
+use skill_studio_core::skill_evals::EvalScore;
 use skill_studio_host::agent_reads::ShownSkill;
 
 use crate::lists_text::{change_words, mode_words, uses_by_agent};
@@ -56,6 +57,7 @@ pub(super) fn show_text(
         row("Review date", date.clone());
     }
     let _ = write!(out, "\n{}", table(view.style, &about));
+    out.push_str(&eval_scores(&skill.evals, view));
     out.push_str(&copies(skill, view));
     out.push_str(&exceptions_text(&skill.exceptions, &skill.name, view));
     out.push_str(&problems(skill, view));
@@ -101,6 +103,31 @@ fn health_words(skill: &SkillAnswer, view: &View<'_>) -> String {
         view.verdict("No problems.", "No problems in what could be read.")
             .to_owned()
     }
+}
+
+/// How agents did on the skill's own cases, one row per model.
+pub(super) fn eval_scores(scores: &[EvalScore], view: &View<'_>) -> String {
+    let shown = scores.len().min(view.rows());
+    let mut rows = vec![["Eval scores", "With", "Without", "Cases", "Ran"].map(str::to_owned)];
+    rows.extend(scores[..shown].iter().map(|score| {
+        let changed = if score.same_text {
+            ""
+        } else {
+            ", SKILL.md changed since"
+        };
+        [
+            score.model.clone(),
+            format!("{:.2}", score.with_skill),
+            format!("{:.2}", score.without_skill),
+            score.cases.to_string(),
+            format!("{}{changed}", score.ran_on),
+        ]
+    }));
+    let table = table(view.style, &rows);
+    if table.is_empty() {
+        return table;
+    }
+    format!("\n{table}{}", more(view.style, shown, scores.len()))
 }
 
 fn copies(skill: &SkillAnswer, view: &View<'_>) -> String {

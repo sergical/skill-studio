@@ -12,18 +12,22 @@ fn plain(part: &str) -> bool {
 
 /// An inline ref belongs to hosted shorthand, never to the login of a Git URL.
 /// With the explicit git: prefix dotagents passes the entire address to Git.
+/// Like dotagents, split at the first @ of the path: a ref can contain more,
+/// as the tag `kit@1.2.0` does.
 pub(crate) fn split_ref(source: &str) -> (&str, Option<&str>) {
     if source.starts_with("git:") {
         return (source, None);
     }
     let source = source.strip_prefix('@').unwrap_or(source);
-    if let Some((base, pin)) = source.rsplit_once('@') {
-        let location = base.split_once("://").map_or(base, |(_, rest)| rest);
-        if location.contains('/') && !base.contains(['?', '#']) && !pin.is_empty() {
-            return (base, Some(pin));
-        }
+    let host = source.find("://").map_or(0, |scheme| scheme + "://".len());
+    let at = source[host..].find('/').and_then(|slash| {
+        let path = host + slash;
+        source[path..].find('@').map(|at| path + at)
+    });
+    match at.map(|at| (&source[..at], &source[at + 1..])) {
+        Some((base, pin)) if !base.contains(['?', '#']) && !pin.is_empty() => (base, Some(pin)),
+        _ => (source, None),
     }
-    (source, None)
 }
 
 fn slug(path: &str) -> Option<&str> {
@@ -69,9 +73,10 @@ fn remote(input: &str) -> Option<String> {
     if !domain.split('.').all(plain) {
         return None;
     }
-    // An explicitly declared Git remote may use a home directory or
-    // encoded project name. Match the path without exposing it.
-    if path.starts_with('~') || path.contains('%') {
+    // An explicitly declared Git remote may use a home directory, a path from
+    // the server's root (`git@host:/srv/kit.git`) or an encoded project name.
+    // Match the path without exposing it.
+    if path.starts_with(['~', '/']) || path.contains('%') {
         return Some(format!(
             "{host}/~{:.12}",
             crate::identity::sha256_hex(path.as_bytes())

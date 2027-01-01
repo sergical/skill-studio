@@ -121,15 +121,25 @@ tools keep the schema 1 envelope until later slices replace them.
   others by reason, and a skill counts once per reason. A row shows 3 of its
   `where`, `copies` and `dependents`, and `left_out` counts the rest;
   `detail: "full"` or `skill` shows them all. Duplicate rows identify
-  extra copies visible to the same agent; those in a Git repo come last.
+  extra copies visible to the same agent; those with `blockers` come last.
+  `duplicate.call` parks the listed extra copies by ref, and every agent keeps
+  the skill through another copy. It leaves out copies in a Git repo, copies
+  with their own edits (`content_differs`), a copy that is the only one some
+  agent reads (`only_copy_for_an_agent`), and copies of a skill that another
+  skill needs, because it can read them by path (`has_dependents`).
   Broken rows identify the problem for inspection with `skill`. Updates counts
   each skill once if any installed copy is behind its source, even if Home
   cannot update it (`openWorldHint: true`; needs `gh`). Excludes plugins. It
   uses answers from the last 6 hours, from the check the desktop app saves and
   from the server's own, `mcp-update-check.json` beside it, and asks GitHub
   about the other copies. `updates_from` says how old the oldest answer is.
-- `skills`: filters `query`, `unused` (days), `agent`, `source`, `status`,
-  `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
+- `skills`: filters `query`, `unused` (days), `agent`, `source`, `where`,
+  `status`, `mode`, sorted by `uses` or `name`, paged with `limit` and `cursor`.
+  `count` and `used` cover every match, so `{"where":"global","limit":0}`
+  counts the shared folder without listing it. Add `"count_by":"source"` for
+  the number of skills from each source in `page.counts`. With `status`
+  `old_copy`, `changed_copy` or `duplicate`, a row's `where` names only the
+  old, changed or extra copies.
   For the old `review_due` report, pass
   `{"status":"review_due","sort":"name","fields":["name","review_date","sessions"]}`.
   This includes parked and plugin-only skills with a saved date before today
@@ -147,6 +157,10 @@ tools keep the schema 1 envelope until later slices replace them.
   the source lines and which agents can follow each link in each project.
   An empty list of known dependents alone cannot establish that a copy
   is safe to remove.
+  `evals` gives the newest saved score per model, with and without the skill
+  (0 to 1). `same_text: false` means SKILL.md changed after the comparison.
+  Scores come from the CLI: see
+  [saving a comparison](../cli/README.md#save-the-scores-of-a-comparison).
 - `skill_lists` summarizes each agent's home budget and names the skills
   it shortens, lists by name only or leaves out. With `detail: "full"`,
   `listed_as: "hidden"` and `hidden_reason` explain exclusions such as
@@ -249,6 +263,7 @@ copy refs or full IDs in `skills` (`update` takes names only).
   installer group. It reports the first failure in `failed` and later ones
   in `warnings`. Pass the returned `undo` to `undo` as `handle` to restore all
   changes, including partial removals. This replaces `deployment_id`.
+  For a copy in one agent's own folder, use `park` with its ref.
 - `remove_pack` takes the source from `packs` in `pack` (formerly
   `pack_remove` with `source`). By default it covers home and every tracked
   repo. Pass `project_path` to limit it to one repo and repeat that path

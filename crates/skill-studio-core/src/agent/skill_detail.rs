@@ -25,6 +25,7 @@ use crate::dto::{
 use crate::error::{CoreError, FixCall};
 use crate::identity::{BackingRelationship, DeploymentId, RootKind};
 use crate::ops_invocation::InvocationMode;
+use crate::skill_evals::EvalScore;
 use crate::view::ViewList;
 
 /// Changes listed per skill.
@@ -102,6 +103,10 @@ pub struct SkillAnswer {
     /// The saved review date, YYYY-MM-DD.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_date: Option<String>,
+    /// Saved eval scores, the newest per model: how agents did on the
+    /// skill's own test cases with and without it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub evals: Vec<EvalScore>,
     /// The last changes, newest first, each with its undo handle.
     pub changes: Vec<SkillChange>,
     /// Some of the disk or history could not be read.
@@ -121,6 +126,7 @@ impl AnswerPayload for SkillAnswer {
         ViewList::new("/dependents", &[]),
         ViewList::new("/mentions", &[]),
         ViewList::new("/mentioned_by", &[]),
+        ViewList::new("/evals", &["/model"]),
         ViewList::new("/changes", &["/at", "/kind"]),
     ];
 
@@ -239,6 +245,8 @@ pub struct SkillDetailRecords<'a> {
     pub events: &'a [EventDto],
     /// Saved review date, including future dates.
     pub review_date: Option<NaiveDate>,
+    /// Newest saved eval score per model.
+    pub evals: &'a [EvalScore],
 }
 
 /// Builds the `skill` answer for `input`. `events` are the skill's past
@@ -299,6 +307,7 @@ pub fn build_skill_detail(
             dependents,
             mentioned_by,
             review_date: records.review_date.map(|d| d.to_string()),
+            evals: records.evals.to_vec(),
             changes,
             partial,
             notes,
@@ -353,6 +362,7 @@ pub fn build_skill_detail(
         dependents,
         mentioned_by,
         review_date: records.review_date.map(|d| d.to_string()),
+        evals: records.evals.to_vec(),
         changes,
         partial,
         notes,

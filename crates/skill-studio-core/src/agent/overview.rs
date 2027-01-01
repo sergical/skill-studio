@@ -20,8 +20,9 @@ use serde::{Deserialize, Serialize};
 use crate::agent::agent_answer::AnswerPayload;
 use crate::agent::copy_ref::copy_ref;
 use crate::agent::skill_facts::{
-    flagged_plugin_facts, own_skill_facts, skill_dependents, AgentReadInputs, ProblemCode,
-    ProblemLevel, SkillFacts, SkillStatus, UsageState,
+    extra_copy_blockers, flagged_plugin_facts, is_needed_by_a_skill, own_skill_facts,
+    skill_dependents, AgentReadInputs, ProblemCode, ProblemLevel, SkillFacts, SkillStatus,
+    UsageState,
 };
 use crate::agent::usage_compare::{compare_skill, CompareEvidence, UsageAdvice};
 use crate::agent::where_label::ProjectNames;
@@ -124,28 +125,8 @@ impl AnswerPayload for OverviewAnswer {
     ];
 
     fn finish_page(body: &mut serde_json::Value) {
-        let group = &mut body["unused"];
-        let Some(ready) = group
-            .pointer("/call/args/skills")
-            .and_then(serde_json::Value::as_array)
-        else {
-            return;
-        };
-        let visible: Vec<_> = ready
-            .iter()
-            .filter(|name| {
-                group["skills"]
-                    .as_array()
-                    .is_some_and(|rows| rows.iter().any(|row| &row["name"] == *name))
-            })
-            .cloned()
-            .collect();
-        if visible.is_empty() {
-            if let Some(group) = group.as_object_mut() {
-                group.remove("call");
-            }
-        } else {
-            group["call"]["args"]["skills"] = visible.into();
+        for job in ["unused", "duplicate"] {
+            keep_visible_targets(&mut body[job]);
         }
     }
 
@@ -155,12 +136,41 @@ impl AnswerPayload for OverviewAnswer {
         self.partial = true;
         self.notes.push(note);
         self.unused.call = None;
+        self.duplicate.call = None;
         self.unused.skills.clear();
         if self.unused.total > 0 {
             self.unused
                 .blocked
                 .insert(INCOMPLETE_EVIDENCE.to_owned(), self.unused.total);
         }
+    }
+}
+
+/// Cuts a group's call down to the names or copy refs its rows still show.
+fn keep_visible_targets(group: &mut serde_json::Value) {
+    let Some(targets) = group
+        .pointer("/call/args/skills")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return;
+    };
+    let shown = |target: &serde_json::Value| {
+        group["skills"].as_array().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                &row["name"] == target
+                    || row["copies"]
+                        .as_array()
+                        .is_some_and(|copies| copies.contains(target))
+            })
+        })
+    };
+    let visible: Vec<_> = targets.iter().filter(|t| shown(t)).cloned().collect();
+    if visible.is_empty() {
+        if let Some(group) = group.as_object_mut() {
+            group.remove("call");
+        }
+    } else {
+        group["call"]["args"]["skills"] = visible.into();
     }
 }
 
@@ -394,9 +404,21 @@ pub fn build_overview(
         .copied()
         .filter(|f| !f.duplicates.is_empty())
         .collect();
-    let in_git = |f: &SkillFacts<'_>| f.duplicates.iter().any(|c| c.in_git_repo);
-    duplicate.sort_by_key(|f| (in_git(f), std::cmp::Reverse(f.uses), f.name().to_owned()));
-    let duplicate = candidate_group(&duplicate, |f| {
+    let duplicate_blockers = |f: &SkillFacts<'_>| {
+        let mut blockers = extra_copy_blockers(f.skill, &f.duplicates, inputs.catalog);
+        if is_needed_by_a_skill(inputs.links, f.name()) {
+            blockers.push("has_dependents");
+        }
+        if !evidence.complete {
+            blockers.push(INCOMPLETE_EVIDENCE);
+        }
+        blockers
+    };
+    duplicate.sort_by_cached_key(|f| {
+        let blocked = !duplicate_blockers(f).is_empty();
+        (blocked, std::cmp::Reverse(f.uses), f.name().to_owned())
+    });
+    let mut duplicate = candidate_group(&duplicate, |f| {
         let mut copies: Vec<_> = f
             .duplicates
             .iter()
@@ -407,13 +429,25 @@ pub fn build_overview(
         Candidate {
             r#where: places,
             copies: refs,
-            blockers: in_git(f)
-                .then(|| "in_git_repo".to_owned())
+            blockers: duplicate_blockers(f)
                 .into_iter()
+                .map(str::to_owned)
                 .collect(),
             ..candidate(inputs, f)
         }
     });
+
+    // Nothing blocks these copies, so every agent keeps each skill through
+    // another one.
+    let extra: Vec<_> = duplicate
+        .skills
+        .iter()
+        .filter(|row| row.blockers.is_empty())
+        .flat_map(|row| &row.copies)
+        .collect();
+    if inputs.live_scope && !extra.is_empty() {
+        duplicate.call = Some(FixCall::new("park", serde_json::json!({ "skills": extra })));
+    }
 
     let mut broken: Vec<&SkillFacts<'_>> = live.iter().copied().filter(|f| f.is_broken()).collect();
     broken.sort_by_key(|f| (std::cmp::Reverse(f.uses), f.name().to_owned()));

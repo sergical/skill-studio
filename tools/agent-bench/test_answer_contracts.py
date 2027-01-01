@@ -53,7 +53,7 @@ class AnswerContractsTest(unittest.TestCase):
             truth = {"q1": 40, "q2": 1, "q3": [{"skill": "invented", "uses": 1}], "q4": 0}
             with patch.object(contracts, "BASELINE", baseline), patch.object(fixture, "build", return_value=truth), \
                  patch.object(contracts.subprocess, "run", return_value=SimpleNamespace(stdout=b'{"skills":[]}', returncode=0)), \
-                 patch.object(contracts, "mcp_call", return_value=b'{"content":[{"type":"text","text":"{\\\"skills\\\":[]}"}]}'), \
+                 patch.object(contracts, "mcp_call", return_value={"structuredContent": {"skills": []}}), \
                  contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(contracts.run(args, score, {"usage": ("q1",)}, root), 1)
                 args.update_baseline = True
@@ -63,21 +63,29 @@ class AnswerContractsTest(unittest.TestCase):
                 self.assertEqual(contracts.run(args, score, {"usage": ("q1",)}, root), 1)
 
     def test_extractors_use_returned_fields(self):
-        library = {"data": {"count": 2, "used": 1, "rows": [
+        cli = {"data": {"count": 2, "used": 1, "rows": [
             {"name": "invented", "uses": 8, "copies": {"codex": "changed", "pi": "link"}},
             {"name": "other", "uses": 0, "copies": {"cursor": "old"}}]}}
-        self.assertEqual(contracts.extract("q1", library), 2)
-        self.assertEqual(contracts.extract("q2", library), 1)
-        self.assertEqual(contracts.extract("q3", library)[0], {"skill": "invented", "uses": 8})
-        self.assertEqual(contracts.extract("u2", library), [{"skill": "invented", "agent": "codex"},
-                                                            {"skill": "other", "agent": "cursor"}])
-        self.assertEqual(contracts.extract("s2", library), ["invented", "other"])
-        counted = {**library, "page": {"counts": {"null": 3, "acme/pack": 2}, "next_cursor": "0"}}
-        self.assertEqual(contracts.extract("s1", counted), [{"repo": "acme/pack", "skills": 2}])
+        mcp = {"structuredContent": {"count": 2, "used": 1, "skills": [
+            {"name": "invented", "uses": 8, "where": ["global/codex"]},
+            {"name": "other", "uses": 0, "where": ["global/cursor"]}]}}
+        for answer in (lambda q: contracts.cli_answer(q, json.dumps(cli).encode()),
+                       lambda q: contracts.mcp_answer(q, mcp)):
+            self.assertEqual(answer("q1"), 2)
+            self.assertEqual(answer("q2"), 1)
+            self.assertEqual(answer("q3")[0], {"skill": "invented", "uses": 8})
+            self.assertEqual(answer("u2"), [{"skill": "invented", "agent": "codex"},
+                                            {"skill": "other", "agent": "cursor"}])
+            self.assertEqual(answer("s2"), ["invented", "other"])
+        counts = {"null": 3, "acme/pack": 2}
+        cli["page"] = {"counts": counts, "next_cursor": "0"}
+        mcp["structuredContent"]["page"] = {"counts": counts, "next": "0"}
+        self.assertEqual(contracts.cli_answer("s1", json.dumps(cli).encode()), [{"repo": "acme/pack", "skills": 2}])
+        self.assertEqual(contracts.mcp_answer("s1", mcp), [{"repo": "acme/pack", "skills": 2}])
         with self.assertRaises(ValueError):
-            contracts.extract("s2", counted)
-        truth = {"q1": 1, "q2": 1, "q3": [{"skill": "invented", "uses": 8}], "q4": 0}
-        self.assertTrue(score("usage", {"q3": contracts.extract("q3", library)[:1]}, truth)["q3"])
+            contracts.cli_answer("s2", json.dumps(cli).encode())
+        with self.assertRaises(ValueError):
+            contracts.mcp_answer("s2", mcp)
 
 if __name__ == "__main__":
     unittest.main()

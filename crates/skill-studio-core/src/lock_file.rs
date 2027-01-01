@@ -96,7 +96,7 @@ pub fn lock_file_path_in(folder: &Path) -> PathBuf {
 }
 
 /// The skills CLI's global lock file, where the CLI itself keeps it. skills
-/// 1.12.2 (`getSkillLockPath`) uses `$XDG_STATE_HOME/skills/.skill-lock.json`
+/// 1.13.1 (`getSkillLockPath`) uses `$XDG_STATE_HOME/skills/.skill-lock.json`
 /// when that variable is not empty, else `<home>/.agents/.skill-lock.json`.
 /// The host binds the first folder into the scope
 /// ([`crate::pack::SKILLS_CLI_STATE_ROOT`]). Every read and write of the

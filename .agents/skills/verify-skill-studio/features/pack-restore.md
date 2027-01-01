@@ -20,4 +20,4 @@ Install two tagged Git skills in a seed project using the real CLI. Copy its loc
 
 The restore uses the selected project folder even on its first checkout. An install that already matches the lock produces no event.
 
-For an npm-backed project, install the dependency in the fixture and start with a project manifest and no skill lock. Preview and confirm. Check that the bundled skill points into the dependency, a declared Git skill has the requested pin, and Undo leaves the package contents intact.
+For an npm-backed project, install the dependency in the fixture and start with a project manifest and no skill lock. Preview and confirm. Check that the bundled skill points into the dependency, a declared Git skill has the requested pin, and Undo leaves the package contents intact and takes the skill's row out of `skills-lock.json` and its lines out of `.gitignore`. Redo brings back the link, the row and the lines.

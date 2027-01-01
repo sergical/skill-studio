@@ -29,6 +29,7 @@ pub mod skill_deployment;
 pub mod skill_doctor;
 pub mod skill_dto;
 pub mod skill_editor;
+pub mod skill_eval_scores;
 pub mod skill_fix;
 pub mod skill_fork;
 pub mod skill_fork_registry;

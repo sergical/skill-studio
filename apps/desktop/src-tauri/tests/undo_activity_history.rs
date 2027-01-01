@@ -1269,7 +1269,14 @@ fn activity_retries_an_older_change_and_can_redo_it() {
     mark_skills_sh(&home, name);
     let old_root = skill_studio_host::default_data_root(&home);
     let split_rt = build_runtime_for_projects_at(&home, &old_root, vec![], &[]).unwrap();
-    ops::split(
+    let shared = home.join(UNIVERSAL_ROOT_RELATIVE).join(name);
+    let claude = home.join(CLAUDE_ROOT_RELATIVE).join(name);
+    let codex = home.join(".codex/skills").join(name);
+    let target = format!("../../.agents/skills/{name}");
+    std::os::unix::fs::symlink(&target, &claude).unwrap();
+    let original = std::fs::read(shared.join("SKILL.md")).unwrap();
+    let pre = fingerprint_path(&shared);
+    let split = ops::split(
         &split_rt,
         &ctx(),
         &skill_studio_core::dto::SplitRequest {
@@ -1280,8 +1287,33 @@ fn activity_retries_an_older_change_and_can_redo_it() {
         },
     )
     .unwrap();
-    let original =
-        std::fs::read(home.join(CLAUDE_ROOT_RELATIVE).join(name).join("SKILL.md")).unwrap();
+    // Keep the real backup with the 0.5.6 record. One copy occupies a former link.
+    let inverse = serde_json::json!({
+        "op": "restore_backup", "path": shared, "pre_fingerprint": pre, "post_fingerprint": "absent",
+        "links": [{"path": claude, "target": target}],
+        "remove_copies": [
+            {"path": claude, "fingerprint": fingerprint_path(&claude)},
+            {"path": codex, "fingerprint": fingerprint_path(&codex)},
+        ],
+    });
+    previous
+        .conn
+        .execute(
+            "UPDATE events SET inverse=?1 WHERE id=?2",
+            [inverse.to_string(), split.event_id.0.clone()],
+        )
+        .unwrap();
+    let first = restore(&split.event_id.0);
+    assert_eq!(std::fs::read_link(&claude).unwrap(), Path::new(&target));
+    assert_eq!(std::fs::read(shared.join("SKILL.md")).unwrap(), original);
+    assert!(!codex.exists());
+    interrupt(&first);
+    restore(&restore(&split.event_id.0));
+    assert!(!shared.exists() && !claude.is_symlink());
+    for copy in [&claude, &codex] {
+        assert_eq!(std::fs::read(copy.join("SKILL.md")).unwrap(), original);
+    }
+
     let copies = ops::update_split_copies(
         &split_rt,
         &ctx(),

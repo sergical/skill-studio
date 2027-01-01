@@ -40,3 +40,39 @@ fn invocation_set_refuses_external_sidecar_instead_of_writing_outside_scope() {
         MD
     );
 }
+
+// `ln -s ~/dotfiles/agents ~/.agents`: every write to Skill Studio's own files
+// there failed with "File exists".
+#[test]
+fn a_linked_agents_folder_takes_a_change_and_its_undo() {
+    let home = tempfile::tempdir().unwrap();
+    let real = home.path().join("dotfiles/agents");
+    let file = real.join("skills/gamma/SKILL.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, MD).unwrap();
+    let link = home.path().join(".agents");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+
+    let changed = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    assert_eq!(changed["status"], "ok", "{changed}");
+    assert_ne!(std::fs::read_to_string(&file).unwrap(), MD);
+    let undone = headless::cli(home.path(), &["undo"]);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), MD);
+    assert_eq!(std::fs::read_link(&link).unwrap(), real);
+}
+
+#[test]
+fn a_journal_folder_linked_outside_the_home_takes_no_write() {
+    let home = fixture();
+    let outside = tempfile::tempdir().unwrap();
+    let agents = home.path().join(".agents");
+    std::fs::create_dir(&agents).unwrap();
+    std::os::unix::fs::symlink(outside.path(), agents.join("skill-studio-journal")).unwrap();
+
+    let result = headless::cli(home.path(), &["invocation", "gamma", "--manual"]);
+    assert_eq!(result["status"], "error", "{result}");
+    assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
+    let skill = home.path().join(".claude/skills/gamma/SKILL.md");
+    assert_eq!(std::fs::read_to_string(skill).unwrap(), MD);
+}

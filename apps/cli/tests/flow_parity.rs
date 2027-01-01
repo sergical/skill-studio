@@ -26,36 +26,18 @@ enum Surface {
 }
 
 /// Verdict, installed version and newest version for one named skill.
-fn skill_update<'a>(
-    surface: Surface,
-    report: &'a Value,
-    name: &str,
-) -> (&'a Value, &'a Value, &'a Value) {
-    match surface {
-        Surface::Cli => {
-            let row = report["data"]
-                .get(name)
-                .unwrap_or_else(|| panic!("{report}"));
-            (
-                &row["currency"],
-                &row["installed_commit"],
-                &row["latest_commit"],
-            )
-        }
-        Surface::Mcp => {
-            assert!(
-                report.get("error").is_none() && report["partial"] != true,
-                "{report}"
-            );
-            let row = report["skills"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["name"] == name)
-                .unwrap_or_else(|| panic!("{report}"));
-            (&row["currency"], &row["installed"], &row["latest"])
-        }
-    }
+fn skill_update<'a>(report: &'a Value, name: &str) -> (&'a Value, &'a Value, &'a Value) {
+    assert!(
+        report.get("error").is_none() && report["partial"] != true,
+        "{report}"
+    );
+    let row = report["skills"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == name)
+        .unwrap_or_else(|| panic!("{report}"));
+    (&row["currency"], &row["installed"], &row["latest"])
 }
 
 struct Fixture {
@@ -155,16 +137,11 @@ impl Fixture {
             }
         }
     }
-    fn check_updates(&self, args: &[&str], skills: &[&str]) -> Value {
-        match self.surface {
-            Surface::Cli => self.call(args, "check_updates", "outdated", &json!({})),
-            Surface::Mcp => self.raw(
-                &[],
-                "check_updates",
-                "outdated",
-                &json!({"skills": skills, "detail":"full"}),
-            ),
-        }
+    fn check_updates(&self, skills: &[&str], env: &[(String, String)]) -> Value {
+        let mut args = vec!["outdated", "--detail", "full"];
+        args.extend(skills.iter().flat_map(|skill| ["--skill", skill]));
+        let input = json!({"skills": skills, "detail": "full"});
+        self.raw_with_env(&args, "check_updates", "outdated", &input, env)
     }
     fn install(&self, name: &str) -> Value {
         let source = self.source(name, "Original");
@@ -181,7 +158,7 @@ impl Fixture {
         remote: bool,
         env: &[(String, String)],
     ) -> Value {
-        let mut args = vec!["pack", "show", source];
+        let mut args = vec!["pack", "show", source, "--detail", "full"];
         let (tool, input) = if remote {
             args.push("--remote");
             ("check_updates", json!({"pack":source,"detail":"full"}))
@@ -189,19 +166,10 @@ impl Fixture {
             ("packs", json!({"source":source,"detail":"full"}))
         };
         let shown = self.raw_with_env(&args, tool, "pack_show", &input, env);
-        let report = match self.surface {
-            Surface::Cli => {
-                assert_eq!(shown["operation"], "pack_show", "{shown}");
-                assert_eq!(shown["status"], "ok", "{shown}");
-                assert_eq!(shown["errors"], json!([]), "{shown}");
-                &shown["data"]
-            }
-            Surface::Mcp => {
-                assert!(shown.get("error").is_none(), "{shown}");
-                &shown
-            }
-        };
-        let pack = &report["packs"][0];
+        assert!(shown.get("error").is_none(), "{shown}");
+        assert_ne!(shown["partial"], true, "{shown}");
+        assert!(shown.get("packs_unknown").is_none(), "{shown}");
+        let pack = &shown["packs"][0];
         assert_eq!(pack["source"], shown_source, "{shown}");
         pack.clone()
     }
@@ -270,7 +238,10 @@ test -f node_modules/team-pack/skills/bundled/SKILL.md
 mkdir -p .agents/skills
 ln -s ../../node_modules/team-pack/skills/bundled .agents/skills/bundled
 cp "$HOME/owner-lock" skills-lock.json
+printf '\n# skills:start\n/.agents/skills/bundled\n# skills:end\n' >> .gitignore
 "#;
+    let ignore = project.join(".gitignore");
+    std::fs::write(&ignore, "node_modules\n").unwrap();
     for (name, script) in [("npx", sync), ("node", "#!/bin/sh\nexit 0\n")] {
         let file = bin.join(name);
         std::fs::write(&file, script).unwrap();
@@ -328,25 +299,43 @@ cp "$HOME/owner-lock" skills-lock.json
     let event = result["data"]["steps"][0]["state"]["event_id"]
         .as_str()
         .unwrap();
-    let undo = f.raw_with_env(
-        &[
-            "restore",
-            "--event-id",
-            event,
-            "--project",
-            project.to_str().unwrap(),
-        ],
-        "restore_event",
-        "restore_event",
-        &json!({"event_id":event}),
-        &env,
-    );
-    assert_eq!(undo["status"], "ok", "{undo}");
-    assert!(!installed.is_symlink());
+    let undo = |event: &str| {
+        let undo = f.raw_with_env(
+            &[
+                "restore",
+                "--event-id",
+                event,
+                "--project",
+                project.to_str().unwrap(),
+            ],
+            "restore_event",
+            "restore_event",
+            &json!({"event_id":event}),
+            &env,
+        );
+        assert_eq!(undo["status"], "ok", "{undo}");
+        undo["data"]["restore_event_id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let state = || {
+        let lock: Value = serde_json::from_slice(&std::fs::read(&lock).unwrap()).unwrap();
+        (
+            std::fs::read_link(&installed).ok(),
+            lock["skills"]["bundled"].clone(),
+            std::fs::read_to_string(&ignore).unwrap(),
+        )
+    };
+    let restored = state();
+    let undone = undo(event);
+    assert_eq!(state(), (None, Value::Null, "node_modules\n".into()));
     assert_eq!(
         std::fs::read_to_string(bundled.join("SKILL.md")).unwrap(),
         contents
     );
+    undo(&undone);
+    assert_eq!(state(), restored);
 }
 
 fn pack_installer_env(home: &std::path::Path, installer: &str) -> [(String, String); 1] {
@@ -1037,17 +1026,13 @@ esac
                 .success());
         }
         if flow == "Update a pack with a local fork" {
-            let (copies, install) = match f.surface {
-                Surface::Cli => ("skills", "install_command"),
-                Surface::Mcp => ("copies", "install"),
-            };
             std::fs::write(f.path("editable"), &original).unwrap();
             let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
-            assert_eq!(pack[copies][0]["edited"], false, "{pack}");
+            assert_eq!(pack["copies"][0]["edited"], false, "{pack}");
             std::fs::write(f.path("editable"), &edits).unwrap();
             let pack = f.show_pack_as(source, "github.com/fixture/pack", false, &env);
-            assert_eq!(pack[copies][0]["forked"], true, "{pack}");
-            assert!(pack[install].is_null(), "{pack}");
+            assert_eq!(pack["copies"][0]["forked"], true, "{pack}");
+            assert!(pack["install"].is_null(), "{pack}");
             let args = ["pack", "update", source];
             let plan = f.raw_with_env(
                 &["pack", "update", "--all", "--dry-run"],
@@ -1844,22 +1829,9 @@ fn share_installed_pack(f: &Fixture) {
         false,
         &[("PATH".into(), "/usr/bin:/bin".into())],
     );
-    let (install, pin) = match f.surface {
-        Surface::Cli => ("install_command", "ref_pin"),
-        Surface::Mcp => ("install", "pin"),
-    };
-    assert!(pack.get(install).is_none(), "{pack}");
-    assert_eq!(pack[pin], "team-v1", "{pack}");
-    let skills = pack["skills"].as_array().unwrap();
-    for name in ["review", "triage"] {
-        assert!(
-            skills.iter().any(|skill| match f.surface {
-                Surface::Cli => skill["name"] == name,
-                Surface::Mcp => skill == name,
-            }),
-            "{pack}"
-        );
-    }
+    assert!(pack.get("install").is_none(), "{pack}");
+    assert_eq!(pack["pin"], "team-v1", "{pack}");
+    assert_eq!(pack["skills"], json!(["review", "triage"]), "{pack}");
     assert_eq!(std::fs::read_to_string(manifest).unwrap(), config);
 }
 
@@ -1996,7 +1968,8 @@ fn exercise(flow: &str, surface: Surface) {
                 br#"{"version":3,"skills":{"missing":{"source":"owner/repo","sourceType":"github","sourceUrl":"https://github.com/owner/repo","skillFolderHash":"hash","installedAt":"2024-01-01T00:00:00Z","updatedAt":"2024-01-01T00:00:00Z"}}}"#,
             )
             .unwrap();
-            let outdated = f.check_updates(&["outdated", "--skill", "missing"], &["missing"]);
+            let outdated =
+                f.check_updates(&["missing"], &[("PATH".into(), "/usr/bin:/bin".into())]);
             let library = f.call(
                 &["library", "--source", "owner/repo"],
                 "library",
@@ -2004,7 +1977,7 @@ fn exercise(flow: &str, surface: Surface) {
                 &json!({"source": "owner/repo"}),
             );
             assert_eq!(
-                skill_update(f.surface, &outdated, "missing").0,
+                skill_update(&outdated, "missing").0,
                 "missing_on_disk",
                 "{outdated}"
             );
@@ -2344,9 +2317,21 @@ fn exercise(flow: &str, surface: Surface) {
                     installed.to_string(),
                 )
                 .unwrap();
-                let result = f.check_updates(&["outdated"], &[]);
-                skill_update(f.surface, &result, "gamma");
-                let (currency, installed, latest) = skill_update(f.surface, &result, "example");
+                let result = f.check_updates(
+                    &["gamma", "example"],
+                    &[("PATH".into(), "/usr/bin:/bin".into())],
+                );
+                let all = f.raw_with_env(
+                    &["outdated"],
+                    "check_updates",
+                    "outdated",
+                    &json!({}),
+                    &[("PATH".into(), "/usr/bin:/bin".into())],
+                );
+                assert_eq!(all["updates"][0]["name"], "example", "{all}");
+                assert_ne!(all["partial"], true, "{all}");
+                skill_update(&result, "gamma");
+                let (currency, installed, latest) = skill_update(&result, "example");
                 assert_eq!(currency, "update_available", "{result}");
                 assert_eq!(installed, "1.0.0");
                 assert_eq!(latest, "2.0.0");
@@ -2388,22 +2373,14 @@ esac
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
             let env = [("PATH".into(), format!("{}:/usr/bin:/bin", bin.display()))];
-            let read = || {
-                f.raw_with_env(
-                    &["outdated", "--skill", "example"],
-                    "check_updates",
-                    "outdated",
-                    &json!({"skills":["example"], "detail":"full"}),
-                    &env,
-                )
-            };
+            let read = || f.check_updates(&["example"], &env);
             let online = read();
-            let (currency, _, latest) = skill_update(f.surface, &online, "example");
+            let (currency, _, latest) = skill_update(&online, "example");
             assert_eq!(currency, "update_available", "{online}");
             assert_eq!(latest, "3.0.0");
             std::fs::write(&gh, "#!/bin/sh\nexit 1\n").unwrap();
             let offline = read();
-            let (currency, _, latest) = skill_update(f.surface, &offline, "example");
+            let (currency, _, latest) = skill_update(&offline, "example");
             assert_eq!(currency, "unknown", "{offline}");
             assert!(latest.is_null());
         }
@@ -3337,20 +3314,25 @@ fn outdated_finds_an_older_project_copy_when_the_global_copy_is_current() {
     ];
     let cli = headless::cli_with_env(
         &home,
-        &["outdated", "--project", project.to_str().unwrap()],
+        &[
+            "outdated",
+            "--skill",
+            "shared",
+            "--detail",
+            "full",
+            "--project",
+            project.to_str().unwrap(),
+        ],
         &env,
     );
     let mcp = headless::mcp_with_env(
         &home,
         "check_updates",
-        &json!({"skills":[],"detail":"full"}),
+        &json!({"skills":["shared"],"detail":"full"}),
         &env,
     );
-    for (surface, answer) in [
-        (Surface::Cli, &cli),
-        (Surface::Mcp, &mcp["result"]["structuredContent"]),
-    ] {
-        let (currency, installed, latest) = skill_update(surface, answer, "shared");
+    for answer in [&cli, &mcp["result"]["structuredContent"]] {
+        let (currency, installed, latest) = skill_update(answer, "shared");
         assert_eq!(currency, "update_available", "{answer}");
         assert_eq!(installed, "old");
         assert_eq!(latest, "current");

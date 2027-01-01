@@ -8,6 +8,7 @@
 //! repair calls, duplicates, modes and the other statuses.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -15,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::copy_ref::copy_ref;
 use crate::dto::{CopyStatus, DeploymentDto, InstalledSkillDto, Inventory};
 use crate::error::FixCall;
-use crate::harness::HarnessCatalog;
+use crate::harness::{HarnessCatalog, HarnessFacts};
 use crate::identity::{AgentId, DeploymentId, RootKind, RootScope};
 use crate::library::{LibraryReport, LibraryRow};
 use crate::ops_invocation::{InvocationDeployment, InvocationMode};
@@ -213,6 +214,62 @@ fn duplicate_copies<'a>(
             overlaps.then_some(copy)
         })
         .collect()
+}
+
+/// What parking the `extra` copies of `skill` would do beyond taking a
+/// duplicate away, as far as the copies themselves show. Empty when no agent
+/// would notice.
+pub(crate) fn extra_copy_blockers(
+    skill: &InstalledSkillDto,
+    extra: &[&DeploymentDto],
+    catalog: &HarnessCatalog,
+) -> Vec<&'static str> {
+    fn place(copy: &DeploymentDto) -> &Path {
+        copy.resolved_path.as_ref().unwrap_or(&copy.path)
+    }
+    let live = live_copies(skill);
+    let parked: BTreeSet<_> = extra.iter().map(|copy| place(copy)).collect();
+    let (gone, kept): (Vec<&DeploymentDto>, Vec<&DeploymentDto>) =
+        live.iter().partition(|copy| parked.contains(&place(copy)));
+    let in_same_place = |gone: &DeploymentDto, copy: &DeploymentDto| {
+        copy.root.scope == RootScope::Global || copy.root.scope == gone.root.scope
+    };
+    let keeps_a_copy = |gone: &DeploymentDto, agent: &HarnessFacts| {
+        kept.iter()
+            .any(|copy| in_same_place(gone, copy) && agent_loads_copy(copy, agent))
+    };
+    let only_copy = gone.iter().any(|copy| {
+        catalog
+            .facts
+            .iter()
+            .any(|agent| agent_loads_copy(copy, agent) && !keeps_a_copy(copy, agent))
+    });
+    // An extra copy with its own text is more than a duplicate. One that only
+    // missed the library's last update is not.
+    let is_old = |copy: &DeploymentDto| copy.copy_status == Some(CopyStatus::Stale);
+    let edited = |copy: &&DeploymentDto| {
+        !is_old(copy)
+            && kept.iter().any(|other| {
+                in_same_place(copy, other)
+                    && !is_old(other)
+                    && other.content_hash != copy.content_hash
+            })
+    };
+    [
+        extra
+            .iter()
+            .any(|copy| copy.in_git_repo)
+            .then_some("in_git_repo"),
+        extra.iter().any(edited).then_some("content_differs"),
+        only_copy.then_some("only_copy_for_an_agent"),
+        extra
+            .iter()
+            .any(|copy| crate::ops::refuse_unparkable(copy).is_err())
+            .then_some("cannot_be_parked"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 /// Facts for every own skill in the scan, in scan (name) order.
@@ -446,6 +503,15 @@ pub fn skill_dependents<'a>(links: &'a [NamedSkillLink], name: &str) -> Vec<&'a 
     names.sort_unstable();
     names.dedup();
     names
+}
+
+/// Whether another skill needs `name`. It can read that skill's files by a
+/// path such as `../name/SKILL.md`, so a second copy somewhere else does not
+/// stand in for the one next to it.
+pub(super) fn is_needed_by_a_skill(links: &[NamedSkillLink], name: &str) -> bool {
+    links
+        .iter()
+        .any(|link| link.to == name && link.from != name && link.strength == LinkStrength::Needs)
 }
 
 /// Skills `name` links to, and skills that link to `name`, any strength.

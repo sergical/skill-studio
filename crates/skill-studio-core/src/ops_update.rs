@@ -74,7 +74,7 @@ use crate::ports::{
 /// Both run with the process cwd set to the project path for a
 /// project-scope update (`commands.rs`'s `run_update_skill`:
 /// `command.current_dir(project_path)`), the same fix `install`'s own
-/// `cli_args_and_cwd` carries for a project-scope install (`skills@1.12.2`
+/// `cli_args_and_cwd` carries for a project-scope install (`skills@1.13.1`
 /// has no `--cwd` flag). `skills update` without a scope flag means scope
 /// "both", so a project update names `--project` to leave the global copy of
 /// the same name alone.
@@ -599,11 +599,9 @@ fn replaced_folders(rt: &Runtime, req: &UpdateRequest, destination: &Path) -> Ve
         );
         let shared = fs.canonicalize(destination).ok();
         for entry in entries {
-            let is_real_folder = fs
-                .symlink_metadata(&entry)
-                .is_ok_and(|facts| facts.kind != FileKind::Symlink);
             // Through a linked agent folder this is `destination` itself.
-            let is_copy = is_real_folder && fs.canonicalize(&entry).ok() != shared;
+            let is_copy = crate::skills_cli_agents::cli_rewrites_copy(fs, &entry)
+                && fs.canonicalize(&entry).ok() != shared;
             if is_copy && !folders.contains(&entry) {
                 folders.push(entry);
             }

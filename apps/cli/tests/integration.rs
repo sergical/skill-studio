@@ -23,6 +23,7 @@ mod flow_parity;
 mod invocation_parity;
 mod listing;
 mod mcp_stdio;
+mod pack_restore_real_tool;
 mod random_ops;
 mod served_skills;
 mod telemetry;
