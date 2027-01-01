@@ -6,7 +6,7 @@
 // ============================================================================
 
 import { useEffect } from "react";
-import { isModalSurfaceOpen } from "../lib/app-shortcuts";
+import { FLOATING_LISTBOX, isModalSurfaceOpen } from "../lib/app-shortcuts";
 import { useAppStore } from "../store/appStore";
 
 function isEditable(target: EventTarget | null): boolean {
@@ -15,7 +15,7 @@ function isEditable(target: EventTarget | null): boolean {
     target.tagName === "INPUT" ||
     target.tagName === "TEXTAREA" ||
     target.isContentEditable ||
-    target.closest('[role="dialog"], [role="menu"], [role="listbox"]'),
+    target.closest(`[role="dialog"], [role="menu"], ${FLOATING_LISTBOX}`),
   );
 }
 
