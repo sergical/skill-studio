@@ -599,11 +599,9 @@ fn replaced_folders(rt: &Runtime, req: &UpdateRequest, destination: &Path) -> Ve
         );
         let shared = fs.canonicalize(destination).ok();
         for entry in entries {
-            let is_real_folder = fs
-                .symlink_metadata(&entry)
-                .is_ok_and(|facts| facts.kind != FileKind::Symlink);
             // Through a linked agent folder this is `destination` itself.
-            let is_copy = is_real_folder && fs.canonicalize(&entry).ok() != shared;
+            let is_copy = crate::skills_cli_agents::cli_rewrites_copy(fs, &entry)
+                && fs.canonicalize(&entry).ok() != shared;
             if is_copy && !folders.contains(&entry) {
                 folders.push(entry);
             }

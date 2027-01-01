@@ -589,6 +589,21 @@ pub(crate) fn cli_update_targets(
     }
 }
 
+/// Whether `npx skills update` takes `folder` for a copy of a skill and rewrites it: a real
+/// folder with a skill file of its own (`resolveExistingCopy` in `dist/_chunks/update.mjs`). It
+/// leaves a folder that only groups other skills alone.
+pub(crate) fn cli_rewrites_copy(fs: &dyn crate::ports::ScopeFs, folder: &Path) -> bool {
+    let is_link = fs
+        .symlink_metadata(folder)
+        .map_or(true, |facts| facts.kind == FileKind::Symlink);
+    !is_link
+        && fs.read_dir(folder).is_ok_and(|entries| {
+            entries.iter().any(|entry| {
+                entry.kind == FileKind::File && entry.name.eq_ignore_ascii_case("SKILL.md")
+            })
+        })
+}
+
 /// The skills folder of each Eve subagent that the project's `skills-lock.json` records for the
 /// skill `name`. The CLI records the root agent as an empty name; its folder is in
 /// [`PROJECT_FOLDERS`]. A lock that cannot be read gives none: the CLI then refuses to update.
