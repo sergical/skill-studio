@@ -59,6 +59,7 @@ use std::sync::Arc;
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
 use skill_studio_core::agent::extras_list::ExtrasListRequest;
+use skill_studio_core::agent::packs::PacksRequest;
 use skill_studio_core::agent::{AnswerDetail, AnswerMeta, AnswerPayload};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
@@ -1161,6 +1162,7 @@ struct PackWriteArgs {
 }
 
 #[derive(clap::Args)]
+#[command(mut_arg("cursor", |arg| arg.help("Continue from page.next (page.next_cursor with --json=full or --remote). Repeat the same scope and filters")))]
 struct PackArgs {
     #[command(flatten)]
     scope: ScopeArgs,
@@ -1172,8 +1174,12 @@ struct PackArgs {
     remote: bool,
     #[command(flatten)]
     view: ViewArgs,
-    #[arg(long)]
-    json: bool,
+    /// Use full for copies, readers and install commands (compact JSON only).
+    #[arg(long, requires = "json", conflicts_with = "remote", value_parser = parse_wire_name::<AnswerDetail>)]
+    detail: Option<AnswerDetail>,
+    /// Print the MCP packs answer with meta. Use --json=full for the original envelope, which --remote always prints.
+    #[arg(long, value_enum, num_args = 0..=1, require_equals = true, default_missing_value = "compact", value_name = "FORMAT")]
+    json: Option<JsonFormat>,
 }
 
 /// Which rows to print. JSON lists keep rows until the answer is 32 KB and
@@ -1598,7 +1604,19 @@ fn dispatch(cli: Cli) -> ExitCode {
                     cursor: view.cursor,
                     fields: view.fields,
                 };
-                run_extras_json(&scope, &request, view.count_by, time)
+                let mut paging = request.view();
+                paging.count_by = view.count_by;
+                CompactRead {
+                    scope: &scope,
+                    project: None,
+                    operation: Operation::Extras,
+                    view: paging,
+                    detail: request.detail,
+                    time,
+                }
+                .run(&("extras", request.cursor_seed()), |rt, ctx| {
+                    skill_studio_host::agent_report_reads::extras_answer(rt, ctx, &request)
+                })
             } else {
                 if agent.is_some() || detail.is_some() {
                     Cli::command()
@@ -4144,84 +4162,87 @@ fn run_turn_on(
     })
 }
 
-fn run_extras_json(
-    scope: &ScopeArgs,
-    request: &ExtrasListRequest,
-    count_by: Option<String>,
+/// CLI read adapter for the compact MCP answer. The tool name and the
+/// request without paging must match MCP so either can continue a page.
+struct CompactRead<'a> {
+    scope: &'a ScopeArgs,
+    project: Option<&'a std::path::Path>,
+    operation: Operation,
+    view: ViewRequest,
+    detail: AnswerDetail,
     time: bool,
-) -> ExitCode {
-    use skill_studio_core::ErrorCode;
-    use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
+}
 
-    let (raw, lease_root) = scope.resolve_with_extra_project(None);
-    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let (scope, result) = match read_runtime(scope, &raw, lease_root.clone(), false) {
-        Ok(mut rt) => {
-            // As in MCP, only open existing locks and flag a read through a busy writer.
-            let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
-            rt.ports.leases = leases.clone();
-            let result = skill_studio_host::agent_report_reads::extras_answer(&rt, &ctx, request)
-                .map(|mut answer| {
-                    if leases.met_busy() {
-                        answer.mark_partial(BUSY_READ_NOTE.to_owned());
-                    }
-                    answer
-                })
-                .map_err(|error| fold_error_path(error, &rt.scope));
-            (AnswerScope::of(&rt.scope.effective()), result)
+impl CompactRead<'_> {
+    fn run<T: AnswerPayload>(
+        self,
+        query: &(&str, impl serde::Serialize),
+        read: impl FnOnce(&Runtime, &OpContext) -> Result<T, skill_studio_core::CoreError>,
+    ) -> ExitCode {
+        use skill_studio_core::ErrorCode;
+        use skill_studio_host::read_through_lease::{ReadThroughLeases, BUSY_READ_NOTE};
+
+        let (raw, lease_root) = self.scope.resolve_with_extra_project(self.project);
+        let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+        let (scope, result) = match read_runtime(self.scope, &raw, lease_root.clone(), false) {
+            Ok(mut rt) => {
+                // As in MCP, only open existing locks and flag a read through a busy writer.
+                let leases = Arc::new(ReadThroughLeases::new(rt.ports.leases.clone(), lease_root));
+                rt.ports.leases = leases.clone();
+                let result = read(&rt, &ctx)
+                    .map(|mut answer| {
+                        if leases.met_busy() {
+                            answer.mark_partial(BUSY_READ_NOTE.to_owned());
+                        }
+                        answer
+                    })
+                    .map_err(|error| fold_error_path(error, &rt.scope));
+                (AnswerScope::of(&rt.scope.effective()), result)
+            }
+            Err(error) => {
+                let error = fold_error_path(error, &raw);
+                (
+                    AnswerScope {
+                        id: skill_studio_core::ScopeId::for_canonical_home(&raw.home_root),
+                        kind: raw.kind,
+                        home: raw.home_root,
+                    },
+                    Err(error),
+                )
+            }
+        };
+        let timing = ctx.take_timing();
+        if let Err(error) = &result {
+            if timing.is_none() {
+                skill_studio_host::telemetry::record_early_refusal(
+                    skill_studio_host::telemetry::Surface::Cli,
+                    self.operation,
+                    &ctx.correlation_id,
+                    error.code,
+                );
+            }
         }
-        Err(error) => {
-            let error = fold_error_path(error, &raw);
-            (
-                AnswerScope {
-                    id: skill_studio_core::ScopeId::for_canonical_home(&raw.home_root),
-                    kind: raw.kind,
-                    home: raw.home_root,
-                },
-                Err(error),
-            )
-        }
-    };
-    let timing = ctx.take_timing();
-    if let Err(error) = &result {
-        if timing.is_none() {
-            skill_studio_host::telemetry::record_early_refusal(
-                skill_studio_host::telemetry::Surface::Cli,
-                Operation::Extras,
-                &ctx.correlation_id,
-                error.code,
-            );
-        }
+        let read_error = result.as_ref().err().map(|error| error.code);
+        let meta = AnswerMeta {
+            correlation_id: ctx.correlation_id.0.clone(),
+            scope,
+        };
+        let mut answer = agent_answer(result, &self.view, self.detail, query, &meta);
+        // A bad view (e.g. a stale cursor) overrides even a partial read.
+        let status = if answer.is_error {
+            read_error
+                .unwrap_or(ErrorCode::InvalidRequest)
+                .exit_status()
+        } else if answer.structured["partial"] == true {
+            ErrorCode::Incomplete.exit_status()
+        } else {
+            0
+        };
+        answer.structured["meta"] = answer.meta;
+        output::write_json(&answer.structured);
+        print_timing(self.time, timing.as_ref());
+        exit_code(status)
     }
-    let read_error = result.as_ref().err().map(|error| error.code);
-    let partial = result.as_ref().is_ok_and(|answer| answer.partial);
-    let meta = AnswerMeta {
-        correlation_id: ctx.correlation_id.0.clone(),
-        scope,
-    };
-    let mut view = request.view();
-    view.count_by = count_by;
-    let mut answer = agent_answer(
-        result,
-        &view,
-        request.detail,
-        &("extras", request.cursor_seed()),
-        &meta,
-    );
-    // A bad view (e.g. a stale cursor) overrides even a partial read.
-    let status = if answer.is_error {
-        read_error
-            .unwrap_or(ErrorCode::InvalidRequest)
-            .exit_status()
-    } else if partial {
-        ErrorCode::Incomplete.exit_status()
-    } else {
-        0
-    };
-    answer.structured["meta"] = answer.meta;
-    output::write_json(&answer.structured);
-    print_timing(time, timing.as_ref());
-    exit_code(status)
 }
 
 fn run_extras(scope: &ScopeArgs, view: &ViewRequest, json: bool, time: bool) -> ExitCode {
@@ -4455,10 +4476,22 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     } else {
         Operation::PackList
     };
+    if !args.remote && matches!(args.json, Some(JsonFormat::Compact)) {
+        return run_packs_json(source, args, operation, time);
+    }
+    if args.detail.is_some() {
+        Cli::command()
+            .error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "--detail requires compact --json",
+            )
+            .exit();
+    }
+    let json = args.json.is_some();
     let rt = match build_runtime_with_project::<PackReport>(
         &args.scope,
         operation,
-        args.json,
+        json,
         args.project_path.as_deref(),
     ) {
         Ok(rt) => rt,
@@ -4483,7 +4516,7 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
     let view = args.view.into();
     let finish_pack = |result, request: &serde_json::Value| {
         let envelope = ResultEnvelope::from_result(operation, &rt.scope, &ctx, result);
-        finish_view(&envelope, &view, request, args.json, time, |envelope| {
+        finish_view(&envelope, &view, request, json, time, |envelope| {
             output::print_data(envelope, view.limit, |data, view| {
                 lists_text::packs_text(data, operation == Operation::PackShow, view)
             });
@@ -4509,6 +4542,40 @@ fn run_pack(action: PackCommand, time: bool) -> ExitCode {
             &serde_json::json!(request),
         )
     }
+}
+
+/// `pack list` and `pack show` from local files, as MCP `packs` answers.
+fn run_packs_json(
+    source: Option<String>,
+    args: PackArgs,
+    operation: Operation,
+    time: bool,
+) -> ExitCode {
+    let request = PacksRequest {
+        source,
+        project_path: args.project_path,
+        detail: args.detail.unwrap_or_default(),
+        limit: args.view.limit,
+        cursor: args.view.cursor,
+        fields: args.view.fields,
+    };
+    let mut view = request.view();
+    view.count_by = args.view.count_by;
+    CompactRead {
+        scope: &args.scope,
+        project: request.project_path.as_deref(),
+        operation,
+        view,
+        detail: request.detail,
+        time,
+    }
+    .run(&("packs", request.cursor_seed()), |rt, ctx| {
+        let answer = skill_studio_host::agent_report_reads::packs_answer(rt, ctx, &request)?;
+        match &request.source {
+            Some(source) if answer.count == 0 => Err(skill_studio_core::pack::no_pack(source)),
+            _ => Ok(answer),
+        }
+    })
 }
 
 /// `only` narrows an update to skills by name. Empty: every skill.

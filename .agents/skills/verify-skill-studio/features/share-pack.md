@@ -10,7 +10,7 @@ Open Packs, point at a row or focus its actions, and choose **Copy install comma
 
 ## Driving it with control-skill-studio
 
-Install two skills from the fixture and run `cli -- pack show "$url"` and `mcp packs '{"source":"…","detail":"full"}'`. Compare the install lines and replay the command in an empty teammate project. Check the project lock for the two names, source and ref. A pack installed from a tag must share that tag.
+Install two skills from the fixture and run `cli -- pack show "$url" --detail full` and `mcp packs '{"source":"…","detail":"full"}'`. Compare the install lines and replay the command in an empty teammate project. Check the project lock for the two names, source and ref. A pack installed from a tag must share that tag.
 
 ## Gotchas
 

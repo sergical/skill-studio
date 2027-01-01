@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Changed
 
 - Forking a skill and pulling its upstream changes download all of the skill's files in one request instead of one request per file.
+- `skill-studio extras`, `pack list` and `pack show` print the same short JSON as the MCP tools `extras` and `packs` with `--json`. Add `--detail full` for file paths, copies and install commands. Scripts that read the old fields under `data` should use `--json=full`. `pack list --remote` and `pack show --remote` have not changed.
 - Use MCP `check_updates` with `skills: []` for every skill's status or pass a list of names to check just those skills. Both skip pack lookups. The older `outdated` tool requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - Use MCP `skills` with `conflicts: []` to compare every skill or pass a list of names to compare just those. Each folder appears once, grouped by identical content. The older `diagnose_conflict` tool remains available with `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
 - MCP `skills` with `mismatches: true` shows which agents require a request and which can load a skill automatically, including parked and disabled copies. Use `status: "mode_mismatch"` for active readers. The old `invocation_mismatches` call requires `SKILL_STUDIO_MCP_DEV_TOOLS=1`.
