@@ -257,9 +257,8 @@ with no shared copy in `.agents/skills` (turned off for an agent, split, or
 deleted), because `npx skills update` updates only that copy.
 
 An update also skips a skill when it would replace an agent's own copy
-that differs from the shared copy. `npx skills update` writes an agent's own
-copy only when the skill was installed by copy. A copy beside an install
-by link stays as it is and stops no update. An edit saved after the plan stops that skill's update.
+that differs from the shared copy. `npx skills update` writes every such copy,
+also beside an install by link. An edit saved after the plan stops that skill's update.
 The app asks instead of skipping: its Update buttons make the same comparison
 (`ops::update_losses`) and name every edit the update would replace
 (`apps/desktop/e2e/update-all.e2e.ts`).

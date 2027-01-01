@@ -1,5 +1,5 @@
 //! Where `ops::install` writes for a chosen harness set, following `skills`
-//! CLI 1.12.2 for skills.sh installs. Native Copy and dotagents keep pi
+//! CLI 1.13.1 for skills.sh installs. Native Copy and dotagents keep pi
 //! in its own agent folder. These rules follow `installSkillForAgent`,
 //! `createSymlink`, and the mode choice in `add`:
 //!

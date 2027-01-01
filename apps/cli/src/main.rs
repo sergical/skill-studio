@@ -608,7 +608,7 @@ enum Command {
         #[arg(long, conflicts_with = "method")]
         dry_run: bool,
         /// Also update skills with local edits. `undo` puts the edits back.
-        #[arg(long, conflicts_with = "method")]
+        #[arg(long)]
         overwrite_edits: bool,
         /// Also update skills from a source that is on the list of sources
         /// reported for malware.
@@ -1813,6 +1813,7 @@ fn dispatch(cli: Cli) -> ExitCode {
                         source_dir,
                         source,
                         ref_pin,
+                        overwrite_edits,
                         allow_reported_source,
                         json,
                     },
@@ -2772,8 +2773,37 @@ struct UpdateArgs<'a> {
     source_dir: Option<PathBuf>,
     source: Option<String>,
     ref_pin: Option<String>,
+    overwrite_edits: bool,
     allow_reported_source: bool,
     json: bool,
+}
+
+/// Refuses requests that would lose local edits, unless `overwrite_edits`. Each request then
+/// replaces only the folders that were checked.
+fn check_update_edits(
+    rt: &Runtime,
+    ctx: &OpContext,
+    requests: &mut [UpdateRequest],
+    overwrite_edits: bool,
+) -> Result<(), skill_studio_core::CoreError> {
+    let losses = ops::update_losses(rt, ctx, requests)?;
+    let mut edited = Vec::new();
+    for (request, loss) in requests.iter_mut().zip(losses) {
+        if !loss.reasons.is_empty() {
+            edited.push(format!("{}: {}", request.skill.0, loss.reasons.join(". ")));
+        }
+        request.expected_folders = Some(loss.folders);
+    }
+    if edited.is_empty() || overwrite_edits {
+        return Ok(());
+    }
+    Err(skill_studio_core::CoreError::new(
+        skill_studio_core::ErrorCode::DriftConflict,
+        format!(
+            "nothing was updated. {}. Add --overwrite-edits to update anyway",
+            edited.join(". ")
+        ),
+    ))
 }
 
 fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
@@ -2785,6 +2815,7 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
         source_dir,
         source,
         ref_pin,
+        overwrite_edits,
         allow_reported_source,
         json,
     } = args;
@@ -2825,7 +2856,7 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
         Some(path) => RootScope::Project(ProjectRef(path.clone())),
         None => RootScope::Global,
     };
-    let requests: Vec<UpdateRequest> = skills
+    let mut requests: Vec<UpdateRequest> = skills
         .into_iter()
         .map(|skill| UpdateRequest {
             skill: SkillName(skill),
@@ -2838,6 +2869,13 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
             allow_reported_source,
         })
         .collect();
+    if method != InstallMethod::Copy {
+        if let Err(err) = check_update_edits(&rt, &ctx, &mut requests, overwrite_edits) {
+            return early_error::<skill_studio_core::dto::UpdateAllOutcome>(
+                operation, &rt.scope, &ctx, err, json, time,
+            );
+        }
+    }
     if requests.len() == 1 {
         let result = ops::update(&rt, &ctx, &requests[0]);
         let envelope = ResultEnvelope::from_result(Operation::Update, &rt.scope, &ctx, result);

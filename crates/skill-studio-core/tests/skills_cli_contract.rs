@@ -75,7 +75,7 @@ fn skills_cli_contract_global_pack() {
     assert!(!c.home.join(".agents/.skill-lock.json").exists());
     assert!(!c.home.join("skills-lock.json").exists());
     assert!(!c.home.join(".claude/skills").exists());
-    // W2 and W3. One selected agent defaults to copies in skills 1.12.2.
+    // W2 and W3. One selected agent defaults to copies in skills 1.13.1.
     c.global(&[
         "add",
         &c.pack.url,
