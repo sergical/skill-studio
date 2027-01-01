@@ -355,16 +355,21 @@ function OlderHistoryNote({ folder, unreadable }: OlderHistoryNoteProps) {
   );
 }
 
+interface SkillHistorySectionProps {
+  /** The snapshot's `skills_revision`: a new one means a change may have added a row. */
+  skillsRevision?: number;
+}
+
 /**
  * The Activity view's History section: every event store row, newest first.
- * Fetched on mount and refetched after a successful restore - the backend
- * already re-emits `skills://snapshot` on its own after a mutating command,
- * so nothing else needs to be triggered here.
+ * Loaded again when the skills change, because Activity stays mounted under a
+ * skill page opened from it, and after each restore.
  */
-export function SkillHistorySection() {
+export function SkillHistorySection({ skillsRevision }: SkillHistorySectionProps) {
   const addToast = useAppStore((state) => state.addToast);
   const listSkillEvents = useAppStore((state) => state.listSkillEvents);
-  const history = useLoad("skill-events", listSkillEvents, {
+  const history = useLoad(`skill-events:${skillsRevision}`, listSkillEvents, {
+    keepPreviousData: true,
     // A refetch that fails after a restore keeps the rows it had, which is not worth a toast.
     onFailed: (message) => {
       if (history.data === undefined)

@@ -84,7 +84,7 @@ export function SkillActivityView({
               )}
             </p>
           )}
-          <SkillHistorySection />
+          <SkillHistorySection skillsRevision={snapshot.skills_revision} />
         </div>
       </PageShell>
     );
@@ -147,7 +147,7 @@ export function SkillActivityView({
             className="self-start @[52rem]:col-start-1 @[52rem]:row-start-2"
           />
         </div>
-        <SkillHistorySection />
+        <SkillHistorySection skillsRevision={snapshot.skills_revision} />
       </div>
     </PageShell>
   );

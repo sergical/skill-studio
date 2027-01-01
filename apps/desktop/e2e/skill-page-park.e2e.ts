@@ -58,3 +58,22 @@ test("Park for every agent turns every copy off and Restore in Activity turns th
   await openSkillsPage(page, "Skills", SKILL);
   await expect(skillRow(page, SKILL)).toHaveCount(1);
 });
+
+test("a skill opened from Activity and parked there shows as Parked when you go back", async ({
+  page,
+}) => {
+  await openApp(page);
+  await openSidebarPage(page, "Activity");
+  const main = page.getByRole("main");
+  await main
+    .getByRole("button", { name: new RegExp(SKILL) })
+    .first()
+    .click();
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Park for every agent" }).click();
+  await expect(toasts(page).getByText(`Parked ${SKILL}`)).toBeVisible();
+
+  await main.getByRole("button", { name: "Activity", exact: true }).click();
+
+  await expect(main.getByText("Parked", { exact: true })).toBeVisible();
+});
