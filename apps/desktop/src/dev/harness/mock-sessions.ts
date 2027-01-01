@@ -128,10 +128,10 @@ export function mockSkillSessionsReport(snapshot: SkillSnapshot): SkillSessionsR
         sessions_with_miss: 0,
       },
       {
-        harness: "cursor",
+        harness: "grok-build",
         records: "uses_only",
-        note: "Skill Studio does not yet read saved listings for Cursor.",
-        doc: "https://cursor.com/docs/skills",
+        note: "Skill Studio does not yet read saved listings for Grok Build.",
+        doc: "https://docs.grok.com/build/agents-window/skills",
         sessions_read: 0,
         sessions_with_listing: 0,
         sessions_with_use: 0,

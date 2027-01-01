@@ -188,9 +188,9 @@ test("Check for updates on Home runs a check and changes the caption from never 
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
-/** Gives Cursor one use of a skill Claude Code also used, so only who has history changes; returns
- * the skill only Cursor reads. */
-async function addCursorHistory(page: Page): Promise<string> {
+/** Gives Grok Build one use of a skill Claude Code also used, so only who has history changes; returns
+ * the skill only Grok Build reads. */
+async function addGrokBuildHistory(page: Page): Promise<string> {
   const name = await page.evaluate(() => {
     const harness = window.__harness;
     if (!harness) throw new Error("dev harness missing");
@@ -201,35 +201,35 @@ async function addCursorHistory(page: Page): Promise<string> {
       {
         ...used,
         last_30_days: used.last_30_days + 1,
-        by_harness_30_days: { ...used.by_harness_30_days, cursor: 1 },
-        by_hour: [...used.by_hour, { ...hour, harness: "cursor", count: 1 }],
+        by_harness_30_days: { ...used.by_harness_30_days, "grok-build": 1 },
+        by_hour: [...used.by_hour, { ...hour, harness: "grok-build", count: 1 }],
       },
       ...snapshot.invocations.slice(1),
     ];
     void harness.publish({ ...snapshot, invocations });
-    return snapshot.skills.find((skill) => skill.deployments.every((d) => d.agent === "Cursor"))
+    return snapshot.skills.find((skill) => skill.deployments.every((d) => d.agent === "Grok Build"))
       ?.name;
   });
-  if (!name) throw new Error("no Cursor-only skill");
+  if (!name) throw new Error("no Grok-Build-only skill");
   return name;
 }
 
-// Code review round 3: with Cursor turned off and its earlier history still in the snapshot, Home
-// offered 10 skills to park, one of them read only by Cursor. Only the kept agents' history counts.
-test("with Cursor turned off, its history adds nothing to Home's unused count, the prompt or the Skills list", async ({
+// Code review round 3: with Grok Build turned off and its earlier history still in the snapshot, Home
+// offered 10 skills to park, one of them read only by Grok Build. Only the kept agents' history counts.
+test("with Grok Build turned off, its history adds nothing to Home's unused count, the prompt or the Skills list", async ({
   page,
 }) => {
   // Two app loads and a page change: twice the work of the other tests here, and CI runs each
   // about ten times slower than a laptop.
   test.slow();
   await catchClipboard(page);
-  // Cursor kept: its history makes its one skill unused, ten to park.
-  let home = await openHome(page, "claude-history-cursor-skill");
-  const cursorOnly = await addCursorHistory(page);
+  // Grok Build kept: its history makes its one skill unused, ten to park.
+  let home = await openHome(page, "claude-history-grok-build-skill");
+  const grokOnly = await addGrokBuildHistory(page);
   await expect(home.getByRole("button", { name: /^10 unused skills$/ })).toBeVisible();
 
   // The other nine skills are shared with Claude. A gap in its history
-  // leaves only the skill that Cursor reads on its own.
+  // leaves only the skill that Grok Build reads on its own.
   await page.evaluate(() => {
     const harness = window.__harness!;
     return harness.publish({
@@ -239,16 +239,16 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   });
   await home.getByRole("button", { name: "1 unused skill", exact: true }).click();
   expect(await skillsListed(page)).toBe(1);
-  await expect(page.getByRole("gridcell", { name: cursorOnly, exact: true })).toBeVisible();
+  await expect(page.getByRole("gridcell", { name: grokOnly, exact: true })).toBeVisible();
 
-  await openFirstRun(page, "/?persona=claude-history-cursor-skill");
+  await openFirstRun(page, "/?persona=claude-history-grok-build-skill");
   await page.getByRole("checkbox", { name: "Grok Build", exact: true }).press("Space");
   await continueToHome(page);
   home = page.getByRole("region", { name: "Your skills at a glance" });
-  await addCursorHistory(page);
+  await addGrokBuildHistory(page);
   await page.evaluate(() => {
     const harness = window.__harness!;
-    return harness.publish({ ...harness.snapshot(), history_status: { cursor: "disabled" } });
+    return harness.publish({ ...harness.snapshot(), history_status: { "grok-build": "disabled" } });
   });
 
   const unused = home.getByRole("button", { name: /^9 unused skills$/ });
@@ -257,30 +257,30 @@ test("with Cursor turned off, its history adds nothing to Home's unused count, t
   await page.getByRole("menuitem", { name: "Show the prompt" }).click();
   const lines = home.getByRole("list", { name: "Prompt lines" });
   await expect(lines).toContainText(/9 skills/);
-  await expect(lines).not.toContainText(cursorOnly);
+  await expect(lines).not.toContainText(grokOnly);
   await home.getByRole("button", { name: "Agent options" }).click();
   await page.getByRole("menuitem", { name: "Copy prompt" }).click();
   await expect.poll(() => copiedText(page)).toContain("9 skills");
-  expect(await copiedText(page)).not.toContain(cursorOnly);
+  expect(await copiedText(page)).not.toContain(grokOnly);
 
   await unused.click();
   expect(await skillsListed(page)).toBe(9);
 });
 
-// Code review round 5: Most used must rank by the kept agents' uses too. With Cursor turned off,
-// a skill Cursor used 20 times ranks below one Claude Code used 5 times.
-test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not Cursor's", async ({
+// Code review round 5: Most used must rank by the kept agents' uses too. With Grok Build turned off,
+// a skill Grok Build used 20 times ranks below one Claude Code used 5 times.
+test("with Grok Build turned off, Most used ranks a skill by Claude Code's uses, not Grok Build's", async ({
   page,
 }) => {
-  await openFirstRun(page, "/?persona=claude-history-cursor-skill");
+  await openFirstRun(page, "/?persona=claude-history-grok-build-skill");
   await page.getByRole("checkbox", { name: "Grok Build", exact: true }).press("Space");
   await continueToHome(page);
-  const [byCursor, byClaude] = await page.evaluate(() => {
+  const [byGrokBuild, byClaude] = await page.evaluate(() => {
     const harness = window.__harness;
     if (!harness) throw new Error("dev harness missing");
     const snapshot = harness.snapshot();
     const used = new Set(snapshot.invocations.map((stat) => stat.skill));
-    const [cursorSkill, claudeSkill] = snapshot.skills
+    const [grokSkill, claudeSkill] = snapshot.skills
       .filter((s) => !used.has(s.name) && s.deployments.every((d) => d.agent === "Claude Code"))
       .map((s) => s.name);
     if (!claudeSkill) throw new Error("need two idle Claude Code skills");
@@ -299,7 +299,7 @@ test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not
     });
     // One shared description, so a filter lists just these two.
     const probe = (skill: (typeof snapshot.skills)[number]) =>
-      skill.name === cursorSkill || skill.name === claudeSkill
+      skill.name === grokSkill || skill.name === claudeSkill
         ? { ...skill, description: "Most used sort probe" }
         : skill;
     void harness.publish({
@@ -307,11 +307,11 @@ test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not
       skills: snapshot.skills.map(probe),
       invocations: [
         ...snapshot.invocations,
-        stat(cursorSkill, "cursor", 20),
+        stat(grokSkill, "grok-build", 20),
         stat(claudeSkill, "claude-code", 5),
       ],
     });
-    return [cursorSkill, claudeSkill];
+    return [grokSkill, claudeSkill];
   });
 
   await openSkillsPage(page, "Skills", "Most used sort probe");
@@ -321,7 +321,7 @@ test("with Cursor turned off, Most used ranks a skill by Claude Code's uses, not
   const rows = page.getByRole("grid", { name: "Skills" }).locator('[role="row"][aria-selected]');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0).getByRole("gridcell", { name: byClaude, exact: true })).toBeVisible();
-  await expect(rows.nth(1).getByRole("gridcell", { name: byCursor, exact: true })).toBeVisible();
+  await expect(rows.nth(1).getByRole("gridcell", { name: byGrokBuild, exact: true })).toBeVisible();
 });
 
 test("Home shows activity as it arrives and waits for history before offering unused skills", async ({

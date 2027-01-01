@@ -1778,7 +1778,7 @@ impl HistoryStore for SqliteHistoryStore {
                 |row| {
                     Ok(skill_studio_core::ports::ConvertedRoot {
                         root: root.to_path_buf(),
-                        harness: row.get(0)?,
+                        harness: saved_agent(row, 0)?,
                         shared_root: PathBuf::from(row.get::<_, String>(1)?),
                         created_by: row.get(2)?,
                     })
@@ -1800,7 +1800,7 @@ impl HistoryStore for SqliteHistoryStore {
             .query_map([], |row| {
                 Ok(skill_studio_core::ports::ConvertedRoot {
                     root: PathBuf::from(row.get::<_, String>(0)?),
-                    harness: row.get(1)?,
+                    harness: saved_agent(row, 1)?,
                     shared_root: PathBuf::from(row.get::<_, String>(2)?),
                     created_by: row.get(3)?,
                 })
@@ -2218,6 +2218,12 @@ fn row_from(row: &rusqlite::Row) -> rusqlite::Result<EventRecord> {
         reverted_by: reverted_by.map(EventId),
         restorable,
     })
+}
+
+/// The id of the agent that `column` names.
+fn saved_agent(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<String> {
+    let saved: String = row.get(column)?;
+    Ok(AgentId::current(&saved).to_owned())
 }
 
 // Taken by value so both convert directly as `.map_err(sql_err)` /

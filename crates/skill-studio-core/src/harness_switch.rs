@@ -508,6 +508,21 @@ pub struct AgentSettings {
     files: Vec<SettingsFile>,
     /// Each file that is there and cannot be read.
     pub(crate) unread: Vec<UnreadFile>,
+    /// Whether the Grok Build app is here ([`grok_app_is_here`]).
+    grok_app: bool,
+}
+
+/// Whether the Grok Build app is on this machine, by the files it and its
+/// `cursor-agent` command write at their first start. Both load a skill that
+/// `[skills] disabled` in `~/.grok/config.toml` turns off: only `grok` in a
+/// terminal reads that setting (app 3.37.9, `cursor-agent` 2026.11.13).
+pub fn grok_app_is_here(fs: &dyn ScopeFs, scope: &NormalizedScope) -> bool {
+    [".cursor/argv.json", ".cursor/cli-config.json"]
+        .iter()
+        .any(|file| {
+            let file = scope.global_root_path(Path::new(file));
+            fs.symlink_metadata(&file).is_ok()
+        })
 }
 
 /// A settings file that is there and cannot be read.
@@ -690,7 +705,7 @@ impl AgentSettings {
     /// Reads every settings file of every agent, for the home and each project
     /// of `scope`. One that is missing or cannot be read says nothing.
     pub fn read(fs: &dyn ScopeFs, scope: &NormalizedScope, look: Look<'_>) -> Self {
-        let mut all = Self::of(scope, true);
+        let mut all = Self::of(fs, scope, true);
         for (agent, ..) in AGENT_SETTINGS_FILES {
             all.add(fs, scope, agent, None, look);
         }
@@ -706,7 +721,7 @@ impl AgentSettings {
         own: &[u8],
         in_projects: bool,
     ) -> Self {
-        let mut all = Self::of(scope, in_projects);
+        let mut all = Self::of(fs, scope, in_projects);
         let file = scope.global_root_path(Path::new(settings_file(agent).unwrap_or_default()));
         all.add(fs, scope, agent.as_str(), Some((&file, own)), &mut |_| {});
         all
@@ -720,7 +735,7 @@ impl AgentSettings {
         project: &Path,
         text: &[u8],
     ) -> Self {
-        let mut all = Self::of(scope, true);
+        let mut all = Self::of(fs, scope, true);
         all.projects.retain(|root| root.lexical == project);
         let path = all.projects.first().map_or(project, |root| &root.canonical);
         let file = project_file(agent, path);
@@ -734,14 +749,21 @@ impl AgentSettings {
         all
     }
 
-    fn of(scope: &NormalizedScope, in_projects: bool) -> Self {
+    fn of(fs: &dyn ScopeFs, scope: &NormalizedScope, in_projects: bool) -> Self {
         let projects = scope.projects.iter().filter(|_| in_projects);
         Self {
             home: scope.home.clone(),
             projects: projects.cloned().collect(),
             files: Vec::new(),
             unread: Vec::new(),
+            grok_app: grok_app_is_here(fs, scope),
         }
+    }
+
+    /// Whether `agent` has an app here that loads a skill its setting turns
+    /// off.
+    fn app_ignores_settings(&self, agent: &AgentId) -> bool {
+        self.grok_app && agent.as_str() == AgentId::GROK_BUILD
     }
 
     fn add(
@@ -914,13 +936,16 @@ impl AgentSettings {
     }
 
     /// The setting of `agent` that turns `copy` off where the copy is, for
-    /// every agent of its own.
+    /// every agent of its own. `None` while the agent's app still loads it.
     pub fn turned_off(
         &self,
         fs: &dyn ScopeFs,
         agent: &AgentId,
         copy: &SkillCopy<'_>,
     ) -> Option<AgentSetting> {
+        if self.app_ignores_settings(agent) {
+            return None;
+        }
         let place = copy
             .project
             .map_or(self.home.canonical.as_path(), |p| self.project_path(p));
@@ -1041,6 +1066,7 @@ impl AgentSettings {
         }
         let everywhere = decides(&places.everywhere);
         add(&everywhere, None, base.clone());
+        let in_app = self.still_in_app(agent, &everywhere).filter(|_| !on);
         let home = decides(&places.home);
         let in_home = SkillException {
             in_home: true,
@@ -1058,7 +1084,34 @@ impl AgentSettings {
         let unread = self.unread.iter();
         let unread = unread.filter(|file| file.agent == agent.as_str());
         found.extend(unread.map(|file| SkillException::unread(agent, None, &file.path)));
+        found.extend(in_app);
         found
+    }
+
+    /// That the app of `agent` still loads a skill its settings have off
+    /// `everywhere`.
+    fn still_in_app(&self, agent: &AgentId, everywhere: &Decision<'_>) -> Option<SkillException> {
+        let (_, file) = everywhere.general.filter(|(off, _)| *off)?;
+        self.app_ignores_settings(agent).then(|| SkillException {
+            file: Some(file.to_path_buf()),
+            ..SkillException::in_app(agent)
+        })
+    }
+
+    /// That the app of `agent` still loads `copy`, global or a project's,
+    /// which the agent's settings have off everywhere.
+    pub(crate) fn off_but_in_app(
+        &self,
+        places: &AgentPlaces<'_>,
+        fs: &dyn ScopeFs,
+        agent: &AgentId,
+        copy: &SkillCopy<'_>,
+    ) -> Option<SkillException> {
+        if !self.app_ignores_settings(agent) {
+            return None;
+        }
+        let everywhere = Self::decides(fs, agent.as_str(), copy, &places.everywhere);
+        self.still_in_app(agent, &everywhere)
     }
 
     /// Where `agent` has the global `copy` otherwise than everywhere else: in
@@ -1082,7 +1135,7 @@ impl AgentSettings {
                 in_home: true,
                 ..base.clone()
             };
-            found = home.differences(&everywhere, &in_home);
+            found.extend(home.differences(&everywhere, &in_home));
             for (project, in_home, files) in &places.projects {
                 let outer = if *in_home { &home } else { &everywhere };
                 let in_project = SkillException {

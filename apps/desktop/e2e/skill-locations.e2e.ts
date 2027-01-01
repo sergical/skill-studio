@@ -66,13 +66,7 @@ test("Turn off for Claude Code changes only Claude Code, its switch turns it bac
   await turnOff();
   await page.getByRole("button", { name: "Global", exact: true }).click();
   await expect(page.getByRole("switch", { name: /Universal folder/ })).toBeChecked();
-  for (const agent of [
-    "Codex copy",
-    "OpenCode copy",
-    "pi",
-    "Grok Build Desktop",
-    "Grok Build Terminal",
-  ]) {
+  for (const agent of ["Codex copy", "OpenCode copy", "pi", "Grok Build"]) {
     await expect(page.getByRole("switch", { name: `Global · ${agent}` })).toBeChecked();
   }
   await claude.click();
@@ -149,21 +143,14 @@ test("Split from the Universal folder's menu gives each chosen agent its own cop
   const dialog = page.getByRole("dialog", { name: `Split ${SKILL} into agent folders?` });
   const keep = ["Claude Code", "pi"];
   // Not chosen, but they read Claude Code's folder too.
-  const readers = ["Grok Build Desktop", "Grok Build Terminal"];
-  for (const agent of [
-    "Claude Code",
-    "Codex",
-    "OpenCode",
-    "pi",
-    "Grok Build Desktop",
-    "Grok Build Terminal",
-  ]) {
+  const readers = ["Grok Build"];
+  for (const agent of ["Claude Code", "Codex", "OpenCode", "pi", "Grok Build"]) {
     await dialog
       .getByRole("checkbox", { name: agent, exact: true })
       .setChecked(keep.includes(agent));
   }
   await expect(dialog).toContainText(
-    "Agents you don't pick lose this skill, except Codex, OpenCode, Grok Build Desktop and Grok Build Terminal, which still read it in another folder.",
+    "Agents you don't pick lose this skill, except Codex, OpenCode and Grok Build, which still read it in another folder.",
   );
   await dialog.getByRole("button", { name: "Split" }).click();
 
@@ -217,35 +204,37 @@ test("A project switch asks before changing pi in either direction and leaves Cl
   await expect(claude).toBeChecked();
 });
 
-test("a skill only in Claude Code's folder goes off and on for Grok Build Terminal, one of its readers", async ({
+test("a skill in Claude Code's folder goes off in the terminal for Grok Build, whose app still loads it, and on again", async ({
   page,
 }) => {
   await openSkillPage(page, "internal-runbook");
-  const grok = page.getByRole("switch", { name: "Global · Grok Build Terminal" });
+  const grok = page.getByRole("switch", { name: "Global · Grok Build" });
   const claude = page.getByRole("switch", { name: "Global · Claude Code copy" });
-  // Grok Build Desktop reads the folder too, but has no setting for one skill.
-  await expect(page.getByRole("switch", { name: "Global · Grok Build Desktop" })).toBeDisabled();
+  const lines = page.getByRole("list", { name: "Where it differs" }).getByRole("listitem");
 
   await grok.click();
   const dialog = page.getByRole("dialog", {
-    name: "Turn off internal-runbook for Grok Build Terminal?",
+    name: "Turn off internal-runbook for Grok Build?",
   });
-  await dialog.getByRole("button", { name: "Turn off for Grok Build Terminal" }).click();
-  await expect(grok).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Turn off for Grok Build" }).click();
+  await expect(lines).toContainText("still loads it");
+  await expect(grok).toBeChecked();
   await expect(claude).toBeChecked();
 
-  // The pointer is still where the switch is, and the toast is up. `grok.click()` would scroll
-  // the switch out from under a toast that covers it, which hides the fault from the test.
+  // The toast is up. `turnOn.click()` would scroll the button out from under a toast that covers
+  // it, which hides the fault from the test.
   await expect(toasts(page).getByRole("listitem")).toBeInViewport({ ratio: 1 });
-  const { x, y, width, height } = (await grok.boundingBox())!;
+  const turnOn = lines.getByRole("button", { name: "Turn on in the terminal" });
+  const { x, y, width, height } = (await turnOn.boundingBox())!;
   await page.mouse.click(x + width / 2, y + height / 2);
+  await expect(lines).toHaveCount(0);
   await expect(grok).toBeChecked();
 });
 
 test("A skill for every project names the repo where an agent has it off or on again and the settings file, and a repo whose settings cannot be read as not known", async ({
   page,
 }) => {
-  const lines = page.getByRole("list", { name: "Different in a project" }).getByRole("listitem");
+  const lines = page.getByRole("list", { name: "Where it differs" }).getByRole("listitem");
   await expect(lines).toHaveCount(0);
 
   await page.getByRole("switch", { name: "Global · OpenCode copy" }).click();

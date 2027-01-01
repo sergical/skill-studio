@@ -53,7 +53,6 @@ fn harness_spelling() -> impl Strategy<Value = (String, &'static str)> {
         AgentId::CODEX,
         AgentId::OPEN_CODE,
         AgentId::PI,
-        AgentId::CURSOR,
         AgentId::GROK_BUILD,
     ]);
     (canonical, any::<u64>()).prop_map(|(canonical, seed)| {

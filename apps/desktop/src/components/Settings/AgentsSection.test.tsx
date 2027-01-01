@@ -81,13 +81,15 @@ function WelcomeDetection() {
   );
 }
 
+const mcpReport = (...connected: string[]) => ({ connected, terminal_only: [], opens_app: [] });
+
 it("a welcome detection failure reaches Settings instead of a permanent checking message after Continue", async () => {
   const failure = new Error("fixture probe failed");
   mockIPC((command) => {
     if (command === "detect_harnesses") throw failure;
     if (command === "save_harnesses_choice") return;
     if (command === "get_saved_telemetry_choice") return null;
-    if (command === "get_mcp_connections") return [];
+    if (command === "get_mcp_connections") return mcpReport();
     throw new Error(`unexpected command: ${command}`);
   });
   const view = await render(<WelcomeDetection />);
@@ -103,7 +105,7 @@ it("a welcome detection failure reaches Settings instead of a permanent checking
 
 it("every agent is listed: a new one stays off, a missing one is named as not found, and only shown agents get a history switch", async () => {
   mockIPC((command) => {
-    if (command === "get_mcp_connections") return [];
+    if (command === "get_mcp_connections") return mcpReport();
     throw new Error(`unexpected command: ${command}`);
   });
   useAppStore.getState().setHarnessDetection({
@@ -143,7 +145,7 @@ it("every agent is listed: a new one stays off, a missing one is named as not fo
 it("a failed reconnect shows the summary line with the command output behind Show details, and the row the config now holds", async () => {
   const connected = new Set(["claude-code"]);
   mockIPC((command) => {
-    if (command === "get_mcp_connections") return [...connected];
+    if (command === "get_mcp_connections") return mcpReport(...connected);
     if (command === "connect_mcp") {
       connected.delete("claude-code");
       throw new Error("Claude Code couldn't add the server.\n$ claude mcp add …\ndisk full");

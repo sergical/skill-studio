@@ -93,9 +93,8 @@ fn agent_display_label(id: &str) -> &'static str {
         CoreAgentId::CODEX => "Codex",
         CoreAgentId::OPEN_CODE => "OpenCode",
         CoreAgentId::PI => "pi",
-        CoreAgentId::CURSOR => "Cursor",
         CoreAgentId::GROK_BUILD => "Grok Build",
-        // Core only ever hands back the six harnesses above.
+        // Core only ever hands back the harnesses above.
         _ => "unknown",
     }
 }

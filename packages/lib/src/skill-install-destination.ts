@@ -91,7 +91,7 @@ export function toggleInstallHarness(
 }
 
 /** The ticks that stay when Universal is unticked: the user's own picks. A
- * harness that reads the shared folder (Codex, OpenCode, Cursor, pi, Grok
+ * harness that reads the shared folder (Codex, OpenCode, pi, Grok
  * Build) was ticked for that reason alone, so it starts unticked. */
 export function harnessesKeptWithoutUniversal(chosen: readonly AgentId[]): AgentId[] {
   return chosen.filter((id) => !HARNESS_BY_ID.get(id)?.readsSharedFolder);

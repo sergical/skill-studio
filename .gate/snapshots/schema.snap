@@ -31,6 +31,10 @@
             "$ref": "#/$defs/AgentIdentity",
             "description": "The agent."
           },
+          "app": {
+            "description": "It is about the agent's app, which still loads the skill: `file` turns\nit off in the terminal only. With no file, only the app reads the\nfolder the skill is in.",
+            "type": "boolean"
+          },
           "file": {
             "description": "The settings file that decides; none when no rule does.",
             "type": [
@@ -238,6 +242,10 @@
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
             "description": "The agent."
+          },
+          "app": {
+            "description": "It is about the agent's app, which still loads the skill: `file` turns\nit off in the terminal only. With no file, only the app reads the\nfolder the skill is in.",
+            "type": "boolean"
           },
           "file": {
             "description": "The settings file that decides; none when no rule does.",
@@ -500,6 +508,10 @@
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
             "description": "The agent."
+          },
+          "app": {
+            "description": "It is about the agent's app, which still loads the skill: `file` turns\nit off in the terminal only. With no file, only the app reads the\nfolder the skill is in.",
+            "type": "boolean"
           },
           "file": {
             "description": "The settings file that decides; none when no rule does.",
@@ -2134,6 +2146,13 @@
           {
             "description": "A harness's own skills directory (`~/.claude/skills`).",
             "properties": {
+              "folder": {
+                "description": "The folder's key, when it is not the agent's main one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "harness": {
                 "$ref": "#/$defs/AgentIdentity"
               },
@@ -2304,6 +2323,10 @@
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
             "description": "The agent."
+          },
+          "app": {
+            "description": "It is about the agent's app, which still loads the skill: `file` turns\nit off in the terminal only. With no file, only the app reads the\nfolder the skill is in.",
+            "type": "boolean"
           },
           "file": {
             "description": "The settings file that decides; none when no rule does.",
@@ -4271,7 +4294,7 @@
       "destination": {
         "$ref": "#/$defs/SkillDestination",
         "default": "universal",
-        "description": "`Universal` is the `skills` CLI's pick above. `PerHarness` (`Copy`\nonly) gives every chosen harness a real folder in its own skills\nfolder, Codex, `OpenCode`, and Cursor included, and writes no shared\ncopy; `link_mode` is ignored."
+        "description": "`Universal` is the `skills` CLI's pick above. `PerHarness` (`Copy`\nonly) gives every chosen harness a real folder in its own skills\nfolder, Codex and `OpenCode` included, and writes no shared\ncopy; `link_mode` is ignored."
       },
       "files": {
         "default": [],
@@ -4283,7 +4306,7 @@
       },
       "harnesses": {
         "default": [],
-        "description": "The harness set to install for, as the `skills` CLI's `--agent` list:\nharness ids plus the pseudo id `universal` for the shared\n`.agents/skills` folder alone. Empty means `universal` only. Codex,\n`OpenCode`, Cursor, and `universal` read the shared folder; Claude\nCode, pi, and Grok Build get their own folder (see `link_mode`).",
+        "description": "The harness set to install for, as the `skills` CLI's `--agent` list:\nharness ids plus the pseudo id `universal` for the shared\n`.agents/skills` folder alone. Empty means `universal` only. Codex,\n`OpenCode`, and `universal` read the shared folder; Claude\nCode, pi, and Grok Build get their own folder (see `link_mode`).",
         "items": {
           "$ref": "#/$defs/AgentIdentity"
         },
@@ -4978,6 +5001,13 @@
           {
             "description": "A harness's own skills directory (`~/.claude/skills`).",
             "properties": {
+              "folder": {
+                "description": "The folder's key, when it is not the agent's main one.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "harness": {
                 "$ref": "#/$defs/AgentIdentity"
               },
@@ -5128,6 +5158,10 @@
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
             "description": "The agent."
+          },
+          "app": {
+            "description": "It is about the agent's app, which still loads the skill: `file` turns\nit off in the terminal only. With no file, only the app reads the\nfolder the skill is in.",
+            "type": "boolean"
           },
           "file": {
             "description": "The settings file that decides; none when no rule does.",
@@ -8720,6 +8754,10 @@
           "agent": {
             "$ref": "#/$defs/AgentIdentity",
             "description": "The agent."
+          },
+          "app": {
+            "description": "It is about the agent's app, which still loads the skill: `file` turns\nit off in the terminal only. With no file, only the app reads the\nfolder the skill is in.",
+            "type": "boolean"
           },
           "file": {
             "description": "The settings file that decides; none when no rule does.",

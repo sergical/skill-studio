@@ -1,5 +1,5 @@
 import { useId } from "react";
-import { Bot, Folder, SquareTerminal } from "lucide-react";
+import { Bot, Folder } from "lucide-react";
 
 interface AgentLogoProps {
   agent: string;
@@ -97,10 +97,7 @@ export function AgentLogo({ agent, size, color }: AgentLogoProps) {
         </svg>
       );
     case "grok-build":
-      return <SquareTerminal aria-hidden="true" size={size} strokeWidth={2.4} />;
-    // Grok Build kept the Cursor cube. Desktop and Terminal still have different settings.
-    // https://x.com/build/status/2127470306210312323
-    case "cursor":
+      // https://x.com/build/status/2127470306210312323
       // https://github.com/lobehub/lobe-icons/blob/master/packages/static-svg/icons/cursor.svg
       // MIT, lobe-icons
       return (

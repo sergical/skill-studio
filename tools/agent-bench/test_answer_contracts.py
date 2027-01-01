@@ -65,17 +65,17 @@ class AnswerContractsTest(unittest.TestCase):
     def test_extractors_use_returned_fields(self):
         cli = {"data": {"count": 2, "used": 1, "rows": [
             {"name": "invented", "uses": 8, "copies": {"codex": "changed", "pi": "link"}},
-            {"name": "other", "uses": 0, "copies": {"cursor": "old"}}]}}
+            {"name": "other", "uses": 0, "copies": {"grok-build": "old"}}]}}
         mcp = {"structuredContent": {"count": 2, "used": 1, "skills": [
             {"name": "invented", "uses": 8, "where": ["global/codex"]},
-            {"name": "other", "uses": 0, "where": ["global/cursor"]}]}}
+            {"name": "other", "uses": 0, "where": ["global/grok-build"]}]}}
         for answer in (lambda q: contracts.cli_answer(q, json.dumps(cli).encode()),
                        lambda q: contracts.mcp_answer(q, mcp)):
             self.assertEqual(answer("q1"), 2)
             self.assertEqual(answer("q2"), 1)
             self.assertEqual(answer("q3")[0], {"skill": "invented", "uses": 8})
             self.assertEqual(answer("u2"), [{"skill": "invented", "agent": "codex"},
-                                            {"skill": "other", "agent": "cursor"}])
+                                            {"skill": "other", "agent": "grok-build"}])
             self.assertEqual(answer("s2"), ["invented", "other"])
         counts = {"null": 3, "acme/pack": 2}
         cli["page"] = {"counts": counts, "next_cursor": "0"}

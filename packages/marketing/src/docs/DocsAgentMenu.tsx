@@ -76,8 +76,8 @@ function DocsAgentMenu({ markdownPath }: DocsAgentMenuProps) {
     },
     { name: "Claude", icon: <ClaudeMark />, href: `https://claude.ai/new?q=${encodedPrompt}` },
     {
-      name: agentLabels.cursor,
-      icon: <AgentIcon agent="cursor" size={16} />,
+      name: agentLabels.grok,
+      icon: <AgentIcon agent="grok" size={16} />,
       href: `https://cursor.com/link/prompt?text=${encodedPrompt}`,
     },
   ];

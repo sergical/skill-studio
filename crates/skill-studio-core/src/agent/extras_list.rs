@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::agent::agent_answer::{AnswerDetail, AnswerPayload};
 use crate::agent::where_label::ProjectNames;
 use crate::extras::ExtrasReport;
+use crate::identity::AgentId;
 use crate::view::{ViewList, ViewRequest};
 
 /// Input of `extras`.
@@ -153,11 +154,12 @@ pub fn build_extras(
 ) -> ExtrasAnswer {
     let mut agents: BTreeMap<String, ExtraCounts> = BTreeMap::new();
     let mut extras = Vec::new();
-    for entry in report
-        .entries
-        .iter()
-        .filter(|e| request.agent.as_ref().is_none_or(|a| *a == e.harness))
-    {
+    for entry in report.entries.iter().filter(|e| {
+        request
+            .agent
+            .as_ref()
+            .is_none_or(|a| AgentId::current(a) == e.harness)
+    }) {
         let counts = agents.entry(entry.harness.clone()).or_default();
         let kind = if entry.status == "unreadable" {
             counts.unreadable += 1;

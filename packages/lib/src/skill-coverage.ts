@@ -1,7 +1,7 @@
 // ============================================================================
 // Skill Studio - skill-coverage
 // Effective visibility of a skill to an agent: the shared `.agents/skills`
-// root is read natively by Codex, OpenCode, pi, Cursor and Grok Build, so a
+// root is read natively by Codex, OpenCode, pi and Grok Build, so a
 // skill deployed only there is still visible to them even without a
 // deployment in their own directory. Claude Code does not read the shared
 // root (see docs/agent-skill-conventions.md line 67); it needs its own
@@ -157,7 +157,7 @@ function isSharedRootDeployment(skill: InstalledSkill, reader: AgentId): boolean
   );
 }
 
-/** The agents whose own folder each agent reads too: Cursor reads Claude Code's and Codex's. */
+/** The agents whose own folder each agent reads too: Grok Build reads Claude Code's and Codex's. */
 export const FOLDERS_ALSO_READ: ReadonlyMap<AgentId, readonly AgentId[]> = new Map<
   AgentId,
   readonly AgentId[]
@@ -165,7 +165,7 @@ export const FOLDERS_ALSO_READ: ReadonlyMap<AgentId, readonly AgentId[]> = new M
 
 /**
  * The agent whose folder gives `reader` its copy of `skill`, when `reader` has none of its own
- * and none in the shared root: Cursor reads a skill that sits only in Claude Code's folder.
+ * and none in the shared root: Grok Build reads a skill that sits only in Claude Code's folder.
  */
 export function folderOwnerReadBy(skill: InstalledSkill, reader: AgentId): AgentId | undefined {
   return (FOLDERS_ALSO_READ.get(reader) ?? []).find((owner) => readsFolderOf(skill, owner, reader));

@@ -219,6 +219,10 @@
         "unread": {
           "description": "The file could not be read, so a rule in it is not counted.",
           "type": "boolean"
+        },
+        "app": {
+          "description": "It is about the agent's app, which still loads the skill: `file` turns\nit off in the terminal only. With no file, only the app reads the\nfolder the skill is in.",
+          "type": "boolean"
         }
       },
       "required": [

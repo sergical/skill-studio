@@ -12,7 +12,7 @@
 use std::path::Path;
 
 use skill_studio_core::extras::{self, ExtrasRequest};
-use skill_studio_core::identity::CorrelationId;
+use skill_studio_core::identity::{AgentId, CorrelationId};
 use skill_studio_core::mcp_server_entry;
 use skill_studio_core::ports::{NeverCancel, OpContext, ProcessSpawner, ProcessSpec, Runtime};
 
@@ -45,10 +45,13 @@ struct ConnectCommands {
 
 /// Whether the desktop implements a connection command or install link for this harness.
 pub fn supports_mcp_connection(harness: &str) -> bool {
-    connect_commands(harness, Path::new(".")).is_some()
+    connect_commands(harness, Path::new("."), false).is_some()
 }
 
-fn connect_commands(harness: &str, home: &Path) -> Option<ConnectCommands> {
+/// With `grok_app`, Grok Build's app is here: its install link writes
+/// `~/.cursor/mcp.json`, which the app and the terminal both read. `grok mcp
+/// add` writes `~/.grok/config.toml`, which only the terminal reads.
+fn connect_commands(harness: &str, home: &Path, grok_app: bool) -> Option<ConnectCommands> {
     // (program, name, `mcp add` flags before the server name)
     let (program, display_name, add_flags): (&str, &'static str, &[&str]) = match harness {
         "claude-code" => (
@@ -59,13 +62,13 @@ fn connect_commands(harness: &str, home: &Path) -> Option<ConnectCommands> {
         "codex" => ("codex", "Codex", &[]),
         "opencode" | "open-code" => ("opencode", "OpenCode", &["--global"]),
         "pi" => ("pi", "pi", &[]),
-        "grok-build" => ("grok", "Grok Build", &[]),
-        "cursor" => {
+        "grok-build" if grok_app => {
             return Some(ConnectCommands {
-                display_name: "Cursor",
+                display_name: "Grok Build",
                 add: spec("open", &[CURSOR_INSTALL_LINK], home, ADD_TIMEOUT_MS),
             })
         }
+        "grok-build" => ("grok", "Grok Build", &[]),
         _ => return None,
     };
     let add: Vec<&str> = ["mcp", "add"]
@@ -103,32 +106,55 @@ fn run(spawner: &dyn ProcessSpawner, spec: &ProcessSpec, summary: &str) -> Resul
     Ok(())
 }
 
-/// Agent ids whose user-level config declares the Skill Studio MCP server.
-pub fn connected_agents(rt: &Runtime) -> Result<Vec<String>, String> {
+/// Which agents have the Skill Studio MCP server.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct McpConnections {
+    /// Agent ids whose user-level config declares it.
+    pub connected: Vec<String>,
+    /// Those of them where only the terminal command has it, not the app.
+    pub terminal_only: Vec<String>,
+    /// Agent ids that get it through an install dialog in their app.
+    pub opens_app: Vec<String>,
+}
+
+/// Reads the user-level config of every agent.
+pub fn mcp_connections(rt: &Runtime) -> Result<McpConnections, String> {
+    const GROK_BUILD: &str = AgentId::GROK_BUILD;
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let report = extras::extras(rt, &ctx, &ExtrasRequest {}).map_err(|err| err.message)?;
-    let mut agents: Vec<String> = report
-        .entries
-        .into_iter()
-        .filter(|entry| {
-            entry.scope == "global"
-                && entry.kind == "mcp_server"
-                && entry.name.as_deref() == Some(SERVER_NAME)
-        })
-        .map(|entry| entry.harness)
-        .collect();
-    agents.dedup();
-    Ok(agents)
+    let entries = report.entries.into_iter().filter(|entry| {
+        entry.scope == "global"
+            && entry.kind == "mcp_server"
+            && entry.name.as_deref() == Some(SERVER_NAME)
+    });
+    let mut all = McpConnections::default();
+    let mut app_has_it = false;
+    for entry in entries {
+        app_has_it |= entry.harness == GROK_BUILD && entry.path.ends_with(".cursor/mcp.json");
+        if !all.connected.contains(&entry.harness) {
+            all.connected.push(entry.harness);
+        }
+    }
+    if skill_studio_core::harness_switch::grok_app_is_here(rt.ports.fs.as_ref(), &rt.scope) {
+        all.opens_app.push(GROK_BUILD.to_owned());
+        if !app_has_it && all.connected.iter().any(|agent| agent == GROK_BUILD) {
+            all.terminal_only.push(GROK_BUILD.to_owned());
+        }
+    }
+    Ok(all)
 }
 
 /// Adds the server, or points an existing `skill-studio` entry (for example
 /// one that runs a removed binary) at the published one and keeps its other
-/// settings. For Cursor without an entry it opens Cursor's install dialog, and
-/// Cursor writes the entry when the user confirms. Commands run in the home folder, so a project's own config or
+/// settings. Where the agent's app has no entry it opens the app's install
+/// dialog, and the app writes the entry when the user confirms. Commands run in the home folder, so a project's own config or
 /// `package.json` cannot change what they do.
 pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
+    let harness = AgentId::current(harness);
     let home = rt.scope.home.lexical.clone();
-    let commands = connect_commands(harness, &home)
+    let before = mcp_connections(rt)?;
+    let in_app = before.opens_app.iter().any(|agent| agent == harness);
+    let commands = connect_commands(harness, &home, in_app)
         .ok_or_else(|| format!("Skill Studio cannot add its MCP server to {harness}."))?;
     let spawner = rt
         .ports
@@ -147,7 +173,9 @@ pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
         "Couldn't download the Skill Studio MCP server from npm.",
     )?;
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    if mcp_server_entry::point_entry_at_package(rt, &ctx, harness).map_err(|err| err.message)? {
+    if mcp_server_entry::point_entry_at_package(rt, &ctx, harness).map_err(|err| err.message)?
+        && !before.terminal_only.iter().any(|agent| agent == harness)
+    {
         return Ok(());
     }
     run(
@@ -161,9 +189,9 @@ pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
 pub async fn get_mcp_connections(
     trace: crate::timing_log::IpcTrace,
     app: tauri::AppHandle,
-) -> Result<Vec<String>, String> {
+) -> Result<McpConnections, String> {
     crate::timing_log::time_command_blocking(&app, trace, "get_mcp_connections", move || {
-        connected_agents(&super::core_runtime::build_runtime_write()?)
+        mcp_connections(&super::core_runtime::build_runtime_write()?)
     })
     .await
 }
@@ -310,7 +338,7 @@ A = "1"
         );
         for (harness, file, config, (part, old, new)) in [
             ("claude-code", ".claude.json", JSON, package),
-            ("cursor", ".cursor/mcp.json", JSON, package),
+            ("grok-build", ".cursor/mcp.json", JSON, package),
             ("pi", ".pi/agent/mcp.json", JSON, package),
             ("codex", ".codex/config.toml", TOML, package),
             ("grok-build", ".grok/config.toml", TOML, package),

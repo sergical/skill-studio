@@ -284,7 +284,7 @@ mod tests {
                 .harness
                 .as_ref()
                 .map(skill_studio_core::identity::AgentId::as_str),
-            Some("cursor")
+            Some("grok-build")
         );
         assert_eq!(rows[0].payload["from"], serde_json::json!(path));
         assert_eq!(rows[0].payload["to"], serde_json::json!(restored));

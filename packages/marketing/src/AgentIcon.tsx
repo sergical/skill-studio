@@ -7,7 +7,6 @@ const ids = {
   codex: "codex",
   opencode: "opencode",
   pi: "pi",
-  cursor: "cursor",
   grok: "grok-build",
 } as const;
 
@@ -18,7 +17,6 @@ export const agentLabels = {
   codex: agentDisplayName(ids.codex),
   opencode: agentDisplayName(ids.opencode),
   pi: agentDisplayName(ids.pi),
-  cursor: agentDisplayName(ids.cursor),
   grok: agentDisplayName(ids.grok),
 } satisfies Record<AgentId, string>;
 
@@ -48,7 +46,7 @@ export const agentBrands = [
   { id: ids.codex, name: agentLabels.codex },
   { id: ids.opencode, name: agentLabels.opencode },
   { id: ids.pi, name: agentLabels.pi },
-  { id: ids.cursor, name: "Grok Build" },
+  { id: ids.grok, name: agentLabels.grok },
 ];
 
 const styles = stylex.create({

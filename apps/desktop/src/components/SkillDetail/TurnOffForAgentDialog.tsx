@@ -32,7 +32,8 @@ interface TurnOffForAgentDialogProps {
   skillName: string;
   request: TurnOffAction | TurnOnAction;
   onClose: () => void;
-  onTurnedOff: () => void;
+  /** `isOff`: the switch goes off. It stays on while the agent's app still loads the skill. */
+  onTurnedOff: (isOff: boolean) => void;
   /** Parks the shared copy for every agent: the existing Park action, with its own check and confirm. */
   onOffEverywhere: (request: TurnOffAction) => void;
 }
@@ -55,16 +56,20 @@ export function TurnOffForAgentDialog({
   const handleConfirm = () => {
     setIsRunning(true);
     const change = on
-      ? turnOn(target, agent, homeProject).then((outcome) =>
-          turnedOnToast(skillName, request, outcome),
-        )
-      : turnOff().then((outcome) => turnedOffToast(skillName, request, outcome));
+      ? turnOn(target, agent, homeProject).then((outcome) => ({
+          outcome,
+          toast: turnedOnToast(skillName, request, outcome),
+        }))
+      : turnOff().then((outcome) => ({
+          outcome,
+          toast: turnedOffToast(skillName, request, outcome),
+        }));
     change
-      .then((toast) => {
+      .then(({ outcome, toast }) => {
         addToast(
           homeProject ? { ...toast, title: `${toast.title} in ${basename(homeProject)}` } : toast,
         );
-        onTurnedOff();
+        onTurnedOff(!outcome.exceptions?.some((by) => by.app));
       })
       .catch((err) => {
         addToast({

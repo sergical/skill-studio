@@ -68,7 +68,7 @@ pub fn parse_cursor_uses_checked(
                         push_use(
                             &mut out,
                             context,
-                            AgentId::CURSOR,
+                            AgentId::GROK_BUILD,
                             &skill,
                             SkillTrigger::FileRead,
                             at,
@@ -79,7 +79,7 @@ pub fn parse_cursor_uses_checked(
                     let Some(command) = input.get("command").and_then(|v| v.as_str()) else {
                         continue;
                     };
-                    push_shell_reads(&mut out, context, AgentId::CURSOR, [command], at);
+                    push_shell_reads(&mut out, context, AgentId::GROK_BUILD, [command], at);
                 }
                 _ => {}
             }

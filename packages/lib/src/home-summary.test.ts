@@ -101,22 +101,22 @@ describe("unusedSkills", () => {
   });
 
   it("counts only the kept agents' history, so a turned-off agent's records add no unused skill", () => {
-    const cursorOnly = fixtureSkill({
-      name: "cursor-only",
-      deployments: [fixtureDeployment({ agent: "Cursor", path: "/home/.cursor/skills/x" })],
-      health: { problems: [], readers: ["cursor"] },
+    const grokOnly = fixtureSkill({
+      name: "grok-only",
+      deployments: [fixtureDeployment({ agent: "Grok Build", path: "/home/.cursor/skills/x" })],
+      health: { problems: [], readers: ["grok-build"] },
     });
     const claude = fixtureSkill({ name: "claude" });
     const history = [
       fixtureStats({ skill: "other", last_30_days: 2, by_harness_30_days: { "claude-code": 2 } }),
-      fixtureStats({ skill: "claude", last_30_days: 1, by_harness_30_days: { cursor: 1 } }),
+      fixtureStats({ skill: "claude", last_30_days: 1, by_harness_30_days: { "grok-build": 1 } }),
     ];
-    expect(unusedSkills([cursorOnly, claude], { invocations: history }).map((s) => s.name)).toEqual(
-      ["cursor-only"],
-    );
-    // With Cursor off, its use of "claude" no longer counts and its history reads nothing.
+    expect(unusedSkills([grokOnly, claude], { invocations: history }).map((s) => s.name)).toEqual([
+      "grok-only",
+    ]);
+    // With Grok Build off, its use of "claude" no longer counts and its history reads nothing.
     expect(
-      unusedSkills([cursorOnly, claude], { invocations: history }, ["claude-code"]).map(
+      unusedSkills([grokOnly, claude], { invocations: history }, ["claude-code"]).map(
         (s) => s.name,
       ),
     ).toEqual(["claude"]);

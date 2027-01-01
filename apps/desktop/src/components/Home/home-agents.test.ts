@@ -29,9 +29,14 @@ it("counts only the skills an agent's list holds, and says No estimate for an ag
   expect(cell.notListed).toHaveLength(3);
   expect(cutLine(cell)).toContain("skill-2");
 
-  const cursor = homeAgent({ id: "cursor", label: "Cursor" }, listing("cursor"), false, undefined);
-  expect(cursor).toMatchObject({ seesUnit: "in its folders", noEstimate: true, nameOnly: null });
-  expect(cutLine(cursor)).toBeNull();
+  const grok = homeAgent(
+    { id: "grok-build", label: "Grok Build" },
+    listing("grok-build"),
+    false,
+    undefined,
+  );
+  expect(grok).toMatchObject({ seesUnit: "in its folders", noEstimate: true, nameOnly: null });
+  expect(cutLine(grok)).toBeNull();
 });
 
 it("keeps name-only skills in a long Claude prompt and makes no cut claim without a budget estimate", () => {

@@ -691,14 +691,7 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
     let shared = home.join(".agents/skills/gamma/SKILL.md");
     let (split, handle) =
         write_answer(&client, "split", serde_json::json!({"skills": ["gamma"]})).await;
-    let agents = [
-        "claude-code",
-        "codex",
-        "opencode",
-        "pi",
-        "cursor",
-        "grok-build",
-    ];
+    let agents = ["claude-code", "codex", "opencode", "pi", "grok-build"];
     assert_eq!(
         split,
         serde_json::json!({
@@ -711,7 +704,7 @@ async fn schema_2_fix_split_and_set_review_answer_exactly_and_undo() {
         })
     );
     assert!(!shared.exists());
-    for root in [".claude/skills", ".codex/skills", ".cursor/skills"] {
+    for root in [".claude/skills", ".codex/skills", ".grok/skills"] {
         let copy = home.join(root).join("gamma");
         assert!(
             copy.join("SKILL.md").is_file() && !copy.is_symlink(),
@@ -902,7 +895,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
                 "skill": "gamma",
                 "from": "global",
                 "to": "off/pi",
-                "kept_by": ["claude-code", "codex", "opencode", "cursor", "grok-build"],
+                "kept_by": ["claude-code", "codex", "opencode", "grok-build"],
             }],
             "open_sessions": {"state": "command", "command": "/reload"},
             "undo": "<undo>",
@@ -1019,25 +1012,16 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     .await;
     assert!(!manual_only(".pi/agent/skills"));
 
-    let (shared_folder, _) = write_answer(
+    let (other_spelling, _) = write_answer(
         &client,
         "turn_off",
         serde_json::json!({"skills": ["manual-only"], "agent": "cursor"}),
     )
     .await;
     assert_eq!(
-        shared_folder["error"]["code"], "unsupported",
-        "{shared_folder}"
+        other_spelling["changed"][0]["to"], "off/grok-build",
+        "{other_spelling}"
     );
-    for agent in ["Claude Code", "OpenCode", "Grok Build"] {
-        assert!(
-            shared_folder["error"]["message"]
-                .as_str()
-                .unwrap()
-                .contains(agent),
-            "{shared_folder}"
-        );
-    }
     assert!(manual.is_file());
 
     let (missing, _) = write_answer(

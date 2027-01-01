@@ -6,8 +6,8 @@ use crate::events::{
     parse_restore_backup_inverse, EventFilter, EventKind, EventRecord, EventStatus,
 };
 use crate::identity::{
-    AgentFolder, EventId, Fingerprint, RootKind, RootScope, SkillDestination, SkillName,
-    UNIVERSAL_ROOT_RELATIVE,
+    AgentFolder, AgentId, EventId, Fingerprint, RootKind, RootRef, RootScope, SkillDestination,
+    SkillName, UNIVERSAL_ROOT_RELATIVE,
 };
 use crate::ops_materialize::{ImportedLink, LinkUndo};
 use crate::ports::{
@@ -407,7 +407,7 @@ fn parked_split(rt: &Runtime, origin: &EventRecord, scope: &RootScope) -> Option
     let agent = origin
         .harness
         .as_ref()
-        .filter(|agent| off["agent"] == agent.as_str())?;
+        .filter(|agent| off["agent"].as_str().map(AgentId::current) == Some(agent.as_str()))?;
     let slot = origin.payload["copies"]
         .as_array()?
         .iter()
@@ -1582,7 +1582,10 @@ fn move_matches(rt: &Runtime, row: &EventRecord) -> bool {
         return false;
     }
     if parked {
-        if row.payload["origin"] != serde_json::json!(origin)
+        if serde_json::from_value::<RootRef>(row.payload["origin"].clone())
+            .ok()
+            .as_ref()
+            != Some(&origin)
             || row.payload["link_targets"]
                 .as_object()
                 .is_none_or(|targets| targets.len() != links.len())

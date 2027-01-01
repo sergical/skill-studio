@@ -158,8 +158,12 @@ export function exceptionsText(
 /** One place where an agent has the skill otherwise, and the settings file that says so. */
 export function exceptionText(
   agentLabel: string,
-  { project, in_home, own_agents: own = [], on, own_copy, file, unread }: SkillException,
+  { project, in_home, own_agents: own = [], on, own_copy, file, unread, app }: SkillException,
 ): string {
+  if (app)
+    return file
+      ? `Off in the terminal. The ${agentLabel} app has no setting for this and still loads it.`
+      : `${agentLabel} loads it in the app only.`;
   const place = in_home
     ? " in your home folder and the projects in it"
     : project
@@ -266,7 +270,7 @@ export function undoneSwitchToast(
   if (!movedCopy) {
     // By a rule for everywhere the undo changed nothing for the agent.
     const isStill = exceptions?.some(
-      (by) => !by.project && !by.in_home && !by.own_agents?.length && !by.unread,
+      (by) => !by.project && !by.in_home && !by.own_agents?.length && !by.unread && !by.app,
     );
     const state = `${isStill ? "still " : ""}${on ? "on" : "off"}`;
     const title = `${switchedSkillName(skillName, plugin)} is ${state} for ${agentLabel}`;

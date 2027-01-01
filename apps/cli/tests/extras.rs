@@ -177,14 +177,7 @@ fn extras_lists_names_and_locations_instead_of_secret_values_with_cli_mcp_parity
     assert!(rows.iter().any(|r| r["kind"] == "hook" && r["count"] == 2));
     assert!(rows.iter().any(|r| r["status"] == "unreadable"
         && r["path"] == project.join("opencode.json").to_str().unwrap()));
-    for harness in [
-        "claude-code",
-        "codex",
-        "opencode",
-        "pi",
-        "cursor",
-        "grok-build",
-    ] {
+    for harness in ["claude-code", "codex", "opencode", "pi", "grok-build"] {
         assert!(
             rows.iter().any(|r| r["harness"] == harness),
             "missing harness"

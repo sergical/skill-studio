@@ -37,14 +37,16 @@ pub struct HarnessesChoice {
 fn deserialize_kept<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<Vec<String>, D::Error> {
-    Vec::<String>::deserialize(deserializer).map(|ids| {
-        ids.into_iter()
-            .map(|id| {
-                skill_studio_core::identity::AgentId::parse_harness(&id)
-                    .map_or(id, |parsed| parsed.as_str().to_owned())
-            })
-            .collect()
-    })
+    let mut kept = Vec::new();
+    for id in Vec::<String>::deserialize(deserializer)? {
+        let id = skill_studio_core::identity::AgentId::parse_harness(&id)
+            .map_or(id, |parsed| parsed.as_str().to_owned());
+        // Two saved spellings can name one agent.
+        if !kept.contains(&id) {
+            kept.push(id);
+        }
+    }
+    Ok(kept)
 }
 
 /// Runs `ops::harnesses` off the UI thread, for the first-run screen.
@@ -500,5 +502,15 @@ mod legacy_choice_regression {
         }))
         .unwrap();
         assert_eq!(choice.kept, ["opencode"]);
+    }
+
+    /// 0.5.6 saved `cursor` and `grok-build` as two kept agents.
+    #[test]
+    fn first_run_reads_a_kept_cursor_and_grok_build_as_one_grok_build() {
+        let choice: super::HarnessesChoice = serde_json::from_value(serde_json::json!({
+            "kept": ["cursor", "grok-build"], "search_project_folders": false, "saved_at": ""
+        }))
+        .unwrap();
+        assert_eq!(choice.kept, ["grok-build"]);
     }
 }

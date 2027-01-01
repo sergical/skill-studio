@@ -137,8 +137,6 @@ describe("turn off for one agent: which rows offer it", () => {
       target: { deployment_id: copyId },
     });
     expect(actions["reader:opencode"]).toMatchObject({ agent: "opencode" });
-    // Cursor has no setting for one skill, so its row shows it on with no way to change it.
-    expect(actions).toHaveProperty("reader:cursor", null);
 
     const [off] = buildScopeGroups(only({ disabled_readers: ["grok-build"] }));
     const grok = off.rows.find((row) => row.harness === "grok-build")!;

@@ -56,7 +56,7 @@ it("adding a pack installs for the agents the Add Skill sheet ticks, else a pack
   const calls: unknown[] = [];
   mockPackAdd(calls, ["codex", "pi"]);
   useAppStore.getState().setHarnessDetection({
-    choice: { kept: ["cursor"], search_project_folders: false, saved_at: "2026-11-17T00:00:00Z" },
+    choice: { kept: ["opencode"], search_project_folders: false, saved_at: "2026-11-17T00:00:00Z" },
   });
 
   await useAppStore
@@ -68,7 +68,7 @@ it("adding a pack installs for the agents the Add Skill sheet ticks, else a pack
 
   expect(calls).toEqual([
     {
-      request: expect.objectContaining({ harnesses: ["cursor"] }),
+      request: expect.objectContaining({ harnesses: ["opencode"] }),
     },
   ]);
 });

@@ -35,7 +35,6 @@ const INVOKE_BY_AGENT = {
   },
   opencode: { call: "/name", youOnly: ["disable-model-invocation: true"] },
   pi: { call: "/skill:name", youOnly: ["disable-model-invocation: true"] },
-  cursor: { call: "/name", youOnly: ["disable-model-invocation: true"] },
   "grok-build": { call: "/name", youOnly: ["disable-model-invocation: true"] },
 } as const satisfies Record<CatalogAgentId, { call: string; youOnly: readonly string[] }>;
 

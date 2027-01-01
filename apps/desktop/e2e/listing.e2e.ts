@@ -75,39 +75,39 @@ test("a Grok Build-only setup can follow a scanned skill from Home and back", as
   }
   await continueToHome(page);
   const agents = homeAgents(page);
-  // One choice keeps both Grok Build apps, which read different folders.
-  await expect(agents.getByRole("button")).toHaveCount(2);
-  await agents.getByRole("button", { name: /^Grok Build Desktop/ }).click();
+  await expect(agents.getByRole("button")).toHaveCount(1);
+  await agents.getByRole("button", { name: /^Grok Build/ }).click();
   const agent = page.getByRole("combobox", { name: "Agent", exact: true });
-  await expect(agent).toContainText("Grok Build Desktop");
-  await page.getByText("How Grok Build Desktop lists skills", { exact: true }).click();
-  await expect(
-    page.getByRole("link", { name: "Grok Build Desktop documentation" }),
-  ).toHaveAttribute("href", "https://cursor.com/docs/skills");
+  await expect(agent).toContainText("Grok Build");
+  await page.getByText("How Grok Build lists skills", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "Grok Build documentation" })).toHaveAttribute(
+    "href",
+    "https://docs.grok.com/build/agents-window/skills",
+  );
   await page.getByRole("textbox", { name: "Find an entry" }).fill("code-review");
   await page
     .getByRole("list", { name: "Skill list", exact: true })
     .getByRole("button", { name: "code-review", exact: true })
     .click();
   const preview = page.getByRole("list", { name: "Agents" });
-  await expect(preview.getByRole("button", { name: /^Grok Build Desktop/ })).toHaveAttribute(
+  await expect(preview.getByRole("button", { name: /^Grok Build/ })).toHaveAttribute(
     "aria-expanded",
     "true",
   );
   await expect(preview).toContainText(".agents/skills/code-review");
   await expect(preview).not.toContainText("Full description");
   await page.getByRole("button", { name: "Agents", exact: true }).last().click();
-  await expect(agent).toContainText("Grok Build Desktop");
+  await expect(agent).toContainText("Grok Build");
   await page.getByRole("tab", { name: "What it used" }).click();
-  await expect(agent).toContainText("Grok Build Desktop");
-  await page.getByRole("button", { name: "See what Grok Build Desktop sees" }).click();
+  await expect(agent).toContainText("Grok Build");
+  await page.getByRole("button", { name: "See what Grok Build sees" }).click();
   await expect(page.getByRole("textbox", { name: "Find an entry" })).toBeVisible();
 });
 
 test("an agent comparison shows the source of the skills behind a difference", async ({ page }) => {
   await openApp(page);
   await homeAgents(page)
-    .getByRole("button", { name: /^Grok Build Desktop/ })
+    .getByRole("button", { name: /^Grok Build/ })
     .click();
   await page.getByText("Compare with another agent", { exact: true }).click();
   await page.getByRole("combobox", { name: "Compare with" }).click();
@@ -153,18 +153,18 @@ test("switching agent tabs from the keyboard keeps focus on the tabs and keeps t
   await page.getByRole("navigation").getByRole("button", { name: "Agents" }).click();
   const agent = page.getByRole("combobox", { name: "Agent" });
   await agent.click();
-  await page.getByRole("option", { name: "Grok Build Desktop", exact: true }).click();
+  await page.getByRole("option", { name: "Grok Build", exact: true }).click();
   await page.getByRole("tab", { name: "What it sees" }).focus();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
   const used = page.getByRole("tab", { name: "What it used" });
   await expect(used).toHaveAttribute("aria-selected", "true");
   await expect(used).toBeFocused();
-  await expect(agent).toContainText("Grok Build Desktop");
+  await expect(agent).toContainText("Grok Build");
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("Enter");
   const sees = page.getByRole("tab", { name: "What it sees" });
   await expect(sees).toHaveAttribute("aria-selected", "true");
   await expect(sees).toBeFocused();
-  await expect(agent).toContainText("Grok Build Desktop");
+  await expect(agent).toContainText("Grok Build");
 });

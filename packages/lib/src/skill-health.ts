@@ -147,14 +147,7 @@ export const HEALTH_ISSUE_KIND_LABEL = {
 } as const satisfies Record<HealthIssueKind, { singular: string; plural: string }>;
 
 /** The first-class agents: the harness chip list in `SkillListFilterBar`. */
-export const FIRST_CLASS_AGENTS = [
-  "Claude Code",
-  "Codex",
-  "OpenCode",
-  "pi",
-  "Cursor",
-  "Grok Build",
-] as const;
+export const FIRST_CLASS_AGENTS = ["Claude Code", "Codex", "OpenCode", "pi", "Grok Build"] as const;
 
 /** The labels of the agents that read the folder of the agent labelled `agent`, or the shared one. */
 export function agentsCoveredByDeployment(agent: string): readonly string[] {

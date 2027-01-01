@@ -3,7 +3,7 @@
 // the catalog, with whether Skill Studio shows its skills, whether its
 // history is searched for project folders, and whether it has the Skill
 // Studio MCP server. An agent detection did not find gets a row that says so.
-// The agent's own `mcp add` command (or, for Cursor, its install dialog)
+// The agent's own `mcp add` command (or its app's install dialog)
 // writes its MCP config; an entry that is there already gets only its command
 // changed, by Skill Studio. This section starts that and reads back which
 // agents have the server. Any other agent gets the setup prompt.
@@ -35,9 +35,6 @@ const CATALOG_IDS = new Set<string>(HARNESS_CATALOG.map((row) => row.id));
 function isCatalogAgent(id: string): id is AgentId {
   return CATALOG_IDS.has(id);
 }
-
-/** Cursor is an app with an install dialog, so its row needs no CLI on PATH. */
-const OPENS_APP = "cursor";
 
 interface AgentsSectionProps {
   /** Which agents' history is searched for project folders; `null` until read. */
@@ -143,7 +140,7 @@ const CELL = "h-10 border-t border-border-subtle px-3 align-middle";
 
 function AgentRow({ row, shown, showDisabled, searched, onToggleSource, mcp }: AgentRowProps) {
   const name = agentDisplayName(row.id);
-  const offPath = row.id !== OPENS_APP && row.executable_on_path === false;
+  const offPath = !mcp.opensApp.has(row.id) && row.executable_on_path === false;
   return (
     <tr>
       <th scope="row" className={`${CELL} text-left font-normal`}>
@@ -192,19 +189,20 @@ function McpCell({
   offPath: boolean;
   mcp: McpConnections;
 }) {
-  const { connected, pending, attempted, error, connect } = mcp;
+  const { connected, terminalOnly, opensApp, pending, attempted, error, connect } = mcp;
   const name = agentDisplayName(row.id);
   const added = connected?.has(row.id) ?? false;
-  const opensApp = row.id === OPENS_APP;
+  const inTerminalOnly = terminalOnly.has(row.id);
   const command = agentSetup(row.id)?.command;
-  const waitingForApp = opensApp && !added && attempted.has(row.id) && !error;
+  const done = added && !inTerminalOnly;
+  const waitingForApp = opensApp.has(row.id) && !done && attempted.has(row.id) && !error;
 
   return (
     <span className="flex items-center gap-2">
       {added && (
         <span className="flex items-center gap-1 text-small text-success">
           <Check size={14} aria-hidden="true" />
-          Added
+          {inTerminalOnly ? "Terminal only" : "Added"}
         </span>
       )}
       {waitingForApp && <span className="text-small text-text-tertiary">Confirm in app</span>}
@@ -212,14 +210,14 @@ function McpCell({
         <CopyTextButton text={command} label="Copy command" />
       ) : (
         <Button
-          variant={added ? "ghost" : "outline"}
+          variant={done ? "ghost" : "outline"}
           size="sm"
-          aria-label={added ? `Reconnect ${name}` : `Connect ${name}`}
+          aria-label={done ? `Reconnect ${name}` : `Connect ${name}`}
           busy={pending === row.id}
           disabled={connected === null || pending !== null}
           onClick={() => void connect(row.id)}
         >
-          {added ? "Reconnect" : "Connect"}
+          {done ? "Reconnect" : "Connect"}
         </Button>
       )}
     </span>

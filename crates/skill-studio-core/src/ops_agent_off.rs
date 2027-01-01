@@ -52,15 +52,67 @@ impl Outcome for AgentOnOutcome {
 
 /// How `agent` loses `copy`, which it reads: in its own settings when they can
 /// hide it, else by parking the copy in its own folder, else by a split.
-pub fn turn_off_way(agent: &AgentId, copy: &DeploymentDto) -> TurnOffWay {
+pub(crate) fn turn_off_way(
+    rt: &Runtime,
+    skill: &InstalledSkillDto,
+    agent: &AgentId,
+    copy: &DeploymentDto,
+) -> TurnOffWay {
     let global = copy.root.scope == RootScope::Global;
-    if crate::harness_switch::has_setting_for(agent, global, copy.plugin.is_some()) {
+    if global && parks_own_copy(rt, skill, agent) {
+        TurnOffWay::Park
+    } else if crate::harness_switch::has_setting_for(agent, global, copy.plugin.is_some()) {
         TurnOffWay::Setting
     } else if is_link(copy) || is_shared_folder_copy(copy) {
         TurnOffWay::Split
     } else {
         TurnOffWay::Park
     }
+}
+
+/// Whether the Grok Build app reads `copies` and its terminal command does
+/// not: the command does not read Codex's folders.
+pub(crate) fn only_in_app(rt: &Runtime, copies: &[DeploymentDto]) -> bool {
+    let Some(facts) = rt.ports.catalog.get(&AgentId::from(AgentId::GROK_BUILD)) else {
+        return false;
+    };
+    let mut read = copies
+        .iter()
+        .filter(|copy| crate::ops_skill_links::readable(copy) && deployment_visible_to(copy, facts))
+        .peekable();
+    read.peek().is_some()
+        && read.all(|copy| {
+            copy.root
+                .kind
+                .owner()
+                .is_some_and(|owner| owner.as_str() == AgentId::CODEX)
+        })
+}
+
+/// Whether turning `skill` off for `agent` parks its copy although the agent
+/// has a setting: the Grok Build app does not read that setting, and the only
+/// copy the agent reads is in a global folder of its own. With a second copy
+/// anywhere, a parked one would leave the agent loading the other.
+pub(crate) fn parks_own_copy(rt: &Runtime, skill: &InstalledSkillDto, agent: &AgentId) -> bool {
+    let fs = rt.ports.fs.as_ref();
+    if agent.as_str() != AgentId::GROK_BUILD
+        || !crate::harness_switch::grok_app_is_here(fs, &rt.scope)
+    {
+        return false;
+    }
+    let Some(facts) = rt.ports.catalog.get(agent) else {
+        return false;
+    };
+    let mut read = skill.deployments.iter().filter(|copy| {
+        crate::ops_skill_links::readable(copy) && deployment_visible_to(copy, facts)
+    });
+    matches!(
+        (read.next(), read.next()),
+        (Some(copy), None) if copy.root.scope == RootScope::Global
+            && !is_link(copy)
+            && copy.plugin.is_none()
+            && matches!(&copy.root.kind, RootKind::Harness(folder) if folder.agent() == agent)
+    )
 }
 
 /// Whether the files of `copy` are elsewhere: it, or its skills folder, is a
@@ -113,9 +165,8 @@ pub(crate) fn copies_read<'a>(
 /// managed by dotagents (whose `install` would put the shared folder back);
 /// `agent` reads the shared folder in that scope; no reader's skills folder
 /// is a whole-folder link into it; `agent` reads no other folder the split
-/// would put a copy in (Cursor, `OpenCode`, and Grok Build also read the
-/// Claude Code folder, Cursor the Codex folder, Grok Build the Cursor
-/// folder); no other reader has the
+/// would put a copy in (`OpenCode` and Grok Build also read the Claude Code
+/// folder, Grok Build the Codex folder); no other reader has the
 /// skill off in its own settings; and nothing is parked yet for `agent`'s
 /// copy of this skill.
 ///
@@ -150,7 +201,7 @@ pub fn require_confirmation(
     off: bool,
 ) -> Result<(), CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
-    if let Some(switch) = switch_in(rt, &inventory, req)? {
+    if let Some(switch) = switch_in(rt, &inventory, req, off)? {
         return switch.require_confirmation(rt, ctx, "--confirm");
     }
     if off {
@@ -168,7 +219,7 @@ fn way_in(
     inventory: &Inventory,
     req: &AgentOffRequest,
 ) -> Result<TurnOffWay, CoreError> {
-    Ok(if switch_in(rt, inventory, req)?.is_some() {
+    Ok(if switch_in(rt, inventory, req, true)?.is_some() {
         TurnOffWay::Setting
     } else if own_folder_copy(rt, inventory, req)?.is_some() {
         TurnOffWay::Park
@@ -195,7 +246,7 @@ pub fn switch_check(
     off: bool,
 ) -> Result<AgentOffCheck, CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
-    if let Some(switch) = switch_in(rt, &inventory, req)? {
+    if let Some(switch) = switch_in(rt, &inventory, req, off)? {
         let checked = match off.then(|| already_off(rt, &switch)).flatten() {
             Some(why) => Err(why),
             None => switch.check(rt, off).map_err(|error| error.message),
@@ -281,7 +332,7 @@ pub fn turn_on_for_agent_with_request<R: std::borrow::Borrow<AgentOffRequest>>(
             });
         }
         refuse_plugin_copy(rt, &targets.inventory, req, false)?;
-        let switch = switch_in(rt, &targets.inventory, req)?.ok_or_else(|| {
+        let switch = switch_in(rt, &targets.inventory, req, false)?.ok_or_else(|| {
             if let Some(why) = off_by_project(rt, skill, Some(&req.deployment_id), &req.agent) {
                 return why;
             }
@@ -386,7 +437,9 @@ fn own_folder_copy<'a>(
     let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
     Ok(copies_read(rt, skill, &req.agent, Some(&req.deployment_id))
         .into_iter()
-        .find(|copy| copy.plugin.is_none() && turn_off_way(&req.agent, copy) == TurnOffWay::Park)
+        .find(|copy| {
+            copy.plugin.is_none() && turn_off_way(rt, skill, &req.agent, copy) == TurnOffWay::Park
+        })
         .map(|copy| (skill, copy)))
 }
 
@@ -406,11 +459,13 @@ fn scan_target(
     )
 }
 
-/// The agent's own switch for the copy `req` names, if it has one.
+/// The agent's own switch that turns the copy `req` names `off`, or on, if it
+/// has one.
 fn switch_in(
     rt: &Runtime,
     inventory: &Inventory,
     req: &AgentOffRequest,
+    off: bool,
 ) -> Result<Option<Switch>, CoreError> {
     let skill = ops::resolve_skill(inventory, &req.deployment_id)?;
     if let Some(project) = &req.project_path {
@@ -420,6 +475,9 @@ fn switch_in(
     let copy = skill.deployments.iter().find(|d| d.id == req.deployment_id);
     if let Some(copy) = copy {
         check_project_agent(rt, copy, &req.agent)?;
+        if off && parks_own_copy(rt, skill, &req.agent) {
+            return Ok(None);
+        }
         let switch = Switch::find(rt, skill, copy, &req.agent);
         if switch.is_none()
             && copy.root.scope != RootScope::Global
@@ -540,7 +598,7 @@ fn turn_off_for_agent_body(
 ) -> Result<AgentOffOutcome, CoreError> {
     ctx.checkpoint()?;
     let inventory = scan_target(rt, ctx, req)?;
-    if let Some(switch) = switch_in(rt, &inventory, req)? {
+    if let Some(switch) = switch_in(rt, &inventory, req, true)? {
         if let Some(why) = already_off(rt, &switch) {
             return Err(CoreError::new(ErrorCode::Unsupported, why));
         }

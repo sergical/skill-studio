@@ -99,7 +99,10 @@ fn default_run_budget() -> u64 {
 /// scratch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct IndexedTranscript {
-    #[serde(default)]
+    #[serde(
+        default,
+        deserialize_with = "skill_studio_core::skill_uses::deserialize_harness"
+    )]
     source_harness: String,
     size: u64,
     modified: SystemTime,
@@ -905,6 +908,30 @@ fn parse_cursor_uses_with_file(
     parse_cursor_uses_checked(text, &context.transcript, file.modified, invalid)
 }
 
+/// The transcripts of both programs of Grok Build: the app's under
+/// `.cursor/projects`, the terminal's under `.grok/sessions`.
+fn list_grok_build_transcripts(home: &Path) -> SourceListing {
+    let mut all = list_cursor_transcripts(home);
+    let terminal = list_grok_sessions(home);
+    all.files.extend(terminal.files);
+    all.listed_dirs.extend(terminal.listed_dirs);
+    all.incomplete |= terminal.incomplete;
+    all
+}
+
+fn parse_grok_build_uses_with_file(
+    file: &TranscriptFile,
+    text: &str,
+    context: &mut IndexedContext,
+    invalid: &mut usize,
+) -> Vec<SkillInvocation> {
+    if file.path.starts_with(cursor_root(file.home)) {
+        parse_cursor_uses_with_file(file, text, context, invalid)
+    } else {
+        parse_grok_uses_with_file(file, text, context, invalid)
+    }
+}
+
 /// `summary.json` is read only to check for `forked_at`; a file bigger than
 /// this is treated as not forked rather than read in full.
 const MAX_GROK_SUMMARY_BYTES: u64 = 1024 * 1024;
@@ -1111,30 +1138,24 @@ const SOURCES: &[UseSource] = &[
         }],
     },
     UseSource {
-        harness: AgentId::CURSOR,
-        root: cursor_root,
-        reader: UseReader::Transcripts {
-            list: list_cursor_transcripts,
-            parse: parse_cursor_uses_with_file,
-        },
-        watch: &[SourceWatch {
-            dir: cursor_root,
-            recursive: true,
-            accepts: is_cursor_transcript_path,
-        }],
-    },
-    UseSource {
         harness: AgentId::GROK_BUILD,
         root: grok_root,
         reader: UseReader::Transcripts {
-            list: list_grok_sessions,
-            parse: parse_grok_uses_with_file,
+            list: list_grok_build_transcripts,
+            parse: parse_grok_build_uses_with_file,
         },
-        watch: &[SourceWatch {
-            dir: grok_root,
-            recursive: true,
-            accepts: is_grok_session_file,
-        }],
+        watch: &[
+            SourceWatch {
+                dir: grok_root,
+                recursive: true,
+                accepts: is_grok_session_file,
+            },
+            SourceWatch {
+                dir: cursor_root,
+                recursive: true,
+                accepts: is_cursor_transcript_path,
+            },
+        ],
     },
 ];
 
@@ -1665,9 +1686,10 @@ impl SkillInvocationIndex {
                 self.files.remove(&path);
             }
 
-            // A Cursor use has its file's modification time, so an append moves
-            // the cached uses too. Caches from 0.5.2 and earlier kept the old time.
-            if source.harness == AgentId::CURSOR {
+            // A use in the app's transcripts has its file's modification time, so
+            // an append moves the cached uses too. Caches from 0.5.2 and earlier
+            // kept the old time.
+            if source.harness == AgentId::GROK_BUILD && path.starts_with(cursor_root(home)) {
                 if let Some(entry) = self.files.get_mut(&path) {
                     for use_ in &mut entry.uses {
                         use_.at = DateTime::<Utc>::from(modified);
