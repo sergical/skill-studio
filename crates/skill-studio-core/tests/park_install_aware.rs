@@ -289,7 +289,7 @@ impl ProcessSpawner for FakeDotagents {
     ) -> Result<ProcessOutput, CoreError> {
         let mut spec = spec.clone();
         // Park runs the tool by its path, Remove by its name and without `-y`.
-        let for_remove = spec.program == "npx";
+        let for_remove = spec.program == "npx" && !spec.args.ends_with(&["-y".to_string()]);
         if for_remove || spec.program == NPX {
             let wrapper: Vec<String> = spec.args.drain(..2).collect();
             assert_eq!(wrapper, ["-y", "@sentry/dotagents"]);
@@ -746,8 +746,8 @@ fn project_park_runs_in_the_project_and_leaves_the_global_config_alone() {
 
 /// Flow: skills were added to a project in an order of the person's own, so
 /// their entries are in that order. Park or remove one, which makes dotagents
-/// sort the lock and ignore files, then undo it: at once, and once more after
-/// another skill was added. Failure: Undo refuses and the skill stays gone, or
+/// sort the lock and ignore files. Then undo, redo and undo it, and undo it
+/// once more after another skill was added. Failure: Undo refuses and the skill stays gone, or
 /// its entries come back in another place and `git diff` shows the move.
 #[test]
 fn undo_of_a_project_park_or_remove_brings_back_dotagents_files_in_install_order() {
@@ -759,7 +759,7 @@ fn undo_of_a_project_park_or_remove_brings_back_dotagents_files_in_install_order
         let files =
             || ["agents.toml", "agents.lock", ".agents/.gitignore"].map(|f| project.join(f));
         let state = || files().map(|file| read(&file));
-        let installed = ["qux", "foo", "bar"];
+        let installed = ["bar", "foo", "alpha", "baz"];
         let toml = |name: &str| format!("\n[[skills]]\nname = \"{name}\"\nsource = \"o/r\"\n");
         let lock = |name: &str| format!("\n[skills.{name}]\nsource = \"o/r\"\n");
         let ignore = |name: &str| format!("/skills/{name}\n");
@@ -792,11 +792,18 @@ fn undo_of_a_project_park_or_remove_brings_back_dotagents_files_in_install_order
                 event_id,
                 force: false,
             };
-            ops::restore_event(&rt, &ctx(), &request).unwrap();
+            let outcome = ops::restore_event(&rt, &ctx(), &request).unwrap();
+            outcome.restore_event_id
         };
 
-        undo(take_out());
-        assert_eq!(state(), before, "park: {park}");
+        let event = take_out();
+        let removed = state();
+        let redo = undo(event);
+        assert_eq!(state(), before, "undo, park: {park}");
+        let undo_again = undo(redo);
+        assert_eq!(state(), removed, "redo, park: {park}");
+        undo(undo_again);
+        assert_eq!(state(), before, "undo again, park: {park}");
 
         let event = take_out();
         let [now_manifest, now_rows, now_lines] = state();
@@ -804,7 +811,7 @@ fn undo_of_a_project_park_or_remove_brings_back_dotagents_files_in_install_order
         std::fs::write(&rows, now_rows + &lock("new")).unwrap();
         std::fs::write(&lines, now_lines + &ignore("new")).unwrap();
         undo(event);
-        for name in ["qux", "foo", "bar", "new"] {
+        for name in installed.iter().chain(&["new"]) {
             assert!(
                 state().iter().all(|text| text.contains(name)),
                 "park: {park}, {name}: {:?}",

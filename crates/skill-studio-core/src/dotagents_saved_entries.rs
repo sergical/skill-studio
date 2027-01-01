@@ -144,22 +144,31 @@ struct SavedEntry {
 
 impl SavedEntry {
     /// Add puts a skill last in `agents.lock` and the ignore file, and dotagents sorts both
-    /// when it takes a skill out. When that swapped the two neighbours, the entry's place is
-    /// where it is now, or where the sort puts it. The order means nothing in these files.
+    /// when it takes a skill out, so the neighbours from before can be anywhere. The order
+    /// means nothing in these files: the entry's place is where it is now, or, when the two
+    /// neighbours have swapped, where the sort puts it. In an ignore file with a `!` rule the
+    /// order does count, and the neighbours stay as they were.
     fn follow_the_sort(&mut self, now: &[Header]) {
         let own = match self.kind {
             EntryKind::Lock => format!("{:?}", ["skills", &self.skill]),
-            EntryKind::Ignore => format!("/skills/{}", self.skill),
-            EntryKind::Manifest | EntryKind::SkillsCliIgnore => return,
+            EntryKind::Ignore if !now.iter().any(|h| h.key.starts_with('!')) => {
+                format!("/skills/{}", self.skill)
+            }
+            _ => return,
         };
         let at = |key: &Option<String>| now.iter().position(|h| Some(&h.key) == key.as_ref());
-        let (preceding, following) = (at(&self.preceding), at(&self.following));
-        if preceding.zip(following).is_none_or(|(a, b)| a < b) {
+        let (first, next) = if let Some(first) = now.iter().position(|h| h.owned) {
+            let owned = now[first..].iter().take_while(|h| h.owned).count();
+            (first, first + owned)
+        } else if at(&self.preceding)
+            .zip(at(&self.following))
+            .is_some_and(|(before, after)| before > after)
+        {
+            let place = now.iter().rposition(|h| h.key < own).map_or(0, |i| i + 1);
+            (place, place)
+        } else {
             return;
-        }
-        let sorted = || now.iter().rposition(|h| h.key < own).map_or(0, |i| i + 1);
-        let first = now.iter().position(|h| h.owned).unwrap_or_else(sorted);
-        let next = now.iter().rposition(|h| h.owned).map_or(first, |i| i + 1);
+        };
         let key = |index: usize| now.get(index).map(|h| h.key.clone());
         self.preceding = first.checked_sub(1).and_then(key);
         self.following = key(next);
