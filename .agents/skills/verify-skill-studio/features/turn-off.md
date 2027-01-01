@@ -4,7 +4,7 @@ For Codex, Claude Code, OpenCode, pi and Grok Build, turning a global skill off 
 
 ## Sub-features
 
-- `turn-off-switch` sets and clears the entry, with no `--confirm`; `scan` lists the agent in `disabled_readers` in between, and the folders stay.
+- `turn-off-switch` sets and clears the entry, with no `--confirm`; `scan --json=full` lists the agent in `disabled_readers` in between, and the folders stay.
 - `turn-off-check` previews refusals and git status and changes nothing.
 - `turn-off-confirm` splits and parks a project's copy.
 - `turn-off-undo` restores the shared folder and removes the copies.

@@ -17,7 +17,7 @@ Park turns a skill off for every agent by moving it out of the folders agents re
 Preconditions: two pack skills added.
 
 - **Park.** Run `control-skill-studio cli -- park bench-skill-00 bench-skill-01`. Exit 0 and 0 `npx` calls.
-- **Second view.** Run `control-skill-studio state`. Neither folder is under `home/.agents/skills`. In `control-skill-studio cli -- scan`, each of the two skills has one deployment whose `root.kind` is `{"kind": "parked"}`.
+- **Second view.** Run `control-skill-studio state`. Neither folder is under `home/.agents/skills`. `control-skill-studio cli -- scan --status parked` lists the two skills, each with `parked` under `status`.
 - **Unpark.** Run `control-skill-studio cli -- unpark bench-skill-00 bench-skill-01`. Both folders are back.
 
 ## Gotchas

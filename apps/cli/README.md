@@ -228,9 +228,9 @@ uses, agents, source, status and number of copies. Filter them with `--query`,
 sort them with `--sort name`. Two questions have their own rows and take no
 other filter: `--mismatches` (skills that are manual for one agent and auto for
 another) and `--conflicts` (skills whose copies differ, of all or of the skills
-you name). For the paths of one skill, use `show NAME --json --detail full`. The
-text and `--json=full` list every copy with its ID and take `--root` and
-`--copy-status` instead.
+you name). For the paths of one skill, use `show NAME --json --detail full`. `--json=full`
+lists every copy with its ID, and the text lists the copies of a skill you name
+with their refs. Both take `--root` and `--copy-status` instead.
 
 `usage --json` lists the skills that were used. Add `--include-zero` for the
 rest, `--by agent` or `--by project` for other rows, `--sessions` for recent
