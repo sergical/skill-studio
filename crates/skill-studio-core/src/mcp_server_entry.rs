@@ -130,31 +130,26 @@ const OTHER_PROGRAM: &str = "its entry starts a program that Skill Studio does n
 /// `None` when `now` runs the package already. All other parts are the user's:
 /// options of `npx`, a wrapper such as `env`, arguments of the server.
 fn outdated_part(now: &[&str]) -> Result<Option<(usize, &'static [&'static str])>, &'static str> {
-    let named = |at: usize, name: &str| {
-        Path::new(now[at])
-            .file_name()
-            .is_some_and(|file| file == name)
-    };
-    let has_mcp_next = |at: usize| now.get(at + 1) == Some(&"mcp");
+    const RUNNERS: [&str; 6] = ["npx", "bunx", "pnpx", "pnpm", "yarn", "bun"];
+    let named =
+        |part: &str, name: &str| Path::new(part).file_name().is_some_and(|file| file == name);
     if now.contains(&PACKAGE) && now.contains(&"mcp") {
         return Ok(None);
     }
-    for at in 0..now.len() {
-        let runner = (0..at).any(|before| {
-            ["npx", "bunx", "pnpx", "pnpm", "yarn", "bun"]
-                .iter()
-                .any(|name| named(before, name))
-        });
-        let package = now[at] == SERVER || now[at].starts_with("skill-studio@");
-        if runner && package && has_mcp_next(at) {
+    let mut runner = false;
+    for (at, part) in now.iter().enumerate() {
+        let mcp_next = now.get(at + 1) == Some(&"mcp");
+        let package = *part == SERVER || part.starts_with("skill-studio@");
+        if runner && package && mcp_next {
             return Ok(Some((at, &[PACKAGE])));
         }
-        if named(at, SERVER) && has_mcp_next(at) {
+        if named(part, SERVER) && mcp_next {
             return Ok(Some((at, &["npx", "-y", PACKAGE])));
         }
-        if named(at, "skill-studio-mcp") {
+        if named(part, "skill-studio-mcp") {
             return Ok(Some((at, &["npx", "-y", PACKAGE, "mcp"])));
         }
+        runner |= RUNNERS.iter().any(|name| named(part, name));
     }
     Err(OTHER_PROGRAM)
 }
