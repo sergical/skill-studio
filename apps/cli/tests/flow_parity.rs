@@ -199,6 +199,7 @@ impl Fixture {
             }
             _ => {
                 assert!(shown.get("error").is_none(), "{shown}");
+                assert_ne!(shown["partial"], true, "{shown}");
                 &shown
             }
         };
