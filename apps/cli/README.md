@@ -238,7 +238,8 @@ see the same rows and the files that would change, without changing them.
 `split` take several skills in one call, as names or as copy refs from `show`.
 All are checked before the first one changes. When one fails, the
 answer has `failed` and `not_tried`, its `undo` covers the earlier ones, and
-the command exits with the status of that error.
+the command exits 4. When none of them worked, the answer is that `error` and
+the command exits with its status.
 
 `turn-off --json` asks for `--confirm` only for a shared settings file. It can
 split a shared skill without asking, as the MCP tool does, because `undo` puts

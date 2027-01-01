@@ -365,7 +365,11 @@ impl WriteAnswer {
         // error, so MCP and desktop still see them on the failed response.
         let mut answer = self.with_reconcile_warnings(ctx);
         answer.problems_left = !answer.left.is_empty();
-        if answer.changed.is_empty() && ids.is_empty() {
+        let nothing_worked = answer.changed.is_empty()
+            && ids.is_empty()
+            && answer.unchanged.is_empty()
+            && answer.up_to_date.is_none();
+        if nothing_worked {
             if let Some(failed) = &answer.failed {
                 let mut error =
                     CoreError::new(failed.code, format!("{}: {}", failed.skill, failed.message));
