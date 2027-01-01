@@ -1195,7 +1195,7 @@
           "type": "boolean"
         },
         "project_path": {
-          "description": "Absolute repo path (claude-code or opencode).",
+          "description": "Absolute repo path. Changes only that repo.",
           "type": [
             "string",
             "null"
@@ -1245,7 +1245,7 @@
           "type": "boolean"
         },
         "project_path": {
-          "description": "Absolute repo path (claude-code or opencode).",
+          "description": "Absolute repo path. Changes only that repo.",
           "type": [
             "string",
             "null"

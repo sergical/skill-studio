@@ -140,6 +140,64 @@ pub(crate) fn copies_read<'a>(
     copies
 }
 
+/// The copies of `skill` in the repo at `project` when a request for that repo
+/// means those. Empty when it means a global copy that `agent` reads, which a
+/// repo setting can turn off too ([`Switch::for_home_skill`]).
+pub fn copies_in_repo<'a>(
+    rt: &Runtime,
+    skill: &'a InstalledSkillDto,
+    agent: &AgentId,
+    only: Option<&crate::identity::DeploymentId>,
+    project: &Path,
+) -> Result<Vec<&'a DeploymentDto>, CoreError> {
+    let mut copies = copies_read(rt, skill, agent, only);
+    let is_global =
+        |copy: &&DeploymentDto| copy.root.scope == RootScope::Global && copy.plugin.is_none();
+    if copies.iter().any(is_global) {
+        return Ok(Vec::new());
+    }
+    copies.retain(|copy| is_in_repo(rt, copy, project));
+    let mut named = skill
+        .deployments
+        .iter()
+        .filter(|copy| only.is_none_or(|id| *id == copy.id));
+    if copies.is_empty() && named.any(|copy| is_in_repo(rt, copy, project)) {
+        return Err(does_not_read(rt, agent));
+    }
+    // Codex turns a folder off by its path, for every repo that links to it.
+    let linked = copies.iter().find(|copy| {
+        agent.as_str() == AgentId::CODEX
+            && !rt.scope.projects.iter().any(|root| {
+                (root.lexical == project || root.canonical == project)
+                    && (files_of(copy).starts_with(&root.lexical)
+                        || files_of(copy).starts_with(&root.canonical))
+            })
+    });
+    if let Some(copy) = linked {
+        return Err(CoreError::new(
+            ErrorCode::Unsupported,
+            format!(
+                "This copy is a link to {}. Codex cannot turn that off in just one repo.",
+                files_of(copy).display()
+            ),
+        )
+        .at(&copy.path));
+    }
+    Ok(copies)
+}
+
+/// Whether `copy` belongs to the repo at `project`, a path as typed or with
+/// its links resolved.
+pub(crate) fn is_in_repo(rt: &Runtime, copy: &DeploymentDto, project: &Path) -> bool {
+    let RootScope::Project(at) = &copy.root.scope else {
+        return false;
+    };
+    rt.scope.projects.iter().any(|root| {
+        (root.lexical == project || root.canonical == project)
+            && (root.lexical == at.0 || root.canonical == at.0)
+    })
+}
+
 /// Turns the copy `req` names off for `req.agent`: in the agent's settings, or
 /// by parking the copy in its own folder. Writes nothing when neither works.
 pub fn turn_off_for_agent(
@@ -450,9 +508,11 @@ fn switch_in(
     {
         return Err(CoreError::new(ErrorCode::Unsupported, why));
     }
+    let only = Some(&req.deployment_id);
     if let Some(project) = &req.project_path {
-        return Switch::for_home_skill(rt, skill, Some(&req.deployment_id), &req.agent, project)
-            .map(Some);
+        if copies_in_repo(rt, skill, &req.agent, only, project)?.is_empty() {
+            return Switch::for_home_skill(rt, skill, only, &req.agent, project).map(Some);
+        }
     }
     let copy = skill.deployments.iter().find(|d| d.id == req.deployment_id);
     if let Some(copy) = copy {

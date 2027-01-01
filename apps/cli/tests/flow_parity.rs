@@ -2485,13 +2485,15 @@ esac
             }
             // A tracked repo setting needs the person's agreement in both directions.
             let original = Fixture::md("blue", "Blue");
-            for (agent, folder, settings, key, disabled, global) in [
+            // A repo is named by the scope or, as the last value says, by its path.
+            for (agent, folder, settings, key, disabled, global, by_path) in [
                 (
                     "pi",
                     ".pi/skills",
                     ".pi/settings.json",
                     "/skills/0",
                     "!blue",
+                    false,
                     false,
                 ),
                 (
@@ -2500,6 +2502,7 @@ esac
                     ".claude/settings.local.json",
                     "/skillOverrides/blue",
                     "off",
+                    false,
                     false,
                 ),
                 (
@@ -2509,6 +2512,7 @@ esac
                     "/permission/skill/blue",
                     "deny",
                     false,
+                    false,
                 ),
                 (
                     "claude-code",
@@ -2516,6 +2520,7 @@ esac
                     ".claude/settings.local.json",
                     "/skillOverrides/blue",
                     "off",
+                    true,
                     true,
                 ),
                 (
@@ -2525,17 +2530,27 @@ esac
                     "/permission/skill/blue",
                     "deny",
                     true,
+                    true,
+                ),
+                (
+                    "pi",
+                    ".pi/skills",
+                    ".pi/settings.json",
+                    "/skills/0",
+                    "!blue",
+                    false,
+                    true,
                 ),
             ] {
                 let outside = tempfile::tempdir().unwrap();
-                let project = if global {
+                let project = if by_path {
                     outside.path()
                 } else {
                     f.home.path()
                 }
                 .join(agent);
                 let path = project.to_str().unwrap();
-                let env = if global {
+                let env = if by_path {
                     vec![]
                 } else {
                     vec![("SKILL_STUDIO_PROJECT".into(), path.into())]
@@ -2570,7 +2585,7 @@ esac
                             "blue",
                             "--agent",
                             agent,
-                            if global {
+                            if by_path {
                                 "--project-path"
                             } else {
                                 "--project"
@@ -2579,7 +2594,7 @@ esac
                         ];
                         let mut params =
                             json!({"skills":["blue"],"agent":agent,"confirm_shared":confirm});
-                        if global {
+                        if by_path {
                             params["project_path"] = json!(path);
                         }
                         if confirm {
@@ -2603,7 +2618,7 @@ esac
                     if off {
                         let handle = answer["undo"].as_str().unwrap();
                         let mut undo = json!({"handle":handle});
-                        if global {
+                        if by_path {
                             undo["project_path"] = json!(path);
                         }
                         let undone = f.raw_with_env(

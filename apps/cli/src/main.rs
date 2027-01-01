@@ -398,7 +398,7 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: BatchTargets,
-        #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
+        #[arg(help = "Change only this repo. For a global skill: Claude Code or OpenCode.")]
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
@@ -422,7 +422,7 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: BatchTargets,
-        #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
+        #[arg(help = "Change only this repo. For a global skill: Claude Code or OpenCode.")]
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
@@ -3295,7 +3295,7 @@ fn latest_undo_request(
 #[derive(Clone, Copy)]
 enum TargetKind<'a> {
     Park,
-    HomeInProject(&'a AgentId),
+    InProject(&'a AgentId, &'a std::path::Path),
     TurnOff(&'a AgentId),
     TurnOn(&'a AgentId),
     Unpark,
@@ -3310,16 +3310,22 @@ impl TargetKind<'_> {
         skill: &'s skill_studio_core::dto::InstalledSkillDto,
     ) -> Vec<&'s skill_studio_core::dto::DeploymentDto> {
         use skill_studio_core::identity::RootKind;
-        use skill_studio_core::ops_agent_off::copies_to_switch;
+        use skill_studio_core::ops_agent_off::{copies_in_repo, copies_to_switch};
         match self {
-            TargetKind::HomeInProject(agent) => copies_to_switch(rt, skill, agent, true)
-                .into_iter()
-                .filter(|d| {
-                    d.root.scope == skill_studio_core::identity::RootScope::Global
-                        && d.plugin.is_none()
-                })
-                .take(1)
-                .collect(),
+            TargetKind::InProject(agent, project) => {
+                let in_repo = copies_in_repo(rt, skill, agent, None, project);
+                if let Some(copies) = in_repo.ok().filter(|copies| !copies.is_empty()) {
+                    return copies;
+                }
+                copies_to_switch(rt, skill, agent, true)
+                    .into_iter()
+                    .filter(|d| {
+                        d.root.scope == skill_studio_core::identity::RootScope::Global
+                            && d.plugin.is_none()
+                    })
+                    .take(1)
+                    .collect()
+            }
             TargetKind::Park => skill.park_candidates(true),
             TargetKind::TurnOff(agent) => copies_to_switch(rt, skill, agent, true),
             TargetKind::TurnOn(agent) => copies_to_switch(rt, skill, agent, false),
@@ -3340,7 +3346,7 @@ impl TargetKind<'_> {
     fn past_tense(self) -> &'static str {
         match self {
             TargetKind::Park => "parked",
-            TargetKind::HomeInProject(_) => "switched in this repo",
+            TargetKind::InProject(..) => "switched in this repo",
             TargetKind::TurnOff(_) => "turned off",
             TargetKind::TurnOn(_) => "turned on",
             TargetKind::Unpark => "unparked",
@@ -3391,8 +3397,11 @@ fn resolve_target(
             rt, ctx, name,
         ));
     };
-    if let TargetKind::HomeInProject(agent) = kind {
-        skill_studio_core::ops_agent_off::check_home_agent(rt, agent)?;
+    if let TargetKind::InProject(agent, project) = kind {
+        use skill_studio_core::ops_agent_off::{check_home_agent, copies_in_repo};
+        if copies_in_repo(rt, skill, agent, None, project)?.is_empty() {
+            check_home_agent(rt, agent)?;
+        }
     }
     let matches = kind.candidates(rt, skill);
     if matches.is_empty() && matches!(kind, TargetKind::Park | TargetKind::TurnOff(_)) {
@@ -4503,11 +4512,9 @@ fn run_turn_off(
                 &rt,
                 &ctx,
                 target,
-                if project.is_some() {
-                    TargetKind::HomeInProject(&agent)
-                } else {
-                    TargetKind::TurnOff(&agent)
-                },
+                project.map_or(TargetKind::TurnOff(&agent), |project| {
+                    TargetKind::InProject(&agent, project)
+                }),
             )?,
             agent,
         })
@@ -4575,11 +4582,9 @@ fn run_turn_on(
                 &rt,
                 &ctx,
                 target,
-                if project.is_some() {
-                    TargetKind::HomeInProject(&agent)
-                } else {
-                    TargetKind::TurnOn(&agent)
-                },
+                project.map_or(TargetKind::TurnOn(&agent), |project| {
+                    TargetKind::InProject(&agent, project)
+                }),
             )?;
             id.as_str().clone_into(&mut copy);
             let req = AgentOffRequest {

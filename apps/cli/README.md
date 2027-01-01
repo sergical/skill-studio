@@ -28,7 +28,7 @@ Run `skill-studio <command> --help` for each command's flags.
   Both directions require `--confirm` if Git tracks the settings file or
   Skill Studio cannot check. Sharing the change affects everyone using that
   agent in this repo.
-- For a skill installed at home, use `turn-off blue --agent claude-code
+- `--project-path .` also finds a skill that is only in this repo. For a skill installed at home, use `turn-off blue --agent claude-code
   --project-path .` to change only this repo. Use the same arguments with
   `turn-on`. Claude Code and OpenCode support this. The same confirmation
   applies to a shared setting.
