@@ -16,7 +16,7 @@ use super::{
     SkillSessionsRequest, DEFAULT_SESSIONS, MAX_SESSIONS,
 };
 use crate::skill_uses::{
-    codex::{command_from_function_call_args, exec_input_literals},
+    codex::{command_from_function_call_args, exec_input_code, exec_input_literals},
     shell_segments, HISTORY_DAYS,
 };
 use crate::view::ViewList;
@@ -455,13 +455,7 @@ fn script_tools(input: &str) -> Option<&'static [Tool]> {
     });
     let capture = CALL.captures(input)?;
     let args = &input[capture.get(0)?.end()..];
-    // A template with `${` can hold a call, so its text stays.
-    #[allow(clippy::expect_used)]
-    static LITERAL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\$])*`"#)
-            .expect("fixed JS literal pattern")
-    });
-    if LITERAL.replace_all(args, "_").contains("tools.") {
+    if exec_input_code(args)?.contains("tools") {
         return None;
     }
     if &capture[1] == "mcp__t3_code__pull_request_create" {
