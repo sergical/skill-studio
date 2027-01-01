@@ -4,7 +4,8 @@
 // history is searched for project folders, and whether it has the Skill
 // Studio MCP server. An agent detection did not find gets a row that says so.
 // The agent's own `mcp add` command (or, for Cursor, its install dialog)
-// writes its MCP config; this section only starts it and reads back which
+// writes its MCP config; an entry that is there already gets only its command
+// changed, by Skill Studio. This section starts that and reads back which
 // agents have the server. Any other agent gets the setup prompt.
 // ============================================================================
 

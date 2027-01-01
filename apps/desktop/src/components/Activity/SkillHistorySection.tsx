@@ -64,6 +64,7 @@ function iconForKind(kind: string, className: string) {
     case "fork":
       return <GitFork {...props} />;
     case "listing_setting_change":
+    case "mcp_server_change":
     case "invocation_change":
     case "agent_switch_off":
     case "agent_switch_on":

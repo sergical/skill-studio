@@ -37,15 +37,4 @@ describe("agent setup", () => {
     }
     expect(MCP_SERVER_COMMAND_LINE).toContain("skill-studio@latest");
   });
-
-  it("the docs give a remove step for exactly the agents whose add the desktop app runs after a remove, or a re-add fails on an existing entry", () => {
-    const removeFirst = [
-      ...desktopConnect.matchAll(
-        /"([a-z-]+)" => \(\s*"[^"]+",\s*"[^"]+",\s*&\[[^\]]*\],\s*true,?\s*\)/g,
-      ),
-    ].map((match) => match[1]);
-    const withRemove = AGENT_SETUPS.filter((setup) => setup.remove).map((setup) => setup.id);
-    expect(removeFirst).toEqual(["claude-code", "grok-build"]);
-    expect(withRemove).toEqual(removeFirst);
-  });
 });

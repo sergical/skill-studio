@@ -45,6 +45,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 - Undo of Park puts the agent’s link back, and Remove works, when `~/.claude` is a link into a dotfiles folder. Undo brought the skill back without its link before, and Remove was refused.
 - Add skill takes `owner/repo@skill`, as the `skills` tool writes it, and a skills.sh link for a skill in any folder of its repository. The link said "No SKILL.md found" unless the folder was at the top.
+- Reconnecting an agent to the Skill Studio MCP server in Settings keeps what you added to its entry, such as `env`, timeouts and comments, for every agent. Only the command changes, and Undo in Activity puts the file back. Before, Connect wrote a new entry and dropped your settings; for OpenCode it could add a second one.
 - When the installer crashes partway through an MCP `remove` of many skills, the answer gives the reason once and names every skill it did not remove. Before, the reason filled the answer and pushed the names out.
 - On a network that takes connections and never answers, such as a Wi-Fi sign-in page or a VPN that is down, adding, updating or removing a skills.sh skill from the command line no longer waits 2 minutes and then fails with "timed out". Once the `skills` tool has been downloaded, it starts from npm's cache as fast as with internet. The first download still needs npm.
 - `skill-studio pack update` and the MCP `update` tool no longer replace an edit you save while they check for edits. They now look for edits after they record the folders, as the app does.

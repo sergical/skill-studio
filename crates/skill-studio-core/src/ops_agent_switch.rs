@@ -744,7 +744,7 @@ fn edit_by_hand(file: &Path, why: &str) -> CoreError {
 
 /// Why Skill Studio may not write the settings `file`, if it may not.
 /// `by_hand` is the edit to make there instead.
-fn closed_file(rt: &Runtime, file: &Path, by_hand: &str) -> Option<CoreError> {
+pub(crate) fn closed_file(rt: &Runtime, file: &Path, by_hand: &str) -> Option<CoreError> {
     let why = if let Some(source) = chezmoi_whole_file(rt, file) {
         format!(
             "chezmoi manages {}. {by_hand} in {}, then apply it.",

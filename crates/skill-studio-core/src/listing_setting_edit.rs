@@ -10,7 +10,8 @@ use crate::identity::{sha256_hex, AgentId, EventId, Fingerprint, PlanId, SkillNa
 use crate::listing_visibility::{chezmoi_source, listing_setting_file};
 use crate::ports::{FileKind, Journal, MutationSession, OpContext, PlanStatus, PlanStep, Runtime};
 
-const CONFIG_LIMIT: u64 = 2 * 1024 * 1024;
+/// `~/.claude.json` holds every project's settings too, so it can be megabytes.
+const CONFIG_LIMIT: u64 = 8 * 1024 * 1024;
 
 fn invalid(message: &str) -> CoreError {
     CoreError::new(ErrorCode::InvalidRequest, message)
@@ -175,31 +176,50 @@ pub fn save(
     if old.as_deref() == Some(next.as_slice()) || (old.is_none() && value.is_none()) {
         return Ok(None);
     }
-    let id = rt.ports.ids.next_event_id();
-    let manifest = session
-        .store
-        .backup_paths(&session.guard, &id, std::slice::from_ref(&file))?;
-    let before = manifest
-        .entries
-        .first()
-        .and_then(|entry| entry.fingerprint.as_ref());
-    session.store.record(
-        &session.guard,
-        &id,
-        &EventDraft {
+    let id = write_undoable(
+        rt,
+        &mut session,
+        &file,
+        old.as_deref(),
+        &next,
+        EventDraft {
             kind: EventKind::ListingSettingChange,
             skill: SkillName(key.to_owned()),
             harness: Some(client(key)?),
             scope: None,
             project_path: None,
             payload: serde_json::json!({ "setting": key }),
-            inverse: Some(crate::events::restore_backup_inverse(&file, before, None)),
-            backup_dir: Some(manifest.backup_dir),
+            inverse: None,
+            backup_dir: None,
         },
     )?;
-    write(rt, &mut session, &id, &file, old.as_deref(), &next)?;
     session.finish(rt, ctx);
     Ok(Some(id))
+}
+
+/// Backs up `file`, records `draft` with the backup as its undo, and writes
+/// `next` over `old`.
+pub(crate) fn write_undoable(
+    rt: &Runtime,
+    session: &mut MutationSession,
+    file: &Path,
+    old: Option<&[u8]>,
+    next: &[u8],
+    mut draft: EventDraft,
+) -> Result<EventId, CoreError> {
+    let id = rt.ports.ids.next_event_id();
+    let manifest = session
+        .store
+        .backup_paths(&session.guard, &id, &[file.to_path_buf()])?;
+    let before = manifest
+        .entries
+        .first()
+        .and_then(|entry| entry.fingerprint.as_ref());
+    draft.inverse = Some(crate::events::restore_backup_inverse(file, before, None));
+    draft.backup_dir = Some(manifest.backup_dir);
+    session.store.record(&session.guard, &id, &draft)?;
+    write(rt, session, &id, file, old, next)?;
+    Ok(id)
 }
 
 fn journal(rt: &Runtime) -> crate::journal::FsJournal {

@@ -104,9 +104,10 @@ CREATE TABLE materialized_disabled (
 
 ### Event kinds
 
-27 kinds: `install`, `remove`, `update`, `park`, `unpark`, `harness_disable`,
+30 kinds: `install`, `remove`, `update`, `park`, `unpark`, `harness_disable`,
 `harness_enable`, `move_aside_disable`, `move_aside_restore`,
-`invocation_change`, `listing_setting_change`, `review_date_change`, `fork`,
+`invocation_change`, `listing_setting_change`, `mcp_server_change`,
+`agent_switch_off`, `agent_switch_on`, `review_date_change`, `fork`,
 `unlink_harness` (materialize-disable), `relink_harness`,
 `explode_shared_dir`, `materialize_then_disable`,
 `reconcile_remove_stale_link`, `reconcile_add_link`, `repair_remove_link`,

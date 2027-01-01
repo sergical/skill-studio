@@ -2,7 +2,10 @@
 // Skills Module - skill_mcp_connect
 // Adds the Skill Studio MCP server to an agent through the agent's own
 // `mcp add` command or install link, so the agent writes its own config
-// file. Reads which agents already have it through the core `extras` op.
+// file. An entry that is there already keeps the user's settings: the core
+// `mcp_server_entry` op changes only its command, because every `mcp add`
+// writes a whole new entry. Reads which agents have the server through the
+// core `extras` op.
 // Keep the commands in step with packages/lib/src/agent-setup.ts.
 // ============================================================================
 
@@ -10,6 +13,7 @@ use std::path::Path;
 
 use skill_studio_core::extras::{self, ExtrasRequest};
 use skill_studio_core::identity::CorrelationId;
+use skill_studio_core::mcp_server_entry;
 use skill_studio_core::ports::{NeverCancel, OpContext, ProcessSpawner, ProcessSpec, Runtime};
 
 const SERVER_NAME: &str = "skill-studio";
@@ -36,8 +40,6 @@ fn spec(program: &str, args: &[&str], cwd: &Path, timeout_ms: u64) -> ProcessSpe
 
 struct ConnectCommands {
     display_name: &'static str,
-    /// For agents whose `mcp add` refuses a name that exists.
-    remove_existing: Option<ProcessSpec>,
     add: ProcessSpec,
 }
 
@@ -47,38 +49,25 @@ pub fn supports_mcp_connection(harness: &str) -> bool {
 }
 
 fn connect_commands(harness: &str, home: &Path) -> Option<ConnectCommands> {
-    // (program, name, `mcp add` flags before the server name, whether add refuses an existing name)
-    let (program, display_name, add_flags, remove_first): (&str, &'static str, &[&str], bool) =
-        match harness {
-            "claude-code" => (
-                "claude",
-                "Claude Code",
-                &["--scope", "user", "--transport", "stdio"],
-                true,
-            ),
-            "codex" => ("codex", "Codex", &[], false),
-            "opencode" | "open-code" => ("opencode", "OpenCode", &["--global"], false),
-            "pi" => ("pi", "pi", &[], false),
-            "grok-build" => ("grok", "Grok Build", &[], true),
-            "cursor" => {
-                return Some(ConnectCommands {
-                    display_name: "Cursor",
-                    remove_existing: None,
-                    add: spec("open", &[CURSOR_INSTALL_LINK], home, ADD_TIMEOUT_MS),
-                })
-            }
-            _ => return None,
-        };
-    let remove_flags: &[&str] = if harness == "claude-code" {
-        &["--scope", "user"]
-    } else {
-        &[]
+    // (program, name, `mcp add` flags before the server name)
+    let (program, display_name, add_flags): (&str, &'static str, &[&str]) = match harness {
+        "claude-code" => (
+            "claude",
+            "Claude Code",
+            &["--scope", "user", "--transport", "stdio"],
+        ),
+        "codex" => ("codex", "Codex", &[]),
+        "opencode" | "open-code" => ("opencode", "OpenCode", &["--global"]),
+        "pi" => ("pi", "pi", &[]),
+        "grok-build" => ("grok", "Grok Build", &[]),
+        "cursor" => {
+            return Some(ConnectCommands {
+                display_name: "Cursor",
+                add: spec("open", &[CURSOR_INSTALL_LINK], home, ADD_TIMEOUT_MS),
+            })
+        }
+        _ => return None,
     };
-    let remove: Vec<&str> = ["mcp", "remove"]
-        .into_iter()
-        .chain(remove_flags.iter().copied())
-        .chain([SERVER_NAME])
-        .collect();
     let add: Vec<&str> = ["mcp", "add"]
         .into_iter()
         .chain(add_flags.iter().copied())
@@ -87,7 +76,6 @@ fn connect_commands(harness: &str, home: &Path) -> Option<ConnectCommands> {
         .collect();
     Some(ConnectCommands {
         display_name,
-        remove_existing: remove_first.then(|| spec(program, &remove, home, ADD_TIMEOUT_MS)),
         add: spec(program, &add, home, ADD_TIMEOUT_MS),
     })
 }
@@ -133,10 +121,10 @@ pub fn connected_agents(rt: &Runtime) -> Result<Vec<String>, String> {
     Ok(agents)
 }
 
-/// Adds the server, or replaces an existing `skill-studio` entry (for example
-/// one that points to a removed binary) with the published one. For Cursor it
-/// opens Cursor's install dialog, and Cursor writes the entry when the user
-/// confirms. Commands run in the home folder, so a project's own config or
+/// Adds the server, or points an existing `skill-studio` entry (for example
+/// one that runs a removed binary) at the published one and keeps its other
+/// settings. For Cursor without an entry it opens Cursor's install dialog, and
+/// Cursor writes the entry when the user confirms. Commands run in the home folder, so a project's own config or
 /// `package.json` cannot change what they do.
 pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
     let home = rt.scope.home.lexical.clone();
@@ -158,9 +146,9 @@ pub fn connect_agent(rt: &Runtime, harness: &str) -> Result<(), String> {
         &download,
         "Couldn't download the Skill Studio MCP server from npm.",
     )?;
-    if let Some(remove) = &commands.remove_existing {
-        // A missing entry makes `mcp remove` fail; `mcp add` reports any real problem.
-        let _ = run(spawner, remove, "");
+    let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
+    if mcp_server_entry::point_entry_at_package(rt, &ctx, harness).map_err(|err| err.message)? {
+        return Ok(());
     }
     run(
         spawner,
@@ -271,5 +259,96 @@ mod tests {
 
         assert!(connect_agent(&runtime(home.path(), recorder.clone()), "vscode").is_err());
         assert!(recorder.commands().is_empty());
+    }
+
+    /// First met by running each agent's real `mcp add`: Connect over an entry
+    /// with the user's own settings wrote a new entry and dropped them.
+    #[test]
+    fn connecting_again_keeps_the_users_settings_and_undo_gives_the_file_back() {
+        const JSON: &str = r#"{
+  "mcpServers": {
+    "other": { "command": "other-server", "args": ["--x"] },
+    "skill-studio": { "command": "npx", "args": ["--prefer-offline", "-y", "PACKAGE", "mcp", "--mine"], "env": { "A": "1" }, "timeout": 60000 }
+  }
+}
+"#;
+        const TOML: &str = r#"# mine
+[mcp_servers.other]
+command = "other-server"
+
+[mcp_servers.skill-studio]
+command = "npx" # why
+args = [
+    "--prefer-offline", # slow network
+    "PACKAGE",
+    "mcp", "--mine", # mine too
+]
+tool_timeout_sec = 120
+
+[mcp_servers.skill-studio.env]
+A = "1"
+"#;
+        const OPENCODE: &str = r#"{
+  // mine
+  "mcp": {
+    "skill-studio": {
+      "type": "local",
+      "command": [
+        PROGRAM, // why
+        "mcp", "--mine" // mine too
+      ],
+      "environment": { "A": "1" }
+    }
+  }
+}
+"#;
+        let package = ("PACKAGE", "skill-studio@0.5.1", "skill-studio@latest");
+        let program = (
+            "PROGRAM",
+            r#""/old/bin/skill-studio""#,
+            r#""npx", "-y", "skill-studio@latest""#,
+        );
+        for (harness, file, config, (part, old, new)) in [
+            ("claude-code", ".claude.json", JSON, package),
+            ("cursor", ".cursor/mcp.json", JSON, package),
+            ("pi", ".pi/agent/mcp.json", JSON, package),
+            ("codex", ".codex/config.toml", TOML, package),
+            ("grok-build", ".grok/config.toml", TOML, package),
+            (
+                "opencode",
+                ".config/opencode/opencode.json",
+                OPENCODE,
+                program,
+            ),
+        ] {
+            let home = tempfile::tempdir().unwrap();
+            let path = home.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let before = config.replace(part, old);
+            std::fs::write(&path, &before).unwrap();
+            let recorder = spawner(None);
+            let rt = runtime(home.path(), recorder.clone());
+
+            connect_agent(&rt, harness).unwrap();
+
+            let after = config.replace(part, new);
+            // The agent's own `mcp add` would drop the settings again.
+            assert_eq!(
+                recorder.commands(),
+                vec!["npx -y skill-studio@latest --version"]
+            );
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), after, "{harness}");
+
+            let ctx = OpContext::uncancellable(CorrelationId("undo".into()));
+            let change = skill_studio_core::ops::list_events(&rt, &ctx, &Default::default())
+                .unwrap()
+                .remove(0);
+            let undo = skill_studio_core::dto::RestoreRequest {
+                event_id: change.id,
+                force: false,
+            };
+            skill_studio_core::ops::restore_event(&rt, &ctx, &undo).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), before, "{harness}");
+        }
     }
 }
