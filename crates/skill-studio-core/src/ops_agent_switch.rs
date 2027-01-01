@@ -403,12 +403,18 @@ impl Switch {
         crate::ops::git_tracks_path(rt, ctx, project, file.strip_prefix(project).ok()?)
     }
 
+    /// Refuses a change that reaches everyone in the repo. A skill that is
+    /// already as asked needs no change.
     pub(crate) fn require_confirmation(
         &self,
         rt: &Runtime,
         ctx: &OpContext,
+        off: bool,
         flag: &str,
     ) -> Result<(), CoreError> {
+        if self.is_set_in(rt, &current_text(rt, &self.file(rt)), off) {
+            return Ok(());
+        }
         let why = match self.tracked(rt, ctx) {
             Some(true) => "Git tracks",
             None if self.project.is_some() => "Could not check whether Git tracks",
@@ -635,8 +641,12 @@ impl Switch {
         ctx: &OpContext,
         off: bool,
     ) -> Result<Option<(EventId, OpenSessions)>, CoreError> {
-        let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
         let file = self.file(rt);
+        // A session can repair links and write history, so a repeat opens none.
+        if self.is_set_in(rt, &current_text(rt, &file), off) {
+            return Ok(None);
+        }
+        let session = MutationSession::begin_for(rt, ctx, std::slice::from_ref(&self.skill))?;
         if self.is_set_in(rt, &current_text(rt, &file), off) {
             return Ok(None);
         }

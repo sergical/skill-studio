@@ -1219,7 +1219,7 @@ fn check_projects(
         }
         if !req.confirm_shared {
             if let Some(switch) = Switch::find(rt, skill, copy, agent) {
-                switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
+                switch.require_confirmation(rt, ctx, off, "confirm_shared: true")?;
             }
         }
     }
@@ -1302,7 +1302,7 @@ fn turn(
                 ));
             }
             if !req.confirm_shared {
-                switch.require_confirmation(rt, ctx, "confirm_shared: true")?;
+                switch.require_confirmation(rt, ctx, off, "confirm_shared: true")?;
             }
             let place = names.project_label(project);
             let change = Change {

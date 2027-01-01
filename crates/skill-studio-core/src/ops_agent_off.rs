@@ -228,7 +228,7 @@ pub fn require_confirmation(
 ) -> Result<(), CoreError> {
     let inventory = scan_target(rt, ctx, req)?;
     if let Some(switch) = switch_in(rt, &inventory, req, off)? {
-        return switch.require_confirmation(rt, ctx, "--confirm");
+        return switch.require_confirmation(rt, ctx, off, "--confirm");
     }
     if off {
         refuse_plugin_copy(rt, &inventory, req, true)?;
@@ -293,6 +293,24 @@ pub fn switch_check(
             settings_file: Some(switch.file(rt)),
             git_tracked: switch.tracked(rt, ctx),
             project: switch.project,
+        });
+    }
+    if off && already_parked(rt, skill, req).is_some() {
+        let why = format!(
+            "{} is already off for {}",
+            skill.name,
+            harness_label(rt, &req.agent)
+        );
+        return Ok(AgentOffCheck {
+            refusal: Some(AgentOffRefusal {
+                already_off: true,
+                ..refusal(why, false)
+            }),
+            way: TurnOffWay::Park,
+            settings_file: None,
+            git_tracked: None,
+            project: None,
+            exceptions: Vec::new(),
         });
     }
     refuse_plugin_copy(rt, &inventory, req, off)?;
@@ -404,7 +422,8 @@ pub(crate) fn parked_from(copy: &DeploymentDto, agent: &AgentId) -> bool {
 /// global copy, so those count as one. So does a project copy it covers too,
 /// unless that copy can change alone: then the name could mean either.
 /// Turning on means the copies parked from the agent's folder and the ones its
-/// settings hide, if there are any.
+/// settings hide, if there are any. Turning off means the parked ones only when
+/// the agent reads no other: the skill is off already.
 /// A plugin's skill has a setting of its own, so the name means that one only
 /// when the agent reads no other copy; its ID always works, if only to say
 /// what turns the plugin off.
@@ -443,6 +462,10 @@ pub fn copies_to_switch<'a>(
         }
     }
     if off {
+        if copies.is_empty() {
+            copies = skill.deployments.iter().collect();
+            copies.retain(|copy| parked_from(copy, agent));
+        }
         return copies;
     }
     let mut hidden: Vec<_> = skill
@@ -591,6 +614,20 @@ fn refuse_plugin_copy(
     })
 }
 
+/// The copy `req` names, when it is parked from the agent's folder and the
+/// agent reads no other: the skill is already off.
+fn already_parked<'a>(
+    rt: &Runtime,
+    skill: &'a InstalledSkillDto,
+    req: &AgentOffRequest,
+) -> Option<&'a DeploymentDto> {
+    skill
+        .deployments
+        .iter()
+        .find(|copy| copy.id == req.deployment_id && parked_from(copy, &req.agent))
+        .filter(|_| copies_read(rt, skill, &req.agent, None).is_empty())
+}
+
 fn already_off(rt: &Runtime, switch: &Switch) -> Option<String> {
     switch.is_off(rt).then(|| {
         let (why, _) = switch.already(rt, false, &harness_label(rt, &switch.agent));
@@ -648,6 +685,19 @@ fn turn_off_for_agent_body(
             skill: switch.skill,
             agent: req.agent.clone(),
             parked_path: None,
+        });
+    }
+    let skill = ops::resolve_skill(&inventory, &req.deployment_id)?;
+    if let Some(copy) = already_parked(rt, skill, req) {
+        return Ok(AgentOffOutcome {
+            event_id: None,
+            deployment_id: req.deployment_id.clone(),
+            skill: skill.name.clone(),
+            agent: req.agent.clone(),
+            settings_file: None,
+            parked_path: Some(copy.path.clone()),
+            open_sessions: None,
+            exceptions: Vec::new(),
         });
     }
     refuse_plugin_copy(rt, &inventory, req, true)?;

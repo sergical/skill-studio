@@ -529,7 +529,7 @@ pub(super) fn turn_off_check(
     let beyond = beyond_project(copy, in_project);
     if let Some(refusal) = &check.refusal {
         if refusal.already_off {
-            return format!("{}.\n", refusal.reason);
+            return format!("{}.\n", refusal.reason.trim_end_matches('.'));
         }
         let mut out = format!(
             "Cannot turn off {skill} for {agent} alone. {}\n",
