@@ -1,7 +1,7 @@
 // ============================================================================
 // TurnOffForAgentDialog - confirms "Turn off for <Agent>" from an agent's row.
-// It asks the backend first: a skill dotagents manages, or a copy that other
-// agents read too, gets the refusal reason and an "Off everywhere" way out
+// It asks the backend first: a copy that other agents read too, or that only
+// the agent's app loads, gets the refusal reason and an "Off everywhere" way out
 // instead of the confirm. One Activity event holds the undo.
 // ============================================================================
 
@@ -34,7 +34,7 @@ interface TurnOffForAgentDialogProps {
   onClose: () => void;
   /** `isOff`: the switch goes off. It stays on while the agent's app still loads the skill. */
   onTurnedOff: (isOff: boolean) => void;
-  /** Parks the shared copy for every agent: the existing Park action, with its own check and confirm. */
+  /** Parks the copy for every agent: the existing Park action, with its own check and confirm. */
   onOffEverywhere: (request: TurnOffAction) => void;
 }
 

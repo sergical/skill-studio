@@ -23,15 +23,13 @@ function fence(language: string, body: string): string {
 function agentSection(setup: AgentSetup): string {
   const parts = [`### ${setup.name}`];
   if (setup.installLink) {
-    const reach = setup.commandOnlyInTerminal
-      ? " This connects the app and the terminal command."
-      : "";
+    const reach = setup.commandOnlyInTerminal ? " This connects the app and the terminal." : "";
     parts.push(
       `[${setup.installLink.label}](${setup.installLink.url}) opens ${setup.name}, which asks you to confirm.${reach}`,
     );
   }
   if (setup.command) {
-    const or = setup.commandOnlyInTerminal ? "Or connect only the terminal command:" : "Or run:";
+    const or = setup.commandOnlyInTerminal ? "Or connect only the terminal:" : "Or run:";
     parts.push(setup.installLink ? or : "Run:", fence("sh", setup.command));
   }
   if (setup.remove) {

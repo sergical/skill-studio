@@ -3616,20 +3616,10 @@ export interface AgentOffOutcome {
    */
   settings_file: string | null;
   /**
-   * After a split, one entry per agent that got its own copy, including
-   * `agent`.
-   */
-  copies: SplitCopy[];
-  /**
    * Where `agent`'s copy now lives, under the parked root, if it was
    * parked.
    */
   parked_path: string | null;
-  /**
-   * After a split: `npx skills update` updates only a Universal copy, so
-   * these copies no longer get updates from it.
-   */
-  update_note: string | null;
   /**
    * What a session that is already open does after a skill is turned off or on.
    */
@@ -3666,7 +3656,7 @@ export interface AgentOffCheck {
   /**
    * How it would turn the skill off.
    */
-  way: "setting" | "split" | "park";
+  way: "setting" | "park";
   /**
    * The agent's settings file the turn-off would edit.
    */
@@ -3694,7 +3684,7 @@ export interface AgentOffRefusal {
    */
   reason: string;
   /**
-   * True when parking the shared copy for every agent is the way out.
+   * True when parking the copy for every agent is the way out.
    */
   off_everywhere: boolean;
 }

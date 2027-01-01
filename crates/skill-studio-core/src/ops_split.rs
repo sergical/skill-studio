@@ -56,38 +56,14 @@ pub fn split_target_root(rt: &Runtime, scope: &RootScope, harness: &AgentId) -> 
 /// `remove`'s). Undo (`restore_event`) writes the Universal folder back from
 /// the backup, removes the copies, and recreates the links.
 pub fn split(rt: &Runtime, ctx: &OpContext, req: &SplitRequest) -> Result<SplitOutcome, CoreError> {
-    rt.run(Operation::Split, ctx, || {
-        split_body(rt, ctx, req, None).map(|(outcome, _)| outcome)
-    })
+    rt.run(Operation::Split, ctx, || split_body(rt, ctx, req))
 }
 
-/// The second half of `turn_off_for_agent`: runs inside the split's session,
-/// after the copies are written and before the split row finishes, so the
-/// split and the park are one lease and one journal row.
-pub(crate) struct AgentOffHook<'a> {
-    pub agent: &'a AgentId,
-    /// Parks the agent's new copy and returns where it went. An `Err` rolls
-    /// the whole split back. Receives the plan built under the lease.
-    pub park: &'a ParkHook<'a>,
-}
-
-type ParkHook<'a> = dyn Fn(
-        &Runtime,
-        &OpContext,
-        &mut MutationSession,
-        &crate::identity::EventId,
-        &crate::ops_agent_off::Plan,
-    ) -> Result<crate::ops::ParkedCopy, CoreError>
-    + 'a;
-
-/// [`split`]'s body, for `turn_off_for_agent` too: the second value is where
-/// the hook parked the agent's copy.
-pub(crate) fn split_body(
+fn split_body(
     rt: &Runtime,
     ctx: &OpContext,
     req: &SplitRequest,
-    agent_off: Option<&AgentOffHook<'_>>,
-) -> Result<(SplitOutcome, Option<PathBuf>), CoreError> {
+) -> Result<SplitOutcome, CoreError> {
     ctx.checkpoint()?;
     let clock = rt.ports.clock.as_ref();
     let op_start = clock.monotonic();
@@ -112,53 +88,20 @@ pub(crate) fn split_body(
         .at(&deployment.path));
     }
     let skill = crate::ops::resolve_skill(&session.fresh, &deployment.id)?.clone();
-    let agent_off_plan = if let Some(hook) = agent_off {
-        Some(crate::ops_agent_off::plan_under_lease(
-            rt,
-            &session.fresh,
-            &req.deployment_id,
-            hook.agent,
-        )?)
-    } else {
-        None
-    };
-    // Empty harnesses are only valid under the turn-off hook, which fills
-    // them from the under-lease plan. A public `SplitRequest` must name at
-    // least one agent (MCP auto-split passes its enabled readers explicitly).
-    let mut harnesses: Vec<AgentId> = Vec::new();
-    if let Some(plan) = &agent_off_plan {
-        harnesses.clone_from(&plan.harnesses);
-    } else if req.harnesses.is_empty() {
+    if req.harnesses.is_empty() {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
             "pick at least one agent to keep the skill; to drop it everywhere, use remove",
         ));
-    } else {
-        for harness in &req.harnesses {
-            if !harnesses.contains(harness) {
-                harnesses.push(harness.clone());
-            }
-        }
     }
-    if harnesses.is_empty() {
-        return Err(CoreError::new(
-            ErrorCode::InvalidRequest,
-            "pick at least one agent to keep the skill; to drop it everywhere, use remove",
-        ));
+    let mut harnesses: Vec<AgentId> = Vec::new();
+    for harness in &req.harnesses {
+        if !harnesses.contains(harness) {
+            harnesses.push(harness.clone());
+        }
     }
 
     let fs = rt.ports.fs.as_ref();
-    let registry_path = crate::ops_install::registry_path(&rt.scope.home.lexical);
-    let registry_before = if let Some(hook) = agent_off {
-        crate::ops_agent_off::refuse_shared_agent_roots(rt, &deployment.root.scope, hook.agent)?;
-        match fs.read_capped(&registry_path, 8 * 1024 * 1024) {
-            Ok(bytes) => Some(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(CoreError::io(&registry_path, e)),
-        }
-    } else {
-        None
-    };
     let universal_root = deployment
         .path
         .parent()
@@ -279,22 +222,17 @@ pub(crate) fn split_body(
         &copy_fingerprints,
     );
 
-    let mut payload = serde_json::json!({
+    let payload = serde_json::json!({
         "deployment_id": deployment.id.as_str(),
         "from": deployment.path,
         "to": quarantine_target,
         "copies": copies,
         "links": links,
     });
-    // Written with the row, before any copy exists, so a crash between the
-    // split and the park still shows the row as one agent's turn-off.
-    if let Some(hook) = agent_off {
-        payload["agent_off"] = serde_json::json!({ "agent": hook.agent.as_str() });
-    }
     let draft = EventDraft {
         kind: EventKind::Split,
         skill: skill.name.clone(),
-        harness: agent_off.map(|hook| hook.agent.clone()),
+        harness: None,
         scope: Some(scope_label),
         project_path,
         payload,
@@ -335,108 +273,18 @@ pub(crate) fn split_body(
         .collect();
     let patch = crate::events::with_remove_copies(serde_json::json!({}), &written);
     let _ = session.store.patch_inverse(&session.guard, &id, patch);
-    let parked_path = match (agent_off, agent_off_plan.as_ref()) {
-        (Some(hook), Some(plan)) => match (hook.park)(rt, ctx, &mut session, &id, plan) {
-            Ok(path) => Some(path),
-            Err(e) => {
-                let back =
-                    put_universal_back(rt, &session, fs, &quarantine_target, &deployment.path);
-                roll_back_split(rt, &session, fs, &copies, &link_targets);
-                // Only a row whose folder is back is closed to Undo; if the
-                // folder is stuck in quarantine, Undo on the row can still
-                // recover it.
-                let e = match back {
-                    Ok(()) => {
-                        let _ = session.store.patch_payload(
-                            &session.guard,
-                            &id,
-                            serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
-                        );
-                        e
-                    }
-                    Err(back) => CoreError::new(
-                        e.code,
-                        format!(
-                            "{}; the skill is still in {}: {}",
-                            e.message,
-                            quarantine_target.display(),
-                            back.message
-                        ),
-                    ),
-                };
-                let _ = session
-                    .store
-                    .finish(&session.guard, &id, EventStatus::Failed, None);
-                return Err(e);
-            }
-        },
-        _ => None,
-    };
-    // The parked copy has left its folder, so it gets no registry row.
-    let registered: Vec<SplitCopy> = copies
-        .iter()
-        .filter(|copy| agent_off.is_none_or(|hook| &copy.harness != hook.agent))
-        .cloned()
-        .collect();
-    let finalize = record_split_copies(
+    record_split_copies(
         rt,
         ctx,
         &session,
         fs,
         &deployment.root.scope,
         &skill.name,
-        &registered,
-    )
-    .and_then(|()| {
-        session
-            .store
-            .finish(&session.guard, &id, EventStatus::Done, None)
-    });
-    if let Err(error) = finalize {
-        if let (Some(hook), Some(parked)) = (agent_off, parked_path.as_ref()) {
-            let rollback = rollback_agent_off(
-                rt,
-                &mut session,
-                &AgentOffRollback {
-                    agent: hook.agent,
-                    parked,
-                    copies: &copies,
-                    links: &link_targets,
-                    universal: &deployment.path,
-                    quarantined: &quarantine_target,
-                    fingerprint: &pre_fingerprint,
-                    registry_path: &registry_path,
-                    registry_before: registry_before.as_deref(),
-                },
-            );
-            let _ = session
-                .store
-                .finish(&session.guard, &id, EventStatus::Failed, None);
-            let message = match rollback {
-                Ok(()) => {
-                    let _ = session.store.patch_payload(
-                        &session.guard,
-                        &id,
-                        serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
-                    );
-                    format!(
-                        "{}; all file changes rolled back (event {})",
-                        error.message, id.0
-                    )
-                }
-                Err(rollback) => format!(
-                    "{}; rollback incomplete for event {}: {}; backup at {}, parked copy at {}",
-                    error.message,
-                    id.0,
-                    rollback.message,
-                    quarantine_target.display(),
-                    parked.parked_dir.display()
-                ),
-            };
-            return Err(CoreError::new(error.code, message));
-        }
-        return Err(error);
-    }
+        &copies,
+    )?;
+    session
+        .store
+        .finish(&session.guard, &id, EventStatus::Done, None)?;
     crate::ops_remove::prune_quarantine(rt, &mut session, fs, &quarantine_dir, &skill.name);
     session.finish(rt, ctx);
     let write_step = crate::timing::step(clock, "split", step_start);
@@ -446,98 +294,15 @@ pub(crate) fn split_body(
         op_start,
         vec![begin_step, write_step],
     ));
-    Ok((
-        SplitOutcome {
-            event_id: id,
-            deployment_id: deployment.id,
-            skill: skill.name,
-            copies,
-            removed_links: links,
-            quarantine_path: quarantine_target,
-            update_note: SPLIT_UPDATE_NOTE.to_string(),
-        },
-        parked_path.map(|parked| parked.parked_dir),
-    ))
-}
-
-struct AgentOffRollback<'a> {
-    agent: &'a AgentId,
-    parked: &'a crate::ops::ParkedCopy,
-    copies: &'a [SplitCopy],
-    links: &'a [(PathBuf, PathBuf)],
-    universal: &'a Path,
-    quarantined: &'a Path,
-    fingerprint: &'a crate::identity::Fingerprint,
-    registry_path: &'a Path,
-    registry_before: Option<&'a [u8]>,
-}
-
-fn rollback_agent_off(
-    rt: &Runtime,
-    session: &mut MutationSession,
-    state: &AgentOffRollback<'_>,
-) -> Result<(), CoreError> {
-    let fs = rt.ports.fs.as_ref();
-    let slot = state
-        .copies
-        .iter()
-        .find(|copy| &copy.harness == state.agent)
-        .ok_or_else(|| CoreError::new(ErrorCode::Io, "parked agent has no split destination"))?;
-    crate::park_move::move_dir(rt, session, &state.parked.parked_dir, &slot.path)?;
-    if let Some(note) = &state.parked.origin_note {
-        let scoped = crate::ports::confine(&rt.scope, fs, note)?;
-        fs.remove_file(&session.guard, &scoped)
-            .map_err(|e| CoreError::io(note, e))?;
-    }
-    put_universal_back(rt, session, fs, state.quarantined, state.universal)?;
-    roll_back_split(rt, session, fs, state.copies, state.links);
-    if crate::events::fingerprint_path(fs, state.universal)?.as_ref() != Some(state.fingerprint) {
-        return Err(
-            CoreError::new(ErrorCode::Io, "shared skill was not restored").at(state.universal),
-        );
-    }
-    for copy in state.copies {
-        if fs
-            .symlink_metadata(&copy.path)
-            .is_ok_and(|facts| facts.kind != FileKind::Symlink)
-        {
-            return Err(CoreError::new(ErrorCode::Io, "split copy remains").at(&copy.path));
-        }
-    }
-    for (link, target) in state.links {
-        if fs.read_link(link).ok().as_ref() != Some(target) {
-            return Err(CoreError::new(ErrorCode::Io, "original link was not restored").at(link));
-        }
-    }
-    let registry = crate::ports::confine(&rt.scope, fs, state.registry_path)?;
-    match state.registry_before {
-        Some(bytes) => fs.write_atomic(&session.guard, &registry, bytes),
-        None => match fs.remove_file(&session.guard, &registry) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        },
-    }
-    .map_err(|e| CoreError::io(state.registry_path, e))?;
-    session.store.patch_payload(
-        &session.guard,
-        &state.parked.event_id,
-        serde_json::json!({ crate::events::ROLLED_BACK_PAYLOAD_KEY: true }),
-    )
-}
-
-/// Moves the quarantined Universal folder back to its place, after a failed
-/// park step that ran once `write_split` had already emptied it.
-fn put_universal_back(
-    rt: &Runtime,
-    session: &MutationSession,
-    fs: &dyn ScopeFs,
-    quarantined: &Path,
-    universal: &Path,
-) -> Result<(), CoreError> {
-    let scoped_from = crate::ports::confine(&rt.scope, fs, quarantined)?;
-    let scoped_to = crate::ports::confine(&rt.scope, fs, universal)?;
-    fs.rename(&session.guard, &scoped_from, &scoped_to)
-        .map_err(|e| CoreError::io(universal, e))
+    Ok(SplitOutcome {
+        event_id: id,
+        deployment_id: deployment.id,
+        skill: skill.name,
+        copies,
+        removed_links: links,
+        quarantine_path: quarantine_target,
+        update_note: SPLIT_UPDATE_NOTE.to_string(),
+    })
 }
 
 /// Records each copy in the home registry's `copies` map, the same row

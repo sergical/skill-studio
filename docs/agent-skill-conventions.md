@@ -336,7 +336,9 @@ skill page shows "Hidden by <agent> setting" (`harness_switch`):
   setting, and the answer says: "Off in the terminal. The Grok Build app has no
   setting for this and still loads <skill>." A skill whose only global copy is in
   Grok Build's own folder is parked, which turns it off in both. A skill that is
-  only in Codex's folder shows "Grok Build loads <skill> in the app only."
+  only in Codex's folder shows "Grok Build loads <skill> in the app only." A
+  turn-off of it writes nothing and says that the app has no setting for it: a
+  line in the terminal's settings would change nothing.
 
 Skill Studio does not write a file that chezmoi renders whole, a link or a
 read-only file: it names the line to add. It never writes `opencode.jsonc`; when

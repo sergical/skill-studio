@@ -95,17 +95,14 @@ export function turnOffConfirmText(
   if (way === "park") {
     return `Skill Studio parks ${agentLabel}'s own copy of ${skillName}. ${agentLabel} stops seeing it until you turn it back on. Other agents do not read this copy.`;
   }
-  if (way === "setting" && shared.plugin) {
+  if (shared.plugin) {
     return `Skill Studio turns ${skillName} off in ${agentLabel}'s settings, and it stays off when the ${shared.plugin.name} plugin updates. The rest of the plugin stays on.`;
   }
-  if (way === "setting") {
-    const where =
-      projectPath !== null || agent === "pi"
-        ? ""
-        : `, along with any project copy that has the same name`;
-    return `Skill Studio turns ${skillName} off in ${agentLabel}'s settings${where}. Other agents keep it.`;
-  }
-  return `${skillName} is shared by every agent. To turn it off for ${agentLabel} only, Skill Studio gives each agent its own copy, then parks the ${agentLabel} copy. You will see one copy per agent from now on. After you turn the ${agentLabel} copy back on, it is a manual copy and Skill Studio will not update it.`;
+  const where =
+    projectPath !== null || agent === "pi"
+      ? ""
+      : `, along with any project copy that has the same name`;
+  return `Skill Studio turns ${skillName} off in ${agentLabel}'s settings${where}. Other agents keep it.`;
 }
 
 /** What the dialog shows for a backend check: the normal confirm, or the refusal reason. */
@@ -218,7 +215,7 @@ function switchedSkillName(skillName: string, pluginName: string | null | undefi
 export function turnedOffToast(
   skillName: string,
   { agentLabel, shared }: Pick<TurnOffAction, "agentLabel" | "shared">,
-  { copies, open_sessions, settings_file, exceptions }: AgentOffOutcome,
+  { open_sessions, settings_file, exceptions }: AgentOffOutcome,
 ): Omit<Toast, "id"> {
   const sessions = openSessionsText(open_sessions, agentLabel, "Off");
   if (settings_file) {
@@ -227,10 +224,9 @@ export function turnedOffToast(
     if (except) return exceptToast(title, `${except} ${sessions}`, exceptions);
     return switchedToast(title, `${sessions} Other agents keep it.`, open_sessions);
   }
-  const kept = copies.length > 0 ? "Every other agent keeps its own copy. " : "";
   return switchedToast(
     `Parked the ${agentLabel} copy of ${skillName}`,
-    `${kept}${sessions} Undo it from Activity.`,
+    `${sessions} Undo it from Activity.`,
     open_sessions,
   );
 }

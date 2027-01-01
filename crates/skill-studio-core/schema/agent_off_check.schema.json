@@ -64,7 +64,7 @@
           "x-untrusted": true
         },
         "off_everywhere": {
-          "description": "True when parking the shared copy for every agent is the way out.",
+          "description": "True when parking the copy for every agent is the way out.",
           "type": "boolean"
         }
       },
@@ -80,11 +80,6 @@
           "description": "One entry in the agent's own settings; no file moves.",
           "type": "string",
           "const": "setting"
-        },
-        {
-          "description": "The shared folder is split into a copy per agent, and this agent's\ncopy is parked.",
-          "type": "string",
-          "const": "split"
         },
         {
           "description": "The copy in the agent's own folder is parked.",

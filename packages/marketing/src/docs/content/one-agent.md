@@ -6,7 +6,7 @@ Use a shared skill you can write to, or an independent copy for the agent you wa
 
 ## Desktop
 
-Open the skill and find the agent in its locations. Turn that agent off and review the confirmation. For a shared skill in Codex, Claude Code, OpenCode, pi or Grok Build, Skill Studio turns it off in that agent's own settings and moves no files. Turn the switch on again to take it back. Claude Code and OpenCode apply this to every project. The Grok Build app has no such setting: a shared skill goes off in the terminal, Skill Studio says that the app still loads it, and the switch stays on. Select **Turn on in the terminal** to take it back. To turn it off in the app too, turn it off for every agent. Where an agent has no setting for the copy, the confirmation says whether Skill Studio splits the skill into agent copies and parks the selected one, or cannot turn it off for that agent alone. For an independent copy, park just that location. Check the other agents' locations are still active. Turn the parked location on again to keep the split, or restore the split event from **Activity** to get the shared layout back.
+Open the skill and find the agent in its locations. Turn that agent off and review the confirmation. For a shared skill in Codex, Claude Code, OpenCode, pi or Grok Build, Skill Studio turns it off in that agent's own settings and moves no files. Turn the switch on again to take it back. Claude Code and OpenCode apply this to every project. The Grok Build app has no such setting: a shared skill goes off in the terminal, Skill Studio says that the app still loads it, and the switch stays on. Select **Turn on in the terminal** to take it back. To turn it off in the app too, turn it off for every agent. A skill that only the app loads cannot go off for Grok Build alone. For an independent copy, you can also park just that location, and turn it on again later. Every change is in **Activity**, where you can undo it.
 
 ## Sessions that are already open
 
@@ -27,7 +27,7 @@ Add `--dry-run` to see the change first. For Grok Build, the answer says when th
 npx -y skill-studio@latest turn-off example-review --agent grok-build --dry-run
 ```
 
-Run `scan` to check the parked copy and the active ones. For a skill that already has separate copies, use `park --ref` or `unpark --ref` with the chosen copy's ref. Use `restore --event-id` to undo the split itself.
+For a skill that has separate copies, you can also use `park --ref` or `unpark --ref` with the chosen copy's ref.
 
 ## MCP
 
@@ -35,4 +35,4 @@ Call `turn_off` with `skills` (names or copy refs from `skill`) and `agent`. It 
 
 Codex can turn off one skill that came with a plugin, and it stays off when the plugin updates. Claude Code can only turn off a whole plugin: run `claude plugin disable` with the plugin's name, then type `/reload-plugins` in open sessions.
 
-The split refuses dotagents-managed skills and whole-folder links. Use the owning tool for managed skills. After a split, the original installer may update only the shared copy. Check the copies before assuming an upstream update reached each agent.
+A turn-off of a shared skill leaves the folder in place, so the skill's installer keeps updating it.

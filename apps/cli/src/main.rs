@@ -392,7 +392,7 @@ enum Command {
     /// Turn a skill off for one agent.
     ///
     /// Repo skills stay in place. Claude Code, OpenCode and pi use repo settings.
-    /// Codex uses the skill's path. A global skill can also be parked or split.
+    /// Codex uses the skill's path. Grok Build's own copy can be parked.
     TurnOff {
         #[command(flatten)]
         scope: ScopeArgs,
@@ -407,7 +407,7 @@ enum Command {
         /// Show what would change, without changing it.
         #[arg(long)]
         dry_run: bool,
-        /// Confirm a shared settings change or a split after reviewing --dry-run.
+        /// Confirm a shared settings change after reviewing --dry-run.
         #[arg(long)]
         confirm: bool,
         #[command(flatten)]

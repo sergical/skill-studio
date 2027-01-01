@@ -5,7 +5,7 @@
   "type": "object",
   "properties": {
     "event_id": {
-      "description": "The one event Activity can undo. For a split, it puts the shared\nfolder back and removes the per-agent copies and the parked copy.",
+      "description": "The event Activity can undo.",
       "$ref": "#/$defs/EventId"
     },
     "deployment_id": {
@@ -28,13 +28,6 @@
       ],
       "x-untrusted": true
     },
-    "copies": {
-      "description": "After a split, one entry per agent that got its own copy, including\n`agent`.",
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/SplitCopy"
-      }
-    },
     "parked_path": {
       "description": "Where `agent`'s copy now lives, under the parked root, if it was\nparked.",
       "type": [
@@ -42,13 +35,6 @@
         "null"
       ],
       "x-untrusted": true
-    },
-    "update_note": {
-      "description": "After a split: `npx skills update` updates only a Universal copy, so\nthese copies no longer get updates from it.",
-      "type": [
-        "string",
-        "null"
-      ]
     },
     "open_sessions": {
       "description": "What the agent's sessions that are already open do now.",
@@ -67,7 +53,6 @@
     "deployment_id",
     "skill",
     "agent",
-    "copies",
     "open_sessions"
   ],
   "$defs": {
@@ -87,25 +72,6 @@
     "AgentIdentity": {
       "description": "Kebab-case harness identifier, for example `claude-code` or `opencode`.\n\nLegacy spellings are normalized at input boundaries.",
       "type": "string"
-    },
-    "SplitCopy": {
-      "description": "One folder `split` wrote.",
-      "type": "object",
-      "properties": {
-        "harness": {
-          "description": "The harness that reads this copy.",
-          "$ref": "#/$defs/AgentIdentity"
-        },
-        "path": {
-          "description": "The copy's folder.",
-          "type": "string",
-          "x-untrusted": true
-        }
-      },
-      "required": [
-        "harness",
-        "path"
-      ]
     },
     "OpenSessions": {
       "description": "What a session that is already open does after a skill is turned off or on.",
