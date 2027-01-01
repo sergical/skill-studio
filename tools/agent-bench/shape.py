@@ -17,11 +17,11 @@ import time
 from pathlib import Path
 
 AGENT_FOLDERS = {
-    "claude-code": ".claude/skills",
-    "codex": ".codex/skills",
-    "opencode": ".config/opencode/skills",
-    "pi": ".pi/agent/skills",
-    "grok-build": ".cursor/skills",
+    "claude-code": (".claude/skills",),
+    "codex": (".codex/skills",),
+    "opencode": (".config/opencode/skills",),
+    "pi": (".pi/agent/skills",),
+    "grok-build": (".cursor/skills", ".grok/skills"),
 }
 SESSION_FOLDERS = {
     "claude-code": (".claude/projects", "*.jsonl"),
@@ -45,8 +45,8 @@ def shape(home: Path) -> dict:
     repo_backed = {name for name in names if name in lock and lock[name].get("sourceType") != "local"}
     from_repo = len(repo_backed)
     agents = {}
-    for agent, rel in AGENT_FOLDERS.items():
-        entries = skill_folders(home / rel)
+    for agent, folders in AGENT_FOLDERS.items():
+        entries = [skill for rel in folders for skill in skill_folders(home / rel)]
         links = sum(1 for p in entries if p.is_symlink())
         agents[agent] = {"skills": len(entries), "links": links, "real_folders": len(entries) - links}
     cutoff = time.time() - 30 * DAY

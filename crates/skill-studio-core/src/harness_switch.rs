@@ -1098,6 +1098,22 @@ impl AgentSettings {
         })
     }
 
+    /// That the app of `agent` still loads `copy`, global or a project's,
+    /// which the agent's settings have off everywhere.
+    pub(crate) fn off_but_in_app(
+        &self,
+        places: &AgentPlaces<'_>,
+        fs: &dyn ScopeFs,
+        agent: &AgentId,
+        copy: &SkillCopy<'_>,
+    ) -> Option<SkillException> {
+        if !self.app_ignores_settings(agent) {
+            return None;
+        }
+        let everywhere = Self::decides(fs, agent.as_str(), copy, &places.everywhere);
+        self.still_in_app(agent, &everywhere)
+    }
+
     /// Where `agent` has the global `copy` otherwise than everywhere else: in
     /// the home, then in each project. A project with a file that could not be
     /// read is only named as that, whatever its other files say.
@@ -1109,10 +1125,6 @@ impl AgentSettings {
         copy: &SkillCopy<'_>,
     ) -> Vec<SkillException> {
         let mut found = Vec::new();
-        if self.app_ignores_settings(agent) {
-            let everywhere = Self::decides(fs, agent.as_str(), copy, &places.everywhere);
-            found.extend(self.still_in_app(agent, &everywhere));
-        }
         let base = SkillException::of(agent);
         // Most skills and agents: no file counts in only some places.
         if !places.projects.is_empty() || places.home.len() != places.everywhere.len() {

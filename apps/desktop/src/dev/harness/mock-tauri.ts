@@ -288,6 +288,7 @@ export function installMockTauri(
     /** The skill as it was, put back whole when the event removed it. */
     skill: InstalledSkill;
     written: Set<string>;
+    changedExceptions: boolean;
     takenAway: Deployment[];
     /** Each SKILL.md the event wrote or moved, with its text before and right after. */
     files: Map<string, { before: string | undefined; after: string | undefined }>;
@@ -306,6 +307,7 @@ export function installMockTauri(
     inverses.set(eventId, {
       skill: before,
       written: new Set(after?.deployments.flatMap((d) => (was.has(d) ? [] : [d.id]))),
+      changedExceptions: before.exceptions !== after?.exceptions,
       takenAway: before.deployments.filter((d) => !kept.has(d)),
       files: new Map(
         [...files].map(([path, text]) => [
@@ -329,6 +331,7 @@ export function installMockTauri(
     return {
       ...item,
       deployments,
+      exceptions: inverse.changedExceptions ? inverse.skill.exceptions : item.exceptions,
       spec_violations: [...new Set(deployments.flatMap((d) => d.spec_violations))],
       description: inverse.skill.description,
       has_spec: inverse.skill.has_spec,
@@ -653,7 +656,10 @@ export function installMockTauri(
   function parksOwnCopy(item: InstalledSkill, copy: Deployment, agent: AgentId): boolean {
     if (copy.destination !== "per-harness" || copy.is_symlink) return false;
     const owner = agentIdFromDeploymentLabel(copy.agent);
-    const read = item.deployments.filter((d) => d.scope !== "parked" && readsCopy(item, d, agent));
+    const label = deploymentLabelFromAgentId(agent);
+    const read = item.deployments.filter(
+      (d) => d.scope !== "parked" && deploymentMatchesHarness(d, label),
+    );
     const isOnlyGrokCopy = agent === "grok-build" && owner === agent && read.length === 1;
     return isOnlyGrokCopy || !agentSwitch(copy, agent);
   }

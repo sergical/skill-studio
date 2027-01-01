@@ -27,8 +27,8 @@ use crate::dto::{
     DriftState, EventDto, FrontmatterRepairPreview, HarnessesRequest, InstalledSkillDto, Inventory,
     Issue, IssueKind, ListEventsRequest, NextAction, Observation, ParkCheck, ParkCheckRequest,
     ParkOutcome, ParkRequest, PluginSourceDto, RepairApplyMode, RepairApplyRequest, RepairOutcome,
-    RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, Timing,
-    UnparkOutcome, UnparkRequest, UNREAD_SETTINGS,
+    RepairPreviewRequest, RestoreOutcome, RestoreRequest, ScanRequest, Severity, SkillException,
+    Timing, UnparkOutcome, UnparkRequest, UNREAD_SETTINGS,
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::events::{EventFilter, UndoOrigin};
@@ -1145,6 +1145,10 @@ fn scan_inventory(
         // as the shared one or Claude Code's, gets it as a disabled reader.
         let mut hidden = Vec::new();
         for (facts, places) in &readers {
+            // A setting of the terminal changes nothing for such a skill.
+            let only_in_app = has_grok
+                && facts.id.as_str() == AgentId::GROK_BUILD
+                && crate::ops_agent_off::only_in_app(rt, &skill.deployments);
             let global = skill.deployments.iter().find(|copy| {
                 copy.root.scope == RootScope::Global
                     && crate::ops_skill_links::readable(copy)
@@ -1157,6 +1161,18 @@ fn scan_inventory(
                 let found = settings.differences(places, fs, &facts.id, &copy);
                 skill.exceptions.extend(found);
             }
+            if only_in_app {
+                skill.exceptions.push(SkillException::in_app(&facts.id));
+            } else if let Some(read) = global.or_else(|| {
+                skill.deployments.iter().find(|copy| {
+                    crate::ops_skill_links::readable(copy)
+                        && crate::harness::deployment_visible_to(copy, facts)
+                })
+            }) {
+                let copy = skill_copy(&skill.deployments, read, facts);
+                let in_app = settings.off_but_in_app(places, fs, &facts.id, &copy);
+                skill.exceptions.extend(in_app);
+            }
             for (index, deployment) in skill.deployments.iter().enumerate() {
                 let own = deployment.root.kind.owner() == Some(&facts.id);
                 if crate::harness::deployment_visible_to(deployment, facts) {
@@ -1165,15 +1181,6 @@ fn scan_inventory(
                     hidden.extend(by.map(|by| (index, !own, by)));
                 }
             }
-        }
-        if has_grok
-            && !skill.exceptions.iter().any(|by| by.app)
-            && crate::ops_agent_off::only_in_app(rt, &skill.deployments)
-        {
-            let agent = AgentId::from(AgentId::GROK_BUILD);
-            skill
-                .exceptions
-                .push(crate::dto::SkillException::in_app(&agent));
         }
         for (index, is_reader, by) in hidden {
             let copy = &mut skill.deployments[index];
