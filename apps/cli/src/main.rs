@@ -61,6 +61,7 @@ use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, Answ
 use skill_studio_core::agent::check_updates::{CheckUpdatesRequest, SkillCount};
 use skill_studio_core::agent::extras_list::ExtrasListRequest;
 use skill_studio_core::agent::packs::PacksRequest;
+use skill_studio_core::agent::usage::{UsageBy, UsageRequest};
 use skill_studio_core::agent::{AnswerDetail, AnswerMeta, AnswerPayload};
 use skill_studio_core::answers;
 use skill_studio_core::dto::{
@@ -349,40 +350,12 @@ enum Command {
     ///
     /// Covers skill folders on this Mac. Skill Studio does not ask MCP servers for the skills they serve.
     Usage {
-        /// Keep uses from this agent id only.
-        #[arg(long, value_name = "AGENT")]
-        harness: Option<String>,
         #[command(flatten)]
         scope: ScopeArgs,
-        /// How many days back to count uses, 30 at most.
-        #[arg(long, default_value_t = skill_studio_host::DEFAULT_USAGE_DAYS)]
-        days: u32,
-        /// Count uses from this date (YYYY-MM-DD or RFC 3339) instead of --days,
-        /// 30 days ago at the earliest.
-        #[arg(long, value_parser = skill_studio_host::parse_usage_time)]
-        since: Option<chrono::DateTime<chrono::Utc>>,
-        /// Count uses before this date (YYYY-MM-DD or RFC 3339).
-        #[arg(long, value_parser = skill_studio_host::parse_usage_time)]
-        until: Option<chrono::DateTime<chrono::Utc>>,
-        /// Show only the N most used skills.
-        #[arg(long, value_name = "N")]
-        top: Option<usize>,
-        /// Compare agents: who uses each skill, who does not see its full
-        /// description, and whether to keep it.
-        #[arg(long, conflicts_with_all = ["since", "until", "top"])]
-        compare: bool,
-        /// With --compare: this skill only.
-        #[arg(long, value_name = "NAME", requires = "compare")]
-        skill: Option<String>,
-        /// With --compare: only skills this agent id did not use. Add
-        /// --harness for skills one agent uses and another does not.
-        #[arg(long, value_name = "AGENT", requires = "compare")]
-        not_used_by: Option<String>,
         #[command(flatten)]
-        view: ViewArgs,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        filter: UsageArgs,
+        #[command(flatten)]
+        answer: AnswerArgs,
     },
     /// Turn skills off for all agents, until you unpark them.
     #[command(alias = "disable")]
@@ -1167,6 +1140,87 @@ struct PackArgs {
     answer: AnswerArgs,
 }
 
+/// Which uses `usage` counts and how it groups them.
+#[derive(clap::Args)]
+struct UsageArgs {
+    /// Only count uses by this agent.
+    #[arg(long, value_name = "AGENT", value_parser = AgentId::parse_harness)]
+    agent: Option<AgentId>,
+    /// How many days back to count uses, 30 at most. Default 30.
+    #[arg(long)]
+    days: Option<u32>,
+    /// Count uses from this date (YYYY-MM-DD or RFC 3339) instead of --days,
+    /// 30 days ago at the earliest.
+    #[arg(long)]
+    since: Option<UsageTime>,
+    /// Count uses before this date (YYYY-MM-DD or RFC 3339).
+    #[arg(long)]
+    until: Option<UsageTime>,
+    /// Show only the N most used skills. Needs text or --json=full.
+    #[arg(long, value_name = "N")]
+    top: Option<usize>,
+    /// With compact --json: one row per skill (default), agent or project.
+    #[arg(long, value_name = "GROUP", requires = "json", value_parser = parse_wire_name::<UsageBy>)]
+    by: Option<UsageBy>,
+    /// With compact --json: also list skills with no uses.
+    #[arg(long, requires = "json")]
+    include_zero: bool,
+    /// With compact --json: also list recent sessions, the skills each used
+    /// and those it may have missed.
+    #[arg(long, requires = "json")]
+    sessions: bool,
+    /// Compare agents: who uses each skill, who does not see its full
+    /// description, and whether to keep it.
+    #[arg(long, conflicts_with_all = ["since", "until", "top", "by", "include_zero", "sessions"])]
+    compare: bool,
+    /// With --compare or compact --json: this skill only.
+    #[arg(long, value_name = "NAME")]
+    skill: Option<String>,
+    /// With --compare: only skills this agent did not use. Add
+    /// --agent for skills one agent uses and another does not.
+    #[arg(long, value_name = "AGENT", requires = "compare", value_parser = AgentId::parse_harness)]
+    not_used_by: Option<AgentId>,
+}
+
+impl UsageArgs {
+    /// The MCP `usage` request.
+    fn request(self, project: Option<PathBuf>, detail: AnswerDetail) -> UsageRequest {
+        UsageRequest {
+            days: self.days,
+            since: self.since.map(|time| time.text),
+            until: self.until.map(|time| time.text),
+            agent: self.agent,
+            project,
+            skill: self.skill,
+            by: self.by.unwrap_or_default(),
+            include_zero: self.include_zero,
+            compare: self.compare,
+            not_used_by: self.not_used_by,
+            sessions: self.sessions,
+            detail,
+            ..UsageRequest::default()
+        }
+    }
+}
+
+/// A checked date, with the text that a page cursor is bound to.
+#[derive(Clone)]
+struct UsageTime {
+    text: String,
+    at: chrono::DateTime<chrono::Utc>,
+}
+
+impl std::str::FromStr for UsageTime {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        skill_studio_host::parse_usage_time(text).map(|at| Self {
+            text: text.to_owned(),
+            at,
+        })
+    }
+}
+
 /// Paging, detail and format of a read that also has a compact MCP answer.
 #[derive(clap::Args)]
 #[command(mut_arg("cursor", |arg| arg.help("With --json: continue from page.next (page.next_cursor with --json=full). Repeat the same scope and filters")))]
@@ -1204,15 +1258,17 @@ impl FormatArgs {
     /// and, when it is set, `compact_only`.
     fn envelope(self, compact_only: Option<&str>) -> bool {
         if let Some(flag) = compact_only.or(self.detail.map(|_| "--detail")) {
-            Cli::command()
-                .error(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    format!("{flag} requires compact --json"),
-                )
-                .exit();
+            refuse_arguments(format!("{flag} requires compact --json"));
         }
         self.json.is_some()
     }
+}
+
+/// Exits as clap does for flags that do not work together.
+fn refuse_arguments(message: impl std::fmt::Display) -> ! {
+    Cli::command()
+        .error(clap::error::ErrorKind::ArgumentConflict, message)
+        .exit()
 }
 
 /// Which rows to print. JSON lists keep rows until the answer is 32 KB and
@@ -1547,36 +1603,9 @@ fn dispatch(cli: Cli) -> ExitCode {
         Command::Recovery { action } => run_recovery(action, time),
         Command::Usage {
             scope,
-            days,
-            since,
-            until,
-            top,
-            view,
-            json,
-            harness,
-            compare,
-            skill,
-            not_used_by,
-        } => {
-            if compare {
-                return run_usage_compare(
-                    &scope,
-                    days,
-                    (harness, not_used_by, skill),
-                    &view.into(),
-                    json,
-                    time,
-                );
-            }
-            let filter = skill_studio_host::UsageFilter {
-                harness,
-                projects: scope.project_paths().to_vec(),
-                since,
-                until,
-                top,
-            };
-            run_usage(&scope, days, &view.into(), json, time, &filter)
-        }
+            filter,
+            answer,
+        } => run_usage(&scope, filter, answer, time),
         Command::Eval(_) | Command::Mcp => unreachable!("handled before telemetry starts"),
         Command::Add {
             scope,
@@ -3410,7 +3439,66 @@ fn run_unpark(scope: &ScopeArgs, target: &TargetArgs, json: bool, time: bool) ->
 /// Counts each skill's uses over the last `days` days, via
 /// [`skill_studio_host::usage_report`]. Reads the desktop app's use cache
 /// only for the real home, and never writes it.
-fn run_usage(
+fn run_usage(scope: &ScopeArgs, args: UsageArgs, answer: AnswerArgs, time: bool) -> ExitCode {
+    let projects = scope.project_paths();
+    if answer.format.is_compact() {
+        if args.top.is_some() {
+            refuse_arguments("--top needs text or --json=full; --limit prints the first N rows");
+        }
+        // Comparing agents reads every project in the scope.
+        let project = match projects {
+            _ if args.compare => None,
+            [] => None,
+            [project] => Some(project.clone()),
+            _ => refuse_arguments(
+                "compact --json counts uses in one --project; use --json=full for several, \
+                 or --by project for one row each",
+            ),
+        };
+        let cache = scope.desktop_usage_cache();
+        let request = args.request(project, answer.format.detail.unwrap_or_default());
+        return CompactRead::local(scope, Operation::SkillUsage, answer, time).run(
+            &("usage", &request),
+            |rt, ctx| {
+                skill_studio_host::agent_report_reads::usage_answer(
+                    rt,
+                    ctx,
+                    &request,
+                    cache.as_deref(),
+                )
+            },
+        );
+    }
+    let compact_only = [
+        (args.by.is_some(), "--by"),
+        (args.include_zero, "--include-zero"),
+        (args.sessions, "--sessions"),
+        (
+            args.skill.is_some() && !args.compare,
+            "--skill without --compare",
+        ),
+    ];
+    let compact_only = compact_only.iter().find(|(given, _)| *given);
+    let (view, json) = answer.envelope(compact_only.map(|(_, flag)| *flag));
+    let days = args.days.unwrap_or(skill_studio_host::DEFAULT_USAGE_DAYS);
+    if args.compare {
+        let request = UsageRequest {
+            days: Some(days),
+            ..args.request(None, AnswerDetail::default())
+        };
+        return run_usage_compare(scope, &request, &view, json, time);
+    }
+    let filter = skill_studio_host::UsageFilter {
+        harness: args.agent.map(|agent| agent.to_string()),
+        projects: projects.to_vec(),
+        since: args.since.map(|time| time.at),
+        until: args.until.map(|time| time.at),
+        top: args.top,
+    };
+    run_usage_counts(scope, days, &view, json, time, &filter)
+}
+
+fn run_usage_counts(
     scope: &ScopeArgs,
     days: u32,
     view: &ViewRequest,
@@ -3483,45 +3571,22 @@ fn run_usage(
 /// the agent that uses it, the agent that does not, and the skill.
 fn run_usage_compare(
     scope: &ScopeArgs,
-    days: u32,
-    filters: (Option<String>, Option<String>, Option<String>),
+    request: &UsageRequest,
     view: &ViewRequest,
     json: bool,
     time: bool,
 ) -> ExitCode {
-    use skill_studio_core::agent::usage::{UsageAnswer, UsageRequest};
-    use skill_studio_core::identity::AgentId;
+    use skill_studio_core::agent::usage::UsageAnswer;
     let rt = match build_runtime::<UsageAnswer>(scope, Operation::SkillUsage, json) {
         Ok(rt) => rt,
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
     let cache = scope.desktop_usage_cache();
-    let agent = |id: Option<String>| id.map(|id| AgentId::parse_harness(&id)).transpose();
-    let (used_by, not_used_by, skill) = filters;
-    let result = agent(used_by).and_then(|used_by| {
-        let request = UsageRequest {
-            days: Some(days),
-            agent: used_by,
-            not_used_by: agent(not_used_by)?,
-            skill,
-            compare: true,
-            ..UsageRequest::default()
-        };
-        let answer = skill_studio_host::agent_reads::usage_compare_answer(
-            &rt,
-            &ctx,
-            &request,
-            cache.as_deref(),
-        )?;
-        Ok((request, answer))
-    });
-    let (request, result) = match result {
-        Ok((request, answer)) => (request, Ok(answer)),
-        Err(error) => (UsageRequest::default(), Err(error)),
-    };
+    let result =
+        skill_studio_host::agent_reads::usage_compare_answer(&rt, &ctx, request, cache.as_deref());
     let envelope = ResultEnvelope::from_result(Operation::SkillUsage, &rt.scope, &ctx, result);
-    finish_view(&envelope, view, &request, json, time, |envelope| {
+    finish_view(&envelope, view, request, json, time, |envelope| {
         output::print_data(envelope, view.limit, |data, view| {
             lists_text::compare_text(data, request.skill.is_some(), view)
         });

@@ -36,7 +36,7 @@ Run `skill-studio <command> --help` for each command's flags.
   or the agent chose it, how much of its description the agent sees, and
   whether to keep it. A hidden skill can be manual-only or turned off. An
   over-budget skill did not fit in the agent's list.
-  `--harness claude-code --not-used-by codex` keeps the
+  `--agent claude-code --not-used-by codex` keeps the
   skills Claude Code uses and Codex does not.
 - `mcp` serves the Skill Studio MCP server over stdio.
 
@@ -167,6 +167,7 @@ the command that prints the rest. `--json` never prompts and never colors.
 | ------------------------ | --------------------------- | ----------------------------------------------- |
 | `status`                 | `overview`                  | every place, copy and dependent of a candidate  |
 | `show`                   | `skill`                     | each copy's full ID and path                    |
+| `usage`                  | `usage`                     | who asked for each use, and gaps in the history |
 | `extras`                 | `extras`                    | each row's `file`                               |
 | `pack list`, `pack show` | `packs`                     | each pack's copies, readers and install command |
 | the same with `--remote` | `check_updates` with `pack` | each copy's result                              |
@@ -203,9 +204,14 @@ With `--project`, it adds the project's skills but counts uses everywhere, so a
 skill used in another project is not called unused. The text and `--json=full`
 count uses in the named projects only.
 
+`usage --json` lists the skills that were used. Add `--include-zero` for the
+rest, `--by agent` or `--by project` for other rows, `--sessions` for recent
+sessions, or `--skill` for one skill. It counts uses in one `--project`.
+Use `--json=full` to count several projects together or to keep the `--top` skills.
+
 ### Bounded answers
 
-`scan`, `diagnose`, `library`, `usage`, `outdated --json=full`, `invocation`,
+`scan`, `diagnose`, `library`, `usage --json=full`, `outdated --json=full`, `invocation`,
 `conflicts`, `doctor`, `extras --json=full`, `links`, `listing`, `sessions`,
 `recovery list` and `pack list|show --json=full` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
 space that is left. Without view flags, the
