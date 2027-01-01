@@ -224,7 +224,7 @@ def targets(truth: dict) -> dict:
 def cli(binary: Path, home: Path, args: list[str]) -> dict:
     env = {**os.environ, "SKILL_STUDIO_TELEMETRY": "0", "CODEX_HOME": str(home / ".codex"),
            "XDG_DATA_HOME": str(home / ".local/share"), "XDG_CONFIG_HOME": str(home / ".config")}
-    done = subprocess.run([str(binary), *args, "--home", str(home), "--json"], capture_output=True, text=True,
+    done = subprocess.run([str(binary), *args, "--home", str(home), "--json=full"], capture_output=True, text=True,
                           env=env, timeout=300, check=False)
     out = json.loads(done.stdout)
     if out.get("status") != "ok":
