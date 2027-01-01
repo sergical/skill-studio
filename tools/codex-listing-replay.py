@@ -57,7 +57,7 @@ def main():
         if recorded is None:
             continue
         result = subprocess.run(
-            [binary, "listing", "--json", "--limit", "5000", "--codex-session", rollout, *extra],
+            [binary, "listing", "--json=full", "--limit", "5000", "--codex-session", rollout, *extra],
             capture_output=True, text=True,
         )
         envelope = json.loads(result.stdout)

@@ -24,21 +24,35 @@ fn cli(home: &Path, arguments: &[&str]) -> Value {
     result
 }
 
+/// Every change, newest first.
+fn changes(home: &Path) -> Value {
+    let output = test_home::command(undo_fixtures::cli_binary(), home)
+        .args(["events", "--since", "1970-01-01", "--detail", "full"])
+        .args(["--home", home.to_str().unwrap(), "--json"])
+        .env("HOME", home)
+        .env("SKILL_STUDIO_TELEMETRY", "0")
+        .output()
+        .unwrap();
+    let answer: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{answer}");
+    answer["changes"].clone()
+}
+
 #[test]
 fn cli_history_and_two_restores_return_secondary_replacement_bytes_or_leave_the_old_folder() {
     let home = tempfile::tempdir().unwrap();
     let removed = undo_fixtures::removed_with_secondary_replacement(home.path());
-    let history = cli(home.path(), &["history"]);
-    assert_eq!(history["data"][0]["id"], removed.0);
+    let history = changes(home.path());
+    assert_eq!(history[0]["id"], removed.0);
     let first = cli(
         home.path(),
         &["restore", "--event-id", &removed.0, "--force"],
     );
     assert_eq!(first["status"], "ok", "{first}");
     let restore_id = first["data"]["restore_event_id"].as_str().unwrap();
-    let history = cli(home.path(), &["history"]);
-    assert_eq!(history["data"][0]["id"], restore_id);
-    assert_eq!(history["data"][0]["restore"]["restorable"], "yes");
+    let history = changes(home.path());
+    assert_eq!(history[0]["id"], restore_id);
+    assert_eq!(history[0]["restore"]["restorable"], "yes");
     let second = cli(home.path(), &["restore", "--event-id", restore_id]);
     assert_eq!(second["status"], "ok", "{second}");
     undo_fixtures::assert_secondary_replacement(home.path());
@@ -55,8 +69,8 @@ fn cli_history_and_restore_remove_a_created_folder_that_was_unreadable_or_leave_
         let home = tempfile::tempdir().unwrap();
         let (updated, config, lock) =
             undo_fixtures::legacy_dotagents_update(home.path(), first_lock);
-        let history = cli(home.path(), &["history"]);
-        assert_eq!(history["data"][0]["id"], updated.0);
+        let history = changes(home.path());
+        assert_eq!(history[0]["id"], updated.0);
         let agents = home.path().join(".agents");
         let moved = agents.join("skills/retired");
         let kept = agents.join("skills/mine");
@@ -141,8 +155,8 @@ fn cli_undo_and_restore_move_the_latest_park_or_unpark_back_or_leave_it_where_it
             assert!(std::fs::read_to_string(home.path().join(location))
                 .unwrap()
                 .contains("Keep this skill."));
-            let history = cli(home.path(), &["history"]);
-            let undone = history["data"]
+            let history = changes(home.path());
+            let undone = history
                 .as_array()
                 .unwrap()
                 .iter()
@@ -280,8 +294,8 @@ fn cli_restore_of_a_park_whose_copy_is_already_back_reports_it_undone_or_fails()
 fn cli_history_and_restore_report_backup_expired_or_offer_a_missing_backup() {
     let home = tempfile::tempdir().unwrap();
     let (expired, live) = undo_fixtures::expired_backup(home.path());
-    let history = cli(home.path(), &["history"]);
-    let row = history["data"]
+    let history = changes(home.path());
+    let row = history
         .as_array()
         .unwrap()
         .iter()
@@ -302,7 +316,7 @@ fn cli_history_and_restore_report_backup_expired_or_offer_a_missing_backup() {
             String::from_utf8_lossy(&output.stderr)
         )
     };
-    let history = text(&["history", "--limit", "200"]);
+    let history = text(&["events", "--limit", "200"]);
     assert!(history.contains("too old to undo"), "{history}");
     assert!(!history.contains(&expired.0), "{history}");
     let refused = text(&["restore", "--event-id", &expired.0]);
@@ -329,7 +343,7 @@ fn cli_history_and_restore_refuse_unfinished_recovery_or_write_over_an_interrupt
     let foreign = tempfile::tempdir().unwrap();
     std::fs::write(foreign.path().join("sentinel"), b"foreign bytes stay").unwrap();
     let event = undo_fixtures::interrupted_plan_before_restore(home.path(), foreign.path());
-    assert_eq!(cli(home.path(), &["history"])["data"][0]["id"], event.0);
+    assert_eq!(changes(home.path())[0]["id"], event.0);
     let result = cli(home.path(), &["restore", "--event-id", &event.0, "--force"]);
     assert_eq!(result["errors"][0]["code"], "recovery_pending", "{result}");
     assert!(
@@ -345,7 +359,7 @@ fn cli_history_and_restore_refuse_unfinished_recovery_or_write_over_an_interrupt
         std::fs::read(foreign.path().join("sentinel")).unwrap(),
         b"foreign bytes stay"
     );
-    assert_eq!(cli(home.path(), &["history"])["data"][0]["id"], event.0);
+    assert_eq!(changes(home.path())[0]["id"], event.0);
 }
 
 #[test]
@@ -358,11 +372,11 @@ fn cli_history_and_restore_hash_the_whole_large_asset_or_miss_a_tail_edit() {
             *after.last_mut().unwrap() = b'c';
             std::fs::write(&asset, &after).unwrap();
         }
-        let history = cli(home.path(), &["history"]);
-        assert_eq!(history["data"][0]["id"], event.0);
+        let history = changes(home.path());
+        assert_eq!(history[0]["id"], event.0);
         assert_eq!(
-            history["data"][0]["status"],
-            if failed { "failed" } else { "done" }
+            history[0].get("status").and_then(Value::as_str),
+            failed.then_some("failed")
         );
         let result = cli(home.path(), &["restore", "--event-id", &event.0]);
         if drift {
@@ -387,8 +401,8 @@ fn cli_update_restore_and_undo_restore_keep_the_owned_lock_row_or_erase_a_later_
         let home = tempfile::tempdir().unwrap();
         let (event, trace) = undo_fixtures::recorded_update(home.path());
         let edited = undo_fixtures::edit_recorded_lock(home.path(), forced);
-        let history = cli(home.path(), &["history"]);
-        assert_eq!(history["data"][0]["id"], event.0);
+        let history = changes(home.path());
+        assert_eq!(history[0]["id"], event.0);
         let mut result = cli(home.path(), &["restore", "--event-id", &event.0]);
         if forced {
             assert_eq!(result["errors"][0]["code"], "drift_conflict", "{result}");
@@ -421,14 +435,14 @@ fn cli_history_and_dotagents_remove_undo_restore_exact_saved_entries_or_erase_a_
     for later in [false, true] {
         let home = tempfile::tempdir().unwrap();
         let event = undo_fixtures::removed_dotagents(home.path(), later);
-        let history = cli(home.path(), &["history"]);
-        assert_eq!(history["data"][0]["id"], event.0);
+        let history = changes(home.path());
+        assert_eq!(history[0]["id"], event.0);
         let result = cli(home.path(), &["restore", "--event-id", &event.0]);
         assert_eq!(result["status"], "ok", "{result}");
         undo_fixtures::assert_dotagents_saved_entries(home.path(), later, true);
         let restored = result["data"]["restore_event_id"].as_str().unwrap();
-        let history = cli(home.path(), &["history"]);
-        assert_eq!(history["data"][0]["id"], restored);
+        let history = changes(home.path());
+        assert_eq!(history[0]["id"], restored);
         let undone = cli(home.path(), &["restore", "--event-id", restored]);
         assert_eq!(undone["status"], "ok", "{undone}");
         undo_fixtures::assert_dotagents_saved_entries(home.path(), later, false);

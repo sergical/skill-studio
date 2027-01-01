@@ -1219,7 +1219,7 @@ pub(super) fn events_text(
             out,
             "Older changes: {}",
             command_keeping(
-                &format!("events --after {}{drift}", last.id.0),
+                &format!("events --cursor {}{drift}", last.id.0),
                 &["--skill", "--limit"]
             )
         );

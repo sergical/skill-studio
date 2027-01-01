@@ -58,21 +58,21 @@ def budget_example(home, cli):
     samples = {}
     for percent in (1, 2):
         raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--claude-context", "1000000",
-                                       "--claude-fraction", str(percent / 100), "--json"],
+                                       "--claude-fraction", str(percent / 100), "--json=full"],
                                       env=answer_contracts.environment(home), cwd=home)
         listing = next(r for r in json.loads(raw)["data"]["listings"] if r["harness"] == "claude-code")
         states = Counter(e["state"] for e in listing["entries"])
         if sum(states.values()) != count:
             raise ValueError("listing did not cover the whole example library")
         samples[str(percent)] = {"budget": listing["budget"], "full_size": listing["full_size"], "states": dict(states)}
-    raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--json"],
+    raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--json=full"],
                                   env=answer_contracts.environment(home), cwd=home)
     codex_listing = next(r for r in json.loads(raw)["data"]["listings"] if r["harness"] == "codex")
     codex_sample = {k: codex_listing[k] for k in ("budget", "budget_unit", "full_size", "thresholds")}
     caps = {}
     for cap in (1000, 3655, 10000):
         raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000",
-                                       "--codex-max-tokens", str(cap), "--json"],
+                                       "--codex-max-tokens", str(cap), "--json=full"],
                                       env=answer_contracts.environment(home), cwd=home)
         result = next(r for r in json.loads(raw)["data"]["listings"] if r["harness"] == "codex")
         entries = result["entries"]
@@ -124,7 +124,7 @@ def record(revision):
             if key in ("diagnose", "recheck"):
                 data = {"problems": [problem["code"] for problem in data.get("problems", [])]}
             report["mcp"][key] = {"tool": tool, "arguments": arguments, "data": data}
-        raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--json"], env=env, cwd=home)
+        raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--json=full"], env=env, cwd=home)
         listing = next(row for row in json.loads(raw)["data"]["listings"] if row["harness"] == "claude-code")
         report["listing_states"] = dict(Counter(entry["state"] for entry in listing["entries"]))
         # Readers see the fixture path as ~, regardless of the temporary directory.

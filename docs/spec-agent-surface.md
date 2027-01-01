@@ -57,7 +57,7 @@ once `server/discover` and list cache hints ship, planned (slice 5)).
   publishes 17 schema 1 tools by default (`apps/mcp/README.md`).
   They take schema 1 inputs and return
   the schema 1 envelope.
-- **CLI:** `status`, `show`, `usage`, `extras`, `outdated`, `pack list` and `pack show` print schema 2
+- **CLI:** `status`, `show`, `usage`, `events`, `listing`, `extras`, `outdated`, `pack list` and `pack show` print schema 2
   with `--json`. Other commands keep their existing output.
 
 ## Who it is for
@@ -311,10 +311,10 @@ Code and Codex plugins.
 
 ## CLI
 
-[`extras --json`](../apps/cli/README.md#extras) prints the tool’s
-`structuredContent` with `_meta` under `meta`. `--detail full` adds file paths.
-`extras --json=full` prints the original envelope. Other jobs will move
-to compact answers one at a time.
+[The commands with a compact answer](../apps/cli/README.md#compact-answers)
+print the tool’s `structuredContent` with `_meta` under `meta` for `--json`, and
+the original envelope for `--json=full`. The other commands move to compact
+answers one at a time.
 
 ## Measured by
 

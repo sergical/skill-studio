@@ -163,15 +163,17 @@ the command that prints the rest. `--json` never prompts and never colors.
 
 ### Compact answers
 
-| Command                  | MCP tool                    | `--detail full` adds                            |
-| ------------------------ | --------------------------- | ----------------------------------------------- |
-| `status`                 | `overview`                  | every place, copy and dependent of a candidate  |
-| `show`                   | `skill`                     | each copy's full ID and path                    |
-| `usage`                  | `usage`                     | who asked for each use, and gaps in the history |
-| `extras`                 | `extras`                    | each row's `file`                               |
-| `pack list`, `pack show` | `packs`                     | each pack's copies, readers and install command |
-| the same with `--remote` | `check_updates` with `pack` | each copy's result                              |
-| `outdated`               | `check_updates`             | versions, and why a check could not run         |
+| Command                  | MCP tool                    | `--detail full` adds                             |
+| ------------------------ | --------------------------- | ------------------------------------------------ |
+| `status`                 | `overview`                  | every place, copy and dependent of a candidate   |
+| `show`                   | `skill`                     | each copy's full ID and path                     |
+| `usage`                  | `usage`                     | who asked for each use, and gaps in the history  |
+| `events`                 | `history`                   | event IDs, whether each can be undone, and paths |
+| `listing`                | `skill_lists`               | every skill, hidden ones too                     |
+| `extras`                 | `extras`                    | each row's `file`                                |
+| `pack list`, `pack show` | `packs`                     | each pack's copies, readers and install command  |
+| the same with `--remote` | `check_updates` with `pack` | each copy's result                               |
+| `outdated`               | `check_updates`             | versions, and why a check could not run          |
 
 The answer has the fields of the MCP tool, with its schema, correlation ID and
 scope under `meta`. It keeps the rows that fit in 4 KB, or 32 KB with
@@ -209,10 +211,18 @@ rest, `--by agent` or `--by project` for other rows, `--sessions` for recent
 sessions, or `--skill` for one skill. It counts uses in one `--project`.
 Use `--json=full` to count several projects together or to keep the `--top` skills.
 
+`events --json` lists the last 7 days. Use `--since` and `--until` for others:
+`--since 1970-01-01` is every change. The text and `--json=full` start from the
+newest change, whatever its date.
+
+`listing --json` describes each agent's own list as it is now. `--for-project`,
+the budget forecasts and `--claude-session`/`--codex-session` need the text or
+`--json=full`.
+
 ### Bounded answers
 
 `scan`, `diagnose`, `library`, `usage --json=full`, `outdated --json=full`, `invocation`,
-`conflicts`, `doctor`, `extras --json=full`, `links`, `listing`, `sessions`,
+`conflicts`, `doctor`, `extras --json=full`, `links`, `listing --json=full`, `sessions`,
 `recovery list` and `pack list|show --json=full` return their main list in pages. The main list of `doctor` is `violations`; `listing_cost` gets the
 space that is left. Without view flags, the
 lists keep the rows that fit in a 32 KB answer, `page` included, main list

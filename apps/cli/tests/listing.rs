@@ -19,12 +19,17 @@ fn skill(home: &std::path::Path, root: &str, name: &str, description: &str) {
 
 fn listing(home: &std::path::Path, args: &[&str]) -> serde_json::Value {
     let mut cmd = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home);
-    cmd.args(["listing", "--fixture", home.to_str().unwrap(), "--json"])
-        .args(args)
-        .env("HOME", home)
-        .env("CODEX_HOME", home.join(".codex"))
-        .env("XDG_CONFIG_HOME", home.join(".config"))
-        .env("SKILL_STUDIO_TELEMETRY", "0");
+    cmd.args([
+        "listing",
+        "--fixture",
+        home.to_str().unwrap(),
+        "--json=full",
+    ])
+    .args(args)
+    .env("HOME", home)
+    .env("CODEX_HOME", home.join(".codex"))
+    .env("XDG_CONFIG_HOME", home.join(".config"))
+    .env("SKILL_STUDIO_TELEMETRY", "0");
     let out = cmd.output().unwrap();
     let envelope = serde_json::from_slice::<serde_json::Value>(&out.stdout)
         .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&out.stderr)));
@@ -167,7 +172,7 @@ fn claude_listing_keeps_descriptions_of_used_skills_at_the_catalog_window_instea
             "listing",
             "--fixture",
             home.to_str().unwrap(),
-            "--json",
+            "--json=full",
             "--claude-session",
         ])
         .arg(&outside)
@@ -203,11 +208,16 @@ fn codex_session_comparison_reads_only_rollouts_in_this_homes_session_folders() 
     std::fs::create_dir_all(foreign.parent().unwrap()).unwrap();
     std::fs::write(&foreign, "").unwrap();
     let mut cmd = test_home::command(env!("CARGO_BIN_EXE_skill-studio"), home);
-    cmd.args(["listing", "--fixture", home.to_str().unwrap(), "--json"])
-        .args(["--codex-session", foreign.to_str().unwrap()])
-        .env("HOME", home)
-        .env("CODEX_HOME", home.join(".codex"))
-        .env("SKILL_STUDIO_TELEMETRY", "0");
+    cmd.args([
+        "listing",
+        "--fixture",
+        home.to_str().unwrap(),
+        "--json=full",
+    ])
+    .args(["--codex-session", foreign.to_str().unwrap()])
+    .env("HOME", home)
+    .env("CODEX_HOME", home.join(".codex"))
+    .env("SKILL_STUDIO_TELEMETRY", "0");
     let out = cmd.output().unwrap();
     let envelope: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(envelope["status"], "error", "{envelope}");

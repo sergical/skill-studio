@@ -60,7 +60,9 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use skill_studio_core::agent::agent_answer::{agent_answer, fold_error_path, AnswerScope};
 use skill_studio_core::agent::check_updates::{CheckUpdatesRequest, SkillCount};
 use skill_studio_core::agent::extras_list::ExtrasListRequest;
+use skill_studio_core::agent::history::HistoryRequest;
 use skill_studio_core::agent::packs::PacksRequest;
+use skill_studio_core::agent::skill_lists::SkillListsRequest;
 use skill_studio_core::agent::usage::{UsageBy, UsageRequest};
 use skill_studio_core::agent::{AnswerDetail, AnswerMeta, AnswerPayload};
 use skill_studio_core::answers;
@@ -469,21 +471,10 @@ enum Command {
     Events {
         #[command(flatten)]
         scope: ScopeArgs,
-        /// Only show changes to this skill.
-        #[arg(long)]
-        skill: Option<String>,
-        /// Most changes to show. 0 shows the default number: 10 as text, 200 as JSON.
-        #[arg(long, default_value_t = 0)]
-        limit: u32,
-        /// Only show changes older than this one. Use an id from this list.
-        #[arg(long)]
-        after: Option<String>,
-        /// Also check which files changed after each change.
-        #[arg(long)]
-        check_drift: bool,
-        /// Print the result as JSON.
-        #[arg(long)]
-        json: bool,
+        #[command(flatten)]
+        filter: EventsArgs,
+        #[command(flatten)]
+        format: FormatArgs,
     },
     /// Reverse one recorded change, also when it is one of a group.
     ///
@@ -658,28 +649,13 @@ enum Command {
     Listing {
         #[command(flatten)]
         scope: ScopeArgs,
+        /// With compact --json: only this agent's list.
+        #[arg(long, value_name = "AGENT", requires = "json", value_parser = AgentId::parse_harness)]
+        agent: Option<AgentId>,
         #[command(flatten)]
-        view: ViewArgs,
-        /// Also show this project's sessions. It must be in the scope.
-        #[arg(long = "for-project")]
-        for_project: Option<PathBuf>,
-        /// Predict Claude Code at this `skillListingBudgetFraction`, for example 0.02.
-        #[arg(long = "claude-fraction")]
-        claude_fraction: Option<f64>,
-        /// Predict Claude Code with this context window, in tokens.
-        #[arg(long = "claude-context")]
-        claude_context: Option<u64>,
-        /// Predict Codex at this `skills.max_context_tokens`.
-        #[arg(long = "codex-max-tokens")]
-        codex_max_tokens: Option<u64>,
-        /// Compare Claude Code with this session transcript (.jsonl) instead of the newest one.
-        #[arg(long = "claude-session")]
-        claude_session: Option<PathBuf>,
-        /// Compare Codex with this session rollout (rollout-*.jsonl) instead of the newest one.
-        #[arg(long = "codex-session")]
-        codex_session: Option<PathBuf>,
-        #[arg(long)]
-        json: bool,
+        forecast: ForecastArgs,
+        #[command(flatten)]
+        answer: AnswerArgs,
     },
     /// Show how recent sessions used skills, and which they may have missed.
     ///
@@ -1203,6 +1179,83 @@ impl UsageArgs {
     }
 }
 
+/// What `listing` predicts or compares with, in the text and `--json=full`.
+#[derive(clap::Args)]
+struct ForecastArgs {
+    /// Also show this project's sessions. It must be in the scope.
+    #[arg(long = "for-project")]
+    for_project: Option<PathBuf>,
+    /// Predict Claude Code at this `skillListingBudgetFraction`, for example 0.02.
+    #[arg(long = "claude-fraction")]
+    claude_fraction: Option<f64>,
+    /// Predict Claude Code with this context window, in tokens.
+    #[arg(long = "claude-context")]
+    claude_context: Option<u64>,
+    /// Predict Codex at this `skills.max_context_tokens`.
+    #[arg(long = "codex-max-tokens")]
+    codex_max_tokens: Option<u64>,
+    /// Compare Claude Code with this session transcript (.jsonl) instead of the newest one.
+    #[arg(long = "claude-session")]
+    claude_session: Option<PathBuf>,
+    /// Compare Codex with this session rollout (rollout-*.jsonl) instead of the newest one.
+    #[arg(long = "codex-session")]
+    codex_session: Option<PathBuf>,
+}
+
+impl ForecastArgs {
+    /// The first flag given, which compact `--json` has no answer for.
+    fn given(&self) -> Option<&'static str> {
+        [
+            (self.for_project.is_some(), "--for-project"),
+            (self.claude_fraction.is_some(), "--claude-fraction"),
+            (self.claude_context.is_some(), "--claude-context"),
+            (self.codex_max_tokens.is_some(), "--codex-max-tokens"),
+            (self.claude_session.is_some(), "--claude-session"),
+            (self.codex_session.is_some(), "--codex-session"),
+        ]
+        .into_iter()
+        .find_map(|(given, flag)| given.then_some(flag))
+    }
+
+    fn request(self) -> skill_studio_core::listing_visibility::ListingRequest {
+        skill_studio_core::listing_visibility::ListingRequest {
+            project_path: self
+                .for_project
+                .map(|p| std::fs::canonicalize(&p).unwrap_or(p)),
+            claude_budget_fraction: self.claude_fraction,
+            claude_context_window_tokens: self.claude_context,
+            codex_max_context_tokens: self.codex_max_tokens,
+            claude_transcript: self.claude_session,
+            codex_transcript: self.codex_session,
+        }
+    }
+}
+
+/// Which changes `events` lists.
+#[derive(clap::Args)]
+struct EventsArgs {
+    /// Only show changes to this skill.
+    #[arg(long)]
+    skill: Option<String>,
+    /// With compact --json: changes from this date (YYYY-MM-DD or RFC 3339).
+    /// Default 7 days ago. Use 1970-01-01 for all of them.
+    #[arg(long, requires = "json")]
+    since: Option<UsageTime>,
+    /// With compact --json: changes before this date (YYYY-MM-DD or RFC 3339).
+    #[arg(long, requires = "json")]
+    until: Option<UsageTime>,
+    /// Most changes to show. Default: 10 as text, 200 with --json=full, and
+    /// what fits in 4 KB with compact --json.
+    #[arg(long)]
+    limit: Option<u32>,
+    /// Only show changes older than this one: page.next, or an id from this list.
+    #[arg(long)]
+    cursor: Option<String>,
+    /// Also check which files changed after each change.
+    #[arg(long)]
+    check_drift: bool,
+}
+
 /// A checked date, with the text that a page cursor is bound to.
 #[derive(Clone)]
 struct UsageTime {
@@ -1495,12 +1548,9 @@ fn dispatch(cli: Cli) -> ExitCode {
         } => run_apply_repair(&scope, &preview_json, json, time),
         Command::Events {
             scope,
-            skill,
-            limit,
-            after,
-            check_drift,
-            json,
-        } => run_events(&scope, skill, limit, after, check_drift, json, time),
+            filter,
+            format,
+        } => run_events(&scope, filter, format, time),
         Command::Restore {
             scope,
             event_id,
@@ -1714,25 +1764,10 @@ fn dispatch(cli: Cli) -> ExitCode {
         }
         Command::Listing {
             scope,
-            view,
-            for_project,
-            claude_fraction,
-            claude_context,
-            codex_max_tokens,
-            claude_session,
-            codex_session,
-            json,
-        } => {
-            let request = skill_studio_core::listing_visibility::ListingRequest {
-                project_path: for_project.map(|p| std::fs::canonicalize(&p).unwrap_or(p)),
-                claude_budget_fraction: claude_fraction,
-                claude_context_window_tokens: claude_context,
-                codex_max_context_tokens: codex_max_tokens,
-                claude_transcript: claude_session,
-                codex_transcript: codex_session,
-            };
-            run_listing(&scope, &request, &view.into(), json, time)
-        }
+            agent,
+            forecast,
+            answer,
+        } => run_listing(&scope, agent, forecast, answer, time),
         Command::Invocation {
             scope,
             mismatches: true,
@@ -2054,7 +2089,7 @@ fn build_runtime_with_project_and_history<T: ops::Outcome + serde::Serialize>(
     sqlite_history: bool,
 ) -> Result<Runtime, ExitCode> {
     let (runtime_scope, lease_root) = scope.resolve_with_extra_project(extra_project);
-    read_runtime(scope, &runtime_scope, lease_root, sqlite_history)
+    read_runtime(scope, &runtime_scope, lease_root, operation, sqlite_history)
         .map_err(|err| finish_scope_error::<T>(operation, &err, &runtime_scope, json))
 }
 
@@ -2062,13 +2097,17 @@ fn read_runtime(
     scope: &ScopeArgs,
     runtime_scope: &skill_studio_core::RuntimeScope,
     lease_root: PathBuf,
+    operation: Operation,
     sqlite_history: bool,
 ) -> Result<Runtime, skill_studio_core::CoreError> {
     let catalog = Arc::new(HarnessCatalog::builtin());
     let mut ports = skill_studio_host::default_ports_for_scope(lease_root, catalog, runtime_scope);
     if sqlite_history {
         let db_path = runtime_scope.history_root.join("events.sqlite3");
-        ports.history = Arc::new(skill_studio_host::SqliteHistoryOpener::new(db_path));
+        ports.history = Arc::new(
+            skill_studio_host::SqliteHistoryOpener::new(db_path)
+                .with_desktop_backups_for(operation, scope.platform_data_root()),
+        );
     } else {
         ports.history = Arc::new(skill_studio_host::GuardedNoHistoryOpener::new(
             runtime_scope.history_root.clone(),
@@ -2968,15 +3007,34 @@ fn run_update(args: UpdateArgs<'_>, time: bool) -> ExitCode {
 /// Changes `events` prints as text when the user gives no `--limit`.
 const TEXT_EVENTS: u32 = 10;
 
-fn run_events(
-    scope: &ScopeArgs,
-    skill: Option<String>,
-    limit: u32,
-    after: Option<String>,
-    check_drift: bool,
-    json: bool,
-    time: bool,
-) -> ExitCode {
+fn run_events(scope: &ScopeArgs, filter: EventsArgs, format: FormatArgs, time: bool) -> ExitCode {
+    if format.is_compact() {
+        let request = HistoryRequest {
+            since: filter.since.map(|time| time.text),
+            until: filter.until.map(|time| time.text),
+            skill: filter.skill,
+            check_drift: filter.check_drift,
+            limit: filter.limit.and_then(|limit| usize::try_from(limit).ok()),
+            cursor: filter.cursor,
+            detail: format.detail.unwrap_or_default(),
+        };
+        // The request pages itself: its cursor is the oldest change shown.
+        let answer = AnswerArgs {
+            view: ViewArgs::default(),
+            format,
+        };
+        return CompactRead {
+            history: true,
+            ..CompactRead::local(scope, Operation::ListEvents, answer, time)
+        }
+        .run(&("history", &request), |rt, ctx| {
+            skill_studio_host::agent_report_reads::history_answer(rt, ctx, &request)
+        });
+    }
+    let compact_only = (filter.since.map(|_| "--since")).or(filter.until.map(|_| "--until"));
+    let json = format.envelope(compact_only);
+    let limit = filter.limit.unwrap_or_default();
+    let check_drift = filter.check_drift;
     // `list_events` only ever opens `HistoryAccess::ReadIfExists`, but it
     // still needs the real `SqliteHistoryOpener` (not `build_runtime`'s
     // no-op history) to see rows a prior `apply-repair`/`restore` wrote.
@@ -2995,11 +3053,11 @@ fn run_events(
         (false, 0) => TEXT_EVENTS,
         _ => limit,
     };
-    let is_older = after.is_some();
+    let is_older = filter.cursor.is_some();
     let req = ListEventsRequest {
-        skill: skill.map(SkillName),
+        skill: filter.skill.map(SkillName),
         limit: if json { limit } else { rows.saturating_add(1) },
-        after: after.map(EventId),
+        after: filter.cursor.map(EventId),
         check_drift,
     };
     let result = ops::list_events(&rt, &ctx, &req);
@@ -4385,7 +4443,13 @@ impl<'a> CompactRead<'a> {
         } else {
             OpContext::uncancellable(correlation)
         };
-        let runtime = read_runtime(self.scope, &raw, lease_root.clone(), self.history);
+        let runtime = read_runtime(
+            self.scope,
+            &raw,
+            lease_root.clone(),
+            self.operation,
+            self.history,
+        );
         let (scope, result) = match runtime {
             Ok(mut rt) => {
                 // As in MCP, only open existing locks and flag a read through a busy writer.
@@ -4551,11 +4615,27 @@ fn run_skill_sessions(
 
 fn run_listing(
     scope: &ScopeArgs,
-    request: &skill_studio_core::listing_visibility::ListingRequest,
-    view: &ViewRequest,
-    json: bool,
+    agent: Option<AgentId>,
+    forecast: ForecastArgs,
+    answer: AnswerArgs,
     time: bool,
 ) -> ExitCode {
+    if answer.format.is_compact() {
+        if let Some(flag) = forecast.given() {
+            refuse_arguments(format!("{flag} requires --json=full"));
+        }
+        let request = SkillListsRequest {
+            agent,
+            detail: answer.format.detail.unwrap_or_default(),
+            ..SkillListsRequest::default()
+        };
+        return CompactRead::local(scope, Operation::Listing, answer, time)
+            .run(&("skill_lists", &request), |rt, ctx| {
+                skill_studio_host::agent_report_reads::skill_lists_answer(rt, ctx, &request)
+            });
+    }
+    let (view, json) = answer.envelope(agent.map(|_| "--agent"));
+    let request = forecast.request();
     let rt = match build_runtime::<skill_studio_core::listing_visibility::ListingReport>(
         scope,
         Operation::Listing,
@@ -4565,9 +4645,9 @@ fn run_listing(
         Err(code) => return code,
     };
     let ctx = OpContext::uncancellable(CorrelationId(ulid::Ulid::generate().to_string()));
-    let result = skill_studio_core::listing_visibility::listing(&rt, &ctx, request);
+    let result = skill_studio_core::listing_visibility::listing(&rt, &ctx, &request);
     let envelope = ResultEnvelope::from_result(Operation::Listing, &rt.scope, &ctx, result);
-    finish_view(&envelope, view, request, json, time, |envelope| {
+    finish_view(&envelope, &view, &request, json, time, |envelope| {
         output::print_data(envelope, view.limit, lists_text::listing_text);
     })
 }

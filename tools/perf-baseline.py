@@ -64,7 +64,8 @@ def scan_counts(operation, envelope, expected):
 
 
 def measured_cli(binary, verb, home, projects, env, expected):
-    args = [str(binary), verb, "--fixture", str(home), "--json"]
+    envelope = "--json=full" if verb == "history" else "--json"
+    args = [str(binary), verb, "--fixture", str(home), envelope]
     for project in projects:
         args += ["--project", project]
     timer = ["/usr/bin/time", "-l"] if platform.system() == "Darwin" else ["/usr/bin/time", "-v"]
