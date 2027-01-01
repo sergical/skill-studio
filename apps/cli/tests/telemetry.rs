@@ -760,7 +760,7 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     for agent_data in ["moved-codex/sessions", ".pi/agent/sessions"] {
         std::fs::create_dir_all(home.join(agent_data)).unwrap();
     }
-    // Cursor's command-line tool, without the editor.
+    // The `cursor-agent` command, without the Grok Build app.
     std::fs::create_dir_all(home.join(".cursor")).unwrap();
     std::fs::write(home.join(".cursor/cli-config.json"), "{}").unwrap();
 
@@ -776,7 +776,7 @@ fn a_week_of_use_is_counted_once_after_the_new_notice() {
     assert!(!text(&second.stderr).contains("usage counts"));
     assert_eq!(sink.weeks_active().len(), 1, "a week counts once");
     let agents = || sink.counts("skill_studio.usage.agent_found", ["agent"]);
-    let all = ["codex", "pi", "cursor"].map(|agent| [agent.to_owned()]);
+    let all = ["codex", "pi", "grok-build"].map(|agent| [agent.to_owned()]);
     assert_eq!(agents(), all);
 
     let state = home.join(".local/share/skill-studio/usage.json");

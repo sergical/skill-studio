@@ -180,15 +180,14 @@ register_agents! {
             (pi, PiAdapter, Pi, Pi, install(OwnExceptSkillsCli, Some(".pi")))
         verified("1.6.0", "Base prompt lists model-eligible skills with descriptions and paths", Some("Latest structured system skills section on the saved branch"),
             ["https://github.com/earendil-works/pi/blob/v1.6.0/packages/coding-agent/src/core/skills.ts"]);
-        Cursor, CURSOR, "cursor", "Cursor", ".cursor/skills", ".cursor/skills" =>
-            (cursor, CursorAdapter, Discovery, UsesOnly, install(Shared, None))
-        verified("2026.11.13", "Native skill picker and description-based model routing", None,
-            ["https://cursor.com/docs/skills"]);
+        #[serde(alias = "cursor")]
         GrokBuild, GROK_BUILD, "grok-build", "Grok Build", ".grok/skills", ".grok/skills" =>
             (grok_build, GrokBuildAdapter, Discovery, UsesOnly, install(OwnExceptSkillsCli, Some(".grok")))
         verified("2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8", "Template-specific skill listing and inspect output", Some("chat_history.jsonl can contain the listing"),
             ["https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md",
-             "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md"]);
+             "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md"])
+        verified("2026.11.13", "The app: native skill picker and description-based model routing", None,
+            ["https://docs.grok.com/build/agents-window/skills"]);
     }
     legacy {
         Cline, "cline", "Cline", ".cline/skills";

@@ -23,7 +23,7 @@ interface AgentUsesProps {
   /** Sessions read that used a skill: with any, a history without `harness` has not counted it yet. */
   sessionsWithUse: number;
   /** The 30-day history is still being counted: an agent with no use in it may just not be counted
-   * yet. Cursor and Grok Build supply uses without a session list, so `sessionsRead` stays 0. */
+   * yet. Grok Build supplies uses without a session list, so `sessionsRead` stays 0. */
   historyCounting: boolean;
 }
 

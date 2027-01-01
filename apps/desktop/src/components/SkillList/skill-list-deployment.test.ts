@@ -119,7 +119,7 @@ describe("deploymentForScope", () => {
         path: "/p/.claude/skills/find-bugs",
       }),
     ]);
-    expect(deploymentForScope(skill, { project: "/p" }, "Cursor")).toBe(
+    expect(deploymentForScope(skill, { project: "/p" }, "Grok Build")).toBe(
       "/p/.claude/skills/find-bugs",
     );
   });

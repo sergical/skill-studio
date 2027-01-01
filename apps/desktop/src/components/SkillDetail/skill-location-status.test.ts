@@ -970,7 +970,7 @@ describe("buildInvocationFiles editability", () => {
 
   it("disables a managed copy", () => {
     const copy = fixtureDeployment({
-      agent: "Cursor",
+      agent: "Grok Build",
       scope: "project",
       project_path: "/repo",
       is_symlink: false,
@@ -985,7 +985,7 @@ describe("buildInvocationFiles editability", () => {
 
   it("keeps_an_ambiguous_copy_editable_even_though_the_skill_reads_as_dotagents", () => {
     const copy = fixtureDeployment({
-      agent: "Cursor",
+      agent: "Grok Build",
       scope: "project",
       project_path: "/repo",
       is_symlink: false,
@@ -1005,7 +1005,7 @@ describe("buildInvocationFiles editability", () => {
 
   it("keeps a manual copy editable in place", () => {
     const copy = fixtureDeployment({
-      agent: "Cursor",
+      agent: "Grok Build",
       scope: "project",
       project_path: "/repo",
       is_symlink: false,

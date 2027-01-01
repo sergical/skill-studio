@@ -1,10 +1,12 @@
 // ============================================================================
 // SkillLocationExceptions - under the Global block of the Locations card: one
 // line for each project where an agent has the global skill otherwise than
-// everywhere else, and the settings file that says so.
+// everywhere else, and the settings file that says so, and for each agent
+// whose app and terminal command differ.
 // ============================================================================
 
 import { useState } from "react";
+import { Button } from "@skill-studio/ui";
 import { distinctProjectNames } from "../../lib/skill-lifecycle-target";
 import { agentDisplayName, joinNames } from "@skill-studio/lib";
 import type { AgentId, SkillException } from "@skill-studio/lib";
@@ -14,14 +16,27 @@ import { SwitchControl } from "../ui/SwitchControl";
 import type { LocationAction, ScopeGroup } from "./skill-location-status";
 import { exceptionText } from "./skill-agent-off-model";
 
-export function SkillLocationExceptions({ exceptions }: { exceptions: SkillException[] }) {
+interface SkillLocationExceptionsProps {
+  group: ScopeGroup;
+  exceptions: SkillException[];
+  onAction: (action: LocationAction) => Promise<boolean>;
+}
+
+export function SkillLocationExceptions({
+  group,
+  exceptions,
+  onAction,
+}: SkillLocationExceptionsProps) {
   if (exceptions.length === 0) return null;
   return (
-    <ul aria-label="Different in a project" className="m-0 flex list-none flex-col gap-1 px-2 py-1">
+    <ul aria-label="Where it differs" className="m-0 flex list-none flex-col gap-1 px-2 py-1">
       {exceptions.map((by) => {
         const text = exceptionText(agentDisplayName(by.agent), by);
         // SAFETY: the scan reads the settings of catalog agents only.
         const harness = by.agent as AgentId;
+        // The agent's switch shows the app, so the terminal's setting is taken back here.
+        const offInTerminal =
+          by.app && by.file ? group.rows.find((row) => row.harness === harness) : undefined;
         return (
           <li
             key={`${by.agent}-${by.project}-${text}`}
@@ -30,7 +45,27 @@ export function SkillLocationExceptions({ exceptions }: { exceptions: SkillExcep
             <span className="col-start-2 flex h-lh items-center">
               <HarnessIcon harness={harness} size={14} />
             </span>
-            <span className="wrap-anywhere">{text}</span>
+            <span className="wrap-anywhere">
+              {text}{" "}
+              {offInTerminal && (
+                <Button
+                  variant="link"
+                  className="h-auto p-0 text-small"
+                  onClick={() =>
+                    void onAction({
+                      kind: "turn-on-agent",
+                      projectPath: null,
+                      target: offInTerminal.lifecycleTarget,
+                      agent: harness,
+                      agentLabel: offInTerminal.harnessLabel,
+                      plugin: null,
+                    })
+                  }
+                >
+                  Turn on in the terminal
+                </Button>
+              )}
+            </span>
           </li>
         );
       })}

@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::dto::OpenSessions;
-use crate::identity::{AgentFolder, AgentId, RootKind};
+use crate::identity::{AgentFolder, AgentId, RootKind, CURSOR_KEY};
 use crate::ports::{CancelToken, NeverCancel, ProcessSpawner, ProcessSpec, ScopeFs, ToolLookup};
 
 mod registration;
@@ -471,8 +471,8 @@ const PI_SKILLS_DOC: &str =
     "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/skills.md";
 const PI_PACKAGES_DOC: &str =
     "https://github.com/badlogic/pi-mono/blob/main/packages/coding-agent/docs/packages.md";
-const CURSOR_SKILLS_DOC: &str = "https://cursor.com/docs/context/skills";
 const GROK_SKILLS_DOC: &str = "https://docs.x.ai/build/features/skills-plugins-marketplaces";
+const GROK_APP_SKILLS_DOC: &str = "https://docs.grok.com/build/agents-window/skills";
 const GROK_SKILL_FIELDS_DOC: &str = "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md";
 const OPEN_SESSIONS_MEASURED: &str =
     "docs/agent-skill-conventions.md, \"When an open session uses a change\"";
@@ -480,7 +480,6 @@ const CODE_SURVEY: &str = "apps/desktop/src-tauri/src/skills/agents.rs";
 const CLAUDE_TRANSCRIPT_READER: &str = "crates/skill-studio-host/src/skill_uses.rs";
 const CODEX_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/codex.rs";
 const PI_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/pi.rs";
-const CURSOR_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/cursor.rs";
 const GROK_TRANSCRIPT_READER: &str = "crates/skill-studio-core/src/skill_uses/grok.rs";
 const OPENCODE_USE_READER: &str = "crates/skill-studio-core/src/skill_uses/opencode.rs";
 const OPENCODE_CONFIG_WRITER: &str = "crates/skill-studio-core/src/opencode_config.rs";
@@ -853,127 +852,39 @@ fn pi() -> HarnessFacts {
     }
 }
 
-fn cursor() -> HarnessFacts {
-    let ev = || Evidence::inferred(CODE_SURVEY);
-    let doc = || Evidence::verified(CURSOR_SKILLS_DOC);
-    let mut roots = vec![
-        root(
-            ScopeLevel::Global,
-            CatalogAgent::Cursor.global_path(),
-            RootRole::Own,
-            false,
-            doc(),
-        ),
-        root(
-            ScopeLevel::Project,
-            CatalogAgent::Cursor.project_path(),
-            RootRole::Own,
-            false,
-            doc(),
-        ),
-        root(
-            ScopeLevel::Global,
-            ".agents/skills",
-            RootRole::Universal,
-            false,
-            doc(),
-        ),
-        root(
-            ScopeLevel::Project,
-            ".agents/skills",
-            RootRole::Universal,
-            false,
-            doc(),
-        ),
-    ];
-    // "For compatibility, Cursor also loads skills from Claude and Codex
-    // directories", at both levels.
-    for level in [ScopeLevel::Global, ScopeLevel::Project] {
-        for path in [".claude/skills", ".codex/skills"] {
-            roots.push(root(level, path, RootRole::CrossHarness, false, doc()));
-        }
-    }
-    HarnessFacts {
-        id: AgentId::from(AgentId::CURSOR),
-        display_name: CatalogAgent::Cursor.display_name().into(),
-        roots,
-        reads_universal_root: Support::Yes(doc()),
-        follows_per_skill_link: Support::Unknown,
-        follows_whole_dir_link: Support::Unknown,
-        skips_hidden_entries: Support::Unknown,
-        open_sessions: OpenSessionsSpec {
-            after_setting: OpenSessions::Restart,
-            after_folder: OpenSessions::Restart,
-            evidence: Evidence {
-                source: "not measured".into(),
-                confidence: Confidence::Unknown,
-            },
-        },
-        all_skills_disable: Support::Unknown,
-        // The docs name no per-skill off switch, only
-        // `disable-model-invocation`; Park is the off path.
-        native_disable: None,
-        invocation_control: InvocationControlSpec {
-            model_invocation: Support::Unknown,
-            user_invocation: Support::Unknown,
-            mechanism: String::new(),
-        },
-        plugin_cache: PluginCacheSpec {
-            layout: Support::Unknown,
-            relative_path: None,
-        },
-        usage_source: UsageSourceSpec {
-            shape: Support::Yes(Evidence::inferred(CURSOR_TRANSCRIPT_READER)),
-            relative_path: Some(".cursor/projects".into()),
-        },
-        runner: RunnerSpec {
-            binary: None,
-            support: Support::No(ev()),
-        },
-    }
-}
-
 fn grok_build() -> HarnessFacts {
     let ev = || Evidence::inferred(CODE_SURVEY);
     let doc = || Evidence::verified(GROK_SKILLS_DOC);
-    // `$GROK_HOME` moves `~/.grok` (https://docs.x.ai/build/settings); the host
+    let in_app = || Evidence::verified(GROK_APP_SKILLS_DOC);
+    // Two programs, the app and the terminal one, read these folders. `$GROK_HOME`
+    // moves the terminal's `~/.grok` (https://docs.x.ai/build/settings); the host
     // resolves it into `RuntimeScope::agent_home_roots`. The project `.grok/skills` is also
     // found in every parent folder up to the repo root.
-    let mut roots = vec![
-        root(
-            ScopeLevel::Global,
-            CatalogAgent::GrokBuild.global_path(),
-            RootRole::Own,
-            false,
-            doc(),
-        ),
-        root(
-            ScopeLevel::Project,
-            CatalogAgent::GrokBuild.project_path(),
-            RootRole::Own,
-            false,
-            doc(),
-        ),
-        root(
-            ScopeLevel::Global,
-            ".agents/skills",
-            RootRole::Universal,
-            false,
-            doc(),
-        ),
-        root(
-            ScopeLevel::Project,
-            ".agents/skills",
-            RootRole::Universal,
-            false,
-            doc(),
-        ),
-    ];
-    // Both by default; `[compat.claude]` or `[compat.cursor]` `skills = false`
-    // in its config.toml turns one off, which Skill Studio does not read.
+    let mut roots = Vec::new();
     for level in [ScopeLevel::Global, ScopeLevel::Project] {
-        for path in [".claude/skills", ".cursor/skills"] {
-            let ev = Evidence::verified(GROK_SKILL_FIELDS_DOC);
+        let own = match level {
+            ScopeLevel::Global => CatalogAgent::GrokBuild.global_path(),
+            ScopeLevel::Project => CatalogAgent::GrokBuild.project_path(),
+        };
+        roots.push(root(level, own, RootRole::Own, false, doc()));
+        roots.push(RootSpec {
+            folder_key: Some(CURSOR_KEY),
+            ..root(level, ".cursor/skills", RootRole::Own, false, in_app())
+        });
+        roots.push(root(
+            level,
+            ".agents/skills",
+            RootRole::Universal,
+            false,
+            doc(),
+        ));
+    }
+    // `[compat.claude]` `skills = false` in the terminal's config.toml turns
+    // the first off there, which Skill Studio does not read. Only the app
+    // reads the second.
+    for level in [ScopeLevel::Global, ScopeLevel::Project] {
+        let claude = Evidence::verified(GROK_SKILL_FIELDS_DOC);
+        for (path, ev) in [(".claude/skills", claude), (".codex/skills", in_app())] {
             roots.push(root(level, path, RootRole::CrossHarness, false, ev));
         }
     }
@@ -985,7 +896,7 @@ fn grok_build() -> HarnessFacts {
         follows_per_skill_link: Support::Unknown,
         follows_whole_dir_link: Support::Unknown,
         skips_hidden_entries: Support::Unknown,
-        open_sessions: open_sessions(OpenSessions::Restart, OpenSessions::Updated),
+        open_sessions: open_sessions(OpenSessions::Restart, OpenSessions::TerminalUpdated),
         all_skills_disable: Support::Unknown,
         native_disable: Some(NativeDisableSpec {
             mechanism: DisableMechanism::GrokSkillsConfig,
@@ -1145,16 +1056,16 @@ pub trait HarnessAdapter: Send + Sync {
     /// `PATH` in order; `detect` resolves the first one `find_binary`
     /// finds and probes that one with `--version`. Most harnesses have one
     /// name; an adapter with more than one known command name (for
-    /// example Cursor's `agent`/`cursor-agent` rename) lists the more
+    /// example Grok Build's `cursor-agent`/`agent`) lists the more
     /// specific name first, so a generic name on another tool's `PATH`
     /// entry cannot shadow it. A harness with no command returns `&[]`.
     fn binary_names(&self) -> &'static [&'static str];
-    /// Config file path relative to the home root, checked at global scope
-    /// only, per `docs/agent-skill-conventions.md`.
-    fn config_relative_path(&self) -> Option<&'static str>;
-    /// Session or transcript root relative to the home root; a non-empty
-    /// listing is evidence the harness has run at least once.
-    fn used_relative_path(&self) -> Option<&'static str>;
+    /// Config file paths relative to the home root, checked at global scope
+    /// only, per `docs/agent-skill-conventions.md`. One is enough.
+    fn config_relative_paths(&self) -> &'static [&'static str];
+    /// Session or transcript roots relative to the home root; a non-empty
+    /// listing of one is evidence the harness has run at least once.
+    fn used_relative_paths(&self) -> &'static [&'static str];
 
     /// Turns `<bin> --version` stdout into a display string. The default
     /// takes the first non-empty line: none of the six vendors' `--version`
@@ -1197,9 +1108,10 @@ pub trait HarnessAdapter: Send + Sync {
             inferred()
         };
         let configured = self
-            .config_relative_path()
-            .is_some_and(|rel| ports.fs.symlink_metadata(&ports.global_path(rel)).is_ok());
-        let used = self.used_relative_path().is_some_and(|rel| {
+            .config_relative_paths()
+            .iter()
+            .any(|rel| ports.fs.symlink_metadata(&ports.global_path(rel)).is_ok());
+        let used = self.used_relative_paths().iter().any(|rel| {
             ports
                 .fs
                 .read_dir(&ports.global_path(rel))
@@ -1366,11 +1278,11 @@ impl HarnessAdapter for ClaudeCodeAdapter {
     fn binary_names(&self) -> &'static [&'static str] {
         &["claude"]
     }
-    fn config_relative_path(&self) -> Option<&'static str> {
-        Some(".claude/settings.json")
+    fn config_relative_paths(&self) -> &'static [&'static str] {
+        &[".claude/settings.json"]
     }
-    fn used_relative_path(&self) -> Option<&'static str> {
-        Some(".claude/projects")
+    fn used_relative_paths(&self) -> &'static [&'static str] {
+        &[".claude/projects"]
     }
 }
 
@@ -1387,11 +1299,11 @@ impl HarnessAdapter for CodexAdapter {
     fn binary_names(&self) -> &'static [&'static str] {
         &["codex"]
     }
-    fn config_relative_path(&self) -> Option<&'static str> {
-        Some(".codex/config.toml")
+    fn config_relative_paths(&self) -> &'static [&'static str] {
+        &[".codex/config.toml"]
     }
-    fn used_relative_path(&self) -> Option<&'static str> {
-        Some(".codex/sessions")
+    fn used_relative_paths(&self) -> &'static [&'static str] {
+        &[".codex/sessions"]
     }
 }
 
@@ -1408,11 +1320,11 @@ impl HarnessAdapter for OpenCodeAdapter {
     fn binary_names(&self) -> &'static [&'static str] {
         &["opencode"]
     }
-    fn config_relative_path(&self) -> Option<&'static str> {
-        Some(".config/opencode/opencode.json")
+    fn config_relative_paths(&self) -> &'static [&'static str] {
+        &[".config/opencode/opencode.json"]
     }
-    fn used_relative_path(&self) -> Option<&'static str> {
-        Some(".local/share/opencode")
+    fn used_relative_paths(&self) -> &'static [&'static str] {
+        &[".local/share/opencode"]
     }
 }
 
@@ -1429,46 +1341,21 @@ impl HarnessAdapter for PiAdapter {
     fn binary_names(&self) -> &'static [&'static str] {
         &["pi"]
     }
-    fn config_relative_path(&self) -> Option<&'static str> {
-        Some(".pi/agent/settings.json")
+    fn config_relative_paths(&self) -> &'static [&'static str] {
+        &[".pi/agent/settings.json"]
     }
-    fn used_relative_path(&self) -> Option<&'static str> {
-        Some(".pi/agent/sessions")
-    }
-}
-
-/// Cursor. Detected as the CLI (`cursor-agent`, or the older `agent` name),
-/// not the editor bundle; the two are two separate detections per
-/// `docs/agent-skill-conventions.md`, and this row is the
-/// CLI one.
-pub struct CursorAdapter;
-
-impl HarnessAdapter for CursorAdapter {
-    fn id(&self) -> AgentId {
-        AgentId::from(AgentId::CURSOR)
-    }
-    fn display_name(&self) -> &'static str {
-        CatalogAgent::Cursor.display_name()
-    }
-    /// `cursor-agent` first: it is the specific, current name, so a generic
-    /// `agent` binary from another tool earlier on `PATH` cannot shadow a
-    /// real Cursor CLI install.
-    fn binary_names(&self) -> &'static [&'static str] {
-        &["cursor-agent", "agent"]
-    }
-    fn config_relative_path(&self) -> Option<&'static str> {
-        Some(".cursor/argv.json")
-    }
-    fn used_relative_path(&self) -> Option<&'static str> {
-        Some(".cursor/extensions")
+    fn used_relative_paths(&self) -> &'static [&'static str] {
+        &[".pi/agent/sessions"]
     }
 }
 
-/// Grok Build. The binary is `grok` (`cd your-project` then `grok`,
-/// <https://docs.x.ai/build/overview>) and the config file is
+/// Grok Build, the app and the terminal program. The terminal's binary is
+/// `grok` (`cd your-project` then `grok`, <https://docs.x.ai/build/overview>); the
+/// app brings `cursor-agent`, also named `agent`. The terminal's config file is
 /// `~/.grok/config.toml` (<https://docs.x.ai/build/settings>). Sessions are stored under `~/.grok/sessions/`
 /// (<https://github.com/xai-org/grok-build/blob/main/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md>).
-/// `$GROK_HOME` moves all three; detection does not honour it yet.
+/// `$GROK_HOME` moves these two; detection does not honour it yet. The app
+/// keeps its files under `~/.cursor`.
 pub struct GrokBuildAdapter;
 
 impl HarnessAdapter for GrokBuildAdapter {
@@ -1479,13 +1366,13 @@ impl HarnessAdapter for GrokBuildAdapter {
         CatalogAgent::GrokBuild.display_name()
     }
     fn binary_names(&self) -> &'static [&'static str] {
-        &["grok"]
+        &["grok", "cursor-agent", "agent"]
     }
-    fn config_relative_path(&self) -> Option<&'static str> {
-        Some(".grok/config.toml")
+    fn config_relative_paths(&self) -> &'static [&'static str] {
+        &[".grok/config.toml", ".cursor/argv.json"]
     }
-    fn used_relative_path(&self) -> Option<&'static str> {
-        Some(".grok/sessions")
+    fn used_relative_paths(&self) -> &'static [&'static str] {
+        &[".grok/sessions", ".cursor/extensions"]
     }
 }
 
@@ -1557,8 +1444,8 @@ pub fn builtin_adapters() -> impl Iterator<Item = &'static dyn HarnessAdapter> {
 
 /// Whether `facts`'s harness reads `deployment`'s root: its own root, the
 /// shared root when it reads it, and another harness's folder that it lists
-/// as a cross-harness root (`OpenCode`, Cursor and Grok Build read the Claude
-/// Code folder; Cursor also reads the Codex one, Grok Build the Cursor one).
+/// as a cross-harness root (`OpenCode` and Grok Build read the Claude Code
+/// folder; Grok Build also reads the Codex one).
 /// Parked and disabled
 /// copies still count; callers decide what those mean.
 pub(crate) fn deployment_visible_to(
@@ -1586,7 +1473,6 @@ fn cross_root_owner(relative_path: &str) -> Option<&'static str> {
     match relative_path {
         ".claude/skills" => Some(AgentId::CLAUDE_CODE),
         ".codex/skills" => Some(AgentId::CODEX),
-        ".cursor/skills" => Some(AgentId::CURSOR),
         _ => None,
     }
 }

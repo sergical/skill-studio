@@ -389,7 +389,7 @@ pub(crate) fn write_setting(
 pub(crate) fn manual_only_is_a_header_flag(harness: &str) -> bool {
     matches!(
         harness,
-        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::CURSOR | AgentId::GROK_BUILD
+        AgentId::CLAUDE_CODE | AgentId::PI | AgentId::GROK_BUILD
     )
 }
 

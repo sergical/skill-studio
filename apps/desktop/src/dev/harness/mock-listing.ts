@@ -1,6 +1,6 @@
 // ============================================================================
 // Skill Studio - Dev Harness Listing
-// The harness answer for `skill_listing`: two listing estimates and a Cursor folder scan.
+// The harness answer for `skill_listing`: two listing estimates and a Grok Build folder scan.
 // Claude keeps descriptions in skill
 // order while they fit 1,000,000 tokens x 3 characters x the fraction, the
 // shape of `skill_studio_core::listing_visibility`; enough for the view's flow.
@@ -189,7 +189,7 @@ export function mockListingReport(
         codexDescribes,
       ),
       {
-        ...row("cursor", Number.MAX_SAFE_INTEGER, "characters", snapshot),
+        ...row("grok-build", Number.MAX_SAFE_INTEGER, "characters", snapshot),
         evidence: "discovery",
         setting: null,
         observed_session: null,
@@ -201,7 +201,7 @@ export function mockListingReport(
           const d = skill.deployments.find(
             (copy) =>
               copy.scope === "global" &&
-              ["Cursor", "shared", "Claude Code", "Codex"].includes(copy.agent),
+              ["Grok Build", "shared", "Claude Code", "Codex"].includes(copy.agent),
           );
           if (!d) return [];
           const chars = skill.description?.length ?? 0;
@@ -225,15 +225,15 @@ export function mockListingReport(
     ],
   };
   // A persona with fewer agents gets only their rows, as the real report lists installed agents.
-  // Agents with no estimate in this mock (OpenCode, pi, Grok Build) get a folder-scan row like
-  // Cursor's, listing the same global skills, so their counts are not zero.
+  // Agents with no estimate in this mock (OpenCode, pi) get a folder-scan row like
+  // Grok Build's, listing the same global skills, so their counts are not zero.
   if (!agents) return report;
-  const cursor = report.listings.find((row) => row.harness === "cursor");
+  const scanned = report.listings.find((row) => row.harness === "grok-build");
   const estimated = new Set(report.listings.map((row) => row.harness));
   const kept = new Set(agents);
   const discovered = agents.flatMap((agent) => {
-    if (!cursor || estimated.has(agent)) return [];
-    // Each agent reads its own folders and the shared one, not Cursor's.
+    if (!scanned || estimated.has(agent)) return [];
+    // Each agent reads its own folders and the shared one, not Grok Build's.
     const label = deploymentLabelFromAgentId(agent);
     const reads = new Set(
       snapshot.skills.flatMap((skill) =>
@@ -248,7 +248,7 @@ export function mockListingReport(
       ),
     );
     return [
-      { ...cursor, harness: agent, entries: cursor.entries.filter((e) => reads.has(e.name)) },
+      { ...scanned, harness: agent, entries: scanned.entries.filter((e) => reads.has(e.name)) },
     ];
   });
   return {

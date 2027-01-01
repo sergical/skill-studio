@@ -8,6 +8,7 @@ use std::path::Path;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::identity::AgentId;
 use crate::ownership::{skill_studio_json_path, OWNERSHIP_LEDGER_MAX_BYTES};
 use crate::ports::ScopeFs;
 
@@ -49,29 +50,25 @@ impl DiscoverySources {
 
     /// False only when `harness` is explicitly switched off.
     pub fn is_enabled(&self, harness: &str) -> bool {
-        self.0
-            .get(harness)
-            .or_else(|| {
-                (harness == "opencode")
-                    .then(|| self.0.get("open-code"))
-                    .flatten()
-            })
-            .copied()
-            .unwrap_or(true)
+        !self
+            .0
+            .iter()
+            .any(|(saved, enabled)| !enabled && Self::is_about(saved, harness))
     }
 
     /// Switches `harness` on or off. Switching on removes the entry rather
     /// than storing `true`, so the file only ever lists harnesses that are
     /// off.
     pub fn set(&mut self, harness: &str, enabled: bool) {
-        if harness == "opencode" {
-            self.0.remove("open-code");
+        self.0.retain(|saved, _| !Self::is_about(saved, harness));
+        if !enabled {
+            self.0.insert(AgentId::current(harness).to_string(), false);
         }
-        if enabled {
-            self.0.remove(harness);
-        } else {
-            self.0.insert(harness.to_string(), false);
-        }
+    }
+
+    /// Whether the entry `saved` is about `harness`, by any spelling.
+    fn is_about(saved: &str, harness: &str) -> bool {
+        AgentId::current(saved) == AgentId::current(harness)
     }
 
     /// True when no harness has an entry.
@@ -110,6 +107,16 @@ mod tests {
         assert!(!sources.is_enabled("opencode"));
         sources.set("opencode", true);
         assert!(sources.is_enabled("opencode"));
+        assert!(sources.is_empty());
+    }
+
+    /// 0.5.6 saved a switch for `cursor`. It is Grok Build's switch.
+    #[test]
+    fn a_saved_cursor_switch_keeps_grok_build_off_until_it_is_switched_on() {
+        let mut sources = read(br#"{"discovery":{"cursor":false}}"#);
+        assert!(!sources.is_enabled("grok-build"));
+        sources.set("grok-build", true);
+        assert!(sources.is_enabled("grok-build"));
         assert!(sources.is_empty());
     }
 }

@@ -251,7 +251,8 @@ fn install_preferences_body(
         .and_then(method_from_wire_name);
     let harnesses = document
         .get("preferred_harnesses")
-        .and_then(|v| serde_json::from_value::<Vec<AgentId>>(v.clone()).ok());
+        .and_then(|v| serde_json::from_value::<Vec<AgentId>>(v.clone()).ok())
+        .map(|ids| crate::install_targets::without_repeats(&ids));
     if let (Some(method), Some(harnesses)) = (method, harnesses) {
         return Ok(InstallPreferences {
             method,

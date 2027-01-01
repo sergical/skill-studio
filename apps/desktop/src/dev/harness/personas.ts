@@ -23,7 +23,7 @@ export interface Persona {
   build: () => SkillSnapshot;
 }
 
-const ALL = ["claude-code", "codex", "opencode", "pi", "cursor", "grok-build"];
+const ALL = ["claude-code", "codex", "opencode", "pi", "grok-build"];
 
 /** `count` healthy, current skills from the fixture, then `edit` applied to each. */
 function estate(count: number, edit: (skill: InstalledSkill, index: number) => InstalledSkill) {
@@ -182,7 +182,7 @@ const inAgentFolder =
 
 // A Claude Code user's own copies sit in Claude Code's folder, which its history covers.
 const inClaudeCode = inAgentFolder("Claude Code", ".claude");
-const inCursor = inAgentFolder("Cursor", ".cursor");
+const inGrokBuild = inAgentFolder("Grok Build", ".cursor");
 
 function updates(snapshot: SkillSnapshot): SkillSnapshot {
   const count = snapshot.skills.filter((skill) => skill.has_update).length;
@@ -311,9 +311,9 @@ export const PERSONAS = {
       return { ...base, invocations: [...base.invocations, ...other.invocations] };
     },
   },
-  "claude-history-cursor-skill": {
-    label: "Claude Code history, one skill only Cursor reads",
-    agents: ["claude-code", "cursor"],
+  "claude-history-grok-build-skill": {
+    label: "Claude Code history, one skill only Grok Build reads",
+    agents: ["claude-code", "grok-build"],
     claudeFraction: 0.01,
     expectTop: "not used in 30 days",
     build: () => {
@@ -327,15 +327,15 @@ export const PERSONAS = {
             s.deployments.every((d) => d.agent === "shared" && d.scope === "global"),
         )
         .slice(0, 15)
-        .map((s, i) => (i === 14 ? inCursor(s) : inClaudeCode(s)));
+        .map((s, i) => (i === 14 ? inGrokBuild(s) : inClaudeCode(s)));
       return withUses({ ...base, skills }, 5);
     },
   },
-  "cursor-only": {
-    label: "Cursor only, no limit to estimate",
-    agents: ["cursor"],
+  "grok-build-only": {
+    label: "Grok Build only, no limit to estimate",
+    agents: ["grok-build"],
     expectTop: null,
-    build: () => withUses(estate(20, same), 20, 3, "cursor"),
+    build: () => withUses(estate(20, same), 20, 3, "grok-build"),
   },
   "two-agents": {
     label: "Claude Code and Codex, medium estate",
@@ -424,8 +424,8 @@ export const PERSONAS = {
     build: () => withUses(estate(30, same), 12, 7, { agents: ["opencode"], span: 14 }),
   },
   "mixed-history": {
-    label: "Four agents with very different history",
-    agents: ["claude-code", "codex", "cursor", "grok-build"],
+    label: "Three agents with very different history",
+    agents: ["claude-code", "codex", "grok-build"],
     claudeFraction: 0.01,
     expectTop: "Codex",
     build: () => {
@@ -456,7 +456,7 @@ export const PERSONAS = {
   },
   "long-names": {
     label: "Five agents, long skill names",
-    agents: ["claude-code", "codex", "opencode", "pi", "cursor"],
+    agents: ["claude-code", "codex", "opencode", "pi", "grok-build"],
     claudeFraction: 0.01,
     expectTop: "Codex",
     build: () =>
@@ -466,7 +466,7 @@ export const PERSONAS = {
         ),
         20,
         6,
-        { agents: ["claude-code", "codex", "opencode", "pi", "cursor"], span: 14 },
+        { agents: ["claude-code", "codex", "opencode", "pi", "grok-build"], span: 14 },
       ),
   },
   comeback: {

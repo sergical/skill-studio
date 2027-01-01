@@ -17,7 +17,7 @@ use std::sync::Arc;
 use skill_studio_core::doctor::check_link_resolves_in_root;
 use skill_studio_core::dto::{Diagnosis, HarnessesRequest, Inventory, ScanRequest};
 use skill_studio_core::harness::{HarnessCatalog, HarnessState};
-use skill_studio_core::identity::{AgentId, ProjectRef, RootKind, RootRef, RootScope};
+use skill_studio_core::identity::{AgentId, ProjectRef, RootKind, RootRef, RootScope, CURSOR_KEY};
 use skill_studio_core::lock_file::{read_lock_file, InstalledSkillEntry};
 use skill_studio_core::ops;
 use skill_studio_core::ports::{Ports, Runtime, ScopeFs};
@@ -465,9 +465,9 @@ fn lockfile_v3_with_unknown_agents_parses_and_keeps_unknown_fields_or_names_the_
 
 /// No harness's documented discovery path names a project's root-level
 /// `skills/` folder, so nothing may be reported from it.
-/// `.cursor/skills/` is Cursor's own project root
+/// `.cursor/skills/` is a project root of Grok Build
 /// (`docs/agent-skill-conventions.md`, Discovery paths), so its skills are
-/// reported under Cursor's bucket rather than ignored.
+/// reported under Grok Build rather than ignored.
 #[test]
 fn scan_ignores_project_root_skills_dir_and_cursor_root_or_names_the_row() {
     let project = PathBuf::from(HOME).join("src/project-1");
@@ -486,17 +486,20 @@ fn scan_ignores_project_root_skills_dir_and_cursor_root_or_names_the_row() {
             .map(|s| s.name.0.clone())
             .collect::<Vec<_>>()
     );
-    let cursor_rows: Vec<&RootKind> = inventory
+    let app_rows: Vec<(&str, &str)> = inventory
         .skills
         .iter()
         .filter(|skill| skill.name.0 == shapes::CURSOR_SKILL_NAME)
         .flat_map(|skill| &skill.deployments)
-        .map(|deployment| &deployment.root.kind)
+        .filter_map(|deployment| match &deployment.root.kind {
+            RootKind::Harness(folder) => Some((folder.agent().as_str(), folder.key())),
+            _ => None,
+        })
         .collect();
     assert_eq!(
-        cursor_rows,
-        vec![&RootKind::Harness(AgentId::from(AgentId::CURSOR).into())],
-        "`.cursor/skills` is Cursor's documented project root, so `{}` belongs to Cursor",
+        app_rows,
+        vec![(AgentId::GROK_BUILD, CURSOR_KEY)],
+        "`.cursor/skills` is a project root of Grok Build, so `{}` belongs to it",
         shapes::CURSOR_SKILL_NAME
     );
     for (name, kind) in [

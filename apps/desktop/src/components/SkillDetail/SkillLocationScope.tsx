@@ -1,7 +1,7 @@
 // ============================================================================
 // SkillLocationScope - one scope block on the Locations card: an accordion
 // for the shared `.agents/skills` folder plus the readers that have no
-// filesystem entry of their own (Codex, OpenCode, pi, Cursor, Grok Build),
+// filesystem entry of their own (Codex, OpenCode, pi, Grok Build),
 // followed by every harness with its own entry - a link, a copy, or a
 // plugin - and every agent that reads such an entry, as a flat sibling row at
 // the accordion's own indent. A scope with no Universal folder has no

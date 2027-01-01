@@ -60,8 +60,8 @@ test("the What it used tab groups skills by finding and lists the sessions behin
 
   // An agent that records no listing says so instead of showing empty sessions.
   await page.getByRole("combobox", { name: "Agent" }).click();
-  await page.getByRole("option", { name: "Grok Build Desktop" }).click();
-  await expect(page.getByRole("note")).toContainText(/saved listings for Grok Build Desktop/i);
+  await page.getByRole("option", { name: "Grok Build" }).click();
+  await expect(page.getByRole("note")).toContainText(/saved listings for Grok Build/i);
   await expect(page.getByRole("region", { name: "Recent sessions" })).toHaveCount(0);
 });
 
@@ -87,7 +87,7 @@ test("Unused names the sessions read and leaves out a skill the 30-day history s
 });
 
 test("Uses in 30 days claims no uses only when the sessions read used none", async ({ page }) => {
-  // Claude Code's 3 sessions read include 1 that used a skill, OpenCode's 1 used none, Cursor's
+  // Claude Code's 3 sessions read include 1 that used a skill, OpenCode's 1 used none, Grok Build's
   // none were read. Drop all three agents' uses from the history, as on a first launch where the
   // sessions report arrives before the history counts them.
   await page.evaluate(async () => {
@@ -101,7 +101,7 @@ test("Uses in 30 days claims no uses only when the sessions read used none", asy
           ...stats.by_harness_30_days,
           "claude-code": 0,
           opencode: 0,
-          cursor: 0,
+          "grok-build": 0,
         },
       })),
     });
@@ -116,13 +116,13 @@ test("Uses in 30 days claims no uses only when the sessions read used none", asy
   await expect(uses).toContainText("No uses in 30 days");
 
   await agent.click();
-  await page.getByRole("option", { name: "Grok Build Desktop" }).click();
+  await page.getByRole("option", { name: "Grok Build" }).click();
   await expect(uses).toContainText(/no skill activity/i);
 });
 
 // Code review round 4: on a first launch, while the 30-day history was still being counted,
-// Cursor (which supplies uses but no session list) said "No readable history".
-test("Uses in 30 days says not counted yet for Cursor while the history is still being counted", async ({
+// Grok Build (which supplies uses but no session list) said "No readable history".
+test("Uses in 30 days says not counted yet for Grok Build while the history is still being counted", async ({
   page,
 }) => {
   const counting = (running: boolean, revision: number): BackgroundStatus => ({
@@ -145,7 +145,7 @@ test("Uses in 30 days says not counted yet for Cursor while the history is still
         ...snapshot,
         invocations: snapshot.invocations.map((stats) => ({
           ...stats,
-          by_harness_30_days: { ...stats.by_harness_30_days, cursor: 0 },
+          by_harness_30_days: { ...stats.by_harness_30_days, "grok-build": 0 },
         })),
       });
       await harness.publishBackgroundStatus(status);
@@ -153,7 +153,7 @@ test("Uses in 30 days says not counted yet for Cursor while the history is still
     counting(true, 1),
   );
   await page.getByRole("combobox", { name: "Agent" }).click();
-  await page.getByRole("option", { name: "Grok Build Desktop" }).click();
+  await page.getByRole("option", { name: "Grok Build" }).click();
   const uses = page.getByRole("region", { name: "Uses in 30 days" });
   await expect(uses).toContainText("Not counted yet");
 

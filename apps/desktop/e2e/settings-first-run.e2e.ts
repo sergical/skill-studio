@@ -12,16 +12,11 @@ test("an agent left out at first run is off in Settings and gets no Find project
   await continueToHome(page);
 
   await openSidebarPage(page, "Settings");
-  await expect(
-    page.getByRole("switch", { name: "Show Grok Build Desktop skills" }),
-  ).not.toBeChecked();
-  await expect(
-    page.getByRole("switch", { name: "Show Grok Build Terminal skills" }),
-  ).not.toBeChecked();
+  await expect(page.getByRole("switch", { name: "Show Grok Build skills" })).not.toBeChecked();
   await expect(
     page.getByRole("switch", { name: "Find projects in Claude Code history" }),
   ).toBeVisible();
   await expect(
-    page.getByRole("switch", { name: "Find projects in Grok Build Desktop history" }),
+    page.getByRole("switch", { name: "Find projects in Grok Build history" }),
   ).toHaveCount(0);
 });

@@ -666,6 +666,13 @@ fn pi_transcript_cwds(home: &Path) -> Vec<PathBuf> {
     transcript_cwds(&agent_home(home, ".pi/agent").join("sessions"))
 }
 
+/// The folders that both programs of Grok Build have opened.
+fn grok_build_folders(home: &Path) -> Vec<PathBuf> {
+    let mut folders = cursor_workspace_folders(home);
+    folders.extend(grok_session_cwds(home));
+    folders
+}
+
 type HistorySource = fn(&Path) -> Vec<PathBuf>;
 
 /// Each harness whose history discovery reads, in the order a settings
@@ -675,8 +682,7 @@ const HISTORY_SOURCES: &[(&str, HistorySource)] = &[
     (AgentId::CODEX, codex_project_paths),
     (AgentId::OPEN_CODE, opencode_worktrees),
     (AgentId::PI, pi_transcript_cwds),
-    (AgentId::CURSOR, cursor_workspace_folders),
-    (AgentId::GROK_BUILD, grok_session_cwds),
+    (AgentId::GROK_BUILD, grok_build_folders),
 ];
 
 /// Ids of the harnesses whose history discovery can read, which are the
@@ -731,7 +737,11 @@ fn discover_with_roots(
             (AgentId::CODEX, Some(_)) => codex_project_paths_at(&root(".codex")),
             (AgentId::CLAUDE_CODE, Some(_)) => transcript_cwds(&root(".claude").join("projects")),
             (AgentId::PI, Some(_)) => transcript_cwds(&root(".pi/agent").join("sessions")),
-            (AgentId::GROK_BUILD, Some(_)) => grok_session_cwds_at(&root(".grok")),
+            (AgentId::GROK_BUILD, Some(_)) => {
+                let mut folders = cursor_workspace_folders(home);
+                folders.extend(grok_session_cwds_at(&root(".grok")));
+                folders
+            }
             _ => read_history(home),
         };
         paths.extend(discovered);

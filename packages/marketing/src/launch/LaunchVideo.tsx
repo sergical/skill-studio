@@ -70,7 +70,7 @@ export const LAUNCH_FRAMES = at(SCENE.hit) + 170;
 // --- The problem: too many skills -----------------------------------------------------
 
 /** The agents Skill Studio supports (`register_agents!` in crates/skill-studio-core). */
-const AGENTS: AgentId[] = ["claude-code", "codex", "cursor", "opencode", "pi", "grok-build"];
+const AGENTS: AgentId[] = ["claude-code", "codex", "opencode", "pi", "grok-build"];
 
 /** Close on one agent's folder: the first frame, and the poster. */
 const CAM_FOLDER: WallCam = { x: 930, y: 432, zoom: 1.4 };

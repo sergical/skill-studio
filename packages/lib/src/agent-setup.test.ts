@@ -14,9 +14,9 @@ const desktopConnect = readFileSync(
 );
 
 describe("agent setup", () => {
-  it("the Cursor link the docs show is the one the desktop app opens, or Add to Cursor installs a different server", () => {
+  it("the Grok Build link the docs show is the one the desktop app opens, or Add to Grok Build installs a different server", () => {
     const rustLink = /const CURSOR_INSTALL_LINK: &str =\s*"([^"]+)";/.exec(desktopConnect)?.[1];
-    expect(rustLink).toBe(agentSetup("cursor")?.installLink?.url);
+    expect(rustLink).toBe(agentSetup("grok-build")?.installLink?.url);
   });
 
   it("the server command the docs show is the argv the desktop app writes, or a docs reader and an app user get different servers", () => {

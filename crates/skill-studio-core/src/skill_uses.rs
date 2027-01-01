@@ -159,15 +159,12 @@ pub struct SkillInvocation {
     pub use_session: Option<String>,
 }
 
-fn deserialize_harness<'de, D: serde::Deserializer<'de>>(
+/// Reads a saved agent id by any spelling as the id it has now.
+pub fn deserialize_harness<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
     let raw = String::deserialize(deserializer)?;
-    Ok(if raw == "open-code" {
-        crate::identity::AgentId::OPEN_CODE.to_string()
-    } else {
-        raw
-    })
+    Ok(crate::identity::AgentId::current(&raw).to_owned())
 }
 
 /// Use counts by [`SkillTrigger`], over a rolling window.

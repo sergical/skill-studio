@@ -56,35 +56,6 @@ function secondaryText(row: HarnessDetection): string | null {
   }
 }
 
-interface FirstRunAgent {
-  name: string;
-  icon: string;
-  rows: HarnessDetection[];
-}
-
-/** People install one Grok Build. Its desktop app (`cursor`) and terminal app (`grok-build`) keep
- * their own IDs, because each reads its own folders; Settings can turn them on apart. */
-const GROK_BUILD_IDS = new Set(["cursor", "grok-build"]);
-
-function groupIntoAgents(rows: HarnessDetection[]): FirstRunAgent[] {
-  const agents = new Map<string, FirstRunAgent>();
-  for (const row of rows) {
-    const grok = GROK_BUILD_IDS.has(row.id);
-    const name = grok ? "Grok Build" : agentDisplayName(row.id);
-    const agent = agents.get(name);
-    if (agent) agent.rows.push(row);
-    else agents.set(name, { name, icon: grok ? "cursor" : row.id, rows: [row] });
-  }
-  return [...agents.values()];
-}
-
-/** The app that is furthest along speaks for the agent: used, then ready to run, then not on PATH. */
-function agentSecondaryText(agent: FirstRunAgent): string | null {
-  const texts = agent.rows.map(secondaryText);
-  if (texts.includes(null)) return null;
-  return texts.includes(NO_SESSIONS) ? NO_SESSIONS : texts[0];
-}
-
 function isCatalogAgent(id: string): id is AgentId {
   return HARNESS_CATALOG.some((row) => row.id === id);
 }
@@ -119,14 +90,8 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
     continue: onContinue,
   } = useFirstRunScreen(onComplete);
   const requirements = useRequirements();
-  const found =
-    rows != null ? groupIntoAgents(rows.filter((row) => row.state !== "not_found")) : null;
-  const missing =
-    rows != null
-      ? groupIntoAgents(rows.filter((row) => row.state === "not_found")).filter(
-          (agent) => !found?.some((other) => other.name === agent.name),
-        )
-      : null;
+  const found = rows != null ? rows.filter((row) => row.state !== "not_found") : null;
+  const missing = rows != null ? rows.filter((row) => row.state === "not_found") : null;
 
   return (
     <div className="flex h-full w-full">
@@ -168,24 +133,21 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
                   aria-label="Agents found on this Mac"
                   className="divide-y divide-border rounded-md border border-border"
                 >
-                  {found.map((agent) => {
-                    const secondary = agentSecondaryText(agent);
-                    const secondaryId = secondary != null ? `${agent.icon}-secondary` : undefined;
+                  {found.map((row) => {
+                    const secondary = secondaryText(row);
+                    const secondaryId = secondary != null ? `${row.id}-secondary` : undefined;
                     return (
-                      <li key={agent.name} className="flex min-h-10 items-center gap-3 pr-3.5">
+                      <li key={row.id} className="flex min-h-10 items-center gap-3 pr-3.5">
                         <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 self-stretch py-2 pl-3.5">
                           <Checkbox
-                            checked={agent.rows.every((row) => kept.has(row.id))}
-                            onCheckedChange={(checked) =>
-                              toggleRows(
-                                agent.rows.map((row) => row.id),
-                                checked === true,
-                              )
-                            }
+                            checked={kept.has(row.id)}
+                            onCheckedChange={(checked) => toggleRows([row.id], checked === true)}
                             aria-describedby={secondaryId}
                           />
-                          <AgentMark id={agent.icon} />
-                          <span className="min-w-0 truncate text-sm font-medium">{agent.name}</span>
+                          <AgentMark id={row.id} />
+                          <span className="min-w-0 truncate text-sm font-medium">
+                            {agentDisplayName(row.id)}
+                          </span>
                         </label>
                         {secondary != null && (
                           <span id={secondaryId} className="shrink-0 text-sm text-muted-foreground">
@@ -201,10 +163,10 @@ function FirstRunScreenBody({ onComplete }: FirstRunScreenProps) {
               {missing != null && missing.length > 0 && (
                 <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
                   <span>Not found:</span>
-                  {missing.map((agent) => (
-                    <span key={agent.name} className="inline-flex items-center gap-1.5">
-                      <AgentMark id={agent.icon} muted />
-                      {agent.name}
+                  {missing.map((row) => (
+                    <span key={row.id} className="inline-flex items-center gap-1.5">
+                      <AgentMark id={row.id} muted />
+                      {agentDisplayName(row.id)}
                     </span>
                   ))}
                 </p>

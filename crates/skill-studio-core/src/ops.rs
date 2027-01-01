@@ -1126,6 +1126,10 @@ fn scan_inventory(
     .filter_map(|id| rt.ports.catalog.get(&AgentId::from(id)))
     .map(|facts| (facts, settings.places(&facts.id)))
     .collect();
+    // The note about the app is for people who have Grok Build.
+    let grok_dir = rt.scope.global_root_path(Path::new(".grok"));
+    let has_grok = crate::harness_switch::grok_app_is_here(fs, &rt.scope)
+        || fs.symlink_metadata(&grok_dir).is_ok();
     for file in &settings.unread {
         completeness = Completeness::Partial;
         unread_roots.push(file.path.clone());
@@ -1161,6 +1165,12 @@ fn scan_inventory(
                     hidden.extend(by.map(|by| (index, !own, by)));
                 }
             }
+        }
+        if has_grok && crate::ops_agent_off::only_in_app(rt, &skill.deployments) {
+            let agent = AgentId::from(AgentId::GROK_BUILD);
+            skill
+                .exceptions
+                .push(crate::dto::SkillException::in_app(&agent));
         }
         for (index, is_reader, by) in hidden {
             let copy = &mut skill.deployments[index];

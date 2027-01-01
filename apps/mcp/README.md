@@ -281,9 +281,10 @@ copy refs or full IDs in `skills` (`update` takes names only).
   as the `handle` of `undo`, including on partial failure. For more than
   100 eligible copies, narrow the scope or use `remove` with selected refs.
 - `turn_off {skills, agent}` stops one agent loading each skill and keeps
-  it for the others. For a global skill, every agent but Cursor gets a line in
-  its own settings (`to` is `off/<agent>`). A global copy can also be split
-  or parked. The `changed` row names the agents that keep it in `kept_by`.
+  it for the others. For a global skill, the agent gets a line in its own
+  settings (`to` is `off/<agent>`). A copy in the agent's own folder can be
+  parked. The Grok Build app has no such setting: where it still loads the
+  skill, `warnings` says so. The `changed` row names the agents that keep it in `kept_by`.
 - To change a global skill in just one repo, pass its absolute folder as
   `project_path` to `turn_off` or `turn_on` with `agent: "claude-code"` or
   `agent: "opencode"`. Only the repo setting changes. If the agent reads

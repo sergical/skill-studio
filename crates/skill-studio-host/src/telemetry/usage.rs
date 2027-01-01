@@ -122,17 +122,18 @@ fn record_agents(internal: bool) {
 fn agents_in(home: &Path) -> impl Iterator<Item = AgentId> + '_ {
     builtin_adapters()
         .filter(|agent| {
-            [agent.config_relative_path(), agent.used_relative_path()]
+            let paths = [agent.config_relative_paths(), agent.used_relative_paths()];
+            paths
                 .into_iter()
                 .flatten()
                 .any(|path| agent_folder(home, path).exists())
-                || (agent.id().as_str() == AgentId::CURSOR && has_cursor_cli(home))
+                || (agent.id().as_str() == AgentId::GROK_BUILD && has_cursor_cli(home))
         })
         .map(HarnessAdapter::id)
 }
 
-/// Cursor's command-line tool, which people also use without the editor. The
-/// catalog lists only files of the editor.
+/// Grok Build's `cursor-agent`, which people also use without the app. The
+/// catalog lists only files of the app and of `grok`.
 fn has_cursor_cli(home: &Path) -> bool {
     let moved = |variable| {
         let folder = crate::opencode_db::agent_env_var(variable)?;
@@ -273,7 +274,7 @@ fn cli_caller(is_set: impl Fn(&str) -> bool, at_terminal: bool) -> &'static str 
         ("CLAUDECODE", "claude-code"),
         ("CODEX_THREAD_ID", "codex"),
         ("CODEX_SANDBOX", "codex"),
-        ("CURSOR_AGENT", "cursor"),
+        ("CURSOR_AGENT", "grok-build"),
         ("GEMINI_CLI", "gemini"),
         ("OPENCODE", "opencode"),
         ("PI_CODING_AGENT", "pi"),
@@ -296,10 +297,10 @@ fn mcp_agent(client_name: &str) -> &'static str {
         ("claude-code", "claude-code"),
         ("claude", "claude"),
         ("codex", "codex"),
-        ("cursor", "cursor"),
+        ("cursor", "grok-build"),
         ("gemini", "gemini"),
         ("opencode", "opencode"),
-        ("grok", "grok"),
+        ("grok", "grok-build"),
         ("visual studio code", "vscode"),
     ]
     .into_iter()

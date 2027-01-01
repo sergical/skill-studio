@@ -4,7 +4,7 @@
 //! `createSymlink`, and the mode choice in `add`:
 //!
 //! - The shared copy lives at `<scope>/.agents/skills/<name>`. Codex,
-//!   `OpenCode`, Cursor, and the `universal` pseudo id read it directly.
+//!   `OpenCode` and the `universal` pseudo id read it directly.
 //!   skills.sh installs also put pi and Grok Build here.
 //! - Claude Code (`.claude/skills`) has its own folder. Native Copy and
 //!   dotagents also use pi's own folder (`.pi/agent/skills` globally,
@@ -25,7 +25,7 @@
 //!
 //! [`SkillDestination::PerHarness`] (`Copy` only) is Skill Studio's own
 //! choice, not the CLI's: every chosen harness gets a real folder in its own
-//! skills folder, Codex, `OpenCode`, and Cursor included, and nothing is
+//! skills folder, Codex and `OpenCode` included, and nothing is
 //! written to the shared folder. A missing `.pi`/`.grok` project folder is
 //! created, not skipped, since the copy is the only place the skill lands.
 
@@ -124,6 +124,11 @@ pub(crate) fn requested_harnesses(harnesses: &[AgentId]) -> Vec<AgentId> {
     if harnesses.is_empty() {
         return vec![AgentId::from(UNIVERSAL_TARGET)];
     }
+    without_repeats(harnesses)
+}
+
+/// `harnesses` in first-seen order, each once.
+pub(crate) fn without_repeats(harnesses: &[AgentId]) -> Vec<AgentId> {
     let mut out: Vec<AgentId> = Vec::new();
     for harness in harnesses {
         if !out.contains(harness) {

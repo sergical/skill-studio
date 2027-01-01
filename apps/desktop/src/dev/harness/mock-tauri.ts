@@ -743,8 +743,8 @@ export function installMockTauri(
   function openSessionsAfter(change: "setting" | "folder", agent: AgentId): OpenSessions {
     if (agent === "pi") return { state: "command", command: "/reload" };
     if (agent === "codex" && change === "setting") return { state: "terminal_updated" };
-    const restarts = change === "setting" ? ["grok-build", "cursor"] : ["cursor"];
-    return { state: restarts.includes(agent) ? "restart" : "updated" };
+    if (agent !== "grok-build") return { state: "updated" };
+    return { state: change === "setting" ? "restart" : "terminal_updated" };
   }
 
   /** As the core's Undo: `agent` is the one agent whose skill the undo turned off or on. */
@@ -1446,7 +1446,7 @@ export function installMockTauri(
           return undefined;
         }
         case "get_mcp_connections":
-          return [...mcpConnections];
+          return { connected: [...mcpConnections], terminal_only: [], opens_app: ["grok-build"] };
         case "connect_mcp":
           mcpConnections.add(z.string().parse(payload.harness));
           return undefined;

@@ -35,7 +35,20 @@ impl<'de> Deserialize<'de> for AgentId {
     }
 }
 
+/// The key of Grok Build's `.cursor/skills` folder, and a spelling of its id
+/// in typed input and in saved data.
+pub const CURSOR_KEY: &str = "cursor";
+
 impl AgentId {
+    /// The id for a spelling that input or saved data can hold.
+    pub fn current(raw: &str) -> &str {
+        match raw {
+            "open-code" => Self::OPEN_CODE,
+            CURSOR_KEY => Self::GROK_BUILD,
+            _ => raw,
+        }
+    }
+
     /// Parses a kebab-case id. Rejects empty strings and characters outside
     /// `a-z`, `0-9`, and `-`.
     pub fn parse(raw: &str) -> Result<Self, CoreError> {
@@ -46,14 +59,7 @@ impl AgentId {
             && !raw.starts_with('-')
             && !raw.ends_with('-');
         if ok {
-            Ok(AgentId(
-                if raw == "open-code" {
-                    Self::OPEN_CODE
-                } else {
-                    raw
-                }
-                .to_string(),
-            ))
+            Ok(AgentId(Self::current(raw).to_string()))
         } else {
             Err(CoreError::new(
                 ErrorCode::InvalidRequest,
@@ -76,6 +82,9 @@ impl AgentId {
     /// must go through this, not [`Self::parse`], so `open-code` and
     /// `opencode` (the CLI binary name) never diverge again.
     pub fn parse_harness(raw: &str) -> Result<Self, CoreError> {
+        if raw.eq_ignore_ascii_case(CURSOR_KEY) {
+            return Ok(Self::from(CURSOR_KEY));
+        }
         let normalized = |byte: &u8| !matches!(byte, b'-' | b'_' | b' ');
         for row in crate::harness::BUILTIN_HARNESSES {
             let id = row.agent.cli_name();
@@ -100,14 +109,7 @@ impl fmt::Display for AgentId {
 
 impl From<&'static str> for AgentId {
     fn from(id: &'static str) -> Self {
-        AgentId(
-            if id == "open-code" {
-                Self::OPEN_CODE
-            } else {
-                id
-            }
-            .to_string(),
-        )
+        AgentId(Self::current(id).to_string())
     }
 }
 
@@ -181,6 +183,14 @@ impl AgentFolder {
         AgentFolder { agent, key }
     }
 
+    /// The folder that `key` names: a key is an agent's id, or that of one of
+    /// its other folders.
+    fn with_key(key: &str) -> Self {
+        let agent = AgentId(AgentId::current(key).to_string());
+        let key = (key == CURSOR_KEY).then_some(key);
+        AgentFolder::new(agent, key)
+    }
+
     /// The agent the folder belongs to.
     pub fn agent(&self) -> &AgentId {
         &self.agent
@@ -198,37 +208,12 @@ impl From<AgentId> for AgentFolder {
     }
 }
 
-impl Serialize for AgentFolder {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.key)
-    }
-}
-
-impl<'de> Deserialize<'de> for AgentFolder {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        AgentId::deserialize(deserializer).map(Self::from)
-    }
-}
-
-impl JsonSchema for AgentFolder {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        AgentId::schema_name()
-    }
-
-    fn schema_id() -> std::borrow::Cow<'static, str> {
-        AgentId::schema_id()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        AgentId::json_schema(generator)
-    }
-}
-
 /// What kind of root a path is.
 #[derive(
     Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
 )]
-#[serde(rename_all = "snake_case", tag = "kind", content = "harness")]
+#[serde(from = "RootKindWire", into = "RootKindWire")]
+#[schemars(with = "RootKindWire")]
 pub enum RootKind {
     /// A harness's own skills directory (`~/.claude/skills`).
     Harness(AgentFolder),
@@ -240,6 +225,59 @@ pub enum RootKind {
     Legacy(AgentId),
     /// A plugin cache the harness ships skills in.
     PluginCache(AgentId),
+}
+
+/// [`RootKind`] as JSON.
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+#[schemars(rename = "RootKind")]
+enum RootKindWire {
+    /// A harness's own skills directory (`~/.claude/skills`).
+    Harness {
+        #[schemars(with = "AgentId")]
+        harness: String,
+        /// The folder's key, when it is not the agent's main one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        folder: Option<String>,
+    },
+    /// The shared `.agents/skills` root.
+    Universal,
+    /// The `.agents/skills-parked` holding root (global only).
+    Parked,
+    /// A legacy directory a harness still reads (`OpenCode` `skill/`).
+    Legacy { harness: AgentId },
+    /// A plugin cache the harness ships skills in.
+    PluginCache { harness: AgentId },
+}
+
+impl From<RootKind> for RootKindWire {
+    fn from(kind: RootKind) -> Self {
+        match kind {
+            RootKind::Harness(AgentFolder { agent, key }) => Self::Harness {
+                folder: (key != agent.0).then_some(key),
+                harness: agent.0,
+            },
+            RootKind::Universal => Self::Universal,
+            RootKind::Parked => Self::Parked,
+            RootKind::Legacy(harness) => Self::Legacy { harness },
+            RootKind::PluginCache(harness) => Self::PluginCache { harness },
+        }
+    }
+}
+
+impl From<RootKindWire> for RootKind {
+    fn from(wire: RootKindWire) -> Self {
+        match wire {
+            // Saved data can hold the key in place of the agent.
+            RootKindWire::Harness { harness, folder } => {
+                Self::Harness(AgentFolder::with_key(folder.as_deref().unwrap_or(&harness)))
+            }
+            RootKindWire::Universal => Self::Universal,
+            RootKindWire::Parked => Self::Parked,
+            RootKindWire::Legacy { harness } => Self::Legacy(harness),
+            RootKindWire::PluginCache { harness } => Self::PluginCache(harness),
+        }
+    }
 }
 
 impl RootKind {

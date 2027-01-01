@@ -66,12 +66,11 @@ describe("split dialog model", () => {
       path: "/home/.codex/skills/find-bugs",
     });
 
-    expect(keepers("claude-code", shared)).toEqual(["opencode", "cursor", "grok-build"]);
+    expect(keepers("claude-code", shared)).toEqual(["opencode", "grok-build"]);
     expect(keepers("pi", shared)).toEqual([]);
-    expect(keepers("pi", shared, codexCopy)).toEqual(["codex", "cursor"]);
+    expect(keepers("pi", shared, codexCopy)).toEqual(["codex", "grok-build"]);
     // Off in its own settings, so OpenCode has not got the skill in any folder.
     expect(keepers("claude-code", { ...shared, disabled_readers: ["opencode"] })).toEqual([
-      "cursor",
       "grok-build",
     ]);
   });

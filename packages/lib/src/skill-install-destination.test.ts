@@ -14,7 +14,7 @@ import {
 } from "./skill-install-destination";
 import type { AgentId } from "./skill-types";
 
-const ALL: readonly AgentId[] = ["claude-code", "codex", "opencode", "pi", "cursor", "grok-build"];
+const ALL: readonly AgentId[] = ["claude-code", "codex", "opencode", "pi", "grok-build"];
 
 describe("Destination rows", () => {
   it("add skill: names the shared folder per scope, else the Universal row shows the wrong path", () => {
@@ -51,18 +51,11 @@ describe("Universal ticked: locked rows", () => {
     ALL.filter((id) => installHarnessLocked(id, claudeReadsShared, true));
 
   it("add skill: locks every harness that reads the shared folder, else an unticked box would hide nothing", () => {
-    expect(lockedAt(false)).toEqual(["codex", "opencode", "pi", "cursor", "grok-build"]);
+    expect(lockedAt(false)).toEqual(["codex", "opencode", "pi", "grok-build"]);
   });
 
   it("add skill: also locks Claude Code when its folder points at the shared folder, else the box promises a link it cannot make", () => {
-    expect(lockedAt(true)).toEqual([
-      "claude-code",
-      "codex",
-      "opencode",
-      "pi",
-      "cursor",
-      "grok-build",
-    ]);
+    expect(lockedAt(true)).toEqual(["claude-code", "codex", "opencode", "pi", "grok-build"]);
   });
 
   it("add skill: locks nothing once Universal is unticked, else a harness cannot get its own copy", () => {
@@ -77,13 +70,12 @@ describe("Universal ticked: ticks", () => {
     expect(chosenInstallHarnesses(ALL, null, false, true)).toEqual(ALL);
   });
 
-  it("add skill: keeps locked harnesses ticked after a pick, else Cursor drops out of the harness list", () => {
+  it("add skill: keeps locked harnesses ticked after a pick, else Grok Build drops out of the harness list", () => {
     expect(chosenInstallHarnesses(ALL, ["claude-code"], false, true)).toEqual([
       "claude-code",
       "codex",
       "opencode",
       "pi",
-      "cursor",
       "grok-build",
     ]);
   });
@@ -92,9 +84,7 @@ describe("Universal ticked: ticks", () => {
 describe("Universal unticked: ticks", () => {
   it("add skill: keeps the Claude Code tick and clears every harness that reads the shared folder, else a harness gets a copy the user never asked for", () => {
     expect(harnessesKeptWithoutUniversal(ALL)).toEqual(["claude-code"]);
-    expect(
-      harnessesKeptWithoutUniversal(["codex", "opencode", "pi", "cursor", "grok-build"]),
-    ).toEqual([]);
+    expect(harnessesKeptWithoutUniversal(["codex", "opencode", "pi", "grok-build"])).toEqual([]);
   });
 
   it("add skill: ticks only the picked harnesses, else a locked default leaks into the copy list", () => {
@@ -121,7 +111,7 @@ describe("Install request", () => {
     ).toEqual({
       method: "skills-sh",
       destination: "universal",
-      agents: ["claude-code", "codex", "opencode", "cursor"],
+      agents: ["claude-code", "codex", "opencode"],
       link_mode: "link",
     });
   });
@@ -143,7 +133,7 @@ describe("Install request", () => {
   });
 
   it("pack add: sends the agents the Add Skill sheet ticks by default, else a pack reaches other agents than one skill", () => {
-    const detected: AgentId[] = ["claude-code", "codex", "cursor"];
+    const detected: AgentId[] = ["claude-code", "codex", "grok-build"];
     const kept = ["opencode", "pi"];
     const sheet = installDestinationFields({
       chosen: chosenInstallHarnesses(offeredInstallHarnesses(kept), null, false, true),
@@ -152,11 +142,7 @@ describe("Install request", () => {
     }).agents;
     expect(defaultSharedInstallAgents(detected, kept)).toEqual(sheet);
     expect(defaultSharedInstallAgents(detected, kept)).toEqual(["opencode"]);
-    expect(defaultSharedInstallAgents(detected, undefined)).toEqual([
-      "claude-code",
-      "codex",
-      "cursor",
-    ]);
+    expect(defaultSharedInstallAgents(detected, undefined)).toEqual(["claude-code", "codex"]);
     expect(defaultSharedInstallAgents(["grok-build"], undefined)).toEqual([]);
   });
 });

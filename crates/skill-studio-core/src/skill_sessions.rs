@@ -292,7 +292,7 @@ fn skills_doc(harness: &str) -> Option<&'static str> {
     Some(match harness {
         AgentId::CLAUDE_CODE => "https://code.claude.com/docs/en/skills",
         AgentId::CODEX => "https://developers.openai.com/codex/skills",
-        AgentId::CURSOR => "https://cursor.com/docs/skills",
+        AgentId::GROK_BUILD => "https://docs.grok.com/build/agents-window/skills",
         AgentId::OPEN_CODE => "https://opencode.ai/docs/skills",
         AgentId::PI => "https://docs.pi.dev/latest/skills",
         _ => return None,

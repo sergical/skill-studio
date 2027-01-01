@@ -102,7 +102,6 @@ export type AgentId =
   | "codex"
   | "opencode"
   | "pi"
-  | "cursor"
   | "grok-build"
   | "cline"
   | "windsurf"
@@ -1818,6 +1817,12 @@ export interface SkillException {
    * The file could not be read, so a rule in it is not counted.
    */
   unread?: boolean;
+  /**
+   * It is about the agent's app, which still loads the skill: `file` turns
+   * it off in the terminal only. With no file, only the app reads the
+   * folder the skill is in.
+   */
+  app?: boolean;
 }
 /**
  * Fork provenance shown on a forked skill's detail header - see
@@ -4333,30 +4338,6 @@ export const HARNESS_CATALOG = [
   {
     verifiedVisibility: [
       {
-        revision: "2026.11.13",
-        exposure: "Native skill picker and description-based model routing",
-        savedListing: null,
-        sources: ["https://cursor.com/docs/skills"],
-      },
-    ],
-    mcpConnect: true,
-    id: "cursor",
-    label: "Cursor",
-    folder: {
-      global: "~/.cursor/skills",
-      project: ".cursor/skills",
-    },
-    readsSharedFolder: true,
-    readsFoldersOf: ["claude-code", "codex"],
-    hasSkillSetting: false,
-    supportsInstall: true,
-    linksIntoOwnFolder: false,
-    usageReader: true,
-    projectDiscovery: true,
-  },
-  {
-    verifiedVisibility: [
-      {
         revision: "2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8",
         exposure: "Template-specific skill listing and inspect output",
         savedListing: "chat_history.jsonl can contain the listing",
@@ -4364,6 +4345,12 @@ export const HARNESS_CATALOG = [
           "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/08-skills.md",
           "https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-pager/docs/user-guide/17-sessions.md",
         ],
+      },
+      {
+        revision: "2026.11.13",
+        exposure: "The app: native skill picker and description-based model routing",
+        savedListing: null,
+        sources: ["https://docs.grok.com/build/agents-window/skills"],
       },
     ],
     mcpConnect: true,
@@ -4374,7 +4361,7 @@ export const HARNESS_CATALOG = [
       project: ".grok/skills",
     },
     readsSharedFolder: true,
-    readsFoldersOf: ["claude-code", "cursor"],
+    readsFoldersOf: ["claude-code", "codex"],
     hasSkillSetting: true,
     supportsInstall: true,
     linksIntoOwnFolder: true,

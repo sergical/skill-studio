@@ -2807,7 +2807,7 @@ esac
                 gamma["manual"]
                     .as_array()
                     .unwrap()
-                    .contains(&json!("cursor")),
+                    .contains(&json!("grok-build")),
                 "{audit}"
             );
             assert!(

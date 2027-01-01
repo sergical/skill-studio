@@ -165,7 +165,11 @@ export function SkillLocationsCard({
                   />
                   {group.isGlobal && (
                     <>
-                      <SkillLocationExceptions exceptions={skill.exceptions ?? []} />
+                      <SkillLocationExceptions
+                        group={group}
+                        exceptions={skill.exceptions ?? []}
+                        onAction={actions.run}
+                      />
                       <HomeProjectSwitches
                         group={group}
                         groups={groups}

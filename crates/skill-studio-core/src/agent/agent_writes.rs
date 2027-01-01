@@ -24,7 +24,7 @@ use crate::identity::{
     AgentId, BackingRelationship, DeploymentId, EventId, RootKind, RootScope, SkillName,
 };
 use crate::ops::{self, MAX_BATCH_ITEMS};
-use crate::ops_agent_off::{is_link, off_by_project, turn_off_way, PendingLinks};
+use crate::ops_agent_off::{is_link, off_by_project, parks_own_copy, turn_off_way, PendingLinks};
 use crate::ops_agent_switch::{exception_notes, plugin_refusal, Switch, SwitchPlan};
 use crate::ops_invocation::InvocationRequest;
 use crate::ops_skill_links::{agent_loads_copy, plugin_is_off};
@@ -519,7 +519,8 @@ fn plan_turn_off(
     for copy in copies {
         // An agent with a setting for this copy uses it or says why not; it
         // never falls back to moving folders.
-        if let Some(switch) = Switch::find(rt, skill, copy, agent) {
+        let switch = Switch::find(rt, skill, copy, agent);
+        if let Some(switch) = switch.filter(|_| !parks_own_copy(rt, skill, agent)) {
             if settings
                 .add(rt, &switch)
                 .map_err(|refused| named(&refused.message))?
@@ -554,7 +555,7 @@ fn plan_turn_off(
         if let Some(refused) = refusal {
             return Err(named(&refused.reason));
         }
-        let to = match turn_off_way(agent, copy) {
+        let to = match turn_off_way(rt, skill, agent, copy) {
             TurnOffWay::Park => parked_label(copy),
             TurnOffWay::Setting | TurnOffWay::Split => format!("parked/{agent}"),
         };

@@ -1302,6 +1302,11 @@ pub struct SkillException {
     /// The file could not be read, so a rule in it is not counted.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unread: bool,
+    /// It is about the agent's app, which still loads the skill: `file` turns
+    /// it off in the terminal only. With no file, only the app reads the
+    /// folder the skill is in.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub app: bool,
 }
 
 impl SkillException {
@@ -1316,6 +1321,16 @@ impl SkillException {
             own_copy: false,
             file: None,
             unread: false,
+            app: false,
+        }
+    }
+
+    /// Only the app of `agent` loads the skill.
+    pub(crate) fn in_app(agent: &AgentId) -> Self {
+        Self {
+            on: Some(true),
+            app: true,
+            ..Self::of(agent)
         }
     }
 
@@ -1341,11 +1356,22 @@ impl SkillException {
 
     /// Whether the change holds nowhere, by a rule for everywhere.
     pub fn is_everywhere(&self) -> bool {
-        self.project.is_none() && !self.in_home && self.own_agents.is_empty() && !self.unread
+        self.project.is_none()
+            && !self.in_home
+            && self.own_agents.is_empty()
+            && !self.unread
+            && !self.app
     }
 
     /// The sentence about `skill`. `agent` is the agent's name for people.
     pub fn sentence(&self, skill: &str, agent: &str) -> String {
+        if self.app {
+            return if self.file.is_some() {
+                format!("Off in the terminal. The {agent} app has no setting for this and still loads {skill}.")
+            } else {
+                format!("{agent} loads {skill} in the app only.")
+            };
+        }
         let place = self.project.as_ref();
         let place = place
             .map(|project| format!(" in {}", project.display()))
@@ -1543,7 +1569,7 @@ pub struct InstallRequest {
     /// The harness set to install for, as the `skills` CLI's `--agent` list:
     /// harness ids plus the pseudo id `universal` for the shared
     /// `.agents/skills` folder alone. Empty means `universal` only. Codex,
-    /// `OpenCode`, Cursor, and `universal` read the shared folder; Claude
+    /// `OpenCode`, and `universal` read the shared folder; Claude
     /// Code, pi, and Grok Build get their own folder (see `link_mode`).
     #[serde(default)]
     pub harnesses: Vec<AgentId>,
@@ -1553,7 +1579,7 @@ pub struct InstallRequest {
     pub link_mode: InstallLinkMode,
     /// `Universal` is the `skills` CLI's pick above. `PerHarness` (`Copy`
     /// only) gives every chosen harness a real folder in its own skills
-    /// folder, Codex, `OpenCode`, and Cursor included, and writes no shared
+    /// folder, Codex and `OpenCode` included, and writes no shared
     /// copy; `link_mode` is ignored.
     #[serde(default)]
     pub destination: SkillDestination,

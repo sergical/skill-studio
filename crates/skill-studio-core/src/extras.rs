@@ -62,14 +62,7 @@ pub fn extras(rt: &Runtime, ctx: &OpContext, _: &ExtrasRequest) -> Result<Extras
         {
             ctx.checkpoint()?;
             let root = project.unwrap_or(home);
-            for harness in [
-                "claude-code",
-                "codex",
-                "opencode",
-                "cursor",
-                "pi",
-                "grok-build",
-            ] {
+            for harness in ["claude-code", "codex", "opencode", "pi", "grok-build"] {
                 let mut scan = Reader {
                     fs: &fs,
                     harness,
@@ -91,7 +84,6 @@ pub fn extras(rt: &Runtime, ctx: &OpContext, _: &ExtrasRequest) -> Result<Extras
                     "opencode" => root.join(".opencode"),
                     "pi" if project.is_none() => rt.scope.global_root_path(Path::new(".pi/agent")),
                     "pi" => root.join(".pi"),
-                    "cursor" => root.join(".cursor"),
                     _ if project.is_none() => rt.scope.global_root_path(Path::new(".grok")),
                     _ => root.join(".grok"),
                 };
@@ -121,14 +113,13 @@ pub fn extras(rt: &Runtime, ctx: &OpContext, _: &ExtrasRequest) -> Result<Extras
                             }
                         }
                     }
-                    "cursor" => {
-                        scan.config(&agent_dir.join("mcp.json"), "mcpServers", false);
-                        scan.config(&agent_dir.join("hooks.json"), "", true);
-                    }
                     "pi" => scan.config(&agent_dir.join("mcp.json"), "mcpServers", false),
                     _ => {
                         scan.config(&agent_dir.join("config.toml"), "mcp_servers", true);
                         scan.hook_dir(&agent_dir.join("hooks"));
+                        let app_dir = root.join(".cursor");
+                        scan.config(&app_dir.join("mcp.json"), "mcpServers", false);
+                        scan.config(&app_dir.join("hooks.json"), "", true);
                     }
                 }
                 let files: &[&str] = match harness {
@@ -141,9 +132,6 @@ pub fn extras(rt: &Runtime, ctx: &OpContext, _: &ExtrasRequest) -> Result<Extras
                     "grok-build" => &["AGENTS.md", "AGENT.md", "CLAUDE.md", "CLAUDE.local.md"],
                     _ => &["AGENTS.md"],
                 };
-                if harness == "cursor" && project.is_none() {
-                    continue;
-                }
                 for file in files {
                     scan.instruction(&if project.is_some() {
                         root.join(file)

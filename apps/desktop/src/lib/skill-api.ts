@@ -321,8 +321,17 @@ export function listServedSkills(url: string): Promise<ServedCatalog> {
   return callCommand("list_served_skills", { url });
 }
 
-/** Agent ids whose user-level config already declares the Skill Studio MCP server. */
-export async function getMcpConnections(): Promise<string[]> {
+/** Which agents have the Skill Studio MCP server, by agent id. */
+export interface McpConnectionsReport {
+  /** Those whose user-level config declares it. */
+  connected: string[];
+  /** Those of them where only the terminal command has it, not the app. */
+  terminal_only: string[];
+  /** Those that get it through an install dialog in their app, so they need no CLI on PATH. */
+  opens_app: string[];
+}
+
+export async function getMcpConnections(): Promise<McpConnectionsReport> {
   return callCommand("get_mcp_connections");
 }
 

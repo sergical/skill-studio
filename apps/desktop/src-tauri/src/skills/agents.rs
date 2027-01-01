@@ -35,7 +35,7 @@ pub struct SkillRoot {
 /// shared root: each first-class agent's own directory (from `AgentId`'s
 /// path methods, the single source of truth), `OpenCode`'s older singular
 /// `skill/` directory (kept as a fallback alongside `skills/`), and the
-/// shared `.agents/skills` root that Codex, `OpenCode`, pi, Cursor and Grok
+/// shared `.agents/skills` root that Codex, `OpenCode`, pi and Grok
 /// Build all read.
 pub fn skill_roots(home: &Path, project_paths: &[PathBuf]) -> Vec<SkillRoot> {
     let mut roots = Vec::new();

@@ -22,7 +22,7 @@ it("comparing two copies whose folders differ but whose SKILL.md matches says an
     content_hash: "aaa",
   };
   const right = {
-    ...deployment({ agent: "cursor", scope: "global", path: "/fixture/.cursor/skills/demo" }),
+    ...deployment({ agent: "Grok Build", scope: "global", path: "/fixture/.cursor/skills/demo" }),
     content_hash: "bbb",
   };
   render(

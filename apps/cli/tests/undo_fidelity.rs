@@ -492,3 +492,57 @@ fn cli_dotagents_remove_undo_refuses_a_changed_slot_when_forced_or_replaces_anot
         }
     }
 }
+
+/// Writes the home that Skill Studio 0.5.6 left in
+/// `fixtures/home-written-by-0.5.6.json`, with its paths moved to `home`.
+fn write_home_of_0_5_6(home: &Path) {
+    let plain = home.to_str().unwrap();
+    let encoded = plain.replace('/', "%2F");
+    let saved: Value = serde_json::from_str(
+        &include_str!("../../../fixtures/home-written-by-0.5.6.json")
+            .replace("{home}", plain)
+            .replace("{home_encoded}", &encoded),
+    )
+    .unwrap();
+    for (path, text) in saved["files"].as_object().unwrap() {
+        let path = home.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text.as_str().unwrap()).unwrap();
+    }
+    let sql: Vec<&str> = saved["events_sql"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line.as_str().unwrap())
+        .collect();
+    rusqlite::Connection::open(home.join(".skill-studio/history/events.sqlite3"))
+        .unwrap()
+        .execute_batch(&sql.join("\n"))
+        .unwrap();
+}
+
+/// Version 0.5.6 saved `cursor` as an agent in its history, its copy list and
+/// its parked folders. All of it is Grok Build's.
+#[test]
+fn a_home_of_0_5_6_that_names_cursor_reads_as_grok_build_and_its_changes_undo() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    write_home_of_0_5_6(home);
+
+    let scan = cli(home, &["scan"]).to_string();
+    assert!(!scan.contains(r#""harness":"cursor""#), "{scan}");
+    assert!(scan.contains(r#""harness":"grok-build""#), "{scan}");
+
+    cli(home, &["unpark", "solo"]);
+    assert!(home.join(".cursor/skills/solo/SKILL.md").is_file());
+    assert!(!home.join(".agents/skills-parked/cursor/solo").exists());
+
+    // The split gave `cursor`, `codex` and `grok-build` a copy each.
+    let split = "01MB976DRMKQNN8VMH3VJ145YG";
+    let undone = cli(home, &["restore", "--event-id", split]);
+    assert_eq!(undone["status"], "ok", "{undone}");
+    assert!(home.join(".agents/skills/team/SKILL.md").is_file());
+    for copy in [".cursor", ".codex", ".grok"] {
+        assert!(!home.join(copy).join("skills/team").exists(), "{copy}");
+    }
+}

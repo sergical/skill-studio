@@ -155,7 +155,7 @@ describe("another agent's folder", () => {
     });
 
     expect(skillReadByAgent(skill, "claude-code")).toBe("none");
-    expect(skillReadByAgent(skill, "cursor")).toBe("cross");
+    expect(skillReadByAgent(skill, "grok-build")).toBe("cross");
   });
 });
 
