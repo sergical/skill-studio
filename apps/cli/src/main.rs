@@ -398,7 +398,7 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: BatchTargets,
-        #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
+        #[arg(help = "Change only this repo. For a global skill: Claude Code or OpenCode.")]
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
@@ -422,7 +422,7 @@ enum Command {
         scope: ScopeArgs,
         #[command(flatten)]
         target: BatchTargets,
-        #[arg(help = "Change a global skill only in this repo (Claude Code or OpenCode).")]
+        #[arg(help = "Change only this repo. For a global skill: Claude Code or OpenCode.")]
         #[arg(long, value_parser = scope::project_folder())]
         project_path: Option<PathBuf>,
         /// Agent id, for example claude-code.
@@ -3314,8 +3314,8 @@ impl TargetKind<'_> {
         match self {
             TargetKind::InProject(agent, project) => {
                 let in_repo = copies_in_repo(rt, skill, agent, None, project);
-                if !in_repo.is_empty() {
-                    return in_repo;
+                if let Some(copies) = in_repo.ok().filter(|copies| !copies.is_empty()) {
+                    return copies;
                 }
                 copies_to_switch(rt, skill, agent, true)
                     .into_iter()
@@ -3399,7 +3399,7 @@ fn resolve_target(
     };
     if let TargetKind::InProject(agent, project) = kind {
         use skill_studio_core::ops_agent_off::{check_home_agent, copies_in_repo};
-        if copies_in_repo(rt, skill, agent, None, project).is_empty() {
+        if copies_in_repo(rt, skill, agent, None, project)?.is_empty() {
             check_home_agent(rt, agent)?;
         }
     }

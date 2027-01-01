@@ -141,25 +141,36 @@ pub(crate) fn copies_read<'a>(
 }
 
 /// The copies of `skill` in the repo at `project` when a request for that repo
-/// means those, as [`copies_read`] lists them. Empty when `agent` also reads a
-/// global copy, which a repo setting can turn off too
-/// ([`Switch::for_home_skill`]), or reads no copy there.
+/// means those. Empty when it means a global copy, which a repo setting can turn
+/// off too ([`Switch::for_home_skill`]): `agent` reads one and `only` names no
+/// other, or the repo's copy is a link to it. Fails when `agent` reads neither.
 pub fn copies_in_repo<'a>(
     rt: &Runtime,
     skill: &'a InstalledSkillDto,
     agent: &AgentId,
     only: Option<&crate::identity::DeploymentId>,
     project: &Path,
-) -> Vec<&'a DeploymentDto> {
-    let mut copies = copies_read(rt, skill, agent, only);
-    if copies
-        .iter()
-        .any(|copy| copy.root.scope == RootScope::Global && copy.plugin.is_none())
-    {
-        return Vec::new();
+) -> Result<Vec<&'a DeploymentDto>, CoreError> {
+    let mut global = copies_read(rt, skill, agent, None);
+    global.retain(|copy| copy.root.scope == RootScope::Global && copy.plugin.is_none());
+    if only.is_none() && !global.is_empty() {
+        return Ok(Vec::new());
     }
-    copies.retain(|copy| is_in_repo(rt, copy, project));
-    copies
+    let mut copies = copies_read(rt, skill, agent, only);
+    copies.retain(|copy| {
+        is_in_repo(rt, copy, project) && !global.iter().any(|g| files_of(g) == files_of(copy))
+    });
+    let unread = || {
+        let mut named = skill
+            .deployments
+            .iter()
+            .filter(|copy| only.is_none_or(|id| *id == copy.id));
+        named.any(|copy| is_in_repo(rt, copy, project))
+    };
+    if copies.is_empty() && global.is_empty() && unread() {
+        return Err(does_not_read(rt, agent));
+    }
+    Ok(copies)
 }
 
 /// Whether `copy` belongs to the repo at `project`, a path as typed or with
@@ -485,13 +496,10 @@ fn switch_in(
         return Err(CoreError::new(ErrorCode::Unsupported, why));
     }
     let only = Some(&req.deployment_id);
-    let global_in_repo = req
-        .project_path
-        .as_ref()
-        .filter(|project| copies_in_repo(rt, skill, &req.agent, only, project).is_empty());
-    if let Some(project) = global_in_repo {
-        return Switch::for_home_skill(rt, skill, Some(&req.deployment_id), &req.agent, project)
-            .map(Some);
+    if let Some(project) = &req.project_path {
+        if copies_in_repo(rt, skill, &req.agent, only, project)?.is_empty() {
+            return Switch::for_home_skill(rt, skill, only, &req.agent, project).map(Some);
+        }
     }
     let copy = skill.deployments.iter().find(|d| d.id == req.deployment_id);
     if let Some(copy) = copy {

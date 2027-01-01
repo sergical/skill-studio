@@ -1264,7 +1264,7 @@ fn turn(
                 return Ok(None);
             };
             let skill = skill_in(&targets.inventory, name)?;
-            let in_repo = copies_in_repo(rt, skill, &agent, only.as_ref(), project);
+            let in_repo = copies_in_repo(rt, skill, &agent, only.as_ref(), project)?;
             Ok(in_repo.is_empty().then_some(project))
         })
         .collect::<Result<Vec<_>, CoreError>>()?;
