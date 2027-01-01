@@ -57,7 +57,7 @@ def budget_example(home, cli):
         (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {'d' * 240}\n---\n")
     samples = {}
     for percent in (1, 2):
-        raw = subprocess.check_output([cli, "listing", "--home", home, "--claude-context", "1000000",
+        raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--claude-context", "1000000",
                                        "--claude-fraction", str(percent / 100), "--json"],
                                       env=answer_contracts.environment(home), cwd=home)
         listing = next(r for r in json.loads(raw)["data"]["listings"] if r["harness"] == "claude-code")
@@ -108,27 +108,25 @@ def record(revision):
         # Start the MCP recording with the same skills as the CLI recording.
         subprocess.run([cli, "unpark", "release-notes", "deploy-preview", "--home", home],
                        env=env, cwd=home, check=True, capture_output=True)
-        calls = [("usage", "library", {"days": 30, "fields": ["name", "uses"]}),
+        calls = [("usage", "skills", {"fields": ["name", "uses"]}),
                  ("park", "park", {"skills": ["release-notes"]}),
                  ("unpark", "unpark", {"skills": ["release-notes"]}),
-                 ("listing", "listing", {}),
-                 ("diagnose", "diagnose", {"skills": ["motion"]}),
+                 ("listing", "skill_lists", {"agent": "claude-code"}),
+                 ("diagnose", "skill", {"name": "motion"}),
                  ("fix", "fix", {"skills": ["motion"]}),
-                 ("recheck", "diagnose", {"skills": ["motion"]})]
+                 ("recheck", "skill", {"name": "motion"})]
         for key, tool, arguments in calls:
-            raw = answer_contracts.mcp_call(BIN / "skill-studio-mcp", home, tool, arguments)
-            envelope = answer_contracts.payload(raw, "mcp")
-            # park and unpark answer in schema 2: the fields sit at the top, beside _meta.
-            data = envelope["data"] if "data" in envelope else {
-                k: v for k, v in envelope.items() if k not in ("_meta", "untrusted")}
+            result = answer_contracts.mcp_call(BIN / "skill-studio-mcp", home, tool, arguments)
+            if result.get("isError"):
+                raise RuntimeError(f"{tool} {arguments}: {json.dumps(result)[:800]}")
             # Save the fields the cards show. Paths are made relative to the example home.
-            if key == "listing":
-                listing = next(row for row in data["listings"] if row["harness"] == "claude-code")
-                report["listing_states"] = dict(Counter(e["state"] for e in listing["entries"]))
-                data = {k: listing[k] for k in ("harness", "evidence", "budget", "budget_unit", "full_size")}
-            elif key in ("diagnose", "recheck"):
-                data = {"issues": [row["kind"] for row in data["issues"]]}
+            data = {k: v for k, v in result["structuredContent"].items() if k not in ("_meta", "untrusted")}
+            if key in ("diagnose", "recheck"):
+                data = {"problems": [problem["code"] for problem in data.get("problems", [])]}
             report["mcp"][key] = {"tool": tool, "arguments": arguments, "data": data}
+        raw = subprocess.check_output([cli, "listing", "--home", home, "--limit", "10000", "--json"], env=env, cwd=home)
+        listing = next(row for row in json.loads(raw)["data"]["listings"] if row["harness"] == "claude-code")
+        report["listing_states"] = dict(Counter(entry["state"] for entry in listing["entries"]))
         # Readers see the fixture path as ~, regardless of the temporary directory.
         report["budget"] = budget_example(Path(temp) / "budget-home", cli)
         public = json.dumps(report, ensure_ascii=False, indent=2).replace(str(home), "~").replace(quote(str(home), safe=""), "~")

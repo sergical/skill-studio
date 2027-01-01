@@ -18,8 +18,8 @@ use skill_studio_core::agent::skill_detail::{
 };
 use skill_studio_core::agent::skill_facts::{AgentReadInputs, DueReview, SkillStatus};
 use skill_studio_core::agent::skills_list::{
-    build_skills_list, configured_mismatches, conflicting_copies, SkillsAnswer, SkillsRequest,
-    SkillsSort,
+    build_skills_list, configured_mismatches, conflicting_copies, SkillsAnswer, SkillsCountBy,
+    SkillsRequest, SkillsSort,
 };
 use skill_studio_core::agent::usage::{UsageAnswer, UsageBy, UsageRequest, UsageWindow};
 use skill_studio_core::agent::usage_compare::{build_usage_compare, CompareEvidence};
@@ -351,12 +351,14 @@ pub fn skills_answer(
             || request.mode.is_some()
             || request.unused.is_some()
             || request.source.is_some()
+            || request.r#where.is_some()
+            || request.count_by == Some(SkillsCountBy::Source)
             || request.status.is_some()
             || request.sort == Some(SkillsSort::Uses)
         {
             return Err(CoreError::new(
                 ErrorCode::InvalidRequest,
-                "Use mismatches or conflicts without list filters or sorting by uses.",
+                "Use mismatches or conflicts without list filters, counts by source or sorting by uses.",
             ));
         }
         if let Some(skills) = &request.conflicts {
@@ -380,10 +382,14 @@ pub fn skills_answer(
             skill_studio_core::answers::invocation_mismatches(&report),
         ));
     }
-    if request.count_by.is_some() && request.status != Some(SkillStatus::ModeMismatch) {
+    if matches!(
+        request.count_by,
+        Some(SkillsCountBy::Manual | SkillsCountBy::Auto)
+    ) && request.status != Some(SkillStatus::ModeMismatch)
+    {
         return Err(CoreError::new(
             ErrorCode::InvalidRequest,
-            "Use count_by with mismatches: true or status: mode_mismatch.",
+            "Count by manual or auto with mismatches: true or status: mode_mismatch.",
         ));
     }
     let data = gather_agent_read_data(

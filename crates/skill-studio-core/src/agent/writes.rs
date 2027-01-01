@@ -548,6 +548,23 @@ fn remove_target<'a>(
     }
 }
 
+/// Whether parking `copy` takes only a duplicate away, by the rule of the
+/// `duplicate` call in `overview`.
+fn is_spare_copy(
+    rt: &Runtime,
+    ctx: &OpContext,
+    inventory: &Inventory,
+    skill: &InstalledSkillDto,
+    copy: &DeploymentDto,
+) -> bool {
+    use crate::agent::skill_facts::{extra_copy_blockers, is_needed_by_a_skill};
+    inventory.completeness == crate::dto::Completeness::Complete
+        && extra_copy_blockers(skill, &[copy], &rt.ports.catalog).is_empty()
+        && crate::ops_skill_links::skill_links_by_name(rt, ctx, inventory).is_ok_and(|found| {
+            found.unreadable.is_empty() && !is_needed_by_a_skill(&found.links, &skill.name.0)
+        })
+}
+
 /// Removes only explicitly selected shared copies. Validate every target
 /// before starting any group of installer calls.
 pub fn remove(
@@ -580,7 +597,18 @@ pub fn remove(
         for input in &req.skills {
             let input = input.trim();
             let (skill, copy) = remove_target(inventory, &projects, input, req.r#where.as_deref())?;
-            crate::ops_remove::check_removable(copy)?;
+            crate::ops_remove::check_removable(copy).map_err(|refused| {
+                // Names narrowed the scan, so a skill that needs this one may
+                // be missing from it.
+                if req.r#where.is_none() && is_spare_copy(rt, ctx, inventory, skill, copy) {
+                    refused.with_fix(crate::error::FixCall::new(
+                        "park",
+                        serde_json::json!({ "skills": [crate::agent::copy_ref::copy_ref(&copy.id)] }),
+                    ))
+                } else {
+                    refused
+                }
+            })?;
             if targets.contains(&copy.id) {
                 return Err(CoreError::new(
                     ErrorCode::InvalidRequest,
