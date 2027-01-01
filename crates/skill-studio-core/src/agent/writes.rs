@@ -572,12 +572,7 @@ fn remove_target<'a>(
             .iter()
             .find(|skill| skill.name.0 == input)
             .ok_or_else(|| missing(input))?;
-        let copies: Vec<_> = skill
-            .deployments
-            .iter()
-            .filter(|copy| copy.removable())
-            .collect();
-        match copies.as_slice() {
+        match skill.remove_candidates().as_slice() {
             [copy] => Ok((skill, copy)),
             [] => Err(CoreError::new(
                 ErrorCode::InvalidRequest,
@@ -725,7 +720,7 @@ pub fn remove_pack(
         let mut changes = Vec::new();
         let mut skipped: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for step in steps {
-            let place = projects.scope_label(&step.scope);
+            let place = projects.root_label(&step.root());
             if let PackStepState::Skipped { reason } = step.state {
                 skipped
                     .entry(format!("{place}: {reason}"))

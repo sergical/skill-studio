@@ -18,8 +18,8 @@ use crate::dto::{
 };
 use crate::error::{CoreError, ErrorCode, ErrorEntry};
 use crate::identity::{
-    AgentId, DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootScope, SkillDestination,
-    SkillName,
+    AgentId, DeploymentId, EventId, LifecycleOwnerKind, RootKind, RootRef, RootScope,
+    SkillDestination, SkillName,
 };
 use crate::install_targets::UNIVERSAL_TARGET;
 use crate::ops::{OpStatus, Operation, Outcome};
@@ -212,6 +212,19 @@ pub struct PackStep {
     /// The change that a failed update wrote before it failed.
     #[serde(skip)]
     pub failed_after: Option<EventId>,
+}
+
+impl PackStep {
+    /// The skills folder that holds the copy this step changes.
+    pub(crate) fn root(&self) -> RootRef {
+        RootRef {
+            scope: self.scope.clone(),
+            kind: match &self.agent {
+                Some(agent) => RootKind::Harness(agent.clone()),
+                None => RootKind::Universal,
+            },
+        }
+    }
 }
 
 /// Result of `pack_add`, `pack_update`, and `pack_remove`.

@@ -11,11 +11,10 @@ use crate::agent::agent_answer::AnswerDetail;
 use crate::agent::where_label::ProjectNames;
 use crate::agent::writes::{Change, Failed, SkippedSkills, WriteAnswer};
 use crate::error::CoreError;
-use crate::identity::{RootKind, RootRef, RootScope};
+use crate::identity::RootScope;
 use crate::ops::Outcome;
 use crate::pack_action::{
-    pack_update_bounded, PackStep, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE,
-    FORK_UP_TO_DATE,
+    pack_update_bounded, PackStepState, PackUpdateRequest, ALREADY_UP_TO_DATE, FORK_UP_TO_DATE,
 };
 use crate::ports::{OpContext, Runtime};
 
@@ -86,14 +85,6 @@ pub fn update(
         })
         .collect();
     let names = ProjectNames::for_paths(&projects);
-    let place = |step: &PackStep| {
-        let kind = match &step.agent {
-            Some(agent) => RootKind::Harness(agent.clone()),
-            None => RootKind::Universal,
-        };
-        let scope = step.scope.clone();
-        names.root_label(&RootRef { scope, kind })
-    };
     let mut answer = WriteAnswer {
         dry_run: req.dry_run,
         did_change: report.changed(),
@@ -108,7 +99,7 @@ pub fn update(
     let mut up_to_date = report.up_to_date;
     let mut skipped: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for step in &report.steps {
-        let place = place(step);
+        let place = names.root_label(&step.root());
         let event = match &step.state {
             PackStepState::Done { event_id } => Some(event_id),
             _ => step.unchanged_by.as_ref().or(step.failed_after.as_ref()),
