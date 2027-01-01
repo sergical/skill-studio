@@ -361,6 +361,28 @@ impl<'a> SettingsEntries<'a> {
         edits.added.iter().try_for_each(|entry| self.put(entry))
     }
 
+    /// Takes out Claude Code's or `OpenCode`'s object of choices when it is
+    /// empty, and the one around it when that held nothing else.
+    pub(crate) fn drop_empty_choices(&mut self) {
+        fn drop_empty(within: &mut Map<String, Value>, path: &[&str]) {
+            let Some((key, rest)) = path.split_first() else {
+                return;
+            };
+            if let Some(Value::Object(inner)) = within.get_mut(*key) {
+                drop_empty(inner, rest);
+                if inner.is_empty() {
+                    within.shift_remove(*key);
+                }
+            }
+        }
+        if self.agent == AgentId::PI {
+            return;
+        }
+        if let Settings::Json(root) = &mut self.settings {
+            drop_empty(root, choices_path(self.agent));
+        }
+    }
+
     /// Adds `entry` after the others.
     pub(crate) fn put(&mut self, entry: &Entry) -> Result<(), &'static str> {
         match (&mut self.settings, entry) {
