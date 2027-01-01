@@ -38,7 +38,7 @@ claude mcp add --scope user --transport stdio skill-studio -- npx -y skill-studi
 # Codex
 codex mcp add skill-studio -- npx -y skill-studio@latest mcp
 
-# OpenCode
+# OpenCode. OpenCode 1 has no --global: leave it out and run the rest in your home folder
 opencode mcp add --global skill-studio -- npx -y skill-studio@latest mcp
 
 # pi

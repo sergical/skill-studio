@@ -193,7 +193,7 @@ function McpCell({
   const name = agentDisplayName(row.id);
   const added = connected?.has(row.id) ?? false;
   const inTerminalOnly = terminalOnly.has(row.id);
-  const command = agentSetup(row.id)?.command;
+  const setup = agentSetup(row.id);
   const done = added && !inTerminalOnly;
   const waitingForApp = opensApp.has(row.id) && !done && attempted.has(row.id) && !error;
 
@@ -206,8 +206,13 @@ function McpCell({
         </span>
       )}
       {waitingForApp && <span className="text-small text-text-tertiary">Confirm in app</span>}
-      {offPath && command ? (
-        <CopyTextButton text={command} label="Copy command" />
+      {offPath && setup?.command ? (
+        <>
+          <CopyTextButton text={setup.command} label="Copy command" />
+          {setup.commandNote && (
+            <span className="text-small text-text-tertiary">{setup.commandNote}</span>
+          )}
+        </>
       ) : (
         <Button
           variant={done ? "ghost" : "outline"}
