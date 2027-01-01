@@ -2308,6 +2308,7 @@ fn exercise(flow: &str, surface: Surface) {
                     &[("PATH".into(), "/usr/bin:/bin".into())],
                 );
                 assert_eq!(all["updates"][0]["name"], "example", "{all}");
+                assert_ne!(all["partial"], true, "{all}");
                 skill_update(&result, "gamma");
                 let (currency, installed, latest) = skill_update(&result, "example");
                 assert_eq!(currency, "update_available", "{result}");
