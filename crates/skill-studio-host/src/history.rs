@@ -1422,6 +1422,10 @@ impl HistoryStore for SqliteHistoryStore {
             .map_err(|error| CoreError::io(&self.backups_root, std::io::Error::other(error)))?;
         let writer = root.writer();
         create_backup_folder(writer, &dir).map_err(|error| CoreError::io(&dir, error))?;
+        // A copy keeps its file's own mode, and the original can be readable to
+        // all behind a private folder. Agent configs can hold tokens.
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            .map_err(|error| CoreError::io(&dir, error))?;
 
         // Every path gets a core `BackupEntry`, present or not: `fingerprint`
         // is `None` exactly when the original was absent at backup time,

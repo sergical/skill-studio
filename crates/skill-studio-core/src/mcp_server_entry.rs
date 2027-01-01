@@ -141,6 +141,13 @@ fn outdated_part(now: &[&str]) -> Result<Option<(usize, &'static [&'static str])
         let mcp_next = now.get(at + 1) == Some(&"mcp");
         let package = *part == SERVER || part.starts_with("skill-studio@");
         if runner && package && mcp_next {
+            // After `--package`, this part names a program in that package.
+            if now[..at]
+                .iter()
+                .any(|option| *option == "-p" || option.starts_with("--package"))
+            {
+                return Err("its entry names the package in a `--package` option");
+            }
             return Ok(Some((at, &[PACKAGE])));
         }
         if named(part, SERVER) && mcp_next {
