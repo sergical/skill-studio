@@ -652,7 +652,7 @@ def write_pi(home: Path, sessions: list[Session], clock: Clock, rng: random.Rand
 
 
 # ----------------------------------------------------------------------------
-# Cursor: ~/.cursor/projects/<name>/agent-transcripts/<session>/<session>.jsonl
+# The Grok Build app: ~/.cursor/projects/<name>/agent-transcripts/<session>/<session>.jsonl
 # Records have no timestamps; the use time is the file's modified time.
 # ----------------------------------------------------------------------------
 

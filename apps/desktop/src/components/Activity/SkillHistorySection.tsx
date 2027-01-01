@@ -103,14 +103,15 @@ function iconForKind(kind: string, className: string) {
 
 /** What a restore's confirm dialog names as "what will be put back" - the inverse of the event's own kind. */
 function restoreDescription(event: SkillEvent): string {
-  const skillPart = event.skill ? `${event.skill}` : (event.harness ?? "this item");
+  const agent = event.harness ? agentDisplayName(event.harness) : null;
+  const skillPart = event.skill ? `${event.skill}` : (agent ?? "this item");
   if (event.kind === "install" && event.method === "unfork")
     return `Restore the editable fork of ${skillPart}`;
   switch (event.kind) {
     case "unlink_harness":
-      return `Restore ${skillPart}'s link for ${event.harness ?? "its agent"}`;
+      return `Restore ${skillPart}'s link for ${agent ?? "its agent"}`;
     case "explode_shared_dir":
-      return `Restore ${event.harness ?? "the agent"}'s whole-folder link`;
+      return `Restore ${agent ?? "the agent"}'s whole-folder link`;
     case "distribute_from_shared":
       return `Move ${skillPart} back into the Universal folder and remove the per-agent copies`;
     case "make_independent_copy":

@@ -30,7 +30,7 @@ const CASES: { name: string; list?: "Parked" | "Plugins"; why: string }[] = [
   { name: "api-client-codegen", why: "copies differ" },
   { name: "incident-postmortem", why: "long description" },
   { name: "worktree-cleanup", why: "no description" },
-  { name: "dependency-upgrade-plan", why: "six agents" },
+  { name: "dependency-upgrade-plan", why: "every agent" },
   { name: "sql-explain", why: "off for one agent" },
 ];
 

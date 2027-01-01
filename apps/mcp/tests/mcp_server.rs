@@ -1232,7 +1232,7 @@ async fn schema_2_turn_off_turn_on_and_set_mode_answer_exactly_and_undo() {
     .await;
     assert_eq!(
         denied["unchanged"],
-        serde_json::json!([{"skill": "hidden", "why": "already off for opencode"}]),
+        serde_json::json!([{"skill": "hidden", "why": "already off for OpenCode"}]),
         "{denied}"
     );
     assert!(hidden.is_file());

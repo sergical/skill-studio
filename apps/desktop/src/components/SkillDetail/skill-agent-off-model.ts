@@ -4,13 +4,7 @@
 // confirm text, and what the dialog shows once the backend check answers.
 // ============================================================================
 
-import {
-  HARNESS_CATALOG,
-  agentDisplayName,
-  basename,
-  deploymentDisplayName,
-  homeRelativePath,
-} from "@skill-studio/lib";
+import { HARNESS_CATALOG, agentDisplayName, basename, homeRelativePath } from "@skill-studio/lib";
 import type {
   AgentOffCheck,
   AgentOffOutcome,
@@ -293,7 +287,7 @@ export function parkedCopyToast(
   open_sessions: OpenSessions | null | undefined,
 ): Omit<Toast, "id"> | null {
   if (!open_sessions) return null;
-  const agentLabel = deploymentDisplayName(copy.agent);
+  const agentLabel = copy.agent;
   const sessions = openSessionsText(open_sessions, agentLabel, "Off");
   return switchedToast(
     `Parked the ${agentLabel} copy of ${skillName}`,

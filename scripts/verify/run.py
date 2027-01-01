@@ -191,7 +191,7 @@ IGNORE
                 assert actual == contents, f'{name} was not restored exactly'
         log.append('Symlinked shim retained argv[0]; skill ownership restored; lock and ignore files restored exactly.')
 
-    scenario('libraries-cli-mcp', 'Find fixture skills for all six agents and the shared library through real CLI and MCP processes.', libraries)
+    scenario('libraries-cli-mcp', 'Find fixture skills for every agent and the shared library through real CLI and MCP processes.', libraries)
     scenario('split-undo-undo', '#345 → #365: keep both copies and script modes when undoing a split restore.', roundtrip)
     scenario('park-shim-restore', '#401 → #414: run shims by name and restore skill ownership and installer state on Turn on.', park)
 

@@ -41,7 +41,7 @@ struct FakeSkillsCli {
     nothing_new: AtomicBool,
     /// `remove` leaves this skill and still exits 0, as the real CLI does.
     keep_on_remove: Mutex<Option<&'static str>>,
-    /// `remove` deletes only the Cursor copies, then the app dies.
+    /// `remove` deletes only the `.cursor/skills` copies, then the app dies.
     die_in_remove: AtomicBool,
     /// When set, `add` exits 1 and prints this skills diagnostic code.
     fail_auth: Mutex<Option<&'static str>>,

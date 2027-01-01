@@ -568,7 +568,7 @@ fn unrecorded_first_class_per_harness_folders_remain_manual_despite_universal_lo
         ("Codex", ".codex/skills"),
         ("OpenCode", ".config/opencode/skills"),
         ("pi", ".pi/agent/skills"),
-        ("Cursor", ".cursor/skills"),
+        ("Grok Build app", ".cursor/skills"),
         ("Grok Build", ".grok/skills"),
     ];
     let skill_dirs: Vec<(&str, PathBuf)> = harness_roots

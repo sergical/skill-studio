@@ -6,7 +6,7 @@ description: Manage the agent skills on this computer with the Skill Studio tool
 # Skill Studio
 
 Skill Studio finds the skills of every agent on this computer (Claude Code,
-Codex, Cursor and others) and changes them with one Undo per call.
+Codex, Grok Build and others) and changes them with one Undo per call.
 
 ## Jobs
 

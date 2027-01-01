@@ -31,6 +31,8 @@ export interface AgentSetup {
   name: string;
   /** Adds the server at user scope through the agent's own CLI. */
   command?: string;
+  /** Set when `command` does not reach the agent's app, which has its own way in. */
+  commandOnlyInTerminal?: boolean;
   /** Removes the user-scope entry, for an agent whose add refuses a name it already has. */
   remove?: string;
   /** A link the agent's app opens to show its own install dialog. */
@@ -101,6 +103,7 @@ export const AGENT_SETUPS: readonly AgentSetup[] = [
     id: "grok-build",
     name: "Grok Build",
     command: addCommand("grok mcp add"),
+    commandOnlyInTerminal: true,
     remove: `grok mcp remove ${MCP_SERVER_NAME}`,
     // The app's link writes ~/.cursor/mcp.json, which the app and the terminal both read.
     installLink: {
@@ -150,8 +153,13 @@ export const AGENT_SETUP_PROMPT = [
   "Set up Skill Studio for me. Skill Studio finds broken, duplicate and unused agent skills on this Mac and fixes or parks them, with undo. It runs as an MCP server and a CLI.",
   "",
   `1. Add the Skill Studio MCP server to yourself at user scope. The server name is "${MCP_SERVER_NAME}" and the stdio command is \`${MCP_SERVER_COMMAND_LINE}\`. Run the line for the agent you are. If you already have a server with that name, do not run it: it would drop settings such as env and timeouts. Change only the entry's command and arguments instead.`,
-  ...AGENT_SETUPS.filter((setup) => setup.command).map(
-    (setup) => `   - ${setup.name}: ${setup.command}`,
+  ...AGENT_SETUPS.filter((setup) => setup.command).flatMap((setup) =>
+    setup.commandOnlyInTerminal
+      ? [
+          `   - ${setup.name} in the terminal: ${setup.command}`,
+          `   - ${setup.name} in its app: do not run that command, the app does not read it. Add the server under \`mcpServers\` in \`${setup.configFile?.path}\`.`,
+        ]
+      : [`   - ${setup.name}: ${setup.command}`],
   ),
   `   For any other agent, follow ${MCP_DOCS_MARKDOWN_URL}.`,
   `2. Check my skills now, without changing anything: run \`${CLI_COMMAND_PREFIX} diagnose\` and give me a short list of the problems it found. It exits with code 1 when it finds problems; that is not a failure.`,

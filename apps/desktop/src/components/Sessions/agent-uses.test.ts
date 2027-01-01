@@ -3,10 +3,10 @@ import { PERSONAS } from "../../dev/harness/personas";
 import { agentUses } from "./agent-uses";
 
 it("counts an agent's own uses from history, and says nothing about uses without history", () => {
-  const spread = PERSONAS["all-six-spread"].build();
+  const spread = PERSONAS["every-agent-spread"].build();
   const total = (harness: string) =>
     agentUses(spread, harness)?.reduce((sum, row) => sum + row.uses, 0);
-  for (const harness of PERSONAS["all-six-spread"].agents)
+  for (const harness of PERSONAS["every-agent-spread"].agents)
     expect(total(harness)).toBe(
       spread.invocations.reduce((sum, s) => sum + (s.by_harness_30_days[harness] ?? 0), 0),
     );

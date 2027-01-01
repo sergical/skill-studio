@@ -37,7 +37,7 @@ The home folder holds:
   `~/.agents/skills`).
 - 106 sessions from five harnesses, each in that harness's real log format:
   Claude Code JSONL, Codex rollout JSONL, the OpenCode SQLite database, pi
-  session JSONL and Cursor transcripts.
+  session JSONL and the Grok Build app transcripts.
 
 The logs hold traps that a careful reader must not count as uses:
 
@@ -83,9 +83,9 @@ same home folder. The overlay is the same for both tasks:
   `acme-labs/review-skills` was updated yesterday, so its library copies have
   a new section.
 - Six real copies of skills in single-agent folders (Codex, OpenCode,
-  Cursor), made before the update. Four of them are copies of pack skills that
-  do not have the new version. One copy is current. One copy is of a skill
-  outside the pack. Their files are dated ten days ago, as a copy made then
+  the Grok Build app), made before the update. Four of them are copies of pack
+  skills that do not have the new version. One copy is current. One copy is of a
+  skill outside the pack. Their files are dated ten days ago, as a copy made then
   would be. Fixture version 1 dated them at build time, after the update, so
   no file date showed which copies missed it.
 - One link from pi's folder to the library. A link always has the new
@@ -161,7 +161,7 @@ they report and the OpenRouter list price of the same model
 a ChatGPT plan, so this estimate is the API price of the same tokens, not
 what the run cost the user. Results mark these costs as estimates.
 
-Cursor and Grok Build are not in this run. See [Limits](#limits).
+Grok Build is not in this run. See [Limits](#limits).
 
 ## Safety
 
@@ -528,8 +528,8 @@ What it shows:
 - Codex and OpenCode costs are estimates.
 - pi and OpenCode reach Anthropic and Moonshot models through OpenRouter, not
   through the model maker's own API.
-- Cursor is not in this run: its CLI on the test machine was signed out and
-  out of date. Grok Build is turned off.
+- the Grok Build app is not in this run: its CLI on the test machine was signed out and
+  out of date. The `grok` command is turned off.
 - A run that hits the 900-second limit counts as an error and is left out of
   the medians.
 

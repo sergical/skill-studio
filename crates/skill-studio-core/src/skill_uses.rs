@@ -451,7 +451,7 @@ pub fn skill_name_from_skill_md_path(path: &str) -> Option<&str> {
 }
 
 /// The skill name a relative-or-absolute `read` path names, resolving a
-/// relative path against `cwd` first (pi and Cursor both report a tool
+/// relative path against `cwd` first (pi and the Grok Build app both report a tool
 /// call's raw `path` argument, which may be relative to the harness's
 /// working folder rather than to the skill root). `path` starting with `/`
 /// or `~`, or no `cwd`, is checked as-is; otherwise every leading `./` is

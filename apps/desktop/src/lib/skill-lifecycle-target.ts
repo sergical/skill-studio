@@ -1170,7 +1170,7 @@ export function skillUpdateToast(
 }
 
 /**
- * Whether `npx skills remove` deletes whatever sits at this folder's path. Of the six
+ * Whether `npx skills remove` deletes whatever sits at this folder's path. Of the
  * first-class agents, skills CLI 1.13.1 clears only Claude Code's `skills` folder: the others
  * read `.agents/skills`, and in their own folders it deletes only a link to the removed copy.
  * The folder is judged by agent and its parent folder's name, so a moved config home still

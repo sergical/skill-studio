@@ -1,6 +1,6 @@
-//! Cursor transcript parsing: `~/.cursor/projects/<project>/agent-
+//! Grok Build app transcript parsing: `~/.cursor/projects/<project>/agent-
 //! transcripts/<session>/<session>.jsonl` and its `subagents/<id>.jsonl`
-//! siblings. Unlike Claude Code and Codex, a Cursor line carries neither a
+//! siblings. Unlike Claude Code and Codex, a line of the Grok Build app carries neither a
 //! timestamp nor a session id - both come from outside the file (see the
 //! host adapter and `docs/agent-skill-conventions.md` "Skill uses"). No
 //! local transcript holds a skill tool call or a typed skill command, so the
@@ -18,12 +18,12 @@ use crate::skill_uses::{
 /// parse.
 const SKILL_MD_MARKER: &str = "SKILL.md";
 
-/// Parses one Cursor transcript's text (newline-delimited JSON) into
+/// Parses one Grok Build app transcript's text (newline-delimited JSON) into
 /// `FileRead` uses: an assistant `Read`/`ReadFile` `tool_use` that reads a
 /// skill's `SKILL.md` directly, or a `Shell` `tool_use` whose command prints
-/// one. A line with no `message` (Cursor's own `{"status":..,"type":..}`
+/// one. A line with no `message` (the Grok Build app's own `{"status":..,"type":..}`
 /// lines) is skipped, as is any non-assistant line. `at` is used for every
-/// use, since Cursor transcript lines carry no time of their own. Never
+/// use, since Grok Build app transcript lines carry no time of their own. Never
 /// panics: a malformed line is skipped rather than failing the whole file.
 ///
 /// Parses history and counts corrupt JSON records without parsing a record twice.

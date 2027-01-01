@@ -57,7 +57,7 @@ pub const PLUGIN_VERSIONS: [&str; 2] = ["1.0.0", "2.0.0"];
 /// Skill a project keeps in a root-level `skills/` folder, which no
 /// harness's documented discovery path names.
 pub const PROJECT_ROOT_SKILL_NAME: &str = "root-level-skill";
-/// Skill a project keeps in `.cursor/skills`, which is Cursor's own
+/// Skill a project keeps in `.cursor/skills`, which is Grok Build's own
 /// documented project root.
 pub const CURSOR_SKILL_NAME: &str = "cursor-skill";
 

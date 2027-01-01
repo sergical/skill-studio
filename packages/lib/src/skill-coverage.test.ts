@@ -60,7 +60,7 @@ describe("pickCompareDefaults", () => {
   it("picks the strict-majority copy as the left side", () => {
     const majority1 = fixtureDeployment({ agent: "shared", content_hash: "aaa" });
     const majority2 = fixtureDeployment({ agent: "Claude Code", content_hash: "aaa" });
-    const minority = fixtureDeployment({ agent: "Cursor", content_hash: "bbb" });
+    const minority = fixtureDeployment({ agent: "Grok Build", content_hash: "bbb" });
     const { left, right } = pickCompareDefaults([majority1, majority2, minority]);
     expect(left).toBe(majority1);
     expect(right).toBe(minority);
@@ -68,7 +68,7 @@ describe("pickCompareDefaults", () => {
 
   it("falls back to the first candidate with no strict majority", () => {
     const first = fixtureDeployment({ agent: "shared", content_hash: "aaa" });
-    const second = fixtureDeployment({ agent: "Cursor", content_hash: "bbb" });
+    const second = fixtureDeployment({ agent: "Grok Build", content_hash: "bbb" });
     const { left, right } = pickCompareDefaults([first, second]);
     expect(left).toBe(first);
     expect(right).toBe(second);

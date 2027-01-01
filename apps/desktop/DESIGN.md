@@ -77,12 +77,9 @@ Known gap: notes the core writes (`crates/skill-studio-core/src/skill_sessions.r
 notes next to a command named `listing`, so they change with the CLI's words,
 in their own change.
 
-Use [agentDisplayName](../../packages/lib/src/agent-setup.ts) for an agent ID and
-[deploymentDisplayName](../../packages/lib/src/skill-coverage.ts) for a saved label.
-Grok Build Desktop and Grok Build Terminal have separate settings. Keep their
-existing IDs (`cursor` and `grok-build`) when reading and writing those settings.
-The first-run screen shows them as one choice, Grok Build, because people install
-one product; it keeps or removes both IDs together.
+Use [agentDisplayName](../../packages/lib/src/agent-setup.ts) for an agent ID. A copy's `agent` is already that name.
+Grok Build is one agent. Where its app and its terminal command differ, the text
+says "the Grok Build app" and "the terminal"; neither is the name of an agent.
 
 ## Headlines name the consequence
 

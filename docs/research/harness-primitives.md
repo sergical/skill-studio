@@ -638,7 +638,7 @@ harness's typed syntax. Each row below lists what the session store recorded.
 | `pi -p --approve` (0.84.4)                                | `read .agents/skills/probe-echo/SKILL.md`                                      | `/skill:probe-echo …`: user text starts with `<skill name="probe-echo" location="…">`    |
 | `pi -p` (0.84.4, folder not trusted)                      | `bash` find, then `read` of the file                                           | literal `/skill:probe-echo …`, because pi did not load the untrusted project skill       |
 | `cursor-agent -p` (2025.09.12)                            | not run: the CLI asks for a sign-in                                            | not run                                                                                  |
-| Grok Build                                                | not run: the CLI is not installed and `~/.grok` does not exist on this machine | not run                                                                                  |
+| Grok Build, terminal                                      | not run: the CLI is not installed and `~/.grok` does not exist on this machine | not run                                                                                  |
 
 Every run that started returned the probe word. The v1 `opencode run` stopped
 on the v2 config.
@@ -648,13 +648,13 @@ on the v2 config.
 Counts on this machine on 2026-09-16, probe runs included. They show which
 signals hold real data.
 
-| Harness     | user                                         | agent                                                           | file read                                       |
-| ----------- | -------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------- |
-| Claude Code | 120 typed commands that match a skill folder | 238 `Skill` calls                                               | not counted                                     |
-| Codex       | 80 user items that start with `<skill>`      | 0 `skills` namespace calls                                      | 4,292 tool calls whose input names a `SKILL.md` |
-| OpenCode    | 8 `type='skill'` rows (`opencode.db`)        | 945 `skill` calls (`opencode.db`, `opencode-next.db` copies in) | 270 other tool calls on a `SKILL.md`            |
-| pi          | 3 user texts that start with `<skill name=`  | none                                                            | 270 `read` calls on a `SKILL.md`                |
-| Cursor      | 0                                            | none                                                            | 119 tool calls on a `SKILL.md`                  |
+| Harness         | user                                         | agent                                                           | file read                                       |
+| --------------- | -------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------- |
+| Claude Code     | 120 typed commands that match a skill folder | 238 `Skill` calls                                               | not counted                                     |
+| Codex           | 80 user items that start with `<skill>`      | 0 `skills` namespace calls                                      | 4,292 tool calls whose input names a `SKILL.md` |
+| OpenCode        | 8 `type='skill'` rows (`opencode.db`)        | 945 `skill` calls (`opencode.db`, `opencode-next.db` copies in) | 270 other tool calls on a `SKILL.md`            |
+| pi              | 3 user texts that start with `<skill name=`  | none                                                            | 270 `read` calls on a `SKILL.md`                |
+| Grok Build, app | 0                                            | none                                                            | 119 tool calls on a `SKILL.md`                  |
 
 In Codex, 492 more user items contain `<skill>` in the middle of the text
 (quoted skill content, not a use). The Codex file-read count includes `ls` and
@@ -679,7 +679,7 @@ Local rollouts by `originator`: `Codex Desktop` has 79 of the 80 `<skill>`
 items (2,417 sessions) and `codex_exec` has 1 (the probe). The desktop app and
 `codex exec` therefore record `$name` the same way as the CLI.
 
-### Grok Build record shapes (verified-from-source, no local data)
+### Grok Build terminal record shapes (verified-from-source, no local data)
 
 Source: github.com/xai-org/grok-build, branch main, fetched 2026-09-16, under
 `crates/codegen/`. No local counts: `~/.grok` does not exist on this machine.
@@ -704,8 +704,8 @@ Source: github.com/xai-org/grok-build, branch main, fetched 2026-09-16, under
 
 ### Not checked
 
-- Cursor typed `/skill-name`: `cursor-agent` needs `cursor-agent login`.
-- Grok Build local counts: the CLI is not installed and `~/.grok` does not
+- Grok Build app, typed `/skill-name`: `cursor-agent` needs `cursor-agent login`.
+- Grok Build terminal, local counts: the CLI is not installed and `~/.grok` does not
   exist on this machine (see source facts above).
 - Which OpenCode client calls `session.skill` (the TUI or the desktop app).
 

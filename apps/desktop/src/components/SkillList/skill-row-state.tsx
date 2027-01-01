@@ -6,7 +6,6 @@
 
 import {
   AGENT_MATRIX_LABELS,
-  deploymentDisplayName,
   ATTENTION_LABEL,
   ATTENTION_ORDER,
   attentionCategoryOf,
@@ -287,7 +286,7 @@ export interface HarnessListEntry {
   harness: AgentId;
 }
 
-/** `AGENT_MATRIX_LABELS`'s six first-class agents, in order - `whereFacts`'
+/** `AGENT_MATRIX_LABELS`'s first-class agents, in order - `whereFacts`'
  * default list. */
 export const DEFAULT_HARNESS_LIST: HarnessListEntry[] = AGENT_MATRIX_LABELS.flatMap((label) => {
   const harness = harnessIdFromLabel(label);
@@ -302,7 +301,7 @@ function harnessRank(harness: AgentId | "shared", harnessList: HarnessListEntry[
   return harnessList.findIndex((entry) => entry.harness === harness);
 }
 
-/** Resolves a deployment's `agent` display label to a harness id: the six
+/** Resolves a deployment's `agent` display label to a harness id: the
  * first-class labels `harnessIdFromLabel` knows, or a label match against
  * the harness list itself. */
 function resolveHarness(
@@ -334,7 +333,7 @@ function deploymentHow(d: Deployment, harness: AgentId | "shared"): How {
 function locationEntry(d: Deployment, harness: AgentId | "shared"): LocationEntry {
   return {
     harness,
-    label: harness === "shared" ? "Universal folder" : deploymentDisplayName(d.agent),
+    label: harness === "shared" ? "Universal folder" : d.agent,
     path: d.path,
     how: deploymentHow(d, harness),
     readOnly: d.mutability === "read-only",
@@ -350,7 +349,7 @@ const HOW_SEVERITY = { broken: 3, linked: 2, own: 1, universal: 0 } satisfies Re
 
 /** Splits a skill's deployments into the disk locations they sit in and the
  * harnesses that reach them.
- * `harnessList` defaults to `DEFAULT_HARNESS_LIST`'s six. */
+ * `harnessList` defaults to `DEFAULT_HARNESS_LIST`. */
 export function whereFacts(
   skill: InstalledSkill,
   harnessList: HarnessListEntry[] = DEFAULT_HARNESS_LIST,
@@ -407,7 +406,7 @@ export function whereFacts(
       : null;
     return {
       harness,
-      label: deploymentDisplayName(label),
+      label,
       reached,
       how,
       disabled: reached && entries.every((e) => e.disabled),

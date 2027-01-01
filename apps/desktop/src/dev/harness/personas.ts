@@ -1,7 +1,7 @@
 // ============================================================================
 // Skill Studio - Dev Harness Personas
 // `?persona=<id>` swaps the harness estate for one of twenty very different
-// setups, from an empty first run to 250 skills on six agents, so every
+// setups, from an empty first run to 250 skills on five agents, so every
 // screen can be checked against states a real user can be in. Each persona
 // also names the one thing Home's prompt should put first for it (`expectTop`).
 // ============================================================================
@@ -249,7 +249,7 @@ export const PERSONAS = {
     expectTop: "Codex",
     build: () => withUses(estate(60, same), 15, 3, "codex"),
   },
-  "six-agents": {
+  "every-agent": {
     label: "Every agent, the default estate",
     agents: ALL,
     expectTop: "broken",
@@ -404,8 +404,8 @@ export const PERSONAS = {
     build: () =>
       withUses(estate(60, same), 40, 14, { agents: ["claude-code", "codex", "pi"], span: 14 }),
   },
-  "all-six-spread": {
-    label: "All six agents, use spread over them",
+  "every-agent-spread": {
+    label: "Every agent, use spread over them",
     agents: ALL,
     claudeFraction: 0.002,
     expectTop: "by name only",
