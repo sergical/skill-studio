@@ -38,6 +38,7 @@ interface SkillMarkdownCardProps {
   editState: SkillMarkdownEditState;
   onStartEdit: () => void;
   saveLabel: string;
+  saveNote?: string;
   onSave: (content: string) => void;
   onCancelEdit: () => void;
   onDirtyChange: (isDirty: boolean) => void;
@@ -141,6 +142,7 @@ interface CardBodyProps {
   editState: SkillMarkdownEditState;
   rawContent: string | null;
   saveLabel: string;
+  saveNote?: string;
   onSave: (content: string) => void;
   onCancelEdit: () => void;
   onDirtyChange: (isDirty: boolean) => void;
@@ -159,6 +161,7 @@ function CardBody({
   editState,
   rawContent,
   saveLabel,
+  saveNote,
   onSave,
   onCancelEdit,
   onDirtyChange,
@@ -202,6 +205,7 @@ function CardBody({
         initialContent={editState.openedContent}
         isSaving={editState.isSaving}
         saveLabel={saveLabel}
+        saveNote={saveNote}
         onSave={onSave}
         onCancel={onCancelEdit}
         onDirtyChange={onDirtyChange}
@@ -238,6 +242,7 @@ export function SkillMarkdownCard({
   editState,
   onStartEdit,
   saveLabel,
+  saveNote,
   onSave,
   onCancelEdit,
   onDirtyChange,
@@ -276,6 +281,7 @@ export function SkillMarkdownCard({
           editState={editState}
           rawContent={rawContent}
           saveLabel={saveLabel}
+          saveNote={saveNote}
           onSave={onSave}
           onCancelEdit={onCancelEdit}
           onDirtyChange={onDirtyChange}

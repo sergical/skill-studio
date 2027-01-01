@@ -2388,11 +2388,17 @@ export function installMockTauri(
           return null;
 
         case "fork_skill": {
-          const target = z
-            .object({ deployment_id: z.string().nullish(), owner_id: z.string().nullish() })
-            .parse(payload.target);
+          const target = forkTarget.parse(payload.target);
           const name = skillNameForTarget(target);
           const skillItem = currentSnapshot.skills.find((s) => s.name === name);
+          // Only the shared folder itself is accepted, not an agent's link to it (ops_fork.rs).
+          const folder = skillItem?.deployments.find(
+            (d) =>
+              d.scope === "global" &&
+              d.destination === "universal" &&
+              d.backing.kind === "canonical",
+          );
+          if (folder?.id !== target.deployment_id) throw new Error("The selected copy changed");
           return {
             forked_at: new Date().toISOString(),
             origin_tool: "dotagents",

@@ -11,6 +11,7 @@ import type { ReactNode } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { invokeErrorMessage } from "../../lib/skill-command-error";
 import {
+  forkSource,
   isLiveCopy,
   lifecycleTargetForDeployment,
   lifecycleTargetForPark,
@@ -38,18 +39,6 @@ import { gitWarningText } from "./skill-location-helpers";
 import { removeFromSkillPage } from "../SkillList/skill-removal";
 import type { RemovalPage } from "../SkillList/skill-removal";
 import type { UpdateFinish } from "../../hooks/useGuardedSkillUpdate";
-
-/**
- * The one deployment `forkSkill` will accept: the shared-folder copy at
- * `~/.agents/skills/<name>`, or the Claude Code whole-dir symlink to it.
- * `undefined` when neither is deployed, in which case Fork has nothing
- * forkable to point at.
- */
-function sharedFolderDeployment(skill: InstalledSkill) {
-  return skill.deployments.find(
-    (d) => d.path.includes("/.agents/skills/") || d.path.includes("/.claude/skills/"),
-  );
-}
 
 type AddToast = ReturnType<typeof useAppStore.getState>["addToast"];
 
@@ -432,7 +421,7 @@ export function useSkillPageActions(
 
   const togglePark = () => runParkAction(skill, addToast, setIsParking);
 
-  const forkDeployment = sharedFolderDeployment(skill);
+  const forkDeployment = forkSource(skill);
 
   const doFork = () => {
     if (!forkDeployment) return;

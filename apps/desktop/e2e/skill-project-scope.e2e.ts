@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { deployment, HARNESS_HOME, HARNESS_PROJECT } from "../src/dev/harness/skill-fixture";
-import { openApp, openSkillsPage, skillRow } from "./app-harness";
+import { openApp, openSkillPage, openSkillsPage, skillRow } from "./app-harness";
 
 test("Claude Code links open the project's Universal copy and fork the global copy in Global scope", async ({
   page,
@@ -34,6 +34,25 @@ test("Claude Code links open the project's Universal copy and fork the global co
   const editor = page.getByRole("textbox", { name: "SKILL.md" });
   await editor.fill(`${await editor.inputValue()}\nReview the staged changes first.\n`);
   await page.getByRole("button", { name: "Fork and save" }).click();
+  await expect(page.getByText("Review the staged changes first.", { exact: true })).toBeVisible();
+});
+
+test("an edit of a skills.sh skill that is only in a repo is saved", async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(() =>
+    window.__harness!.updateSkill("commit", (skill) => ({
+      ...skill,
+      source_kind: "skills-sh",
+      deployments: skill.deployments
+        .filter((copy) => copy.scope === "project")
+        .map((copy) => ({ ...copy, owner_kind: "skills-sh" as const })),
+    })),
+  );
+  await openSkillPage(page, "commit");
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "SKILL.md" });
+  await editor.fill(`${await editor.inputValue()}\nReview the staged changes first.\n`);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Review the staged changes first.", { exact: true })).toBeVisible();
 });
 

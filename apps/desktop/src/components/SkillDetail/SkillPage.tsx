@@ -5,7 +5,11 @@
 // ============================================================================
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { lifecycleTargetForDeployment } from "../../lib/skill-lifecycle-target";
+import {
+  forkTargetForCopy,
+  lifecycleTargetForDeployment,
+  savingForks,
+} from "../../lib/skill-lifecycle-target";
 import { editableDeployments, parseYamlFrontmatterError } from "@skill-studio/lib";
 import type {
   Deployment,
@@ -30,6 +34,7 @@ import { SkillEvalScores } from "./SkillEvalScores";
 import { SkillVisibility } from "./SkillVisibility";
 import { SkillPropertiesRail } from "./SkillPropertiesRail";
 import { SkillRepairCard } from "./SkillRepairCard";
+import { hasUpstreamOwner } from "./skill-location-status";
 import { saveSkillEditorDraft } from "./skill-editor-save";
 import { useSkillPageActions } from "./skill-page-actions";
 import { repinDeployment, resolveSkillPageDeployment } from "./skill-page-deployment";
@@ -108,9 +113,10 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
     if (skillMdPath) loadSelected(skillMdPath);
   }, [skillMdPath, deployment?.content_hash]);
 
-  // A dotagents/skills.sh-managed skill would have its edits overwritten by
-  // the next sync/update - saving forks it first so the edit sticks.
-  const needsForkToSave = skill?.source_kind === "dotagents" || skill?.source_kind === "skills-sh";
+  // A dotagents/skills.sh-managed folder would have its edits overwritten by
+  // the next sync/update - saving forks it first so the edit sticks. The
+  // backend forks no other copy, so an edit of one is a plain save.
+  const needsForkToSave = Boolean(skill && deployment && savingForks(skill, deployment));
 
   // A Promise chain, not a try/finally statement, so the compiler can still
   // optimize this component (it doesn't support `finally` clauses yet).
@@ -127,7 +133,7 @@ function useSkillMdContent({ skill, skillMdPath, deployment, addToast }: UseSkil
     // `skillMdPath` is only set once `deployment` resolves (see above), so
     // it's non-null here.
     const forkIfNeeded = needsForkToSave
-      ? forkSkill(lifecycleTargetForDeployment(deployment!)).catch((err) => {
+      ? forkSkill(forkTargetForCopy(deployment!)).catch((err) => {
           forkFailed = true;
           addToast({
             type: "error",
@@ -393,6 +399,11 @@ export function SkillPage({
                 }
                 onStartEdit={startEditing}
                 saveLabel={needsForkToSave ? "Fork and save" : "Save"}
+                saveNote={
+                  deployment && !needsForkToSave && hasUpstreamOwner(deployment)
+                    ? "Updating this skill in a terminal replaces your edit."
+                    : undefined
+                }
                 onSave={handleSave}
                 onCancelEdit={() => {
                   setEditorOpenedContent(null);

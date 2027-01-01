@@ -758,8 +758,10 @@ fn fork_links(
     let fs = rt.ports.fs.as_ref();
     let name = &skill.name.0;
     if skill.deployments.iter().any(|d| {
+        // The installer never touches a plugin's own folder.
         d.root.scope == RootScope::Global
             && d.path != live
+            && d.plugin.is_none()
             && d.backing == BackingRelationship::Independent
     }) {
         return Err(unsupported("Fork cannot preserve independent agent copies"));

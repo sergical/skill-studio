@@ -106,6 +106,8 @@ interface SkillMarkdownEditorProps {
   onDirtyChange?: (isDirty: boolean) => void;
   /** Label for the Save button while not saving - "Save" unless the caller overrides it (e.g. "Fork and save"). */
   saveLabel?: string;
+  /** What the user should know before saving, shown next to the button. */
+  saveNote?: string;
   /** 1-based SKILL.md line that is broken, e.g. the line of a YAML error: marked in red, caret placed on it on open. */
   highlightLine?: number;
 }
@@ -122,6 +124,7 @@ export function SkillMarkdownEditor({
   onCancel,
   onDirtyChange,
   saveLabel = "Save",
+  saveNote,
   highlightLine,
 }: SkillMarkdownEditorProps) {
   const [content, setContent] = useState(() => normalizeLineEndings(initialContent));
@@ -254,6 +257,7 @@ export function SkillMarkdownEditor({
             </span>
           )}
           {isDirty && <span className="text-warning">Unsaved changes</span>}
+          {saveNote && <span className="text-text-secondary">{saveNote}</span>}
         </div>
         <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={handleCancel} disabled={isSaving}>

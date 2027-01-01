@@ -265,6 +265,31 @@ test("Activity shows the revision held by an Undo after the forked skill changed
   ).toBeVisible();
 });
 
+test("Fork, and Fork and save, use the shared folder of a skill that Claude Code links to", async ({
+  page,
+}) => {
+  // The scanner lists Claude Code's link before the shared folder.
+  await page.evaluate(() =>
+    window.__harness!.updateSkill("code-review", (skill) => ({
+      ...skill,
+      deployments: [...skill.deployments].reverse(),
+    })),
+  );
+  await openSkillPage(page, "code-review");
+  await page.getByRole("button", { name: "Fork", exact: true }).click();
+  await expect(toasts(page).getByText("Forked", { exact: true })).toBeVisible();
+
+  // Claude Code's own list opens the skill at the link.
+  await openSidebarPage(page, "Agents");
+  await page.getByText("Every skill", { exact: true }).click();
+  await page.getByRole("list", { name: "Skill list" }).getByText("code-review").click();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.getByRole("textbox", { name: "SKILL.md" });
+  await editor.fill(`${await editor.inputValue()}\nRead the tests first.\n`);
+  await page.getByRole("button", { name: "Fork and save" }).click();
+  await expect(page.getByText("Read the tests first.", { exact: true })).toBeVisible();
+});
+
 test("Un-fork in the skill page and restore the editable fork from Activity", async ({ page }) => {
   // The scanner gives a fork's folder an owner id (crates/skill-studio-core/src/ops.rs, `classify_owner`).
   const owner = scannerOwnerId("global", null, "code-review");
